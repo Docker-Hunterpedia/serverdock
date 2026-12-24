@@ -255,7 +255,12 @@ New ops, local-only: `site_put {service, deploy, image_id, dir}`, `site_remove`,
 - Traffic goes to **the first running main container**; the form says so. When that one dies, the port moves to another replica at the next container event.
 - **A restart or update of ServerDock cuts every forwarded connection**, because the local agent is the same process. Ports stay closed until the first container list is read. A port that another program holds stays closed until "Try again". The form and the guide say all three.
 - `TestNoTCPControlListener` changes to "no UDP socket unless a UDP forward exists".
-- **As built (D2):** a forward whose target moved is closed before the proxy apply and opened again after it, like a gone one, so that an apply that fails leaves no old address behind. The SSH ports are read from `sshd_config` (and `sshd_config.d`), 22 when it names none; ports below 1024 are refused anyway. The app side is `internal/agent/forward/ports`, apart from `agentops` so that the slim agent links no forwarder.
+- **As built (D2):** the SSH ports are read from `sshd_config` and what it includes, 22 when it names none. The app side is `internal/agent/forward/ports`, apart from `agentops` so that the slim agent links no forwarder.
+- **A target is swapped in place.** Before `proxy_apply` only what is gone or has no target is closed; the old target stays while its container runs, and the list after it moves the port with no closed moment. A port stays on the copy it goes to while that copy runs. **Every deploy cuts the open connections of the port.**
+- **One `ports_apply` inside an apply of the routes has 5 seconds**; the confirmation before a container is stopped keeps the caller's time.
+- **While a change is unconfirmed** it is sent again with a back-off (5 s to 5 min; no timer otherwise), `ports.list` shows what the agent enforces, and a close or a narrowing raises a loud alert. A port that could not be opened is a line of Needs attention.
+- **The agent applies closures and narrowing before it asks Docker**, with the targets and refused ranges it last checked. A bad entry gets its own result. The whole project pool is refused, also for networks made later, and the list is sent again after a project network is made.
+- **A held port is held for everybody:** `ports.set` says "confirm it first". A token that opens a port to everyone raises a notice. The refusal alert is quiet.
 
 ### Ports of an app
 

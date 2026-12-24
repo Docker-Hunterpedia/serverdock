@@ -85,6 +85,10 @@ const (
 	KindDNSRestoreHold = "dns_restore_hold"
 	// KindPortRefusals: a public port refused many connections (plan 0043).
 	KindPortRefusals = "port_refusals"
+	// KindPortUnconfirmed: closing or limiting a public port is not confirmed (plan 0043).
+	KindPortUnconfirmed = "port_unconfirmed"
+	// KindPortOpenedByToken: an API token opened a port to everyone (plan 0043).
+	KindPortOpenedByToken = "port_opened_by_token"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).

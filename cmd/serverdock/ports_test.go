@@ -4,11 +4,24 @@ import (
 	"net"
 	"net/netip"
 	"runtime/debug"
+	"strings"
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/forward/ports"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
+
+// The refusal alert is quiet, and Needs attention names a port that could not be opened.
+func TestPortAlertsAndAttention(t *testing.T) {
+	if a := refusalAlert("udp", 5000); !a.Quiet {
+		t.Error("the refusal alert is loud")
+	}
+	got := portAttention([]deploy.PortProblem{{Proto: "tcp", Port: 5000, Reason: "address already in use"}, {Reason: "x"}})
+	if len(got) != 2 || got[0].Severity != "warning" || !strings.Contains(got[0].Text, "tcp port 5000") || got[1].Code != "port_unconfirmed" || got[0].DismissKey != "" {
+		t.Errorf("%+v", got)
+	}
+}
 
 // The soft memory limit is higher by the forwarder's need only while a public port is open.
 func TestAnOpenPortRaisesTheSoftMemoryLimit(t *testing.T) {

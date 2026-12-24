@@ -22,19 +22,33 @@ type fakeForwarder struct {
 	fail  error
 	state string // of an open port; "" is open
 	each  func([]agentops.PortForward)
+
+	sendFails, hang, refuse bool
 }
 
-func (f *fakeForwarder) PortsApply(_ context.Context, list []agentops.PortForward, _ bool) ([]agentops.PortStatus, error) {
+func (f *fakeForwarder) PortsApply(ctx context.Context, list []agentops.PortForward, _ bool) ([]agentops.PortStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.fail != nil {
-		return nil, f.fail
+	if f.hang {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	if f.fail != nil || f.sendFails {
+		return nil, errors.Join(errors.New("not taken"), f.fail)
 	}
 	if f.each != nil {
 		f.each(list)
 	}
 	f.lists = append(f.lists, slices.Clone(list))
-	return nil, nil
+	out := []agentops.PortStatus{}
+	for _, x := range list {
+		s := agentops.PortStatus{Proto: x.Proto, Port: x.Port, State: agentops.PortOpen}
+		if f.refuse {
+			s.State, s.Error = agentops.PortRefused, "the address is not a running container of the app"
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 func (f *fakeForwarder) PortsRead(context.Context) ([]agentops.PortTrace, error) {
@@ -52,7 +66,7 @@ func (f *fakeForwarder) PortsRead(context.Context) ([]agentops.PortTrace, error)
 				s.State, s.Error = f.state, "address already in use"
 			}
 		}
-		out = append(out, agentops.PortTrace{Proto: s.Proto, Port: s.Port, State: s.State, Error: s.Error, Active: 2, Counts: map[string]uint64{"accepted": 3}})
+		out = append(out, agentops.PortTrace{Proto: s.Proto, Port: s.Port, State: s.State, Error: s.Error, Service: x.Service, Public: x.Public, Allow: x.Allow, Active: 2, Counts: map[string]uint64{"accepted": 3}})
 	}
 	return out, f.fail
 }
@@ -116,6 +130,9 @@ func TestAForwardFollowsTheLiveVersionAndTheDelete(t *testing.T) {
 	}
 	next := g.row(d).ip + ":9000"
 	got := fw.targets(5000)
+	if slices.Contains(got, "") || slices.Contains(got, "-") {
+		t.Fatal("the port was closed during a deploy:", got)
+	}
 	if got[len(got)-1] != next || !movedEarly[next] {
 		t.Fatal("not moved to the new version while the old one ran:", got, movedEarly)
 	}
@@ -189,7 +206,7 @@ func TestAPortSendThatFailedIsRepeated(t *testing.T) {
 	if err := g.routes.portsConfirm(t.Context(), g.svc); err != nil {
 		t.Fatal(err)
 	}
-	if got := fw.targets(5000); !slices.Equal(got, []string{"10.250.0.2:9000"}) {
+	if got := fw.targets(5000); got[len(got)-1] != "10.250.0.2:9000" {
 		t.Fatal(got)
 	}
 	mustExec(t, g.st, `DELETE FROM port_forwards`)
@@ -358,7 +375,7 @@ func TestPortsAuditHasNoAddresses(t *testing.T) {
 	if err := g.st.R.QueryRow(`SELECT target FROM audit_log WHERE action = 'ports.set' ORDER BY id DESC LIMIT 1`).Scan(&target); err != nil {
 		t.Fatal(err)
 	}
-	if target != "p/web tcp/5000 ranges=1 public=false" {
+	if target != "p/web tcp/5000 to=9000 ranges=1 public=false" {
 		t.Error(target)
 	}
 }
@@ -382,12 +399,15 @@ func TestPortActionRiskAndScopeTable(t *testing.T) {
 }
 
 func TestSSHPortsOfTheConfiguration(t *testing.T) {
-	etc := fstest.MapFS{
-		"sshd_config":            {Data: []byte("# Port 1\nPort 2222\n  port 2022\nListenAddress 0.0.0.0:2200\nListenAddress [::]:2201\nListenAddress ::1\n")},
-		"sshd_config.d/a.conf":   {Data: []byte("Port 22022\n")},
-		"sshd_config.d/b.backup": {Data: []byte("Port 9\n")},
+	root := fstest.MapFS{
+		"etc/ssh/sshd_config": {Data: []byte("# Port 1\nPort 2222\n  port=2022\nPort \"2023\"\nListenAddress 0.0.0.0:2200\nListenAddress [::]:2201\n" +
+			"ListenAddress ::1\nInclude more/*.conf /srv/ssh.conf\n")},
+		"etc/ssh/more/x.conf":            {Data: []byte("Port 2024\nInclude /etc/ssh/sshd_config\n")},
+		"srv/ssh.conf":                   {Data: []byte("Port 2025\n")},
+		"etc/ssh/sshd_config.d/a.conf":   {Data: []byte("Port 22022\n")},
+		"etc/ssh/sshd_config.d/b.backup": {Data: []byte("Port 9\n")},
 	}
-	if got := sshPorts(etc); !slices.Equal(got, []int{2222, 2022, 2200, 2201, 22022}) {
+	if got, want := sshPorts(root), []int{2222, 2022, 2023, 2200, 2201, 2024, 2025, 22022}; !slices.Equal(got, want) {
 		t.Error(got)
 	}
 	if got := sshPorts(fstest.MapFS{}); !slices.Equal(got, []int{22}) {

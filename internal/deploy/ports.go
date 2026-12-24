@@ -9,8 +9,11 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 )
 
 // Public ports (plan 0043, D): what the routes send to the forwarder. The actions are in
@@ -54,21 +57,69 @@ type PortsAgent interface {
 	PortsRead(ctx context.Context) ([]agentops.PortTrace, error)
 }
 
+// PortAlerts is where the routes say that a port needs a person: *alerts.Engine.
+type PortAlerts interface {
+	Raise(alerts.Alert)
+	Resolve(key string)
+}
+
+const (
+	// portSendBound bounds one ports_apply inside an apply of the routes: a hanging Docker
+	// behind one app's port must not use up another app's deploy.
+	portSendBound = 5 * time.Second
+	// While a change is unconfirmed it is sent again, waiting twice as long each time.
+	portRetryFirst = 5 * time.Second
+	portRetryMost  = 5 * time.Minute
+)
+
 // portsState is what one server's routes keep about its forwarder. A nil func is "there is
-// nothing to send, and so nothing left to close". All but agent is under the route lock.
+// nothing to send, and so nothing left to close". All but agent, mu and problems is under
+// the route lock.
 type portsState struct {
 	before, after func(context.Context) error
 	confirm       func(context.Context, int64) error
 
 	agent   PortsAgent
 	sent    []agentops.PortForward // the list the agent last confirmed
+	unsure  []agentops.PortForward // what sends without an answer named since
 	unknown bool                   // send again: the agent may not hold sent
-	unsure  map[int64]bool         // services that a send without an answer named
+	resend  bool                   // a target was refused, or what may connect changed
 	retry   bool                   // the next send binds the failed ports again
+
+	bound, first time.Duration // tests shorten them
+	wait         time.Duration
+	timer        *time.Timer
+	stopped      bool
+	alerted      bool
+
+	mu       sync.Mutex // guards problems: Needs attention must not wait for an apply
+	problems []PortProblem
+}
+
+// PortProblem is a public port that needs a person. Port 0: a change is not confirmed.
+type PortProblem struct {
+	Proto   string
+	Port    int
+	Service int64
+	Reason  string
+}
+
+// PortProblems are the ports that could not be opened, or one entry for a change the
+// server has not confirmed.
+func (r *Routes) PortProblems() []PortProblem {
+	r.ports.mu.Lock()
+	defer r.ports.mu.Unlock()
+	return slices.Clone(r.ports.problems)
+}
+
+func (r *Routes) setPortProblems(p []PortProblem) {
+	r.ports.mu.Lock()
+	defer r.ports.mu.Unlock()
+	r.ports.problems = p
 }
 
 // portsBefore runs before a proxy_apply, under the route lock: forwards that are gone or
-// lost their target are closed first. portsAfter sends the full list after it.
+// have no target are closed first. portsAfter sends the full list after it.
 func (r *Routes) portsBefore(ctx context.Context) error {
 	if r.ports.before == nil {
 		return nil
@@ -95,31 +146,63 @@ func (r *Routes) portsConfirm(ctx context.Context, service int64) error {
 
 // enablePorts makes these routes send the public ports to a.
 func (r *Routes) enablePorts(a PortsAgent) {
-	r.ports.agent = a
-	r.ports.before, r.ports.after, r.ports.confirm = r.closeForwards, r.sendForwards, r.confirmForwards
+	r.ports.agent, r.ports.bound, r.ports.first = a, portSendBound, portRetryFirst
+	bounded := func(f func(context.Context) error) func(context.Context) error {
+		return func(ctx context.Context) error {
+			ctx, cancel := context.WithTimeout(ctx, r.ports.bound)
+			defer cancel()
+			return f(ctx)
+		}
+	}
+	r.ports.before, r.ports.after, r.ports.confirm = bounded(r.closeForwards), bounded(r.sendForwards), r.confirmForwards
 }
 
-// closeForwards closes what is gone or points elsewhere now, and opens nothing: a port must
-// be free before the proxy takes it, and no old address may stay while the rest is applied.
+func samePort(a agentops.PortForward) func(agentops.PortForward) bool {
+	return func(b agentops.PortForward) bool { return a.Proto == b.Proto && a.Port == b.Port }
+}
+
+// closeForwards closes what is gone or has no target any more, and takes who may connect
+// from the new list. It opens nothing and moves no target whose container still runs: a
+// port must be free before the proxy takes it, and a port that stays is never closed for
+// the length of an apply. The old container is stopped only after portsConfirm.
 func (r *Routes) closeForwards(ctx context.Context) error {
-	if len(r.ports.sent) == 0 {
+	if len(r.ports.sent) == 0 && !r.ports.unknown {
 		return nil
 	}
 	want, _, err := r.buildForwards(ctx)
 	if err != nil {
 		return err
 	}
+	containers := r.state.snapshot()
 	keep := []agentops.PortForward{}
 	for _, old := range r.ports.sent {
-		i := slices.IndexFunc(want, func(f agentops.PortForward) bool { return f.Proto == old.Proto && f.Port == old.Port })
-		if i >= 0 && want[i].Target == old.Target && want[i].Service == old.Service {
-			keep = append(keep, old)
+		i := slices.IndexFunc(want, samePort(old))
+		if i < 0 || want[i].Service != old.Service {
+			continue
 		}
+		f := want[i]
+		switch {
+		case f.Target == "":
+		case old.Target == "":
+			f.Target = ""
+		case runsAt(containers, old.Service, old.Target):
+			f.Target = old.Target
+		}
+		keep = append(keep, f)
 	}
-	if len(keep) == len(r.ports.sent) {
+	// An answer that was lost may have opened a port that sent does not name.
+	if !r.ports.unknown && slices.EqualFunc(keep, r.ports.sent, sameForward) {
 		return nil
 	}
 	return r.applyForwards(ctx, keep, false)
+}
+
+// runsAt reports whether a container of service runs at the address of target.
+func runsAt(containers []Container, service int64, target string) bool {
+	host, _, err := net.SplitHostPort(target)
+	return err == nil && slices.ContainsFunc(containers, func(c Container) bool {
+		return c.Service == service && c.IP == host && c.State == StateRunning
+	})
 }
 
 // sendForwards makes the agent's ports the ones the database and the containers say.
@@ -128,7 +211,8 @@ func (r *Routes) sendForwards(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !r.ports.unknown && !r.ports.retry && slices.EqualFunc(want, r.ports.sent, sameForward) {
+	again := r.ports.unknown || r.ports.resend || r.ports.retry && len(r.PortProblems()) > 0
+	if !again && slices.EqualFunc(want, r.ports.sent, sameForward) {
 		return nil
 	}
 	return r.applyForwards(ctx, want, r.ports.retry)
@@ -139,19 +223,122 @@ func sameForward(a, b agentops.PortForward) bool {
 		a.Public == b.Public && slices.Equal(a.Allow, b.Allow)
 }
 
+// narrows reports whether list closes, or lets fewer connect to, a port the agent may
+// hold open.
+func (r *Routes) narrows(list []agentops.PortForward) bool {
+	return slices.ContainsFunc(slices.Concat(r.ports.sent, r.ports.unsure), func(old agentops.PortForward) bool {
+		if old.Target == "" {
+			return false
+		}
+		i := slices.IndexFunc(list, samePort(old))
+		if i < 0 || list[i].Target == "" {
+			return true
+		}
+		now := list[i]
+		return !now.Public && (old.Public || slices.ContainsFunc(old.Allow, func(a string) bool { return !slices.Contains(now.Allow, a) }))
+	})
+}
+
+const portUnconfirmedKey = alerts.KindPortUnconfirmed + ":this-server"
+
 func (r *Routes) applyForwards(ctx context.Context, list []agentops.PortForward, retry bool) error {
-	if _, err := r.ports.agent.PortsApply(ctx, list, retry); err != nil {
+	got, err := r.ports.agent.PortsApply(ctx, list, retry)
+	if err != nil {
+		if r.narrows(list) && !r.ports.alerted && r.PortAlerts != nil {
+			r.ports.alerted = true
+			r.PortAlerts.Raise(alerts.Alert{Key: portUnconfirmedKey, Kind: alerts.KindPortUnconfirmed,
+				Title:  "A public port may still be open",
+				Detail: "A public port was to be closed or limited to fewer addresses, and the server has not confirmed it. It is tried again; see the ports of your apps."})
+		}
 		r.ports.unknown = true
-		if r.ports.unsure == nil {
-			r.ports.unsure = map[int64]bool{}
-		}
 		for _, f := range list {
-			r.ports.unsure[f.Service] = true
+			if !slices.ContainsFunc(r.ports.unsure, func(x agentops.PortForward) bool { return sameForward(x, f) }) {
+				r.ports.unsure = append(r.ports.unsure, f)
+			}
 		}
+		r.setPortProblems([]PortProblem{{Reason: "a change of the public ports is not confirmed by the server"}})
+		r.armPortRetry()
 		return fmt.Errorf("applying the public ports: %w", err)
 	}
-	r.ports.sent, r.ports.unknown, r.ports.unsure = list, false, nil
+	r.ports.sent, r.ports.unsure, r.ports.unknown, r.ports.resend, r.ports.wait = list, nil, false, false, 0
+	if r.ports.timer != nil {
+		r.ports.timer.Stop()
+		r.ports.timer = nil
+	}
+	if r.ports.alerted {
+		r.ports.alerted = false
+		r.PortAlerts.Resolve(portUnconfirmedKey)
+	}
+	var problems []PortProblem
+	for i, s := range got {
+		if s.State == agentops.PortRefused {
+			r.ports.resend = true // tried again at the next apply
+		}
+		if (s.State == agentops.PortFailed || s.State == agentops.PortRefused) && i < len(list) {
+			problems = append(problems, PortProblem{Proto: s.Proto, Port: s.Port, Service: list[i].Service, Reason: s.Error})
+		}
+	}
+	r.setPortProblems(problems)
 	return nil
+}
+
+// armPortRetry runs only while a change is unconfirmed: nothing waits otherwise.
+func (r *Routes) armPortRetry() {
+	if r.ports.timer != nil || r.ports.stopped {
+		return
+	}
+	r.ports.wait = min(max(2*r.ports.wait, r.ports.first), portRetryMost)
+	r.ports.timer = time.AfterFunc(r.ports.wait, r.retryPorts)
+}
+
+func (r *Routes) retryPorts() {
+	ctx, cancel := context.WithTimeout(context.Background(), portRetryMost)
+	defer cancel()
+	if err := r.acquire(ctx); err != nil {
+		return
+	}
+	defer r.release()
+	r.ports.timer = nil
+	if r.ports.stopped || !r.ports.unknown {
+		return
+	}
+	bctx, done := context.WithTimeout(ctx, r.ports.bound)
+	defer done()
+	if err := r.syncForwards(bctx, false); err != nil {
+		r.log.Warn("the public ports are still not confirmed", "err", err.Error())
+	}
+	if r.ports.unknown {
+		r.armPortRetry()
+	}
+}
+
+// StopPorts ends the retries, for a server that stops.
+func (r *Routes) StopPorts() {
+	r.lock <- struct{}{}
+	defer r.release()
+	r.ports.stopped = true
+	if r.ports.timer != nil {
+		r.ports.timer.Stop()
+		r.ports.timer = nil
+	}
+}
+
+// ResendPorts sends the list again: a container network was made, and the agent reads
+// which addresses may never connect at each send.
+func (r *Routes) ResendPorts(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, portSendBound)
+	defer cancel()
+	if r.ports.agent == nil || r.acquire(ctx) != nil {
+		return
+	}
+	defer r.release()
+	if len(r.ports.sent) == 0 && !r.ports.unknown {
+		return
+	}
+	r.ports.resend = true
+	if err := r.syncForwards(ctx, false); err != nil {
+		r.log.Warn("the public ports could not be sent again", "err", err.Error())
+	}
 }
 
 func (r *Routes) confirmForwards(ctx context.Context, service int64) error {
@@ -159,8 +346,13 @@ func (r *Routes) confirmForwards(ctx context.Context, service int64) error {
 		return err
 	}
 	defer r.release()
-	named := slices.ContainsFunc(r.ports.sent, func(f agentops.PortForward) bool { return f.Service == service && f.Target != "" })
-	if !named && !r.ports.unsure[service] {
+	// Nothing was ever sent, so nothing is open, listed containers or not (a server
+	// without the proxy never lists them for its routes).
+	if len(r.ports.sent) == 0 && !r.ports.unknown && !r.state.Ready() {
+		return nil
+	}
+	named := slices.ContainsFunc(slices.Concat(r.ports.sent, r.ports.unsure), func(f agentops.PortForward) bool { return f.Service == service && f.Target != "" })
+	if !named {
 		var has bool
 		if err := r.db.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM port_forwards WHERE service_id = ?)`, service).Scan(&has); err != nil || !has {
 			return err
@@ -250,7 +442,7 @@ func (r *Routes) buildForwards(ctx context.Context) ([]agentops.PortForward, map
 		case f.Proto == "tcp" && web && (port == saved || port == live || port == switched):
 			why[name] = "it is the app's web port now, which is only reached through its domain or public port"
 		default:
-			if a := r.firstRunning(containers, f.Service, deploy, ip); a != "" {
+			if a := r.firstRunning(containers, f.Service, deploy, ip, r.currentHost(name)); a != "" {
 				f.Target = net.JoinHostPort(a, strconv.Itoa(port))
 			} else {
 				why[name] = reason
@@ -266,8 +458,21 @@ type portName struct {
 	port  int
 }
 
-// firstRunning is the address of the first running main container of deploy, "" for none.
-func (r *Routes) firstRunning(containers []Container, service, deploy int64, ip string) string {
+// currentHost is the address the port goes to now, "" for none.
+func (r *Routes) currentHost(name portName) string {
+	for _, f := range r.ports.sent {
+		if f.Proto == name.proto && f.Port == name.port {
+			host, _, _ := net.SplitHostPort(f.Target)
+			return host
+		}
+	}
+	return ""
+}
+
+// firstRunning is the address of a running main container of deploy, "" for none: the one
+// the port goes to now while it runs, so that a port moves only when its own copy goes or
+// rests, else the first.
+func (r *Routes) firstRunning(containers []Container, service, deploy int64, ip, current string) string {
 	if deploy <= 0 {
 		return ""
 	}
@@ -275,10 +480,12 @@ func (r *Routes) firstRunning(containers []Container, service, deploy int64, ip 
 	if len(ips) < 2 {
 		ips = []string{ip}
 	}
-	for _, a := range ips {
-		if ownContainerIn(containers, service, deploy, a, StateRunning) {
-			return a
-		}
+	runs := func(a string) bool { return ownContainerIn(containers, service, deploy, a, StateRunning) }
+	if slices.Contains(ips, current) && runs(current) {
+		return current
+	}
+	if i := slices.IndexFunc(ips, runs); i >= 0 {
+		return ips[i]
 	}
 	return ""
 }

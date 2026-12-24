@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -73,12 +74,16 @@ type PortSeen struct {
 	At     time.Time `json:"at"`
 }
 
-// PortTrace is one forwarded port's state and activity.
+// PortTrace is one forwarded port's state and activity, with who it is for and who may
+// connect as the forwarder enforces it now.
 type PortTrace struct {
 	Proto   string            `json:"proto"`
 	Port    int               `json:"port"`
 	State   string            `json:"state"`
 	Error   string            `json:"error,omitempty"`
+	Service int64             `json:"service,omitempty"`
+	Public  bool              `json:"public,omitempty"`
+	Allow   []string          `json:"allow,omitempty"`
 	Active  int               `json:"active"`
 	Counts  map[string]uint64 `json:"counts,omitempty"`
 	Dropped uint64            `json:"dropped,omitempty"`
@@ -98,8 +103,13 @@ type Forwarder interface {
 	Read() []PortTrace
 }
 
-// forwarderState is what the agent keeps about its forwarder.
-type forwarderState struct{}
+// portState is what the agent last gave its forwarder: what closing and narrowing are
+// done from while Docker does not answer. Each target in it was checked.
+type portState struct {
+	mu              sync.Mutex // one ports_apply at a time
+	last            []PortForward
+	refuse, targets []netip.Prefix
+}
 
 // neverAPeer are refused on every port besides the containers' networks and this server's
 // own addresses: loopback and link-local, where metadata services live.
@@ -115,13 +125,24 @@ func (h *handlers) portsApply(ctx context.Context, raw json.RawMessage, _ *agent
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
-	if err := h.checkForwards(a.Forwards); err != nil {
-		return nil, err
+	if len(a.Forwards) > MaxPortForwards {
+		return nil, opErr(agent.CodeInvalid, "at most %d forwarded ports", MaxPortForwards)
 	}
-	var refuse, targets []netip.Prefix
-	refused := map[int]bool{}
-	if slices.ContainsFunc(a.Forwards, func(f PortForward) bool { return f.Target != "" }) {
-		// Only an open port needs Docker: closing works while it does not answer.
+	if h.Forwarder == nil {
+		return nil, opErr(agent.CodeConflict, "public ports are not available on this server")
+	}
+	list, bad := h.checkForwards(a.Forwards)
+	h.forwarded.mu.Lock()
+	defer h.forwarded.mu.Unlock()
+	// What closes or narrows comes first and asks nobody: a port under attack is closed
+	// while Docker does not answer.
+	if interim, changed := closures(h.forwarded.last, list); changed {
+		if _, err := h.applyForwards(interim, h.forwarded.refuse, h.forwarded.targets, false); err != nil {
+			return nil, err
+		}
+	}
+	refuse, targets, refused := h.forwarded.refuse, h.forwarded.targets, map[portName]bool{}
+	if slices.ContainsFunc(list, func(f PortForward) bool { return f.Target != "" }) {
 		subnet, err := h.recordedSubnet(ctx)
 		if err != nil {
 			return nil, err
@@ -131,78 +152,138 @@ func (h *handlers) portsApply(ctx context.Context, raw json.RawMessage, _ *agent
 			return nil, opErr(agent.CodeConflict, "the app network's recorded subnet cannot be read")
 		}
 		targets = []netip.Prefix{app}
-		if refuse, err = h.refusedPeers(ctx); err != nil {
+		if refuse, err = h.refusedPeers(ctx, app); err != nil {
 			return nil, err
 		}
 		own, err := h.runningByService(ctx)
 		if err != nil {
 			return nil, err
 		}
-		for i, f := range a.Forwards {
+		for i, f := range list {
 			if f.Target == "" {
 				continue
 			}
 			to := netip.MustParseAddrPort(f.Target) // checkForwards parsed it
 			// The hub names the target; this server checks that it is that service's.
 			if !app.Contains(to.Addr()) || !own[f.Service][to.Addr()] {
-				a.Forwards[i].Target, refused[i] = "", true
+				list[i].Target, refused[portName{f.Proto, f.Port}] = "", true
 			}
 		}
 	}
-	if h.Forwarder == nil {
-		return nil, opErr(agent.CodeConflict, "public ports are not available on this server")
+	got, err := h.applyForwards(list, refuse, targets, a.Retry)
+	if err != nil {
+		return nil, err
 	}
-	got, err := h.Forwarder.Apply(a.Forwards, refuse, targets, a.Retry)
+	by := map[portName]PortStatus{}
+	for _, s := range got {
+		by[portName{s.Proto, s.Port}] = s
+	}
+	out := make([]PortStatus, len(a.Forwards))
+	for i, f := range a.Forwards {
+		name := portName{f.Proto, f.Port}
+		switch {
+		case bad[i] != "":
+			out[i] = PortStatus{Proto: f.Proto, Port: f.Port, State: PortRefused, Error: bad[i]}
+		case refused[name]:
+			out[i] = PortStatus{Proto: f.Proto, Port: f.Port, State: PortRefused, Error: "the address is not a running container of the app"}
+		default:
+			out[i] = by[name]
+		}
+	}
+	return PortsApplyResult{Ports: out}, nil
+}
+
+type portName struct {
+	proto string
+	port  int
+}
+
+// applyForwards gives the forwarder a checked list and remembers it. h.forwarded.mu is held.
+func (h *handlers) applyForwards(list []PortForward, refuse, targets []netip.Prefix, retry bool) ([]PortStatus, error) {
+	got, err := h.Forwarder.Apply(list, refuse, targets, retry)
 	if err != nil {
 		h.Log.Warn("the public ports could not be applied", "err", err)
 		return nil, opErr(agent.CodeConflict, "the public ports could not be applied")
 	}
-	for i := range got {
-		if refused[i] {
-			got[i].State, got[i].Error = PortRefused, "the address is not a running container of the app"
+	h.forwarded.last, h.forwarded.refuse, h.forwarded.targets = slices.Clone(list), refuse, targets
+	return got, nil
+}
+
+// closures is what of next can be done from what was checked before: ports that are gone
+// close, who may connect is next's, and a target is only one that is in last or none. No
+// port opens and no target moves here.
+func closures(last, next []PortForward) (out []PortForward, changed bool) {
+	out = []PortForward{}
+	for _, old := range last {
+		i := slices.IndexFunc(next, func(f PortForward) bool { return f.Proto == old.Proto && f.Port == old.Port })
+		if i < 0 {
+			changed = true
+			continue
 		}
+		f := next[i]
+		switch {
+		case f.Service != old.Service:
+			f.Target = ""
+		case f.Target != "":
+			f.Target = old.Target
+		}
+		changed = changed || f.Target != old.Target || f.Service != old.Service || f.Public != old.Public || !slices.Equal(f.Allow, old.Allow)
+		out = append(out, f)
 	}
-	return PortsApplyResult{Ports: got}, nil
+	return out, changed
 }
 
 // checkForwards is the boundary of ports_apply: the hub's list is not trusted to be sane.
-func (h *handlers) checkForwards(list []PortForward) error {
-	if len(list) > MaxPortForwards {
-		return opErr(agent.CodeInvalid, "at most %d forwarded ports", MaxPortForwards)
-	}
-	seen, ranges := map[string]bool{}, 0
-	for _, f := range list {
-		what := fmt.Sprintf("%s port %d", f.Proto, f.Port)
-		if f.Proto != "tcp" && f.Proto != "udp" {
-			return opErr(agent.CodeInvalid, "the protocol of a port is tcp or udp")
+// A bad entry is left out, so closed, with its reason by index; it stops no other port.
+func (h *handlers) checkForwards(list []PortForward) (good []PortForward, bad map[int]string) {
+	good, bad = []PortForward{}, map[int]string{}
+	seen, ranges := map[portName]bool{}, 0
+	for i, f := range list {
+		name := portName{f.Proto, f.Port}
+		why := ""
+		switch {
+		case f.Proto != "tcp" && f.Proto != "udp":
+			why = "the protocol of a port is tcp or udp"
+		case seen[name]:
+			why = "the port is listed twice"
+		case f.Public == (len(f.Allow) > 0):
+			why = "give a list of addresses or say that the port is public"
+		case ranges+len(f.Allow) > MaxPortRanges:
+			why = fmt.Sprintf("at most %d address ranges in all", MaxPortRanges)
 		}
-		if err := policy.ValidatePublicPort(f.Port, h.ReservedPorts...); err != nil {
-			return opErr(agent.CodePolicy, "%s: %v", what, err)
+		if err := policy.ValidatePublicPort(f.Port, h.ReservedPorts...); why == "" && err != nil {
+			why = err.Error()
 		}
-		if seen[what] {
-			return opErr(agent.CodeInvalid, "%s is listed twice", what)
-		}
-		seen[what] = true
-		if f.Target != "" {
-			if to, err := netip.ParseAddrPort(f.Target); err != nil || !to.Addr().Is4() || to.Port() == 0 {
-				return opErr(agent.CodeInvalid, "%s: the target is not an address and a port", what)
+		for _, a := range f.Allow {
+			if p, err := netip.ParsePrefix(a); why == "" && (err != nil || p.Bits() == 0 || p.Addr().Is4In6()) {
+				why = "an allowed range is not a range"
 			}
 		}
-		if ranges += len(f.Allow); ranges > MaxPortRanges {
-			return opErr(agent.CodeInvalid, "at most %d address ranges in all", MaxPortRanges)
+		if to, err := netip.ParseAddrPort(f.Target); why == "" && f.Target != "" && (err != nil || !to.Addr().Is4() || to.Port() == 0) {
+			why = "the target is not an address and a port"
 		}
+		if why != "" {
+			bad[i] = why
+			continue
+		}
+		seen[name], ranges = true, ranges+len(f.Allow)
+		good = append(good, f)
 	}
-	return nil
+	return good, bad
 }
 
-// refusedPeers are the subnets of every Docker network (no container may use a public
+// refusedPeers are the app subnet, the whole range project networks are made from (also
+// those made later), the subnets of every Docker network (no container may use a public
 // port), this server's own addresses and neverAPeer.
-func (h *handlers) refusedPeers(ctx context.Context) ([]netip.Prefix, error) {
+func (h *handlers) refusedPeers(ctx context.Context, app netip.Prefix) ([]netip.Prefix, error) {
 	nets, err := h.Docker.NetworkSubnetsAllFamilies(ctx)
 	if err != nil {
 		return nil, h.fail(ctx, agent.OpPortsApply, err)
 	}
-	out := neverAPeer()
+	out := append(neverAPeer(), app)
+	if h.ProjectPool.IsValid() {
+		out = append(out, h.ProjectPool)
+	}
 	for _, n := range nets {
 		out = append(append(out, n.Subnets...), n.Subnets6...)
 	}

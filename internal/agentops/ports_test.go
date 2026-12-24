@@ -34,14 +34,14 @@ func (f *fakeForwards) Read() []PortTrace {
 	return []PortTrace{{Proto: "tcp", Port: 5000, State: PortOpen, Active: 1}}
 }
 
-func portsRigOps(t *testing.T) (*rig, *fakeForwards) {
+func portsRigOps(t *testing.T, mods ...func(*Deps)) (*rig, *fakeForwards) {
 	fw := &fakeForwards{}
-	r := newRig(t, func(d *Deps) {
+	r := newRig(t, append([]func(*Deps){func(d *Deps) {
 		d.Forwarder, d.ReservedPorts = fw, []int{7443}
 		d.addrs = func() ([]netip.Addr, error) {
 			return []netip.Addr{netip.MustParseAddr("203.0.113.9"), netip.MustParseAddr("2001:db8::9")}, nil
 		}
-	})
+	}}, mods...)...)
 	app := netip.MustParsePrefix(testSubnet).Addr().As4()
 	for i, svc := range []string{"7", "8"} {
 		r.fd.containers = append(r.fd.containers, &fakeContainer{ID: strings.Repeat(svc, 64), Name: "c" + svc, State: "running",
@@ -84,29 +84,35 @@ func TestPortsApplyChecksTheTargetAndWhoIsRefused(t *testing.T) {
 	}
 }
 
-func TestPortsApplyRefusesABadList(t *testing.T) {
+// A bad entry gets its own result and stays closed; it stops no other port.
+func TestPortsApplyRefusesABadEntryAlone(t *testing.T) {
 	r, fw := portsRigOps(t)
+	udp := forward(5000, 7, "")
+	udp.Proto = "icmp"
+	nobody := forward(5000, 7, "")
+	nobody.Public = false
+	everyone := forward(5000, 7, "")
+	everyone.Public, everyone.Allow = false, []string{"0.0.0.0/0"}
+	for name, x := range map[string]PortForward{
+		"a low port": forward(80, 7, ""), "ServerDock's port": forward(7443, 7, ""), "another protocol": udp,
+		"a name as a target": forward(5000, 7, "example.com:80"), "no port": forward(5000, 7, "10.0.0.1:0"),
+		"nobody may connect": nobody, "everyone as a range": everyone,
+	} {
+		got, err := r.cl.PortsApply(context.Background(), []PortForward{x, forward(5001, 7, "")}, false)
+		if err != nil || got[0].State != PortRefused || got[0].Error == "" || got[1].State != PortWaiting || len(fw.got) != 1 || fw.got[0].Port != 5001 {
+			t.Errorf("%s: %+v %v %+v", name, got, err, fw.got)
+		}
+	}
+	got, err := r.cl.PortsApply(context.Background(), []PortForward{forward(5000, 7, ""), forward(5000, 8, "")}, false)
+	if err != nil || got[0].State != PortWaiting || got[1].State != PortRefused || len(fw.got) != 1 || fw.got[0].Service != 7 {
+		t.Error("twice:", got, err, fw.got)
+	}
 	many := []PortForward{}
 	for i := range MaxPortForwards + 1 {
 		many = append(many, forward(5000+i, 7, ""))
 	}
-	udp := forward(5000, 7, "")
-	udp.Proto = "icmp"
-	for name, list := range map[string][]PortForward{
-		"too many":           many,
-		"a low port":         {forward(80, 7, "")},
-		"ServerDock's port":  {forward(7443, 7, "")},
-		"twice":              {forward(5000, 7, ""), forward(5000, 8, "")},
-		"another protocol":   {udp},
-		"a name as a target": {forward(5000, 7, "example.com:80")},
-		"no port":            {forward(5000, 7, "10.0.0.1:0")},
-	} {
-		if _, err := r.rawCall(agent.OpPortsApply, PortsApplyArgs{Forwards: list}); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
-	if fw.got != nil {
-		t.Error("the forwarder was reached:", fw.got)
+	if _, err := r.rawCall(agent.OpPortsApply, PortsApplyArgs{Forwards: many}); err == nil {
+		t.Error("too many ports were accepted")
 	}
 }
 
@@ -127,5 +133,41 @@ func TestPortsCloseWorksWithoutDocker(t *testing.T) {
 	}
 	if got, err := r.cl.PortsRead(context.Background()); err != nil || len(got) != 1 || got[0].Active != 1 {
 		t.Fatal(got, err)
+	}
+}
+
+// With another port open and Docker not answering, a port still closes and an allowlist
+// still narrows, to what was checked before; no target moves.
+func TestPortsCloseAndNarrowWhileDockerFails(t *testing.T) {
+	r, fw := portsRigOps(t)
+	mine, other := r.fd.containers[0].IP+":80", r.fd.containers[1].IP+":80"
+	a, b := forward(5000, 7, mine), forward(5001, 8, other)
+	if _, err := r.cl.PortsApply(context.Background(), []PortForward{a, b}, false); err != nil {
+		t.Fatal(err)
+	}
+	r.fd.netFails, r.fd.down = true, true
+	b.Public, b.Allow, b.Target = false, []string{"192.0.2.7/32"}, "10.250.9.9:80"
+	if _, err := r.cl.PortsApply(context.Background(), []PortForward{b}, false); err == nil {
+		t.Fatal("the new target was not checked")
+	}
+	if len(fw.got) != 1 || fw.got[0].Port != 5001 || fw.got[0].Public || !slices.Equal(fw.got[0].Allow, b.Allow) || fw.got[0].Target != other {
+		t.Fatalf("%+v", fw.got)
+	}
+	if len(fw.refuse) == 0 || len(fw.targets) != 1 {
+		t.Error("without the last refused ranges:", fw.refuse, fw.targets)
+	}
+}
+
+// The whole range project networks are made from is refused, also the ones not made yet.
+func TestPortsRefuseTheProjectPool(t *testing.T) {
+	fw := &fakeForwards{}
+	r, _ := portsRigOps(t, func(d *Deps) { d.Forwarder, d.ProjectPool = fw, netip.MustParsePrefix("10.251.0.0/16") })
+	if _, err := r.cl.PortsApply(context.Background(), []PortForward{forward(5000, 7, r.fd.containers[0].IP+":80")}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"10.251.0.0/16", testSubnet} {
+		if !slices.Contains(fw.refuse, netip.MustParsePrefix(want)) {
+			t.Error(want, "is not refused:", fw.refuse)
+		}
 	}
 }

@@ -60,6 +60,9 @@ type Deps struct {
 	DatabaseAccess func(context.Context) (bool, error)
 	// Forwarder opens the public ports (plan 0043, D); the server's own agent only.
 	Forwarder Forwarder
+	// ProjectPool is the range project networks are made from: its addresses may never
+	// use a public port.
+	ProjectPool netip.Prefix
 	// AppSubnet returns the recorded app subnet (meta.app_subnet), or "" while
 	// none is recorded. proxy_apply calls it on every request that carries an
 	// upstream and checks the upstreams against it, with no Docker call. It must
@@ -166,7 +169,7 @@ type handlers struct {
 	// applyMu serialises proxy_apply from the proxy's load to the saved file.
 	applyMu sync.Mutex
 	// ports and ipv6 are the state of plan 0043's tracks D (ports.go) and E (network6.go).
-	forwarder forwarderState
+	forwarded portState
 	ipv6      ipv6State
 }
 

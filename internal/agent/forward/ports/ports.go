@@ -30,6 +30,7 @@ type Server struct {
 
 	mu     sync.Mutex // one Apply at a time; guards status and open
 	status []agentops.PortStatus
+	cfg    map[portName]agentops.PortForward // what the forwarder enforces
 	open   bool
 }
 
@@ -80,7 +81,10 @@ func (s *Server) Apply(forwards []agentops.PortForward, refuse, targets []netip.
 		out[i] = agentops.PortStatus{Proto: string(g.Proto), Port: int(g.Port), State: g.State, Error: g.Error}
 		open = open || g.State == forward.StateOpen
 	}
-	s.status = out
+	s.status, s.cfg = out, map[portName]agentops.PortForward{}
+	for _, f := range forwards {
+		s.cfg[portName{f.Proto, f.Port}] = f
+	}
 	if open != s.open && s.onOpen != nil {
 		s.onOpen(open)
 	}
@@ -98,8 +102,9 @@ func (s *Server) Read() []agentops.PortTrace {
 	}
 	out := make([]agentops.PortTrace, 0, len(s.status))
 	for _, st := range s.status {
-		x := stats[portName{st.Proto, st.Port}]
-		t := agentops.PortTrace{Proto: st.Proto, Port: st.Port, State: st.State, Error: st.Error, Active: x.Active, Counts: x.Counts, Dropped: x.Dropped}
+		x, f := stats[portName{st.Proto, st.Port}], s.cfg[portName{st.Proto, st.Port}]
+		t := agentops.PortTrace{Proto: st.Proto, Port: st.Port, State: st.State, Error: st.Error,
+			Service: f.Service, Public: f.Public, Allow: f.Allow, Active: x.Active, Counts: x.Counts, Dropped: x.Dropped}
 		for _, seen := range x.Last {
 			t.Last = append(t.Last, agentops.PortSeen{Addr: seen.Addr.String(), Result: seen.Result, At: seen.At})
 		}

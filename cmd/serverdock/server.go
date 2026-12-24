@@ -874,7 +874,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	// M7b: state backups, the housekeeping job and the self-update (plan 0010).
 	reg.SetWriteGate(gate.Closed)
-	maint = &maintenance{data: cfg.Data, version: version, st: st, jobs: jobStore, sched: sched, log: log, now: time.Now, boot: upd, box: box}
+	maint = &maintenance{data: cfg.Data, version: version, st: st, jobs: jobStore, sched: sched, log: log, now: time.Now, boot: upd, box: box, portProblems: routes.PortProblems}
 	maint.upd = &updater{Data: cfg.Data, Version: version, Floor: floor, BaseURL: cfg.ReleaseBaseURL, HTTP: cfg.update.HTTP, Keys: cfg.update.Keys,
 		RootKeys: cfg.update.RootKeys, DB: st, Jobs: jobStore, Sched: sched, Gate: gate, Exit: stopForUpdate, Log: log,
 		SelfCheck: cfg.update.SelfCheck, Wait: cfg.update.Wait, Poll: cfg.update.Poll, OnDeferred: maint.noteDeferred,
@@ -1046,7 +1046,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 	}
 	routes.ProjectPool = pool // plan 0040
-	projects := deploy.NewProjectNets(deploy.ProjectNetsConfig{DB: st, Instance: installID, Ops: opsClient, Docker: docker, Pool: pool, Log: log})
+	// Plan 0043: ports that need a person, and no retry once the server stops.
+	routes.PortAlerts = alertEngine
+	defer routes.StopPorts()
+	projects := deploy.NewProjectNets(deploy.ProjectNetsConfig{DB: st, Instance: installID, Ops: opsClient, Docker: docker, Pool: pool, Log: log, Made: routes.ResendPorts})
 	projectLocks := &deploy.ProjectLocks{}
 	// Deploy logs (step 11): the tail of a container's output is kept before it is removed.
 	logs := &deploy.DeployLogs{Root: filepath.Join(cfg.Data, "deploy-logs"), DB: st, Src: localLogs{h: h}, Log: log, Secrets: secrets.For}
@@ -1217,7 +1220,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	forwarder := publicPorts(alertEngine, ports.Options{Log: log})
 	defer forwarder.Close()
-	ops, err := localOps(docker, installID, cfg.Data, cfg.AppIPv6, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, dirs, guard, forwarder, func(ctx context.Context) (bool, error) { return deploy.DatabaseAccessOpen(ctx, st.R) }, log)
+	ops, err := localOps(docker, installID, cfg.Data, cfg.AppIPv6, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, dirs, guard, forwarder, projectRange(pool), func(ctx context.Context) (bool, error) { return deploy.DatabaseAccessOpen(ctx, st.R) }, log)
 	if err != nil {
 		return err
 	}
@@ -1523,4 +1526,12 @@ func agentConnectURL(sans []string, listen string) string {
 		return ""
 	}
 	return "wss://" + net.JoinHostPort(sans[0], port) + agent.ConnectPath
+}
+
+// projectRange is the range project networks are made from: --project-pool or the default.
+func projectRange(pool netip.Prefix) netip.Prefix {
+	if pool.IsValid() {
+		return pool
+	}
+	return netip.MustParsePrefix(deploy.DefaultPool)
 }
