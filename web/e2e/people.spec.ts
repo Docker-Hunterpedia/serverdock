@@ -1,5 +1,5 @@
 import { request, type Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, tabToElement, target, test } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, tabToElement, target, test, expectDialogStart } from './fixtures';
 import { deployFixture, mockAction, mockActivity, mockServiceDetail, seedService, serviceFixture } from './seed';
 import { PASSWORD, totp, type Admin, type TestServer } from './server';
 
@@ -128,7 +128,7 @@ test('Role change, sign out and removal by the typed name, with a fresh code whe
 	const opener = page.getByRole('button', { name: 'Remove… bob' });
 	await opener.click();
 	const dialog = page.getByRole('dialog', { name: 'Remove bob?' });
-	await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+	await expectDialogStart(dialog);
 	await expect(dialog).toContainText('change the ones that matter.');
 	await dialog.getByRole('textbox').fill('Bob');
 	await dialog.getByRole('textbox').press('Enter');

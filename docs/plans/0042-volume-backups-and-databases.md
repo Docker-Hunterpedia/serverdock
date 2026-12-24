@@ -133,7 +133,7 @@ As built (track A): the form says "up to 160 GB per copy". The estimate of a dat
 ### Local disk
 
 - **Default folder:** `DATA/backups/local`, 0700, files 0600. It works without any setup.
-- **Another disk:** only below a directory given on the server with `--backup-root <dir>` (repeatable). The panel cannot name a free path. The bind-root rules judge it at start and before each use. A bind root and a backup root may not contain each other.
+- **Another disk:** only below a directory given on the server with `--backup-root <dir>` (repeatable). The panel cannot name a free path. The bind-root rules judge it at start and before each use. **As built:** a root that fails them at start is left out until the next start, with a line in Needs attention, and ServerDock starts: a disk that is missing at boot must not take every site offline. Roots that contradict each other still refuse the start. A bind root and a backup root may not contain each other.
 - The systemd unit has `ProtectSystem=strict`, so the directory also needs `ReadWritePaths=`. The guide gives the drop-in, and a failed test write says so.
 - **Every file is opened through `os.Root`**, so no key and no symlink leaves the folder.
 - **A disk that is not mounted:** the folder holds a marker with the target's random id. Without it **every** operation answers "could not tell": nothing is written, no copy is marked gone, nothing is pruned. "The folder is there but the marker is not. Is the disk mounted?"
@@ -408,7 +408,7 @@ None needs a password. **The limit for databases is 10 minutes, also for existin
 | Redis | 7.4 → 8.8 (`8.8.6-alpine`) | Same user and folder. Redis 8 adds the AGPLv3 as a choice of licence |
 | MongoDB, ClickHouse | nothing | Not part of `convert`, see Out of scope |
 
-**A managed database never starts with an image of another major version on its present volume.** The check is made when a deploy is queued (`services.deploy`, automatic updates, `services.rollback`) and **again when it runs, under the service's lock**, beside the volume check in B. It compares the image with `databases.engine_version`. Only a deploy with `Snapshot.Switch` may differ. The second check catches a rollback after an undo: 9.7 was live once, but today's volume is 8.4's, and MySQL would convert it for good. If the image's or the database's version is unknown, the deploy is allowed with a note, as for backups.
+**A managed database never starts with an image of another major version on its present volume.** The check is made when a deploy is queued (`services.deploy`, automatic updates, `services.rollback`) and **again when it runs, under the service's lock**, beside the volume check in B. It compares the image with `databases.engine_version`. Only a deploy with `Snapshot.Switch` may differ. The second check catches a rollback after an undo: 9.7 was live once, but today's volume is 8.4's, and MySQL would convert it for good. The tag only refuses early. After the pull and before the running version stops, the version is read from the image's own configuration (`PG_MAJOR`, `MYSQL_VERSION`, `REDIS_VERSION`, `MONGO_VERSION`, and for ClickHouse the label `com.clickhouse.build.version`), so a floating tag or a digest cannot disguise it. Where the data's version is known and the image does not say its own, the deploy is refused, unless the image is the very one that runs now. Where the data's version is unknown (the database was already on a custom image), the deploy is allowed.
 
 ### Before the upgrade
 

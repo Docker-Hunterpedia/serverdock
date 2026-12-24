@@ -391,6 +391,10 @@ func validInput(name string) string {
 		return `{"service":"p/x","image_ref":"nginx"}`
 	case "services.set_public_port":
 		return `{"service":"p/x","public_port":9000}`
+	case "ports.set":
+		return `{"service":"p/x","proto":"tcp","public_port":9000,"container_port":80,"public":true}`
+	case "ports.close", "ports.confirm", "ports.activity":
+		return `{"service":"p/x","proto":"tcp","public_port":9000}`
 	case "services.delete_result":
 		return `{"job":1}`
 	// M7b (plan 0010).
@@ -475,7 +479,7 @@ func validInput(name string) string {
 		return `{"id":1,"name":"n"}`
 	case "backups.schedule_set":
 		return `{"service":"p/x","schedule":"@daily"}`
-	case "backups.list", "backups.run", "backups.test_restore":
+	case "backups.list", "backups.run", "backups.test_restore", "databases.upgrade_check", "databases.upgrade_try", "databases.upgrade", "databases.upgrade_undo":
 		return `{"service":"p/x"}`
 	case "backups.restore":
 		return `{"service":"p/x","backup":1}`
@@ -614,8 +618,12 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 429
 					case "domains.check", "certificates.get":
 						want = 503 // the fixture has no checker or domain store: an authorised call says "unavailable"
+					case "ports.activity":
+						want = 404 // the fixture has no forwarded port
 					case "certificates.inspect":
 						want = 400 // the matrix has no certificate to read: the allowed call is refused as invalid input
+					case "databases.upgrade_check":
+						want = 409 // the fixture's database has no known version
 					}
 				}
 				if want >= 200 && want < 300 && !runsForReal(info) {

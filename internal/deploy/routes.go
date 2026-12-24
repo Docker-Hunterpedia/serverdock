@@ -371,6 +371,8 @@ type Routes struct {
 	// ProjectPool is --project-pool, on this server's routes: no trusted proxy of an app may
 	// be in it. Set before the first apply.
 	ProjectPool netip.Prefix
+	// PortAlerts, when set, is told about public ports that need a person.
+	PortAlerts PortAlerts
 }
 
 // NewRoutes returns a Routes. Nothing is applied until Sync (or Replace-style
@@ -379,7 +381,12 @@ func NewRoutes(db *store.Store, px RouteApplier, log *slog.Logger) *Routes {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Routes{db: db, px: px, log: log, lock: make(chan struct{}, 1), overrides: map[int64]Override{}, lastHash: hashRoutes(nil), failed: map[int]bool{}}
+	r := &Routes{db: db, px: px, log: log, lock: make(chan struct{}, 1), overrides: map[int64]Override{}, lastHash: hashRoutes(nil), failed: map[int]bool{}}
+	// Only this server's own client can open ports; an enrolled server's applier cannot.
+	if a, ok := px.(PortsAgent); ok {
+		r.enablePorts(a)
+	}
+	return r
 }
 
 // NewServerRoutes is NewRoutes for an enrolled server: its own route lock, state map and
@@ -397,6 +404,7 @@ func (r *Routes) ForgetApplied(ctx context.Context) {
 		return
 	}
 	r.lastHash = ""
+	r.ports.unknown = len(r.ports.sent)+len(r.ports.unsure) > 0
 	r.forgetGuards()
 	r.release()
 }
@@ -626,7 +634,11 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	}
 	if err == nil {
 		after(ctx)
-		if perr := r.portsAfter(ctx); perr != nil {
+		// A retry of the routes also tries the ports that could not be opened.
+		r.ports.retry = retry
+		perr := r.portsAfter(ctx)
+		r.ports.retry = false
+		if perr != nil {
 			r.log.Warn("the public ports could not be sent", "err", perr.Error())
 		}
 	}

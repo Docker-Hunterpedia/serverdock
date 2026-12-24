@@ -4,7 +4,8 @@ import type ConfirmDialog from './ConfirmDialog.svelte';
 import { ApiError, runAction, withStepUp } from './api';
 import type { components } from './api-types';
 import { missingLines, withoutApiHint } from './environments';
-import { actionMessage } from './services';
+import { hasShape, shapeWords } from './processes';
+import { actionMessage, getService } from './services';
 
 export type Promoted = components['schemas']['ServicesPromoteOutput'];
 type Diff = components['schemas']['EnvironmentsDiffOutput'];
@@ -57,6 +58,10 @@ export async function promoteFlow(f: PromoteFlow): Promise<void> {
 		lock();
 	}
 	if (!f.here()) return;
+	// The target keeps its own copies and workers (plan 0043): a difference is said before, not found after.
+	const shapes = await differentShapes(f.from, f.to);
+	if (!f.here()) return;
+	warnings = [...warnings, ...shapes];
 	const lines = [
 		`${f.to} deploys the image that ${f.from} runs now: ${f.image} (deploy #${f.number}). Nothing is built or pulled again.`,
 		'It keeps its own variables, files, limits, volumes and domains. Its health check decides whether the new version takes over.'
@@ -80,6 +85,16 @@ export async function promoteFlow(f: PromoteFlow): Promise<void> {
 	if (!f.here()) return;
 	if (ok) await send(f, true);
 	else f.cancelled();
+}
+
+async function differentShapes(from: string, to: string): Promise<string[]> {
+	try {
+		const [a, b] = await Promise.all([getService(from), getService(to)]);
+		if ((!hasShape(a) && !hasShape(b)) || shapeWords(a) === shapeWords(b)) return [];
+		return [`${to} keeps its own copies and workers (${shapeWords(b)}), which differ from those of ${from} (${shapeWords(a)}). They are not copied over.`];
+	} catch {
+		return [`ServerDock could not compare the copies and workers of ${from} and ${to}. Check them yourself before you go on.`];
+	}
 }
 
 /** Returns the server's reason when it asks to confirm that the program may be another one. */

@@ -89,6 +89,7 @@ var m10bExcluded = []struct{ Strategy, Point, Reason string }{
 	// agent like a pull does, and its own tests cover a lost connection and an interrupted run.
 	{"both", "before_deploy:before", "the same state as check:after: nothing was started or stopped yet"},
 	{"both", "before_deploy:after", "the same state as the next point (maintenance:before or start:before); no op between them"},
+	{"both", "data_commit:after", "only a deploy that switches a database's data reaches it, on the control plane's own server; TestIntegrationUpgradeKillNine kills there"},
 	{"both", "after_deploy:before", "after the commit: whatever happens is a warning on a deploy that succeeded"},
 	{"both", "after_deploy:after", "after the job's last op, as stop_old:after"},
 	// Plan 0043: only a static site's deploy publishes files. It has its own run with the

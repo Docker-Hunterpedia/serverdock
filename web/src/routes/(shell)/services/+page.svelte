@@ -282,7 +282,7 @@
 							<a href={servicePath(r)} class:long-name={r.name.length > 16}>{r.name}</a>
 							<span class="sl ell"><code>{r.image_ref}</code></span>
 						{:else if key === 'state'}
-							<StateBadge state={r.state} />
+							<StateBadge state={r.state} instances={r.instances} />
 							{#if r.oom}<span class="sl oom"><b>Out of memory {timeOfDay(r.oom.at)}</b></span>{/if}
 							{#if r.server && r.server !== 'local'}<span class="sl" data-testid="svc-server">on <a href={serverPath(r.server)}>{r.server}</a>{#if r.server_status && r.server_status !== 'connected'}{' · '}<span class="nw">{statusMark(r.server_status).word}</span>: its state may be out of date{/if}</span>{/if}
 						{:else if key === 'address'}

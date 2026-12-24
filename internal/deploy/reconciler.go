@@ -154,6 +154,9 @@ type Reconciler struct {
 	dockerEnded bool  // sticky: a session ended on the events call returning, until the next OnConnected
 	applyErr    error // why serverSync could not apply an enrolled server's routes
 
+	retryMu sync.Mutex
+	retries map[int64]*helperRetry // services whose helper is stuck (retryLater)
+
 	up      atomic.Bool // the events stream is open and the resync after it has finished
 	synced  atomic.Bool // the first resync has finished (never goes back)
 	loaded  atomic.Bool // a Load of the state map and the routes has worked since the start (until then the resync retries failed ports)

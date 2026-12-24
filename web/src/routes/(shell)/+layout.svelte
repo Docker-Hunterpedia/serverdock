@@ -218,7 +218,7 @@
 <div class="shell" class:rail>
 	<header class="bar" bind:this={barEl}>
 		{#if bar.title}
-			<div class="brand"><Logo /><p class="bar-title">{bar.title}</p>{#if bar.state}<span aria-hidden="true"><StateBadge state={bar.state} /></span>{/if}</div>
+			<div class="brand"><Logo /><p class="bar-title">{bar.title}</p>{#if bar.state}<span aria-hidden="true"><StateBadge state={bar.state} instances={bar.instances} /></span>{/if}</div>
 		{:else}
 			<span class="brand"><Logo /> ServerDock</span>
 		{/if}

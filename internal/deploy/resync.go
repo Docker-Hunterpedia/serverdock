@@ -735,6 +735,53 @@ func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
 	}
 }
 
+// helperRetryAfter is the first wait before a helper that could not be removed is tried again;
+// each next one is twice as long, up to ten times it (a variable so a test can shorten it).
+var helperRetryAfter = time.Minute
+
+func nextHelperRetry(last time.Duration) time.Duration {
+	return min(max(2*last, helperRetryAfter), 10*helperRetryAfter)
+}
+
+// helperRetry is one service whose helper is stuck.
+type helperRetry struct {
+	wait  time.Duration
+	armed bool // a timer is running
+}
+
+// retryLater asks for another resync of a service whose helper is stuck: deploys and restarts
+// are refused meanwhile, so often no job would ask. One timer per service, only while it is
+// stuck.
+func (rc *Reconciler) retryLater(service int64) {
+	rc.retryMu.Lock()
+	defer rc.retryMu.Unlock()
+	r := rc.retries[service]
+	if r == nil {
+		r = &helperRetry{}
+		if rc.retries == nil {
+			rc.retries = map[int64]*helperRetry{}
+		}
+		rc.retries[service] = r
+	}
+	if r.armed {
+		return
+	}
+	r.wait, r.armed = nextHelperRetry(r.wait), true
+	time.AfterFunc(r.wait, func() {
+		rc.retryMu.Lock()
+		r.armed = false
+		rc.retryMu.Unlock()
+		rc.ResyncService(service)
+	})
+}
+
+// helperWent forgets the waits of a service whose helpers are gone.
+func (rc *Reconciler) helperWent(service int64) {
+	rc.retryMu.Lock()
+	defer rc.retryMu.Unlock()
+	delete(rc.retries, service)
+}
+
 func (rc *Reconciler) routeAfterStart(ctx context.Context, c Container) {
 	rc.routeErr(rc.cfg.Routes.SetContainer(ctx, c))
 }
@@ -752,9 +799,11 @@ func (p *pass) start(sv *rsvc) (ok, blocked bool) {
 		}); err != nil {
 			p.rc.cfg.Log.Warn("the service's attention flag could not be written", "service", sv.id, "err", err.Error())
 		}
+		p.rc.retryLater(sv.id)
 		sv.attention = "" // the caller must not replace the flag just written
 		return false, true
 	}
+	p.rc.helperWent(sv.id)
 	raw, _ := json.Marshal(FinishDeployIn{Service: sv.id, Deploy: sv.active})
 	if _, err := p.rc.cfg.Act.Invoke(p.ctx, ActionFinishDeploy, raw, actions.Options{}); err != nil {
 		p.noteErr(sv.id, err)

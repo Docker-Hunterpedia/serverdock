@@ -72,57 +72,11 @@ type prepared struct {
 }
 
 func (r *Runner) prepare(ctx context.Context, service, backup int64) (prepared, error) {
+	p, live, err := r.prepareTarget(ctx, service, backup)
+	if err != nil {
+		return p, err
+	}
 	d := r.d
-	var p prepared
-	info, err := databases.Lookup(ctx, d.DB.R, service)
-	if err != nil {
-		return p, errors.New("the database no longer exists")
-	}
-	p.info = info
-	// The target is the one the row already names: from then on it cannot be moved.
-	// (backup 0: a restore, which writes no copy and only needs to know there is one.)
-	var t target
-	var tid sql.NullInt64
-	if backup > 0 {
-		if err := d.DB.R.QueryRowContext(ctx, `SELECT target_id FROM backups WHERE id = ?`, backup).Scan(&tid); err != nil {
-			return p, err
-		}
-	}
-	switch {
-	case tid.Valid:
-		t, err = d.targetByID(ctx, tid.Int64)
-	case backup == 0:
-		t, err = d.targetFor(ctx, service)
-	default:
-		if _, err = d.targetFor(ctx, service); err == nil {
-			err = errors.New("the backup target changed while the backup started: run it again")
-		}
-	}
-	if err != nil {
-		return p, err
-	}
-	if err := d.ensurePlaced(ctx, &t); err != nil {
-		return p, errors.New(d.clean(err, t.secret()))
-	}
-	if err := d.checkRoom(ctx, t, service); err != nil {
-		return p, err
-	}
-	p.target = t
-	live, err := deploy.Live(ctx, d.DB, d.Box, service)
-	if errors.Is(err, deploy.ErrNotLive) {
-		return p, errors.New("the database has no live version: deploy it first")
-	}
-	if err != nil {
-		return p, errors.New("the database's variables cannot be read")
-	}
-	p.env = live.Env
-	secrets := []string{t.secret()}
-	for _, v := range live.Env {
-		if len(v) >= 8 {
-			secrets = append(secrets, v)
-		}
-	}
-	p.rd = redact.New(secrets...)
 	if d.Ops == nil {
 		return p, errors.New("the local agent is not available")
 	}
@@ -145,6 +99,64 @@ func (r *Runner) prepare(ctx context.Context, service, backup int64) (prepared, 
 		return p, errors.New("the database's live container is not running")
 	}
 	return p, nil
+}
+
+// prepareTarget is prepare without the live container: the database, the target and the
+// variables.
+func (r *Runner) prepareTarget(ctx context.Context, service, backup int64) (prepared, deploy.LiveVersion, error) {
+	d := r.d
+	var p prepared
+	var live deploy.LiveVersion
+	info, err := databases.Lookup(ctx, d.DB.R, service)
+	if err != nil {
+		return p, live, errors.New("the database no longer exists")
+	}
+	p.info = info
+	// The target is the one the row already names: from then on it cannot be moved.
+	// (backup 0: a restore, which writes no copy and only needs to know there is one.)
+	var t target
+	var tid sql.NullInt64
+	if backup > 0 {
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT target_id FROM backups WHERE id = ?`, backup).Scan(&tid); err != nil {
+			return p, live, err
+		}
+	}
+	switch {
+	case tid.Valid:
+		t, err = d.targetByID(ctx, tid.Int64)
+	case backup == 0:
+		t, err = d.targetFor(ctx, service)
+	default:
+		if _, err = d.targetFor(ctx, service); err == nil {
+			err = errors.New("the backup target changed while the backup started: run it again")
+		}
+	}
+	if err != nil {
+		return p, live, err
+	}
+	if err := d.ensurePlaced(ctx, &t); err != nil {
+		return p, live, errors.New(d.clean(err, t.secret()))
+	}
+	if err := d.checkRoom(ctx, t, service); err != nil {
+		return p, live, err
+	}
+	p.target = t
+	live, err = deploy.Live(ctx, d.DB, d.Box, service)
+	if errors.Is(err, deploy.ErrNotLive) {
+		return p, live, errors.New("the database has no live version: deploy it first")
+	}
+	if err != nil {
+		return p, live, errors.New("the database's variables cannot be read")
+	}
+	p.env = live.Env
+	secrets := []string{t.secret()}
+	for _, v := range live.Env {
+		if len(v) >= 8 {
+			secrets = append(secrets, v)
+		}
+	}
+	p.rd = redact.New(secrets...)
+	return p, live, nil
 }
 
 // The scripts of MongoDB and ClickHouse (plan 0042). They are constants: what differs comes
@@ -292,19 +304,11 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	if err != nil {
 		return 0, err
 	}
-	// The row comes first and names its target in the same statement, so that a target
-	// that is removed or moved now sees this copy.
-	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at, target_id, engine_version) VALUES (?, ?, ?, ?, 'running', ?, ?, ?,
-		COALESCE((SELECT target_id FROM databases WHERE service_id = ?), (SELECT id FROM backup_targets WHERE is_default = 1)), NULLIF(?, ''))`,
-		service, ref, engine, kind, key, jobID, now.UTC().Format(timeLayout), service, version)
+	id, err := d.insertBackup(ctx, service, ref, engine, kind, key, version, jobID, now)
 	if err != nil {
 		return 0, err
 	}
-	id, _ := res.LastInsertId()
-	fail := func(msg string) (int64, error) {
-		_, _ = d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE backups SET state = 'failed', error = ?, finished_at = ? WHERE id = ?`, agent.CleanText(msg, 500), d.Now().UTC().Format(timeLayout), id)
-		return id, errors.New(msg)
-	}
+	fail := d.failBackup(ctx, id)
 	p, perr := r.prepare(ctx, service, id)
 	if perr != nil {
 		return fail(perr.Error())
@@ -322,19 +326,12 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	if kind == "pre_restore" && p.info.Engine == databases.ClickHouse {
 		spec.Env = append(spec.Env, "SD_CREATE=1")
 	}
-	var dataKey [32]byte
-	if _, err := rand.Read(dataKey[:]); err != nil {
-		return fail("no randomness for the data key")
-	}
-	if d.Box == nil {
-		return fail("the master key is not loaded")
-	}
-	wrapped, err := d.Box.Seal("backups/"+key, dataKey[:])
+	dataKey, wrapped, err := d.newDataKey(key)
 	if err != nil {
-		return fail("the data key could not be sealed")
+		return fail(err.Error())
 	}
 	args := agentops.BackupArgs{Container: p.container, Service: service, Target: p.target.Args, Key: key, Estimate: d.lastSize(ctx, service),
-		DataKey: base64.StdEncoding.EncodeToString(dataKey[:]), Wrapped: base64.StdEncoding.EncodeToString(wrapped), Dump: spec}
+		DataKey: dataKey, Wrapped: wrapped, Dump: spec}
 	out, err := d.Ops.BackupRun(ctx, args)
 	if err != nil {
 		return fail("the backup failed: " + r.clean(p, err))
@@ -345,9 +342,47 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 		r.deleteObject(context.WithoutCancel(ctx), p.target, key)
 		return fail("the backup was uploaded but did not verify, so it was deleted: " + r.clean(p, err))
 	}
-	if _, err := d.DB.W.ExecContext(ctx, `UPDATE backups SET state = 'verified', dump_bytes = ?, dump_sha256 = ?, raw_bytes = ?, stored_bytes = ?, finished_at = ? WHERE id = ?`,
-		out.DumpBytes, out.DumpSHA256, out.RawBytes, out.StoredBytes, d.Now().UTC().Format(timeLayout), id); err != nil {
-		return id, err
+	return id, d.verifiedBackup(ctx, id, out)
+}
+
+// insertBackup records a copy that is about to be made. The row comes first and names its
+// target in the same statement, so that a target that is removed or moved now sees this copy.
+func (d *Deps) insertBackup(ctx context.Context, service int64, ref, engine, kind, key, version string, job any, now time.Time) (int64, error) {
+	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at, target_id, engine_version) VALUES (?, ?, ?, ?, 'running', ?, ?, ?,
+		COALESCE((SELECT target_id FROM databases WHERE service_id = ?), (SELECT id FROM backup_targets WHERE is_default = 1)), NULLIF(?, ''))`,
+		service, ref, engine, kind, key, job, now.UTC().Format(timeLayout), service, version)
+	if err != nil {
+		return 0, err
 	}
-	return id, nil
+	return res.LastInsertId()
+}
+
+// failBackup marks the row failed and returns it with the reason as the error.
+func (d *Deps) failBackup(ctx context.Context, id int64) func(string) (int64, error) {
+	return func(msg string) (int64, error) {
+		_, _ = d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE backups SET state = 'failed', error = ?, finished_at = ? WHERE id = ?`, agent.CleanText(msg, 500), d.Now().UTC().Format(timeLayout), id)
+		return id, errors.New(msg)
+	}
+}
+
+// newDataKey is a fresh data key and the same key sealed by the master key, both base64.
+func (d *Deps) newDataKey(key string) (dataKey, wrapped string, err error) {
+	var k [32]byte
+	if _, err := rand.Read(k[:]); err != nil {
+		return "", "", errors.New("no randomness for the data key")
+	}
+	if d.Box == nil {
+		return "", "", errors.New("the master key is not loaded")
+	}
+	w, err := d.Box.Seal("backups/"+key, k[:])
+	if err != nil {
+		return "", "", errors.New("the data key could not be sealed")
+	}
+	return base64.StdEncoding.EncodeToString(k[:]), base64.StdEncoding.EncodeToString(w), nil
+}
+
+func (d *Deps) verifiedBackup(ctx context.Context, id int64, out agentops.BackupResult) error {
+	_, err := d.DB.W.ExecContext(ctx, `UPDATE backups SET state = 'verified', dump_bytes = ?, dump_sha256 = ?, raw_bytes = ?, stored_bytes = ?, finished_at = ? WHERE id = ?`,
+		out.DumpBytes, out.DumpSHA256, out.RawBytes, out.StoredBytes, d.Now().UTC().Format(timeLayout), id)
+	return err
 }

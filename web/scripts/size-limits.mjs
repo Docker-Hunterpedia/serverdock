@@ -183,7 +183,23 @@ export const JS_TRACKS = {
 	volumeBackups: 6_100,
 	// Large text on a small screen (cards, usage rows and tables wrap instead of overflowing): under 50 B over the allowance, rounded
 	// up to 100 B; the maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
-	largeText: 100
+	largeText: 100,
+	// Plan 0042 D4 (upgrading a database and the way back, the convert stage of its deploy, switching a database's volume):
+	// measured +3,204 B (470,835 -> 474,039 B), rounded up to 3,200 B plus the unused rest of the tracks above. Lazy route chunks.
+	databaseUpgrade: 3_300,
+	// Plan 0042 B and D (the app being down and the last restore on a volume's card, the server's notes as lists): measured
+	// +618 B (474,039 -> 474,657 B), rounded up to 700 B. Lazy route chunks.
+	volumeRestoreNotes: 700,
+	// Plan 0042 D4 (the server's lines before an upgrade, an undo and a switch; a change under way, a try that did not pass, the
+	// open-database warning; the accessibility fixes of those screens): measured +586 B (474,657 -> 475,243 B), rounded up to
+	// 600 B. All but a label are lazy route chunks.
+	upgradeFacts: 600,
+	// Plan 0042 D4 (the open-database warning on the service and database pages, the line of a volume with early writes, a
+	// Refresh that says how an upgrade is): measured +701 B (475,332 -> 476,033 B), rounded up to 800 B.
+	openDatabaseWarning: 800,
+	// Plan 0043 F1 (copies and workers: the settings form, one row per container, restart progress, the log picker): measured
+	// +5,652 B (470,783 -> 476,435 B), rounded up to 5,700 B; the plan estimated about 16 KB for all of track F. Lazy chunks.
+	processScreens: 5_700
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

@@ -69,7 +69,7 @@ export const UPDATE_WORDS: Record<string, Mark> = {
 };
 
 /** The live log WebSocket's URL for a service. */
-export function liveLogsURL(project: string, name: string, tail = 200): string {
+export function liveLogsURL(project: string, name: string, tail = 200, instance = ''): string {
 	const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-	return `${proto}//${location.host}/api/v1/services/${encodeURIComponent(project)}/${encodeURIComponent(name)}/logs/live?tail=${tail}`;
+	return `${proto}//${location.host}/api/v1/services/${encodeURIComponent(project)}/${encodeURIComponent(name)}/logs/live?tail=${tail}${instance ? `&instance=${encodeURIComponent(instance)}` : ''}`;
 }

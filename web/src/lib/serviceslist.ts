@@ -9,6 +9,7 @@ export type Row = {
 	name: string;
 	image_ref: string;
 	state: string;
+	instances?: { state: string }[];
 	oom?: unknown;
 	last_deploy?: { status: string } | null;
 };
@@ -50,9 +51,12 @@ export function projectPills(rows: Row[]): Pill[] {
 	add('deploying', '…', n(isDeploying), (c) => `${c} deploying`);
 	add('failed', '', n((s) => s.last_deploy?.status === 'failed'), (c) => `${c} failed ${c === 1 ? 'deploy' : 'deploys'}`, true);
 	add('oom', '', n((s) => !!s.oom), (c) => `${c} out of memory`, true);
-	add('restarting', '', n((s) => s.state === 'restarting'), (c) => `${c} restarting`, true);
-	add('exited', '', n((s) => s.state === 'exited'), (c) => `${c} exited`, true);
-	add('missing', '', n((s) => s.state === 'missing'), (c) => `${c} missing`, true);
+	// Several containers with some of them running is its own kind: not "exited".
+	const partly = (s: Row) => !!s.instances?.some((i) => i.state === 'running') && !s.instances.every((i) => i.state === 'running');
+	add('partly', '', n(partly), (c) => `${c} partly running`, true);
+	add('restarting', '', n((s) => s.state === 'restarting' && !partly(s)), (c) => `${c} restarting`, true);
+	add('exited', '', n((s) => s.state === 'exited' && !partly(s)), (c) => `${c} exited`, true);
+	add('missing', '', n((s) => s.state === 'missing' && !partly(s)), (c) => `${c} missing`, true);
 	add('unknown', '◌', n((s) => s.state === 'unknown'), (c) => `${c} unknown`);
 	add('notdeployed', '○', n((s) => s.state === 'not_deployed'), (c) => `${c} not deployed`);
 	return out;

@@ -167,7 +167,7 @@ gh release upload vX.Y.Z bench.txt     # the `serverdock bench` output from the 
 
 **Checklist line: a security fix to `host-update run` or to the root wrapper raises the manifest floor** (`build/FLOOR`), so installs refuse the older build (plan 0030, ADR 0028).
 
-**Checklist line: measure the release binary** (linux/amd64 `-tags spa,nobadger,nomysql,nopgx`, `gzip -9`, in the pinned release container) and check it is at most **24 MB gzip** ([ADR 0038](docs/decisions/0038-raise-binary-ceiling-24mb.md)). CI checks it (`.github/scripts/binary-size.sh`, plan 0031 step 1); the pinned container figure is still the one that counts.
+**Checklist line: measure the release binary** (linux/amd64 `-tags spa,nobadger,nomysql,nopgx`, `gzip -9`, in the pinned release container) and check it is at most **25.5 MB gzip** ([ADR 0039](docs/decisions/0039-raise-binary-ceiling-25-5mb.md)). CI checks it (`.github/scripts/binary-size.sh`, plan 0031 step 1); the pinned container figure is still the one that counts.
 
 ### 5. The preflight, before publishing
 

@@ -15,12 +15,14 @@
 	import { focusStatus } from '../../../../../lib/focus';
 	import TargetSelect from '../../../../../lib/TargetSelect.svelte';
 	import { leftWords, type Target, type Targets, type TargetUse } from '../../../../../lib/targets';
+	import DatabaseUpgrade from '../../../../../lib/DatabaseUpgrade.svelte';
 	import PoolerCard from '../../../../../lib/PoolerCard.svelte';
 	import PageHeading from '../../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
+	import { upgradeNews } from '../../../../../lib/upgrades';
 	import { PRESETS, backupState, engineLabel, kindWord, listDatabases, presetOf, scheduleWords, size, testWords, type Backup, type BackupList, type Database, type Queued, type ScheduleOutput } from '../../../../../lib/databases';
-	import { loadErrorMessage } from '../../../../../lib/services';
+	import { DATABASE_OPEN, listServices, loadErrorMessage } from '../../../../../lib/services';
 	import { absolute } from '../../../../../lib/time';
 	import { takeDbCreated } from '../../../../../lib/flow.svelte';
 
@@ -28,6 +30,7 @@
 	const may = isAdmin();
 	const ref = $derived(`${page.params.project ?? ''}/${page.params.name ?? ''}`);
 	let db: Database | undefined = $state();
+	let open = $state(false);
 	let list: BackupList | undefined = $state();
 	let loadError: string | null = $state(null);
 	let status = $state('');
@@ -58,8 +61,11 @@
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		try {
-			const [all, l] = await Promise.all([listDatabases(c.signal), runAction<BackupList>('backups.list', { service: ref }, c.signal)]);
+			const [all, l, services] = await Promise.all([listDatabases(c.signal), runAction<BackupList>('backups.list', { service: ref }, c.signal), listServices(c.signal).catch(() => undefined)]);
 			if (c !== ctrl) return;
+			// only the services list says whether it lets a wrong password in; unread keeps what was said
+			if (services) open = !!services.find((s) => s.service === ref)?.database_open;
+			const before = db?.upgrade;
 			db = all.find((d) => d.service === ref);
 			list = l;
 			targetStale = false;
@@ -76,7 +82,7 @@
 			// only an administrator may read them; without them the choice is simply not offered
 			if (may) targets = await runAction<Targets>('backups.targets', {}, c.signal).then((t) => t.targets, () => []);
 			if (c !== ctrl) return;
-			if (announce) status = `Updated. ${l.backups.length} ${l.backups.length === 1 ? 'backup' : 'backups'}.`;
+			if (announce) status = `Updated. ${upgradeNews(before, db)}${l.backups.length} ${l.backups.length === 1 ? 'backup' : 'backups'}. ${testWords(l.restore_test, loadedAt)}`;
 			return true;
 		} catch (e) {
 			if (c !== ctrl) return;
@@ -94,6 +100,15 @@
 		ctrl?.abort();
 		setStepUpHandler(undefined);
 	});
+
+	/** A card's refused or failed action: said and focused. */
+	async function showAlert(msg: string, l: { id: string; text: string }[] = []) {
+		status = '';
+		alert = msg;
+		links = l;
+		await tick();
+		alerts?.focus();
+	}
 
 	async function saveSchedule(e: SubmitEvent) {
 		e.preventDefault();
@@ -244,6 +259,10 @@
 
 <Alerts error={alert ?? loadError} {links} {status} bind:this={alerts} />
 
+{#if open}
+	<div class="banner" data-testid="database-open"><p><StatusIcon name="error" /> <strong>Urgent:</strong> {DATABASE_OPEN}</p></div>
+{/if}
+
 {#if db?.problem}
 	<p class="banner" role="note"><StatusIcon name="error" /> {db.problem}</p>
 {/if}
@@ -270,18 +289,21 @@
 		</Card>
 	{/if}
 
+	{#if db?.upgrade_to || db?.undo_to || db?.upgrade}
+		<DatabaseUpgrade
+			{db}
+			onstatus={(s) => ((alert = null), (links = []), (status = s))}
+			onalert={showAlert}
+			onstep={(why, verb) => ((stepWhy = why), (stepVerb = verb))}
+		/>
+	{/if}
+
 	{#if may && db?.engine === 'postgres'}
 		<PoolerCard
 			bind:this={pooler}
 			database={ref}
 			onstatus={(s) => ((alert = null), (links = []), (status = s))}
-			onalert={async (msg, l = []) => {
-				status = '';
-				alert = msg;
-				links = l;
-				await tick();
-				alerts?.focus();
-			}}
+			onalert={showAlert}
 			onstep={(why, verb) => ((stepWhy = why), (stepVerb = verb))}
 		/>
 	{/if}

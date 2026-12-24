@@ -40,7 +40,7 @@ type DataHooks struct {
 	// CheckQueue refuses a deploy that is being queued (in its transaction), CheckRun the same
 	// deploy when it runs, under the service's lock. An error's text is shown to the user.
 	CheckQueue func(ctx context.Context, tx *sql.Tx, service int64, snap Snapshot) error
-	CheckRun   func(ctx context.Context, service int64, snap Snapshot) error
+	CheckRun   func(ctx context.Context, service int64, snap Snapshot, img RunImage) error
 	// Convert is the convert stage of an upgrade: the old version is stopped, the new one not
 	// yet started. Its context has the job's limit, not the 10 minutes before a switch.
 	Convert func(ctx context.Context, d DataDeploy) error
@@ -50,6 +50,9 @@ type DataHooks struct {
 	// CommitUpgrade records, in the same transaction, what an upgrade changes of the database
 	// (image, command, mount path, engine_version). An upgrade is refused without it.
 	CommitUpgrade func(ctx context.Context, tx *sql.Tx, d DataDeploy) error
+	// BeforeStart prepares the data of a switch that is no upgrade, after the old version
+	// stopped and before the volume is started (a database's passwords).
+	BeforeStart func(ctx context.Context, d DataDeploy) error
 	// Committed runs after that commit (queue a state backup). It must not block. Until it has
 	// returned nil, every resync of this server calls it again: a kill just after the commit
 	// loses no state backup.
@@ -66,8 +69,9 @@ type DataHooks struct {
 	CheckClone func(ctx context.Context, project int64) error
 	// Resynced runs after a resync of this server.
 	Resynced func(ctx context.Context)
-	// EngineVersion is databases.ImageVersion (package databases imports this one).
-	EngineVersion func(engine, image string) (string, bool)
+	// VolumeVersion is the version of the data in a database's volume, "" when it cannot be
+	// told (backup.Deps.VolumeVersion). containerImage is that of the container using it.
+	VolumeVersion func(ctx context.Context, service int64, volume, containerImage string) (string, error)
 }
 
 func (h *DataHooks) helpersGone(ctx context.Context, service int64) error {
@@ -168,14 +172,20 @@ func partsMatch(ctx context.Context, q rowReader, service int64, snap Snapshot) 
 	return true, nil
 }
 
+// RunImage is the image a deploy is about to start, as inspected after the pull.
+type RunImage struct {
+	ID      string
+	Engines map[string]string // agentops.ImageInfo.Engines
+}
+
 // checkData is the run-time guard of the data, in the check stage under the service's lock.
-func (rn *run) checkData(ctx context.Context) *failure {
+func (rn *run) checkData(ctx context.Context, img RunImage) *failure {
 	if f := rn.checkDatabaseRun(ctx); f != nil {
 		return f
 	}
 	h := rn.r.cfg.Hooks
 	if sw := rn.snap.Switch; sw != nil {
-		if h == nil || h.CommitSwitch == nil || (sw.Reason == SwitchUpgrade && (h.Convert == nil || h.CommitUpgrade == nil || h.HelpersGone == nil)) {
+		if h == nil || h.CommitSwitch == nil || (sw.Reason == SwitchUpgrade && (h.Convert == nil || h.HelpersGone == nil)) || (sw.ToVersion != "" && h.CommitUpgrade == nil) {
 			return &failure{code: CodePolicy, msg: "this ServerDock cannot switch the data of a service"}
 		}
 	} else {
@@ -195,7 +205,12 @@ func (rn *run) checkData(ctx context.Context) *failure {
 		return &failure{code: CodePolicy, msg: staleDataMessage}
 	}
 	if h != nil && h.CheckRun != nil {
-		if err := h.CheckRun(ctx, rn.svc.id, rn.snap); err != nil {
+		if err := h.CheckRun(ctx, rn.svc.id, rn.snap, img); err != nil {
+			// A refusal says why: the person cannot act on "refused".
+			var ue *actions.UserError
+			if errors.As(err, &ue) {
+				return &failure{code: CodePolicy, msg: ue.Msg}
+			}
 			return &failure{code: CodePolicy, msg: rn.opText(err, "refused")}
 		}
 	}
@@ -324,35 +339,49 @@ func (p *pass) recordFound(items []*rcItem) {
 // exactly it. A container of a deploy the records do not know (a database put back from an older
 // time) may hold the newest data, whatever a spare row of the volume says.
 func (rc *Reconciler) insertFound(ctx context.Context, it *rcItem, short, part, target string) error {
-	return rc.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		var current, recorded bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM service_volumes WHERE service_id = ?1 AND kind = 'volume' AND name = ?2 AND part = ?3),
+	// unexplained is whether the records do not explain the mount and no found row is there.
+	unexplained := func(q rowReader) (bool, error) {
+		var current, recorded, found bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM service_volumes WHERE service_id = ?1 AND kind = 'volume' AND name = ?2 AND part = ?3),
 			EXISTS (SELECT 1 FROM deploys d, json_each(CASE WHEN json_valid(d.snapshot_json) THEN d.snapshot_json ELSE '{}' END, '$.mounts') m
-				WHERE d.id = ?4 AND d.service_id = ?1 AND json_extract(m.value, '$.source') = ?2 AND COALESCE(json_extract(m.value, '$.part'), '') = ?3)`,
-			it.svc, short, part, it.deploy).Scan(&current, &recorded); err != nil || current {
-			return err
+				WHERE d.id = ?4 AND d.service_id = ?1 AND json_extract(m.value, '$.source') = ?2 AND COALESCE(json_extract(m.value, '$.part'), '') = ?3),
+			EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND volume = ?2 AND part = ?3 AND state = 'found')`,
+			it.svc, short, part, it.deploy).Scan(&current, &recorded, &found); err != nil || current || found {
+			return false, err
 		}
 		if recorded {
 			// An older version's container: nothing to say when the volume has its row, or the
 			// service no longer has a volume of that name to differ from.
 			var known bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND volume = ?2 AND part = ?3)
+			if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND volume = ?2 AND part = ?3)
 				OR NOT EXISTS (SELECT 1 FROM service_volumes WHERE service_id = ?1 AND kind = 'volume' AND name = ?2)`,
 				it.svc, short, part).Scan(&known); err != nil || known {
-				return err
+				return false, err
 			}
 		}
-		var version any
-		if rc.cfg.Hooks != nil && rc.cfg.Hooks.EngineVersion != nil {
-			var engine, image string
-			err := tx.QueryRowContext(ctx, `SELECT x.engine, COALESCE(json_extract(d.snapshot_json, '$.image_ref'), '') FROM databases x
-				JOIN deploys d ON d.service_id = x.service_id WHERE x.service_id = ? AND d.id = ?`, it.svc, it.deploy).Scan(&engine, &image)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			if ver, ok := rc.cfg.Hooks.EngineVersion(engine, image); ok {
-				version = ver
-			}
+		return true, nil
+	}
+	if need, err := unexplained(rc.cfg.DB.R); err != nil || !need {
+		return err
+	}
+	// Asked outside the transaction: it is Docker's work. An unknown version is read again
+	// before a switch.
+	var version any
+	if rc.cfg.Hooks != nil && rc.cfg.Hooks.VolumeVersion != nil {
+		name, err := DockerVolumeName(rc.cfg.Instance, it.svc, short, part)
+		if err != nil {
+			return err
+		}
+		v, err := rc.cfg.Hooks.VolumeVersion(ctx, it.svc, name, it.listed.ImageID)
+		if err != nil {
+			rc.cfg.Log.Warn("the version of a found volume could not be read", "service", it.svc, "volume", short, "err", agent.CleanText(err.Error(), 160))
+		} else if v != "" {
+			version = v
+		}
+	}
+	return rc.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if need, err := unexplained(tx); err != nil || !need {
+			return err
 		}
 		now := jobs.FormatTime(time.Now())
 		res, err := tx.ExecContext(ctx, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, engine_version, created_at, since)
@@ -387,6 +416,14 @@ func CleanSpares(ctx context.Context, db *store.Store, ops interface {
 		return err
 	}
 	for _, service := range services {
+		// A filling row whose job has ended is a restore or an upgrade that did not finish.
+		if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE spare_volumes SET state = 'failed', error = 'it did not finish', since = ? WHERE service_id = ? AND state = 'filling'
+				AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = spare_volumes.job_id AND j.state IN ('queued', 'running'))`, time.Now().UTC().Format(timeLayout), service)
+			return err
+		}); err != nil {
+			return err
+		}
 		type spare struct {
 			id          int64
 			short, part string
@@ -429,3 +466,21 @@ func CleanSpares(ctx context.Context, db *store.Store, ops interface {
 	}
 	return nil
 }
+
+// keepNewData makes the volume of an upgrade one that nothing removes by itself, before the new
+// version starts on it: an app may write to it before the deploy commits (plan 0042, D).
+func (rn *run) keepNewData(ctx context.Context) *failure {
+	sw := rn.snap.Switch
+	if sw == nil || sw.Reason != SwitchUpgrade {
+		return nil
+	}
+	err := rn.r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE spare_volumes SET state = 'ready' WHERE service_id = ? AND volume = ? AND part = ? AND state = 'filling'`, rn.svc.id, sw.Volume, sw.ToPart)
+		return err
+	})
+	return rn.dbFailure(ctx, err)
+}
+
+// PausePoint marks a step inside a data hook for the kill tests, as pausePoint does a stage
+// of a deploy: nothing in a shipped build.
+func PausePoint(name string) { pausePoint(name) }

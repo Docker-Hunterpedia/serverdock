@@ -7,6 +7,7 @@ import { plain as plainName, unlessLost } from './labels';
 import type { components } from './api-types';
 import { absolute } from './time';
 import type { IconName, Mark } from './mark';
+import { names, partlyBack, summary as containers, visitorsServed } from './processes';
 
 /** The first-deploy guide (plan 0012): where every empty state about services points. */
 export const DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/first-deploy.md';
@@ -128,6 +129,9 @@ export function suggestedPort(imageRef: string): { image: string; port: number }
 	return port ? { image, port } : undefined;
 }
 
+/** The database let a wrong password in (its own field, beside needs_attention): the lists and the banners say the same. */
+export const DATABASE_OPEN = 'This database accepted a wrong password over the network: its own access rules let others in. Correct them inside the database, then deploy it again.';
+
 /** What needs attention on a service, one entry per reason (the Overview list). */
 export type Attention = { symbol?: string; icon?: IconName; text: string };
 export function attentionOf(s: Service): Attention[] {
@@ -137,9 +141,13 @@ export function attentionOf(s: Service): Attention[] {
 		const safe = l.app_safe === 'yes' ? 'the previous version kept serving' : l.app_safe === 'no' ? 'the app is not safe' : 'whether the app is safe is unknown';
 		out.push({ icon: 'error', text: `Last deploy #${l.number} failed (${safe}).` });
 	}
-	if (s.state === 'missing') out.push({ symbol: '◆', text: 'The live version’s container is missing.' });
-	if (s.state === 'exited') out.push({ icon: 'error', text: 'The live version has exited.' });
-	if (s.state === 'restarting') out.push({ icon: 'warn', text: 'The live version keeps restarting.' });
+	if (s.instances?.length) {
+		// Decided from all containers: the state alone is the worst of them.
+		const c = containers(s.instances);
+		if (c.down.length) out.push({ icon: c.webUp ? 'warn' : 'error', text: `${c.running} of ${c.of} containers run. Not running: ${names(c.down)}. ${visitorsServed(s.instances)}` });
+	} else if (s.state === 'missing') out.push({ symbol: '◆', text: 'The live version’s container is missing.' });
+	if (!s.instances?.length && s.state === 'exited') out.push({ icon: 'error', text: 'The live version has exited.' });
+	if (!s.instances?.length && s.state === 'restarting') out.push({ icon: 'warn', text: 'The live version keeps restarting.' });
 	if (s.state === 'unknown') out.push({ symbol: '◌', text: "ServerDock cannot confirm this service's state with Docker right now." });
 	if (s.route_error) out.push({ icon: 'error', text: `Route problem: ${s.route_error}` });
 	// The server decides when this shows: until the next successful deploy, or for 24 hours.
@@ -154,12 +162,13 @@ export function attentionOf(s: Service): Attention[] {
 		}
 		out.push({ icon: 'error', text: `A process in ${s.service} ran out of memory at ${at}${detail}.` });
 	}
+	if (s.database_open) out.push({ icon: 'error', text: DATABASE_OPEN });
 	switch (s.needs_attention) {
 		case 'delete_interrupted':
 			out.push({ icon: 'warn', text: 'A delete did not finish. Delete the service again to finish it.' });
 			break;
 		case 'versions_kept':
-			out.push({ icon: 'warn', text: 'Two versions may be running after an unfinished stop-first deploy. ServerDock settles this by itself; try again once the service has settled.' });
+			out.push({ icon: 'warn', text: 'A deploy or an upgrade was left unfinished: two versions may be running, or a database helper could not be removed. ServerDock settles this by itself; try again once the service has settled.' });
 			break;
 		case 'delete_confirm_again':
 			out.push({ icon: 'warn', text: 'A delete of this service needed a fresh confirmation and did not run. Nothing was deleted. Open the service and use Delete again.' });
@@ -168,7 +177,10 @@ export function attentionOf(s: Service): Attention[] {
 			out.push({ icon: 'error', text: 'A database restore did not finish, so the database may be partly restored. Open it under Databases and restore again.' });
 			break;
 		case 'previous_version_down':
-			out.push({ icon: 'error', text: 'A stop-first deploy failed and the previous version did not come back. Deploy again or roll back.' });
+			{
+				const partly = partlyBack(s.instances);
+				out.push(partly ? { icon: 'warn', text: partly } : { icon: 'error', text: 'A stop-first deploy failed and the previous version did not come back. Deploy again or roll back.' });
+			}
 			break;
 		case undefined:
 		case '':
@@ -183,8 +195,10 @@ export const VERSIONS_KEPT_FRAGMENT = 'two versions of this service may be runni
 /** A refused action's message; the versions_kept refusal gets the next step added. */
 export function actionMessage(message: string): string {
 	if (!message.includes(VERSIONS_KEPT_FRAGMENT)) return message;
-	// The server ends with "try again afterwards": say it once, with the next step.
-	return `${message.replace(/[;,.]?\s*try again afterwards\.?\s*$/i, '').replace(/[.\s]+$/, '')}. Try again once the service has settled.`;
+	// An older message ends with "try again afterwards": say it once, with the next step. A newer one says its own.
+	const rest = message.replace(/[;,.]?\s*try again afterwards\.?\s*$/i, '');
+	if (/try again/i.test(rest)) return rest;
+	return `${rest.replace(/[.\s]+$/, '')}. Try again once the service has settled.`;
 }
 
 /** Maps a load error to the page's message; a 401 goes to the Signed-out screen and returns undefined. */
@@ -239,6 +253,7 @@ const STAGES: Record<string, string> = {
 	check: 'checks',
 	maintenance: 'maintenance page',
 	stop_old_first: 'stopping the old version',
+	convert: 'copying the data into the new version',
 	before_deploy: 'command before going live',
 	start: 'starting the new version',
 	health: 'health check',
@@ -354,6 +369,7 @@ const STAGE_LABELS: Record<string, string> = {
 	check: 'Checks',
 	maintenance: 'Show the maintenance page',
 	stop_old_first: 'Stop the old version first',
+	convert: 'Copy the data into the new version',
 	before_deploy: 'Command before going live',
 	start: 'Start the new version',
 	health: 'Health check',
@@ -370,6 +386,7 @@ const STAGE_NOUNS: Record<string, string> = {
 	check: 'checks',
 	maintenance: 'maintenance page',
 	stop_old_first: 'first stop of the old version',
+	convert: 'copy of the data into the new version',
 	before_deploy: 'command before going live',
 	start: 'start of the new version',
 	health: 'health check',
@@ -620,7 +637,9 @@ const PENDING_WORDS: Record<string, string> = {
 	storage: 'storage',
 	memory: 'memory limit',
 	cpus: 'CPU limit',
-	no_new_privileges: 'no new privileges'
+	no_new_privileges: 'no new privileges',
+	copies: 'copies',
+	processes: 'workers'
 };
 export function pendingText(list: string[] | undefined): string {
 	const words = (list ?? []).map((p) => PENDING_WORDS[p] ?? p);

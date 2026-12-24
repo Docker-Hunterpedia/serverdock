@@ -10,9 +10,11 @@
 	import Card from '../../../../../../lib/Card.svelte';
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
+	import { partlyBack, summary } from '../../../../../../lib/processes';
 	import { ApiError, runAction } from '../../../../../../lib/api';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
 	import {
+		DATABASE_OPEN,
 		SEC6_DOCS_URL,
 		breakable,
 		appAddress,
@@ -41,6 +43,7 @@
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let formDialog: FormDialog | undefined = $state();
 	ctx.focusAlert = () => alerts?.focus();
+	ctx.redeploy = () => void redeploy();
 
 	// Loaded when another service is opened and by Refresh; no polling. Moving between
 	// Deploys and Settings keeps the same service, so it asks nothing.
@@ -94,9 +97,11 @@
 	$effect(() => {
 		bar.title = ctx.notFound ? '' : `${ctx.project}/${ctx.name}`;
 		bar.state = ctx.notFound ? '' : (svc?.state ?? '');
+		bar.instances = ctx.notFound ? undefined : svc?.instances;
 		return () => {
 			bar.title = '';
 			bar.state = '';
+			bar.instances = undefined;
 		};
 	});
 	const live = $derived(ctx.live);
@@ -248,16 +253,26 @@
 	async function restart() {
 		if (!svc || !live || !ctx.idle()) return;
 		const ref = ctx.ref;
+		const list = svc.instances;
+		const estimate = svc.restart_estimate_s;
+		const spare = !!list && summary(list).webCopies > 1;
 		const ok = await confirmDialog?.ask({
 			title: `Restart ${ref}?`,
-			lines: [
-				`The app is down while its container restarts: expect a short outage until the health check passes again. The address stays the same.`,
-				'To switch to a fresh container without an outage, use Redeploy instead (blue-green services only).'
-			],
+			lines: list?.length
+				? [
+						`Restarts one container at a time${estimate ? `, about ${estimate} seconds` : ''}. Takes longer with several copies: each one finishes its requests first.`,
+						spare
+							? 'Visitors are served by the other copies meanwhile. Other apps that call this one by its service name can still reach a copy that is restarting.'
+							: 'There is one copy of web, so the app is down while that one restarts. The address stays the same.'
+					]
+				: [
+						`The app is down while its container restarts: expect a short outage until the health check passes again. The address stays the same.`,
+						'To switch to a fresh container without an outage, use Redeploy instead (blue-green services only).'
+					],
 			confirm: 'Restart now'
 		});
 		if (ok && ctx.ref === ref)
-			await act(ref, 'Restarting…', () => runAction<{ status: string }>('services.restart', { service: ref }), () => `Restart queued. The app is briefly down while it restarts. It runs in the background: use Refresh to see how it goes.`);
+			await act(ref, 'Restarting…', () => runAction<{ status: string }>('services.restart', { service: ref }), () => (list?.length ? 'Restart queued. The containers restart one at a time. It runs in the background: use Refresh to see how far it is.' : `Restart queued. The app is briefly down while it restarts. It runs in the background: use Refresh to see how it goes.`));
 	}
 </script>
 
@@ -282,7 +297,7 @@
 	</nav>
 	<div class="head">
 		<div>
-			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} />{/if}</PageHeading>
+			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} instances={svc.instances} />{/if}</PageHeading>
 			{#if svc}<p class="sub">{svc.git ? 'Git build' : 'Docker image'} · {strategyWord(svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
 		</div>
 		<div class="actions">
@@ -320,10 +335,17 @@
 			<p class="note" data-testid="status-unknown"><span aria-hidden="true">◌</span> Status unknown: could not load this service again. What is shown below may be out of date. Use Refresh to try again.</p>
 		{/if}
 		{#if !ctx.loadError}
+		{#if svc.database_open}
+			<div class="banner" data-testid="database-open"><p><StatusIcon name="error" /> <strong>Urgent:</strong> {DATABASE_OPEN}</p></div>
+		{/if}
+		{#if svc.restart}
+			<p class="banner" data-testid="restart-progress"><StatusIcon name="info" /> Restarting one container at a time: container {svc.restart.container} of {svc.restart.of}. Use Refresh to see how far it is.</p>
+		{/if}
 		{#if svc.needs_attention === 'versions_kept'}
-			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> Two versions of this service may be running after an unfinished stop-first deploy. ServerDock settles this by itself; try again once the service has settled.</p></div>
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A deploy or an upgrade was left unfinished: two versions may be running, or a database helper could not be removed. ServerDock settles this by itself; try again once the service has settled.</p></div>
 		{:else if svc.needs_attention === 'previous_version_down'}
-			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> A stop-first deploy failed and the previous version did not come back. Deploy again or roll back to a version that was live.</p></div>
+			{@const partly = partlyBack(svc.instances)}
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name={partly ? 'warn' : 'error'} /> {partly ?? 'A stop-first deploy failed and the previous version did not come back. Deploy again or roll back to a version that was live.'}</p></div>
 		{:else if svc.needs_attention === 'delete_confirm_again'}
 			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A delete of this service needed a fresh confirmation and did not run. Nothing was deleted and the service was left as it was. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. {isAdmin() ? 'Open Settings and use Delete again.' : 'An administrator has to delete it again.'}</p></div>
 		{:else if svc.needs_attention === 'delete_interrupted'}

@@ -191,6 +191,9 @@ func (c *cli) started(ctx context.Context, cl *client, action string, in m, noWa
 	if err := cl.call(ctx, action, in, &d); err != nil {
 		return unsure(err)
 	}
+	if d.Warning != "" {
+		c.note("Warning: %s", d.Warning)
+	}
 	if !noWait {
 		return c.follow(ctx, cl, d.Service, d.Deploy)
 	}

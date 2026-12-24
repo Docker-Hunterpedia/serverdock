@@ -157,7 +157,7 @@ func redactErr(err error) string { return fmt.Sprintf("%T", err) }
 // clock when that step is not yet acceptable (the server takes the previous, current and next step).
 func (a *adminSession) reauth() {
 	a.t.Helper()
-	next := a.lastCtr + 1
+	next := max(a.lastCtr+1, auth.TOTPCounter(time.Now())) // a long quiet test: that step is over
 	for auth.TOTPCounter(time.Now()) < next-1 {
 		time.Sleep(250 * time.Millisecond)
 	}

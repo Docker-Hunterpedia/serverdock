@@ -61,6 +61,11 @@ type Deps struct {
 	// DatabaseAccess says whether a database of this server may be reached from outside
 	// (plan 0043, D); the server's own agent only.
 	DatabaseAccess func(context.Context) (bool, error)
+	// Forwarder opens the public ports (plan 0043, D); the server's own agent only.
+	Forwarder Forwarder
+	// ProjectPool is the range project networks are made from: its addresses may never
+	// use a public port.
+	ProjectPool netip.Prefix
 	// AppSubnet returns the recorded app subnet (meta.app_subnet), or "" while
 	// none is recorded. proxy_apply calls it on every request that carries an
 	// upstream and checks the upstreams against it, with no Docker call. It must
@@ -128,6 +133,8 @@ type Deps struct {
 	progressEvery time.Duration
 	lookup        func(ctx context.Context, host string) ([]netip.Addr, error)
 	dial          func(ctx context.Context, network, addr string) (net.Conn, error)
+	// addrs are this server's addresses (tests change it).
+	addrs func() ([]netip.Addr, error)
 	// pulledSeed is the image ids a test says were pulled.
 	pulledSeed []string
 }
@@ -173,7 +180,7 @@ type handlers struct {
 	leftHelpers sync.Map
 
 	// ports and ipv6 are the state of plan 0043's tracks D (ports.go) and E (network6.go).
-	forwarder forwarderState
+	forwarded portState
 	ipv6      ipv6State
 }
 
@@ -205,6 +212,9 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	}
 	if d.CheckTask == nil {
 		d.CheckTask = policy.CheckTaskAgent
+	}
+	if d.addrs == nil {
+		d.addrs = interfaceAddrs
 	}
 	if d.progressEvery <= 0 {
 		d.progressEvery = defaultProgressEvery
@@ -612,6 +622,7 @@ func (h *handlers) imageInspect(ctx context.Context, raw json.RawMessage, _ *age
 		Volumes:           capped(info.Volumes, maxImageLists),
 		ReservedLabelKeys: capped(info.ReservedLabelKeys, maxReserved),
 		Version:           info.Version,
+		Engines:           info.Engines,
 	}, nil
 }
 

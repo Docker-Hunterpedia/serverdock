@@ -581,3 +581,20 @@ func TestVolumeCopyProblemsAlertPerVolume(t *testing.T) {
 		t.Fatalf("%d open, sent %+v", open(), f.sent)
 	}
 }
+
+// Where writes may be in a volume a person can delete, the alert says it.
+func TestDeployFailureAlertSaysWhereTheWritesAre(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	seedDeploy(t, st, 7, store.NewDataNote+"; it did not start")
+	e.DeployFinished(1, 7, "failed", "health", "health_failed", true)
+	e.Wait()
+	if f.count() != 1 || !strings.Contains(f.sent[0].Text, "in its kept volume") {
+		t.Fatalf("sent %+v", f.sent)
+	}
+}
+
+func seedDeploy(t *testing.T, st *store.Store, number int, reason string) {
+	t.Helper()
+	exec(t, st, `INSERT INTO deploys(service_id, number, kind, snapshot_json, status, reason, actor_kind, actor_id, created_at) VALUES (1, ?, 'deploy', '{}', 'failed', ?, 'user', '1', 'x')`, number, reason)
+}

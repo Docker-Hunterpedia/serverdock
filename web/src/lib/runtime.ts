@@ -22,9 +22,9 @@ export function mem(bytes: number | null | undefined): string {
 
 export const cpu = (pct: number | null | undefined) => (pct === null || pct === undefined || pct < 0 ? 'unknown' : `${pct.toFixed(1)} %`);
 
-/** The server's own container pattern (agentops containerName()): sd-<project>-<service>-d<deploy id>-a<try>, at most 96
+/** The server's own container pattern (agentops containerName()): sd-<project>-<service>-d<deploy id>-a<try>[-i<further container>], at most 96
  *  characters. A name is put in a shell command only if it matches. */
-const NAME = /^sd-[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[a-z][a-z0-9]*(?:-[a-z0-9]+)*-d[0-9]{1,18}-a[0-9]{1,9}$/;
+const NAME = /^sd-[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[a-z][a-z0-9]*(?:-[a-z0-9]+)*-d[0-9]{1,18}-a[0-9]{1,9}(?:-i[0-9]{1,3})?$/;
 export const safeName = (n: string | undefined): n is string => !!n && n.length <= 96 && NAME.test(n);
 
 /** A project name: a lowercase letter first, then letters, digits and single hyphens (30 at most). */

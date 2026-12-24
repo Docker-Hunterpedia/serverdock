@@ -1262,6 +1262,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/databases.upgrade": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move a database to its next major version. It is down from the start to the end: its data is copied into a new volume of the new version, and the old volume is kept. A failure leaves the old version running. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
+        post: operations["databases.upgrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/databases.upgrade_check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check whether a database can be upgraded to the next major version ServerDock offers: it signs in to the live database with the stored password and lists what would not come along, and looks at the backup target and the free disk space. Changes nothing. */
+        post: operations["databases.upgrade_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/databases.upgrade_try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Try an upgrade without downtime: the newest backup is restored into a throwaway container of the new version, which has no network, read back and removed. Poll backups.list. */
+        post: operations["databases.upgrade_try"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/databases.upgrade_undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Go back to the version before the last upgrade, on the volume kept from then; the same again goes forward. No backup is made first. What was written since stays in the other volume. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
+        post: operations["databases.upgrade_undo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/deploys.cancel": {
         parameters: {
             query?: never;
@@ -2667,6 +2735,91 @@ export interface paths {
         put?: never;
         /** The panel domain: its certificate state, whether the IP address redirects to it, whether signing in on the IP address is switched off, the keep-IP switch and the re-secure checklist. */
         post: operations["panel.status"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/ports.activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Who tried a public port lately and what happened. */
+        post: operations["ports.activity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/ports.close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close a public port and remove it. Its connections are cut. */
+        post: operations["ports.close"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/ports.confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open again a port that is held since a state restore. A signed-in admin only. */
+        post: operations["ports.confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/ports.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The public TCP and UDP ports of apps and whether each is open now. */
+        post: operations["ports.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/ports.set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open or change a public TCP or UDP port of an app: its traffic goes to the app without the proxy, its logins or protection. Give allow, or public:true for everyone. Every deploy of the app cuts the open connections of the port. Applies now; setting the same again tries a failed port again. */
+        post: operations["ports.set"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4613,7 +4766,7 @@ export interface components {
                 count?: number;
                 /** @description deploy only: deploy, redeploy or rollback */
                 deploy_kind?: string;
-                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed */
+                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed */
                 kind: string;
                 /** @description deploy only: the deploy's number */
                 number?: number;
@@ -6242,9 +6395,37 @@ export interface components {
                 /** @description <project>/<service> */
                 service: string;
                 timezone: string;
+                /** @description the newest try of upgrade_to, when it did not pass */
+                try_failed?: {
+                    detail?: string;
+                    finished_at?: string;
+                    /** @description failed or not_run */
+                    state: string;
+                    version: string;
+                } | null;
+                /** @description with undo_to: what to read before databases.upgrade_undo */
+                undo_notes?: string[];
+                /** @description when the version last changed: what was written since is not in the volume of undo_to */
+                undo_since?: string;
+                /** @description the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back */
+                undo_to?: string;
+                upgrade?: {
+                    /** @description the number of its deploy */
+                    deploy: number;
+                    /** @description upgrade or undo */
+                    kind: string;
+                    /** @description waiting or running */
+                    state: string;
+                    /** @description the version it goes to */
+                    version: string;
+                } | null;
+                /** @description the version databases.upgrade would move it to; left out when there is none */
+                upgrade_to?: string;
                 /** @description the connection string with the password left as <password> */
                 url: string;
                 user?: string;
+                /** @description the major version of the data; left out when it is not known */
+                version?: string;
             };
             /** @description the first deploy's job (with deploy: true) */
             job?: number;
@@ -6275,9 +6456,37 @@ export interface components {
                 /** @description <project>/<service> */
                 service: string;
                 timezone: string;
+                /** @description the newest try of upgrade_to, when it did not pass */
+                try_failed?: {
+                    detail?: string;
+                    finished_at?: string;
+                    /** @description failed or not_run */
+                    state: string;
+                    version: string;
+                } | null;
+                /** @description with undo_to: what to read before databases.upgrade_undo */
+                undo_notes?: string[];
+                /** @description when the version last changed: what was written since is not in the volume of undo_to */
+                undo_since?: string;
+                /** @description the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back */
+                undo_to?: string;
+                upgrade?: {
+                    /** @description the number of its deploy */
+                    deploy: number;
+                    /** @description upgrade or undo */
+                    kind: string;
+                    /** @description waiting or running */
+                    state: string;
+                    /** @description the version it goes to */
+                    version: string;
+                } | null;
+                /** @description the version databases.upgrade would move it to; left out when there is none */
+                upgrade_to?: string;
                 /** @description the connection string with the password left as <password> */
                 url: string;
                 user?: string;
+                /** @description the major version of the data; left out when it is not known */
+                version?: string;
             }[];
             /** @description MongoDB and ClickHouse as this server can have them, with the reason where it cannot */
             engines: {
@@ -6370,6 +6579,84 @@ export interface components {
                 /** @description the pooler's image or files differ from what Update pooler would write */
                 update_available: boolean;
             };
+        };
+        DatabasesUpgradeCheckInput: {
+            /** @description <project>/<service> of a database */
+            service: string;
+        };
+        DatabasesUpgradeCheckOutput: {
+            /** @description what holds for every upgrade: downtime, the kept volume, what a failed one does */
+            facts: string[];
+            from: string;
+            /** @description the image of the new version */
+            image: string;
+            /** @description what would not come along; databases.upgrade needs every line in acknowledged */
+            losses: string[];
+            /** @description what the check could not find out; nothing here stops the upgrade */
+            notes?: string[];
+            problems: string[];
+            service: string;
+            to: string;
+            /** @description when a try of this version last passed, within the last 7 days */
+            tried_at?: string;
+            /** @description the newest try of this version, whatever its state; absent: never tried */
+            try?: {
+                /** @description the backup that was tested; absent when its record is gone */
+                backup?: number;
+                /** @description what was read back, such as 42 tables, or why the test failed. Never what the database printed */
+                detail?: string;
+                finished_at?: string;
+                id: number;
+                started_at: string;
+                /** @description running, passed, failed or not_run (it could not start or was cut off, so it says nothing about the backup) */
+                state: string;
+            } | null;
+        };
+        DatabasesUpgradeInput: {
+            /** @description every line of upgrade_check's losses, which will not come along */
+            accept?: string[];
+            /** @description <project>/<service> of a database */
+            service: string;
+            /** @description upgrade without a try of this version having passed in the last 7 days */
+            skip_try?: boolean;
+        };
+        DatabasesUpgradeOutput: {
+            /** @description the deploy's number: follow it like any deploy */
+            deploy: number;
+            from: string;
+            job: number;
+            note: string;
+            service: string;
+            /** @description queued */
+            status: string;
+            to: string;
+        };
+        DatabasesUpgradeTryInput: {
+            /** @description <project>/<service> of a database */
+            service: string;
+        };
+        DatabasesUpgradeTryOutput: {
+            job: number;
+            /** @description restore: what to know before it runs, such as a backup of unknown version */
+            note?: string;
+            service: string;
+            /** @description queued: poll backups.list */
+            status: string;
+        };
+        DatabasesUpgradeUndoInput: {
+            /** @description <project>/<service> of a database */
+            service: string;
+        };
+        DatabasesUpgradeUndoOutput: {
+            /** @description the deploy's number: follow it like any deploy */
+            deploy: number;
+            from: string;
+            job: number;
+            note: string;
+            service: string;
+            /** @description queued */
+            status: string;
+            to: string;
         };
         DeploysCancelInput: {
             /** @description the deploy's number */
@@ -9883,6 +10170,127 @@ export interface components {
             trusted_for_redirects: boolean;
             unicode?: string;
         };
+        PortsActivityInput: {
+            /** @description tcp or udp */
+            proto: string;
+            /** @description 1024 to 65535 */
+            public_port: number;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        PortsActivityOutput: {
+            active: number;
+            counts: {
+                [key: string]: number;
+            };
+            /** @description datagrams over 4 KiB or that could not be sent */
+            dropped: number;
+            last: {
+                addr: string;
+                /** Format: date-time */
+                at: string;
+                result: string;
+            }[];
+        };
+        PortsCloseInput: {
+            /** @description tcp or udp */
+            proto: string;
+            /** @description 1024 to 65535 */
+            public_port: number;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        PortsCloseOutput: {
+            /** @description the server confirmed the change */
+            applied: boolean;
+            notice?: string;
+            port: {
+                allow: string[];
+                container_port: number;
+                proto: string;
+                public: boolean;
+                public_port: number;
+                /** @description why it is not open */
+                reason?: string;
+                service: string;
+                /** @description open (the listener accepts), closed, held (closed since a state restore) or unknown (the server could not be asked) */
+                state: string;
+            };
+        };
+        PortsConfirmInput: {
+            /** @description tcp or udp */
+            proto: string;
+            /** @description 1024 to 65535 */
+            public_port: number;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        PortsConfirmOutput: {
+            /** @description the server confirmed the change */
+            applied: boolean;
+            notice?: string;
+            port: {
+                allow: string[];
+                container_port: number;
+                proto: string;
+                public: boolean;
+                public_port: number;
+                /** @description why it is not open */
+                reason?: string;
+                service: string;
+                /** @description open (the listener accepts), closed, held (closed since a state restore) or unknown (the server could not be asked) */
+                state: string;
+            };
+        };
+        PortsListInput: {
+            /** @description <project>/<service>; empty: all */
+            service?: string;
+        };
+        PortsListOutput: {
+            ports: {
+                allow: string[];
+                container_port: number;
+                proto: string;
+                public: boolean;
+                public_port: number;
+                /** @description why it is not open */
+                reason?: string;
+                service: string;
+                /** @description open (the listener accepts), closed, held (closed since a state restore) or unknown (the server could not be asked) */
+                state: string;
+            }[];
+        };
+        PortsSetInput: {
+            /** @description address ranges that may connect, at most 50 */
+            allow?: string[];
+            /** @description the port the app listens on; not its web port over TCP */
+            container_port: number;
+            /** @description tcp or udp */
+            proto: string;
+            /** @description true opens the port to everyone on the internet; give this or allow */
+            public?: boolean;
+            /** @description 1024 to 65535, never a port ServerDock or SSH uses */
+            public_port: number;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        PortsSetOutput: {
+            /** @description the server confirmed the change */
+            applied: boolean;
+            notice?: string;
+            port: {
+                allow: string[];
+                container_port: number;
+                proto: string;
+                public: boolean;
+                public_port: number;
+                /** @description why it is not open */
+                reason?: string;
+                service: string;
+                /** @description open (the listener accepts), closed, held (closed since a state restore) or unknown (the server could not be asked) */
+                state: string;
+            };
+        };
         ProjectsCloneInput: {
             /** @description the project to copy */
             from: string;
@@ -10798,6 +11206,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -11303,6 +11713,8 @@ export interface components {
             created_at: string;
             /** @description the service is a database that ServerDock manages (databases.list) */
             database?: boolean;
+            /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+            database_open?: boolean;
             /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
             detached_volumes?: {
                 /** @description the volume's short name */
@@ -11637,6 +12049,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -12101,6 +12515,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -12555,6 +12971,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -12931,6 +13349,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -13313,6 +13733,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -13764,6 +14186,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -14130,6 +14554,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -14539,6 +14965,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -14903,6 +15331,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -15277,6 +15707,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -15684,6 +16116,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -16651,6 +17085,8 @@ export interface components {
             spares?: {
                 /** @description the copy it was restored from */
                 backup?: number;
+                /** @description set when something may have run on it without the switch being recorded: it may hold writes that are nowhere else */
+                early_writes?: string;
                 /** @description what volumes.switch and volumes.remove_kept take */
                 id: number;
                 /** @description restore, upgrade, undo or found */
@@ -16662,6 +17098,8 @@ export interface components {
                 size_bytes?: number;
                 /** @description filling, ready, kept, failed or found */
                 state: string;
+                /** @description for a database's volume that can be switched to: what to read before volumes.switch */
+                switch_notes?: string[];
             }[];
             /** @description the target this volume names; 0: it follows the default */
             target_id?: number;
@@ -16739,6 +17177,8 @@ export interface components {
                 spares?: {
                     /** @description the copy it was restored from */
                     backup?: number;
+                    /** @description set when something may have run on it without the switch being recorded: it may hold writes that are nowhere else */
+                    early_writes?: string;
                     /** @description what volumes.switch and volumes.remove_kept take */
                     id: number;
                     /** @description restore, upgrade, undo or found */
@@ -16750,6 +17190,8 @@ export interface components {
                     size_bytes?: number;
                     /** @description filling, ready, kept, failed or found */
                     state: string;
+                    /** @description for a database's volume that can be switched to: what to read before volumes.switch */
+                    switch_notes?: string[];
                 }[];
                 /** @description the target this volume names; 0: it follows the default */
                 target_id?: number;
@@ -16858,6 +17300,8 @@ export interface components {
             spares?: {
                 /** @description the copy it was restored from */
                 backup?: number;
+                /** @description set when something may have run on it without the switch being recorded: it may hold writes that are nowhere else */
+                early_writes?: string;
                 /** @description what volumes.switch and volumes.remove_kept take */
                 id: number;
                 /** @description restore, upgrade, undo or found */
@@ -16869,6 +17313,8 @@ export interface components {
                 size_bytes?: number;
                 /** @description filling, ready, kept, failed or found */
                 state: string;
+                /** @description for a database's volume that can be switched to: what to read before volumes.switch */
+                switch_notes?: string[];
             }[];
             /** @description the target this volume names; 0: it follows the default */
             target_id?: number;
@@ -16885,6 +17331,8 @@ export interface components {
             /** @description the deploy's number: follow it like any deploy */
             deploy: number;
             job: number;
+            /** @description for a database: the lines of switch_notes, as one text */
+            note?: string;
             service: string;
             /** @description queued */
             status: string;
@@ -25521,6 +25969,478 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["DatabasesPoolerSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "databases.upgrade": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabasesUpgradeInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DatabasesUpgradeOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "databases.upgrade_check": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabasesUpgradeCheckInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DatabasesUpgradeCheckOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "databases.upgrade_try": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabasesUpgradeTryInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DatabasesUpgradeTryOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "databases.upgrade_undo": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabasesUpgradeUndoInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DatabasesUpgradeUndoOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -35242,6 +36162,591 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["PanelStatusOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "ports.activity": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortsActivityInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PortsActivityOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "ports.close": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortsCloseInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PortsCloseOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "ports.confirm": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortsConfirmInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PortsConfirmOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "ports.list": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortsListInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PortsListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "ports.set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortsSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PortsSetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

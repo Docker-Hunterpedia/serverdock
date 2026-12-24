@@ -62,6 +62,7 @@ type fakeDocker struct {
 	images       map[string]string // reference or id -> inspect JSON
 	netMissing   bool
 	netFails     bool // GET /networks/... answers 500 (Docker unhealthy)
+	down         bool // the network and container lists answer 500
 	netLabels    map[string]string
 	netUsed      map[string]string // ip -> container id
 	// netICC, netGateway and netRange override the inspected network's settings
@@ -403,6 +404,10 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.containers = append(f.containers, c)
 		w.WriteHeader(201)
 		json.NewEncoder(w).Encode(map[string]string{"Id": c.ID})
+	case f.down && (path == "/networks" || path == "/containers/json"):
+		w.WriteHeader(500)
+	case path == "/networks" && r.Method == http.MethodGet:
+		io.WriteString(w, `[{"Id":"n1","Name":"`+testNet+`","IPAM":{"Config":[{"Subnet":"`+testSubnet+`"}]}}]`)
 	case path == "/containers/json":
 		var flt struct{ Label []string }
 		_ = json.Unmarshal([]byte(r.URL.Query().Get("filters")), &flt)

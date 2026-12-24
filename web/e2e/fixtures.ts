@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, test as base, type Locator, type Page } from '@playwright/test';
 import { isDockerServer, signInWithRecoveryCode, startServer, totp, type Admin, type TestServer } from './server';
 
 /** The panel's one phone breakpoint (plan 0016 D6, R10): below 900 CSS px the top bar and Menu replace the sidebar. */
@@ -159,6 +159,14 @@ export { expect };
 // Seen in Playwright's macOS WebKit (not verified in Safari itself): Safari on macOS skips links and buttons when tabbing unless Option is held; Playwright's macOS
 // WebKit follows that. Linux WebKit (CI) and every other browser tab through them, so only
 // webkit-on-darwin presses Alt+Tab, which walks the same order. Use this for Tab-order tests.
+/** A confirmation with a text field opens on Cancel, or on its heading (at the top) when it is taller than the screen. */
+export async function expectDialogStart(dialog: Locator) {
+	await expect(dialog).toBeVisible();
+	const tall = await dialog.evaluate((e) => !!e.querySelector('input:not([type=checkbox]):not([type=radio])') && e.scrollHeight > e.clientHeight);
+	await expect(tall ? dialog.getByRole('heading') : dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+	if (tall) expect(await dialog.evaluate((e) => e.scrollTop), 'the dialog opens at its top').toBe(0);
+	return tall;
+}
 export const tab = (page: Page) =>
 	page.keyboard.press(process.platform === 'darwin' && page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab');
 

@@ -376,6 +376,15 @@ func TestDeployFollows(t *testing.T) {
 	p.on("services.redeploy", queued).on("services.rollback", queued).on("deploys.get", at("succeeded", ""))
 	r.does(t, exitOK, "live", "", "redeploy", "shop/web")
 	r.does(t, exitOK, "live", "", "rollback", "shop/web", "--to", "3")
+	// What a rollback does not undo is said, before the waiting starts and also without it.
+	const warning = "1 release after #3 ran a command that may have changed the database."
+	p.on("services.rollback", m{"service": "shop/web", "deploy": 9, "status": "queued", "warning": warning + "\x1b[2J"})
+	r.does(t, exitOK, "live", "Warning: "+warning, "rollback", "shop/web", "--to", "3")
+	if strings.Contains(r.stderr.String(), "\x1b") {
+		t.Error("control characters reached the terminal")
+	}
+	r.does(t, exitOK, "is queued", "Warning: "+warning, "rollback", "shop/web", "--to", "3", "--no-wait")
+	p.on("services.rollback", queued)
 	r.does(t, exitUsage, "", "--to N", "rollback", "shop/web")
 	r.does(t, exitUsage, "", "--commit", "deploy", "shop/web", "--commit", "abc")
 	p.on("services.restart", m{"status": "queued"})

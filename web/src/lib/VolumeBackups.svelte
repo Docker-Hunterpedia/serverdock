@@ -7,6 +7,7 @@
 	import { isAdmin } from './me.svelte';
 	import type { ServiceCtx } from './servicectx.svelte';
 	import type { Targets } from './targets';
+	import { restoreNews } from './volumes';
 	import VolumeItem from './VolumeItem.svelte';
 	import type { Volumes } from './volumes';
 
@@ -21,6 +22,8 @@
 	let list: Volumes | undefined = $state();
 	let targets: Targets['targets'] = $state([]);
 	let failed = $state(false);
+	/** A restore that moved on since the last read, to be said once the page's own refresh has spoken. */
+	let news = $state('');
 	let ctrl: AbortController | undefined;
 
 	async function load(): Promise<boolean> {
@@ -34,6 +37,7 @@
 				() => []
 			);
 			if (c !== ctrl) return false;
+			news = restoreNews(list, out);
 			list = out;
 			targets = t;
 			failed = false;
@@ -54,6 +58,13 @@
 		ctrl?.abort();
 	});
 
+	$effect(() => {
+		if (news && !ctx.loading && !ctx.busy) {
+			ctx.say(`Updated. ${news}`);
+			news = '';
+		}
+	});
+
 	/** One action: asks for a code when the server wants one, says what it answered, and reads the volumes again. */
 	async function act(why: string, label: string, run: () => Promise<string>): Promise<boolean> {
 		const done = ctx.begin(label);
@@ -62,11 +73,13 @@
 		try {
 			const said = await run();
 			const read = await load();
+			news = ''; // what the action says covers it
 			ctx.say(read ? said : `${said} The volumes could not be read again: choose Refresh.`);
 			await focusStatus();
 			return true;
 		} catch (e) {
 			await load();
+			news = '';
 			await ctx.fail(e);
 			return false;
 		} finally {

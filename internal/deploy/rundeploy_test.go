@@ -104,6 +104,10 @@ type fakeOps struct {
 	volInUse     map[string]bool
 	volEnsureFn  func(name string) error
 	gone         map[string]bool // volumes that do not exist
+	dbOpen       bool            // the database takes any password
+	dbChecked    []agentops.DBCheckArgs
+	unmade       bool // a volume with a part does not exist until it is named made
+	made         string
 	volRemoveFn  func(name string) error
 	volRemoveSeq []string // the volume_remove calls, in order
 
@@ -187,7 +191,7 @@ func (f *fakeOps) ImageInspect(ctx context.Context, ref string, byID bool) (agen
 	if byID && f.imagesGone.Load() {
 		return agentops.ImageInfo{}, &agent.OpError{Code: agent.CodeNotFound, Msg: "no such image"}
 	}
-	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}, ReservedLabelKeys: f.imageLabels}, nil
+	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}, ReservedLabelKeys: f.imageLabels, Engines: map[string]string{"mysql": "9.7.4"}}, nil
 }
 
 func (f *fakeOps) ContainerCreate(ctx context.Context, name string, spec dockerapi.CreateSpec, ip, _ string) (agentops.CreateResult, error) {
@@ -445,7 +449,7 @@ func (f *fakeOps) VolumeMustExist(ctx context.Context, name string, _ int64) err
 	f.rec(ctx, "volume_must_exist", name)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.gone[name] {
+	if f.gone[name] || f.unmade && name != f.made && strings.Contains(name, ".") {
 		return &agent.OpError{Code: agent.CodeNotFound, Msg: "the volume does not exist"}
 	}
 	return nil
@@ -1883,6 +1887,14 @@ func TestPausePointsAtEveryStageBoundary(t *testing.T) {
 var _ = json.Marshal
 
 // DBReady answers as the test says (dbReady: by default at once).
+// DBCheck answers the wrong password of checkOpen: refused unless dbOpen.
+func (f *fakeOps) DBCheck(_ context.Context, a agentops.DBCheckArgs) (agentops.DBCheckResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dbChecked = append(f.dbChecked, a)
+	return agentops.DBCheckResult{OK: f.dbOpen}, nil
+}
+
 func (f *fakeOps) DBReady(ctx context.Context, a agentops.DBReadyArgs) (agentops.DBReadyResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

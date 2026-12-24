@@ -123,3 +123,17 @@ func TestOwnContainerOnly(t *testing.T) {
 		t.Error("an md5 hash passed for a SCRAM secret")
 	}
 }
+
+// Docker refuses an exec argument over its bound, which no fake sees.
+func TestCheckQueriesFitAnExecArgument(t *testing.T) {
+	for _, q := range pgQueries() {
+		if len(q) > dockerapi.MaxExecArg {
+			t.Error(len(q))
+		}
+	}
+	for _, q := range []string{myQuery(strings.Repeat("a", 63), strings.Repeat("b", 63)), myRemoved(strings.Repeat("b", 63)), postgresOwners, postgresState, postgresCompare, mysqlCompare, postgresState, mysqlState} {
+		if len(q) > dockerapi.MaxExecArg {
+			t.Error(len(q))
+		}
+	}
+}

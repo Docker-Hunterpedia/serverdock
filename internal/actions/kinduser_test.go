@@ -42,6 +42,7 @@ func TestEveryKindUserComparisonIsKnown(t *testing.T) {
 		"internal/deploy/domainactions.go":     2, // uploadGate and wildcardGate: their actions are not in the member list
 		"internal/deploy/guardactions.go":      1, // the rules for all apps: asks Admin too
 		"internal/deploy/deployreads.go":       2, // names only for a signed-in session, a member\'s too
+		"internal/deploy/portactions.go":       1, // ports.set: a notice when a token opens a port; the action is admin-only
 		"internal/deploy/requests.go":          1, // visitor addresses: asks for the admin role too
 		"internal/deploy/services.go":          1, // KeepVersions: asks for admin scope too
 		"internal/deploy/tunnelvia.go":         1, // viaGate: domains.add and set_via are not in the member list

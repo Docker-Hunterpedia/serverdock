@@ -105,6 +105,7 @@ func Register(r *actions.Registry, d *Deps) *Runner {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
 	registerTargets(r, d)
+	registerUpgradeChecks(r, d)
 	actions.Register(r, actions.Def[ScheduleIn, ScheduleOut]{
 		Name: "backups.schedule_set", Summary: "Set or clear a database's backup schedule (5-field cron in an explicit timezone) and how many backups to keep, and how often a scheduled backup is restored as a test. The next run is queued on the job scheduler; no timer of its own.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in ScheduleIn) string { return in.Service },
