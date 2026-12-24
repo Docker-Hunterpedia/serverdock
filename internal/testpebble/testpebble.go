@@ -296,6 +296,11 @@ func (p *Pebble) Mgmt(path string, body map[string]any) {
 		p.t.Fatal(err)
 	}
 	resp.Body.Close()
+	// A redirect (a doubled slash is enough) may repeat the call as a GET without its body: the
+	// record is then not set and nothing says so.
+	if resp.StatusCode != http.StatusOK || resp.Request.Method != http.MethodPost {
+		p.t.Fatalf("the challenge server did not take %s: %s after a %s", path, resp.Status, resp.Request.Method)
+	}
 }
 
 // unreachable makes host resolve to addresses nothing listens on, so every

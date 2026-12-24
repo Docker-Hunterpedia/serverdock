@@ -40,7 +40,7 @@ CI runs only the jobs your change needs (`.github/scripts/ci-scope.sh` and `benc
 | Docs, Markdown or `site/` only | Nothing heavy; the required checks pass without building |
 | `web/` (not `web/dist/`) | The web app, its end-to-end tests and the bench |
 | The committed screenshots (`site/public/screens/`) | The web app, its end-to-end tests and the screenshot check |
-| Go, module, workflow, CI-script or bench files, `docs/security.md`, `docs/api/` or `web/dist/` | Everything |
+| Go, module, workflow, CI-script or bench files, `docs/security.md`, `docs/security-unattended.md`, `docs/api/` or `web/dist/` | Everything |
 
 The **Docker RC** job (`integration-rc`: the integration tests against the newest Engine on Docker's `test` channel, usually a release candidate) is separate and never a required check. It runs nightly, on release branches (`release/**`, and pull requests into them), and on pull requests that change `internal/agent/dockerapi`, `internal/agentops`, `.github/workflows/ci.yml` or `.github/scripts/docker-rc-needed.sh` (the script decides; `docker-rc-needed_test.sh` tests it). The label `ci:full` (add it, then push or re-run) runs it too. A red RC job does not fail the run; it is read at release time (see the release checklist below).
 
