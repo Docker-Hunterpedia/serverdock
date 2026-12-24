@@ -314,6 +314,25 @@ func TestSyncedSessionStaysConnectedAfterAFailedCheck(t *testing.T) {
 	}
 }
 
+func TestRevokeSaysWhatItsTunnelStillDoes(t *testing.T) {
+	e := newActEnv(t, "sha256:"+strings.Repeat("ab", 32))
+	al, err := audit.New(e.st, nil, audit.WithClock(e.clk.Now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.reg = actions.New(al, nil, actions.WithClock(e.clk.Now))
+	var asked string
+	Register(e.reg, Deps{Registry: e.fixture.reg, Tunnel: func(_ context.Context, name string) string {
+		asked = name
+		return "the tunnel is still there"
+	}})
+	_, _ = e.fixture.reg.Add(ctx, "web-9", 0, false)
+	out, err := e.run(e.fresh(), "servers.revoke", `{"name":"web-9"}`)
+	if err != nil || asked != "web-9" || out.(RevokeOut).Tunnel != "the tunnel is still there" {
+		t.Errorf("%v %q %+v", err, asked, out)
+	}
+}
+
 // Plan 0041: a revoke lists the DNS records that point at the server, deletes them when asked,
 // and is a revoke whatever happens to them.
 func TestServersRevokeAndItsDNSRecords(t *testing.T) {

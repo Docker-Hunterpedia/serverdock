@@ -113,11 +113,13 @@ type Domain struct {
 	DNSCheckJSON    string
 	DNSCheckedAt    string
 	CreatedAt       string
+	Challenge       string // how the certificate is proved: "http" or "dns" (plan 0041)
+	Via             string // "direct", "tunnel" or "moving"
 }
 
 const domainCols = `id, name, kind, service_id, cert_source, test_certs, route_error, acme_started_at, cert_error_code, cert_error_detail,
 	cert_error_at, cert_retry_after, cert_obtained_at, cert_fail_times, acme_paused, acme_pause_streak, acme_le_paused, paused_until,
-	cert_key_lost, cert_put_refused, dns_check_json, dns_checked_at, created_at, certificate_id`
+	cert_key_lost, cert_put_refused, dns_check_json, dns_checked_at, created_at, certificate_id, challenge, via`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -127,7 +129,7 @@ func scanDomain(r rowScanner) (Domain, error) {
 	var routeErr, started, code, detail, errAt, retry, obtained, until, dns, dnsAt sql.NullString
 	var test, paused, le, lost, refused int
 	err := r.Scan(&d.ID, &d.Name, &d.Kind, &svc, &d.CertSource, &test, &routeErr, &started, &code, &detail, &errAt, &retry, &obtained,
-		&d.CertFailTimes, &paused, &d.AcmePauseStreak, &le, &until, &lost, &refused, &dns, &dnsAt, &d.CreatedAt, &certID)
+		&d.CertFailTimes, &paused, &d.AcmePauseStreak, &le, &until, &lost, &refused, &dns, &dnsAt, &d.CreatedAt, &certID, &d.Challenge, &d.Via)
 	if err != nil {
 		return Domain{}, err
 	}
@@ -149,6 +151,9 @@ type AddIn struct {
 	// Gated says the caller ran the fresh two-factor check, as RemoveTx's does. Without it a
 	// wildcard, and a name that another server's DNS check covers, is refused (ErrNameNeedsGate).
 	Gated bool
+	// DNSZone, when set, is the stored Cloudflare zone the certificate is proved in by DNS-01
+	// (plan 0041). A wildcard with an automatic certificate needs one.
+	DNSZone int64
 	// InTx, if set, runs in the transaction after the insert; its error undoes it.
 	InTx func(ctx context.Context, tx *sql.Tx, d Domain) error
 }
@@ -218,8 +223,12 @@ func (s *Store) addTx(ctx context.Context, tx *sql.Tx, in AddIn) (Domain, error)
 			return Domain{}, ErrNameNeedsGate
 		}
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO domains(name, kind, service_id, cert_source, test_certs, acme_started_at, created_at)
-		VALUES (?, 'app', ?, ?, ?, ?, ?)`, n.ASCII, in.ServiceID, src, test, started, stamp)
+	challenge, zone := "http", sql.NullInt64{}
+	if in.DNSZone != 0 {
+		challenge, zone = "dns", sql.NullInt64{Int64: in.DNSZone, Valid: true}
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO domains(name, kind, service_id, cert_source, test_certs, acme_started_at, created_at, challenge, zone_id)
+		VALUES (?, 'app', ?, ?, ?, ?, ?, ?, ?)`, n.ASCII, in.ServiceID, src, test, started, stamp, challenge, zone)
 	if err != nil {
 		if isUnique(err) {
 			return Domain{}, ErrExists
@@ -274,6 +283,9 @@ func (s *Store) checkCaps(ctx context.Context, tx *sql.Tx, serviceID int64) erro
 
 // ErrNameNeedsGate is a name that only a caller who ran the fresh two-factor check may add.
 var ErrNameNeedsGate = errors.New("domainstore: this name needs the fresh two-factor check")
+
+// ErrNoZone refuses an automatic certificate for a wildcard with no usable Cloudflare zone.
+var ErrNoZone = errors.New("a wildcard needs a stored Cloudflare zone for its name (Settings > DNS), or an uploaded certificate")
 
 // dbName is the key of every database lookup: the ASCII form ParseDomainName gives. It does
 // not strip a port or a bracket (that is NormaliseHost's job, for Host headers), so

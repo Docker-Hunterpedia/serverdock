@@ -788,7 +788,7 @@ func ListData(r *os.Root, secretPaths []string) string {
 		}
 		note := ""
 		top := strings.SplitN(p, "/", 2)[0]
-		if secret[top] && p == top && d.IsDir() {
+		if secret[p] && d.IsDir() {
 			note = " (contents not listed)"
 		}
 		fmt.Fprintf(&b, "%s %s %d owner %d%s\n", info.Mode(), oneLine(p), info.Size(), uid, note)

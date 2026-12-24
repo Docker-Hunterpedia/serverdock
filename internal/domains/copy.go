@@ -76,6 +76,8 @@ var rows = sync.OnceValue(func() map[string]row {
 			"Use a name you control under a public domain, or upload a certificate."},
 		"acme_other": {"▲ Certificate request failed", "<detail>",
 			"ServerDock keeps retrying automatically. If it keeps failing, see the docs link."},
+		"dns_failed": {"▲ DNS check failed", "The DNS check failed; see the server log.",
+			"ServerDock keeps retrying. Check the zone's token in Settings > DNS."},
 		"test_cert": {"◇ Test certificate", "This domain uses Let's Encrypt's staging service. Browsers will show a warning.",
 			"When testing is done, switch to real certificates."},
 		"not_public": {"◇ Not publicly trusted", "The certificate comes from <issuer>, which browsers don't trust by default.",

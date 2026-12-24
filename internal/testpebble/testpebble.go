@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -68,6 +70,7 @@ type Pebble struct {
 	Root    string // pebble.minica.pem
 	ChalMgm string
 	MgmtURL string // Pebble's management API (the root and intermediate certificates)
+	DNS     string // the challenge DNS server Pebble resolves with
 }
 
 type Opts struct {
@@ -120,11 +123,30 @@ func Need(t testing.TB) (pebbleBin, chalBin, certs string) {
 	return
 }
 
+// Start runs Pebble and its challenge server until the test ends.
 func Start(t testing.TB, o Opts) *Pebble {
 	t.Helper()
 	pebbleBin, chalBin, certs := Need(t)
+	// A port is free only when it is picked: another process may take it before the child
+	// binds it. For exactly that, and nothing else, the pair is started again on new ports.
+	for attempt := 1; ; attempt++ {
+		p, err := start(t, o, pebbleBin, chalBin, certs)
+		switch {
+		case err == nil:
+			return p
+		case !errors.Is(err, errPortTaken) || attempt == 3:
+			t.Fatal(err)
+		}
+	}
+}
+
+var errPortTaken = errors.New("a port of Pebble or its challenge server was taken")
+
+func start(t testing.TB, o Opts, pebbleBin, chalBin, certs string) (*Pebble, error) {
+	t.Helper()
 	dir := t.TempDir()
-	api, mgmt, dns, chal := FreePort(t), FreePort(t), FreePort(t), FreePort(t)
+	ports := freePorts(t, 4, 2, o.HTTPPort, o.TLSPort)
+	api, mgmt, dns, chal := ports[0], ports[1], ports[2], ports[3]
 	if o.RetryAfter == 0 {
 		o.RetryAfter = 1
 	}
@@ -157,7 +179,7 @@ func Start(t testing.TB, o Opts) *Pebble {
 	}
 	p := &Pebble{t: t, log: &syncBuf{}, Root: filepath.Join(certs, "pebble.minica.pem"),
 		DirURL: fmt.Sprintf("https://localhost:%d/dir", api), ChalMgm: fmt.Sprintf("127.0.0.1:%d", chal),
-		MgmtURL: fmt.Sprintf("https://localhost:%d", mgmt)}
+		MgmtURL: fmt.Sprintf("https://localhost:%d", mgmt), DNS: fmt.Sprintf("127.0.0.1:%d", dns)}
 	args := []string{"-http01", "", "-https01", "", "-tlsalpn01", "", "-doh", "",
 		"-dnsserver", fmt.Sprintf("127.0.0.1:%d", dns), "-management", p.ChalMgm}
 	// SD_PEBBLE_KEEP_IPV6=1 keeps the default AAAA answer (::1) even on a host with no IPv6,
@@ -189,39 +211,81 @@ func Start(t testing.TB, o Opts) *Pebble {
 		pb = exec.Command(pebbleBin, "-config", cfgPath, "-dnsserver", fmt.Sprintf("127.0.0.1:%d", dns))
 		pb.Env = append(os.Environ(), "PEBBLE_VA_NOSLEEP=1", "PEBBLE_WFE_NONCEREJECT=0", "PEBBLE_AUTHZREUSE=0")
 	}
-	cs.Stdout, cs.Stderr = io.Discard, io.Discard
-	if err := cs.Start(); err != nil {
-		t.Fatal(err)
-	}
+	chalLog := &syncBuf{}
+	cs.Stdout, cs.Stderr = chalLog, chalLog
 	pb.Stdout, pb.Stderr = p.log, p.log
-	if err := pb.Start(); err != nil {
-		_ = cs.Process.Kill()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = pb.Process.Kill()
-		_ = cs.Process.Kill()
-		_ = pb.Wait()
-		_ = cs.Wait()
+	var running []*child
+	stop := func() {
+		for _, c := range running {
+			_ = c.cmd.Process.Kill()
+			<-c.done
+		}
 		for _, n := range names { // killing the docker client does not stop the container
 			_ = exec.Command("docker", "rm", "-f", n).Run()
 		}
-	})
-	waitDial(t, fmt.Sprintf("127.0.0.1:%d", api))
-	waitDial(t, p.ChalMgm)
-	return p
+	}
+	for _, c := range []*child{{cmd: cs, out: chalLog}, {cmd: pb, out: p.log}} {
+		if err := c.cmd.Start(); err != nil {
+			stop()
+			return nil, err
+		}
+		c.done = make(chan struct{})
+		go func() {
+			_ = c.cmd.Wait()
+			close(c.done)
+		}()
+		running = append(running, c)
+	}
+	if err := p.waitReady(running); err != nil {
+		stop()
+		return nil, err
+	}
+	t.Cleanup(stop)
+	return p, nil
 }
 
-func waitDial(t testing.TB, addr string) {
-	t.Helper()
-	for i := 0; i < 100; i++ {
-		if c, err := net.DialTimeout("tcp", addr, 100*time.Millisecond); err == nil {
-			c.Close()
-			return
+type child struct {
+	cmd  *exec.Cmd
+	out  *syncBuf
+	done chan struct{} // closed when it has exited
+}
+
+// waitReady waits until Pebble answers with its own certificate (another program that holds
+// its port cannot) and the challenge server takes connections, both children still running.
+func (p *Pebble) waitReady(running []*child) error {
+	ca, err := os.ReadFile(p.Root)
+	if err != nil {
+		return err
+	}
+	trust := x509.NewCertPool()
+	trust.AppendCertsFromPEM(ca)
+	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trust}, DisableKeepAlives: true}}
+	var last error
+	for i := 0; i < 300; i++ {
+		for _, c := range running {
+			// Read first: the challenge server keeps running when its DNS port is taken.
+			if out := c.out.String(); strings.Contains(out, "address already in use") {
+				return fmt.Errorf("%w: %s", errPortTaken, out)
+			}
+			select {
+			case <-c.done:
+				return fmt.Errorf("%s exited: %s", c.cmd.Path, c.out.String())
+			default:
+			}
 		}
+		resp, err := client.Get(p.DirURL)
+		if err == nil {
+			resp.Body.Close()
+			var conn net.Conn
+			if conn, err = net.DialTimeout("tcp", p.ChalMgm, 100*time.Millisecond); err == nil {
+				conn.Close()
+				return nil
+			}
+		}
+		last = err
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatalf("%s never opened", addr)
+	return fmt.Errorf("Pebble is not ready: %w", last)
 }
 
 func (p *Pebble) Mgmt(path string, body map[string]any) {
@@ -289,12 +353,49 @@ func (p *Pebble) Invalid() int         { return p.Count("set INVALID") }
 // FreePort returns a TCP port that was free a moment ago.
 func FreePort(t testing.TB) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", ":0")
-	if err != nil {
-		t.Fatal(err)
+	return FreePorts(t, 1)[0]
+}
+
+// FreePorts returns n different TCP ports that were free a moment ago: all are held until
+// the last one is picked.
+func FreePorts(t testing.TB, n int) []int {
+	t.Helper()
+	return freePorts(t, n, -1)
+}
+
+// freePorts picks n ports, none of them in not; the one at index udp is free for UDP too.
+func freePorts(t testing.TB, n, udp int, not ...int) []int {
+	t.Helper()
+	var held []io.Closer
+	defer func() {
+		for _, c := range held {
+			_ = c.Close()
+		}
+	}()
+	var out []int
+	for tries := 0; len(out) < n; tries++ {
+		if tries > 100 {
+			t.Fatal("no free ports")
+		}
+		ln, err := net.Listen("tcp", ":0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, ln) // a port that is not wanted stays held, so it is not picked again
+		port := ln.Addr().(*net.TCPAddr).Port
+		if slices.Contains(not, port) {
+			continue
+		}
+		if len(out) == udp {
+			pc, err := net.ListenPacket("udp", fmt.Sprintf(":%d", port))
+			if err != nil {
+				continue
+			}
+			held = append(held, pc)
+		}
+		out = append(out, port)
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	return out
 }
 
 // Log is Pebble's log so far (its own lines, not the challenge test server's).

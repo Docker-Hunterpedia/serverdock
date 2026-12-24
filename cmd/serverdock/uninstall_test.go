@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 )
@@ -365,5 +366,33 @@ func TestUninstallRemovesOurAppArmorProfileOnly(t *testing.T) {
 		if ours == h.exists(build.AppArmorProfilePath) || ours != unloaded || ours != strings.Contains(out, "BuildKit AppArmor profile") {
 			t.Fatalf("ours=%v: exists=%v unloaded=%v\n%s", ours, h.exists(build.AppArmorProfilePath), unloaded, out)
 		}
+	}
+}
+
+// The Cloudflare tunnel's container is named first and removed after the service stopped
+// (plan 0041).
+func TestUninstallRemovesTheTunnelContainer(t *testing.T) {
+	h := newHost(t)
+	h.uninstallSetup()
+	removed := 0
+	h.env.Life.Tunnel = func(_ context.Context, instance string) ([]string, error) {
+		if instance != testInstance {
+			t.Errorf("instance %q", instance)
+		}
+		return []string{"serverdock-tunnel-abc-1"}, nil
+	}
+	h.env.Life.RemoveTunnel = func(ctx context.Context, _, instance string) error {
+		if d, ok := ctx.Deadline(); !ok || time.Until(d) < 45*time.Second {
+			t.Errorf("the limit is shorter than the stop: %v %v", ok, time.Until(d))
+		}
+		removed++
+		return nil
+	}
+	code, out := h.uninstall(uninstallOpts{DryRun: true})
+	if code != 0 || removed != 0 || !strings.Contains(out, "serverdock-tunnel-abc-1") || !strings.Contains(out, "stays listed in your Cloudflare account") {
+		t.Fatalf("%d %d\n%s", code, removed, out)
+	}
+	if code, out = h.uninstall(uninstallOpts{Yes: true}); code != 0 || removed != 1 {
+		t.Fatalf("%d %d\n%s", code, removed, out)
 	}
 }

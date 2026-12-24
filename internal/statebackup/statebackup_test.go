@@ -53,7 +53,8 @@ func liveData(t *testing.T) (string, *store.Store) {
 	if _, err := st.W.Exec(`INSERT INTO meta(key, value) VALUES ('marker', 'live')`); err != nil {
 		t.Fatal(err)
 	}
-	for p, b := range map[string]string{"keys/master.key": "MASTER", "pki/panel/cert.pem": "CERT"} {
+	// The tunnel's credentials (plan 0041) are in no archive; the hub writes them again.
+	for p, b := range map[string]string{"keys/master.key": "MASTER", "pki/panel/cert.pem": "CERT", "run/tunnel/credentials.json": "TUNNEL"} {
 		full := filepath.Join(dir, p)
 		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
 			t.Fatal(err)
@@ -135,6 +136,9 @@ func TestArchiveRoundTripRehearseAndRestore(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(fresh, "keys/master.key")); string(b) != "MASTER" {
 		t.Errorf("master key %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(fresh, "run")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the archive holds the tunnel's directory: %v", err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(fresh, "pki/panel/cert.pem")); string(b) != "CERT" {
 		t.Errorf("cert %q", b)

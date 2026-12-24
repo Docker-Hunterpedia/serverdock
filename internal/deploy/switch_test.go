@@ -348,12 +348,14 @@ func TestDeadlineNeverCutsSwitchOrCommit(t *testing.T) {
 // A failed switch (here: its own bound runs out while the proxy is busy) puts the
 // old routes back with a context of its own, not the failed call's.
 func TestFailedSwitchReappliesOldRoutesWithAFreshContext(t *testing.T) {
-	g := newRRig(t, func(c *RunnerConfig) { c.SwitchBound = 40 * time.Millisecond })
+	// The bound also covers what the switch reads before it calls the proxy, which takes over
+	// 40 ms under -race on a busy machine.
+	g := newRRig(t, func(c *RunnerConfig) { c.SwitchBound = 600 * time.Millisecond })
 	old := g.live(g.svc, 1, "10.250.0.2")
 	oldID := g.containerOf(old).id
 	g.expose(g.svc, 9000)
 	l := g.record(oldID)
-	g.px.sleep = 120 * time.Millisecond // longer than the switch bound, shorter than the fresh one
+	g.px.sleep = 1500 * time.Millisecond // longer than the switch bound, shorter than the fresh one
 	g.start(false)
 	d, job := g.deploy(g.svc)
 	g.wait(job)
@@ -389,12 +391,13 @@ func TestFailedSwitchReappliesOldRoutesWithAFreshContext(t *testing.T) {
 
 // The re-apply uses a deadline of its own that outlasts the switch's.
 func TestReapplyDeadlineIsItsOwn(t *testing.T) {
-	g := newRRig(t, func(c *RunnerConfig) { c.SwitchBound = 40 * time.Millisecond; c.CleanupBound = 20 * time.Second })
+	const bound = 600 * time.Millisecond // see TestFailedSwitchReappliesOldRoutesWithAFreshContext
+	g := newRRig(t, func(c *RunnerConfig) { c.SwitchBound = bound; c.CleanupBound = 20 * time.Second })
 	g.live(g.svc, 1, "10.250.0.2")
 	g.expose(g.svc, 9000)
 	var mu sync.Mutex
 	var deadlines []time.Duration
-	g.px.sleep = 120 * time.Millisecond
+	g.px.sleep = 1500 * time.Millisecond
 	g.start(false)
 	// Record the time left of each call's context at the start of the call.
 	g.px.enterCtx = func(ctx context.Context) {
@@ -413,8 +416,8 @@ func TestReapplyDeadlineIsItsOwn(t *testing.T) {
 	if len(deadlines) != 2 {
 		t.Fatalf("%d calls: %v", len(deadlines), deadlines)
 	}
-	if deadlines[0] > 40*time.Millisecond || deadlines[1] < 15*time.Second {
-		t.Errorf("the switch had %v and the re-apply %v; want 40ms and about 20s", deadlines[0], deadlines[1])
+	if deadlines[0] > bound || deadlines[1] < 15*time.Second {
+		t.Errorf("the switch had %v and the re-apply %v; want at most %v and about 20s", deadlines[0], deadlines[1], bound)
 	}
 }
 
@@ -1273,7 +1276,7 @@ func TestClearOverrideNeedsNoRouteLock(t *testing.T) {
 // wait fails (not committed), and the repair loses its wait too. No override is
 // left, the candidate is kept, and the next Refresh routes to the old address.
 func TestRepairThatLosesTheLockWaitStillClearsTheOverride(t *testing.T) {
-	g := newRRig(t, func(c *RunnerConfig) { c.SwitchBound = 80 * time.Millisecond; c.CleanupBound = 50 * time.Millisecond })
+	g := newRRig(t, func(c *RunnerConfig) { c.SwitchBound = 800 * time.Millisecond; c.CleanupBound = 500 * time.Millisecond })
 	old := g.live(g.svc, 1, "10.250.0.2")
 	g.expose(g.svc, 9000)
 	other := g.service("api")

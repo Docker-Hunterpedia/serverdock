@@ -48,7 +48,8 @@ type pebbleRig struct {
 func newPebbleRig(t *testing.T, opts testpebble.Opts) *pebbleRig {
 	t.Helper()
 	testpebble.Need(t)
-	r := &pebbleRig{t: t, listen: testpebble.FreePort(t), https: testpebble.FreePort(t), tokenActor: actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin)}
+	ports := testpebble.FreePorts(t, 2)
+	r := &pebbleRig{t: t, listen: ports[0], https: ports[1], tokenActor: actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin)}
 	opts.HTTPPort, opts.TLSPort = r.listen, r.https
 	r.p = testpebble.Start(t, opts)
 	r.data = newData(t)
@@ -60,6 +61,9 @@ func newPebbleRig(t *testing.T, opts testpebble.Opts) *pebbleRig {
 			`INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`,
 			`INSERT INTO services(id, project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
 				VALUES (1, 1, 'web', 'nginx:1', 8080, 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x')`,
+			// An account address: certmagic keeps the contact "default" for the whole process once
+			// one test's server has met it, and Pebble refuses that contact in every later test.
+			`INSERT INTO meta(key, value) VALUES ('acme_email', 'ops@mailer.dev')`,
 		} {
 			if _, err := st.W.Exec(q); err != nil {
 				t.Fatal(err)
@@ -557,6 +561,11 @@ func TestFailingPanelDomainStaysWithinTheBudgetAcrossRestarts(t *testing.T) {
 // at start: TestEmptyUsersDefaultFolderIsRemovedAtStart.)
 func TestRestartHealsContactDefault(t *testing.T) {
 	r := newPebbleRig(t, testpebble.Opts{})
+	r.seed(func(st *store.Store) { // this one is about an account without an address
+		if _, err := st.W.Exec(`DELETE FROM meta WHERE key = 'acme_email'`); err != nil {
+			t.Fatal(err)
+		}
+	})
 	first, second := "heal1.example.com", "heal2.example.com"
 	r.addDomain(first)
 	p1, _ := r.procServer()

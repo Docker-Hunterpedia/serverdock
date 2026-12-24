@@ -465,6 +465,11 @@ func TestAppTickerCountsPerState(t *testing.T) {
 	if after := tickerGoroutineIDs(); !sameSet(before, after) {
 		t.Error("a table swap rebuilt a ticker goroutine")
 	}
+	// The tunnel's socket server has one of its own (plan 0041).
+	d = Desired{TLS: TLSPart{Tunnel: true}}
+	check("tunnel only", 2)
+	d = Desired{TLS: TLSPart{Tunnel: true, Domains: []Domain{{Host: "a.example.com", Upstream: "10.0.0.2:80"}}}, Routes: []AppRoute{{Port: freePort(t), Upstream: "10.0.0.2:81"}}}
+	check("all four", 4)
 }
 
 var gid = regexp.MustCompile(`goroutine (\d+) \[`)

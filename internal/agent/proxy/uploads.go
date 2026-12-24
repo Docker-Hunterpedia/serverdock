@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -54,6 +55,15 @@ func usableUpload(name string) *tls.Certificate {
 		return (*m)[name]
 	}
 	return nil
+}
+
+// wildcardOf is the wildcard that covers name: one label only, "" for a name with none.
+func wildcardOf(name string) string {
+	label, parent, ok := strings.Cut(name, ".")
+	if !ok || label == "*" {
+		return ""
+	}
+	return "*." + parent
 }
 
 // markStaleUploads marks every entry whose name is not in keep (the committed part's

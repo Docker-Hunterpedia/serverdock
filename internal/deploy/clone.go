@@ -546,6 +546,7 @@ func (d *svcDeps) cloneNotes(ctx context.Context, tx *sql.Tx, s cloneSource, clo
 		{`SELECT volume FROM spare_volumes WHERE service_id = ?1 AND state IN ('kept', 'found') ORDER BY id`, "the kept data of volume %s is not copied"},
 		{`SELECT name FROM cron_jobs WHERE service_id = ?2 ORDER BY name`, "job %s is switched off"},
 		{`SELECT COUNT(*) FROM site_logins WHERE service_id = ?1 HAVING COUNT(*) > 0`, "logins (%s) are not copied: the app is open to everyone once it has a domain"},
+		{`SELECT 'protection' FROM app_guard WHERE service_id = ?1 UNION SELECT 'protection' FROM guard_rules WHERE service_id = ?1`, "%s (limits, blocks, rules, bans, browser check) is not copied: set it up again"},
 		{`SELECT branch FROM git_sources WHERE service_id = ?1 AND auto_deploy = 1`, "automatic deploys of branch %s are off"},
 		{`SELECT level FROM auto_update_policies WHERE service_id = ?1 AND enabled = 1`, "automatic updates (%s) are off"},
 		{`SELECT schedule_cron FROM databases WHERE service_id = ?1 AND schedule_cron IS NOT NULL`, "the backup schedule (%s) is not copied"},

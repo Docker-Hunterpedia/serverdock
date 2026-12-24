@@ -680,7 +680,7 @@ func TestDoctorNeverOpensTheControlSocket(t *testing.T) {
 		t.Errorf("the doctor connected to the control socket %d times", n)
 	}
 	for _, p := range rec.paths {
-		if strings.Contains(p, "cp.sock") || strings.Contains(p, "serverdock/run") || strings.Contains(p, "debug.sock") {
+		if strings.Contains(p, "cp.sock") || strings.Contains(p, "serverdock/run") && !strings.Contains(p, "serverdock/run/tunnel") || strings.Contains(p, "debug.sock") {
 			t.Errorf("the doctor touched %s", p)
 		}
 	}
@@ -868,4 +868,40 @@ func TestDoctorListsLeftoverAgentToken(t *testing.T) {
 			t.Errorf("%q", x.Detail)
 		}
 	})
+}
+
+// The tunnel's directory (plan 0041) is secret; only the proxy's socket, by its exact name, is
+// not held to the mode of a plain file.
+func TestDoctorTunnelDirectory(t *testing.T) {
+	const u = 990
+	const dir = "/var/lib/serverdock/run/tunnel"
+	tree := func(m *memFS) {
+		dataTree(m)
+		m.dir(dir, 0o700, u, u)
+		m.file(dir+"/config.yml", "c", 0o600, u, u)
+		m.file(dir+"/credentials.json", "s", 0o600, u, u)
+		m.sock(dir+"/origin.sock", 0o200, u, u)
+	}
+	for _, c := range []struct {
+		name     string
+		mutate   func(*memFS)
+		state    State
+		contains string
+	}{
+		{"the real shape", func(*memFS) {}, Ok, "entries checked"},
+		{"credentials readable by others", func(m *memFS) { m.file(dir+"/credentials.json", "s", 0o644, u, u) }, Refuse, "run/tunnel/credentials.json has mode 0644"},
+		{"the directory open", func(m *memFS) { m.dir(dir, 0o755, u, u) }, Refuse, "run/tunnel has mode 0755"},
+		{"another socket", func(m *memFS) { m.sock(dir+"/other.sock", 0o600, u, u) }, Refuse, "run/tunnel/other.sock"},
+		{"a plain file in the socket's place", func(m *memFS) { m.file(dir+"/origin.sock", "x", 0o644, u, u) }, Refuse, "run/tunnel/origin.sock has mode 0644"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env, m, _ := doctorEnv()
+			tree(m)
+			c.mutate(m)
+			x := expectState(t, runOK(t, env), IDDataModes, c.state)
+			if !strings.Contains(x.Detail, c.contains) {
+				t.Errorf("%q lacks %q", x.Detail, c.contains)
+			}
+		})
+	}
 }
