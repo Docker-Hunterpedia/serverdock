@@ -236,16 +236,22 @@ func (rc *Reconciler) finishDeploy(ctx context.Context, in FinishDeployIn) (Fini
 			toStart = append(toStart, cand{c.ID})
 		}
 	}
+	// One that cannot start does not keep the others down (plan 0043); the first error is
+	// reported after all were tried.
+	var failed error
 	for _, c := range toStart {
 		sctx, cancel := context.WithTimeout(ctx, RemoveBound)
 		err = rc.cfg.Ops.ContainerStart(sctx, c.id)
 		cancel()
 		if err != nil {
-			return out, fmt.Errorf("the container could not be started: %s", serviceOpText(ctx, rc.cfg.ServiceSecrets, in.Service, err, "Docker did not answer"))
+			if failed == nil {
+				failed = fmt.Errorf("the container could not be started: %s", serviceOpText(ctx, rc.cfg.ServiceSecrets, in.Service, err, "Docker did not answer"))
+			}
+			continue
 		}
 		out.Started++
 	}
-	return out, nil
+	return out, failed
 }
 
 // removeNetwork removes one project network of this install, never forced, and only

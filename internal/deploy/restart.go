@@ -168,7 +168,11 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 	if lerr != nil {
 		return out, errors.New("Docker could not look for the container: " + rn.opText(lerr, "no answer"))
 	}
-	o := &oldVersion{ip: ip.String, port: snap.ContainerPort, health: snap.Health}
+	extraAt, err := rn.extraAddresses(ctx, active)
+	if err != nil {
+		return out, errors.New("the service could not be read, so nothing was restarted")
+	}
+	o := &oldVersion{ip: ip.String, port: snap.ContainerPort, health: snap.Health, addr: map[string]string{}, extra: map[string]bool{}}
 	for _, id := range ids {
 		st, err := r.cfg.Ops.ContainerInspect(ctx, id)
 		rn.op(ctx, err)
@@ -180,6 +184,7 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 		}
 		if rn.oldOurs(st, id) {
 			o.ids = append(o.ids, id)
+			o.addr[id], o.extra[id] = st.ConfiguredIP, extraAt[st.ConfiguredIP]
 		}
 	}
 	if len(o.ids) == 0 {
@@ -187,8 +192,14 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 	}
 	rn.old = o
 
+	// One container at a time, each healthy again before the next one is touched, so the
+	// others keep serving (plan 0043).
 	grace := snap.StopGraceS
-	for _, id := range o.ids {
+	for i, id := range o.ids {
+		rest := ""
+		if len(o.ids) > 1 {
+			rest = fmt.Sprintf(" (container %d of %d; the ones after it were not restarted)", i+1, len(o.ids))
+		}
 		// Not cancellable: a cancel in the middle would leave the app SIGTERMed and
 		// dying. It runs to its own bound; the cancel is read right after.
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(grace)*time.Second+StopExtra)
@@ -204,21 +215,28 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 			if ctx.Err() != nil {
 				return out, context.Cause(ctx)
 			}
-			return out, errors.New("the container could not be restarted: " + rn.opText(err, "Docker did not answer"))
+			return out, errors.New("the container could not be restarted: " + rn.opText(err, "Docker did not answer") + rest)
 		}
-	}
-	reason, unverified := rn.gateOld(ctx)
-	if unverified {
-		reason = "ServerDock was stopping before it could check the app"
-	}
-	if reason != "" {
-		rn.trackOld(context.WithoutCancel(ctx))
-		if ctx.Err() != nil {
+		one := *o
+		one.ids = []string{id}
+		rn.old = &one
+		reason, unverified := rn.gateOld(ctx)
+		rn.old = o
+		if unverified {
+			reason = "ServerDock was stopping before it could check the app"
+		}
+		if reason != "" {
+			rn.trackOld(context.WithoutCancel(ctx))
+			if ctx.Err() != nil {
+				return out, context.Cause(ctx)
+			}
+			return out, fmt.Errorf("the app was restarted but is not healthy: %s%s", reason, rest)
+		}
+		rn.trackOld(ctx)
+		if ctx.Err() != nil && i < len(o.ids)-1 {
 			return out, context.Cause(ctx)
 		}
-		return out, fmt.Errorf("the app was restarted but is not healthy: %s", reason)
 	}
-	rn.trackOld(ctx)
 	rn.soft("the service's attention flag", func(ctx context.Context, tx *sql.Tx) error {
 		// The previous version is serving again: a flag that said it was down is stale.
 		_, err := tx.ExecContext(ctx, `UPDATE services SET needs_attention = NULL WHERE id = ? AND needs_attention = ?`, p.Service, AttentionPreviousDown)

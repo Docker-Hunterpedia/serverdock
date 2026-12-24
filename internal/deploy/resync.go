@@ -653,9 +653,9 @@ func (p *pass) noteErr(service int64, err error) {
 
 // ---- rule 3 of the plan: a stopped active container ----
 
-// startStopped starts the active deploy's container when it exists and none of its
-// containers runs (a crash during stop-first, a Docker restart, a manual stop), once
-// no other version is left. A service flagged delete_interrupted, or whose delete
+// startStopped starts every stopped container of the active deploy (a crash during
+// stop-first or a restart, a Docker restart, a manual stop), once no other version is
+// left. A missing one is not made again. A service flagged delete_interrupted, or whose delete
 // failed in memory, is left alone: its delete is finishing. The flags
 // previous_version_down and versions_kept are cleared when it runs, and
 // previous_version_down is set when it does not come up (or is gone) after versions_kept.
@@ -677,25 +677,24 @@ func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
 		return
 	}
 	p.refresh(act) // a fresh look: nothing is invoked (and nothing audited) when there is nothing to start
-	up := func() bool {
-		for _, it := range act {
-			if !it.gone && (it.c.State == StateRunning || it.c.State == StateRestarting || it.c.State == "paused") {
-				return true
-			}
-		}
-		return false
+	isUp := func(it *rcItem) bool {
+		return it.c.State == StateRunning || it.c.State == StateRestarting || it.c.State == "paused"
 	}
+	// up: the app is serving (one is enough for the flags); down: one still has to start.
+	up := func() bool { return slices.ContainsFunc(act, func(it *rcItem) bool { return !it.gone && isUp(it) }) }
+	down := slices.ContainsFunc(act, func(it *rcItem) bool { return !it.gone && !isUp(it) })
 	if up() {
 		p.rc.cfg.Routes.State().ClearUnknown(sv.id)
-		if flagged {
-			p.setAttention(sv, "") // it is up and nothing else runs: the flag is stale
+		if !down {
+			if flagged {
+				p.setAttention(sv, "") // it is up and nothing else runs: the flag is stale
+			}
+			return
 		}
-		return
 	}
-	if !p.start(sv) {
-		if sv.attention == AttentionVersionsKept {
-			p.setAttention(sv, AttentionPreviousDown)
-		}
+	// A failed start may still have started some (one that cannot does not stop the others),
+	// so the containers are looked at again either way.
+	if _, blocked := p.start(sv); blocked {
 		return
 	}
 	p.refresh(act)
@@ -719,8 +718,9 @@ func (rc *Reconciler) routeAfterStart(ctx context.Context, c Container) {
 	rc.routeErr(rc.cfg.Routes.SetContainer(ctx, c))
 }
 
-// start runs reconciler.finish_deploy for the service's active deploy.
-func (p *pass) start(sv *rsvc) bool {
+// start runs reconciler.finish_deploy for the service's active deploy. blocked: nothing
+// was tried, because a database helper may have the data open (the flag says so).
+func (p *pass) start(sv *rsvc) (ok, blocked bool) {
 	// Nothing is started beside a database helper that may have the data open (plan 0042).
 	if err := p.rc.cfg.Hooks.helpersGone(p.ctx, sv.id); err != nil {
 		p.rc.cfg.Log.Warn("an upgrade's helper could not be stopped; the service is not started", "service", sv.id, "err", agent.CleanText(err.Error(), 160))
@@ -732,15 +732,15 @@ func (p *pass) start(sv *rsvc) bool {
 			p.rc.cfg.Log.Warn("the service's attention flag could not be written", "service", sv.id, "err", err.Error())
 		}
 		sv.attention = "" // the caller must not replace the flag just written
-		return false
+		return false, true
 	}
 	raw, _ := json.Marshal(FinishDeployIn{Service: sv.id, Deploy: sv.active})
 	if _, err := p.rc.cfg.Act.Invoke(p.ctx, ActionFinishDeploy, raw, actions.Options{}); err != nil {
 		p.noteErr(sv.id, err)
 		p.rc.cfg.Log.Warn("a stopped container could not be started; the next resync tries again", "service", sv.id, "err", agent.CleanText(err.Error(), 200))
-		return false
+		return false, false
 	}
-	return true
+	return true, false
 }
 
 // refresh re-inspects items after an action changed them.
