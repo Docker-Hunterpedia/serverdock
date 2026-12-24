@@ -44,6 +44,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/volumes"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -208,6 +209,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	changes.Register(reg, asked)
 	st.W.Exec(`INSERT OR IGNORE INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (1, 'postgres', 'app', 'app', 'x')`)
 	backup.Register(reg, &backup.Deps{DB: st, Box: box, Jobs: bq, Now: now})
+	volumes.Register(reg, &volumes.Deps{DB: st, Now: now})
 }
 
 // registerM8Actions adds the plan 0011 (M8) actions for the OpenAPI document: metrics,
@@ -325,6 +327,22 @@ func validInput(name string) string {
 		return in
 	}
 	switch name {
+	case "volumes.list":
+		return `{"service":"p/x"}`
+	case "volumes.backups":
+		return `{"service":"p/x","volume":"data"}`
+	case "volumes.schedule_set", "volumes.backup":
+		return `{"service":"p/x","volume":"data","mode":"stop"` + map[bool]string{true: `,"schedule":""}`, false: `}`}[name == "volumes.schedule_set"]
+	case "volumes.switch":
+		return `{"service":"p/x","volume":"data","to":1}`
+	case "volumes.remove_kept":
+		return `{"service":"p/x","spare":1}`
+	case "volumes.keep_current":
+		return `{"service":"p/x","volume":"data"}`
+	case "volumes.restore":
+		return `{"service":"p/x","backup":1}`
+	case "volumes.accept_copy":
+		return `{"service":"p/x","backup":1}`
 	case "host.updates_upgrade":
 		return `{"list_sha256":"` + strings.Repeat("ab", 32) + `"}`
 	case "attention.dismiss":

@@ -48,7 +48,9 @@ export class ApiError extends Error {
 		readonly triesLeft?: number,
 		readonly failuresLeft?: number,
 		/** The panel's secure address, on a refused sign-in (403 sign_in_elsewhere). */
-		readonly signInUrl?: string
+		readonly signInUrl?: string,
+		/** The list the refusal asks about (409 names_covered). */
+		readonly names?: string[]
 	) {
 		super(message);
 		this.name = 'ApiError';
@@ -104,8 +106,10 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 		let triesLeft: number | undefined;
 		let failuresLeft: number | undefined;
 		let signInUrl: string | undefined;
+		let names: string[] | undefined;
 		try {
-			const env = (await res.json()) as { error?: { code?: string; message?: string }; tries_left?: number; failures_left?: number; sign_in_url?: string };
+			const env = (await res.json()) as { error?: { code?: string; message?: string }; tries_left?: number; failures_left?: number; sign_in_url?: string; names?: unknown };
+			names = Array.isArray(env.names) ? env.names.filter((n): n is string => typeof n === 'string') : undefined;
 			code = env.error?.code ?? code;
 			message = env.error?.message ?? message;
 			triesLeft = typeof env.tries_left === 'number' ? env.tries_left : undefined;
@@ -115,7 +119,7 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 			/* not JSON: keep the status text */
 		}
 		const ra = Number(res.headers.get('Retry-After'));
-		throw new ApiError(res.status, code, message, Number.isFinite(ra) && ra > 0 ? ra : undefined, triesLeft, failuresLeft, signInUrl);
+		throw new ApiError(res.status, code, message, Number.isFinite(ra) && ra > 0 ? ra : undefined, triesLeft, failuresLeft, signInUrl, names);
 	}
 	try {
 		return (await res.json()) as T;

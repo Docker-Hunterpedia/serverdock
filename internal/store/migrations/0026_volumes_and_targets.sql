@@ -121,6 +121,7 @@ CREATE TABLE volume_backups (
 	entries        INTEGER,
 	skipped        INTEGER,                        -- devices and sockets left out
 	tree_sha256    TEXT,                           -- names, owners, modes, times, links and contents, in any order
+	changed        TEXT,                           -- files of a live copy that changed while they were read
 	hold_ms        INTEGER,                        -- how long the app was down
 	copy_ms        INTEGER,
 	error          TEXT,

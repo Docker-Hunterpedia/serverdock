@@ -240,11 +240,13 @@
 	}
 	dl div {
 		display: grid;
-		grid-template-columns: minmax(5rem, 8rem) minmax(0, 1fr);
+		/* min(): with large text on a small screen the label column gives way, so a card never gets wider than the page. */
+		grid-template-columns: minmax(min(5rem, 40%), 8rem) minmax(0, 1fr);
 		gap: 0.5rem;
 		padding: 0.25rem 0;
 	}
 	dt {
+		overflow-wrap: anywhere;
 		color: var(--muted);
 	}
 	dd {

@@ -23,6 +23,22 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Changed
 - **`serverdock state restore` signs everyone out,** revokes every API token, cancels queued jobs, deletes open invitations and clears unused server enrolment tokens. It then lists who can sign in and which servers are enrolled. Passwords, two-factor setups, recovery codes and stored secrets are those of the backup's date: make later changes again. People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts.
 
+### Cloudflare DNS, wildcards and tunnel (plan 0041)
+Not yet tried against a real Cloudflare account.
+- **Add a Cloudflare zone** with a token limited to it, stored encrypted. ServerDock creates, fixes and removes the records of your domains, and only the ones it made. After a restore nothing changes at Cloudflare until you confirm the machine. [Guide](docs/guides/dns-cloudflare.md).
+- **Wildcard domains** (`*.example.com`), with certificates by DNS check, on enrolled servers too.
+- **Behind Cloudflare,** names marked as proxied show the visitor's address to logins and apps, and site logins limit guessing across changing Cloudflare addresses.
+- **Cloudflare Tunnel** for a server with no public IP or open port. [Guide](docs/guides/cloudflare-tunnel.md).
+
+### App protection and request logs (plan 0040)
+- **Protection for each app,** off until you switch it on: limits, rules by address, country, path or kind of network, blocking of the paths scanners ask for, timed bans, and security headers. The panel says "Enforcing" only when the app's server has confirmed it. [Guide](docs/guides/app-protection.md).
+- **A browser check and an "Under attack" switch** for each app. They stop only simple scripts; a bot that drives a real browser passes.
+- **A request log for each app,** off by default, that leaves out query strings and hides secrets in paths. Search it, or block an address or a country from a line. [Guide](docs/guides/request-logs.md).
+- **Request IDs.** Follow one request from the log into the output of your containers. New apps get the ID in the header `X-ServerDock-Request-Id`; for existing apps it is off.
+- **Look up at Cloudflare** what its security products did, by Ray ID, address or domain, with a read-only token of its own. Not yet tried against a real Cloudflare account.
+- **Lists that are downloaded only when you switch them on:** country data (IP to Country Lite by [DB-IP](https://db-ip.com)), Tor exits, and hosting networks and Bing. Microsoft Azure is not included. Google's crawler ranges (CC BY 4.0) are built in.
+- **`serverdock shield off` and `serverdock shield unban`** switch an app's protection off, or lift a ban, from the command line.
+
 ### Environments and members (plan 0039)
 - **Environments.** Give a project a staging, or any other standing environment, with its own variables, secrets, domains, volumes and databases. The panel shows the environments side by side, compares the names of their variables and files, takes in an existing project as an environment and deletes one. From a terminal, `serverdock app envs` lists them and `serverdock app promote` moves a version. [Guide](docs/guides/environments.md).
 - **Promotion between environments** works without an administrator when ServerDock can show that the image is the target's own program; so does a rollback. The panel lists the variables and files the target lacks before you confirm.
@@ -36,8 +52,10 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **`serverdock admin reset` removes everyone,** members included, and names them before it asks.
 - **Sign-in slows down each unknown user name on its own,** as it does a real one.
 - **Restoring a state backup brings back people you removed since** (see Changed).
-- **Apps no longer receive `CF-Connecting-IP`, `CF-Connecting-IPv6`, `True-Client-IP`, `CF-IPCountry` or `Cf-Ray` from a direct connection from a public address.** This affects your own proxy on another public machine, and other CDNs that send `True-Client-IP`. There is no setting yet to declare such a proxy. Connections from Cloudflare and from private addresses keep the headers. A proxy on the same machine that connects to a public address the machine only has through your provider's 1:1 NAT counts as public: point it at the loopback or private address.
-- **Going back to an older version** means restoring a backup from before the upgrade. Read [Downgrade](docs/install.md#downgrade) first: apps made since are removed, and their volumes stay.
+- **Apps no longer receive `CF-Connecting-IP`, `CF-Connecting-IPv6`, `True-Client-IP`, `CF-IPCountry` or `Cf-Ray` from a direct connection from a public address.** This affects your own proxy on another public machine, and other CDNs that send `True-Client-IP`. You can name your own proxy on the app's Protection tab, under "The way in", but only after the upgrade, so expect a gap. ServerDock then takes the visitor's address from the proxy's `X-Forwarded-For` or `X-Real-IP`. Connections from Cloudflare and from private addresses keep the headers. A proxy on the same machine that connects to a public address the machine only has through your provider's 1:1 NAT counts as public: point it at the loopback or private address.
+- **Wildcards, certificates by DNS check and tunnels need upgraded agents on enrolled servers.** An older agent is refused with that advice.
+- **App protection and request logs need upgraded agents on enrolled servers.** An older agent is refused with that advice.
+- **Going back to an older version** means restoring a backup from before the upgrade. Read [Downgrade](docs/install.md#downgrade) first: apps made since are removed, and their volumes stay. Apps that are "Only these" or "Only through Cloudflare" are then open to everyone; the command lists them and asks you to type `open`.
 
 ### Operator tools (plan 0038)
 - **`serverdock app`: a command line for your apps**, from any computer or a CI job: deploy, roll back, restart, read logs. `serverdock app run shop/web -- npm run migrate` runs a command once in its own copy of the live version and ends with its exit code. [Guide](docs/guides/cli.md).

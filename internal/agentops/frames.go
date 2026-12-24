@@ -14,6 +14,13 @@ import (
 // MaxFrame is the largest payload of one frame, on both sides.
 const MaxFrame = 64 << 10
 
+// abortFrame instead of a length says that the sender cannot complete its data; on volume_out
+// the result line with the reason follows.
+const abortFrame = 0xfffffffe
+
+// ErrFrameAborted is returned when the sender gave up.
+var ErrFrameAborted = errors.New("agentops: the sender gave up before its data was complete")
+
 // ErrFrameTooLarge is returned for a length over MaxFrame, before any memory is taken for it.
 var ErrFrameTooLarge = errors.New("agentops: a frame is over 64 KiB")
 
@@ -58,6 +65,16 @@ func (f *FrameWriter) Close() error {
 	return err
 }
 
+// Abort ends the data as incomplete.
+func (f *FrameWriter) Abort() error {
+	if f.closed {
+		return nil
+	}
+	f.closed = true
+	_, err := f.w.Write(binary.BigEndian.AppendUint32(nil, abortFrame))
+	return err
+}
+
 // FrameReader reads a stream of frames as plain bytes. It reads from its source exactly up to
 // and including the zero frame, so what follows is still there.
 type FrameReader struct {
@@ -96,6 +113,8 @@ func (f *FrameReader) next() error {
 	switch {
 	case n == 0:
 		return io.EOF
+	case n == abortFrame:
+		return ErrFrameAborted
 	case n > MaxFrame:
 		return ErrFrameTooLarge
 	}

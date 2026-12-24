@@ -706,3 +706,49 @@ func TestPreUpdateFailureIsReportedNotAlerted(t *testing.T) {
 		t.Fatalf("state %s", state)
 	}
 }
+
+// Plan 0042: pre_upgrade backups do not count in keep. The newest stays while the upgrade's
+// old volume is kept; older ones and, after that, the newest go like the other old copies.
+func TestPreUpgradeRetention(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	bucket := s3test.New()
+	srv := httptest.NewServer(bucket)
+	t.Cleanup(srv.Close)
+	g.deps.S3Dial = func(bool) stream.DialFunc {
+		return func(ctx context.Context, n, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, n, srv.Listener.Addr().String())
+		}
+	}
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	if _, err := g.call(admin(), "backups.target_set", map[string]any{"endpoint": "http://minio.test:" + port, "region": "us-east-1", "bucket": "bkt",
+		"access_key": "AKID", "secret_key": secretSentinel, "path_style": true, "allow_http": true, "allow_private": true}); err != nil {
+		t.Fatal(err)
+	}
+	for i, days := range []int{40, 30} {
+		if _, err := g.st.W.Exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, started_at) VALUES (1, 'shop/db', 'postgres', 'pre_upgrade', 'verified', ?, ?)`,
+			"up"+string(rune('a'+i)), g.now.Add(-time.Duration(days)*24*time.Hour).UTC().Format(timeLayout)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := g.st.W.Exec(`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (1, 'data', '', 'kept', 'upgrade', '/var/lib/postgresql/data', 'x', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	states := func() (s string) {
+		g.seedBucket(bucket)
+		g.run.prune(context.Background(), 1)
+		if err := g.st.R.QueryRow(`SELECT group_concat(state, ',') FROM (SELECT state FROM backups WHERE kind = 'pre_upgrade' ORDER BY id)`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if got := states(); got != "deleted,verified" {
+		t.Fatal("with the old volume kept:", got)
+	}
+	if _, err := g.st.W.Exec(`DELETE FROM spare_volumes`); err != nil {
+		t.Fatal(err)
+	}
+	if got := states(); got != "deleted,deleted" {
+		t.Fatal("after it was removed:", got)
+	}
+}
