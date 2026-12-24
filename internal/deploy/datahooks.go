@@ -105,6 +105,9 @@ func foundVolume(ctx context.Context, q rowReader, service int64) (bool, error) 
 }
 
 func (d *svcDeps) queueCheck(ctx context.Context, tx *sql.Tx, service int64, snap Snapshot) error {
+	if err := checkDatabaseDeploy(ctx, tx, d.Box, service, snap); err != nil {
+		return err
+	}
 	return queueCheck(ctx, tx, d.Hooks, service, snap)
 }
 
@@ -155,6 +158,9 @@ func partsMatch(ctx context.Context, q rowReader, service int64, snap Snapshot) 
 
 // checkData is the run-time guard of the data, in the check stage under the service's lock.
 func (rn *run) checkData(ctx context.Context) *failure {
+	if f := rn.checkDatabaseRun(ctx); f != nil {
+		return f
+	}
 	h := rn.r.cfg.Hooks
 	if sw := rn.snap.Switch; sw != nil {
 		if h == nil || h.CommitSwitch == nil || (sw.Reason == SwitchUpgrade && (h.Convert == nil || h.CommitUpgrade == nil || h.HelpersGone == nil)) {

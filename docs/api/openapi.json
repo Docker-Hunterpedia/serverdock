@@ -1391,6 +1391,10 @@
           "job": {
             "type": "integer"
           },
+          "note": {
+            "description": "restore: what to know before it runs, such as a backup of unknown version",
+            "type": "string"
+          },
           "service": {
             "type": "string"
           },
@@ -1424,6 +1428,10 @@
         "properties": {
           "job": {
             "type": "integer"
+          },
+          "note": {
+            "description": "restore: what to know before it runs, such as a backup of unknown version",
+            "type": "string"
           },
           "service": {
             "type": "string"
@@ -2289,6 +2297,10 @@
         "properties": {
           "job": {
             "type": "integer"
+          },
+          "note": {
+            "description": "restore: what to know before it runs, such as a backup of unknown version",
+            "type": "string"
           },
           "service": {
             "type": "string"
@@ -5399,7 +5411,7 @@
         "additionalProperties": false,
         "properties": {
           "db_name": {
-            "description": "postgres and mysql: the database to create (default: app); a lowercase letter, then lowercase letters, digits and _ (31 at most)",
+            "description": "postgres, mysql and mongodb: the database to create (default: app); a lowercase letter, then lowercase letters, digits and _ (31 at most)",
             "type": "string"
           },
           "deploy": {
@@ -5407,7 +5419,7 @@
             "type": "boolean"
           },
           "engine": {
-            "description": "postgres, mysql or redis",
+            "description": "postgres, mysql, redis, mongodb or clickhouse",
             "type": "string"
           },
           "name": {
@@ -5415,6 +5427,10 @@
             "type": "string"
           },
           "project": {
+            "type": "string"
+          },
+          "version": {
+            "description": "empty for the version databases.list offers; 7.0 for mongodb where MongoDB 8 does not start",
             "type": "string"
           }
         },
@@ -5462,6 +5478,10 @@
               "port": {
                 "type": "integer"
               },
+              "problem": {
+                "description": "why this database cannot start on this server, such as MongoDB 8 on a kernel it does not run on",
+                "type": "string"
+              },
               "schedule": {
                 "description": "the backup schedule (5-field cron), empty when none",
                 "type": "string"
@@ -5501,6 +5521,13 @@
           },
           "notice": {
             "type": "string"
+          },
+          "warnings": {
+            "description": "what to know about this server, such as its memory",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -5552,6 +5579,10 @@
                 "port": {
                   "type": "integer"
                 },
+                "problem": {
+                  "description": "why this database cannot start on this server, such as MongoDB 8 on a kernel it does not run on",
+                  "type": "string"
+                },
                 "schedule": {
                   "description": "the backup schedule (5-field cron), empty when none",
                   "type": "string"
@@ -5586,10 +5617,54 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "engines": {
+            "description": "MongoDB and ClickHouse as this server can have them, with the reason where it cannot",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "engine": {
+                  "type": "string"
+                },
+                "image": {
+                  "type": "string"
+                },
+                "licence": {
+                  "type": "string"
+                },
+                "memory_mb": {
+                  "description": "the memory limit a new database gets",
+                  "type": "integer"
+                },
+                "refused": {
+                  "description": "why it cannot be created on this server; empty: it can",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "what to send as version to databases.create",
+                  "type": "string"
+                },
+                "warnings": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "engine",
+                "image",
+                "licence",
+                "memory_mb"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
-          "databases"
+          "databases",
+          "engines"
         ],
         "type": "object"
       },
@@ -46586,7 +46661,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Create a Postgres, MySQL or Redis database as a service of a project: a pinned image, generated credentials stored as secret variables, one named volume, stop-first, no public port. Other services of the project reach it by its name. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied.",
+        "summary": "Create a Postgres, MySQL, Redis, MongoDB or ClickHouse database as a service of a project: a pinned image, generated credentials stored as secret variables, one named volume, stop-first, no public port. Other services of the project reach it by its name. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied.",
         "tags": [
           "databases"
         ],
@@ -55286,7 +55361,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. Needs fresh two-factor sign-in and the server's name as the confirmation.",
+        "summary": "Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. A MongoDB 8 database does not start on Linux 6.19 to 7.0.13. Needs fresh two-factor sign-in and the server's name as the confirmation.",
         "tags": [
           "host"
         ],

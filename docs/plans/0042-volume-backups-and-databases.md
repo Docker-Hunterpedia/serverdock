@@ -277,7 +277,7 @@ ServerDock never deletes a kept volume by itself. The page shows its size and ag
 | Licence | SSPL v1, not approved as open source by the OSI. The form says: "Free for your own apps. Conditions apply only if you offer MongoDB itself to others as a service", with a link [25] | Apache-2.0 |
 | CPU, amd64 | AVX [13] | x86-64-v3, so AVX2 [14]. A build for older CPUs exists, but **no image of it is published** [9] |
 | CPU, arm64 | ARMv8.2-A or later; no Raspberry Pi 4 [13] | ARMv8.2-A with RCpc; no Raspberry Pi 4 [14] |
-| Memory limit set | 512 MB, WiredTiger cache 256 MB | set by step C1, see "Memory" |
+| Memory limit set | 768 MB, WiredTiger cache 256 MB (measured, step C1) | 1,024 MB, mark cache 256 MB (measured, step C1) |
 
 - **The CPU is checked before anything is pulled**, from `/proc/cpuinfo`, on demand: `avx` for MongoDB; `avx2 bmi1 bmi2 f16c fma abm movbe` for ClickHouse; `atomics dcpop` (and `lrcpc`) on arm64.
 
@@ -302,9 +302,29 @@ A "2 GB" server reports about 1.9 GiB, so the thresholds are in MiB of `MemTotal
 
 - **The sum counts too.** Creating one of the two is refused when the memory limits of all databases and poolers together would pass `MemTotal` minus 400 MiB. For the other engines it is a warning. A database without a limit is named, not guessed.
 - **ClickHouse is offered from 2 GB, far below its maker's advice.** The page recommends 32 GB and calls "as low as 2 GB" possible with tuning and slow inserts [26]. The form says so: "ClickHouse recommends 32 GB. On this server it works for small data, and slowly."
-- **1,024 MB as the container's limit has no source.** It is used only if C1 proves it with an insert, a query and a backup; otherwise the smallest limit that passes, and the threshold rises with it.
+- **1,024 MB as ClickHouse's limit** was proven by step C1 (see "Measured").
 - On a 2 GB server the form also says: "Restore tests will probably not run here." A test needs the container's limit plus 512 MB free.
 - **Database containers have no swap** (`spec.go:171`), and dump and restore tools run inside the same limit. So a backup could get its own database killed. Step C1 measures `memory.peak` during readiness, dump and restore, with more data than the cache holds, and idle CPU. Its figures replace the ones above **before** the form is built.
+
+### Measured (step C1, 2026-12-24)
+
+Real images on amd64, kernel 6.18, cgroup v1, no swap, the machine shared and at load 20 to 38: **memory is read from the container's cgroup, and no timing below means anything.** "Anonymous" is what the programs hold (`total_rss`); the cgroup's own peak always reaches the limit, because it counts the page cache. Data: 600,000 documents (600 MB) for MongoDB, loaded from a second container; 5 million rows (480 MB of text) and, at 512 MB, 10 million (950 MB) for ClickHouse.
+
+| | MongoDB 8.0.40 | MongoDB 7.0.50 | ClickHouse 26.8.73 |
+|---|---|---|---|
+| Limit that passed insert, query, dump, restore | 768 MB | 768 MB | 1,024, 768 and 512 MB |
+| Limit that failed | 512 MB: killed (out of memory) with mongosh beside the server | not tried | none |
+| Anonymous after the first start | 87 MB (peak 267) | 69 MB (peak 236) | 85 MB |
+| Anonymous, highest seen | 595 MB (restore) | 542 MB (restore) | 144 MB (sampled after each step) |
+| Idle CPU | 0.5 % of one core | 0.3 % | 2.2 to 2.4 % of one core |
+
+- **MongoDB gets 768 MB, not 512:** the dump and restore tools run inside the limit.
+- **ClickHouse keeps 1,024 MB.** With the settings below it passed at 512 too, so 1,024 has room. A mark cache of 256 MB works.
+- **The `app` user may run `BACKUP` and `RESTORE`.** A wrong password is refused over the native protocol and over HTTP, and the user `default` does not exist.
+- **The MongoDB tools' password by `--config` from a process substitution works** and is not in any command line; a wrong one fails.
+- **MongoDB 7.0 is pinned as `mongo:7.0.50`.**
+- The extra disk of a ClickHouse backup is about the backup's own size: 540 MB for a store of 830 MB.
+- The thresholds below stand: each new limit plus 400 MiB is under the "refused" figure.
 
 ### How they run
 
@@ -335,7 +355,7 @@ None needs a password. **The limit for databases is 10 minutes, also for existin
 | Restore | drop the database, `mongorestore --archive` from stdin | file in through the stdin of `dd of=<fixed path>` (an argument list, no shell), `DROP DATABASE app SYNC`, `RESTORE DATABASE app` |
 | Extra disk | none | **about the size of the data**, checked before the start |
 | One moment in time | **No.** The page says so and names a volume backup with Stop | per table |
-| Restore test limit | 768 MB | the container's limit plus 256 MB |
+| Restore test limit | 768 MB | the container's limit plus 256 MB (1,280 MB) |
 | Not in it | other databases, users and roles | other databases, users, grants |
 
 - **MySQL dumps get `--events`** (`backup.go:863`); without it scheduled events vanish on a restore.
@@ -864,8 +884,7 @@ Each is one session and ends with its tests green.
 The makers' pages have settled the rest [10][13][23] to [27]. These need real containers:
 
 - **MySQL (D1):** options and reserved words that changed between 8.4 and 9.7. The page for 9.7 lists nothing removed in 9.7 itself [28]; the versions between were not checked.
-- **ClickHouse (C1):** whether the `app` user may run `BACKUP` and `RESTORE`; the smallest memory limit; whether a mark cache below 500 MB works.
-- **MongoDB (C1):** the exact 7.0 tag; memory during a dump.
+- **ClickHouse and MongoDB:** settled by step C1, see "Measured". Not measured: arm64.
 - **Docker 25 (B1):** importing an empty image, and the rest of B1.
 
 ## Sources

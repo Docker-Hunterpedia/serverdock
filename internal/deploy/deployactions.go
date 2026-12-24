@@ -331,6 +331,9 @@ func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind 
 	if err := d.serverGate(ctx, r.id); err != nil {
 		return DeployOut{}, err
 	}
+	if r.database { // plan 0042: an old version's health limit is not repeated
+		snap.Health.TimeoutS = max(snap.Health.TimeoutS, databaseHealthTimeoutS)
+	}
 	raw, err := snap.Marshal()
 	if err != nil {
 		return DeployOut{}, err

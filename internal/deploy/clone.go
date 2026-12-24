@@ -380,6 +380,11 @@ func (d *svcDeps) cloneSources(ctx context.Context, tx *sql.Tx, project int64, n
 				return nil, nil, cmp.Or(asUserError(err), errFilesUnreadable())
 			}
 		}
+		if s.engine != "" && !s.envLost { // plan 0042
+			if err := CheckDatabaseEnv(s.engine, docEnv(s.vars)); err != nil {
+				return nil, nil, actions.Conflict("%s/%s: %v", name, s.name, err)
+			}
+		}
 		for _, v := range s.vars {
 			if v.Value == "" || !slices.Contains(DatabasePasswords(s.engine), v.Name) {
 				continue
