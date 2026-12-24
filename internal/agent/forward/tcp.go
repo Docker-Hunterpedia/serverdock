@@ -32,6 +32,7 @@ type conn struct {
 	dead   bool
 	big    [2]atomic.Bool // a large buffer for download, upload (budget.go)
 	moved  atomic.Int64   // when a byte last went through, unix nanoseconds
+	busy   atomic.Int64   // when it last moved busyBytes within the idle time
 }
 
 // cut ends both sides at once: what the kernel still holds for them is thrown away (linger

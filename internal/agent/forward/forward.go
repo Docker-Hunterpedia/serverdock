@@ -107,7 +107,7 @@ type timeouts struct {
 	udpNew     time.Duration // a UDP client that never answered back
 	udpSilence time.Duration // one that did
 	drain      time.Duration // how long a finished connection's last bytes may stand still
-	idle       time.Duration // without a byte for this long, a large buffer may be taken back
+	idle       time.Duration // without busyBytes for this long, a large buffer may be taken back
 	// keepalive finds an idle peer that is gone, on both sides of a connection.
 	keepalive net.KeepAliveConfig
 }

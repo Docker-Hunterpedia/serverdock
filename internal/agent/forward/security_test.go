@@ -717,3 +717,40 @@ func TestAFloodDoesNotEndARealSession(t *testing.T) {
 		t.Fatalf("the session was ended: %q, then %q", socket, got)
 	}
 }
+
+// A byte now and then does not keep a large buffer from a connection that moves.
+func TestATrickleDoesNotKeepABuffer(t *testing.T) {
+	msg := make([]byte, 4<<20)
+	g := newTarget(t, func(c *net.TCPConn) {
+		_, _ = c.Write(msg)
+		for {
+			time.Sleep(50 * time.Millisecond)
+			if _, err := c.Write([]byte("x")); err != nil {
+				return
+			}
+		}
+	})
+	m, port := rig(t, clock()), freePort(t)
+	m.t.idle = 500 * time.Millisecond
+	m.budget, m.share = 2*growCost, 2*growCost
+	apply(t, m, Config{Forwards: []Forward{plain(port, g.addr, local)}})
+	of := func(host byte) int {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.spentBy[netip.AddrFrom4([4]byte{127, 13, 0, host})]
+	}
+	download := func(host byte) {
+		c := dialFrom(t, port, 13, host)
+		_ = c.SetDeadline(time.Now().Add(time.Minute))
+		if _, err := io.CopyN(io.Discard, c, int64(len(msg))); err != nil {
+			t.Fatal(err)
+		}
+		go func() { _, _ = io.Copy(io.Discard, c) }() // the trickle is read
+	}
+	download(1)
+	download(1)
+	eventually(t, "the budget to be taken", func() bool { return of(1) == 2*growCost })
+	time.Sleep(time.Second)
+	download(2)
+	eventually(t, "a buffer for the one that moves", func() bool { return of(2) == growCost })
+}

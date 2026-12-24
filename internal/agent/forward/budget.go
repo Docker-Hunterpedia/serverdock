@@ -30,6 +30,8 @@ const (
 	// fast is what a direction moves within fastWithin to be worth a large buffer.
 	fast       = 256 << 10
 	fastWithin = 4 * time.Second // 64 KB/s: reachable with small buffers up to about 300 ms
+	// busyBytes within timeouts.idle keeps a large buffer: a byte now and then does not.
+	busyBytes = 64 << 10
 )
 
 // budgetFor is the budget and one address's share of it on a server with total bytes of
@@ -73,6 +75,7 @@ func (m *Manager) grow(c *conn, upload bool) {
 	m.spent += growCost
 	m.spentBy[addr] += growCost
 	c.big[direction(upload)].Store(true)
+	c.busy.Store(time.Now().UnixNano())
 	if upload {
 		_ = c.raw.SetReadBuffer(largeBuffer)
 		openWindow(c.raw, 2*largeBuffer)
@@ -85,7 +88,7 @@ func (m *Manager) room(addr netip.Addr) bool {
 	return m.spent+growCost <= m.budget && m.spentBy[addr]+growCost <= m.share
 }
 
-// takeBack makes connections that have been idle longest small again until addr has room;
+// takeBack makes connections that have been slow longest small again until addr has room;
 // only its own when its share is what is full. A connection with data still queued holds
 // its memory and keeps its buffers. Manager.mu is held.
 func (m *Manager) takeBack(addr netip.Addr) bool {
@@ -95,9 +98,9 @@ func (m *Manager) takeBack(addr netip.Addr) bool {
 		var oldest *conn
 		for _, p := range m.ports {
 			for c := range p.conns {
-				at := c.moved.Load()
+				at := c.busy.Load()
 				if (c.big[0].Load() || c.big[1].Load()) && at < before && (!own || group(c.peer) == addr) &&
-					(oldest == nil || at < oldest.moved.Load()) && queued(c.raw) == 0 && unread(c.raw) == 0 {
+					(oldest == nil || at < oldest.busy.Load()) && queued(c.raw) == 0 && unread(c.raw) == 0 {
 					oldest = c
 				}
 			}
@@ -132,6 +135,8 @@ type pace struct {
 	upload bool
 	n      int
 	since  time.Time
+	some   int // bytes since from, for busyBytes
+	from   time.Time
 }
 
 func (g *pace) add(n int) {
@@ -140,6 +145,13 @@ func (g *pace) add(n int) {
 	}
 	now := time.Now()
 	g.c.moved.Store(now.UnixNano())
+	if now.Sub(g.from) > g.m.t.idle {
+		g.some, g.from = 0, now
+	}
+	if g.some += n; g.some >= busyBytes {
+		g.c.busy.Store(now.UnixNano())
+		g.some, g.from = 0, now
+	}
 	if g.c.big[direction(g.upload)].Load() {
 		return
 	}
