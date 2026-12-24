@@ -124,11 +124,13 @@
 
 	async function remove() {
 		if (busy) return onstatus('Another pooler action is running. Try again when it ends.');
-		const apps = info?.pooled_holders ?? [];
+		const apps = info?.pooled_holders;
 		const r = await dialog?.ask({
 			title: `Remove the pooler of ${database}?`,
 			lines: [
-				apps.length
+				!apps
+					? 'Which services hold the pooled address could not be checked. Any app that uses it loses its database connection.'
+					: apps.length
 					? `These services hold the pooled address and lose their database connection: ${names(apps)}. Change their variables to the direct address.`
 					: 'No service of this project holds the pooled address. An app that has it written elsewhere still loses its connection.',
 				'The database and its data are not touched. Your next step is a fresh authenticator code.'

@@ -81,6 +81,17 @@ test('on: state from what runs, the old password, both addresses, and removing n
 	await expect(status(page)).toBeFocused();
 });
 
+test('an answer without the list of apps claims nothing about them', async ({ page, server, admin }) => {
+	const { pooled_holders: _, ...unknown } = on;
+	await mockAction(page, 'databases.pooler_get', unknown);
+	await mockAction(page, 'services.runtime', runtime('running'));
+	await open(page, server, admin);
+	await page.getByRole('button', { name: 'Remove pooler' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Remove the pooler of shop/db?' });
+	await expect(dialog).toContainText('could not be checked');
+	await expect(dialog).not.toContainText('No service of this project');
+});
+
 test('a refusal is shown whole; a pooler that cannot be read is unknown, never off', async ({ page, server, admin, allow5xx }) => {
 	allow5xx();
 	await mockAction(page, 'databases.pooler_get', off);
