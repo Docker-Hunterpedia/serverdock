@@ -155,6 +155,10 @@ test('access from outside is checked first, every running command is accepted by
 	await expect(page.locator('main .alerts [role="status"]').first()).toContainText('TCP 15432 is saved. It is checking: the database is being checked before the port opens.');
 	await expect(card).toContainText('Checking');
 	await expect(card).not.toContainText('● Open');
+	// While it is checking the page asks again by itself, and says the result once.
+	await mockAction(page, 'ports.list', { ports: [opened] });
+	await expect(card).toContainText('Open', { timeout: 10_000 });
+	await expect(page.locator('main .alerts [role="status"]').first()).toHaveText('TCP 15432 is saved. It is open.');
 	expect(sent.at(-1)).toEqual({ service: 'shop/db', public_port: 15432, allow: ['203.0.113.7'], names: ['127.0.0.1'], accept: ['cron job nightly: pg_dump'] });
 });
 

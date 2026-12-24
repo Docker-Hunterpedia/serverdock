@@ -39,15 +39,23 @@
 	let busy = $state(false);
 	let confirm: ConfirmDialog | undefined = $state();
 
+	// Only while the server says "checking" (and the page is seen) is it asked again; the result is announced once.
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	export async function load() {
+		clearTimeout(timer);
+		const was = port?.state;
 		try {
 			const out = await runAction<{ ports: (Port & { database?: unknown })[] }>('ports.list', { service: ref });
 			port = out.ports.find((p) => p.database) ?? null;
 			failed = false;
+			if (port?.state === 'checking') {
+				if (document.visibilityState !== 'hidden') timer = setTimeout(load, 3000);
+			} else if (was === 'checking') onstatus(port ? changeWords({ port, applied: true }) : 'Access from outside was not opened.');
 		} catch {
 			failed = true;
 		}
 	}
+	const seen = () => document.visibilityState !== 'hidden' && port?.state === 'checking' && void load();
 	type Detail = { names: string[]; user?: string; db_name?: string; password_variable: string; url: string };
 	const detail = $derived((port as { database?: Detail } | null | undefined)?.database);
 	onMount(async () => {
@@ -57,7 +65,10 @@
 		title?.setAttribute('tabindex', '-1');
 		title?.focus();
 	});
-	onDestroy(() => confirm?.close());
+	onDestroy(() => {
+		clearTimeout(timer);
+		confirm?.close();
+	});
 
 	async function fail(e: unknown, unknown: string) {
 		if (e instanceof Cancelled) return onstatus('Cancelled. Nothing was changed.');
@@ -164,6 +175,7 @@
 	const copy = async (text: string) => onstatus((await copyText(text)) ? 'Copied.' : 'Could not copy. Select the text and copy it yourself.');
 </script>
 
+<svelte:document onvisibilitychange={seen} />
 <ConfirmDialog bind:this={confirm} />
 <Card id="access" title="Access from outside" testid="access">
 	<p class="note">For a program that runs somewhere else. It connects with TLS, from the addresses you list. Apps on this server do not need this.</p>
