@@ -15,7 +15,7 @@ import (
 // the host's files, so that takes a person with a fresh code. Every action whose input can carry
 // a command, an image, a build or a file for a service's container stands in one of the two
 // lists below. A new one fails TestEveryActionThatChoosesWhatRunsIsDecided until it does.
-var runsInContainer = regexp.MustCompile(`command|image|build|file|compose|process|script|entrypoint|argv|repo|branch|commit|context|deploy|yaml|^from$|^ref$|^before$|^after$`)
+var runsInContainer = regexp.MustCompile(`command|image|build|file|compose|process|script|entrypoint|argv|repo|branch|commit|context|deploy|yaml|^from$|^ref$|^before$|^after$|^vars$`)
 
 // gatedActions ask who is there, each by what is written here.
 var gatedActions = map[string]string{
@@ -57,6 +57,8 @@ var exemptActions = map[string]string{
 	"services.set_redirects":        "from is a URL path",
 	"system.lifecycle_recorded":     "ServerDock's own version, not a service's container",
 	"system.record_update_rollback": "ServerDock's own version, not a service's container",
+	// LD_PRELOAD and its kin can choose what runs: an accepted, known exception.
+	"services.env_set": "accepted risk, docs/security-risks.md (QM3b-11)",
 }
 
 // inputNames is every JSON field name of an action's input, nested ones too.

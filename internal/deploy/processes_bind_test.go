@@ -60,11 +60,14 @@ func TestSetProcessesGoesThroughTheBindGate(t *testing.T) {
 		"the web copies":   {"replicas": 1},
 		"the same command": {"processes": []m{proc("worker", "work")}},
 		"other timings":    {"processes": []m{other}},
-		"a removal":        {"processes": []m{}},
 	} {
 		if err := set(adminTok, in); err != nil {
 			t.Errorf("%s by a token: %v", what, err)
 		}
+	}
+	// Last: after it the worker is new for the others.
+	if err := set(adminTok, m{"processes": []m{}}); err != nil {
+		t.Errorf("a removal by a token: %v", err)
 	}
 	// A removed process that comes back is new.
 	if err := set(adminTok, m{"processes": []m{proc("worker", "work")}}); err == nil {

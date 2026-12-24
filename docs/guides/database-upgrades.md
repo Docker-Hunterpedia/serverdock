@@ -18,7 +18,7 @@ You need a backup target, because the upgrade makes a backup and loads from it. 
 
 Open the database, and on the card **Version** choose **Check what an upgrade would do**. It lists:
 
-- **what is not possible yet,** and what to do about it. On Postgres this includes tables or functions that belong to a role other than the database's user;
+- **what is not possible yet,** and what to do about it. On Postgres this includes tables or functions that belong to a role other than the database's user. Loading them would run that role's code with all rights ([why](../decisions/0040-database-upgrades.md));
 - **what will not come along,** such as extra users, their rights and changed server settings. Tick each line to accept it, and make these again afterwards;
 - **what your apps have to know** about the new version.
 
