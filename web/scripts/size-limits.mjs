@@ -168,8 +168,9 @@ export const JS_TRACKS = {
 	// in writing (2026-12-23).
 	backupTargets: 8_200,
 	// Plan 0042 C5 (MongoDB and ClickHouse in the form for a new database, their problems and ports): measured +1,442 B
-	// (438,716 -> 440,158 B), rounded up to 1,500 B. Lazy route chunks.
-	databaseEngines: 1_500
+	// (438,716 -> 440,158 B), rounded up to 1,500 B. Lazy route chunks. Merged with the main line's focus and retry fixes the
+	// total is 440,315 B, so the track is +1,599 B, rounded up to 1,600 B.
+	databaseEngines: 1_600
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
