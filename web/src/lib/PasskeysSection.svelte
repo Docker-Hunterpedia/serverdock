@@ -5,7 +5,7 @@
 	// two-factor; removing works anywhere (fresh two-factor too). The page owns the alert
 	// and the step-up dialog: this section reports through onstatus and onerror.
 	import { onMount, tick } from 'svelte';
-	import { runAction, withStepUp } from './api';
+	import { runAction, withStepUp, type ActionInput } from './api';
 	import { createPasskey, PasskeyCancelled, passkeySupported, type PasskeyCreation, type PasskeyRow } from './passkey';
 	import { absolute } from './time';
 	import ConfirmDialog from './ConfirmDialog.svelte';
@@ -55,7 +55,7 @@
 			const opts = await withStepUp(() => runAction<PasskeyCreation>('auth.passkey_register_begin'));
 			dmsg = 'Follow your browser’s steps to create the passkey.';
 			const response = await createPasskey(opts);
-			await withStepUp(() => runAction('auth.passkey_register', { name: n, response }));
+			await withStepUp(() => runAction('auth.passkey_register', { name: n, response: response as ActionInput<'auth.passkey_register'>['response'] }));
 			name = '';
 			dlg?.close();
 			await load();

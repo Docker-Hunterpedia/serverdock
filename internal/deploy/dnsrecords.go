@@ -1054,7 +1054,7 @@ func (s *DNS) AddedTx(ctx context.Context, tx *sql.Tx, row domainstore.Domain, i
 		if _, err := tx.ExecContext(ctx, `UPDATE domains SET proxied = 1 WHERE id = ?`, row.ID); err != nil {
 			return err
 		}
-		if ok && server == "" && row.CertSource == domainstore.SourceACME && dns01Allowed(server) {
+		if ok && server == "" && row.CertSource == domainstore.SourceACME {
 			if _, err := tx.ExecContext(ctx, `UPDATE domains SET challenge = 'dns', zone_id = ? WHERE id = ?`, zone.ID, row.ID); err != nil {
 				return err
 			}
@@ -1091,10 +1091,6 @@ func (s *DNS) AddedTx(ctx context.Context, tx *sql.Tx, row domainstore.Domain, i
 	}
 	return nil
 }
-
-// dns01Allowed reports whether a certificate by DNS check can be asked for an exact name of
-// an app on server yet. Tests replace it.
-var dns01Allowed = func(server string) bool { return newNameGate(server, true) == nil }
 
 // AfterAdd does that work once the change is applied, and says what happened in out. The
 // domain stays whatever Cloudflare does.
@@ -1536,10 +1532,15 @@ type DNSSetIn struct {
 	Proxied        bool   `json:"proxied" doc:"the name is behind Cloudflare's proxy"`
 	AcceptDeepName bool   `json:"accept_deep_name,omitempty" doc:"accept that Cloudflare's free certificate does not cover a name this deep"`
 	DNS01          bool   `json:"dns01,omitempty" doc:"on another server: get the certificate by a DNS check there too"`
+	// AcceptNames is the list a names_covered refusal showed, sent back (plan 0041).
+	AcceptNames []string `json:"accept_names,omitempty" doc:"the names of apps on other servers that a DNS check covers, as the refusal names_covered listed them"`
 }
 
 // Validate implements actions.Validator.
 func (in DNSSetIn) Validate() error {
+	if len(in.AcceptNames) > domains.MaxTotal {
+		return errors.New("accept_names holds too many names")
+	}
 	_, err := recordName(in.Name)
 	return err
 }
@@ -1575,18 +1576,30 @@ func (d *svcDeps) dnsSet(ctx context.Context, in DNSSetIn) (DomainChangeOut, err
 	if err != nil {
 		return out, err
 	}
+	// A DNS check for an app on another server: its agent asks, the hub makes the records.
+	dns01 := server != "" && in.DNS01 && in.Proxied
 	if server != "" {
-		if in.DNS01 && !dns01Allowed(server) {
-			return out, newNameGate(server, true)
-		}
 		if err := d.proxyGate(ctx, server); err != nil {
 			return out, err
+		}
+		if dns01 {
+			if err := d.dns01Gate(ctx, server); err != nil {
+				return out, err
+			}
 		}
 		ctx = withDomainServer(ctx, server)
 	}
 	zone, hasZone, err := s.ZoneFor(ctx, name)
 	if err != nil {
 		return out, err
+	}
+	if dns01 {
+		if !hasZone || zone.Token == nil || zone.State == domainstore.ZoneRefused {
+			return out, mapDomainErr(domainstore.ErrNoZone)
+		}
+		if err := s.RefuseUnderHold(ctx); err != nil {
+			return out, err
+		}
 	}
 	if in.Proxied {
 		if err := d.serverCanProxy(ctx, server); err != nil {
@@ -1654,7 +1667,12 @@ func (d *svcDeps) dnsSet(ctx context.Context, in DNSSetIn) (DomainChangeOut, err
 			if _, err := tx.ExecContext(ctx, `UPDATE domains SET proxied = 1 WHERE name = ?`, name); err != nil {
 				return err
 			}
-			if hasZone && source == domainstore.SourceACME && (server == "" || in.DNS01) && dns01Allowed(server) {
+			if hasZone && source == domainstore.SourceACME && (server == "" || in.DNS01) {
+				if dns01 {
+					if err := checkTrustTx(ctx, tx, name, server, true, d.Routes.dom.cfg.PanelHosts(), in.AcceptNames); err != nil {
+						return err
+					}
+				}
 				if _, err := tx.ExecContext(ctx, `UPDATE domains SET challenge = 'dns', zone_id = ? WHERE name = ?`, zone.ID, name); err != nil {
 					return err
 				}

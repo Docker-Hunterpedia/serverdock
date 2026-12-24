@@ -216,6 +216,13 @@ type lateServers struct {
 
 var errServersStarting = errors.New("the servers are still starting")
 
+// DNS01Changed tells the running server sync that a server's DNS-01 names changed.
+func (l lateServers) DNS01Changed(server string) {
+	if ss := l.p.Load(); ss != nil {
+		ss.DNS01Changed(server)
+	}
+}
+
 func (l lateServers) DomainRoutes(ctx context.Context, server string) (*deploy.Routes, *deploy.Lease, error) {
 	if ss := l.p.Load(); ss != nil {
 		return ss.DomainRoutes(ctx, server)

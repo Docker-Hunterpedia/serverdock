@@ -162,7 +162,12 @@ export const JS_TRACKS = {
 	dns: 13_300,
 	// Plan 0041, 41-F round 2: the wildcard parts, the tunnel card, the move between the tunnel and a direct record and the
 	// review fixes; measured about 8.1 KB gzip, rounded up.
-	dnsTunnel: 8_300
+	dnsTunnel: 8_300,
+	// Plan 0040 G2-G4 (a service's Protection and Requests tabs, ShieldDock's app protection, bans, network data and Cloudflare
+	// pages): measured +36,865 B (393,700 -> 430,565 B) with the review fixes, rounded up to 36,900 B; the plan estimated 18 KB. The
+	// screens' own modules have a chunk of their own (vite.config.ts), which only their pages load. The maintainer approved higher
+	// ceilings for Phase 2 in writing (2026-12-23).
+	appProtection: 36_900
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

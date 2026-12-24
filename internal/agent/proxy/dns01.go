@@ -42,7 +42,11 @@ func (DNSProvider) CaddyModule() caddy.ModuleInfo {
 
 // AppendRecords implements libdns.RecordAppender.
 func (DNSProvider) AppendRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
-	return eachTXT(zone, recs, func(d DNS01, name, value string) error { return d.PresentTXT(ctx, name, value) })
+	return eachTXT(zone, recs, func(d DNS01, name, value string) error {
+		err := d.PresentTXT(ctx, name, value)
+		notePresent(name, err)
+		return err
+	})
 }
 
 // DeleteRecords implements libdns.RecordDeleter.

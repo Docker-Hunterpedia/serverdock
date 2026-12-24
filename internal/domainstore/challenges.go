@@ -70,3 +70,28 @@ func Challenges(ctx context.Context, q querier, where string, args ...any) ([]Ch
 	}
 	return out, rows.Err()
 }
+
+// NameOn is one app domain and the server its app is on ("" for this server).
+type NameOn struct {
+	Name, Server string
+	DNS          bool // its certificate is proved by DNS-01
+}
+
+// NamesByServer lists every app domain with its server, by name.
+func NamesByServer(ctx context.Context, q querier) ([]NameOn, error) {
+	rows, err := q.QueryContext(ctx, `SELECT dm.name, ifnull(p.server_name, ''), dm.challenge = 'dns' FROM domains dm
+		JOIN services s ON s.id = dm.service_id JOIN projects p ON p.id = s.project_id WHERE dm.kind = 'app' ORDER BY dm.name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []NameOn
+	for rows.Next() {
+		var n NameOn
+		if err := rows.Scan(&n.Name, &n.Server, &n.DNS); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}

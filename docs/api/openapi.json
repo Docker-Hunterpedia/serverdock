@@ -6849,6 +6849,13 @@
       "DomainsAddInput": {
         "additionalProperties": false,
         "properties": {
+          "accept_names": {
+            "description": "the names of apps on other servers that a DNS check covers, as the refusal names_covered listed them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "dns": {
             "additionalProperties": false,
             "properties": {
@@ -7810,6 +7817,13 @@
           "accept_deep_name": {
             "description": "accept that Cloudflare's free certificate does not cover a name this deep",
             "type": "boolean"
+          },
+          "accept_names": {
+            "description": "the names of apps on other servers that a DNS check covers, as the refusal names_covered listed them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "dns01": {
             "description": "on another server: get the certificate by a DNS check there too",
