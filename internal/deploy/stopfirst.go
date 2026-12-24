@@ -348,6 +348,7 @@ func (rn *run) leaveKept(f *failure) *failure {
 	f.appSafe = AppSafeUnknown
 	switch {
 	case rn.stopSent && f.left:
+		f.appSafe = AppSafeNo // the previous version is down, and the new one never got traffic
 		f.msg += "; the previous version is stopped and was not started again: the new version could not be removed, and two versions must never run"
 		rn.setAttention(AttentionVersionsKept)
 	case rn.stopSent:

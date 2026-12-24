@@ -270,26 +270,33 @@ func TestALostCreateAnswerLeavesNoContainerInStopFirst(t *testing.T) {
 func stopFirstSnap(s *Snapshot) { s.Strategy = jobs.StrategyStopFirst }
 
 // The server goes away in the gap. A create that was never sent made no container, so the
-// previous version is simply down. One that was sent and not answered may have made one:
-// nothing says which version is there, until the server is back.
+// previous version is simply down. One that was sent and not answered may have made one: the
+// app is down too, and nothing is started until the server is back and that is settled.
 func TestAServerLostInTheGapSaysWhetherACandidateMayExist(t *testing.T) {
 	for _, c := range []struct {
 		name            string
+		at              string // the end of the container name whose create the server is lost at; "": the first
 		lost            error
 		safe, attention string
 	}{
-		{"never sent", ErrNotSent, AppSafeNo, AttentionPreviousDown},
-		{"no answer", ErrServerDisconnected, AppSafeUnknown, AttentionVersionsKept},
+		{"never sent", "", ErrNotSent, AppSafeNo, AttentionPreviousDown},
+		{"no answer", "", ErrServerDisconnected, AppSafeNo, AttentionVersionsKept},
+		{"the second never sent", "-i2", ErrNotSent, AppSafeNo, AttentionVersionsKept},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := newRRig(t)
 			_, oldIDs := g.liveFour(g.svc)
 			gone := serr("web1", ErrNotSent)
-			g.ops.createFn = func(context.Context, string, dockerapi.CreateSpec, string) (agentops.CreateResult, error, bool) {
+			g.ops.createFn = func(_ context.Context, name string, _ dockerapi.CreateSpec, _ string) (agentops.CreateResult, error, bool) {
+				if !strings.HasSuffix(name, c.at) {
+					return agentops.CreateResult{}, nil, false
+				}
 				// From here on nothing reaches the server.
 				g.ops.mu.Lock()
 				g.ops.listErr = gone
 				g.ops.startErrFn = func(string) error { return gone }
+				g.ops.stopErrFn = func(string) error { return gone }
+				g.ops.removeFn = func(string) error { return gone }
 				g.ops.mu.Unlock()
 				return agentops.CreateResult{}, serr("web1", c.lost), true
 			}
