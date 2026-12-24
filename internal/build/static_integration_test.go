@@ -38,7 +38,7 @@ const (
 	// The constant Dockerfiles. No user text goes into them: a file's path is a build argument.
 	// It is given as a pattern (c1Glob): a missing file then ends well with nothing, where a
 	// link that leads out of the repository still fails.
-	c1Folder = "FROM scratch\nCOPY --from=src / /site/\n"
+	c1Folder = staticDockerfile // what ServerDock builds a folder with (static.go)
 	c1File   = "FROM scratch\nARG CONFIG_GLOB\nCOPY --from=src [\"${CONFIG_GLOB}\", \"/out/\"]\n"
 	c1Dir    = "/tmp/sd-src" // in the BuildKit container
 	c1Dind   = "docker:25-dind"
@@ -281,7 +281,9 @@ func TestRealStaticSourceProof(t *testing.T) {
 	r := newC1Rig(t)
 
 	// The token is needed (asked before anything is cached).
-	r.dockerfile(c1Folder)
+	if _, e, code := r.exec(staticPrepareArgv(), nil); code != 0 {
+		t.Fatalf("%s", e)
+	}
 	wrong := r.req
 	wrong.Token = "not-the-token"
 	if _, e, code := r.exec(r.argv("site", "type=tar"), wrong.Env()); code == 0 {
@@ -435,7 +437,9 @@ func TestRealStaticSourceProof(t *testing.T) {
 	}
 
 	// The image 0043-C publishes: provenance asked for in full, to be sure it has no token.
-	r.dockerfile(c1Folder)
+	if _, e, code := r.exec(staticPrepareArgv(), nil); code != 0 {
+		t.Fatalf("%s", e)
+	}
 	tag := ImageTag(999998, 1)
 	t.Cleanup(func() { _ = exec.Command("docker", "rmi", "-f", tag).Run() })
 	image, ilog, code := r.exec(r.argv("site", "type=docker,name="+tag), r.req.Env())
