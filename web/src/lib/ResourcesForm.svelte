@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { overriddenNotice } from './configfile';
 	import { unlessLost } from './labels';
 	import StatusIcon from './StatusIcon.svelte';
 	// Service > Settings > Resources (plan 0005 step 14): the memory and CPU limits and the no-new-privileges switch.
@@ -76,8 +77,8 @@
 			const out = await runAction<ServiceChange>('services.set_resources', input);
 			ctx.service = out.service;
 			const parts = [m.value ? `memory ${m.value.toLocaleString('en-US')} MB` : 'no memory limit', c.milli ? `CPU ${cpusText(c.milli)}` : 'no CPU limit', `no new privileges ${nnp ? 'on' : 'off'}`];
-			status = `Saved. The limits apply at the next deploy: ${parts.join(', ')}.`;
-			offer = true;
+			status = overriddenNotice(out.notice) || `Saved. The limits apply at the next deploy: ${parts.join(', ')}.`;
+			offer = !overriddenNotice(out.notice);
 			await ctx.load(false);
 			await tick();
 			alerts?.focusStatus();

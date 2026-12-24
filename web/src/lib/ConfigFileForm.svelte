@@ -4,7 +4,7 @@
 	import { ApiError, runAction, withStepUp, Cancelled } from './api';
 	import Alerts from './Alerts.svelte';
 	import Field from './Field.svelte';
-	import { fromWords, loweredLines, type ConfigFile } from './configfile';
+	import { fromWords, keyLabel, loweredLines, type ConfigFile } from './configfile';
 	import type { ServiceCtx } from './servicectx.svelte';
 	import { mutationMessage } from './services';
 
@@ -18,6 +18,7 @@
 	});
 	let error: string | null = $state(null);
 	let status = $state('');
+	let pathError = $state('');
 	let busy = $state(false);
 	let alerts: Alerts | undefined = $state();
 
@@ -26,6 +27,7 @@
 		if (busy || !ctx.idle()) return;
 		busy = true;
 		error = null;
+		pathError = '';
 		status = '';
 		reason(`to change where ${ctx.ref} takes its settings from`);
 		try {
@@ -37,6 +39,8 @@
 			else if (err.status === 401) await ctx.fail(err);
 			else {
 				error = mutationMessage(err);
+				// The only input a refusal can be about.
+				if (err.status === 400 && path.trim()) pathError = error.replace(/^[a-z_.]+:\s*/i, '');
 				await tick();
 				alerts?.focus();
 			}
@@ -57,11 +61,11 @@
 		<p class="note">A file in the app's repository can set how it runs. Where it names a setting, it wins over the one saved here; for memory, CPUs, copies and time limits the smaller of the two is used; a variable saved here wins.</p>
 		<Alerts {error} {status} bind:this={alerts} />
 		{#if info.git}
-			<form novalidate onsubmit={save}>
+			<form novalidate onsubmit={save} oninput={() => (pathError = '')}>
 				<div class="switch">
-					<label class="chk"><input type="checkbox" role="switch" id="cf-on" bind:checked={enabled} /> <span>Read the file at each build <span aria-hidden="true" class="state">: {enabled ? 'On' : 'Off'}</span></span></label>
+					<label class="chk"><input type="checkbox" role="switch" id="cf-on" bind:checked={enabled} /> <span>Read the file at each build<span aria-hidden="true" class="state">: {enabled ? 'On' : 'Off'}</span></span></label>
 				</div>
-				<Field id="cf-path" label="File path in the repository" bind:value={path} hint="Leave empty for serverdock.toml in the context folder." />
+				<Field id="cf-path" label="File path in the repository" bind:value={path} error={pathError} hint="Leave empty for serverdock.toml in the context folder." />
 				<div class="actions"><button type="submit" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : 'Save config file'}</button></div>
 			</form>
 			{#if info.enabled}<p class="hint">The next build looks for <code>{info.read_at}</code>. Without that file, the saved settings are used.</p>{/if}
@@ -73,7 +77,8 @@
 				{#if info.live.lost}
 					<p class="warn">The live version's serverdock.toml can no longer be read. Build again.</p>
 				{:else}
-					<p>The live version was built with {fromWords(info.live)}, which sets: <code>{info.live.keys?.join(', ') || 'nothing'}</code>.</p>
+					<p>The live version was built with {fromWords(info.live)}, which sets{info.live.keys?.length ? ':' : ' nothing.'}</p>
+					<ul>{#each info.live.keys ?? [] as key (key)}<li>{keyLabel(key)} (<code>{key}</code>){info.live_values?.[key] ? `: ${info.live_values[key]}` : ''}</li>{/each}</ul>
 					{#each loweredLines(info.live) as line (line)}<p class="hint">{line}</p>{/each}
 					<details>
 						<summary>Show the file</summary>

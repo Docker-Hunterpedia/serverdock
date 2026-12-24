@@ -5,6 +5,7 @@
 	import { ApiError, Cancelled, runAction, withStepUp } from './api';
 	import Alerts from './Alerts.svelte';
 	import CommandField from './CommandField.svelte';
+	import { overriddenNotice } from './configfile';
 	import Field from './Field.svelte';
 	import { focusStatus } from './focus';
 	import { unlessLost } from './labels';
@@ -139,7 +140,7 @@
 			said = warn ?? '';
 			offer = !!ctx.live;
 			await ctx.load(false);
-			await say(ctx.live ? `${done} Saved for the next deploy: ${shapeWords(out.service)}.` : `Saved. The first deploy uses it: ${shapeWords(out.service)}.`);
+			await say(overriddenNotice(done) || (ctx.live ? `${done} Saved for the next deploy: ${shapeWords(out.service)}.` : `Saved. The first deploy uses it: ${shapeWords(out.service)}.`));
 		} catch (err) {
 			// The code was not given: what was typed stays.
 			if (err instanceof Cancelled) return say('Cancelled. Nothing was saved.');
@@ -178,7 +179,7 @@
 			<fieldset>
 				<legend>Worker {i + 1}{w.name.trim() ? `: ${w.name.trim()}` : ''}</legend>
 				<Field id={id(w.key, 'name')} label="Name" bind:value={w.name} autocomplete="off" maxlength={20} error={errors[id(w.key, 'name')]} />
-				<CommandField id={id(w.key, 'cmd')} label="Command" bind:line={w.line} error={errors[id(w.key, 'cmd')]} />
+				<CommandField id={id(w.key, 'cmd')} label="Command" bind:line={w.line} error={errors[id(w.key, 'cmd')]} hint={from(`processes.${w.name}.command`).trim()} />
 				<Field id={id(w.key, 'copies')} label="Copies" bind:value={w.copies} inputmode="numeric" error={errors[id(w.key, 'copies')]} hint={from(`processes.${w.name}.replicas`).trim()} />
 				<Field id={id(w.key, 'mem')} label="Memory limit (MB)" bind:value={w.mem} inputmode="numeric" error={errors[id(w.key, 'mem')]} hint="Empty means no limit." />
 				<Field id={id(w.key, 'cpu')} label="CPU limit (CPUs)" bind:value={w.cpu} inputmode="decimal" error={errors[id(w.key, 'cpu')]} hint="Empty means no limit." />

@@ -9,6 +9,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -70,6 +71,38 @@ type ConfigFileOut struct {
 	// Live is nil when the live version has no file.
 	Live *FromFileOut `json:"live,omitempty"`
 	Text string       `json:"text,omitempty" doc:"the live version's file, for administrators only"`
+	// Values holds no command and no variable's value.
+	Values map[string]string `json:"live_values,omitempty" doc:"what the live version runs with for the settings of the file that are numbers or words"`
+}
+
+// configReadAt is where the next build of a Git source looks for the file.
+func configReadAt(g gitRow) string {
+	if g.configPath.String != "" {
+		return g.configPath.String
+	}
+	return path.Join(g.contextDir, appconfig.FileName)
+}
+
+// liveValues are what the live version runs with for the settings its file names, where the
+// setting is a number or a word: never a command or a variable's value.
+func liveValues(f appconfig.File, s Snapshot) map[string]string {
+	all := map[string]string{
+		"app.port": strconv.Itoa(s.ContainerPort), "app.strategy": strings.ReplaceAll(s.Strategy, "_", "-"),
+		"app.drain": strconv.Itoa(s.DrainS) + " s", "app.stop_grace": strconv.Itoa(s.StopGraceS) + " s",
+		"app.memory": strconv.Itoa(s.MemoryMB) + " MB", "app.cpus": strconv.FormatFloat(float64(s.CPUsMilli)/1000, 'f', -1, 64) + " CPU",
+		"app.replicas": strconv.Itoa(max(s.Replicas, 1)),
+		"health.path":  s.Health.Path, "health.timeout": strconv.Itoa(s.Health.TimeoutS) + " s", "health.passes": strconv.Itoa(s.Health.Passes),
+	}
+	for _, p := range s.Processes {
+		all["processes."+p.Name+".replicas"] = strconv.Itoa(p.Replicas)
+	}
+	out := map[string]string{}
+	for _, key := range fileKeys(f) {
+		if v, ok := all[key]; ok {
+			out[key] = v
+		}
+	}
+	return out
 }
 
 // fileKeys are the names of the settings a file gives, in its own words.
@@ -151,10 +184,7 @@ func (d *svcDeps) configFile(ctx context.Context, ref string) (ConfigFileOut, er
 		return ConfigFileOut{}, err
 	}
 	out := ConfigFileOut{Service: r.project + "/" + r.name, Git: git, Enabled: !git || g.configPath.Valid, Path: g.configPath.String}
-	out.ReadAt = out.Path
-	if out.ReadAt == "" {
-		out.ReadAt = path.Join(g.contextDir, appconfig.FileName)
-	}
+	out.ReadAt = configReadAt(g)
 	live, err := ParseSnapshot(r.activeSnap.String)
 	if !r.activeSnap.Valid || err != nil || live.ConfigFileID == 0 {
 		return out, nil
@@ -172,6 +202,7 @@ func (d *svcDeps) configFile(ctx context.Context, ref string) (ConfigFileOut, er
 	}
 	out.Text = string(data)
 	out.Live.Keys, out.Live.Lowered = fileKeys(file), lowered(file, live)
+	out.Values = liveValues(file, live)
 	return out, nil
 }
 

@@ -514,18 +514,20 @@
 	<section aria-labelledby="h-fields">
 		<h2 id="h-fields" tabindex="-1" data-subpage>Service settings</h2>
 		<p class="note">Changes are saved now and used by the next deploy.</p>
+		{#if configFailed}<p class="note">Could not check which of these serverdock.toml sets. Reload the page to try again.</p>{/if}
 		<Alerts error={fSummary} links={fLinks} status={fStatus} bind:this={fAlerts} />
 		<form novalidate onsubmit={saveFields} oninput={clearError}>
 			<Field id={idOf('containerPort')} label="Port your app listens on" bind:value={containerPort} inputmode="numeric" error={fErrors.containerPort} hint={`Where the app listens inside its container. A port can be changed here, not removed.${from('app.port')}`} />
-			<fieldset>
+			<fieldset aria-describedby={from('health.path') ? 'st-health-file' : undefined}>
 				<legend>Health check</legend>
 				<div class="choices">
 					<label class="choice"><input type="radio" name="health" value="tcp" bind:group={healthKind} /> TCP: the port accepts connections</label>
 					<label class="choice"><input type="radio" name="health" value="http" bind:group={healthKind} /> HTTP: a path answers with success</label>
 					<label class="choice"><input type="radio" name="health" value="running" bind:group={healthKind} /> Stays running: no port check</label>
 				</div>
+				{#if from('health.path')}<p id="st-health-file" class="hint">The config file sets an HTTP check.{from('health.path')}</p>{/if}
 				{#if healthKind === 'http'}
-					<Field id={idOf('healthPath')} label="Health check path" bind:value={healthPath} error={fErrors.healthPath} hint={`Starts with /, for example /health.${from('health.path')}`} />
+					<Field id={idOf('healthPath')} label="Health check path" bind:value={healthPath} error={fErrors.healthPath} hint="Starts with /, for example /health." />
 				{/if}
 				<Field id={idOf('timeoutS')} label="Health timeout (seconds)" bind:value={timeoutS} inputmode="numeric" error={fErrors.timeoutS} hint={`How long the new version has to become healthy. 5 to 600.${from('health.timeout')}`} />
 				<Field id={idOf('passes')} label="Health passes" bind:value={passes} inputmode="numeric" error={fErrors.passes} hint={`Consecutive passing checks needed. 1 to 10.${from('health.passes')}`} />

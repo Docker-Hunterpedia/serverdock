@@ -34,7 +34,8 @@
 		type EnvSetOutput,
 		type RowErrors
 	} from '../../../../../../../lib/env';
-	import { can } from '../../../../../../../lib/me.svelte';
+	import { getConfigFile, fromWords, type ConfigFile } from '../../../../../../../lib/configfile';
+	import { can, isAdmin } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { loadErrorMessage, notDone, strategyConsequence } from '../../../../../../../lib/services';
 
@@ -91,7 +92,15 @@
 		}
 	}
 
+	// serverdock.toml gives some variables a default: removing one here brings the file's value back.
+	let config: ConfigFile | undefined = $state();
+	const fileVars = $derived((config?.live?.keys ?? []).filter((k) => k.startsWith('env.')).map((k) => k.slice(4)));
 	onMount(() => {
+		if (isAdmin())
+			void getConfigFile(ctx.ref).then(
+				(c) => (config = c),
+				() => undefined
+			);
 		setStepUpHandler((why = stepUpFor, verb) => stepUp!.ask(why, verb));
 		ctrl = new AbortController();
 		void load(ctrl.signal);
@@ -330,6 +339,9 @@
 
 <div class="stack">
 	<Card id="env" title="Environment variables" subpage>
+		{#if fileVars.length && config?.live}
+			<p class="note" data-testid="env-from-file">The live version's {fromWords(config.live)} gives these variables a default: <code>{fileVars.join(', ')}</code>. A value saved here wins; removing it brings the file's value back.</p>
+		{/if}
 		{#snippet actions()}{#if env && may}<button type="button" onclick={() => importer?.open()}>Import .env</button>{/if}{/snippet}
 		{#if loadError}
 			<p class="note" data-testid="env-load-error"><span aria-hidden="true">◌</span> Status unknown: could not load the variables. {loadError} Use Refresh above, then reopen this page.</p>

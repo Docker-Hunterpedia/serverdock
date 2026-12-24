@@ -533,6 +533,7 @@ func (e *BuildEngine) setGitSource(ctx context.Context, d *svcDeps, in SetGitSou
 		return ServiceChangeOut{}, err
 	}
 	var id int64
+	var before savedSettings
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		cur, err := d.load(ctx, tx, in.Service)
 		if err != nil {
@@ -540,6 +541,7 @@ func (e *BuildEngine) setGitSource(ctx context.Context, d *svcDeps, in SetGitSou
 		}
 		id = cur.id
 		now := d.stamp()
+		before, _ = d.savedSettings(ctx, cur.id) // what is committed: this write is not yet
 		if err := e.saveGit(ctx, tx, cur.id, in.Git, inst, now); err != nil {
 			return err
 		}
@@ -559,7 +561,7 @@ func (e *BuildEngine) setGitSource(ctx context.Context, d *svcDeps, in SetGitSou
 	if err != nil {
 		return ServiceChangeOut{}, err
 	}
-	return ServiceChangeOut{Service: so, Applied: true, Notice: "saved: the next build uses this source"}, nil
+	return ServiceChangeOut{Service: so, Applied: true, Notice: d.savedNotice(ctx, id, before, "saved: the next build uses this source")}, nil
 }
 
 // MemberCommitMessage is why a member cannot name the commit to build.

@@ -20,8 +20,10 @@
 		oncancel: () => void;
 		/** Prefix of the field ids: a page may hold more than one form. */
 		prefix?: string;
+		/** What serverdock.toml says about the Dockerfile, when the live version's file names one. */
+		dockerfileMark?: string;
 	};
-	let { initial, tokens, github, confirm, busy, onsave, oncancel, prefix = 'gs' }: Props = $props();
+	let { initial, tokens, github, confirm, busy, onsave, oncancel, prefix = 'gs', dockerfileMark = '' }: Props = $props();
 	const first = untrack(() => initial);
 
 	let repo = $state(first?.repo_url ?? '');
@@ -93,7 +95,7 @@
 	<Alerts error={summary} {links} bind:this={alerts} />
 	<Field id={id('repo')} label="Repository address" bind:value={repo} autocomplete="off" inputmode="text" error={errors.repo} hint="For example https://github.com/owner/repo. Only https. Never put a token in the address." />
 	<Field id={id('branch')} label="Branch" bind:value={branch} autocomplete="off" error={errors.branch} hint="The branch to build. A push to it builds when automatic builds are on." />
-	<Field id={id('dockerfile')} label="Dockerfile (optional)" bind:value={dockerfile} autocomplete="off" hint="Its path inside the context. Empty means Dockerfile." />
+	<Field id={id('dockerfile')} label="Dockerfile (optional)" bind:value={dockerfile} autocomplete="off" hint={`Its path inside the context. Empty means Dockerfile.${dockerfileMark}`} />
 	<Field id={id('context')} label="Context folder (optional)" bind:value={context} autocomplete="off" hint="A folder of the repository to build in. Empty means the root." />
 
 	<fieldset>

@@ -39,6 +39,7 @@ func (d *svcDeps) setCommand(ctx context.Context, c actions.Call, in SetCommandI
 		val = sql.NullString{String: string(b), Valid: true}
 	}
 	var id int64
+	var before savedSettings
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		cur, err := d.load(ctx, tx, in.Service)
 		if err != nil {
@@ -66,6 +67,7 @@ func (d *svcDeps) setCommand(ctx context.Context, c actions.Call, in SetCommandI
 				return err
 			}
 		}
+		before, _ = d.savedSettings(ctx, cur.id) // what is committed: this write is not yet
 		_, err = tx.ExecContext(ctx, `UPDATE services SET command_json = ?, updated_at = ? WHERE id = ?`, val, d.stamp(), cur.id)
 		return err
 	})
@@ -80,7 +82,7 @@ func (d *svcDeps) setCommand(ctx context.Context, c actions.Call, in SetCommandI
 	if err != nil {
 		return ServiceChangeOut{}, err
 	}
-	return ServiceChangeOut{Service: so, Applied: true, Notice: "Saved. Deploy to apply."}, nil
+	return ServiceChangeOut{Service: so, Applied: true, Notice: d.savedNotice(ctx, id, before, "Saved. Deploy to apply.")}, nil
 }
 
 func registerSetCommand(r *actions.Registry, d *svcDeps) {

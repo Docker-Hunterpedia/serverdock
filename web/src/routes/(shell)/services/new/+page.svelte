@@ -348,6 +348,7 @@
 					<Field id="f-repo" label="Repository address" bind:value={repo} autocomplete="off" error={errors.repo} hint="For example https://github.com/owner/repo. For a private one that needs a stored token, create the service first, then choose the token on its Builds tab." />
 				</div>
 				<Field id="f-branch" label="Branch" bind:value={branch} autocomplete="off" error={errors.branch} hint="A push to it builds and deploys." />
+				<p class="hint full">ServerDock reads <code>serverdock.toml</code> from the repository: whoever can push can then change the port, the command and more. You can switch that off under Settings.</p>
 				{#if appConnected}<label class="chk"><input type="checkbox" bind:checked={viaApp} /> Use the connected GitHub App</label>{/if}
 			{:else}
 				<div class="full">

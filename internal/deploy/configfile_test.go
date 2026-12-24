@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -669,5 +671,71 @@ func TestTheAuditRowSaysOnOffAndThePath(t *testing.T) {
 	if err := g.st.R.QueryRow(`SELECT count(*) FILTER (WHERE target = 'p/web on ops/app.toml'), count(*) FILTER (WHERE target = 'p/web off')
 		FROM audit_log WHERE action = 'services.set_config_file'`).Scan(&on, &off); err != nil || on == 0 || off == 0 {
 		t.Fatalf("%v on %d off %d", err, on, off)
+	}
+}
+
+// Saving a value that the live version's file decides says so, to every client (accessibility M1).
+func TestSavingWhatTheFileDecidesSaysSo(t *testing.T) {
+	g := newGitRig(t)
+	mustExec(t, g.st, `UPDATE services SET memory_mb = 512`)
+	if err := g.build("[app]\nport = 3000\nmemory = \"256MB\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	goLive(t, g.svcRig, "web", 1)
+	notice := func(action string, in m) string {
+		t.Helper()
+		in["service"] = "p/web"
+		return must[ServiceChangeOut](g.svcRig, action, in).Notice
+	}
+	got := notice("services.update", m{"container_port": 9000})
+	if !strings.Contains(got, "serverdock.toml sets app.port and wins") || !strings.Contains(got, "in serverdock.toml in the repository and build again") ||
+		strings.Contains(got, "Deploy to apply") || strings.Contains(got, "other changes") {
+		t.Errorf("port: %q", got)
+	}
+	if got = notice("services.update", m{"container_port": 9001, "drain_s": 20}); !strings.Contains(got, "app.port") || !strings.Contains(got, "other changes apply at the next deploy") {
+		t.Errorf("port and drain: %q", got)
+	}
+	// What the file does not name applies as before.
+	if got = notice("services.update", m{"drain_s": 30}); got != "Saved. Deploy to apply." {
+		t.Errorf("drain: %q", got)
+	}
+	// Switched off, the next build uses what is saved.
+	must[ConfigFileOut](g.svcRig, "services.set_config_file", m{"service": "p/web", "enabled": false})
+	if got = notice("services.update", m{"container_port": 9002}); got != "Saved. Deploy to apply." {
+		t.Errorf("switched off: %q", got)
+	}
+	o := must[ConfigFileOut](g.svcRig, "services.config_file", m{"service": "p/web"})
+	if o.Values["app.port"] != "3000" || o.Values["app.memory"] != "256 MB" || len(o.Values) != 2 {
+		t.Errorf("%v", o.Values)
+	}
+}
+
+// Copies, limits and times take the smaller number: a lower one saved applies, a higher one
+// or none does not.
+func TestOnlyANumberAboveTheFilesIsOverridden(t *testing.T) {
+	f, err := appconfig.Read([]byte("version = 1\n[app]\nmemory = \"256MB\"\n[deploy]\nbefore = { command = [\"a\"] }\n"), appconfig.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := func(n int) savedSetting { return savedSetting{value: strconv.Itoa(n), ceiling: true, number: n} }
+	before := savedSettings{"app.memory": up(512), "deploy.before": {value: "x"}, "deploy.before/timeout": up(600)}
+	for name, tc := range map[string]struct {
+		key  string
+		now  savedSetting
+		wins []string
+	}{
+		"lower":           {"app.memory", up(128), nil},
+		"higher":          {"app.memory", up(1024), []string{"app.memory"}},
+		"no limit":        {"app.memory", up(0), []string{"app.memory"}},
+		"another command": {"deploy.before", savedSetting{value: "y"}, []string{"deploy.before"}},
+		"a shorter time":  {"deploy.before/timeout", up(60), nil},
+		"a longer time":   {"deploy.before/timeout", up(900), []string{"deploy.before"}},
+		"a key not named": {"app.cpus", up(2000), nil},
+	} {
+		after := maps.Clone(before)
+		after[tc.key] = tc.now
+		if wins, _ := overridden(f, before, after); !slices.Equal(wins, tc.wins) {
+			t.Errorf("%s: %v", name, wins)
+		}
 	}
 }
