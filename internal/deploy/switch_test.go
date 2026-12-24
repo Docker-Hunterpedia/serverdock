@@ -1113,27 +1113,31 @@ func TestShutdownAfterASupersedeDuringTheDrainReturnsPromptly(t *testing.T) {
 }
 
 // The commit's wait for the route lock has the switch's allowance; only the
-// transaction has the 10 s (here 20 ms) bound.
+// transaction has the commit bound.
 func TestCommitWaitsForAnInFlightApplyOfAnotherService(t *testing.T) {
-	g := newRRig(t, func(c *RunnerConfig) { c.CommitBound = 20 * time.Millisecond })
+	// The bound is far above what the write takes on a loaded machine; the other apply is
+	// let go only once the commit has waited longer than it.
+	const bound = 2 * time.Second
+	g := newRRig(t, func(c *RunnerConfig) { c.CommitBound = bound })
 	g.live(g.svc, 1, "10.250.0.2")
 	g.expose(g.svc, 9000)
 	other := g.service("api")
 	od := g.live(other, 1, "10.250.0.4")
 	otherC := g.containerOf(od)
 	g.expose(other, 9001)
-	started := make(chan struct{})
+	started, release := make(chan struct{}), make(chan struct{})
 	var once, once2 sync.Once
 	g.px.enter = func() {
 		if g.px.n() >= 3 { // after the switch's own apply (call 3)
-			once.Do(func() { close(started); time.Sleep(200 * time.Millisecond) })
+			once.Do(func() { close(started); <-release })
 		}
 	}
 	g.runner.trace = func(ev string) {
 		if ev == "commit:lock" {
 			once2.Do(func() {
 				go g.routes.SetContainer(context.Background(), Container{ID: otherC.id, Service: other, Deploy: od, State: "exited", IP: "10.250.0.4"})
-				<-started
+				<-started // the other apply holds the route lock
+				time.AfterFunc(bound+500*time.Millisecond, func() { close(release) })
 			})
 		}
 	}
