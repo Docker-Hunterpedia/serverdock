@@ -172,7 +172,10 @@ export const JS_TRACKS = {
 	databaseEngines: 1_600,
 	// Plan 0042 E (the connection pooler card on a Postgres database's page): measured +2,625 B (440,279 -> 442,904 B),
 	// rounded up to 2,700 B. A lazy route chunk.
-	databasePooler: 2_700
+	databasePooler: 2_700,
+	// Plan 0042 B6 (volume backups under a service's Settings): measured +6,056 B (442,904 -> 448,960 B), rounded up to
+	// 6,100 B. Lazy route chunks.
+	volumeBackups: 6_100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

@@ -9,6 +9,7 @@
 	import Field from '../../../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
 	import ResourcesForm from '../../../../../../../lib/ResourcesForm.svelte';
+	import VolumeBackups from '../../../../../../../lib/VolumeBackups.svelte';
 	import StorageForm from '../../../../../../../lib/StorageForm.svelte';
 	import { listNotice } from '../../../../../../../lib/flow.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
@@ -528,6 +529,8 @@
 	<ResourcesForm {ctx} {docker} />
 
 	<StorageForm {ctx} {docker} reason={(why) => (stepUpFor = why)} />
+
+	<VolumeBackups {ctx} reason={(why) => (stepUpFor = why)} />
 
 	<AutoUpdateSection {ctx} reason={(why) => (stepUpFor = why)} />
 
