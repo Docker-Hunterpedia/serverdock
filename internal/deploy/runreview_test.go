@@ -211,8 +211,8 @@ func TestContextEndingCausesNeverMarkTheServiceUnknown(t *testing.T) {
 		{"cancel", nil, hang, func(g *rrig, job int64) { _ = g.sched.Cancel(context.Background(), job, "cancelled by the user") }},
 		{"supersede", nil, hang, func(g *rrig, job int64) { g.deploy(g.svc) }},
 		{"shutdown", nil, hang, func(g *rrig, job int64) { g.stop() }},
-		{"pre-switch bound", func(c *RunnerConfig) { c.PreSwitchBound = 50 * time.Millisecond }, hang, func(*rrig, int64) {}},
-		{"watchdog", func(c *RunnerConfig) { c.Watchdog = 50 * time.Millisecond }, hang, func(*rrig, int64) {}},
+		{"pre-switch bound", func(c *RunnerConfig) { c.PreSwitchBound = time.Second }, hang, func(*rrig, int64) {}},
+		{"watchdog", func(c *RunnerConfig) { c.Watchdog = time.Second }, hang, func(*rrig, int64) {}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var opts []rigOpt
@@ -232,7 +232,13 @@ func TestContextEndingCausesNeverMarkTheServiceUnknown(t *testing.T) {
 			}
 			g.start(false)
 			d, job := g.deploy(g.svc)
-			<-entered
+			// The two bounds run from the deploy's start. Should one end it before its pull
+			// begins, say so instead of waiting for a pull that never comes.
+			select {
+			case <-entered:
+			case <-time.After(20 * time.Second):
+				t.Fatalf("the pull never began: %+v", g.row(d))
+			}
 			c.end(g, job)
 			if c.name != "shutdown" {
 				g.wait(job)
