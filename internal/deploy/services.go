@@ -1238,7 +1238,7 @@ func stateFromMap(routes *Routes, r svcRow) string {
 		switch {
 		case !r.activeDeploy.Valid:
 			return ServiceMissing
-		case r.attention.String == AttentionSiteMissing:
+		case r.attention.String == AttentionSiteMissing || r.attention.String == AttentionDeleteInterrupted:
 			return ServiceMissing
 		}
 		return ServicePublished

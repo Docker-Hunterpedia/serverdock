@@ -386,6 +386,32 @@ func TestStaticDeleteTakesTheRouteThenTheFiles(t *testing.T) {
 	}
 }
 
+// A delete that fails after the files went does not leave a site that says it is
+// published, and the resync does not write the folder of a service being deleted again.
+func TestStaticDeleteThatFailsAfterTheFiles(t *testing.T) {
+	g := newRRig(t)
+	svc := g.site("site")
+	g.start(false)
+	g.services()
+	d := g.publishOK(svc)
+	if err := g.runner.removeSite(context.Background(), svc); err != nil {
+		t.Fatal(err)
+	}
+	g.routes.State().MarkDeleteFailed(svc)
+	out, err := g.invoke(rigRead, "services.get", map[string]any{"service": "p/site"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if so := out.(ServiceOut); so.State != ServiceMissing || g.attention(svc) != AttentionSiteMissing {
+		t.Fatalf("state %q, attention %q", so.State, g.attention(svc))
+	}
+	rc := NewReconciler(ReconcilerConfig{DB: g.st, Ops: &recOps{fakeOps: g.ops}, Routes: g.routes, Locks: g.runner.cfg.Locks, Act: g.runner.cfg.Inv})
+	list, _ := g.ops.SiteList(context.Background())
+	if rc.checkSite(context.Background(), g.ops, list, svc, d) || rc.publishAgain(context.Background(), g.ops, svc) != true || g.ops.count("site_put") != 1 {
+		t.Fatalf("the folder of a service being deleted was published again: %v", g.ops.names())
+	}
+}
+
 // Maintenance and "not running" win over the site, a protected site is always sent with its
 // guard, and a domain is served like the port.
 func TestStaticRoutesFollowOverridesAndProtection(t *testing.T) {

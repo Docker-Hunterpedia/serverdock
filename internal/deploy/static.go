@@ -505,7 +505,16 @@ func (r *Runner) removeSite(ctx context.Context, service int64) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, siteRemoveBound)
 	defer cancel()
-	return r.cfg.Ops.SiteRemove(ctx, service, 0)
+	if err := r.cfg.Ops.SiteRemove(ctx, service, 0); err != nil {
+		return err
+	}
+	// The files are gone while the service still is there: it must not say it is published,
+	// also when a later step of the delete fails.
+	return r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE services SET needs_attention = ? WHERE id = ? AND static_json IS NOT NULL AND needs_attention IS NULL`,
+			AttentionSiteMissing, service)
+		return err
+	})
 }
 
 // ---- resync ----
@@ -615,7 +624,7 @@ func (rc *Reconciler) checkSite(ctx context.Context, ops SiteOps, list agentops.
 		rc.cfg.Log.Warn("the older folders of a site could not be removed", "service", service, "err", agent.CleanText(err.Error(), 200))
 	}
 	switch {
-	case active < 1:
+	case active < 1 || rc.cfg.Routes.State().DeleteFailed(service):
 		return false
 	case hasFolder(list, service, active):
 		rc.siteFlag(ctx, service, false)
@@ -726,6 +735,9 @@ func (rc *Reconciler) publishAgain(ctx context.Context, ops SiteOps, service int
 		return false
 	}
 	defer unlock()
+	if rc.cfg.Routes.State().DeleteFailed(service) {
+		return true // its delete is finishing
+	}
 	p := &pass{rc: rc, ctx: ctx}
 	if busy, err := p.runningJob(service); err != nil || busy.running {
 		return false
@@ -734,7 +746,7 @@ func (rc *Reconciler) publishAgain(ctx context.Context, ops SiteOps, service int
 	var image sql.NullString
 	var raw string
 	err := rc.cfg.DB.R.QueryRowContext(ctx, `SELECT d.id, d.image_id, d.snapshot_json FROM services s JOIN deploys d ON d.id = s.active_deploy_id
-		WHERE s.id = ? AND s.static_json IS NOT NULL`, service).Scan(&deploy, &image, &raw)
+		WHERE s.id = ? AND s.static_json IS NOT NULL AND ifnull(s.needs_attention, '') <> ?`, service, AttentionDeleteInterrupted).Scan(&deploy, &image, &raw)
 	if err != nil {
 		return errors.Is(err, sql.ErrNoRows) // deleted meanwhile
 	}
