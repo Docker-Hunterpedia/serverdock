@@ -587,11 +587,11 @@ States are text, never colour alone. A change is announced once, not once per co
 
 | Whose | Measured |
 |---|---|
-| The forwarder's sockets, both sides | 84 MB (54 MB without the budget) |
+| The forwarder's sockets, both sides | 85 MB (54 MB without the budget) |
 | The forwarder's process (heap and stacks; includes a few MB of the test's own TLS clients) | 47 MB |
 | 1,024 UDP clients and a full address table, from the idle figures | about 11 MB |
-| **ServerDock's, in all** | **about 142 MB** |
-| The apps' own sockets on the same server, not ServerDock's | 358 MB. Any server in front of the app has this; a container's memory limit and `net.ipv4.tcp_mem` bound it |
+| **ServerDock's, in all** | **about 144 MB** (146 MB with 64 KB segments) |
+| The apps' own sockets on the same server, not ServerDock's | 360 MB. Any server in front of the app has this; a container's memory limit and `net.ipv4.tcp_mem` bound it |
 
 **Throughput over delay** (one connection, a delay link of TUN devices, Linux 6.18, load 50 to 70 on 4 cores):
 
