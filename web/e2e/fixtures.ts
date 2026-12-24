@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, test as base, type Locator, type Page } from '@playwright/test';
 import { isDockerServer, signInWithRecoveryCode, startServer, totp, type Admin, type TestServer } from './server';
 
 /** The panel's one phone breakpoint (plan 0016 D6, R10): below 900 CSS px the top bar and Menu replace the sidebar. */
