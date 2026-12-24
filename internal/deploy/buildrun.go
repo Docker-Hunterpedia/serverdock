@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -556,7 +557,7 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 			secrets = append(secrets, v.Name)
 		}
 	}
-	opts := appconfig.Options{SecretNames: secrets}
+	opts := appconfig.Options{SecretNames: secrets, CheckSecrets: true}
 	if r.healthKind == HealthContainer && f.run != nil && f.run.Healthcheck != nil {
 		h := f.run.Healthcheck.Filled()
 		opts.MinHealthTimeoutS = h.IntervalS + h.TimeoutS + containerGateMarginS
@@ -587,6 +588,14 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 	})
 	if err != nil {
 		return failed
+	}
+	req.BuildArgs = file.Build.Args
+	for _, name := range file.Build.Secrets {
+		i := slices.IndexFunc(vars, func(v envDocVar) bool { return v.Name == name })
+		if v := vars[i].Value; len(v) > build.MaxBuildArgBytes || strings.ContainsRune(v, 0) {
+			return fmt.Errorf("%s: build.secrets: the value of %s is longer than %d bytes, or holds a NUL byte", appconfig.FileName, name, build.MaxBuildArgBytes)
+		}
+		req.BuildSecrets = append(req.BuildSecrets, build.BuildSecret{Name: name, Value: vars[i].Value})
 	}
 	if file.Build.Dockerfile != nil {
 		req.Dockerfile = *file.Build.Dockerfile

@@ -141,7 +141,7 @@ func (b *Builder) configFromGit(ctx context.Context, id string, req Request, p s
 		return nil, false, &Failure{Code: CodeConfig, Msg: "serverdock.toml could not be read: the builder did not take the step"}
 	}
 	out := &cappedBuffer{n: maxConfigOutput}
-	code, err := b.exec(ctx, id, configArgv(req, p), req.Env(), out, log)
+	code, err := b.exec(ctx, id, configArgv(req, p), req.gitEnv(), out, log)
 	log.Flush()
 	if err != nil || code != 0 {
 		msg := "serverdock.toml could not be read from the repository (the fetch failed, or the path leads out of the repository)"

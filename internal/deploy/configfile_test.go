@@ -546,3 +546,33 @@ func TestAHealthTimeoutShorterThanDockersCheckIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The file's build arguments and the named secret variables reach the build; a name that is
+// no secret variable ends it, and no value is shown anywhere.
+func TestBuildArgumentsAndSecretsOfTheFile(t *testing.T) {
+	g := newGitRig(t)
+	const value = "s3cret-npm-token-value"
+	g.env(envDocVar{Name: "NPM_TOKEN", Value: value, Secret: true}, envDocVar{Name: "PLAIN", Value: "x"},
+		envDocVar{Name: "BIG", Value: strings.Repeat("v", build.MaxBuildArgBytes+1), Secret: true})
+	for file, want := range map[string]string{
+		"secrets = [\"MISSING\"]":      "not a secret variable",
+		"secrets = [\"PLAIN\"]":        "not a secret variable",
+		"secrets = [\"BIG\"]":          "longer than",
+		"args = { NPM_TOKEN = \"a\" }": "secret",
+	} {
+		err := g.build("[build]\n" + file + "\n")
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), value) {
+			t.Errorf("%s: %v", file, err)
+		}
+	}
+	if g.deploys() != 0 {
+		t.Fatal("queued")
+	}
+	if err := g.build("[build]\nargs = { NODE_ENV = \"production\" }\nsecrets = [\"NPM_TOKEN\"]\n"); err != nil {
+		t.Fatal(err)
+	}
+	req := g.fb.reqs[len(g.fb.reqs)-1]
+	if req.BuildArgs["NODE_ENV"] != "production" || !reflect.DeepEqual(req.BuildSecrets, []build.BuildSecret{{Name: "NPM_TOKEN", Value: value}}) {
+		t.Fatalf("%+v", req.BuildArgs)
+	}
+}

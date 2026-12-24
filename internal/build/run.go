@@ -77,6 +77,8 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 			}
 			return Result{}, b.ctxFailure(bctx, err)
 		}
+		// The secrets the file names are known from here on.
+		log.AddSecrets(req.buildSecretValues())
 		// The file may have changed what is built.
 		if argv, err = req.Argv(); err != nil {
 			return Result{}, &Failure{Code: CodeConfig, Msg: "the settings in serverdock.toml cannot be built: " + agent.CleanText(err.Error(), 200)}

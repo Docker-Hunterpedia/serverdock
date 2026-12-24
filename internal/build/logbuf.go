@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/bundle"
@@ -37,6 +38,9 @@ type LogBuffer struct {
 	// keep is how many bytes of a long unterminated line stay buffered when it is cut,
 	// so a secret straddling the cut is still matched whole (its longest encoded form).
 	keep int
+	// known are the secrets rd was made from; withheld drops the build's own output.
+	known    []string
+	withheld bool
 
 	mu        sync.Mutex
 	pending   []byte
@@ -99,18 +103,52 @@ func (b *LogBuffer) watchLocked(line string) {
 
 // NewLogBuffer returns a buffer that removes secrets (and their usual encodings).
 func NewLogBuffer(secrets []string) *LogBuffer {
+	b := &LogBuffer{}
+	b.redactLocked(secrets)
+	return b
+}
+
+func (b *LogBuffer) redactLocked(secrets []string) {
+	b.known = append(b.known, secrets...)
 	keep := 0
-	for _, s := range secrets {
+	for _, s := range b.known {
 		keep = max(keep, 6*len(s)) // JSON or %q escapes at most multiply a byte by 6
 	}
 	// Never less than minKeep: a token that only its shape gives away must not be cut in two.
-	return &LogBuffer{rd: bundle.NewRedactor(secrets), keep: min(max(keep, minKeep), maxPending/2)}
+	b.rd, b.keep = bundle.NewRedactor(b.known), min(max(keep, minKeep), maxPending/2)
+}
+
+// minBlanked is the shortest value the redactor blanks (bundle.NewRedactor).
+const minBlanked = 8
+
+// blankable says whether a secret can be taken out of a log that is cut into lines: a short
+// one is left in by the redactor, and one of several lines is never seen whole.
+func blankable(s string) bool {
+	return len(s) >= minBlanked && !strings.ContainsFunc(s, unicode.IsControl)
+}
+
+// AddSecrets adds values to blank from now on. When one of them cannot be blanked, the
+// build's output is not kept at all, and AddSecrets says so.
+func (b *LogBuffer) AddSecrets(secrets []string) (kept bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.redactLocked(secrets)
+	for _, s := range secrets {
+		if !blankable(s) && !b.withheld {
+			b.withheld, b.pending = true, nil
+			b.addLocked("== the output of this build is not kept: a build secret is shorter than 8 characters or has several lines, so it could not be blanked")
+		}
+	}
+	return !b.withheld
 }
 
 // Write implements io.Writer. It never fails.
 func (b *LogBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.withheld {
+		return len(p), nil
+	}
 	b.pending = append(b.pending, p...)
 	for {
 		i := bytes.IndexByte(b.pending, '\n')
@@ -254,4 +292,9 @@ func (b *LogBuffer) Contains(s string) bool {
 }
 
 // Redact removes the known secrets and the secret shapes from s.
-func (b *LogBuffer) Redact(s string) string { return b.rd.Text(s) }
+func (b *LogBuffer) Redact(s string) string {
+	b.mu.Lock()
+	rd := b.rd
+	b.mu.Unlock()
+	return rd.Text(s)
+}
