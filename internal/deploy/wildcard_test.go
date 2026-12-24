@@ -309,7 +309,8 @@ func TestDomainsListSaysHowACertificateIsProved(t *testing.T) {
 	if got := list(); got["shop.example.org"] != "http" || got["*.example.com"] != "" {
 		t.Errorf("%v", got)
 	}
-	mustExec(t, g.st, `UPDATE domains SET cert_source = 'acme', challenge = 'dns' WHERE name = '*.example.com'`)
+	mustExec(t, g.st, `INSERT INTO dns_zones(name, cf_zone_id, cf_account_id, state, created_at, updated_at) VALUES ('example.com', 'z', 'a', 'refused', 'x', 'x')`)
+	mustExec(t, g.st, `UPDATE domains SET cert_source = 'acme', challenge = 'dns', zone_id = (SELECT id FROM dns_zones) WHERE name = '*.example.com'`)
 	if got := list(); got["*.example.com"] != "dns" {
 		t.Errorf("%v", got)
 	}
