@@ -958,7 +958,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.upgrades == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -987,9 +987,15 @@ jobs:
           SD_TEST_UPGRADES: "1"
         run: |
           set -euo pipefail
-          go test -tags integration -count=1 -timeout 45m -v -exec "sudo -E env PATH=$PATH" -run '^TestIntegrationUpgrade' ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee upgrades.log
           mapfile -t names < <(grep -hoE '^func TestIntegrationUpgrade[A-Za-z0-9_]+' cmd/serverdock/*_integration_test.go | awk '{print $2}')
+          # One process per test, so a failure shows early. They take 1 to 5 minutes each,
+          # about 17 minutes together.
+          failed=0
+          for name in "${names[@]}"; do
+            go test -tags integration -count=1 -timeout 12m -v -exec "sudo -E env PATH=$PATH" -run "^$name\$" ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee -a upgrades.log || failed=1
+          done
           .github/scripts/pass-check.sh upgrades.log "${names[@]}"
+          exit "$failed"
 
   # The Docker RC leg (plan 0005 step 12): the integration tests again, against the newest
   # Engine on Docker's `test` apt channel (usually a release candidate), so a Docker change

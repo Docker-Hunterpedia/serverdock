@@ -11,9 +11,11 @@ import (
 // EarlyWrites is a condition on a row x of spare_volumes: something may have run on its volume
 // without the switch to it being recorded, so it may hold writes that are nowhere else. An
 // upgrade's row says it by itself (it becomes ready just before the new version starts, which
-// a kill cannot undo); a failed undo or volume switch by its start stage.
+// a kill cannot undo); a failed undo or volume switch by its stages: the command before the
+// deploy already runs on the volume switched to, and so does the start.
 const EarlyWrites = `((x.state = 'ready' AND x.reason = 'upgrade') OR EXISTS (SELECT 1 FROM deploys e JOIN deploy_stages g ON g.deploy_id = e.id
-	WHERE e.service_id = x.service_id AND e.status <> 'succeeded' AND e.finished_at >= x.since AND g.stage = 'start' AND g.state IN ('running', 'ok', 'failed')
+	WHERE e.service_id = x.service_id AND e.status <> 'succeeded' AND e.finished_at >= x.since AND (g.stage = 'start' OR g.stage = 'before_deploy' AND json_extract(iif(json_valid(e.snapshot_json), e.snapshot_json, '{}'), '$.switch.reason') IN ('restore', 'undo'))
+	AND g.state IN ('running', 'ok', 'failed')
 	AND json_valid(e.snapshot_json) AND json_extract(e.snapshot_json, '$.switch.volume') = x.volume AND COALESCE(json_extract(e.snapshot_json, '$.switch.to_part'), '') = x.part))`
 
 // EarlyWritesNote is the line for such a volume, of a database's version or "".

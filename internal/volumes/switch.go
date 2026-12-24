@@ -131,7 +131,8 @@ func (d *Deps) queueSwitch(ctx context.Context, c actions.Call, in SwitchIn) (Sw
 	}
 	out := SwitchOut{Service: in.Service, Deploy: q.Number, Job: q.JobID, Status: "queued"}
 	if v.engine != "" {
-		out.Note = strings.Join(deploy.SwitchNotes(v.engine, "", "", ""), " ")
+		pooler, _ := deploy.PoolerNotes(ctx, d.DB.R, id) // queued by now: never an error for a note
+		out.Note = strings.Join(append(deploy.SwitchNotes(v.engine, "", "", ""), pooler...), " ")
 	}
 	return out, nil
 }

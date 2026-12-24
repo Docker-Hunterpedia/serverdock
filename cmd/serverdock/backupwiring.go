@@ -63,7 +63,7 @@ func backupDirs(cfg serverConfig, docker *dockerapi.Client, binds *policy.BindRu
 		all = append(all, rules.Roots()...)
 	}
 	for _, a := range all {
-		for _, b := range binds.Roots() {
+		for _, b := range binds.AllRoots() {
 			if inside(a, b) || inside(b, a) {
 				return d, fmt.Errorf("--backup-root %s and --bind-root %s must not contain each other", a, b)
 			}
@@ -85,6 +85,20 @@ func backupRootAttention(roots []targets.UnusableRoot) []housekeeping.AttentionO
 	return []housekeeping.AttentionOut{{Code: "backup_root", Severity: "warning", Link: "/settings/backups/storage",
 		Text: "Backups to these folders do not work, because they could not be used when ServerDock started: " + strings.Join(each, "; ") +
 			". Mount the disk or correct the folder, then restart ServerDock. Your apps are not affected."}}
+}
+
+// bindRootAttention is the same for the bind roots.
+func bindRootAttention(roots []policy.UnusableRoot) []housekeeping.AttentionOut {
+	if len(roots) == 0 {
+		return nil
+	}
+	var each []string
+	for _, u := range roots {
+		each = append(each, agent.CleanText(u.Root+" ("+u.Reason+")", 400))
+	}
+	return []housekeeping.AttentionOut{{Code: "bind_root", Severity: "warning", Link: "/services",
+		Text: "Apps that use a folder in these bind roots may be down and cannot be deployed, because the roots could not be used when ServerDock started: " +
+			strings.Join(each, "; ") + ". Mount the disk or correct the folder, then restart ServerDock."}}
 }
 
 func inside(p, dir string) bool {

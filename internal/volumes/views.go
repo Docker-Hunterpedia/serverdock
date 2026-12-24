@@ -211,6 +211,10 @@ func (d *Deps) volumeOut(ctx context.Context, service int64, name string) (Volum
 	if out.SizeWarning, err = d.sizeWarning(ctx, service, name, s.target); err != nil {
 		return out, err
 	}
+	pooler, err := deploy.PoolerNotes(ctx, d.DB.R, service)
+	if err != nil {
+		return out, err
+	}
 	// The size: the newest copy read from that very Docker volume, or else, for a restored one
 	// that was never copied, what was written into it.
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT x.id, x.state, x.reason, COALESCE(x.volume_backup_id, 0), x.since,
@@ -234,7 +238,7 @@ func (d *Deps) volumeOut(ctx context.Context, service int64, name string) (Volum
 			sp.EarlyWrites = deploy.EarlyWritesNote(version)
 		}
 		if v.engine != "" && (sp.State == "ready" || sp.State == "kept" || sp.State == "found") {
-			sp.SwitchNotes = deploy.SwitchNotes(v.engine, "", "", "")
+			sp.SwitchNotes = append(deploy.SwitchNotes(v.engine, "", "", ""), pooler...)
 		}
 		out.Spares = append(out.Spares, sp)
 	}

@@ -141,6 +141,42 @@ func TestABackupRootThatCannotBeUsedDoesNotStopTheStart(t *testing.T) {
 	}
 }
 
+// A missing bind root is left out like a backup root, and still may not overlap one: when its
+// disk is back at the next start, a container could reach the copies.
+func TestABindRootThatCannotBeUsedDoesNotStopTheStart(t *testing.T) {
+	sock, _ := startFakeEngine(t, `[]`)
+	docker := dockerapi.New(sock)
+	defer docker.Close()
+	cfg := serverConfig{Data: t.TempDir(), DockerSocket: sock, BindRoots: []string{"/srv/sd-no-such-disk"}}
+	rules, _, err := bindRules(cfg, docker, quietLog())
+	if err != nil || !rules.On() || len(rules.Roots()) != 0 || len(rules.Unusable()) != 1 {
+		t.Fatal(rules, err)
+	}
+	for _, backup := range []string{"/srv/sd-no-such-disk", "/srv/sd-no-such-disk/copies", "/srv"} {
+		cfg.BackupRoots = []string{backup}
+		if _, err := backupDirs(cfg, docker, rules); err == nil || !strings.Contains(err.Error(), "must not contain each other") {
+			t.Errorf("%s: %v", backup, err)
+		}
+	}
+	cfg.BindRoots = []string{"/srv/sd-no-such-disk", "/srv/sd-no-such-disk/in"}
+	if _, _, err := bindRules(cfg, docker, quietLog()); err == nil {
+		t.Error("nested roots were accepted")
+	}
+
+	items := bindRootAttention(append(rules.Unusable(), policy.UnusableRoot{Root: "/mnt/c\x1b[2J", Reason: "it is open"}))
+	if len(items) != 1 || !strings.Contains(items[0].Text, "/srv/sd-no-such-disk (") || !strings.Contains(items[0].Text, "/mnt/c") || strings.Contains(items[0].Text, "\x1b") {
+		t.Fatalf("%+v", items)
+	}
+	out := housekeeping.MaintenanceOut{Attention: items}
+	stripRemote(&out, actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead))
+	if s := out.Attention[0].Text; strings.Contains(s, "/srv") || strings.Contains(s, "/mnt") {
+		t.Error(s)
+	}
+	if got := bindRootAttention(nil); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
+
 func TestAnUnusableBackupRootNeedsAttention(t *testing.T) {
 	items := backupRootAttention([]targets.UnusableRoot{{Root: "/mnt/b\x1b[2J", Reason: "the path cannot be resolved"}, {Root: "/mnt/c", Reason: "it is open"}})
 	// One line for all: the panel keys a line by its code, and two equal keys break the page.

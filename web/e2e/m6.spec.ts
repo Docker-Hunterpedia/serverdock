@@ -79,6 +79,7 @@ test.describe('Databases', () => {
 
 		await backups.getByRole('button', { name: 'Restore backup 1' }).filter({ visible: true }).click();
 		const dlg = page.getByRole('dialog', { name: 'Restore shop/db from backup 1?' });
+		await expect(dlg).toContainText('Restore only backups you trust.'); // Postgres: loaded with all rights
 		await expect(dlg).toBeVisible();
 		const confirm = dlg.getByRole('button', { name: 'Restore shop/db' });
 		await expect(confirm).toHaveAttribute('aria-disabled', 'true');
