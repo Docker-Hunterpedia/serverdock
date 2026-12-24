@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os/exec"
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -80,6 +81,23 @@ func TestIntegrationVolumeOut(t *testing.T) {
 	docker("run", "-d", "--name", hand, "--network", "none", "-v", vol+":/d:ro", "alpine", "sleep", "600")
 	if _, err := c.VolumeOut(context.Background(), args, readAll(&names)); err != nil {
 		t.Fatal(err)
+	}
+
+	// A writable bind of the volume's folder writes to it as well; one of the folder above
+	// does not count.
+	folder := docker("volume", "inspect", "-f", "{{.Mountpoint}}", vol)
+	for bind, refused := range map[string]bool{folder: true, folder + ":ro": false, path.Dir(folder): false} {
+		source, mode, _ := strings.Cut(bind, ":")
+		target := source + ":/d"
+		if mode != "" {
+			target += ":" + mode
+		}
+		docker("rm", "-f", hand)
+		docker("run", "-d", "--name", hand, "--network", "none", "-v", target, "alpine", "sleep", "600")
+		_, err := c.VolumeOut(context.Background(), args, readAll(&names))
+		if refused != (err != nil) || refused && !strings.Contains(err.Error(), "can write to this volume") {
+			t.Errorf("%s: %v", bind, err)
+		}
 	}
 }
 

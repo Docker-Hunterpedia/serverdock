@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -108,8 +109,9 @@ func (h *handlers) holdTarget(ctx context.Context, op, id string, service int64,
 }
 
 // noOtherWriter refuses a copy of a stopped app while another container can write to the
-// volume: the copy would pass as a whole one. Every running container counts, whoever made it.
-func (h *handlers) noOtherWriter(ctx context.Context, volume string, holds []dockerapi.ContainerInfo) error {
+// volume: the copy would pass as a whole one. Every running container counts, whoever made it,
+// but those in holds.
+func (h *handlers) noOtherWriter(ctx context.Context, v dockerapi.VolumeInfo, holds []dockerapi.ContainerInfo) error {
 	running, err := h.Docker.ContainerList(ctx, dockerapi.ListOptions{})
 	if err != nil {
 		return h.fail(ctx, agent.OpVolumeOut, err)
@@ -124,11 +126,29 @@ func (h *handlers) noOtherWriter(ctx context.Context, volume string, holds []doc
 		} else if err != nil {
 			return h.fail(ctx, agent.OpVolumeOut, err)
 		}
-		if (other.State.Running || other.State.Restarting) && slices.ContainsFunc(other.Mounts, func(m dockerapi.ContainerMount) bool { return m.Name == volume && m.Writable }) {
+		if (other.State.Running || other.State.Restarting) && slices.ContainsFunc(other.Mounts, func(m dockerapi.ContainerMount) bool { return writesTo(m, v) }) {
 			return opErr(agent.CodeConflict, "another running container can write to this volume, so the copy could not be trusted: stop that container, or copy while the app runs")
 		}
 	}
 	return nil
+}
+
+// writesTo reports whether a container can write to the volume through this mount: the volume
+// itself, or a bind of its folder or of a folder inside it. A bind of a folder above it is what
+// backup and monitoring tools have, and does not count. A path given through a symbolic link is
+// not recognised.
+func writesTo(m dockerapi.ContainerMount, v dockerapi.VolumeInfo) bool {
+	if !m.Writable {
+		return false
+	}
+	if m.Name == v.Name {
+		return true
+	}
+	if m.Source == "" || v.Mountpoint == "" {
+		return false
+	}
+	source, folder := path.Clean(m.Source), path.Clean(v.Mountpoint)
+	return source == folder || strings.HasPrefix(source, folder+"/")
 }
 
 // startHeld starts the container that was stopped for a copy.
@@ -211,7 +231,7 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 		}
 	}
 	if !a.Live {
-		if err := h.noOtherWriter(ctx, a.Volume, holds); err != nil {
+		if err := h.noOtherWriter(ctx, v, holds); err != nil {
 			return nil, err
 		}
 	}
@@ -283,6 +303,14 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 	if err != nil {
 		_ = fw.Abort()
 		return nil, err
+	}
+	// Looked again while the app is still stopped: a container started during the stop or the
+	// reading, one of the app's own started by hand too, would have written unseen.
+	if !a.Live {
+		if err := h.noOtherWriter(ctx, v, nil); err != nil {
+			_ = fw.Abort()
+			return nil, err
+		}
 	}
 	restart()
 	res.HoldMS = holdMS

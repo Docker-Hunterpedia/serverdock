@@ -310,6 +310,8 @@ type ContainerMount struct {
 	Target string
 	// Name is the volume's name ("" for a bind mount).
 	Name string
+	// Source is the host path of a bind mount, as it was given ("" for any other).
+	Source string
 	// Anonymous: a volume Docker made for this container alone, from the image's VOLUME.
 	Anonymous bool
 	// Writable: the container can write to it.
@@ -347,8 +349,8 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 			User   string
 		}
 		Mounts []struct {
-			Type, Name, Destination string
-			RW                      bool
+			Type, Name, Source, Destination string
+			RW                              bool
 		}
 		HostConfig struct {
 			NetworkMode string
@@ -379,8 +381,11 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 	}
 	for _, m := range r.Mounts {
 		cm := ContainerMount{Target: m.Destination, Anonymous: m.Type == "volume" && isHex64(m.Name), Writable: m.RW}
-		if m.Type == "volume" {
+		switch m.Type {
+		case "volume":
 			cm.Name = m.Name
+		case "bind":
+			cm.Source = m.Source
 		}
 		info.Mounts = append(info.Mounts, cm)
 	}

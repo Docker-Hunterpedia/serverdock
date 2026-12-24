@@ -61,6 +61,17 @@ type volDocker struct {
 	// stranger is a running container that is not the app's and mounts its volume.
 	stranger       string
 	strangerWrites bool
+	// strangerBind, when set, makes the stranger's mount a bind of this host folder instead
+	// of the volume, and strangerAfter the call from which on it runs ("" always).
+	strangerBind, strangerAfter string
+	// onArchive runs when the volume is read.
+	onArchive func()
+}
+
+const vcFolder = "/var/lib/docker/volumes/sd-01234567-s7-data/_data"
+
+func (f *volDocker) strangerRuns() bool {
+	return f.stranger != "" && (f.strangerAfter == "" || slices.Contains(f.seen(), f.strangerAfter))
 }
 
 // sent is the last PUT's body: a handler of a cut upload may still be running.
@@ -82,12 +93,16 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case f.stranger != "" && p == "containers/"+f.stranger+"/json":
+		mount := map[string]any{"Type": "volume", "Name": vcVolume, "Source": vcFolder, "Destination": "/d", "RW": f.strangerWrites}
+		if f.strangerBind != "" {
+			mount = map[string]any{"Type": "bind", "Source": f.strangerBind, "Destination": "/d", "RW": f.strangerWrites}
+		}
 		reply(map[string]any{"Id": f.stranger, "Name": "/theirs", "State": map[string]any{"Status": "running", "Running": true}, "Config": map[string]any{},
-			"Mounts": []any{map[string]any{"Type": "volume", "Name": vcVolume, "Destination": "/d", "RW": f.strangerWrites}}})
+			"Mounts": []any{mount}})
 	case p == "info":
 		reply(map[string]any{"DockerRootDir": "/var/lib/docker"})
 	case p == "volumes/"+vcVolume:
-		reply(map[string]any{"Name": vcVolume, "Driver": "local", "Labels": map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: vcInstance, agentops.LabelService: "7"}})
+		reply(map[string]any{"Name": vcVolume, "Driver": "local", "Mountpoint": vcFolder, "Labels": map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: vcInstance, agentops.LabelService: "7"}})
 	case p == "images/serverdock.local/volume-helper:1/json":
 		reply(map[string]any{"Id": vcImage})
 	case p == "containers/create":
@@ -107,7 +122,7 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(f.left)
 		} else {
 			list := f.running2()
-			if f.stranger != "" {
+			if f.strangerRuns() {
 				list = append(list, map[string]any{"Id": f.stranger, "State": "running"})
 			}
 			reply(list)
@@ -143,6 +158,9 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 	case p == "containers/"+vcHelper+"/archive":
 		f.log("archive")
+		if f.onArchive != nil {
+			f.onArchive()
+		}
 		w.Header().Set("Content-Type", "application/x-tar")
 		f.mu.Lock()
 		if len(f.archives) > 0 {
@@ -210,7 +228,7 @@ func (f *volDocker) another(w http.ResponseWriter, p string) bool {
 		_ = json.NewEncoder(w).Encode(map[string]any{"Id": id, "Name": "/app-" + short, "State": map[string]any{"Status": "running", "Running": running},
 			"Config": map[string]any{"Labels": map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: vcInstance, agentops.LabelService: "7",
 				agentops.LabelProject: "3", agentops.LabelDeploy: "1", agentops.LabelAttempt: "1"}},
-			"Mounts": []any{map[string]any{"Type": "volume", "Name": vcVolume, "Destination": "/data"}}})
+			"Mounts": []any{map[string]any{"Type": "volume", "Name": vcVolume, "Destination": "/data", "RW": true}}})
 		return true
 	case "stop":
 		f.more[id] = false
@@ -904,6 +922,65 @@ func TestVolumeOutRefusesAnotherWriter(t *testing.T) {
 				t.Errorf("%+v: %q", c, got)
 			}
 		} else if err != nil {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}
+
+// A container that starts while the app stops, or one of the app's own that somebody starts
+// while the volume is read, fails the copy, and the app is started again.
+func TestVolumeOutLooksAgainBeforeTheCopyCounts(t *testing.T) {
+	d, other := strings.Repeat("d", 64), strings.Repeat("9", 64)
+	for name, set := range map[string]func(f *volDocker){
+		"a stranger started during the stop": func(f *volDocker) { f.stranger, f.strangerWrites, f.strangerAfter = other, true, "stop" },
+		"a held container started by hand": func(f *volDocker) {
+			f.onArchive = func() {
+				f.mu.Lock()
+				f.more[d] = true
+				f.mu.Unlock()
+			}
+		},
+	} {
+		f := &volDocker{running: true, archive: volumeTarBytes(t, 1), more: map[string]bool{d: true}}
+		set(f)
+		var names []string
+		_, err := volumeRig(t, f).VolumeOut(context.Background(), agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, Hold: vcApp, Also: []string{d}, Grace: 1, MaxS: 60}, readAll(&names))
+		if !agentops.IsCode(err, agent.CodeConflict) || !strings.Contains(err.Error(), "can write to this volume") {
+			t.Errorf("%s: %v", name, err)
+		}
+		for range 500 {
+			if got := f.seen(); slices.Contains(got, "start") && slices.Contains(got, "start d") && slices.Contains(got, "remove") {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := f.seen(); !slices.Contains(got, "start") || !slices.Contains(got, "start d") {
+			t.Errorf("%s: the app was not started again: %q", name, got)
+		}
+	}
+}
+
+// A writable bind of the volume's folder, or of one inside it, writes to the volume. A
+// read-only one does not, and a bind of a folder above it (a backup or monitoring tool's) is
+// not refused.
+func TestVolumeOutRefusesAWritableBindOfTheFolder(t *testing.T) {
+	other := strings.Repeat("9", 64)
+	for _, c := range []struct {
+		source           string
+		writable, refuse bool
+	}{
+		{vcFolder, true, true},
+		{vcFolder + "/", true, true},
+		{vcFolder + "/sub/deeper", true, true},
+		{vcFolder, false, false},
+		{"/var/lib/docker/volumes", true, false},
+		{"/", true, false},
+		{vcFolder + "-other", true, false},
+	} {
+		f := &volDocker{running: true, archive: volumeTarBytes(t, 1), stranger: other, strangerBind: c.source, strangerWrites: c.writable}
+		var names []string
+		_, err := volumeRig(t, f).VolumeOut(context.Background(), agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, Hold: vcApp, Grace: 1, MaxS: 60}, readAll(&names))
+		if c.refuse != (err != nil) || c.refuse && !agentops.IsCode(err, agent.CodeConflict) {
 			t.Errorf("%+v: %v", c, err)
 		}
 	}
