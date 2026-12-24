@@ -564,7 +564,10 @@ func TestStaticCommandsAroundADeploy(t *testing.T) {
 	g := newRRig(t)
 	svc := g.site("site")
 	g.start(false)
-	cmd := func(s *Snapshot) { s.Static.Dir = "dist"; s.Before = &DeployCommand{Command: []string{"true"}, TimeoutS: 30} }
+	cmd := func(s *Snapshot) {
+		s.Static.Dir = "dist"
+		s.Before = &DeployCommand{Command: []string{"true"}, TimeoutS: 30}
+	}
 	d, job := g.deploy(svc, staticSnap, cmd)
 	if s := g.wait(job); s != jobs.StateFailed || g.row(d).reason != staticCommandMessage {
 		t.Fatalf("job %s: %+v", s, g.row(d))

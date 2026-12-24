@@ -50,6 +50,13 @@ func TestStaticSiteSettings(t *testing.T) {
 		}
 	}
 
+	// A project that is on another server takes no static site, named or not.
+	mustExec(t, g.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('web1', 'pending', 'x', 'x')`)
+	mustExec(t, g.st, `INSERT INTO projects(name, created_at, server_name) VALUES ('far', 'x', 'web1')`)
+	if _, err := callAs[ServiceChangeOut](g.svcRig, adminActor(), "services.create", img("a", m{"project": "far"})); err == nil || !strings.Contains(err.Error(), "they run on this server") {
+		t.Errorf("a project on another server: %v", err)
+	}
+
 	must[ServiceChangeOut](g.svcRig, "services.create", m{"project": "p", "name": "folder", "git": m{"repo_url": "https://github.com/acme/app", "branch": "main"}, "static": m{"dir": "dist"}})
 	must[ServiceChangeOut](g.svcRig, "services.create", m{"project": "p", "name": "file", "git": m{"repo_url": "https://github.com/acme/app", "branch": "main"}, "static": m{"dir": "/out"}})
 	if !gitFolderFlag(t, g, "folder") || gitFolderFlag(t, g, "file") {
@@ -82,14 +89,14 @@ func TestStaticSiteSettings(t *testing.T) {
 		in     m
 		want   string
 	}{
-		"an app":                  {"services.set_static", m{"service": "p/app", "spa": true}, "only a static site"},
-		"a folder without git":    {"services.set_static", m{"service": "p/site", "dir": "dist"}, "absolute folder of the image"},
-		"nothing":                 {"services.set_static", m{"service": "p/site"}, "send dir, spa or both"},
-		"an image for a folder":   {"services.set_source", m{"service": "p/folder", "image_ref": "nginx:2"}, staticSourceMessage},
-		"a port":                  {"services.update", m{"service": "p/site", "container_port": 80}, StaticMessage},
-		"a health check":          {"services.update", m{"service": "p/site", "health": m{"kind": "running"}}, StaticMessage},
-		"a strategy":              {"services.update", m{"service": "p/site", "strategy": "stop_first"}, StaticMessage},
-		"copies":                  {"services.set_processes", m{"service": "p/site", "replicas": 2}, StaticMessage},
+		"an app":                {"services.set_static", m{"service": "p/app", "spa": true}, "only a static site"},
+		"a folder without git":  {"services.set_static", m{"service": "p/site", "dir": "dist"}, "absolute folder of the image"},
+		"nothing":               {"services.set_static", m{"service": "p/site"}, "send dir, spa or both"},
+		"an image for a folder": {"services.set_source", m{"service": "p/folder", "image_ref": "nginx:2"}, staticSourceMessage},
+		"a port":                {"services.update", m{"service": "p/site", "container_port": 80}, StaticMessage},
+		"a health check":        {"services.update", m{"service": "p/site", "health": m{"kind": "running"}}, StaticMessage},
+		"a strategy":            {"services.update", m{"service": "p/site", "strategy": "stop_first"}, StaticMessage},
+		"copies":                {"services.set_processes", m{"service": "p/site", "replicas": 2}, StaticMessage},
 	} {
 		if _, err := callAs[ServiceChangeOut](g.svcRig, adminActor(), c.action, c.in); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", name, err)
