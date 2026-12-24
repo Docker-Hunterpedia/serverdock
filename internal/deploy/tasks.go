@@ -95,6 +95,7 @@ type taskEnd struct {
 	Output   string
 	Cut      bool
 	Took     time.Duration
+	NotRun   bool // the command of a deploy was certainly not started
 }
 
 func (e taskEnd) took() string { return "ended well after " + e.Took.Round(time.Second).String() }
@@ -275,6 +276,13 @@ func (r *Runner) startTask(ctx context.Context, id int64, s taskSpec) (string, *
 	args, err := BuildTask(s.In, id, s.Command)
 	if err != nil {
 		return fail("it was not started: " + agent.CleanText(err.Error(), 200))
+	}
+	// Stored first: a crash from here on must know that the command may have run.
+	if s.Kind == TaskBefore {
+		if err := r.markReleaseStarted(ctx, s.Deploy); err != nil {
+			r.cfg.Log.Error("a command could not be recorded, so it did not run", "service", s.Service, "err", err.Error())
+			return "", &taskEnd{State: TaskFailed, Reason: "ServerDock could not record it, so it did not run", NotRun: true}
+		}
 	}
 	sctx, cancel := startContext(ctx)
 	defer cancel()
@@ -471,33 +479,6 @@ func (r *Runner) endUnknown(ctx context.Context, id int64) {
 		if t.Task == strconv.FormatInt(id, 10) {
 			r.endTask(ctx, r.cfg.Ops, t.ID, 0)
 		}
-	}
-}
-
-// endLeftovers ends the deploy commands of a service that an earlier process left behind (it
-// stopped in the middle of one). The caller holds the service's lock, so none is another
-// deploy's.
-func (r *Runner) endLeftovers(ctx context.Context, service int64) {
-	rows, err := r.cfg.DB.R.QueryContext(ctx, `SELECT id, ifnull(container_id, '') FROM task_runs WHERE service_id = ? AND kind IN ('before_deploy', 'after_deploy') AND state = 'running'`, service)
-	if err != nil {
-		return
-	}
-	left := map[int64]string{}
-	for rows.Next() {
-		var id int64
-		var cid string
-		if rows.Scan(&id, &cid) == nil {
-			left[id] = cid
-		}
-	}
-	rows.Close()
-	for id, cid := range left {
-		if cid != "" {
-			r.endTask(ctx, r.cfg.Ops, cid, taskStopGrace)
-		} else {
-			r.endUnknown(ctx, id)
-		}
-		_ = finishTask(ctx, r.cfg.DB, id, taskEnd{State: TaskCancelled, Reason: interruptedReason}, r.cfg.Now())
 	}
 }
 
