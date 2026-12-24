@@ -49,8 +49,6 @@ func TestSetProcessesKeepsWhatIsLeftOut(t *testing.T) {
 func TestSetProcessesRefusals(t *testing.T) {
 	c := newCfgRig(t) // the host: 2 GiB, 4 CPUs
 	big := worker(1, 4096)
-	health := worker(1, 0)
-	health["health"] = m{"kind": "container", "timeout_s": 60, "passes": 3}
 	eleven := worker(11, 0)
 	for name, tc := range map[string]struct {
 		in   m
@@ -61,7 +59,6 @@ func TestSetProcessesRefusals(t *testing.T) {
 		"too many copies":       {m{"service": "p/web", "replicas": 11}, "copies"},
 		"too many of a worker":  {m{"service": "p/web", "processes": []m{eleven}}, "copies"},
 		"twice the same name":   {m{"service": "p/web", "processes": []m{worker(1, 0), worker(1, 0)}}, "twice"},
-		"the image's check":     {m{"service": "p/web", "processes": []m{health}}, "not available yet"},
 		"a limit above the box": {m{"service": "p/web", "processes": []m{big}}, "worker"},
 	} {
 		if _, err := c.setProcesses(tc.in); err == nil || !strings.Contains(err.Error(), tc.want) {

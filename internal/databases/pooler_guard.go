@@ -46,6 +46,7 @@ var poolerRules = map[string]int{
 	"services.set_source":          poolerRefused,
 	"services.set_git_source":      poolerRefused,
 	"services.set_command":         poolerRefused,
+	"services.set_run_options":     poolerRefused,
 	"services.set_processes":       poolerRefused,
 	"services.set_deploy_commands": poolerRefused,
 	"services.env_set":             poolerRefused,

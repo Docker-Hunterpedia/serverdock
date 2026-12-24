@@ -284,7 +284,13 @@ type EventsOpen = Empty
 const (
 	KindHTTP = "http"
 	KindTCP  = "tcp"
+	// KindContainer asks what Docker's own health check says; Target is the container's id
+	// (run/1).
+	KindContainer = "container"
 )
+
+// NoHealthCheck is the answer for a container that has no health check of Docker's.
+const NoHealthCheck = "the container has no health check"
 
 // HealthArgs is the health_check request. TimeoutMS 0 means MaxHealthMS.
 type HealthArgs struct {

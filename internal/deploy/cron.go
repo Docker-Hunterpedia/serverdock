@@ -462,7 +462,7 @@ func (c *Cron) spec(ctx context.Context, j cronJob) (s taskSpec, srv Server, ski
 	s.Redact, s.Withhold = rd, !ok
 	s.In = CreateInput{
 		ProjectName: rn.svc.project, ServiceName: rn.svc.name, ProjectID: rn.svc.projectID, ServiceID: j.service, DeployID: rn.deploy,
-		ImageID: image.String, Env: env, FQDN: rn.fqdn(ctx), Commit: rn.snap.Commit,
+		ImageID: image.String, Env: env, FQDN: rn.fqdn(ctx), Commit: rn.snap.Commit, Run: rn.snap.Run,
 		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges, Files: files, Environment: environment,
 	}
 	for _, m := range rn.snap.Mounts {

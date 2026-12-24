@@ -1155,10 +1155,37 @@ func (h *handlers) events(ctx context.Context, raw json.RawMessage, out *agent.O
 
 // ---- health ----
 
+// dockerHealth answers the health check of kind container (plan 0044): what Docker's own
+// check of one of this install's containers says. Nothing of the check's output is read.
+func (h *handlers) dockerHealth(ctx context.Context, a HealthArgs) (any, error) {
+	if !dockerapi.ValidFullID(a.Target) || a.Path != "" {
+		return nil, opErr(agent.CodeInvalid, "target must be a full container id, with no path")
+	}
+	info, err := h.Docker.ContainerInspect(ctx, a.Target)
+	if err != nil {
+		return nil, h.fail(ctx, agent.OpHealthCheck, err)
+	}
+	if !ownedLabels(info.Labels, info.LabelsDropped, h.Instance) {
+		return nil, opErr(agent.CodeRefusedUnowned, "this container is not owned by this ServerDock install")
+	}
+	switch info.State.Health {
+	case "healthy":
+		return HealthResult{OK: true}, nil
+	case "":
+		return HealthResult{Err: NoHealthCheck}, nil
+	case "starting":
+		return HealthResult{Err: "Docker's health check has not passed yet"}, nil
+	}
+	return HealthResult{Err: "Docker's health check says unhealthy"}, nil
+}
+
 func (h *handlers) health(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
 	var a HealthArgs
 	if err := decode(raw, &a); err != nil {
 		return nil, err
+	}
+	if a.Kind == KindContainer {
+		return h.dockerHealth(ctx, a)
 	}
 	ap, err := netip.ParseAddrPort(a.Target)
 	if err != nil || ap.Port() == 0 || ap.String() != a.Target {
@@ -1174,7 +1201,7 @@ func (h *handlers) health(ctx context.Context, raw json.RawMessage, _ *agent.Out
 			return nil, opErr(agent.CodeInvalid, "path is for http checks only")
 		}
 	default:
-		return nil, opErr(agent.CodeInvalid, "kind must be http or tcp")
+		return nil, opErr(agent.CodeInvalid, "kind must be http, tcp or container")
 	}
 	if a.TimeoutMS == 0 {
 		a.TimeoutMS = MaxHealthMS

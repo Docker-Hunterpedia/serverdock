@@ -55,6 +55,9 @@ type CreateInput struct {
 	// Command is the service's stored argv (plan 0008): its $(NAME) references are
 	// expanded here from Env, and the result is the body's Cmd. Empty: the image's own.
 	Command []string
+	// Run is the service's run options (plan 0044); a container that is not the main
+	// process's takes the user and the working directory only.
+	Run *RunOptions
 	// Files are the config files to write before the container starts (plan 0038). They are
 	// not part of the create request.
 	Files []FileMount
@@ -119,6 +122,13 @@ func BuildCreate(in CreateInput) (agentops.CreateArgs, error) {
 	}
 	ex, err := in.applyM3b(&spec)
 	if err != nil {
+		return agentops.CreateArgs{}, err
+	}
+	run := in.Run
+	if in.Process != "" {
+		run = run.others()
+	}
+	if err := run.apply(&spec, ex, in.Env); err != nil {
 		return agentops.CreateArgs{}, err
 	}
 	if in.Process != "" {

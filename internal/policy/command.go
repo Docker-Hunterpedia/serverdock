@@ -156,40 +156,53 @@ func shortName(s string) string {
 }
 
 // checkCmd judges the optional Cmd array of a create body. Absent is allowed
-// unless the control plane expects one. Values are never echoed: an expanded
-// argument can hold a secret.
+// unless the control plane expects one.
 func checkCmd(root map[string]any, ex *ExactCreate) error {
-	raw, present := root["Cmd"]
+	var want []string
+	if ex != nil {
+		want = ex.Cmd
+	}
+	return checkArgv(root, "Cmd", want, ex != nil)
+}
+
+// argvItem bounds one argument as it is sent: an expanded one holds a variable's value,
+// which may be longer than a stored argument; the variable limits bound it.
+func argvItem(s string) bool {
+	return s != "" && len(s) <= MaxCommandArg+MaxEnvBytes && strings.IndexByte(s, 0) < 0
+}
+
+// checkArgv judges an optional argv of a create body; exact: it must be want, and absent
+// when want is empty. Values are never echoed: an expanded argument can hold a secret.
+func checkArgv(root map[string]any, key string, want []string, exact bool) error {
+	raw, present := root[key]
 	if !present {
-		if ex != nil && len(ex.Cmd) > 0 {
-			return errors.New("Cmd is missing")
+		if exact && len(want) > 0 {
+			return errors.New(key + " is missing")
 		}
 		return nil
 	}
 	arr, ok := raw.([]any)
 	if !ok || len(arr) == 0 || len(arr) > MaxCommandArgs {
-		return fmt.Errorf("Cmd must be a list of 1 to %d strings", MaxCommandArgs)
+		return fmt.Errorf("%s must be a list of 1 to %d strings", key, MaxCommandArgs)
 	}
 	got := make([]string, len(arr))
 	total := 0
 	for i, v := range arr {
 		s, ok := v.(string)
 		if !ok {
-			return errors.New("Cmd must be a list of strings")
+			return errors.New(key + " must be a list of strings")
 		}
-		// An expanded argument holds a variable's value, which may be longer than a
-		// stored argument; the variable limits bound it.
-		if s == "" || len(s) > MaxCommandArg+MaxEnvBytes || strings.IndexByte(s, 0) >= 0 {
-			return fmt.Errorf("Cmd argument %d is not allowed", i+1)
+		if !argvItem(s) {
+			return fmt.Errorf("%s argument %d is not allowed", key, i+1)
 		}
 		total += len(s)
 		got[i] = s
 	}
 	if total > maxCreateBody {
-		return errors.New("Cmd is too long")
+		return errors.New(key + " is too long")
 	}
-	if ex != nil && !slices.Equal(got, ex.Cmd) {
-		return errors.New("Cmd is not the command the deploy built")
+	if exact && !slices.Equal(got, want) {
+		return errors.New(key + " is not the one the deploy built")
 	}
 	return nil
 }

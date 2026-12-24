@@ -543,6 +543,7 @@ func dropPasswords(ctx context.Context, tx *sql.Tx, id int64, swaps []swap, note
 	)
 	for _, q := range []struct{ sel, what, drop, hint string }{
 		{`SELECT id, '', ifnull(command_json, '') FROM services WHERE id = ?`, "the command", `UPDATE services SET command_json = NULL WHERE id = ?`, expanded},
+		{`SELECT id, '', ifnull(run_json, '') FROM services WHERE id = ?`, "the run options", `UPDATE services SET run_json = NULL WHERE id = ?`, expanded},
 		{`SELECT id, '', ifnull(before_deploy_json, '') FROM services WHERE id = ?`, "the command before a deploy", `UPDATE services SET before_deploy_json = NULL WHERE id = ?`, inShell},
 		{`SELECT id, '', ifnull(after_deploy_json, '') FROM services WHERE id = ?`, "the command after a deploy", `UPDATE services SET after_deploy_json = NULL WHERE id = ?`, inShell},
 		{`SELECT id, '', ifnull(health_path, '') FROM services WHERE id = ?`, "the health check path (now /)", `UPDATE services SET health_path = '/' WHERE id = ?`, plainly},

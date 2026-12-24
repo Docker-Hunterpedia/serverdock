@@ -655,6 +655,7 @@ func (h *Housekeeping) settingsMatchLive(ctx context.Context, next Snapshot, svc
 	}
 	for _, s := range []*Snapshot{&live, &next} {
 		s.V, s.ImageRef, s.ImageID, s.RepoDigest, s.Commit, s.PinDigest, s.FromRef = 0, "", "", "", "", "", ""
+		s.MajorOK = false // a template's update must not stop automatic updates for good
 	}
 	a, _ := json.Marshal(live)
 	b, _ := json.Marshal(next)

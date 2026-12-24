@@ -134,11 +134,14 @@ func (r *Runner) answers(ctx context.Context, id, target string, snap Snapshot) 
 	if h.Kind == "running" {
 		return true
 	}
-	kind := agentops.KindTCP
-	if h.Kind == "http" {
-		kind = agentops.KindHTTP
+	args := agentops.HealthArgs{Target: target, Kind: agentops.KindTCP, Path: h.Path, TimeoutMS: agentops.MaxHealthMS}
+	switch h.Kind {
+	case "http":
+		args.Kind = agentops.KindHTTP
+	case HealthContainer:
+		args = agentops.HealthArgs{Target: id, Kind: agentops.KindContainer}
 	}
-	res, err := r.cfg.Ops.HealthCheck(ctx, agentops.HealthArgs{Target: target, Kind: kind, Path: h.Path, TimeoutMS: agentops.MaxHealthMS})
+	res, err := r.cfg.Ops.HealthCheck(ctx, args)
 	return err == nil && res.OK
 }
 

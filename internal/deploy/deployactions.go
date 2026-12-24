@@ -313,7 +313,7 @@ func pinned(raw string, imageID, digest sql.NullString) (Snapshot, error) {
 	// An automatic update's own pin (pull by digest, with the compare-and-swap of the
 	// service's image reference) is for that one deploy: a redeploy or a rollback to it
 	// runs the image id and digest it recorded instead, and never changes the image.
-	snap.PinDigest, snap.FromRef = "", ""
+	snap.PinDigest, snap.FromRef, snap.MajorOK = "", "", false
 	// A copy of a data deploy's snapshot never switches again (plan 0042).
 	snap.Switch = nil
 	snap.ImageID = imageID.String

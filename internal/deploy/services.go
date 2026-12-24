@@ -175,7 +175,7 @@ type ProjectsOut struct {
 // HealthIn is the health check of a service, in a request. Every field is
 // optional: create fills in defaults, update keeps what it is not given.
 type HealthIn struct {
-	Kind     string  `json:"kind,omitempty" doc:"http, tcp or running (default: tcp with a container port, running without)"`
+	Kind     string  `json:"kind,omitempty" doc:"http, tcp, running or container (Docker's own health check); default: tcp with a container port, running without"`
 	Path     *string `json:"path,omitempty" doc:"http only: starts with /, at most 256 bytes"`
 	TimeoutS *int    `json:"timeout_s,omitempty" doc:"5 to 600, default 60"`
 	Passes   *int    `json:"passes,omitempty" doc:"consecutive passes, 1 to 10, default 3"`
@@ -251,13 +251,15 @@ type ServiceOut struct {
 	// PendingChanges names what was changed since the live deploy and applies at the
 	// next deploy: environment, storage, memory, cpus, no_new_privileges. Empty when
 	// nothing is live.
-	PendingChanges []string `json:"pending_changes,omitempty" doc:"what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges"`
+	PendingChanges []string `json:"pending_changes,omitempty" doc:"what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options"`
 	// The limits as saved (the next deploy uses them; 0 is no limit) and the OOM entry.
 	MemoryMB        int  `json:"memory_mb,omitempty" doc:"the memory limit the next deploy uses, in MB; absent when there is none"`
 	CPUsMilli       int  `json:"cpus_milli,omitempty" doc:"the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none"`
 	NoNewPrivileges bool `json:"no_new_privileges,omitempty" doc:"the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with"`
 	// Command is the argv the next deploy runs (plan 0008), unexpanded; absent: the image's own.
 	Command []string `json:"command,omitempty" doc:"the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)"`
+	// Run is the run options the next deploy uses (plan 0044); absent: the image's own.
+	Run *RunOptions `json:"run,omitempty"`
 	// LastOOMAt is when a process of the service last ran out of memory (the events
 	// stream saw it; at most one write a minute). An out-of-memory event during a gap in
 	// the stream is missed.
@@ -595,12 +597,12 @@ func mergeHealth(base HealthOut, in *HealthIn, hasPort bool) (HealthOut, error) 
 		if h.Path != "" {
 			return h, errors.New("health.path is for the http kind only")
 		}
-	case "running":
+	case "running", HealthContainer:
 		if h.Path != "" {
 			return h, errors.New("health.path is for the http kind only")
 		}
 	default:
-		return h, errors.New("health.kind must be http, tcp or running")
+		return h, errors.New("health.kind must be http, tcp, running or container")
 	}
 	if err := policy.ValidateHealthTimeoutS(h.TimeoutS); err != nil {
 		return h, err
@@ -659,8 +661,8 @@ func (in ServiceUpdateIn) Validate() error {
 		}
 	}
 	if h := in.Health; h != nil {
-		if h.Kind != "" && h.Kind != "http" && h.Kind != "tcp" && h.Kind != "running" {
-			return errors.New("health.kind must be http, tcp or running")
+		if h.Kind != "" && h.Kind != "http" && h.Kind != "tcp" && h.Kind != "running" && h.Kind != HealthContainer {
+			return errors.New("health.kind must be http, tcp, running or container")
 		}
 		if h.Path != nil && *h.Path != "" {
 			if err := policy.ValidateHealthPath(*h.Path); err != nil {
@@ -788,6 +790,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 		},
 	})
 	registerSetCommand(r, d)
+	registerSetRunOptions(r, d)
 	registerProcessActions(r, d)
 	registerStaticActions(r, d)
 	registerPortActions(r, d)
@@ -846,7 +849,7 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name,
 	s.maintenance, s.maintenance_message, s.before_deploy_json, s.after_deploy_json, (SELECT COUNT(*) FROM site_logins sl WHERE sl.service_id = s.id),
 	s.file_version_id, s.files_lost, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id),
-	p.environment, COALESCE(p.environment_of, ''), s.replicas, s.processes_json, s.static_json, s.database_open, ` + instancesColumn
+	p.environment, COALESCE(p.environment_of, ''), s.replicas, s.processes_json, s.static_json, s.database_open, s.run_json, ` + instancesColumn
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -887,6 +890,7 @@ type svcRow struct {
 	// Plan 0043.
 	replicas          int
 	processes, static sql.NullString
+	run               sql.NullString // services.run_json (plan 0044)
 	instances         sql.NullString // instancesColumn
 	// keepVersions is services.keep_versions (plan 0019).
 	keepVersions int
@@ -923,7 +927,7 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
 		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.database,
-		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.instances)
+		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.run, &r.instances)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	if r.database { // plan 0042: the older ones too
 		r.timeoutS = max(r.timeoutS, databaseHealthTimeoutS)
@@ -1017,7 +1021,8 @@ func frozenOf(r svcRow, mounts []SnapMount) frozen {
 	if r.static.Valid {
 		_ = json.Unmarshal([]byte(r.static.String), &static)
 	}
-	return frozen{replicas: r.replicas, processes: processes, static: static, envID: r.envID.Int64, envNumber: int(r.envNumber.Int64), lost: r.envLost, mounts: mounts,
+	run, _ := parseRunOptions(r.run)
+	return frozen{run: run, replicas: r.replicas, processes: processes, static: static, envID: r.envID.Int64, envNumber: int(r.envNumber.Int64), lost: r.envLost, mounts: mounts,
 		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp, command: commandOf(r.command),
 		before: storedDeployCommand(r.beforeDeploy), after: storedDeployCommand(r.afterDeploy),
 		fileID: r.fileID.Int64, filesLost: r.filesLost}
@@ -1061,6 +1066,7 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 	}
 	o.Processes = f.processes
 	o.Command = f.command
+	o.Run = f.run
 	o.Maintenance, o.Protected = r.maintenance, r.logins > 0
 	o.BeforeDeploy, o.AfterDeploy = f.before, f.after
 	if r.lastOOM.Valid {
@@ -1140,6 +1146,9 @@ func pendingChanges(f frozen, active sql.NullString) []string {
 	}
 	if !slices.Equal(f.command, snap.Command) {
 		out = append(out, "command")
+	}
+	if !f.run.equal(snap.Run) {
+		out = append(out, "run_options")
 	}
 	if max(f.replicas, 1) != max(snap.Replicas, 1) {
 		out = append(out, "copies")

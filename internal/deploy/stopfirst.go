@@ -544,7 +544,7 @@ func (rn *run) gateOld(ctx context.Context) (reason string, unverified bool) {
 		}
 		res, herrs := make([]agentops.HealthResult, len(ask)), make([]error, len(ask))
 		inParallel(len(ask), func(i int) {
-			res[i], herrs[i] = rn.healthCall(hctx, net.JoinHostPort(cmp.Or(o.addr[ask[i]], o.ip), strconv.Itoa(o.port)), h)
+			res[i], herrs[i] = rn.healthCall(hctx, ask[i], net.JoinHostPort(cmp.Or(o.addr[ask[i]], o.ip), strconv.Itoa(o.port)), h)
 		})
 		for i, id := range ask {
 			good, pf := rn.judge(hctx, ctx, res[i], herrs[i], &lastErr)

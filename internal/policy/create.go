@@ -92,8 +92,14 @@ type ExactCreate struct {
 	Process         string        // LabelProcess, for an extra process; "": the label is absent
 	// Cmd is the expanded argv (plan 0008); empty: Cmd absent (the image's own command).
 	Cmd []string
-	// Entrypoint is the whole argv of a task container.
+	// Entrypoint is the whole argv of a task container, or the run options' entrypoint of
+	// an app's; empty: absent (the image's own).
 	Entrypoint []string
+	// The other run options (plan 0044); a zero value expects the field to be absent.
+	User, WorkingDir string
+	Init             bool
+	ShmMB            int
+	Health           *HealthCheck
 }
 
 // Limits on the body the checker is willing to parse. The one allowed shape is
@@ -156,9 +162,9 @@ func checkCreate(body []byte, exp CreateExpect, agent, task bool) error {
 	if err != nil {
 		return err
 	}
-	may := []string{"ExposedPorts", "Env", "Cmd"}
+	may := []string{"ExposedPorts", "Env", "Cmd", "Entrypoint", "User", "WorkingDir", "Healthcheck"}
 	if task {
-		may = []string{"Env", "Entrypoint"}
+		may = []string{"Env", "Entrypoint", "User", "WorkingDir"}
 	}
 	if err := keysOf(root, "body", []string{"Image", "Labels", "HostConfig", "NetworkingConfig"}, may); err != nil {
 		return err
@@ -189,6 +195,9 @@ func checkCreate(body []byte, exp CreateExpect, agent, task bool) error {
 		return err
 	}
 	if err := checkHostConfig(root["HostConfig"], exp, ids, task); err != nil {
+		return err
+	}
+	if err := checkRunOptions(root, exp.Exact, task); err != nil {
 		return err
 	}
 	return checkNetworking(root["NetworkingConfig"], exp, ids, task)
@@ -364,7 +373,7 @@ func checkHostConfig(v any, exp CreateExpect, ids labelIDs, task bool) error {
 		return errors.New("HostConfig must be an object")
 	}
 	if err := keysOf(hc, "HostConfig", []string{"RestartPolicy", "LogConfig", "NetworkMode", "PidsLimit"},
-		[]string{"Mounts", "Memory", "MemorySwap", "NanoCpus", "SecurityOpt", "CapDrop"}); err != nil {
+		append([]string{"Mounts", "Memory", "MemorySwap", "NanoCpus", "SecurityOpt", "CapDrop"}, runHostKeys(task)...)); err != nil {
 		return err
 	}
 	rp, ok := hc["RestartPolicy"].(map[string]any)

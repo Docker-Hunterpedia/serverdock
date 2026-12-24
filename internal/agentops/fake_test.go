@@ -47,6 +47,7 @@ type fakeContainer struct {
 	IP, Configured  string
 	Ports           []map[string]any
 	OOM             bool
+	Health          string // Docker's health check status; "": no health check
 	// Plan 0038: who the container runs as, its mounts, and whether it ever ran.
 	User    string
 	Mounts  []map[string]any
@@ -444,7 +445,7 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			running := c.State == "running"
 			json.NewEncoder(w).Encode(map[string]any{
 				"Id": c.ID, "Name": "/" + c.Name, "Image": c.Image, "RestartCount": 0,
-				"State":      map[string]any{"Status": c.State, "Running": running, "StartedAt": c.Started, "OOMKilled": c.OOM},
+				"State":      withHealth(map[string]any{"Status": c.State, "Running": running, "StartedAt": c.Started, "OOMKilled": c.OOM}, c.Health),
 				"Config":     map[string]any{"Labels": c.Labels, "User": c.User},
 				"Mounts":     c.Mounts,
 				"HostConfig": map[string]string{"NetworkMode": testNet},
@@ -735,4 +736,11 @@ func attachAgentAs(t *testing.T, docker *dockerapi.Client, deps Deps, id string,
 		t.Fatal("no hello")
 	}
 	return sess
+}
+
+func withHealth(state map[string]any, status string) map[string]any {
+	if status != "" {
+		state["Health"] = map[string]any{"Status": status, "Log": []any{map[string]any{"Output": "secret output"}}}
+	}
+	return state
 }
