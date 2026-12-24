@@ -106,8 +106,12 @@ func TestUDPRefusalsAndSizes(t *testing.T) {
 }
 
 func TestUDPOwnAddressesAreRefused(t *testing.T) {
-	m, port := rig(t, Options{OwnAddrs: func() ([]netip.Addr, error) { return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil }}), freePort(t)
+	m, port := rig(t, Options{}), freePort(t)
 	apply(t, m, udp(port, udpTarget(t, nil), local))
+	// Set after Apply: with it the test's target would be an own address.
+	m.mu.Lock()
+	m.own = []netip.Addr{netip.MustParseAddr("127.0.0.1")}
+	m.mu.Unlock()
 	if ask(udpOpen(t, port), []byte("x"), 200*time.Millisecond) != nil || active(m) != 0 {
 		t.Fatal("this server's own address")
 	}

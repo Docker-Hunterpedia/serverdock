@@ -104,16 +104,22 @@ func (s *datagramConn) read(buf []byte) (n int, from netip.AddrPort, to netip.Ad
 	return n, from, to, err
 }
 
-// reply sends data to k.from, from k.to. A lost datagram is UDP's own business.
-func (s *datagramConn) reply(data []byte, k udpKey) {
-	to := net.UDPAddrFromAddrPort(k.from)
-	var src net.IP
-	if k.to.IsValid() {
-		src = k.to.AsSlice()
+// oob is the control message that makes a datagram to k.from leave from k.to.
+func (s *datagramConn) oob(k udpKey) []byte {
+	if !k.to.IsValid() {
+		return nil
 	}
 	if s.v4 != nil {
-		_, _ = s.v4.WriteTo(data, &ipv4.ControlMessage{Src: src}, to)
-		return
+		return (&ipv4.ControlMessage{Src: k.to.AsSlice()}).Marshal()
 	}
-	_, _ = s.v6.WriteTo(data, &ipv6.ControlMessage{Src: src}, to)
+	return (&ipv6.ControlMessage{Src: k.to.AsSlice()}).Marshal()
+}
+
+// zoneIndex is the number of the interface a link-local sender's zone names.
+func zoneIndex(zone string) uint32 {
+	if i, err := net.InterfaceByName(zone); err == nil {
+		return uint32(i.Index)
+	}
+	n, _ := strconv.ParseUint(zone, 10, 32)
+	return uint32(n)
 }

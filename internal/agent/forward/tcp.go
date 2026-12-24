@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 )
@@ -23,15 +24,25 @@ var largeBuffers = sync.Pool{New: func() any { return new([largeBuffer]byte) }}
 // shared; up and dead are under Manager.mu.
 type conn struct {
 	peer   netip.Addr
-	raw    net.Conn
+	raw    *net.TCPConn
 	cancel context.CancelFunc
 	ticket ticket
-	up     net.Conn
+	up     *net.TCPConn
 	dead   bool
 }
 
-// cut closes both sides at once. Manager.mu is held.
+// cut ends both sides at once: what the kernel still holds for them is thrown away (linger
+// 0), so that nothing of a cut connection stays uncounted. Manager.mu is held.
 func (c *conn) cut() {
+	abort(c.raw)
+	if c.up != nil {
+		abort(c.up)
+	}
+	c.close()
+}
+
+// close closes both sides. Manager.mu is held.
+func (c *conn) close() {
 	c.dead = true
 	c.cancel()
 	closeQuietly(c.raw)
@@ -39,6 +50,8 @@ func (c *conn) cut() {
 		closeQuietly(c.up)
 	}
 }
+
+func abort(c *net.TCPConn) { _ = c.SetLinger(0) }
 
 func (m *Manager) accept(p *port, ln net.Listener) {
 	defer m.wg.Done()
@@ -67,12 +80,16 @@ func (m *Manager) admit(p *port, ln net.Listener, nc net.Conn) {
 		}
 	}()
 	defer m.recovered(p)
+	tcp, ok := nc.(*net.TCPConn)
+	if !ok {
+		return
+	}
 	var peer netip.Addr
 	if a, ok := nc.RemoteAddr().(*net.TCPAddr); ok {
 		peer = a.AddrPort().Addr().Unmap().WithZone("")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &conn{peer: peer, raw: nc, cancel: cancel}
+	c := &conn{peer: peer, raw: tcp, cancel: cancel}
 	f, ok, burst := m.register(p, ln, c)
 	m.tellBurst(p, burst)
 	if !ok {
@@ -120,13 +137,46 @@ func (m *Manager) note(p *port, c *conn, why result) bool {
 	return !c.dead && p.trace.add(c.peer, why, m.opt.Now()) // a cut is not the visitor's failure
 }
 
-// finish gives back what c holds.
-func (m *Manager) finish(p *port, c *conn) {
+// finish waits for the last bytes to leave, then gives back what c holds.
+func (m *Manager) finish(ctx context.Context, p *port, c *conn) {
+	m.drain(ctx, c)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(p.conns, c)
 	m.give(&c.ticket)
-	c.cut()
+	c.close()
+}
+
+// drain holds a finished connection, counted, until the kernel has nothing left to send on
+// either side, at most timeouts.drain; after that it is aborted. A closed socket would keep
+// its queue for minutes where no limit sees it.
+func (m *Manager) drain(ctx context.Context, c *conn) {
+	socks := m.sockets(c)
+	for _, s := range socks {
+		_ = s.CloseWrite() // the end of data follows what is queued
+	}
+	end := time.Now().Add(m.t.drain)
+	for wait := 5 * time.Millisecond; ctx.Err() == nil && slices.ContainsFunc(socks, func(s *net.TCPConn) bool { return queued(s) > 0 }); wait = min(2*wait, time.Second) {
+		if !time.Now().Before(end) {
+			for _, s := range socks {
+				abort(s)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+	}
+}
+
+func (m *Manager) sockets(c *conn) []*net.TCPConn {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c.up == nil {
+		return []*net.TCPConn{c.raw}
+	}
+	return []*net.TCPConn{c.raw, c.up}
 }
 
 func (m *Manager) shook(c *conn) {
@@ -136,7 +186,7 @@ func (m *Manager) shook(c *conn) {
 }
 
 // dialled keeps up with c, unless c was cut while it was dialled.
-func (m *Manager) dialled(c *conn, up net.Conn) bool {
+func (m *Manager) dialled(c *conn, up *net.TCPConn) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !c.dead {
@@ -149,10 +199,11 @@ func (m *Manager) dialled(c *conn, up net.Conn) bool {
 // accepted: a change of its target cuts the connection instead.
 func (m *Manager) serve(ctx context.Context, p *port, c *conn, f Forward) {
 	defer m.wg.Done()
-	defer m.finish(p, c)
+	defer m.finish(ctx, p, c)
 	defer m.recovered(p)
 
-	client := c.raw
+	// Below TLS: what is watched is what waits for the peer.
+	var client net.Conn = m.watch(p, c, c.raw)
 	if f.Database {
 		if err := client.SetDeadline(time.Now().Add(m.t.handshake)); err != nil {
 			return
@@ -172,14 +223,15 @@ func (m *Manager) serve(ctx context.Context, p *port, c *conn, f Forward) {
 	}
 
 	dctx, done := context.WithTimeout(ctx, m.t.dial)
-	d := net.Dialer{KeepAliveConfig: m.t.keepalive}
+	d := net.Dialer{KeepAliveConfig: m.t.keepalive, Control: buffers(targetBuffer)}
 	up, err := d.DialContext(dctx, "tcp", f.Target.String())
 	done()
 	if err != nil {
 		m.refuseLater(p, c, failedDial)
 		return
 	}
-	if !m.dialled(c, up) { // not one byte goes to the old target
+	tcp, ok := up.(*net.TCPConn)
+	if !ok || !m.dialled(c, tcp) { // not one byte goes to the old target
 		closeQuietly(up)
 		return
 	}
@@ -188,20 +240,24 @@ func (m *Manager) serve(ctx context.Context, p *port, c *conn, f Forward) {
 	if f.Database {
 		first = m.t.firstByte
 	}
-	m.relay(p, client, up, first)
+	m.relay(p, client, m.watch(p, c, tcp), first)
 }
 
 // relay copies both ways until both have ended. One side's end of data is passed on as an
-// end of writing, and the other direction goes on; an error ends both.
+// end of writing, and the other direction goes on; an error ends both. Nothing is closed
+// here: finish does, after the last bytes have left.
 func (m *Manager) relay(p *port, client, up net.Conn, first time.Duration) {
+	stop := func() {
+		_ = client.SetDeadline(time.Unix(1, 0))
+		_ = up.SetDeadline(time.Unix(1, 0))
+	}
 	var wg sync.WaitGroup
 	one := func(dst, src net.Conn, first time.Duration) {
 		defer m.recovered(p)
 		ok := false
 		defer func() {
 			if !ok {
-				closeQuietly(client)
-				closeQuietly(up)
+				stop()
 			}
 		}()
 		if err := m.copy(dst, src, first); !errors.Is(err, io.EOF) {

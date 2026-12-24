@@ -42,6 +42,7 @@ func rig(t testing.TB, opt Options) *Manager {
 		opt.OwnAddrs = func() ([]netip.Addr, error) { return nil, nil }
 	}
 	m := New(opt)
+	m.loopbackTargets = true // the tests' targets are on loopback
 	t.Cleanup(m.Close)
 	return m
 }
@@ -112,8 +113,12 @@ func newTarget(t testing.TB, serve func(*net.TCPConn)) *target {
 
 func echo(c *net.TCPConn) { _, _ = io.Copy(c, c) }
 
+// targets is where the tests' targets are.
+var targets = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
+
 func apply(t testing.TB, m *Manager, cfg Config) []Status {
 	t.Helper()
+	cfg.Targets = targets
 	st, err := m.Apply(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -170,6 +175,7 @@ func count(m *Manager, result string) (n uint64) {
 }
 
 func TestValidate(t *testing.T) {
+	containers := []netip.Prefix{netip.MustParsePrefix("172.18.0.0/16")}
 	to := netip.MustParseAddrPort("172.18.0.2:5432")
 	hs := func(_ context.Context, c net.Conn) (net.Conn, error) { return c, nil }
 	db := func(allow string) Forward {
@@ -205,11 +211,12 @@ func TestValidate(t *testing.T) {
 			return fs
 		}(),
 	} {
-		if (Config{Forwards: c}).Validate() == nil {
+		if (Config{Forwards: c, Targets: containers}).Validate() == nil {
 			t.Errorf("%s: accepted", why)
 		}
 	}
-	if err := (Config{Forwards: []Forward{db("10.1.0.0/16"), {Proto: UDP, Port: 5432, Target: to, Public: true}}}).Validate(); err != nil {
+	good := Config{Forwards: []Forward{db("10.1.0.0/16"), {Proto: UDP, Port: 5432, Target: to, Public: true}}, Targets: containers}
+	if err := good.Validate(); err != nil {
 		t.Error(err)
 	}
 }
@@ -422,7 +429,7 @@ func TestTotalsAndTheTable(t *testing.T) {
 		t.Error("udp clients", got)
 	}
 	// Unfinished handshakes: 2 an address, 5 a port.
-	m.dbConns, m.table = 0, addrTable{}
+	m.dbConns, m.table = 0, addrTable{quiet: time.Minute}
 	p := &port{key: portKey{TCP, 5999}, f: Forward{Proto: TCP, Port: 5999, Database: true}}
 	got := 0
 	for i := range 20 {
@@ -577,6 +584,7 @@ func TestAPanicStaysInItsConnection(t *testing.T) {
 		if !closed(open(t, db)) {
 			t.Fatal("not closed")
 		}
+		eventually(t, "it to be given back", func() bool { s := m.Stats(); return s[0].Active+s[1].Active == 0 })
 	}
 	if !works(open(t, app)) {
 		t.Fatal("the other port")

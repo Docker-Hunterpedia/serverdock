@@ -586,15 +586,28 @@ States are text, never colour alone. A change is announced once, not once per co
 | State | ServerDock's memory | The kernel's |
 |---|---|---|
 | All idle | about 25 MB: 10.5 plain + 3.9 TLS + 10 UDP + 0.5 table | little |
-| Every TCP connection stalled both ways | about 70 MB, worked out, not measured: each direction blocked in a write holds a 32 KB buffer, and TLS its record buffers | socket queues. Measured on loopback, counting all four sockets of a connection: 5 MB stalled one way, 11 MB both ways, so the server's two sockets hold at most that. 600 such connections would be several GB; the kernel stops at `net.ipv4.tcp_mem` (about 9 % of RAM, some 90 MB on 1 GB), and near it **all** TCP on the server slows down, the websites too |
+| Stalled TCP connections (at most 12 writes, see below) | about the idle figure: a 32 KB buffer for each direction blocked in a write | socket queues, about 60 MB, below |
 
-The counts per port and per address are what bound this: one address holds at most 32 connections to an app port and 10 to a database port, and can by itself reach the kernel's limit on a 1 GB server. Any TCP server has this; fixed socket buffers would trade throughput over long distances for a lower worst case. **For the security and footprint reviews.**
+**Socket buffers and stalled writes** (decided after the security review of D1). The client side asks for 512 KB, set on the listener so that accepted connections have it from the start; the target side for 64 KB, set before connecting. The kernel doubles both and caps them at `net.core.rmem_max` and `wmem_max`. A low cap costs throughput over long distances, and that is **accepted**: the security review measured, at 50 ms, 15 MB/s down and 11 MB/s up, and 6.6 and 4.8 with the cap.
+
+A write that moves less than 32 KB in 5 s is **stalled** (about 6 KB/s; any byte would let a trickle reader stay uncounted). At most **4 per address** (IPv6: per /64) and **12 in all**, over all ports; beyond that the longest stalled one is cut. The watch sits below TLS. A connection with nothing to send is never stalled and never cut, so idle database connections stay. A 100 KB/s download is not cut (tested). The only timer is that of a write under way.
+
+Kernel TCP memory with 32 readers or writers that stall, on loopback, **counting all four sockets of each connection** (`/proc/net/sockstat`, `rmem_max` and `wmem_max` 4 MB):
+
+| 32 stalled connections | Without buffers and limit | Buffers only | Buffers and limit |
+|---|---|---|---|
+| One way | 253 MB, 32 held | 155 MB, 32 held | 62 to 64 MB, 12 held |
+| Both ways | 510 to 519 MB, 32 held | 294 MB, 32 held | 56 to 57 MB, 6 held (two writes each) |
+
+**Not covered:** data the kernel has accepted while no write is blocked (a peer that reads nothing and a target that then says nothing) is not stalled; only the buffer sizes and the connection counts bound it, about 1 MB a connection to the client. A finished connection stays counted until that data has left, at most 30 s, then it is reset; a cut connection is reset at once (linger 0).
+
+**UDP** has an address table of its own, whose entries are idle after their 1 s window, so forged senders cannot fill TCP's. Only the client's own datagrams keep it; an answer is sent outside the lock, tried once and dropped if it cannot go. **A target** must be in one of the container subnets the caller gives (`Config.Targets`) and is never a loopback, link-local or own address of the server.
 
 **Established TCP connections have no write deadline and no `TCP_USER_TIMEOUT`.** A peer that reads nothing for a while is alive. `TCP_USER_TIMEOUT` was tried and rejected: on Linux 6.18 it also ends a connection whose peer answers every window probe, once the window has been closed that long (tcp(7) says the same). A peer that is gone is found by keepalive on both sides when idle (1 minute, then 8 probes 30 s apart: 5 minutes), and otherwise by the kernel's `tcp_retries2` limit: about 15 minutes with data under way, up to about 30 after a long pause. `TestDeadPeers` drops the packets in its own network namespace and needs root, so **CI may skip it**.
 
 **UDP answers leave from the address the client wrote to** (`IP_PKTINFO`, `IPV6_PKTINFO`; one socket per family). IPv6 is proven only in CI.
 
-- **Reason for the forwarder's memory:** a listener is the feature, and only an admin opens one. "Background work" gets one row: a goroutine per open port, connection and UDP client, no timer. The single-node ceiling (200 MB) and both worker limits stay.
+- **Reason for the forwarder's memory:** a listener is the feature, and only an admin opens one. "Background work" gets one row: a goroutine per open port, connection and UDP client; the only timer is that of a write under way, so with no connection nothing wakes. The single-node ceiling (200 MB) and both worker limits stay.
 - **Release binary: about +155 KB gzip** (A 35, B 5, C 30, D 65, E 8, actions 12), no new module. The slim agent gets only the name check, `pools`, the `NET_RAW` rule and E: about +6 KB.
 - **Panel JS: about +16 KB gzip**, all in lazy route chunks.
 

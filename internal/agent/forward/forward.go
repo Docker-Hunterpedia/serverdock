@@ -3,7 +3,8 @@
 // that hold before anything is read or dialled. It parses no visitor bytes itself: a
 // database port's TLS is the Handshake its Forward brings.
 //
-// One goroutine per open port, per direction of a connection and per UDP client; no timer.
+// One goroutine per open port, per direction of a connection and per UDP client. The only
+// timer is that of a write under way (stall.go): with no connection nothing wakes up.
 //
 // An established TCP connection has no write deadline and no TCP_USER_TIMEOUT: a peer that
 // reads nothing for a while (a database client working through a result) is alive, and both
@@ -66,6 +67,9 @@ type Config struct {
 	Forwards []Forward
 	// Refuse are addresses that are never accepted on any port: the containers' subnets.
 	Refuse []netip.Prefix
+	// Targets are the ranges a target may be in: the containers' subnets. A loopback,
+	// link-local or own address of this server is no target even inside them.
+	Targets []netip.Prefix
 }
 
 // State of a port after Apply.
@@ -102,6 +106,8 @@ type timeouts struct {
 	dial       time.Duration
 	udpNew     time.Duration // a UDP client that never answered back
 	udpSilence time.Duration // one that did
+	stall      time.Duration // a write blocked this long without progress is stalled
+	drain      time.Duration // how long a finished connection's last bytes may take
 	// keepalive finds an idle peer that is gone, on both sides of a connection.
 	keepalive net.KeepAliveConfig
 }
@@ -109,6 +115,7 @@ type timeouts struct {
 var defaultTimeouts = timeouts{
 	handshake: 10 * time.Second, firstByte: 10 * time.Second, dial: 10 * time.Second,
 	udpNew: 5 * time.Second, udpSilence: time.Minute,
+	stall: 5 * time.Second, drain: 30 * time.Second,
 	// Gone after 1 minute of silence and 8 probes 30 s apart: 5 minutes.
 	keepalive: net.KeepAliveConfig{Enable: true, Idle: time.Minute, Interval: 30 * time.Second, Count: 8},
 }
@@ -125,10 +132,17 @@ type Manager struct {
 	ports  map[portKey]*port
 	refuse []netip.Prefix
 	own    []netip.Addr
-	table  addrTable
+	// UDP has a table of its own: its senders can be forged, and must not push TCP's
+	// addresses into the shared entry.
+	table, udpTable addrTable
+	stalled         map[*watched]time.Time // the writes under way that move nothing, since when
 	// Counted over all ports.
 	appConns, dbConns, udpClients int
 	closed                        bool
+
+	// Set by New; tests change them.
+	send            func(*datagramConn, []byte, udpKey) bool
+	loopbackTargets bool
 }
 
 type portKey struct {
@@ -162,7 +176,8 @@ func New(opt Options) *Manager {
 	if opt.OwnAddrs == nil {
 		opt.OwnAddrs = interfaceAddrs
 	}
-	return &Manager{opt: opt, t: defaultTimeouts, ports: map[portKey]*port{}}
+	return &Manager{opt: opt, t: defaultTimeouts, ports: map[portKey]*port{}, send: (*datagramConn).reply,
+		udpTable: addrTable{quiet: time.Second}, table: addrTable{quiet: time.Minute}, stalled: map[*watched]time.Time{}}
 }
 
 func interfaceAddrs() ([]netip.Addr, error) {
@@ -181,8 +196,11 @@ func interfaceAddrs() ([]netip.Addr, error) {
 	return out, nil
 }
 
-// Validate reports why cfg cannot be applied.
-func (cfg Config) Validate() error {
+// Validate reports why cfg cannot be applied. Apply also refuses a target that is an
+// address of this server.
+func (cfg Config) Validate() error { return cfg.validate(false) }
+
+func (cfg Config) validate(loopbackTargets bool) error {
 	if len(cfg.Forwards) > MaxForwards {
 		return fmt.Errorf("at most %d forwarded ports", MaxForwards)
 	}
@@ -201,8 +219,8 @@ func (cfg Config) Validate() error {
 			return fmt.Errorf("%s: open to everyone or a list, not both", what)
 		case !f.Public && len(f.Allow) == 0:
 			return fmt.Errorf("%s: nobody may connect; list addresses or say that it is public", what)
-		case f.Target != (netip.AddrPort{}) && !validTarget(f.Target):
-			return fmt.Errorf("%s: the target is not an address and a port", what)
+		case f.Target != (netip.AddrPort{}) && !validTarget(f.Target, cfg.Targets, loopbackTargets):
+			return fmt.Errorf("%s: the target is not a container's address and port", what)
 		case f.Database && (f.Proto != TCP || f.Public || f.Handshake == nil):
 			return fmt.Errorf("%s: a database port is TCP, has a list and ends TLS", what)
 		case f.Database && len(f.Allow) > MaxDatabaseRanges:
@@ -223,17 +241,19 @@ func (cfg Config) Validate() error {
 			}
 		}
 	}
-	for _, p := range cfg.Refuse {
+	for _, p := range slices.Concat(cfg.Refuse, cfg.Targets) {
 		if !p.IsValid() {
-			return errors.New("a refused range is not valid")
+			return errors.New("a range of the containers is not valid")
 		}
 	}
 	return nil
 }
 
-func validTarget(t netip.AddrPort) bool {
-	a := t.Addr()
-	return a.IsValid() && t.Port() != 0 && !a.IsUnspecified() && !a.IsMulticast() && a.Zone() == ""
+func validTarget(t netip.AddrPort, in []netip.Prefix, loopbackOK bool) bool {
+	a := t.Addr().Unmap()
+	return a.IsValid() && t.Port() != 0 && !a.IsUnspecified() && !a.IsMulticast() && a.Zone() == "" &&
+		(loopbackOK || !a.IsLoopback()) && !a.IsLinkLocalUnicast() &&
+		slices.ContainsFunc(in, func(p netip.Prefix) bool { return p.Contains(a) })
 }
 
 // Apply makes the open ports what cfg says. Ports that are gone or have no target are closed
@@ -242,16 +262,18 @@ func validTarget(t netip.AddrPort) bool {
 // others go on. An error means that nothing was changed; a port that cannot be bound is its
 // own Status.
 func (m *Manager) Apply(cfg Config) ([]Status, error) {
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.validate(m.loopbackTargets); err != nil {
 		return nil, err
 	}
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
-	var own []netip.Addr
-	if slices.ContainsFunc(cfg.Forwards, func(f Forward) bool { return f.Proto == UDP }) {
-		var err error
-		if own, err = m.opt.OwnAddrs(); err != nil {
-			return nil, fmt.Errorf("this server's addresses cannot be read: %w", err)
+	own, err := m.opt.OwnAddrs()
+	if err != nil {
+		return nil, fmt.Errorf("this server's addresses cannot be read: %w", err)
+	}
+	for _, f := range cfg.Forwards {
+		if f.Target.IsValid() && slices.Contains(own, f.Target.Addr().Unmap()) {
+			return nil, fmt.Errorf("%s port %d: the target is an address of this server", f.Proto, f.Port)
 		}
 	}
 	next := map[portKey]Forward{}
@@ -338,7 +360,9 @@ func (m *Manager) open(p *port) {
 	var err error
 	if p.f.Proto == TCP {
 		var ln net.Listener
-		lc := net.ListenConfig{KeepAliveConfig: m.t.keepalive}
+		// Accepted connections take the listener's buffers; set after the accept, they
+		// would be set too late for the window that was offered.
+		lc := net.ListenConfig{KeepAliveConfig: m.t.keepalive, Control: buffers(clientBuffer)}
 		if ln, err = lc.Listen(context.Background(), "tcp", net.JoinHostPort(m.opt.Host, strconv.Itoa(int(p.f.Port)))); err == nil {
 			p.ln, p.gone = ln, false
 			m.wg.Add(1)

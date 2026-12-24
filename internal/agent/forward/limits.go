@@ -45,8 +45,10 @@ type entry struct {
 	blockFor          time.Duration
 }
 
-func (e *entry) idle(now time.Time) bool {
-	return e.conns == 0 && e.handshakes == 0 && now.Sub(e.since) >= time.Minute &&
+// idle reports whether e can be forgotten: nothing held, and no window of quiet or less
+// still running.
+func (e *entry) idle(now time.Time, quiet time.Duration) bool {
+	return e.conns == 0 && e.handshakes == 0 && now.Sub(e.since) >= quiet &&
 		(e.blockFor == 0 || now.Sub(e.blockedUntil) >= longestBlock)
 }
 
@@ -55,18 +57,25 @@ type tableKey struct {
 	addr netip.Addr
 }
 
+// group is what an address is counted as: itself, or for IPv6 its /64.
+func group(peer netip.Addr) netip.Addr {
+	if peer.Is6() {
+		if pre, err := peer.Prefix(64); err == nil {
+			return pre.Addr()
+		}
+	}
+	return peer
+}
+
 type addrTable struct {
 	m      map[tableKey]*entry
 	pruned time.Time
+	quiet  time.Duration // the longest rate window of its ports
 }
 
 // entry returns the entry of peer on p, or p's shared one when the table is full.
 func (t *addrTable) entry(p *port, peer netip.Addr, now time.Time) *entry {
-	if peer.Is6() {
-		if pre, err := peer.Prefix(64); err == nil {
-			peer = pre.Addr()
-		}
-	}
+	peer = group(peer)
 	k := tableKey{portKey{p.f.Proto, p.f.Port}, peer}
 	if e := t.m[k]; e != nil {
 		return e
@@ -74,7 +83,7 @@ func (t *addrTable) entry(p *port, peer netip.Addr, now time.Time) *entry {
 	if len(t.m) >= maxTable && now.Sub(t.pruned) >= pruneEvery {
 		t.pruned = now
 		for k, e := range t.m {
-			if e.idle(now) {
+			if e.idle(now, t.quiet) {
 				delete(t.m, k)
 			}
 		}
@@ -106,10 +115,11 @@ const (
 	refusedLimit
 	failedHandshake
 	failedDial
+	cutStalled
 	results
 )
 
-var resultNames = [results]string{"accepted", "address", "rate", "limit", "handshake", "dial"}
+var resultNames = [results]string{"accepted", "address", "rate", "limit", "handshake", "dial", "stalled"}
 
 // take counts a new connection or UDP client of an allowed address against every limit.
 // Manager.mu is held.
@@ -122,7 +132,11 @@ func (m *Manager) take(p *port, peer netip.Addr) (ticket, result) {
 	case p.f.Database:
 		cl, total, most = dbClass, &m.dbConns, maxDBConns
 	}
-	e := m.table.entry(p, peer, now)
+	table := &m.table
+	if p.f.Proto == UDP {
+		table = &m.udpTable
+	}
+	e := table.entry(p, peer, now)
 	if now.Before(e.blockedUntil) {
 		return ticket{}, refusedRate
 	}

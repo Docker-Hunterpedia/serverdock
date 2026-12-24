@@ -147,17 +147,31 @@ func (m *Manager) expiry(c *udpClient) (time.Time, bool) {
 	return c.last.Add(ttl), c.dead
 }
 
-// answer sends one datagram of the target to c.
+// answer sends one datagram of the target to c. The send is outside the lock, is tried once
+// and does not wait: a reply that cannot go now (a forged sender the kernel cannot resolve
+// fills the socket) is dropped. An answer does not keep c: only its own datagrams do, or one
+// forged byte would be streamed to without end.
 func (m *Manager) answer(p *port, c *udpClient, data []byte) {
+	if !m.answerable(p, c, len(data)) {
+		return
+	}
+	if !m.send(c.sock, data, c.key) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		p.trace.dropped++
+	}
+}
+
+func (m *Manager) answerable(p *port, c *udpClient, size int) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch {
 	case c.dead:
-	case len(data) > maxDatagram:
+		return false
+	case size > maxDatagram:
 		p.trace.dropped++
-	default:
-		c.answered, c.last = true, time.Now()
-		// Under the lock, so that nothing is sent after a cut. A UDP write does not wait.
-		c.sock.reply(data, c.key)
+		return false
 	}
+	c.answered = true
+	return true
 }

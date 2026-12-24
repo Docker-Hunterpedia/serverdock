@@ -1,0 +1,34 @@
+package forward
+
+import (
+	"net"
+
+	"golang.org/x/sys/unix"
+)
+
+// onFD runs f on c's file descriptor, if c is still open.
+func onFD(c *net.TCPConn, f func(fd int)) {
+	if raw, err := c.SyscallConn(); err == nil {
+		_ = raw.Control(func(fd uintptr) { f(int(fd)) })
+	}
+}
+
+// queued is what the kernel has not yet had acknowledged on c (SIOCOUTQ), 0 when unknown.
+func queued(c *net.TCPConn) (n int) {
+	onFD(c, func(fd int) {
+		if q, err := unix.IoctlGetInt(fd, unix.SIOCOUTQ); err == nil {
+			n = q
+		}
+	})
+	return n
+}
+
+// acknowledged is how many bytes c's peer has acknowledged.
+func acknowledged(c *net.TCPConn) (n uint64, known bool) {
+	onFD(c, func(fd int) {
+		if info, err := unix.GetsockoptTCPInfo(fd, unix.IPPROTO_TCP, unix.TCP_INFO); err == nil {
+			n, known = info.Bytes_acked, true
+		}
+	})
+	return n, known
+}

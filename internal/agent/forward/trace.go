@@ -21,7 +21,7 @@ type trace struct {
 // Seen is one attempt to use a port.
 type Seen struct {
 	Addr   netip.Addr
-	Result string // "accepted", "address", "rate", "limit", "handshake" or "dial"
+	Result string // "accepted", "address", "rate", "limit", "handshake", "dial" or "stalled"
 	At     time.Time
 }
 
@@ -35,7 +35,7 @@ func (t *trace) add(a netip.Addr, r result, now time.Time) bool {
 		t.last[t.next] = s
 		t.next = (t.next + 1) % traceEntries
 	}
-	if r == accepted || r == failedDial {
+	if r == accepted || r == failedDial || r == cutStalled {
 		return false
 	}
 	if now.Sub(t.since) >= time.Minute {
