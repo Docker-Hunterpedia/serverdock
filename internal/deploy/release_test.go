@@ -116,6 +116,28 @@ func TestTimedOutReleaseMayStillBeWorking(t *testing.T) {
 	}
 }
 
+// A start whose answer was lost may have run until it was stopped; a refused start did not.
+func TestALostStartOfTheReleaseMayStillBeWorking(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		lost bool
+	}{
+		{errors.New("the session ended"), true},
+		{&agent.OpError{Code: agent.CodeTimeout, Msg: "no answer"}, true},
+		{&agent.OpError{Code: agent.CodeDocker, Msg: "no such image"}, false},
+	} {
+		g := newRRig(t)
+		g.live(g.svc, 1, "10.250.0.2")
+		g.ops.startErr = c.err
+		g.start(false)
+		d, j := g.deploy(g.svc, withCommands(cmd("migrate"), nil))
+		g.wait(j)
+		if r := g.row(d); r.code != CodeCommandFailed || strings.Contains(r.reason, stillWorking) != c.lost {
+			t.Errorf("%v: %+v", c.err, r)
+		}
+	}
+}
+
 // The command works and something after it fails: the reason still names the command.
 func TestLaterFailureNamesTheCommand(t *testing.T) {
 	g := newRRig(t)

@@ -292,7 +292,9 @@ func (r *Runner) startTask(ctx context.Context, id int64, s taskSpec) (string, *
 		if !definite(err) || len(args.Files) > 0 {
 			r.endUnknown(ctx, id) // the answer was lost, or a file was refused: the container may exist
 		}
-		return fail("it could not be started: " + taskErrText(err, s.Redact, s.Withhold))
+		cid, end := fail("it could not be started: " + taskErrText(err, s.Redact, s.Withhold))
+		end.Stopped = end.Stopped || !definite(err) // it may have run until endUnknown stopped it
+		return cid, end
 	}
 	rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), recordBound)
 	defer rcancel()
