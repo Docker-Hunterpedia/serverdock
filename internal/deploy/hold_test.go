@@ -156,13 +156,14 @@ func TestHoldAppWithSeveralContainers(t *testing.T) {
 	if err := h.Release(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if r.AppAnswers(ctx, svc) {
-		t.Error("answers with one of its containers stopped")
-	}
-	ops.stopped[ids[3]] = false
 	if !r.AppAnswers(ctx, svc) {
-		t.Error("all run and the web copies answer")
+		t.Error("the web copies answer: a stopped worker does not say that the app is down")
 	}
+	ops.stopped[ids[0]], ops.stopped[ids[1]] = true, true
+	if r.AppAnswers(ctx, svc) {
+		t.Error("answers with only a worker running")
+	}
+	ops.stopped[ids[0]], ops.stopped[ids[1]], ops.stopped[ids[3]] = false, false, false
 	ops.sick["10.250.0.3"] = true
 	if r.AppAnswers(ctx, svc) {
 		t.Error("answers with a sick web copy")

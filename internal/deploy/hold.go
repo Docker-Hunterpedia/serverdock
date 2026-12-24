@@ -135,8 +135,9 @@ func (r *Runner) answers(ctx context.Context, id, target string, snap Snapshot) 
 	return err == nil && res.OK
 }
 
-// AppAnswers is one look at whether the service's live version runs and passes its health
-// check: false for anything that cannot be seen.
+// AppAnswers is one look at whether the app is back: a web copy of the live version runs, and
+// each that runs passes its health check. False for anything that cannot be seen. The other
+// processes are not asked: a stopped worker does not mean that the app is down.
 func (r *Runner) AppAnswers(ctx context.Context, service int64) bool {
 	ctx, cancel := context.WithTimeout(ctx, appAnswersBound)
 	defer cancel()
@@ -153,26 +154,16 @@ func (r *Runner) AppAnswers(ctx context.Context, service int64) bool {
 	if err != nil {
 		return false
 	}
-	recorded, err := recordedContainers(ctx, r.cfg.DB.R, active)
-	if err != nil {
-		return false
-	}
-	running := map[string]bool{}
+	web := 0
 	for _, c := range live {
-		if c.Running {
-			running[c.IP] = true
+		if c.Process != "" || !c.Running {
+			continue
 		}
-	}
-	// Every container the version should have; one made before there were rows has one.
-	if len(recorded) == 0 && len(running) != 1 || !allRun(recorded, running) {
-		return false
-	}
-	for _, c := range live {
-		if c.Running && !r.answersAs(ctx, c, snap) {
+		if web++; !r.answersAs(ctx, c, snap) {
 			return false
 		}
 	}
-	return true
+	return web > 0
 }
 
 // answersAs is answers for one container of the version: a web copy is asked at its address,
