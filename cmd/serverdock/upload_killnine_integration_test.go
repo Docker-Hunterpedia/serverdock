@@ -47,6 +47,20 @@ func killUpload(t *testing.T, at string) {
 	k.args = []string{"server", "--data", k.data, "--control-socket", k.sock, "--listen", srv[0], "--https-listen", srv[1],
 		"--docker-socket", "/var/run/docker.sock", "--app-subnet", "10.233.1.0/24", "--project-pool", "10.234.0.0/24"}
 	t.Cleanup(k.cleanup)
+	t.Cleanup(func() { // the builder of the third case has labels of its own
+		if k.instance == "" {
+			return
+		}
+		of := "label=serverdock.builder=" + k.instance
+		for _, id := range strings.Fields(k.docker("ps", "-aq", "--filter", of)) {
+			_ = exec.Command("docker", "rm", "-f", "-v", id).Run()
+		}
+		for _, kind := range []string{"network", "volume"} {
+			for _, id := range strings.Fields(k.docker(kind, "ls", "-q", "--filter", of)) {
+				_ = exec.Command("docker", kind, "rm", id).Run()
+			}
+		}
+	})
 
 	if err := os.MkdirAll(k.data, 0o700); err != nil {
 		t.Fatal(err)
