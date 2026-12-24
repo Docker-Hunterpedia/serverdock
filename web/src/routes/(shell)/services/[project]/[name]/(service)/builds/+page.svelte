@@ -105,7 +105,7 @@
 		if (g.status === 'fulfilled') github = g.value;
 	}
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(stepWhy, stepVerb));
+		setStepUpHandler((why = stepWhy, verb = stepVerb) => stepUp!.ask(why, verb));
 		ctx.extraRefresh = () => void loadBuilds();
 		void loadBuilds();
 		void loadChoices();
@@ -229,13 +229,14 @@
 			},
 			async (image) => {
 				try {
-					await runAction('services.set_source', { service: ref, image_ref: image });
+					await withStepUp(() => runAction('services.set_source', { service: ref, image_ref: image }), `to switch ${ref} to another image`, 'Switch');
 					if (ctx.ref === ref) {
 						await ctx.load(false);
 						ctx.say(`${ref} now deploys ${image}. Use Deploy to run it.`);
 					}
 					return undefined;
 				} catch (e) {
+					if (e instanceof Cancelled) return 'No code was entered, so nothing was switched.';
 					if (!(e instanceof ApiError) || e.status === 401) {
 						if (ctx.ref === ref) await ctx.fail(e);
 						return undefined;

@@ -213,7 +213,10 @@ export const JS_TRACKS = {
 	staticScreens: 2_400,
 	// Plan 0043 F accessibility findings (tall confirm dialogs, the failed restart line, the dry run, the step-up before a
 	// rollback, focus and announcements): measured +690 B (492,056 -> 492,746 B), rounded up to 700 B.
-	screenFindings: 700
+	screenFindings: 700,
+	// Plan 0043 security findings on the access screens (a close that is not confirmed, ranges that are everyone, the code
+	// while a database is open) and MySQL: measured +715 B (492,764 -> 493,479 B), rounded up to 800 B.
+	accessFindings: 800
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

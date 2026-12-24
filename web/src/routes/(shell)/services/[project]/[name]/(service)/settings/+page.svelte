@@ -51,7 +51,7 @@
 			(d) => (docker = d),
 			() => undefined
 		);
-		setStepUpHandler(() => stepUp!.ask(stepUpFor));
+		setStepUpHandler((why = stepUpFor, verb) => stepUp!.ask(why, verb));
 		// "Open Settings to try again" lands on the port section.
 		if (location.hash === '#port') document.getElementById('h-port')?.focus();
 		return () => setStepUpHandler(undefined);
@@ -204,11 +204,15 @@
 		}
 		iBusy = true;
 		try {
-			const out = await runAction<ServiceChange>('services.set_source', { service: ctx.ref, image_ref: image.trim() });
+			const out = await withStepUp(() => runAction<ServiceChange>('services.set_source', { service: ctx.ref, image_ref: image.trim() }), `to change the image of ${ctx.ref}`, 'Save image');
 			ctx.service = out.service;
 			image = out.service.image_ref;
 			iStatus = out.notice || 'Saved. Deploy to apply.';
 		} catch (err) {
+			if (err instanceof Cancelled) {
+				iStatus = 'Cancelled. Nothing was changed.';
+				return;
+			}
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
 				await ctx.fail(err);

@@ -189,7 +189,7 @@
 		const sentVersion = base;
 		ctx.say('Saving the variables…');
 		try {
-			const out = await runAction<EnvSetOutput>('services.env_set', { service: ref, base_version: sentVersion, vars: varsFor(rows) });
+			const out = await withStepUp(() => runAction<EnvSetOutput>('services.env_set', { service: ref, base_version: sentVersion, vars: varsFor(rows) }), `to save the variables of ${ref}`, 'Save variables');
 			if (ref !== ctx.ref) return;
 			await ctx.load(false);
 			await load();
@@ -211,6 +211,7 @@
 	}
 
 	async function failSave(err: unknown) {
+		if (err instanceof Cancelled) return ctx.say('Cancelled. Nothing was saved. What you typed is still here.');
 		if (!(err instanceof ApiError)) throw err;
 		if (err.status === 401) {
 			await ctx.fail(err);

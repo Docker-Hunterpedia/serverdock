@@ -2,16 +2,17 @@
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
 	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onDestroy, tick, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { bar } from '../../../../../../lib/bar.svelte';
 	import Alerts from '../../../../../../lib/Alerts.svelte';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import FormDialog from '../../../../../../lib/FormDialog.svelte';
 	import Card from '../../../../../../lib/Card.svelte';
+	import StepUpDialog from '../../../../../../lib/StepUpDialog.svelte';
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
 	import { partlyBack, summary } from '../../../../../../lib/processes';
-	import { ApiError, runAction } from '../../../../../../lib/api';
+	import { ApiError, Cancelled, runAction, setStepUpFallback, withStepUp } from '../../../../../../lib/api';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
 	import {
 		DATABASE_OPEN,
@@ -45,6 +46,12 @@
 	let formDialog: FormDialog | undefined = $state();
 	ctx.focusAlert = () => alerts?.focus();
 	ctx.redeploy = () => void redeploy();
+	// Deploy is offered on every tab; a tab without a code dialog of its own uses this one.
+	let stepUp: StepUpDialog | undefined = $state();
+	onMount(() => {
+		setStepUpFallback((why, verb) => stepUp!.ask(why, verb));
+		return () => setStepUpFallback(undefined);
+	});
 
 	// Loaded when another service is opened and by Refresh; no polling. Moving between
 	// Deploys and Settings keeps the same service, so it asks nothing.
@@ -215,13 +222,17 @@
 				const end = ctx.begin('Deploy request sent, waiting for the answer…');
 				if (!end) return 'Another action on this service is still running. Wait for it to finish, then try again.';
 				try {
-					const out = await runAction<QueuedDeploy>('services.deploy', { service: ref, ...(image !== cur.image_ref ? { image_ref: image } : {}) });
+					const out = await withStepUp(() => runAction<QueuedDeploy>('services.deploy', { service: ref, ...(image !== cur.image_ref ? { image_ref: image } : {}) }), `to deploy another image of ${ref}`, 'Deploy');
 					if (ctx.ref === ref) {
 						await ctx.load(false);
 						ctx.say(queuedMessage('Deploy', out));
 					}
 					return undefined;
 				} catch (e) {
+					if (e instanceof Cancelled) {
+						ctx.status = '';
+						return 'No code was entered, so nothing was deployed.';
+					}
 					if (!(e instanceof ApiError) || e.status === 401) {
 						if (ctx.ref === ref) await ctx.fail(e);
 						return undefined;
@@ -291,6 +302,7 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 <FormDialog bind:this={formDialog} />
+<StepUpDialog bind:this={stepUp} />
 
 {#if ctx.notFound}
 	<PageHeading>Service not found</PageHeading>

@@ -21,6 +21,42 @@ export const whoMayConnect = (p: { public: boolean; allow: string[] }) => (p.pub
 export const linesOf = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 export const portNumber = (t: string, min = 1) => (/^\d+$/.test(t.trim()) && +t >= min && +t <= 65535 ? +t : undefined);
 
+/** A range as its first and last address; undefined for text that is not read here (the server checks everything). */
+function span(text: string): { v6: boolean; bits: number; first: bigint; last: bigint } | undefined {
+	const [address, length, extra] = text.split('/');
+	const v6 = address.includes(':');
+	const size = v6 ? 128 : 32;
+	const width = v6 ? 16 : 8;
+	let parts: number[];
+	if (v6) {
+		const [head, tail] = address.split('::').map((s) => (s ? s.split(':') : []));
+		parts = [...head, ...(tail ? [...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : [])].map((p) => (/^[0-9a-f]{1,4}$/i.test(p) ? parseInt(p, 16) : NaN));
+	} else parts = address.split('.').map((p) => (/^\d{1,3}$/.test(p) && +p < 256 ? +p : NaN));
+	const bits = length === undefined ? size : /^\d{1,3}$/.test(length) ? +length : NaN;
+	if (extra !== undefined || parts.length !== size / width || parts.some(Number.isNaN) || !(bits <= size)) return;
+	const value = parts.reduce((n, p) => (n << BigInt(width)) | BigInt(p), 0n);
+	const host = (1n << BigInt(size - bits)) - 1n;
+	return { v6, bits, first: value & ~host, last: value | host };
+}
+
+/** Whether the list is everyone in other words: a range of everything, or ranges that add up to it. */
+export function isEveryone(list: string[]): boolean {
+	return [false, true].some((v6) => {
+		let next = 0n; // the lowest address not yet covered
+		for (const r of list.map(span).filter((r) => r?.v6 === v6).sort((a, b) => (a!.first < b!.first ? -1 : a!.first > b!.first ? 1 : 0))) {
+			if (r!.first > next) break;
+			if (r!.last >= next) next = r!.last + 1n;
+		}
+		return next === 1n << BigInt(v6 ? 128 : 32);
+	});
+}
+
+/** Ranges wider than /8 (IPv6: /16). */
+export const wideRanges = (list: string[]) => list.filter((t) => {
+	const r = span(t);
+	return !!r && r.bits < (r.v6 ? 16 : 8);
+});
+
 /** What became of a change: "open" only on the server's word. */
 export function changeWords(out: PortChange): string {
 	const name = portName(out.port);

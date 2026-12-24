@@ -248,6 +248,12 @@ export function setStepUpHandler(fn: AskStepUp | undefined) {
 	askStepUp = fn;
 }
 
+let askFallback: AskStepUp | undefined;
+/** The dialog of a layout, for the pages under it that have none of their own. A page's handler goes first. */
+export function setStepUpFallback(fn: AskStepUp | undefined) {
+	askFallback = fn;
+}
+
 /**
  * Runs fn; on 403 mfa_required asks for a fresh code and retries once. Throws Cancelled if declined.
  * `why` and `verb` name what the code is for, on a page whose handler takes them.
@@ -256,8 +262,9 @@ export async function withStepUp<T>(fn: () => Promise<T>, why?: string, verb?: s
 	try {
 		return await fn();
 	} catch (e) {
-		if (!(e instanceof ApiError) || !e.needsStepUp || !askStepUp) throw e;
-		if (!(await askStepUp(why, verb))) throw new Cancelled();
+		const ask = askStepUp ?? askFallback;
+		if (!(e instanceof ApiError) || !e.needsStepUp || !ask) throw e;
+		if (!(await ask(why, verb))) throw new Cancelled();
 		return fn();
 	}
 }

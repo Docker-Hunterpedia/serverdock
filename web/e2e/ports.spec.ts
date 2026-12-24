@@ -22,7 +22,7 @@ test('a port is confirmed before it is opened, is never said open without the se
 	await page.goto(`${server.baseURL}/services/shop/mqtt/settings#ports`);
 	const card = page.getByRole('region', { name: 'TCP and UDP ports' });
 	await expect(page.getByRole('heading', { name: 'TCP and UDP ports' })).toBeFocused();
-	await expect(card).toContainText('No port is open.');
+	await expect(card).toContainText('No port is saved. Whether one is still open could not be checked.');
 	await expect(card).toContainText('cuts the open connections');
 
 	const open = card.getByRole('button', { name: 'Open port' });
@@ -79,7 +79,7 @@ test('a port is confirmed before it is opened, is never said open without the se
 
 	await row.getByRole('button', { name: 'Close TCP 40000' }).click();
 	await page.getByRole('dialog', { name: 'Close TCP 40000?' }).getByRole('button', { name: 'Close port' }).click();
-	await expect(card).toContainText('No port is open.', slow);
+	await expect(card).toContainText('No port is saved. Whether one is still open could not be checked.', slow);
 	await expect(page.getByRole('heading', { name: 'TCP and UDP ports' })).toBeFocused();
 
 	// A port held since a state restore waits for an admin.
@@ -201,6 +201,59 @@ test('an open database shows the string without a password and the CA, and is cl
 	await expect(card.getByRole('heading', { name: 'Access from outside' })).toBeFocused();
 });
 
+// After a close that the server has not confirmed, the list holds an entry without `database`. It is never "Off".
+for (const [state, reason] of [
+	['open', 'being closed: removed, but the server has not confirmed it; open to 203.0.113.7/32'],
+	['unknown', 'being closed: removed, and the server could not be asked']
+]) {
+	test(`a database port not confirmed closed (${state}) is not said to be off, also after a reload`, async ({ page, server, admin }) => {
+		const card = await database(page, server, admin, [opened]);
+		await mockAction(page, 'databases.close_access', { applied: false, notice: 'removed, but the server has not confirmed that the port is closed' });
+		await card.getByRole('button', { name: 'Close access' }).click();
+		const { database: _gone, ...rest } = opened;
+		await mockAction(page, 'ports.list', { ports: [{ ...rest, state, reason }], answered: state === 'open' });
+		await page.getByRole('dialog', { name: 'Close access to shop/db?' }).getByRole('button', { name: 'Close access' }).click();
+		await expect(page.locator('main .alerts [role="status"]').first()).toHaveText('removed, but the server has not confirmed that the port is closed');
+		for (const when of ['at once', 'after a reload']) {
+			await expect(card, when).toContainText('the database may still be reachable');
+			await expect(card, when).toContainText(reason);
+			await expect(card, when).not.toContainText('Off:');
+			await expect(card.getByRole('button'), when).toHaveCount(0);
+			await sound(page, `a port being closed ${when}`);
+			if (when === 'at once') await page.reload();
+		}
+	});
+}
+
+test('a list of ranges that is everyone is refused in the form, and very wide ones are warned about', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	seedService(server, { project: 'shop', name: 'mqtt', containerPort: 80 });
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/mqtt/settings#ports`);
+	const card = page.getByRole('region', { name: 'TCP and UDP ports' });
+	await card.getByLabel('Port on this server').fill('15000');
+	await card.getByLabel('Port of the app').fill('1883');
+	const ranges = card.getByLabel('Addresses or ranges');
+	for (const all of ['0.0.0.0/0', '::/0', '0.0.0.0/1 128.0.0.0/1', '::/1\n8000::/1']) {
+		await ranges.fill(all);
+		await card.getByRole('button', { name: 'Open port' }).click();
+		await expect(ranges, all).toHaveAccessibleDescription(/This is everyone: choose Everyone on the internet/);
+		await expect(page.getByRole('dialog'), all).toHaveCount(0);
+	}
+	await ranges.fill('10.0.0.0/8 2001:db8::/32 64.0.0.0/2 2000::/3');
+	await card.getByRole('button', { name: 'Open port' }).click();
+	await expect(page.getByRole('dialog')).toContainText('Very wide: 64.0.0.0/2, 2000::/3 takes in a large part of the internet.');
+});
+
+test('a database is never opened to everyone', async ({ page, server, admin }) => {
+	const card = await database(page, server, admin, []);
+	await card.getByRole('button', { name: 'Set up access' }).click();
+	await card.getByLabel('Port on this server').fill('15432');
+	await card.getByLabel('Addresses that may connect').fill('0.0.0.0/0');
+	await card.getByRole('button', { name: 'Check' }).click();
+	await expect(card.getByLabel('Addresses that may connect')).toHaveAccessibleDescription(/A database is never opened to everyone/);
+});
+
 test('a MySQL database is opened like the others, with its own certificate authority', async ({ page, server, admin }) => {
 	const url = 'mysql://app:<password>@db.example.com:15432/app?ssl-mode=VERIFY_CA&ssl-ca=serverdock-mysql-ca.pem';
 	const mysql = { ...opened, container_port: 3306, database: { ...opened.database, engine: 'mysql', ca_usage: 'MySQL has its own certificate authority: take the file of this database.', url } };
@@ -281,6 +334,6 @@ test('Needs attention links to the ports and the database, one line per port; ac
 	await expect(attention.getByRole('link', { name: 'Open Services' })).toHaveAttribute('href', '/services');
 	await expect(attention.getByRole('link', { name: 'Open the database' })).toHaveAttribute('href', '/databases/shop/db#access');
 	await expect(attention.getByRole('link', { name: 'Open Databases' })).toHaveAttribute('href', '/databases');
-	await expect(page.locator('main')).toContainText('database opened for access from outside');
-	await expect(page.locator('main')).toContainText('public TCP or UDP port opened or changed');
+	await expect(page.locator('main')).toContainText('access from outside set up for a database');
+	await expect(page.locator('main')).toContainText('public TCP or UDP port saved');
 });

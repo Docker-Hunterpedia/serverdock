@@ -9,7 +9,7 @@
 	import { unlessLost } from './labels';
 	import PortActivity from './PortActivity.svelte';
 	import PortState from './PortState.svelte';
-	import { changeWords, linesOf, portName, portNumber, whoMayConnect, type Port, type PortChange } from './ports';
+	import { changeWords, isEveryone, linesOf, portName, portNumber, whoMayConnect, wideRanges, type Port, type PortChange } from './ports';
 	import type { ServiceCtx } from './servicectx.svelte';
 
 	let { ctx }: { ctx: ServiceCtx } = $props();
@@ -17,6 +17,8 @@
 
 	let ports: Port[] | undefined = $state();
 	let failed = $state(false);
+	/** False: the server could not be asked, so an empty list does not say that nothing is open. */
+	let answered = $state(true);
 	let editing: Port | undefined = $state();
 	let proto = $state('tcp');
 	let outside = $state('');
@@ -35,7 +37,9 @@
 
 	async function load() {
 		try {
-			ports = (await runAction<{ ports: Port[] }>('ports.list', { service: ref })).ports;
+			const out = await runAction<{ ports: Port[]; answered: boolean }>('ports.list', { service: ref });
+			ports = out.ports;
+			answered = out.answered;
 			failed = false;
 		} catch {
 			failed = true;
@@ -101,6 +105,7 @@
 		if (!pub) errs['port-outside'] = 'A number from 1024 to 65535.';
 		if (!app) errs['port-inside'] = 'A number from 1 to 65535.';
 		if (who === 'list' && !allow.length) errs['port-ranges'] = 'Enter at least one address or range, or choose Everyone on the internet.';
+		else if (who === 'list' && isEveryone(allow)) errs['port-ranges'] = 'This is everyone: choose Everyone on the internet.';
 		errors = errs;
 		status = '';
 		summary = null;
@@ -116,6 +121,7 @@
 			lines: [`Connections to ${name} of this server go to port ${app} of the app. This applies now, without a deploy.`],
 			warnings: [
 				who === 'all' ? 'Everyone on the internet can connect, unless your host’s firewall blocks the port.' : `Only these can connect: ${allow.join(', ')}.`,
+				...(wideRanges(allow).length ? [`Very wide: ${wideRanges(allow).join(', ')} takes in a large part of the internet.`] : []),
 				'The traffic skips the proxy: no HTTPS, and none of the app’s sign-in or protection.'
 			],
 			confirm: editing ? 'Change port' : 'Open port'
@@ -167,7 +173,7 @@
 	{:else if !ports}
 		<p class="note">Reading the ports…</p>
 	{:else if !ports.length}
-		<p>No port is open.</p>
+		<p>{answered ? 'No port is open.' : 'No port is saved. Whether one is still open could not be checked.'}</p>
 	{:else}
 		<ul class="plain" role="list">
 			{#each ports as p (portName(p))}
