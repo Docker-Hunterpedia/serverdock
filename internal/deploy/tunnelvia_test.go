@@ -423,3 +423,16 @@ func TestAddWildcardViaTunnel(t *testing.T) {
 		t.Errorf("served %q", v.sent(viaWildcard))
 	}
 }
+
+// A lost tunnel (its server was enrolled again) does not keep a name: it moves back to direct.
+func TestSetViaDirectFromALostTunnel(t *testing.T) {
+	v := newViaRig(t)
+	v.direct(viaName1)
+	v.mustSet(viaName1, "tunnel")
+	v.mustSet(viaName1, "tunnel", finish)
+	mustExec(t, v.st, `UPDATE tunnels SET secret = NULL, state = 'lost'`)
+	v.mustSet(viaName1, "direct", switchNow)
+	v.mustSet(viaName1, "direct", finish)
+	v.is(viaName1, "direct", atDirect)
+	v.must(v.user(true), "tunnel.remove", TunnelRemoveIn{})
+}
