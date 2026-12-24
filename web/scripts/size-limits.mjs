@@ -202,7 +202,9 @@ export const JS_TRACKS = {
 	processScreens: 5_700,
 	// Plan 0043 F2 and D4 (the TCP and UDP ports of an app, a database's access from outside, their labels and links): measured
 	// +6,996 B (481,451 -> 488,447 B), rounded up to 7,000 B. Lazy route chunks but for the labels.
-	portScreens: 7_000
+	portScreens: 7_000,
+	// Plan 0043 E (IPv6 for apps on the server's page): measured +237 B (488,475 -> 488,712 B), rounded up to 300 B.
+	ipv6State: 300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

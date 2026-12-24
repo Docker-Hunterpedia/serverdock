@@ -37,7 +37,7 @@ Installing the agent again on a server writes `agent.env` anew: add the option a
 
 ## If it is refused
 
-The reason is in the log: `journalctl -u serverdock`, or `journalctl -u serverdock-agent` on a server you added. The panel does not show it yet. The app network now has IPv4, so after you fixed the cause, do "Switch it on" again.
+The server's page in the panel shows the reason under "IPv6 for apps". It is also in the log: `journalctl -u serverdock`, or `journalctl -u serverdock-agent` on a server you added. The app network now has IPv4, so after you fixed the cause, do "Switch it on" again.
 
 - **Docker's settings changed after Docker started:** restart Docker, then ServerDock. This also applies after `systemctl reload docker`.
 - **Docker's firewall was switched off, or its settings could not be read:** correct that first. ServerDock remembers it in `ipv6-filter.json` in its data folder. If the setting was in `daemon.json`, restart Docker, then ServerDock. If it was in Docker's systemd unit, restart the server.
