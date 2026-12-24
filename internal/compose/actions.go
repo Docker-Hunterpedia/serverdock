@@ -73,6 +73,11 @@ func validPasted(files []EnvFileIn) error {
 		paths[p] = true
 		names := map[string]bool{}
 		for _, v := range f.Variables {
+			// Checked here, before anything is recorded, and never echoed: a whole line sent
+			// as a name would hold the value.
+			if !validVarName(v.Name) {
+				return fmt.Errorf("env_files: a variable of %s is not a variable name", clip(p, 80))
+			}
 			if names[v.Name] {
 				return fmt.Errorf("env_files: %s is given twice in %s", clip(v.Name, 40), clip(p, 80))
 			}
@@ -150,7 +155,7 @@ func (in StackIn) Validate() error {
 	seen := map[string]bool{}
 	for _, v := range in.Variables {
 		if !validVarName(v.Name) {
-			return fmt.Errorf("variables: %q is not a variable name", clip(v.Name, 40))
+			return errors.New("variables: one of the names is not a variable name")
 		}
 		if seen[v.Name] {
 			return fmt.Errorf("variables: %s is given twice", v.Name)

@@ -636,6 +636,7 @@ func (l *loader) mounts(path, svc string, n *yaml.Node) []Volume {
 		return nil
 	}
 	var out []Volume
+	targets := map[string]bool{}
 	for i, c := range n.Content {
 		p := fmt.Sprintf("%s[%d]", path, i)
 		c = l.deref(c)
@@ -711,6 +712,11 @@ func (l *loader) mounts(path, svc string, n *yaml.Node) []Volume {
 			l.bad(p, "the target: %v", err)
 			continue
 		}
+		if targets[target] { // one of the two would be dropped without a word
+			l.bad(p, "%s is mounted twice", clip(target, 80))
+			continue
+		}
+		targets[target] = true
 		if source == "" {
 			if v, ok := l.anonymous(p, svc, target); ok {
 				out = append(out, Volume{Name: v, Target: target, ReadOnly: ro})

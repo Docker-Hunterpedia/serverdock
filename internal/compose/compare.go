@@ -275,6 +275,31 @@ func keepUnset(changes []Change, p state, unset map[string][]string) {
 	}
 }
 
+// keepSecret sees that a file never takes secrecy away: a variable that is secret on the app,
+// or was in the last applied record, stays secret whatever the file's flag says. Making it
+// plain is a step on the service page. An empty value holds nothing and stays as it is.
+func keepSecret(one *servicePlan, st *Stack) {
+	env := slices.Clone(one.svc.Env)
+	for i, e := range env {
+		if e.Secret || e.Value == "" {
+			continue
+		}
+		key := sEnv + e.Name
+		_, secret := splitEnv(one.p[key])
+		if last, known := one.last.lookup(key); known && !secret {
+			_, secret = splitEnv(last)
+		}
+		if !secret {
+			continue
+		}
+		env[i].Secret = true
+		one.f[key] = envValue(e.Value, true)
+		st.Notes = append(st.Notes, Note{Path: "services." + one.svc.Name + ".environment." + e.Name,
+			Text: "stays secret: it is secret on the app. To make it plain, change it on the service page"})
+	}
+	one.svc.Env = env
+}
+
 // keepNotPasted is for an app that exists while an env_file of its service was not pasted:
 // what the app has from it is unknown to this file, so it stays unless the person says
 // otherwise, and the record keeps what it knew. A name under environment is the file's.
@@ -391,11 +416,17 @@ func change(key, kind, p, f string, secret bool) Change {
 	}
 	if secret {
 		c.Secret, c.Note = true, "the value differs"
+		was, _ := splitEnv(p)
+		is, _ := splitEnv(f)
 		switch {
 		case p == "":
 			c.Note = "not set on the app"
 		case f == "":
 			c.Note = "not set in the file"
+		case is == "":
+			c.Note = "empty in the file"
+		case was == "":
+			c.Note = "empty on the app"
 		}
 	} else {
 		c.App, c.File = apart(key, p, f)

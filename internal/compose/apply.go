@@ -291,6 +291,7 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 				}
 				one.changes = []Change{c}
 			}
+			keepSecret(one, st) // a service made again keeps what was secret
 			continue
 		}
 		ref := project + "/" + svc.Name
@@ -317,6 +318,7 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 		one.envBase = env.Version
 		one.p = appState(so, env.Vars, values)
 		one.built = r.git || so.ImageRef == ""
+		keepSecret(one, st)
 		one.changes = compare(one.f, one.p, one.last)
 		keepUnset(one.changes, one.p, svc.Unset)
 		keepNotPasted(one)
@@ -902,7 +904,7 @@ func takenPorts(ctx context.Context, d Deps) (map[string]string, error) {
 }
 
 // secretName is what the web's environment import takes for a secret by its name.
-var secretName = regexp.MustCompile(`(?i)PASS|SECRET|TOKEN|KEY|CREDENTIAL|PRIVATE|DSN|DATABASE_URL|REDIS_URL`)
+var secretName = regexp.MustCompile(`(?i)PASS|PWD|SECRET|TOKEN|KEY|CREDENTIAL|PRIVATE|DSN|DATABASE_URL|REDIS_URL`)
 
 // problems are what would stop an apply or leave an app without a secret it needs: said
 // by the check, before anything is saved. A web port that is taken is one; where the person
@@ -927,8 +929,18 @@ func (sp *stackPlan) problems(project string, owners map[string]string) []Proble
 			}
 			for _, v := range slices.Compact(slices.Sorted(slices.Values(s.svc.Unset[k]))) {
 				if secretName.MatchString(v) || secretName.MatchString(env) {
-					out = append(out, Problem{Path: "variables." + clip(v, 60), Reason: fmt.Sprintf("no value was given, and %s of %s looks like a secret: give it a value", clip(env, 60), name)})
+					out = append(out, Problem{Path: "variables." + clip(v, 60), Reason: fmt.Sprintf("no value was given, and %s of %s looks like a secret: give it a value, or add it empty, without Secret, to leave it empty", clip(env, 60), name)})
 				}
+			}
+		}
+		for _, k := range slices.Sorted(maps.Keys(s.f)) {
+			env, ok := strings.CutPrefix(k, sEnv)
+			if !ok || s.f[k] == s.p[k] {
+				continue
+			}
+			if value, secret := splitEnv(s.f[k]); secret && len(value) < policy.MinSecretLen {
+				out = append(out, Problem{Path: "services." + name + ".environment." + clip(env, 60),
+					Reason: fmt.Sprintf("it is secret on the app and stays secret: a secret value has at least %d characters, or none", policy.MinSecretLen)})
 			}
 		}
 		port := s.f[sPublic]

@@ -3,6 +3,7 @@ package compose
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -403,5 +404,99 @@ func TestVolumesAreSetRightAfterCreate(t *testing.T) {
 	g.must("compose.deploy", stack("services:\n  a:\n    image: nginx:1.27\n    command: [run]\n    user: \"1000\"\n    volumes: [\"d:/data\"]\nvolumes:\n  d:\n"))
 	if i := slices.Index(ran, "services.create"); i < 0 || ran[i+1] != "services.set_volumes" {
 		t.Fatal(ran)
+	}
+}
+
+// A file never takes secrecy away: not a second paste without the flag, not a typed variable.
+func TestSecrecyIsNeverTakenAway(t *testing.T) {
+	const file = "services:\n  web:\n    image: nginx:1.27\n    env_file: .env\n    environment: {TYPED: \"${TYPED}\"}\n"
+	g := newRig(t)
+	with := func(secret bool, url string) map[string]any {
+		in := pasted(file, map[string][]map[string]any{".env": {{"name": "MAIL_URL", "value": url, "secret": secret}}})
+		in["variables"] = []map[string]any{{"name": "TYPED", "value": "typedsecret1", "secret": secret}}
+		return in
+	}
+	if _, err := g.apply(with(true, "smtp://u:hunter2@h"), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	again := g.check(with(false, "smtp://u:hunter2@h"))
+	equal(t, changes(again))
+	b, _ := json.Marshal(again)
+	if strings.Contains(string(b), "hunter2") || strings.Contains(string(b), "typedsecret") || !strings.Contains(string(b), "stays secret") {
+		t.Fatal(string(b))
+	}
+	// Another value is still secret, after the apply too.
+	out := g.check(with(false, "smtp://u:hunter3@h"))
+	if c := change1(t, out, "env.MAIL_URL"); !c.Secret || c.App+c.File != "" {
+		t.Fatalf("%+v", c)
+	}
+	if _, err := g.apply(with(false, "smtp://u:hunter3@h"), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range g.must("services.env_get", map[string]any{"service": "shop/web"}).(deploy.EnvGetOut).Vars {
+		if !v.Secret || v.Value != nil && *v.Value != "" {
+			t.Errorf("%s is not secret: %+v", v.Name, v)
+		}
+	}
+	// Too short to be kept secret is said, not saved as plain.
+	short := g.must("compose.check", with(false, "short")).(CheckOut)
+	if short.OK || !strings.Contains(short.Problems[0].Reason, "stays secret") {
+		t.Fatalf("%+v", short)
+	}
+	// Empty holds nothing: it is said to be empty, and may be applied.
+	empty := g.check(with(false, ""))
+	if c := change1(t, empty, "env.MAIL_URL"); c.Note != "empty in the file" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestABadNameIsNeitherEchoedNorRecorded(t *testing.T) {
+	g := newRig(t)
+	const file = "services:\n  web:\n    image: nginx:1.27\n    env_file: .env\n"
+	line := []map[string]any{{"name": "DB_PASSWORD=hunter2hunter2", "value": ""}}
+	typed := stack(file)
+	typed["variables"] = line
+	for _, in := range []map[string]any{pasted(file, map[string][]map[string]any{".env": line}), typed} {
+		for _, action := range []string{"compose.check", "compose.deploy"} {
+			if _, err := g.call(admin(), action, in); err == nil || strings.Contains(err.Error(), "hunter2") {
+				t.Fatal(action, err)
+			}
+		}
+	}
+	var audit string
+	if err := g.st.R.QueryRow(`SELECT coalesce(group_concat(target || args_json, '|'), '') FROM audit_log`).Scan(&audit); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(audit, "hunter2") {
+		t.Fatal("the audit log holds the value")
+	}
+}
+
+func TestOneMountForEachTarget(t *testing.T) {
+	refused(t, "services:\n  a:\n    image: nginx:1\n    volumes: [\"d:/data\", \"e:/data/./\"]\nvolumes:\n  d:\n  e:\n", "services.a.volumes[1]", "mounted twice")
+}
+
+// The same table as web/scripts/secretname.test.mjs.
+func TestSecretNames(t *testing.T) {
+	raw, err := os.ReadFile("testdata/secretnames.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table struct {
+		Secret []string `json:"secret_names"`
+		Plain  []string `json:"plain_names"`
+	}
+	if err := json.Unmarshal(raw, &table); err != nil || len(table.Secret) < 5 || len(table.Plain) < 3 {
+		t.Fatal(err)
+	}
+	for _, n := range table.Secret {
+		if !secretName.MatchString(n) {
+			t.Error("not taken for a secret:", n)
+		}
+	}
+	for _, n := range table.Plain {
+		if secretName.MatchString(n) {
+			t.Error("taken for a secret:", n)
+		}
 	}
 }

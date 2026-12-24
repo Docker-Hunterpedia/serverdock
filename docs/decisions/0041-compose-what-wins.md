@@ -8,7 +8,7 @@
 
 1. **Three values are compared** for each setting: what the file said when it was last applied (kept sealed), what it says now, and what the app has now. When only the file changed, its value is taken. When only the app changed, the app's stays. When both changed, or the last value is not known, the person chooses. "Not set" is a value in all three.
 2. **Nothing is decided unseen.** Changing an existing stack needs the digest of a check, which covers the file, the app and the last file.
-3. **What the file cannot say, it does not change.** A variable without a value leaves the app's setting, unless the person chooses to empty it. A file never deletes a service, a volume or data, never takes a port away from a service and never raises the copies of an app that exists.
+3. **What the file cannot say, it does not change.** A variable without a value leaves the app's setting, unless the person chooses to empty it. A file never deletes a service, a volume or data, never takes a port away from a service and never raises the copies of an app that exists. The one exception: when what the file said last time is not known, a higher number is shown and the person may choose it.
 4. **A newer version of the same image stays,** since the app may have got it by itself (ADR 0024).
 5. **A service built from Git or an upload is left as it is.**
 

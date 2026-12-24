@@ -52,8 +52,11 @@ export function parseDotenv(text: string): Dotenv {
 	return { vars: [...vars.values()], problems };
 }
 
-/** A name that usually holds a secret, with a value long enough to be one: Secret starts ticked, and the user can untick it. */
-export const looksSecret = (name: string, value: string) => /PASS|SECRET|TOKEN|KEY|CREDENTIAL|PRIVATE|DSN|DATABASE_URL|REDIS_URL/i.test(name) && new TextEncoder().encode(value).length >= 8;
+// Values that are a secret whatever they are called: known token shapes, a private key, a URL with a password.
+const SECRET_VALUE = /gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_.-]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY|xox[abprs]-[A-Za-z0-9-]{10,}|(?:sk|rk)_live_[A-Za-z0-9]{10,}|[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/\s:@]*:[^/\s@]+@/;
+
+/** A name that usually holds a secret, or a value that is one, long enough to be kept as one: Secret starts ticked, and the user can untick it. */
+export const looksSecret = (name: string, value: string) => (/PASS|PWD|SECRET|TOKEN|KEY|CREDENTIAL|PRIVATE|DSN|DATABASE_URL|REDIS_URL/i.test(name) || SECRET_VALUE.test(value)) && new TextEncoder().encode(value).length >= 8;
 
 export type ImportItem = DotenvVar & { what: 'new' | 'changed' | 'same' | 'secret' };
 /** What each variable does to the rows in the editor. The value of a saved secret is not known here, so it can only be "replaced". */
