@@ -25,10 +25,17 @@ export function copyWords(b: Copy): string {
 	return `Copy ${b.id} of ${absolute(b.started_at)}: ${state}${facts ? ` (${facts})` : ''}`;
 }
 
-/** A failed copy can carry two facts, "<why>; and <the app did not come back>": the second is the urgent one. */
-export function problems(error: string): { urgent?: string; why: string } {
-	const at = error.indexOf('; and ');
-	return at < 0 ? { why: error } : { why: error.slice(0, at), urgent: error.slice(at + 6) };
+/** Files a live copy could not read whole. The names are only sent to an administrator, at most five of them. */
+export function changedWords(b: Copy): string {
+	if (!b.changed_files) return '';
+	const what = b.changed_files === 1 ? '1 file changed or could not be read while it was copied' : `${b.changed_files} files changed or could not be read while they were copied`;
+	const names = b.changed_names ?? [];
+	return names.length ? `${what}. ${names.length < b.changed_files ? 'Among them' : 'They are'}: ${names.join(', ')}` : what;
+}
+
+/** What a kept volume takes, as a copy measured it: nothing walks the files to find out. */
+export function sizeWords(s: Spare): string {
+	return s.size_bytes ? `Takes about ${size(s.size_bytes)}${s.size_at ? `, measured ${absolute(s.size_at)}` : ''}.` : 'Its size is unknown.';
 }
 
 export const SPARE_STATE: Record<string, string> = { filling: 'Being filled', ready: 'Restored and ready', kept: 'Kept', failed: 'Failed', found: 'Found' };

@@ -11,7 +11,7 @@
 	import type { Targets } from './targets';
 	import TargetSelect from './TargetSelect.svelte';
 	import { absolute } from './time';
-	import { LIVE_SAYS, MODE_WORDS, SPARE_STATE, STOP_SAYS, copyWords, howLong, problems, spareKind, spareWhy, type Copy, type Spare, type Volume } from './volumes';
+	import { LIVE_SAYS, MODE_WORDS, SPARE_STATE, STOP_SAYS, changedWords, copyWords, howLong, sizeWords, spareKind, spareWhy, type Copy, type Spare, type Volume } from './volumes';
 
 	type Props = {
 		service: string;
@@ -118,7 +118,8 @@
 		if (!yes) return say('Cancelled. Nothing was changed.');
 		await act(`to restore ${v.name}`, 'Queuing the restore…', async () => {
 			const out = await runAction<components['schemas']['VolumesRestoreOutput']>('volumes.restore', { service, backup: b.id }, giveUpAfter(30_000));
-			return `Restore queued (job ${out.job}). Nothing new is in use: choose Refresh to see the new volume.`;
+			// the status is the server's: it says that the job may still refuse for lack of space
+			return `Restore ${out.status} (job ${out.job}). Nothing new is in use: choose Refresh to see the new volume.`;
 		});
 	}
 
@@ -148,7 +149,7 @@
 	async function remove(s: Spare) {
 		const r = await typed?.ask({
 			title: `Delete the volume beside ${v.name}?`,
-			lines: [spareKind(s), `The volume of ${absolute(s.since)} and everything in it is deleted. This cannot be undone. The volume in use is not touched.`, 'Your next step is a fresh authenticator code.'],
+			lines: [`${spareKind(s)} ${sizeWords(s)}`, `The volume of ${absolute(s.since)} and everything in it is deleted. This cannot be undone. The volume in use is not touched.`, 'Your next step is a fresh authenticator code.'],
 			label: `Type ${service} to confirm`,
 			value: '',
 			confirm: 'Delete volume',
@@ -170,10 +171,11 @@
 		});
 </script>
 
-{#snippet failure(error: string)}
-	{@const p = problems(error)}
-	{#if p.urgent}<p class="urgent"><StatusIcon name="error" /> <strong>Urgent: {p.urgent}</strong></p>{/if}
-	<p><StatusIcon name="error" /> {p.why}</p>
+<!-- That the app is down is its own fact, whatever became of the copy. -->
+{#snippet facts(b: Copy)}
+	{#if b.app_down}<p class="urgent"><StatusIcon name="error" /> <strong>Urgent: the app did not answer after a copy stopped it, and has not been seen to answer since.</strong> {b.app_down}</p>{/if}
+	{#if b.error}<p><StatusIcon name="error" /> {b.error}</p>{/if}
+	{#if b.changed_files}<p>{changedWords(b)}</p>{/if}
 {/snippet}
 
 <div class="volume" data-testid="volume">
@@ -190,8 +192,7 @@
 
 	{#if v.last_backup}
 		<p>Last: {copyWords(v.last_backup)}</p>
-		{#if v.last_backup.error}{@render failure(v.last_backup.error)}{/if}
-		{#if v.last_backup.changed}<p>Changed while it was read: {v.last_backup.changed}</p>{/if}
+		{@render facts(v.last_backup)}
 		{#if v.last_backup.warning}
 			<p><StatusIcon name="warn" /> {v.last_backup.warning}</p>
 			<div class="actions"><button type="button" onclick={() => accept(v.last_backup!)} aria-disabled={busy ? 'true' : undefined}>Accept the new size<span class="sr"> of {v.name}</span></button></div>
@@ -247,7 +248,7 @@
 				{#each copies as b (b.id)}
 					<li>
 						{copyWords(b)}
-						{#if b.error}<div class="small">{@render failure(b.error)}</div>{/if}
+						<div class="small">{@render facts(b)}</div>
 						{#if b.warning}<p class="small"><StatusIcon name="warn" /> {b.warning}</p>{/if}
 						{#if b.state === 'verified'}
 							<div class="actions"><button type="button" onclick={() => restore(b)} aria-disabled={busy ? 'true' : undefined}>Restore into a new volume<span class="sr"> from copy {b.id} of {v.name}</span></button></div>
@@ -263,7 +264,7 @@
 		<ul role="list">
 			{#each v.spares as s (s.id)}
 				<li data-testid="spare">
-					<p><strong>{SPARE_STATE[s.state] ?? s.state}</strong>, since {absolute(s.since)}. {spareWhy(s)}</p>
+					<p><strong>{SPARE_STATE[s.state] ?? s.state}</strong>, since {absolute(s.since)}. {spareWhy(s)}{#if ['ready', 'kept', 'found'].includes(s.state)}{' '}{sizeWords(s)}{/if}</p>
 					<div class="actions">
 						{#if !v.database && ['ready', 'kept', 'found'].includes(s.state)}
 							<button type="button" onclick={() => switchTo(s)} aria-disabled={busy ? 'true' : undefined}>Switch to it<span class="sr"> ({v.name}, volume {s.id})</span></button>

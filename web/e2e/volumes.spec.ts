@@ -19,7 +19,7 @@ const volume = {
 	paused: 'the last copy did not finish within 30 minutes.',
 	last_backup: { ...copy, warning: 'This copy is much smaller than the one before.' },
 	spares: [
-		{ id: 11, state: 'kept', reason: 'restore', backup: 3, since: '2026-11-30T03:00:00Z' },
+		{ id: 11, state: 'kept', reason: 'restore', backup: 3, since: '2026-11-30T03:00:00Z', size_bytes: 3 * 1024 * 1024, size_at: '2026-11-30T03:00:00Z' },
 		{ id: 12, state: 'filling', reason: 'restore', since: '2026-12-01T03:00:00Z' }
 	]
 };
@@ -101,10 +101,10 @@ test('copies, restore, switch and delete: queued is never said as done', async (
 	await expect(page.getByRole('button', { name: /Restore into a new volume/ })).toHaveCount(1);
 	await sound(page, 'a volume with copies and volumes beside it');
 
-	await mockAction(page, 'volumes.restore', { service: 'shop/web', job: 8, status: 'queued' });
+	await mockAction(page, 'volumes.restore', { service: 'shop/web', job: 8, status: 'queued: the job checks the free disk space first' });
 	await page.getByRole('button', { name: 'Restore into a new volume from copy 4 of data' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Restore into a new volume' }).click();
-	await expect(status(page)).toContainText('Restore queued (job 8). Nothing new is in use');
+	await expect(status(page)).toContainText('Restore queued: the job checks the free disk space first (job 8). Nothing new is in use');
 
 	const sent = bodies(page, 'volumes.switch');
 	await mockAction(page, 'volumes.switch', { service: 'shop/web', deploy: 12, job: 9, status: 'queued' });
@@ -121,19 +121,27 @@ test('copies, restore, switch and delete: queued is never said as done', async (
 	await mockActionError(page, 'volumes.remove_kept', 409, 'conflict', 'the data of this app is being switched');
 	await page.getByRole('button', { name: 'Delete volume 11 of data. Kept. Restored from copy 3.' }).click();
 	const del = page.getByRole('dialog', { name: 'Delete the volume beside data?' });
-	await expect(del).toContainText('Kept. Restored from copy 3.');
+	await expect(del).toContainText('Kept. Restored from copy 3. Takes about 3.0 MB');
 	await del.getByRole('textbox').fill('shop/web');
 	await del.getByRole('button', { name: 'Delete volume' }).click();
 	await expect(alert(page)).toContainText('is being switched');
 });
 
-test('a copy that failed and left the app down says that first', async ({ page, server, admin }) => {
-	const failed = { ...copy, state: 'failed', label: undefined, error: 'the copy did not finish within 30 minutes; and the app did not answer after it was started again' };
+test('that the app is still down is a line of its own, whatever became of the copy', async ({ page, server, admin }) => {
+	const down = 'connection refused on port 80';
+	const failed = { ...copy, state: 'failed', label: undefined, error: 'the copy did not finish within 30 minutes', app_down: down };
+	const verified = { ...copy, id: 5, app_down: down, changed_files: 7, changed_names: ['a.log', 'b.log'] };
 	await open(page, server, admin, listed([{ name: 'data', mount_path: '/data', last_backup: failed }]));
-	const lines = page.getByTestId('volume').locator('p');
-	await expect(lines.filter({ hasText: 'Urgent: the app did not answer' })).toBeVisible();
-	await expect(section(page)).toContainText(/Urgent: the app did not answer[^]*did not finish within 30 minutes/);
-	await sound(page, 'a failed copy with the app down');
+	await expect(section(page)).toContainText(/Urgent: the app did not answer[^]*connection refused on port 80[^]*did not finish within 30 minutes/);
+	await mockAction(page, 'volumes.backups', { service: 'shop/web', volume: 'data', backups: [verified, { ...copy, changed_files: 1 }] });
+	await page.getByRole('button', { name: 'Copies of data' }).click();
+	const rows = page.getByTestId('volume').getByRole('listitem');
+	await expect(rows.first()).toContainText('Urgent: the app did not answer');
+	await expect(rows.first()).toContainText('7 files changed or could not be read while they were copied. Among them: a.log, b.log');
+	// no names were sent: only the number
+	await expect(rows.nth(1)).toContainText('1 file changed or could not be read while it was copied');
+	await expect(rows.nth(1)).not.toContainText('Urgent');
+	await sound(page, 'copies with the app down');
 });
 
 test('newer data that was found is a choice; long names fit 320 px with 200 % text; an unread list is unknown', async ({ page, server, admin, allow5xx }) => {
