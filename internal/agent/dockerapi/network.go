@@ -39,6 +39,9 @@ type NetworkSpec struct {
 	Name   string
 	Subnet string            // IPv4 CIDR, canonical, /16 to /26
 	Labels map[string]string // all must be present, with these values, on an existing network
+	// Subnet6, when set, makes a network that is created here one with outgoing IPv6 on this
+	// private /64 (plan 0043, E). An existing network is never changed or judged by it.
+	Subnet6 string
 }
 
 // NetworkInfo is a network as ServerDock sees it.
@@ -56,6 +59,8 @@ type NetworkInfo struct {
 	GatewayModeIPv4, GatewayModeIPv6 string
 	// EnableIPv6 is the network's EnableIPv6 flag.
 	EnableIPv6 bool
+	// Subnet6 is the first private /64 of a network with IPv6 on ("" otherwise).
+	Subnet6 string
 	// Options are the network's driver options as Docker reports them.
 	Options map[string]string
 	Labels  map[string]string
@@ -100,6 +105,9 @@ func (c *Client) NetworkEnsure(ctx context.Context, spec NetworkSpec) (NetworkIn
 	if err != nil {
 		return NetworkInfo{}, err
 	}
+	if spec.Subnet6 != "" && !IsAppSubnet6(spec.Subnet6) {
+		return NetworkInfo{}, errors.New("dockerapi: the IPv6 subnet must be a canonical private /64")
+	}
 	check := func() (NetworkInfo, error) {
 		info, err := c.NetworkInspect(ctx, spec.Name)
 		if err != nil {
@@ -135,7 +143,7 @@ func (c *Client) NetworkEnsure(ctx context.Context, spec NetworkSpec) (NetworkIn
 	if !errors.Is(err, ErrNotFound) {
 		return info, err
 	}
-	body, _ := json.Marshal(createNetwork{
+	create := createNetwork{
 		Name:   spec.Name,
 		Driver: "bridge",
 		IPAM: createIPAM{Driver: "default", Config: []createIPAMConfig{
@@ -143,7 +151,12 @@ func (c *Client) NetworkEnsure(ctx context.Context, spec NetworkSpec) (NetworkIn
 		}},
 		Options: c.gatewayModeOptions(map[string]string{"com.docker.network.bridge.enable_icc": "false"}),
 		Labels:  spec.Labels,
-	})
+	}
+	if spec.Subnet6 != "" {
+		create.EnableIPv6 = true
+		create.IPAM.Config = append(create.IPAM.Config, createIPAMConfig{Subnet: spec.Subnet6})
+	}
+	body, _ := json.Marshal(create)
 	st, resp, err := c.call(ctx, c.short, http.MethodPost, "/networks/create", body)
 	if err != nil {
 		return NetworkInfo{}, err
@@ -159,6 +172,9 @@ func (c *Client) NetworkEnsure(ctx context.Context, spec NetworkSpec) (NetworkIn
 		return NetworkInfo{}, err
 	}
 	info, err = check()
+	if err == nil && spec.Subnet6 != "" && info.Subnet6 != spec.Subnet6 {
+		info, err = NetworkInfo{}, fmt.Errorf("%w: the network was not made with the IPv6 subnet", ErrNetworkSettings)
+	}
 	// Only a real verdict on the network (an option, the gateway mode, the driver,
 	// not internal) removes it: a failed or timed-out inspect says nothing, and the
 	// network may by now be in use by another caller.
@@ -175,6 +191,8 @@ type createNetwork struct {
 	Options  map[string]string `json:"Options"`
 	Labels   map[string]string `json:"Labels"`
 	Internal bool              `json:"Internal,omitempty"`
+	// EnableIPv6 is left out unless true: a daemon's own default stays what it was.
+	EnableIPv6 bool `json:"EnableIPv6,omitempty"`
 }
 
 type createIPAM struct {
@@ -228,6 +246,12 @@ func (c *Client) NetworkInspect(ctx context.Context, name string) (NetworkInfo, 
 			break
 		}
 	}
+	for _, cfg := range r.IPAM.Config {
+		if r.EnableIPv6 && IsAppSubnet6(cfg.Subnet) {
+			info.Subnet6 = cfg.Subnet
+			break
+		}
+	}
 	ids := make([]string, 0, len(r.Containers))
 	for id := range r.Containers {
 		ids = append(ids, id)
@@ -239,6 +263,13 @@ func (c *Client) NetworkInspect(ctx context.Context, name string) (NetworkInfo, 
 		}
 	}
 	return info, nil
+}
+
+// IsAppSubnet6 reports whether s is a canonical /64 of the private IPv6 range fd00::/8, the
+// only IPv6 subnet ServerDock gives a network.
+func IsAppSubnet6(s string) bool {
+	p, err := netip.ParsePrefix(s)
+	return err == nil && p.Addr().Is6() && p.Bits() == 64 && p.Masked() == p && p.String() == s && p.Addr().As16()[0] == 0xfd
 }
 
 // NetworkSubnet is the name and IPv4 subnets of one Docker network.
