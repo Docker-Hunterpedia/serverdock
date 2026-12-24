@@ -76,13 +76,18 @@ func (o *recOps) emit(action, id string, svc int64) {
 	}
 }
 
-// drop ends the current stream (Docker went away).
+// drop ends the current stream (Docker went away). A stream that is ended already, with the next one not open yet, stays so:
+// nobody reads its channel any more, and a send would wait for ever.
 func (o *recOps) drop(err error) {
 	o.mu.Lock()
 	s := o.cur
 	o.mu.Unlock()
-	if s != nil {
-		s.end <- err
+	if s == nil {
+		return
+	}
+	select {
+	case s.end <- err:
+	default:
 	}
 }
 

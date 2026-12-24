@@ -1,8 +1,10 @@
 // App protection and the request log (plan 0040, section G): the types, the words for a
 // state, and the settings form. The state shown is always the one the server confirmed.
-import { tick } from 'svelte';
 import { ApiError, actionCall, giveUpAfter, runAction, withStepUp, type ActionInput, type ActionName } from './api';
 import type { components } from './api-types';
+import { focusStatus } from './focus';
+
+export { focusStatus };
 
 type S = components['schemas'];
 export type Guard = S['GuardGetOutput'];
@@ -16,15 +18,6 @@ export const getGuard = (service: string, signal?: AbortSignal) => runAction<Gua
 /** A change: asks for a fresh code when the server wants one, and gives up on an answer that never comes. */
 type Change = { [N in ActionName]: [name: N, input: ActionInput<N>, why: string, verb?: string] }[ActionName];
 export const guardChange = <T>(...[name, input, why, verb = 'Confirm']: Change) => withStepUp(() => runAction<T>(...actionCall(name, input, giveUpAfter(60_000))), why, verb);
-
-/** The result of a change is at the top of the page and its button may be far down: focus goes to it. */
-export const focusStatus = () =>
-	tick().then(() => {
-		const el = document.querySelector<HTMLElement>('main .alerts [role="status"]');
-		el?.focus();
-		// what arrives with the message can push it off the screen again, and focus() does not scroll twice
-		requestAnimationFrame(() => el?.scrollIntoView({ block: 'nearest' }));
-	});
 
 /** `serverdock shield off`: a save of the settings, or Under attack, switches the protection on again. */
 export const consoleOff = (s: Status) => s.state === 'off' && !!s.reason?.startsWith('switched off at the console');

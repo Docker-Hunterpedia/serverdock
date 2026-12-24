@@ -36,8 +36,9 @@
 	}
 	.top {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: baseline;
-		gap: 0.5rem;
+		gap: 0 0.5rem;
 	}
 	h3 {
 		margin: 0;

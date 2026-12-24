@@ -48,7 +48,9 @@ export class ApiError extends Error {
 		readonly triesLeft?: number,
 		readonly failuresLeft?: number,
 		/** The panel's secure address, on a refused sign-in (403 sign_in_elsewhere). */
-		readonly signInUrl?: string
+		readonly signInUrl?: string,
+		/** The list the refusal asks about (409 names_covered). */
+		readonly names?: string[]
 	) {
 		super(message);
 		this.name = 'ApiError';
@@ -96,8 +98,7 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 			body: method === 'GET' ? undefined : JSON.stringify(opts.body ?? {})
 		});
 	} catch (e) {
-		if (e instanceof DOMException && e.name === 'AbortError') throw e;
-		throw new ApiError(0, 'network', NETWORK_MESSAGE);
+		throw lostAnswer(e, opts.signal);
 	}
 	if (!res.ok) {
 		let code = 'error';
@@ -105,8 +106,10 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 		let triesLeft: number | undefined;
 		let failuresLeft: number | undefined;
 		let signInUrl: string | undefined;
+		let names: string[] | undefined;
 		try {
-			const env = (await res.json()) as { error?: { code?: string; message?: string }; tries_left?: number; failures_left?: number; sign_in_url?: string };
+			const env = (await res.json()) as { error?: { code?: string; message?: string }; tries_left?: number; failures_left?: number; sign_in_url?: string; names?: unknown };
+			names = Array.isArray(env.names) ? env.names.filter((n): n is string => typeof n === 'string') : undefined;
 			code = env.error?.code ?? code;
 			message = env.error?.message ?? message;
 			triesLeft = typeof env.tries_left === 'number' ? env.tries_left : undefined;
@@ -116,9 +119,22 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 			/* not JSON: keep the status text */
 		}
 		const ra = Number(res.headers.get('Retry-After'));
-		throw new ApiError(res.status, code, message, Number.isFinite(ra) && ra > 0 ? ra : undefined, triesLeft, failuresLeft, signInUrl);
+		throw new ApiError(res.status, code, message, Number.isFinite(ra) && ra > 0 ? ra : undefined, triesLeft, failuresLeft, signInUrl, names);
 	}
-	return (await res.json()) as T;
+	try {
+		return (await res.json()) as T;
+	} catch (e) {
+		throw e instanceof SyntaxError ? e : lostAnswer(e, opts.signal);
+	}
+}
+
+/**
+ * What a request that got no answer throws: the caller's own cancel as it is, anything else as a network error.
+ * Safari rejects with a plain AbortError whatever the reason, so giveUpAfter's end is read from the signal.
+ */
+function lostAnswer(e: unknown, signal?: AbortSignal) {
+	if (e instanceof DOMException && e.name === 'AbortError' && signal?.reason?.name !== 'TimeoutError') return e;
+	return new ApiError(0, 'network', NETWORK_MESSAGE);
 }
 
 /** The signed-in session; also learns the CSRF token. Throws ApiError (401 = signed out). */

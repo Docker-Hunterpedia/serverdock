@@ -1392,3 +1392,33 @@ func TestAnOkRecordOfARevokedServerIsNotTakenOver(t *testing.T) {
 		t.Error("taken over:", x.rows())
 	}
 }
+
+// Plan 0041 41-F: "Delete now" sends delete_only, which never creates or corrects a record. It
+// deletes what waits and is still ServerDock's, and nothing while a domain has the name.
+func TestDNSFixDeleteOnly(t *testing.T) {
+	x := newRecordRig(t)
+	x.pending(name1)
+	mustExec(t, x.st, `INSERT INTO domains(name, kind, service_id, cert_source, created_at) VALUES (?, 'app', ?, 'acme', 'x')`, name1, x.svc)
+	del := func() (DNSFixOut, error) {
+		out, err := x.invoke(domAdmin, "domains.dns_fix", DNSFixIn{DomainRefIn: DomainRefIn{Name: name1}, DeleteOnly: true})
+		o, _ := out.(DNSFixOut)
+		return o, err
+	}
+	n := x.cf.Writes()
+	if _, err := del(); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "is a domain again, so nothing was deleted") {
+		t.Fatal("with a domain:", err)
+	}
+	if x.cf.Writes() != n {
+		t.Fatal("written with a domain:", x.writes(0))
+	}
+	x.want("A shop.example.com delete_pending "+addr4, "A shop.example.com "+addr4)
+	mustExec(t, x.st, `DELETE FROM domains`)
+	out, err := del()
+	if err != nil || !out.RecordResult.Done {
+		t.Fatal(out, err)
+	}
+	x.want("", "")
+	if _, err := del(); !errors.Is(err, actions.ErrNotFound) {
+		t.Error("nothing waits:", err)
+	}
+}

@@ -249,6 +249,9 @@ jobs:
           bin/serverdock version | tee /dev/stderr | grep -q ' ui=spa$'
       - run: npm ci --ignore-scripts
         working-directory: web
+      - name: write SvelteKit's tsconfig (npm ci --ignore-scripts does not), which the terminal proof's build reads
+        run: npx svelte-kit sync
+        working-directory: web
       - name: install the browsers
         # One plain install: a retry cannot help against a slow apt mirror (the first
         # attempt's apt-get keeps the dpkg lock and its partial downloads), so the job's
@@ -723,7 +726,7 @@ jobs:
           fi
       - name: go test -race -tags integration
         # Only packages that have integration-tagged tests; add new ones here.
-        # internal/deploy: its Docker tests are one part, in order; the others run beside them.
+        # internal/deploy: its Docker tests run first, alone and in order; the others in parts after them.
         run: |
           go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/...
           .github/scripts/split-tests.sh ./internal/deploy 4 integration

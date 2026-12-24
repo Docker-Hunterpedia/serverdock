@@ -14,7 +14,8 @@ func TestEveryExistingSealSiteRegisters(t *testing.T) {
 		aad, table, column string
 		parts              []string
 	}{
-		{targetAAD, "backup_target", "secret", nil},
+		{legacyAAD, "backup_target", "secret", nil},
+		{targetSecretAAD(7), "backup_targets", "secret", []string{"7"}},
 	} {
 		col, ok := secretbox.MatchColumn(c.aad)
 		if !ok || col.Table != c.table || col.Column != c.column {

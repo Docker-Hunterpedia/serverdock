@@ -5,8 +5,9 @@
 #   split-tests.sh PACKAGE_DIR PARTS [TAG]
 #
 # The tests of files built only with TAG (the ones with a real Docker) share a daemon and its
-# ports, so they stay together, one after another, in the first part; every other test goes
-# round the rest. A test that is listed and printed no result fails the run, so none is lost.
+# ports, and some measure dropped connections under load: they run first, alone, one after
+# another. Every other test goes round the parts. A test that is listed and printed no result
+# fails the run, so none is lost.
 set -euo pipefail
 
 if [ "$#" -lt 2 ]; then
@@ -27,19 +28,23 @@ if [ -n "$tag" ]; then
 	# shellcheck disable=SC2086 # a list of file names of this repository, none with a space
 	[ -z "$files" ] || sed -nE 's/^func ((Test|Fuzz|Example)[A-Za-z0-9_]*)\(.*/\1/p' $files | sort -u >"$work/tagged"
 fi
-if [ -s "$work/tagged" ] && [ "$parts" -gt 1 ]; then
-	grep -Fxf "$work/tagged" "$work/all" >"$work/list0"
-	grep -vFxf "$work/tagged" "$work/all" | awk -v n="$((parts - 1))" -v w="$work" '{print > (w "/list" (NR % n + 1))}'
+first="" # the part that runs alone
+if [ -s "$work/tagged" ]; then
+	first=$work/list0
+	grep -Fxf "$work/tagged" "$work/all" >"$first"
+	grep -vFxf "$work/tagged" "$work/all" | awk -v n="$parts" -v w="$work" '{print > (w "/list" (NR % n + 1))}'
 else
 	awk -v n="$parts" -v w="$work" '{print > (w "/list" (NR % n))}' "$work/all"
 fi
 
-for list in "$work"/list*; do
-	(
-		code=0
-		"$work/tests" -test.v -test.timeout 20m -test.run "^($(paste -sd'|' "$list"))\$" >"$list.log" 2>&1 || code=$?
-		echo "$code" >"$list.code"
-	) &
+part() {
+	local code=0
+	"$work/tests" -test.v -test.timeout 20m -test.run "^($(paste -sd'|' "$1"))\$" >"$1.log" 2>&1 || code=$?
+	echo "$code" >"$1.code"
+}
+[ -z "$first" ] || part "$first"
+for list in "$work"/list*[0-9]; do
+	[ "$list" = "$first" ] || part "$list" &
 done
 wait
 

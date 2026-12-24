@@ -305,11 +305,28 @@ test('removing a rule that others need asks and then removes it, loading once', 
 });
 
 test('the result of a change is on screen where the focus goes', async ({ page, server, admin }) => {
+	// Stands for a server that answers before the browser reports that a dialog was closed: it does so in a later task.
+	await page.addInitScript(() => {
+		addEventListener(
+			'close',
+			(e) => {
+				if (!e.isTrusted || !(e.target instanceof HTMLDialogElement)) return;
+				e.stopImmediatePropagation();
+				const dialog = e.target;
+				setTimeout(() => dialog.dispatchEvent(new Event('close')), 1500);
+			},
+			true
+		);
+	});
 	await open(page, server, admin);
 	const onScreen = async (words: string) => {
 		await expect(status(page)).toContainText(words);
 		await expect(status(page)).toBeFocused();
 		await expect(status(page)).toBeInViewport({ ratio: 1 });
+	};
+	const stays = async () => {
+		await page.waitForTimeout(1800);
+		await expect(status(page)).toBeFocused();
 	};
 	await page.getByRole('button', { name: 'Save protection' }).click();
 	await onScreen('Saved.');
@@ -322,6 +339,7 @@ test('the result of a change is on screen where the focus goes', async ({ page, 
 	await dialog.getByLabel('Addresses or ranges').fill('198.51.100.7');
 	await dialog.getByRole('button', { name: 'Save rule' }).click();
 	await onScreen('Saved the rule office.');
+	await stays();
 	await page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Remove rule' }).click();
 	await onScreen('Removed the rule office.');

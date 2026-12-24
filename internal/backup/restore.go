@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"time"
 
@@ -25,7 +26,7 @@ func (d *Deps) queueRestore(ctx context.Context, c actions.Call, in RestoreIn) (
 	if err != nil {
 		return QueuedOut{}, err
 	}
-	if err := d.needTarget(ctx); err != nil {
+	if err := d.needTarget(ctx, info.ServiceID); err != nil {
 		return QueuedOut{}, err
 	}
 	var state string
@@ -38,7 +39,7 @@ func (d *Deps) queueRestore(ctx context.Context, c actions.Call, in RestoreIn) (
 		return QueuedOut{}, err
 	}
 	if state == "missing" {
-		return QueuedOut{}, actions.Conflict("backup %d is gone from the S3 target (removed outside ServerDock, or the target changed): it cannot be restored", in.Backup)
+		return QueuedOut{}, actions.Conflict("backup %d is gone from its backup target (removed outside ServerDock, or the target changed): it cannot be restored", in.Backup)
 	}
 	if state != "verified" {
 		return QueuedOut{}, actions.Conflict("backup %d is %s: only a verified backup can be restored", in.Backup, state)
@@ -89,7 +90,7 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 	}
 	// 0. The copy must still be in the bucket: a missing one fails fast, before a pre-restore
 	// backup is taken for nothing.
-	if r.copyGone(ctx, b.key) {
+	if r.copyGone(ctx, p.Backup, b.key) {
 		// A copy taken before the target was last saved may simply be at the old bucket:
 		// the restore fails the same way, but the row is left alone.
 		if r.sinceTarget(ctx, p.Backup) {
@@ -107,7 +108,7 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 		return runOut{Restore: rid, State: "failed"}, errors.New(msg)
 	}
 	// 2. The restore.
-	pp, err := r.prepare(ctx, p.Service)
+	pp, err := r.prepare(ctx, p.Service, 0)
 	if err != nil {
 		msg := "nothing was restored: " + err.Error()
 		finish("failed", msg)
@@ -120,13 +121,18 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 	}
 	// The data key is in the object's header, sealed by the master key, which only the
 	// control plane holds: it reads the header here and unseals the key for the op.
+	from, err := d.targetOf(ctx, p.Backup) // the copy may be elsewhere than new ones go
+	if err != nil {
+		finish("failed", "nothing was restored: "+err.Error())
+		return runOut{Restore: rid, State: "failed"}, err
+	}
 	open := r.openKey
 	if r.openKeyFn != nil {
 		open = r.openKeyFn
 	}
-	dataKey, err := open(ctx, pp.target, b.key)
+	dataKey, err := open(ctx, from, b.key)
 	var se *stream.StatusError
-	if errors.As(err, &se) && se.Status == http.StatusNotFound {
+	if errors.Is(err, fs.ErrNotExist) || errors.As(err, &se) && se.Status == http.StatusNotFound {
 		r.markMissing(context.WithoutCancel(ctx), p.Backup)
 		finish("failed", "nothing was restored: "+MissingNotice)
 		return runOut{Restore: rid, State: "failed"}, errors.New(MissingNotice)
@@ -135,7 +141,7 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 		finish("failed", "nothing was restored: "+r.clean(pp, err))
 		return runOut{Restore: rid, State: "failed"}, err
 	}
-	_, err = d.Ops.BackupRestore(ctx, agentops.BackupArgs{Container: pp.container, Service: p.Service, Target: pp.target.S3Target, Key: b.key,
+	_, err = d.Ops.BackupRestore(ctx, agentops.BackupArgs{Container: pp.container, Service: p.Service, Target: from.Args, Key: b.key,
 		DataKey: base64.StdEncoding.EncodeToString(dataKey), Dump: spec, DumpBytes: b.dump, DumpSHA256: b.sha, RawBytes: b.raw})
 	if err != nil {
 		msg := fmt.Sprintf("the restore failed and the database may be partly restored; backup %d (taken just before) can bring it back: %s", pre, r.clean(pp, err))
@@ -155,8 +161,8 @@ var errWrongKey = errors.New("the backup's data key cannot be opened with this m
 // openKey reads the header of a backup object and unseals its data key with the
 // master key. Only the first few hundred bytes are read.
 func (r *Runner) openKey(ctx context.Context, t target, key string) ([]byte, error) {
-	if r.d.S3Dial == nil || r.d.Box == nil {
-		return nil, errors.New("S3 or the master key is not available")
+	if r.d.Box == nil {
+		return nil, errors.New("the master key is not loaded")
 	}
 	s, err := r.d.openTarget(t)
 	if err != nil {
