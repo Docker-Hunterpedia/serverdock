@@ -57,7 +57,9 @@ func TestEveryServiceFieldIsCompared(t *testing.T) {
 	// Name is which service it is; DependsOn is the order of the deploys, not a setting.
 	// Ports are what the web port (ContainerPort, PublicPort) is picked from; the others are
 	// only suggested.
-	skip := map[string]bool{"Unset": true, "Name": true, "DependsOn": true, "Ports": true}
+	// NotPasted, Needed and Written say what an unpasted env_file leaves open; the variables
+	// themselves are in Env.
+	skip := map[string]bool{"NotPasted": true, "Needed": true, "Written": true, "Unset": true, "Name": true, "DependsOn": true, "Ports": true}
 	base := Service{StopGraceS: -1}
 	typ := reflect.TypeOf(base)
 	for i := range typ.NumField() {
@@ -136,7 +138,7 @@ func (g *rig) check(in map[string]any) CheckOut {
 func (g *rig) apply(in map[string]any, use string) (DeployOut, error) {
 	g.t.Helper()
 	chk := g.check(in)
-	in = map[string]any{"project": in["project"], "file": in["file"], "variables": in["variables"], "digest": chk.Digest}
+	in = map[string]any{"project": in["project"], "file": in["file"], "variables": in["variables"], "env_files": in["env_files"], "digest": chk.Digest}
 	var choices []Choice
 	for _, s := range chk.Services {
 		for _, c := range s.Changes {

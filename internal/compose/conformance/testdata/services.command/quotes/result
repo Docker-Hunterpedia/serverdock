@@ -1,2 +1,1 @@
-refused
-services.web.command: a command written as one string cannot use quotes: write it as a list of arguments
+works

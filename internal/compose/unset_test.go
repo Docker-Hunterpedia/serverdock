@@ -261,7 +261,7 @@ func TestEveryServiceFieldSurvivesTheRoundTrip(t *testing.T) {
 	typ := reflect.TypeOf(Service{})
 	for i := range typ.NumField() {
 		field := typ.Field(i).Name
-		if slices.Contains([]string{"Name", "DependsOn", "Ports", "Unset"}, field) {
+		if slices.Contains([]string{"Name", "DependsOn", "Ports", "Unset", "NotPasted", "Needed", "Written"}, field) {
 			continue
 		}
 		line, ok := keys[field]

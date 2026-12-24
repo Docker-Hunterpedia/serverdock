@@ -115,6 +115,14 @@ func TestIntegrationComposeSameReading(t *testing.T) {
 		cmd := exec.Command("docker", "compose", "-f", file, "-p", "shop", "config", "--format", "json")
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")} // no variables of the shell
 		out, err := cmd.Output()
+		// The one form ServerDock takes and Compose does not: an environment with nothing in
+		// it (plan 0044, B6). The line fails when Compose starts to take it too.
+		if name == "services.environment/empty" {
+			if err == nil {
+				t.Errorf("%s: Compose reads it now: compare it like the others", name)
+			}
+			continue
+		}
 		if err != nil {
 			t.Errorf("%s: docker compose does not read what ServerDock accepts: %v", name, err)
 			continue
@@ -128,7 +136,29 @@ func TestIntegrationComposeSameReading(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		st := mustLoad(t, string(body))
+		// The lines of the case's env files, as a person would paste them.
+		var pasted []EnvFile
+		envs, err := filepath.Glob(filepath.Join(filepath.Dir(file), "*.env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range envs {
+			lines, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := EnvFile{Path: filepath.Base(path)}
+			for _, line := range strings.Fields(string(lines)) {
+				name, value, _ := strings.Cut(line, "=")
+				f.Vars = append(f.Vars, Var{Name: name, Value: value})
+			}
+			pasted = append(pasted, f)
+		}
+		st, err := Load(Inline(body), "shop", nil, pasted...)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
 		compared++
 		if len(st.Services) != len(theirs.Services) {
 			t.Errorf("%s: %d services, Docker reads %d", name, len(st.Services), len(theirs.Services))
@@ -204,7 +234,7 @@ func TestIntegrationComposeSameReading(t *testing.T) {
 			same("depends_on", slices.Sorted(slices.Values(s.DependsOn)), slices.Sorted(maps.Keys(d.DependsOn)))
 			h := d.Healthcheck
 			// ServerDock leaves out a check that is turned off or that no deploy could wait for.
-			left := h == nil || h.Disable || len(h.Test) == 1 && h.Test[0] == "NONE" ||
+			left := h == nil || h.Disable || len(h.Test) == 0 || len(h.Test) == 1 && h.Test[0] == "NONE" ||
 				(policy.HealthCheck{IntervalS: seconds(h.Interval, policy.MinHealthIntervalS), TimeoutS: seconds(h.Timeout, 1)}).GateS() > policy.MaxHealthTimeoutS
 			if left || s.Healthcheck == nil {
 				same("healthcheck left out", s.Healthcheck == nil, left)
@@ -219,4 +249,39 @@ func TestIntegrationComposeSameReading(t *testing.T) {
 		t.Fatalf("only %d cases were compared: has the suite shrunk?", compared)
 	}
 	t.Logf("%d cases read alike", compared)
+}
+
+// Command strings are split as Compose splits them.
+func TestIntegrationComposeWords(t *testing.T) {
+	var file strings.Builder
+	file.WriteString("services:\n")
+	names := map[string]string{}
+	for i, in := range slices.Sorted(maps.Keys(wordCases)) {
+		name := fmt.Sprintf("s%d", i)
+		names[name] = in
+		quoted, err := json.Marshal(strings.ReplaceAll(in, "$", "$$"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&file, "  %s:\n    image: nginx\n    command: %s\n", name, quoted)
+	}
+	path := filepath.Join(t.TempDir(), "compose.yaml")
+	if err := os.WriteFile(path, []byte(file.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("docker", "compose", "-f", path, "-p", "shop", "config", "--format", "json")
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var theirs dockerConfig
+	if err := json.Unmarshal(out, &theirs); err != nil {
+		t.Fatal(err)
+	}
+	for name, in := range names {
+		if got := plain(theirs.Services[name].Command); !slices.Equal(got, wordCases[in]) {
+			t.Errorf("%q: Docker reads %q, ServerDock %q", in, got, wordCases[in])
+		}
+	}
 }

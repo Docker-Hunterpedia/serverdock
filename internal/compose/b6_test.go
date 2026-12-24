@@ -1,0 +1,253 @@
+package compose
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// wordCases are command strings as the integration test also gives them to Compose.
+var wordCases = map[string][]string{
+	`nginx -g "daemon off;"`:               {"nginx", "-g", "daemon off;"},
+	`sh -c 'echo "a b" x\y' --p="q r"s ''`: {"sh", "-c", `echo "a b" x\y`, "--p=q rs", ""},
+	`a "x\ny\\ \"q\" \z" b\ c 'd\e' f\ng`:  {"a", "x\ny\\ \"q\" z", "b c", `d\e`, "f\ng"},
+	"a\t\tb\n c  ":                         {"a", "b", "c"},
+	`run $(NAME) "$(B)" x$(C)y`:            {"run", "$(NAME)", "$(B)", "x$(C)y"},
+	`a b#c 'd#' "#e" \#f`:                  {"a", "b#c", "d#", "#e", "#f"},
+	`a "" '' b=""`:                         {"a", "", "", "b="},
+	`a ';&|<>()' "\t"`:                     {"a", ";&|<>()", "\t"},
+}
+
+func TestSplitWords(t *testing.T) {
+	for in, want := range wordCases {
+		if got, err := splitWords(in); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q: %q %v, want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"a ; b", "a && b", "a|b", "a > f", "a < f", "a `b`", "(a)", "a )", "a $(b c)", "a $(", "a #b", "a ''#b"} {
+		if got, err := splitWords(in); err != errShell {
+			t.Errorf("%q: %q %v", in, got, err)
+		}
+	}
+	for _, in := range []string{`a "b`, "a 'b", `a b\`} {
+		if got, err := splitWords(in); err != errQuote {
+			t.Errorf("%q: %q %v", in, got, err)
+		}
+	}
+}
+
+// A secret is not written into a command, however the string quotes it.
+func TestQuotedCommandTakesNoSecret(t *testing.T) {
+	refused(t, "services:\n  a:\n    image: nginx:1\n    command: run \"--pw=${PW}\"\n", "services.a.command", "secret variable",
+		Var{Name: "PW", Value: "secretsecret", Secret: true})
+}
+
+const envStack = `
+services:
+  web:
+    image: nginx:1.27
+    env_file: [./.env, more.env]
+    environment: {WINS: environment, BARE: null}
+  worker:
+    image: nginx:1.27
+    env_file: .env
+  cache:
+    image: redis:7
+`
+
+func envFiles() []EnvFile {
+	return []EnvFile{
+		{Path: ".env", Vars: []Var{{Name: "ONLY", Value: "a"}, {Name: "BOTH", Value: "a"}, {Name: "WINS", Value: "a"}, {Name: "BARE", Value: "a"},
+			{Name: "TOKEN", Value: "hunter2hunter2", Secret: true}}},
+		{Path: "more.env", Vars: []Var{{Name: "BOTH", Value: "b"}}},
+	}
+}
+
+func envOf(s Service) map[string]EnvVar {
+	out := map[string]EnvVar{}
+	for _, e := range s.Env {
+		out[e.Name] = e
+	}
+	return out
+}
+
+func TestPastedEnvFiles(t *testing.T) {
+	st, err := Load(Inline(envStack), "shop", []Var{{Name: "BARE", Value: "request"}}, envFiles()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]Service{}
+	for _, s := range st.Services {
+		by[s.Name] = s
+	}
+	web, worker := envOf(by["web"]), envOf(by["worker"])
+	for name, want := range map[string]string{"ONLY": "a", "BOTH": "b", "WINS": "environment", "BARE": "request", "TOKEN": "hunter2hunter2"} {
+		if web[name].Value != want {
+			t.Errorf("web %s: %q, want %q", name, web[name].Value, want)
+		}
+	}
+	if !web["TOKEN"].Secret || web["ONLY"].Secret {
+		t.Error("the secret flag is not kept")
+	}
+	if worker["BOTH"].Value != "a" || worker["WINS"].Value != "a" {
+		t.Errorf("worker: %v", worker)
+	}
+	if len(by["cache"].Env) != 0 {
+		t.Errorf("a service that names no file got variables: %v", by["cache"].Env)
+	}
+	// A name without a value under environment wins too: the file's is not used.
+	st, err = Load(Inline(envStack), "shop", nil, envFiles()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range st.Services {
+		if _, ok := envOf(s)["BARE"]; ok && s.Name == "web" {
+			t.Error("web BARE comes from the file")
+		}
+	}
+	// Pasted values fill nothing into ${...}, and a $ in them is said to stay.
+	st, err = Load(Inline("services:\n  a:\n    image: \"nginx:${TAG-1.27}\"\n    env_file: .env\n"), "shop", nil,
+		EnvFile{Path: ".env", Vars: []Var{{Name: "TAG", Value: "9"}, {Name: "P", Value: "x$TAG"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Services[0].Image != "nginx:1.27" || envOf(st.Services[0])["P"].Value != "x$TAG" {
+		t.Errorf("%+v", st.Services[0])
+	}
+	if !slices.ContainsFunc(st.Notes, func(n Note) bool { return n.Path == "env_file..env.P" }) {
+		t.Errorf("%v", st.Notes)
+	}
+}
+
+func TestPastedEnvFilesRefused(t *testing.T) {
+	const file = "services:\n  a:\n    image: nginx:1\n    env_file: .env\n"
+	for want, f := range map[string]EnvFile{
+		"no service of the file names this": {Path: "other.env"},
+		"at least":                          {Path: ".env", Vars: []Var{{Name: "S", Value: "short", Secret: true}}},
+		"reserved":                          {Path: ".env", Vars: []Var{{Name: "SD_X", Value: "1"}}},
+		"needs the name":                    {Path: ""},
+	} {
+		_, err := Load(Inline(file), "shop", nil, f)
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "short") && want != "at least" {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+	long := strings.Repeat("x", 300)
+	refused(t, "services:\n  a:\n    image: nginx:1\n    env_file: "+long+"\n", "services.a.env_file", "not a file name")
+	refused(t, "services:\n  a:\n    image: nginx:1\n    env_file: [["+"x]]\n", "services.a.env_file[0]", "single value")
+	refused(t, "services:\n  a:\n    image: nginx:1\n    env_file: [{required: false}]\n", "services.a.env_file[0]", "needs a path")
+	for name, in := range map[string]StackIn{
+		"a file twice":     {EnvFiles: []EnvFileIn{{Path: ".env"}, {Path: "./.env"}}},
+		"a variable twice": {EnvFiles: []EnvFileIn{{Path: ".env", Variables: []VarIn{{Name: "A"}, {Name: "A"}}}}},
+		"too much":         {EnvFiles: []EnvFileIn{{Path: ".env", Variables: []VarIn{{Name: "A", Value: strings.Repeat("x", maxPastedBytes)}}}}},
+	} {
+		in.Project, in.File = "shop", file
+		if err := in.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func pasted(file string, files map[string][]map[string]any) map[string]any {
+	in := stack(file)
+	list := []map[string]any{}
+	for path, vars := range files {
+		list = append(list, map[string]any{"path": path, "variables": vars})
+	}
+	in["env_files"] = list
+	return in
+}
+
+// A new service needs the required file; an app that exists keeps what it has without it.
+func TestEnvFileOnApply(t *testing.T) {
+	const file = "services:\n  web:\n    image: nginx:1.27\n    env_file: .env\n    environment: {PLAIN: x}\n"
+	g := newRig(t)
+	out := g.must("compose.check", stack(file)).(CheckOut)
+	if out.OK || len(out.EnvFiles) != 1 || out.EnvFiles[0].Path != ".env" || !out.EnvFiles[0].Required || !slices.Equal(out.EnvFiles[0].Services, []string{"web"}) {
+		t.Fatalf("%+v", out)
+	}
+	if len(out.Problems) != 1 || out.Problems[0].Path != "env_file..env" || !strings.Contains(out.Problems[0].Reason, "paste its lines") {
+		t.Fatalf("%+v", out.Problems)
+	}
+	if _, err := g.call(admin(), "compose.deploy", stack(file)); err == nil {
+		t.Fatal("created without the file")
+	}
+	files := map[string][]map[string]any{".env": {{"name": "TOKEN", "value": "hunter2hunter2", "secret": true}, {"name": "A", "value": "1"}}}
+	chk := g.check(pasted(file, files))
+	if _, err := g.apply(pasted(file, files), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	if g.env("shop/web", "TOKEN") != "hunter2hunter2" || g.env("shop/web", "A") != "1" {
+		t.Fatal("the pasted variables are not on the app")
+	}
+
+	again := g.check(stack(file))
+	equal(t, changes(again), "web env.A keep", "web env.TOKEN keep")
+	for _, c := range again.Services[0].Changes {
+		if c.Note != ".env was not pasted; the app keeps its own" || !slices.Equal(c.Options, []string{UseKeep, UseFile}) {
+			t.Errorf("%+v", c)
+		}
+	}
+	b, _ := json.Marshal([]any{chk, again})
+	var audit string
+	if err := g.st.R.QueryRow(`SELECT group_concat(args_json, '|') FROM audit_log`).Scan(&audit); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b)+audit, "hunter2") {
+		t.Fatal("a pasted secret is shown or recorded")
+	}
+	if !strings.Contains(audit, "env_file_names") || !strings.Contains(audit, `"TOKEN"`) {
+		t.Errorf("the names are not recorded: %s", audit)
+	}
+	if _, err := g.apply(stack(file), UseKeep); err != nil {
+		t.Fatal(err)
+	}
+	if g.env("shop/web", "TOKEN") != "hunter2hunter2" || g.env("shop/web", "A") != "1" {
+		t.Fatal("an apply without the file changed the app's variables")
+	}
+	// The record still knows what the file said: pasting it again asks nothing.
+	equal(t, changes(g.check(pasted(file, files))))
+
+	// Removing them is a choice.
+	in := stack(file)
+	chk = g.check(in)
+	in["digest"], in["choices"] = chk.Digest, []Choice{{Service: "web", Setting: "env.A", Use: UseFile}}
+	g.must("compose.deploy", in)
+	if g.env("shop/web", "A") != "" || g.env("shop/web", "TOKEN") != "hunter2hunter2" {
+		t.Fatal("the choice is not what happened")
+	}
+}
+
+// What cannot be said of a stack without its file is not guessed: a deleted service is not
+// created empty, and an optional file asks for nothing.
+func TestEnvFileMissingElsewhere(t *testing.T) {
+	const file = "services:\n  web:\n    image: nginx:1.27\n    env_file: .env\n  db:\n    image: redis:7\n    env_file: {path: opt.env, required: false}\n"
+	g := newRig(t)
+	files := map[string][]map[string]any{".env": {{"name": "A", "value": "1"}}}
+	if _, err := g.apply(pasted(file, files), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	g.sql(`DELETE FROM services WHERE name = 'web'`)
+	chk := g.check(stack(file))
+	c := change1(t, chk, sService)
+	if !slices.Equal(c.Options, []string{UseKeep}) || !strings.Contains(c.Note, "paste .env") {
+		t.Fatalf("%+v", c)
+	}
+	if !slices.ContainsFunc(chk.Notes, func(n Note) bool { return strings.Contains(n.Text, "opt.env was not pasted") }) {
+		t.Errorf("%v", chk.Notes)
+	}
+}
+
+func TestSmallFormsOfB6(t *testing.T) {
+	st := mustLoad(t, "services:\n  a:\n    image: nginx:1\n    volumes: [\"d:/data/:Z,rw\"]\nvolumes:\n  d:\n")
+	if v := st.Services[0].Volumes[0]; v.Target != "/data" || v.ReadOnly {
+		t.Errorf("%+v", v)
+	}
+	for _, target := range []string{"/x/../proc", "/sys/", "/a/..", "//dev//shm"} {
+		refused(t, "services:\n  a:\n    image: nginx:1\n    volumes: [\"d:"+target+"\"]\nvolumes:\n  d:\n", "services.a.volumes[0]", "the target")
+	}
+	refused(t, "services:\n  a:\n    image: nginx:1\n    volumes: [\"d:/d:ro,rw\"]\nvolumes:\n  d:\n", "services.a.volumes[0]", "once")
+	refused(t, "services:\n  a:\n    image: nginx:1\n    volumes: [\"d:/d:z,nocopy\"]\nvolumes:\n  d:\n", "services.a.volumes[0]", "nocopy")
+	refused(t, "services:\n  my_db:\n    image: nginx:1\n", "services.my_db", "rename it and every place that names it")
+}

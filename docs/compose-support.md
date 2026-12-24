@@ -42,7 +42,8 @@ A key below a refused one is not listed.
 | `services.cgroup` | refused | refused | services.web.cgroup: a service cannot choose its cgroup namespace |
 | `services.cgroup_parent` | refused | refused | services.web.cgroup_parent: a service cannot choose its cgroup parent |
 | `services.command` | list | works |  |
-| `services.command` | quotes | refused | services.web.command: a command written as one string cannot use quotes: write it as a list of arguments |
+| `services.command` | quotes | works |  |
+| `services.command` | shell | refused | services.web.command: this needs a shell: write the command as a list |
 | `services.command` | string | works |  |
 | `services.configs` | refused | refused | services.web.configs: configs are not supported: pass values as variables |
 | `services.container_name` | ok | noted | services.web.container_name: no effect: ServerDock names containers itself, and services reach each other by the service's name |
@@ -88,7 +89,12 @@ A key below a refused one is not listed.
 | `services.domainname` | refused | refused | services.web.domainname: not supported by ServerDock |
 | `services.entrypoint` | empty | refused | services.web.entrypoint: an empty entrypoint is not supported: leave the key out to keep the image's own |
 | `services.entrypoint` | list | works |  |
-| `services.env_file` | refused | refused | services.web.env_file: env_file: this stack was pasted or uploaded, so it has no project directory: files it names cannot be read (git sources arrive with M5) |
+| `services.env_file` | remote | refused | services.web.env_file: env_file https://example.com/.env is a remote reference: ServerDock never fetches Compose files from the network |
+| `services.env_file` | works | works |  |
+| `services.env_file.format` | raw | refused | services.web.env_file[0].format: not supported: only NAME=value lines are read |
+| `services.env_file.path` | long | works |  |
+| `services.env_file.required` | optional | works | services.web.env_file: a.env was not pasted: it is optional, so nothing comes from it |
+| `services.environment` | empty | noted | services.web.environment: empty: no variables |
 | `services.environment` | list | works |  |
 | `services.environment` | mapping | works |  |
 | `services.expose` | ok | works |  |
@@ -98,6 +104,7 @@ A key below a refused one is not listed.
 | `services.gpus` | refused | refused | services.web.gpus: host devices cannot be passed into a container |
 | `services.group_add` | refused | refused | services.web.group_add: not supported by ServerDock |
 | `services.healthcheck` | command | works |  |
+| `services.healthcheck` | no-test | noted | services.web.healthcheck: not used: without a test the image's own check stays as it is, and a deploy does not wait for it |
 | `services.healthcheck` | none | noted | services.web.healthcheck.test: no effect: a deploy waits for a health check only when the file gives one |
 | `services.healthcheck` | shell | works |  |
 | `services.healthcheck` | too-slow | noted | services.web.healthcheck: not set, and the deploy does not wait for it: its interval and timeout need 635s, and a deploy waits at most 600s |
@@ -199,7 +206,9 @@ A key below a refused one is not listed.
 | `services.uts` | refused | refused | services.web.uts: a service cannot share the host's UTS namespace |
 | `services.volumes` | anonymous | works | services.web.volumes[0]: a volume without a name: it is called web-var-cache-nginx here, and is kept between applies |
 | `services.volumes` | bind | refused | services.web.volumes[0]: bind mounts are not allowed in a stack: a host path can take over the host (use a named volume) |
+| `services.volumes` | clean-target | works | services.web.volumes[0]: read as /data/sub |
 | `services.volumes` | named | works |  |
+| `services.volumes` | selinux | works | services.web.volumes[0]: z is not applied: ServerDock mounts without an SELinux relabel |
 | `services.volumes` | socket | refused | services.web.volumes[0]: the Docker socket cannot be mounted: it gives full control of the host |
 | `services.volumes.bind` | refused | refused | services.web.volumes[0].bind: bind mounts are not allowed in a stack: a host path or the Docker socket can take over the host |
 | `services.volumes.consistency` | refused | refused | services.web.volumes[0].consistency: not supported by ServerDock |

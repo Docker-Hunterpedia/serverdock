@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	pathpkg "path"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,7 +44,7 @@ var denied = map[string]string{
 	"oom_kill_disable":    "the out-of-memory killer cannot be turned off",
 	"privileged_mode":     "privileged containers can take over the host",
 	"build":               "building an image is not part of a stack: deploy it from Git as its own service, and name an image here",
-	"env_file":            "", // judged by fileRefs
+	"env_file":            "", // judged by serviceFiles
 	"extends":             "", // judged by fileRefs
 	"configs":             "configs are not supported: pass values as variables",
 	"secrets":             "secrets are not supported: pass secret values as secret variables",
@@ -60,14 +61,19 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 	base := "services." + name
 	svc := Service{Name: name, StopGraceS: -1}
 	if err := policy.ValidateName(name); err != nil {
-		l.bad(base, "the service name: %v", err)
+		hint := ""
+		if strings.ContainsFunc(name, func(r rune) bool { return r == '_' || r >= 'A' && r <= 'Z' }) {
+			hint = ". Other services reach it by this name, so it is not renamed for you: rename it and every place that names it"
+		}
+		l.bad(base, "the service name: %v%s", err, hint)
 	}
 	ps, ok := l.pairs(base, n)
 	if !ok {
 		return svc, false
 	}
 	before := len(l.problems)
-	l.unset = map[string][]string{}
+	l.unset, l.written = map[string][]string{}, map[string]bool{}
+	var uses []fileUse
 	var expose []int
 	var health *yaml.Node
 	for _, p := range ps {
@@ -183,7 +189,9 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 			l.labels(path, v)
 		case "logging":
 			l.logging(path, v)
-		case "env_file", "extends":
+		case "env_file":
+			uses = l.serviceFiles(path, name, v)
+		case "extends":
 			l.fileRefs(path, v, key)
 		default:
 			if text, ok := noted[key]; ok {
@@ -198,6 +206,7 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 			l.lacks(l.ip.missing[used:], keySettings[key]...)
 		}
 	}
+	l.withFiles(base, &svc, uses)
 	if svc.Image == "" {
 		if !slices.ContainsFunc(ps, func(p [2]*yaml.Node) bool { return p[0].Value == "build" }) {
 			l.bad(base+".image", "every service needs an image")
@@ -248,10 +257,10 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 	if len(svc.Env) > policy.MaxEnvVars {
 		l.bad(base+".environment", "at most %d variables", policy.MaxEnvVars)
 	}
-	l.refs(base+".command", "the command", svc.Command, svc.Env)
-	l.refs(base+".entrypoint", "the entrypoint", svc.Entrypoint, svc.Env)
+	l.refs(base+".command", "the command", svc.Command, svc.Env, svc.Needed)
+	l.refs(base+".entrypoint", "the entrypoint", svc.Entrypoint, svc.Env, svc.Needed)
 	if h := svc.Healthcheck; h != nil {
-		l.refs(base+".healthcheck.test", "the health check", h.Command, svc.Env)
+		l.refs(base+".healthcheck.test", "the health check", h.Command, svc.Env, svc.Needed)
 	}
 	if svc.Replicas > 1 && slices.ContainsFunc(svc.Volumes, func(v Volume) bool { return !v.ReadOnly }) {
 		l.bad(base+".deploy.replicas", "a service with a writable volume runs one copy: two containers must not write to it")
@@ -297,7 +306,8 @@ func (l *loader) lacks(names []string, settings ...string) {
 }
 
 // refs checks an argv and that every $(NAME) in it is one of the service's variables.
-func (l *loader) refs(path, what string, argv []string, env []EnvVar) {
+// A variable may come from a required env_file that is not pasted yet (needed).
+func (l *loader) refs(path, what string, argv []string, env []EnvVar, needed []string) {
 	if len(argv) == 0 {
 		return
 	}
@@ -307,15 +317,13 @@ func (l *loader) refs(path, what string, argv []string, env []EnvVar) {
 	}
 	refs, _ := policy.CommandRefs(argv)
 	for _, r := range refs {
-		if !slices.ContainsFunc(env, func(e EnvVar) bool { return e.Name == r }) {
+		if len(needed) == 0 && !slices.ContainsFunc(env, func(e EnvVar) bool { return e.Name == r }) {
 			l.bad(path, "%s uses $(%s), which is not in the service's environment", what, clip(r, 60))
 		}
 	}
 }
 
-// command reads a list (argv) or a string, which is split on spaces with no shell
-// quoting rules: a string with a quote is refused so nothing is split differently from
-// what the author meant.
+// command reads a list (argv), or a string that is split as Compose splits it (splitWords).
 func (l *loader) command(path string, n *yaml.Node, what string) []string {
 	n = l.deref(n)
 	var out []string
@@ -327,11 +335,11 @@ func (l *loader) command(path string, n *yaml.Node, what string) []string {
 		if !ok {
 			return nil
 		}
-		if strings.ContainsAny(s, `"'\`) {
-			l.bad(path, "%s written as one string cannot use quotes: write it as a list of arguments", article(what))
+		var err error
+		if out, err = splitWords(s); err != nil {
+			l.bad(path, "%v", err)
 			return nil
 		}
-		out = strings.Fields(s)
 	case yaml.SequenceNode:
 		for i, c := range n.Content {
 			s, sec, ok := l.scalar(fmt.Sprintf("%s[%d]", path, i), c)
@@ -356,17 +364,15 @@ func (l *loader) command(path string, n *yaml.Node, what string) []string {
 	return out
 }
 
-func article(what string) string {
-	if what == "entrypoint" {
-		return "an entrypoint"
-	}
-	return "a " + what
-}
-
 func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 	n = l.deref(n)
+	if n.Kind == yaml.ScalarNode && n.Tag == "!!null" {
+		l.note(path, "empty: no variables")
+		return nil
+	}
 	var out []EnvVar
 	add := func(p, name, value string, secret, has bool) {
+		l.written[name] = true
 		if err := policy.ValidateEnvName(name); err != nil {
 			l.bad(p, "%v", err)
 			return
@@ -671,13 +677,7 @@ func (l *loader) mounts(path, svc string, n *yaml.Node) []Volume {
 			case 2, 3:
 				source, target = parts[0], parts[1]
 				if len(parts) == 3 {
-					switch parts[2] {
-					case "ro":
-						ro = true
-					case "rw":
-					default:
-						l.bad(p, "the mount option %s is not supported", clip(parts[2], 20))
-					}
+					ro = l.mountOptions(p, parts[2])
 				}
 			default:
 				l.bad(p, "not a volume mount")
@@ -702,6 +702,11 @@ func (l *loader) mounts(path, svc string, n *yaml.Node) []Volume {
 			l.bad(p, "the volume %s is not declared under the top-level volumes", clip(source, 40))
 			continue
 		}
+		// Cleaned first, then judged: "/data/" is "/data", and "/x/../proc" is still /proc.
+		if clean := pathpkg.Clean(target); strings.HasPrefix(target, "/") && clean != target {
+			l.note(p, "read as %s", clip(clean, 80))
+			target = clean
+		}
 		if err := policy.ValidateMountTarget(target); err != nil {
 			l.bad(p, "the target: %v", err)
 			continue
@@ -720,6 +725,26 @@ func (l *loader) mounts(path, svc string, n *yaml.Node) []Volume {
 		out = append(out, Volume{Name: l.volumes[source], Target: target, ReadOnly: ro})
 	}
 	return out
+}
+
+// mountOptions reads the third part of a short mount, "ro,z".
+func (l *loader) mountOptions(path, s string) (ro bool) {
+	access := 0
+	for _, o := range strings.Split(s, ",") {
+		switch o {
+		case "ro", "rw":
+			ro = o == "ro"
+			access++
+		case "z", "Z":
+			l.note(path, "%s is not applied: ServerDock mounts without an SELinux relabel", o)
+		default:
+			l.bad(path, "the mount option %s is not supported", clip(o, 20))
+		}
+	}
+	if access > 1 {
+		l.bad(path, "a mount is ro or rw, once")
+	}
+	return ro
 }
 
 // anonymousName is the name of a volume the file does not name: the service and the path,
@@ -1102,7 +1127,9 @@ func (l *loader) healthcheck(path string, n *yaml.Node) *policy.HealthCheck {
 		return nil
 	}
 	if !hasTest {
-		l.bad(path, "a health check needs a test: ServerDock cannot change the image's own")
+		if disabled == "" {
+			l.note(path, "not used: without a test the image's own check stays as it is, and a deploy does not wait for it")
+		}
 		return nil
 	}
 	if h.Shell == "" && len(h.Command) == 0 {

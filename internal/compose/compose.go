@@ -25,6 +25,8 @@ type Stack struct {
 	Notes []Note
 	// Suggestions are published ports that ServerDock does not open by itself.
 	Suggestions []PortSuggestion
+	// EnvFiles are the files the stack names, whose lines are pasted.
+	EnvFiles []EnvFileRef
 }
 
 // Note is one thing the person should know about a key of the file. Nothing of a file is
@@ -61,6 +63,10 @@ type Service struct {
 	Replicas         int                 // 0: not said
 	// NoNewPrivileges is security_opt ["no-new-privileges:true"], the one option allowed.
 	NoNewPrivileges bool
+	// NotPasted are the env_files of the service whose lines were not pasted, and Needed
+	// those of them it requires. Written are the names under environment, which win over
+	// every file.
+	NotPasted, Needed, Written []string
 }
 
 // EnvVar is one environment entry. Secret is true when its value used a secret
@@ -84,7 +90,11 @@ type Problem struct {
 }
 
 // Error is a refused file: every problem found, sorted by path.
-type Error struct{ Problems []Problem }
+type Error struct {
+	Problems []Problem
+	// Files are the env_files the stack names, also of a refused one: the person pastes them.
+	Files []EnvFileRef
+}
 
 func (e *Error) Error() string {
 	parts := make([]string, 0, len(e.Problems))
@@ -108,7 +118,7 @@ const (
 // Load reads, interpolates, resolves and checks a stack. project is the stack's
 // name when the file has none (it must be a valid ServerDock name either way; a file
 // name that differs from project is refused, so the file cannot redirect a deploy).
-func Load(src Source, project string, vars []Var) (*Stack, error) {
+func Load(src Source, project string, vars []Var, files ...EnvFile) (*Stack, error) {
 	data, err := src.File()
 	if err != nil {
 		return nil, err
@@ -124,7 +134,9 @@ func Load(src Source, project string, vars []Var) (*Stack, error) {
 		return nil, &Error{Problems: []Problem{{Path: "(file)", Reason: err.Error()}}}
 	}
 	l := &loader{src: src, ip: newInterpolator(vars)}
+	l.takePasted(files)
 	st := l.top(doc.Content[0], project)
+	st.EnvFiles = l.files()
 	var missing []string
 	if len(l.ip.missing) > 0 {
 		missing = slices.Compact(slices.Sorted(slices.Values(l.ip.missing)))
@@ -134,7 +146,7 @@ func Load(src Source, project string, vars []Var) (*Stack, error) {
 			l.bad("variables."+clip(name, 60), "no value was given")
 		}
 		sort.SliceStable(l.problems, func(i, j int) bool { return l.problems[i].Path < l.problems[j].Path })
-		return nil, &Error{Problems: l.problems}
+		return nil, &Error{Problems: l.problems, Files: st.EnvFiles}
 	}
 	for _, name := range missing {
 		l.note("variables."+clip(name, 60), "no value was given: it is empty where the file uses it")
@@ -161,6 +173,11 @@ type loader struct {
 	anon     map[string]bool   // names given to volumes the file does not name
 	// unset collects, for the service being read, the settings a missing variable went into.
 	unset map[string][]string
+	// pasted are the request's env_files, refFiles those the stack names.
+	pasted   map[string][]Var
+	refFiles map[string]*EnvFileRef
+	// written are the names under the environment of the service being read.
+	written map[string]bool
 }
 
 func (l *loader) bad(path, format string, a ...any) {
@@ -448,9 +465,8 @@ func (l *loader) topNetworks(n *yaml.Node) {
 	}
 }
 
-// fileRefs judges keys that name files (include, extends, env_file). A remote
-// reference is always refused; a local one needs a directory source and, for now, is
-// refused as not supported even with one (only env_file is read).
+// fileRefs judges keys that name other Compose files (include, extends). A remote
+// reference is always refused; a local one is not supported.
 func (l *loader) fileRefs(path string, n *yaml.Node, what string) {
 	refs := l.refsIn(path, n)
 	for _, r := range refs {

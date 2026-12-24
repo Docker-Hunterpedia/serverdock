@@ -283,6 +283,9 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 			if one.last != nil {
 				c := Change{Setting: sService, Kind: KindConflict, Options: []string{UseKeep, UseFile},
 					Note: "this service was deleted: create it again, empty, or leave it out"}
+				if len(svc.Needed) > 0 {
+					c.Options, c.Note = []string{UseKeep}, "this service was deleted: paste "+strings.Join(svc.Needed, ", ")+" to create it again, or leave it out"
+				}
 				if one.leftOut() {
 					c.Kind, c.Options, c.Note = KindKeep, nil, "left out, as you chose"
 				}
@@ -316,6 +319,7 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 		one.built = r.git || so.ImageRef == ""
 		one.changes = compare(one.f, one.p, one.last)
 		keepUnset(one.changes, one.p, svc.Unset)
+		keepNotPasted(one)
 		if one.built && len(one.changes) > 0 {
 			c := Change{Setting: "source", Kind: KindConflict, Options: []string{UseKeep},
 				Note: "this service is built from Git or an upload: a file cannot replace it, so nothing of it is changed"}
@@ -416,7 +420,7 @@ func (sp *stackPlan) questions(choices []Choice) (map[string]string, error) {
 }
 
 func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin) (DeployOut, error) {
-	st, err := Load(Inline(in.File), in.Project, in.vars())
+	st, err := Load(Inline(in.File), in.Project, in.vars(), in.envFiles()...)
 	if err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
@@ -846,6 +850,11 @@ func (sp *stackPlan) problems(project string, owners map[string]string) []Proble
 		name := s.svc.Name
 		if s.leftOut() || s.built {
 			continue
+		}
+		if !s.exists && s.last == nil {
+			for _, f := range s.svc.Needed {
+				out = append(out, Problem{Path: "env_file." + clip(f, 80), Reason: fmt.Sprintf("paste its lines: %s reads its variables from it", name)})
+			}
 		}
 		for _, k := range slices.Sorted(maps.Keys(s.svc.Unset)) {
 			env, ok := strings.CutPrefix(k, sEnv)

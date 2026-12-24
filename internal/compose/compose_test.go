@@ -215,7 +215,7 @@ func TestRemoteAndFileReferences(t *testing.T) {
 	refused(t, "include:\n  - https://example.com/c.yml\nservices:\n  a:\n    image: nginx:1\n", "include", "remote")
 	refused(t, "include:\n  - path: git@github.com:x/y.git\nservices:\n  a:\n    image: nginx:1\n", "include", "remote")
 	refused(t, "services:\n  a:\n    image: nginx:1\n    extends:\n      file: https://example.com/base.yml\n      service: web\n", "services.a.extends", "remote")
-	refused(t, "services:\n  a:\n    image: nginx:1\n    env_file: .env\n", "services.a.env_file", "no project directory")
+	refused(t, "services:\n  a:\n    image: nginx:1\n    env_file: https://example.com/.env\n", "services.a.env_file", "remote")
 	refused(t, "include: [other.yml]\nservices:\n  a:\n    image: nginx:1\n", "include", "no project directory")
 }
 
@@ -291,7 +291,7 @@ func TestStackShapeRules(t *testing.T) {
 	refused(t, "services:\n  a:\n    command: x\n", "services.a.image", "needs an image")
 	refused(t, "services:\n  a:\n    image: nginx:1\n    deploy: {replicas: 11}\n", "services.a.deploy.replicas", "1 to 10")
 	refused(t, "services:\n  a:\n    image: nginx:1\n    mem_limit: 1000000\n", "services.a.mem_limit", "MiB")
-	refused(t, "services:\n  a:\n    image: nginx:1\n    command: \"sh -c 'echo hi'\"\n", "services.a.command", "quotes")
+	refused(t, "services:\n  a:\n    image: nginx:1\n    command: \"sh -c 'echo hi' && x\"\n", "services.a.command", "needs a shell")
 	refused(t, "services:\n  a:\n    image: nginx:1\n    depends_on: {b: {condition: service_completed_successfully}}\n  b:\n    image: nginx:1\n", "services.a.depends_on", "before a deploy")
 	if _, err := Load(Inline(good), "Bad Name", nil); err == nil {
 		t.Fatal("a bad project name was accepted")

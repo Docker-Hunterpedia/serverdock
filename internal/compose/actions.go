@@ -36,6 +36,8 @@ type StackIn struct {
 	// recorded instead); it must not hold secrets, which go in secret variables.
 	File      string  `json:"file" sd:"secret" doc:"the Compose file (YAML, at most 64 KiB). Put secret values in variables marked secret, never in the file"`
 	Variables []VarIn `json:"variables,omitempty" doc:"the only values the file can interpolate (ServerDock never reads its own environment)"`
+	// EnvFiles are the pasted lines of the env_files compose.check listed.
+	EnvFiles []EnvFileIn `json:"env_files,omitempty" doc:"the lines of each env_file the file names, pasted: nothing is read from a disk"`
 	// Deploy, for compose.deploy, queues a deploy of every service after the changes.
 	Deploy bool `json:"deploy,omitempty" doc:"compose.deploy: queue a deploy of every service once its settings are saved"`
 	// Digest and Choices carry what compose.check saw and what the person chose.
@@ -43,6 +45,56 @@ type StackIn struct {
 	Choices []Choice `json:"choices,omitempty" doc:"compose.deploy: one for each conflict compose.check listed, and one for a kept setting that offers the file when the file is wanted"`
 	// WebPorts picks the web port of a service that publishes several.
 	WebPorts []WebPort `json:"web_ports,omitempty" doc:"of a service with several published TCP ports, the one the web address serves (default: the first, or the one chosen last time)"`
+}
+
+// EnvFileIn is one pasted env_file.
+type EnvFileIn struct {
+	Path      string  `json:"path" doc:"as compose.check named it"`
+	Variables []VarIn `json:"variables"`
+}
+
+// Limits of the pasted files together.
+const (
+	maxPastedVars  = 400
+	maxPastedBytes = 64 << 10
+)
+
+func validPasted(files []EnvFileIn) error {
+	if len(files) > maxEnvFiles {
+		return fmt.Errorf("env_files: at most %d", maxEnvFiles)
+	}
+	total, size := 0, 0
+	paths := map[string]bool{}
+	for _, f := range files {
+		p, ok := envPath(f.Path)
+		if !ok || paths[p] {
+			return errors.New("env_files: each needs the name of a file, once")
+		}
+		paths[p] = true
+		names := map[string]bool{}
+		for _, v := range f.Variables {
+			if names[v.Name] {
+				return fmt.Errorf("env_files: %s is given twice in %s", clip(v.Name, 40), clip(p, 80))
+			}
+			names[v.Name] = true
+			total, size = total+1, size+len(v.Name)+len(v.Value)
+		}
+	}
+	if total > maxPastedVars || size > maxPastedBytes {
+		return fmt.Errorf("env_files: at most %d variables and %d KiB together", maxPastedVars, maxPastedBytes>>10)
+	}
+	return nil
+}
+
+func (in StackIn) envFiles() []EnvFile {
+	out := make([]EnvFile, len(in.EnvFiles))
+	for i, f := range in.EnvFiles {
+		out[i].Path = f.Path
+		for _, v := range f.Variables {
+			out[i].Vars = append(out[i].Vars, Var(v))
+		}
+	}
+	return out
 }
 
 // WebPort picks one service's web port.
@@ -91,6 +143,9 @@ func (in StackIn) Validate() error {
 	}
 	if len(in.Digest) > 64 {
 		return errors.New("digest: not a digest of compose.check")
+	}
+	if err := validPasted(in.EnvFiles); err != nil {
+		return err
 	}
 	seen := map[string]bool{}
 	for _, v := range in.Variables {
@@ -159,6 +214,7 @@ type CheckOut struct {
 	Notes    []Note           `json:"notes" doc:"keys that are accepted and have no effect, or not quite the one they say"`
 	Ports    []PortSuggestion `json:"ports" doc:"published ports that are not opened by themselves"`
 	Kept     []string         `json:"kept,omitempty" doc:"services of the project that the file does not list: compose.deploy leaves them as they are"`
+	EnvFiles []EnvFileRef     `json:"env_files" doc:"the files the stack names; paste their lines as env_files"`
 }
 
 // DeployedService is what compose.deploy did to one service.
@@ -200,7 +256,15 @@ func Register(r *actions.Registry, d Deps) {
 		for _, v := range in.Variables {
 			names = append(names, v.Name)
 		}
-		return map[string]any{"file_sha256": hex.EncodeToString(h[:]), "file_bytes": len(in.File), "variable_names": names}
+		pasted := map[string][]string{} // names only
+		for _, f := range in.EnvFiles {
+			list := []string{}
+			for _, v := range f.Variables {
+				list = append(list, v.Name)
+			}
+			pasted[f.Path] = list
+		}
+		return map[string]any{"file_sha256": hex.EncodeToString(h[:]), "file_bytes": len(in.File), "variable_names": names, "env_file_names": pasted}
 	}
 	actions.Register(r, actions.Def[StackIn, CheckOut]{
 		Name: "compose.check", Summary: "Read a Compose file and report every key ServerDock refuses, with the reason, what each service would become, and every setting where an existing app differs. Nothing is changed. The file can interpolate only the variables sent with it.",
@@ -227,20 +291,22 @@ func Register(r *actions.Registry, d Deps) {
 
 // Check reads a file and compares it with the project, without changing anything.
 func Check(ctx context.Context, d Deps, c actions.Call, in StackIn) (CheckOut, error) {
-	out := CheckOut{Problems: []Problem{}, Services: []PlannedService{}, Notes: []Note{}, Ports: []PortSuggestion{}}
+	out := CheckOut{Problems: []Problem{}, Services: []PlannedService{}, Notes: []Note{}, Ports: []PortSuggestion{}, EnvFiles: []EnvFileRef{}}
 	if err := in.Validate(); err != nil {
 		return out, actions.InvalidInput("%v", err)
 	}
-	st, err := Load(Inline(in.File), in.Project, in.vars())
+	st, err := Load(Inline(in.File), in.Project, in.vars(), in.envFiles()...)
 	if err != nil {
 		var ce *Error
 		if errors.As(err, &ce) {
 			out.Problems = ce.Problems
+			out.EnvFiles = append(out.EnvFiles, ce.Files...)
 			return out, nil
 		}
 		out.Problems = []Problem{{Path: "(file)", Reason: err.Error()}}
 		return out, nil
 	}
+	out.EnvFiles = append(out.EnvFiles, st.EnvFiles...)
 	sp, err := comparePlan(ctx, d, c, in.Project, st, in.WebPorts)
 	var refused *Error
 	if errors.As(err, &refused) {

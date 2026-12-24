@@ -280,6 +280,30 @@ func keepUnset(changes []Change, p state, unset map[string][]string) {
 	}
 }
 
+// keepNotPasted is for an app that exists while an env_file of its service was not pasted:
+// what the app has from it is unknown to this file, so it stays unless the person says
+// otherwise, and the record keeps what it knew. A name under environment is the file's.
+func keepNotPasted(one *servicePlan) {
+	if len(one.svc.NotPasted) == 0 {
+		return
+	}
+	unset := map[string][]string{}
+	maps.Copy(unset, one.svc.Unset)
+	note := clip(strings.Join(one.svc.NotPasted, ", "), 160) + " was not pasted; the app keeps its own"
+	for k, v := range one.p {
+		name, ok := strings.CutPrefix(k, sEnv)
+		if ok && v != "" && !slices.Contains(one.svc.Written, name) {
+			unset[k] = []string{}
+		}
+	}
+	for i, c := range one.changes {
+		if names, ok := unset[c.Setting]; ok && len(names) == 0 && !(c.Kind == KindKeep && c.Options == nil) {
+			one.changes[i].Kind, one.changes[i].Options, one.changes[i].Note = KindKeep, []string{UseKeep, UseFile}, note
+		}
+	}
+	one.svc.Unset = unset
+}
+
 // toRecord is what the last applied record gets for a service: the file's values, but for a
 // setting a missing variable went into and the app kept, what the record had, or nothing
 // known.
