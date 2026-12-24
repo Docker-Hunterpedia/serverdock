@@ -3,6 +3,7 @@ package databases
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -233,7 +234,7 @@ func TestCheckRefused(t *testing.T) {
 		on         = optsReply("enabled")
 		userOK     = "user default on sanitize-payload #abc ~* &* +@all"
 		userOff    = "user old off nopass ~* +@all"
-		userEmpty  = "user empty on " + redisEmptyHash + " ~* +@all"
+		userEmpty  = "user empty on " + fmt.Sprintf("#%x", sha256.Sum256(nil)) + " ~* +@all"
 		ch516      = chException(516)
 	)
 	const open, unclear, refused = "open", "unclear", ""
