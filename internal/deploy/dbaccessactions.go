@@ -473,7 +473,7 @@ func (d *svcDeps) databaseCA(ctx context.Context) (DatabaseCAOut, error) {
 		DBCaRead(context.Context) (string, error)
 	})
 	if !ok {
-		return DatabaseCAOut{}, errNoPorts
+		return DatabaseCAOut{}, actions.Unavailable("public ports are not available here")
 	}
 	pem, err := ca.DBCaRead(ctx)
 	switch {
