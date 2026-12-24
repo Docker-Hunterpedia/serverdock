@@ -23,6 +23,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // This file is the pre-switch half of a deploy (plan 0004 step 8a): pull, check,
@@ -1848,13 +1849,17 @@ func (rn *run) recordFinal(ctx context.Context, f *failure) {
 		}
 		// Only a row that is still live: an end state the queue wrote (a cancel, a
 		// supersede of a queued deploy) is not rewritten.
-		if sw := rn.snap.Switch; sw != nil && sw.Reason == SwitchUpgrade {
+		if sw := rn.snap.Switch; sw != nil {
+			note, query, arg := store.NewDataNote, `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE job_id = ? AND state = 'ready' AND reason = 'upgrade')`, rn.job.ID
+			if sw.Reason != SwitchUpgrade {
+				note, query, arg = store.OtherDataNote, `SELECT EXISTS (SELECT 1 FROM deploy_stages WHERE deploy_id = ? AND stage = 'start' AND state IN ('running', 'ok', 'failed'))`, rn.deploy
+			}
 			var ran bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE job_id = ? AND state = 'ready' AND reason = 'upgrade')`, rn.job.ID).Scan(&ran); err != nil {
+			if err := tx.QueryRowContext(ctx, query, arg).Scan(&ran); err != nil {
 				return err
 			}
-			if ran {
-				msg = newDataNote + "; " + msg
+			if ran && status != StatusSucceeded {
+				msg = note + "; " + msg
 			}
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE deploys SET status = ?, reason_code = ?, reason = ?, app_safe = ?, superseded_by = COALESCE(?, superseded_by),

@@ -272,6 +272,28 @@ func (d *Deps) removeKept(ctx context.Context, in SpareIn) (OKOut, error) {
 	return OKOut{Removed: true}, nil
 }
 
+// removePlan is what remove_kept would delete, with the warning its confirmation shows.
+func (d *Deps) removePlan(ctx context.Context, in SpareIn) (actions.Plan, error) {
+	id, err := d.serviceID(ctx, in.Service)
+	if err != nil {
+		return actions.Plan{}, err
+	}
+	var volume, version string
+	var early bool
+	err = d.DB.R.QueryRowContext(ctx, `SELECT x.volume, COALESCE(x.engine_version, ''), `+deploy.EarlyWrites+` FROM spare_volumes x WHERE x.id = ? AND x.service_id = ? AND x.state IN ('ready', 'kept')`, in.Spare, id).Scan(&volume, &version, &early)
+	if errors.Is(err, sql.ErrNoRows) {
+		return actions.Plan{}, actions.NotFound("the service has no ready or kept volume with that id")
+	}
+	if err != nil {
+		return actions.Plan{}, err
+	}
+	p := actions.Plan{Summary: "Delete a volume of " + volume + " and what it holds. This cannot be undone."}
+	if early {
+		p.Steps = []string{deploy.EarlyWritesNote(version)}
+	}
+	return p, nil
+}
+
 // keepCurrent answers "which data is right" for found volumes with the one in use: they become
 // ordinary kept volumes.
 func (d *Deps) keepCurrent(ctx context.Context, in VolumeIn) (VolumeOut, error) {

@@ -36,3 +36,12 @@ func TestLossesNameSecurityDefiners(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Code that loads and then fails is acknowledged like anything else that does not come along.
+func TestLossesNameCodeThatStopsWorking(t *testing.T) {
+	got := Losses(agentops.DBCheckResult{NoRun: []string{"procedure report"}})
+	want := []string{"code that fails when it runs after the upgrade, as MySQL 9.7 has no MD5(), SHA1() or SHA(): procedure report"}
+	if !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+}

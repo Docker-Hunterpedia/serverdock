@@ -69,7 +69,7 @@ func (h *handlers) convertStart(ctx context.Context, raw json.RawMessage, _ *age
 		return nil, opErr(agent.CodeInvalid, "this engine is not upgraded with helpers")
 	}
 	id, err := h.startHelper(ctx, helperSpec{deploy: a.Deploy, service: a.Service, volume: a.Volume, image: a.Image,
-		version: a.Version, engine: a.Engine, memoryMB: a.MemoryMB, env: a.Env.Get(), cmd: a.Command.Get()})
+		version: a.Version, engine: a.Engine, memoryMB: a.MemoryMB, env: a.Env.Get(), cmd: a.Command.Get(), isNew: a.New})
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +81,7 @@ type helperSpec struct {
 	volume, image, version, engine string
 	memoryMB                       int
 	env, cmd                       []string
+	isNew                          bool
 }
 
 // startHelper starts a database server on the volume, without network, and waits until it
@@ -136,9 +137,13 @@ func (h *handlers) createHelper(ctx context.Context, a helperSpec) (string, erro
 	dir, _ := agentops.DataDir(a.engine, a.version)
 	mem := int64(a.memoryMB) << 20
 	deploy, service := strconv.FormatInt(a.deploy, 10), strconv.FormatInt(a.service, 10)
+	labels := map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: h.Instance, agentops.LabelConvert: deploy, agentops.LabelConvertService: service}
+	if a.isNew {
+		labels[policy.LabelConvertNew] = "1"
+	}
 	spec := dockerapi.CreateSpec{
 		Image: a.image, Env: a.env, Cmd: a.cmd,
-		Labels: map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: h.Instance, agentops.LabelConvert: deploy, agentops.LabelConvertService: service},
+		Labels: labels,
 		HostConfig: dockerapi.HostConfig{
 			RestartPolicy: dockerapi.RestartPolicy{Name: "no"},
 			LogConfig:     dockerapi.LogConfig{Type: "none", Config: map[string]string{}},
@@ -149,7 +154,7 @@ func (h *handlers) createHelper(ctx context.Context, a helperSpec) (string, erro
 		},
 		NetworkingConfig: dockerapi.NetworkingConfig{EndpointsConfig: map[string]dockerapi.EndpointConfig{}},
 	}
-	exp := policy.ConvertExpect{Instance: h.Instance, Deploy: deploy, Service: service, ImageID: a.image, Volume: a.volume, Target: dir, MemoryBytes: mem, Env: a.env, Cmd: a.cmd}
+	exp := policy.ConvertExpect{Instance: h.Instance, Deploy: deploy, Service: service, ImageID: a.image, Volume: a.volume, Target: dir, MemoryBytes: mem, Env: a.env, Cmd: a.cmd, New: a.isNew}
 	id, err := d.ContainerCreate(ctx, "sd-"+h.Instance[:8]+"-convert-s"+service+"-d"+deploy, spec, func(body []byte) error {
 		return policy.CheckConvert(body, exp)
 	})
@@ -295,8 +300,13 @@ SELECT 'membership', roleid::regrole::text, member::regrole::text, admin_option 
 SELECT 'database', datname::text COLLATE "C", datdba::regrole::text, datacl::text, datallowconn FROM pg_database ORDER BY 2;
 SELECT 'setting', setdatabase, setrole, setconfig::text FROM pg_db_role_setting ORDER BY 2, 3;
 SELECT 'server setting', name::text, setting FROM pg_file_settings WHERE sourcefile LIKE '%postgresql.auto.conf' ORDER BY 2, 3;
+SELECT 'configuration', f, md5(pg_read_binary_file(f)) FROM (SELECT sourcefile FROM pg_file_settings UNION SELECT file_name FROM pg_hba_file_rules
+ UNION SELECT current_setting(n) FROM unnest(ARRAY['config_file', 'hba_file', 'ident_file']) n) q(f) WHERE f IS NOT NULL ORDER BY 2;
 SDEOF
-sed -n 's/^[^#]/pg_hba.conf|&/p' "$PGDATA/pg_hba.conf"`
+sed -n 's/^[^#]/pg_hba.conf|&/p' "$PGDATA/pg_hba.conf"
+md5sum "$PGDATA"/*.conf | sed 's/^/configuration file|/'
+if [ -d "$PGDATA/conf.d" ]; then find "$PGDATA/conf.d" -type f -exec md5sum {} + | sed 's/^/configuration file|/'; fi
+ls -A "$PGDATA" | sed 's/^/file in the data directory|/'`
 	mysqlState = `exec mysql -uroot -N <<'SDEOF'
 SELECT 'user', user, host, plugin, SHA2(authentication_string, 256), account_locked, Super_priv, Grant_priv FROM mysql.user ORDER BY 2, 3;
 SELECT 'global grant', grantee, privilege_type, is_grantable FROM information_schema.user_privileges ORDER BY 2, 3;
@@ -409,6 +419,11 @@ func (h *handlers) convertDump(ctx context.Context, raw json.RawMessage, _ *agen
 	if err != nil {
 		return nil, err
 	}
+	if dump.Engine == "postgres" {
+		if err := h.otherOwners(ctx, id, dump.Env); err != nil {
+			return nil, err
+		}
+	}
 	var res agentops.ConvertDumpResult
 	if dump.Engine != "redis" {
 		if res.Compare, err = h.compare(ctx, id, dump.Engine, dump.Env); err != nil {
@@ -486,9 +501,9 @@ func (h *handlers) convertLoad(ctx context.Context, raw json.RawMessage, _ *agen
 
 // finish stops a helper, waits for it to write its data out and removes it. unclean: it was
 // killed or ended with an error.
-func (h *handlers) finish(ctx context.Context, id string) (removed, unclean bool, err error) {
+func (h *handlers) finish(ctx context.Context, id string, graceS int) (removed, unclean bool, err error) {
 	d := h.Helpers.Docker
-	if err := d.Stop(ctx, id, helperStopS); err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
+	if err := d.Stop(ctx, id, graceS); err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
 		return false, false, dockerErr(ctx, err)
 	}
 	info, err := h.Docker.ContainerInspect(ctx, id)
@@ -546,7 +561,11 @@ func (h *handlers) convertEnd(ctx context.Context, raw json.RawMessage, _ *agent
 		if a.Deploy != 0 && c.Labels[agentops.LabelConvert] != strconv.FormatInt(a.Deploy, 10) {
 			continue
 		}
-		removed, dirty, err := h.finish(ctx, c.ID)
+		grace := helperStopS
+		if a.Deploy == 0 && c.Labels[policy.LabelConvertNew] == "1" {
+			grace = discardStopS
+		}
+		removed, dirty, err := h.finish(ctx, c.ID, grace)
 		if err != nil {
 			return nil, err
 		}

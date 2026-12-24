@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1767,5 +1768,46 @@ func TestAStuckHelperIsTriedAgainByItself(t *testing.T) {
 	g.until("the stopped version is started", func() bool { return g.runningC(cid) && g.attention(g.svc) == "" })
 	if calls.Load() < 2 {
 		t.Fatal(calls.Load())
+	}
+}
+
+// It goes on being tried, ever later, until it works: one failed retry must not leave the
+// database down.
+func TestAStuckHelperIsTriedUntilItGoes(t *testing.T) {
+	old := helperRetryAfter
+	helperRetryAfter = 300 * time.Millisecond
+	t.Cleanup(func() { helperRetryAfter = old })
+	var mu sync.Mutex
+	var at []time.Time
+	g := newRecRig(t, func(_ *recRig, c *ReconcilerConfig) {
+		c.Hooks = &DataHooks{HelpersGone: func(context.Context, int64) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if at = append(at, time.Now()); len(at) < 3 {
+				return errors.New("no answer")
+			}
+			return nil
+		}}
+	})
+	_, cid := g.activeDeploy(g.svc, 1, "10.250.0.2", false)
+	g.run()
+	g.until("the stopped version is started", func() bool { return g.runningC(cid) && g.attention(g.svc) == "" })
+	mu.Lock()
+	defer mu.Unlock()
+	if len(at) < 3 || at[1].Sub(at[0]) < 250*time.Millisecond || at[2].Sub(at[1]) < 550*time.Millisecond {
+		t.Fatal(at)
+	}
+}
+
+// The wait doubles and stops at ten times the first one.
+func TestHelperRetryWait(t *testing.T) {
+	var got []time.Duration
+	d := time.Duration(0)
+	for range 6 {
+		d = nextHelperRetry(d)
+		got = append(got, d/helperRetryAfter)
+	}
+	if !slices.Equal(got, []time.Duration{1, 2, 4, 8, 10, 10}) {
+		t.Fatal(got)
 	}
 }

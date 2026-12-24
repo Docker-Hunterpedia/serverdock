@@ -12,6 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
@@ -64,7 +65,7 @@ func TestUpgradeCheck(t *testing.T) {
 	g.bucketTarget()
 	ops.check.Roles = []string{"boss"}
 	out := g.upgradeCheck()
-	if out.From != "17" || out.To != "18" || out.Image != "postgres:18.7-alpine" || len(out.Facts) != 3 || !strings.Contains(out.Facts[1], "version 17 is kept") || len(out.Problems) != 0 || out.TriedAt != "" ||
+	if out.From != "17" || out.To != "18" || out.Image != "postgres:18.7-alpine" || len(out.Facts) != 4 || !strings.Contains(out.Facts[1], "version 17 is kept") || len(out.Problems) != 0 || out.TriedAt != "" ||
 		len(out.Losses) != 1 || out.Losses[0] != "user or role: boss" {
 		t.Fatalf("%+v", out)
 	}
@@ -88,8 +89,11 @@ func TestUpgradeCheckProblems(t *testing.T) {
 	}{
 		"wrong password": {func(_ *rig, o *upgradeOps) { o.check = agentops.DBCheckResult{Detail: "refused"} }, "stored password does not work"},
 		"code of another role": {func(_ *rig, o *upgradeOps) {
-			o.check = agentops.DBCheckResult{OK: true, Blockers: []string{"chk(integer) (owner low)"}}
-		}, "with all rights"},
+			o.check = agentops.DBCheckResult{OK: true, Blockers: []string{"low owns function public.chk(integer)"}}
+		}, "REASSIGN OWNED BY low TO app"},
+		"a removed function in a table": {func(_ *rig, o *upgradeOps) {
+			o.check = agentops.DBCheckResult{OK: true, NoLoad: []string{"column t.g"}}
+		}, "cannot be loaded into MySQL 9.7: column t.g"},
 		"disk too small": {func(_ *rig, o *upgradeOps) { o.diskFree = 1 << 20 }, "not enough disk space"},
 		// Postgres needs eight times the dump, which three times would have let through.
 		"disk too small for the load": {func(g *rig, o *upgradeOps) {
@@ -207,5 +211,21 @@ func TestUpgradeRefused(t *testing.T) {
 	}
 	if _, err := g.call(actions.TokenActor("r", actions.RoleAdmin, actions.ScopeRead), "databases.upgrade_check", map[string]any{"service": "shop/db"}); err == nil {
 		t.Error("a read token signed in to the database")
+	}
+}
+
+// The facts name what stops working in the version that is gone to.
+func TestUpgradeFactsNameRemovedFunctions(t *testing.T) {
+	for _, c := range []struct{ engine, from, want string }{
+		{"mysql", "8.4", "MD5(), SHA1()"},
+		{"mysql", "8.4", "library"},
+		{"postgres", "17", "23001"},
+	} {
+		if got := strings.Join(deploy.UpgradeFacts(c.engine, c.from), " "); !strings.Contains(got, c.want) {
+			t.Errorf("%s %s: %s", c.engine, c.from, got)
+		}
+	}
+	if got := deploy.UpgradeFacts("redis", "7.4"); len(got) != 3 {
+		t.Error(got)
 	}
 }

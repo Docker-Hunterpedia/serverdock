@@ -541,8 +541,10 @@ CREATE TABLE lowt (a int CHECK (public.chk(a))); INSERT INTO lowt VALUES (1);`)
 				t.Fatal("not the old volume")
 			}
 			if c.engine == "postgres" {
-				if a := d.attention(); a != deploy.AttentionDatabaseOpen {
-					t.Errorf("a database that takes any password is flagged %q", a)
+				var open bool
+				g.scan(`SELECT database_open FROM services WHERE id = ?`, &open, d.id)
+				if !open {
+					t.Error("a database that takes any password is not flagged")
 				}
 			}
 			found := dockerIn(t, "", "run", "--rm", "--network", "none", "-v", old+":/v:ro", "--entrypoint", "sh", "-e", "P="+password, "postgres:17.6-alpine",

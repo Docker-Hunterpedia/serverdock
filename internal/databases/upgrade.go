@@ -40,7 +40,7 @@ func Losses(r agentops.DBCheckResult) []string {
 	for _, l := range []struct {
 		what  string
 		names []string
-	}{{"database", r.Databases}, {"user or role", r.Roles}, {"grant", r.Grants}, {"server setting", r.Settings}, {"definer other than the service's user", r.Definers}, {"SECURITY DEFINER function, which runs with all rights after the upgrade and which everyone may call", r.SecurityDefiners}} {
+	}{{"database", r.Databases}, {"user or role", r.Roles}, {"grant", r.Grants}, {"server setting", r.Settings}, {"definer other than the service's user", r.Definers}, {"SECURITY DEFINER function, which runs with all rights after the upgrade and which everyone may call", r.SecurityDefiners}, {"code that fails when it runs after the upgrade, as MySQL 9.7 has no MD5(), SHA1() or SHA()", r.NoRun}} {
 		for _, n := range l.names {
 			out = append(out, l.what+": "+n)
 		}

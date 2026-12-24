@@ -13,6 +13,8 @@ import (
 const (
 	LabelConvert        = "serverdock.convert"
 	LabelConvertService = "serverdock.convert_service"
+	// LabelConvertNew marks the helper of a new volume, which a clean-up throws away.
+	LabelConvertNew = "serverdock.convert_new"
 )
 
 // ConvertExpect is what CheckConvert holds a database helper's create body to.
@@ -21,10 +23,11 @@ type ConvertExpect struct {
 	ImageID, Volume, Target   string
 	MemoryBytes               int64 // 0: the database has no limit
 	Env, Cmd                  []string
+	New                       bool // the volume is the upgrade's new one
 }
 
 // CheckConvert judges the final create body of a database helper, as strictly as
-// CheckRestoreTest: exactly the four labels, the network mode "none", no logs, the restart
+// CheckRestoreTest: exactly the four labels (and the fifth of a new volume), the network mode "none", no logs, the restart
 // policy "no" and exactly one mount, the named volume at the engine's data directory. Any key
 // that is not named here refuses the body, and no error echoes a value.
 func CheckConvert(body []byte, exp ConvertExpect) error {
@@ -43,9 +46,12 @@ func CheckConvert(body []byte, exp ConvertExpect) error {
 		return errors.New("Image must be the expected image id")
 	}
 	labels := map[string]string{LabelManaged: "1", LabelInstance: exp.Instance, LabelConvert: exp.Deploy, LabelConvertService: exp.Service}
+	if exp.New {
+		labels[LabelConvertNew] = "1"
+	}
 	m, ok := root["Labels"].(map[string]any)
 	if !ok || len(m) != len(labels) {
-		return errors.New("Labels must be the helper's four")
+		return errors.New("Labels must be the helper's own")
 	}
 	for k, want := range labels {
 		if m[k] != want {

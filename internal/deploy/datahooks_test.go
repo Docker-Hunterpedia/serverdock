@@ -3,7 +3,9 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -667,26 +669,55 @@ func TestCheckOpenFlagsADatabaseThatTakesAnyPassword(t *testing.T) {
 	rn := &run{r: s.runner, svc: svcInfo{id: s.svc}, cid: "c", gate: dbGate{engine: "postgres"}, jobCtx: context.Background(),
 		snap:  Snapshot{Switch: &DataSwitch{Reason: SwitchUndo}},
 		input: CreateInput{Env: []policy.EnvVar{{Name: "POSTGRES_USER", Value: "app"}, {Name: "POSTGRES_PASSWORD", Value: "right", Secret: true}, {Name: "OTHER", Value: "x"}}}}
-	attention := func() (v string) {
-		if err := s.st.R.QueryRow(`SELECT COALESCE(needs_attention, '') FROM services WHERE id = ?`, s.svc).Scan(&v); err != nil {
+	// Its own column: the safety flag of needs_attention neither hides it nor is hidden.
+	flags := func() (open bool, attention string) {
+		if err := s.st.R.QueryRow(`SELECT database_open, COALESCE(needs_attention, '') FROM services WHERE id = ?`, s.svc).Scan(&open, &attention); err != nil {
 			t.Fatal(err)
 		}
-		return v
+		return open, attention
 	}
+	open := func() bool { o, _ := flags(); return o }
 	s.ops.dbOpen = true
 	rn.checkOpen(context.Background())
-	if env := s.ops.dbChecked[0].Env.Get(); attention() != AttentionDatabaseOpen || !slices.Equal(env, []string{"POSTGRES_USER=app", "POSTGRES_PASSWORD=not-right"}) {
-		t.Fatal(attention(), len(env))
+	if env := s.ops.dbChecked[0].Env.Get(); !open() || !slices.Equal(env, []string{"POSTGRES_USER=app", "POSTGRES_PASSWORD=not-right"}) {
+		t.Fatal(open(), len(env))
 	}
 	// A flagged database is looked at by any deploy.
 	s.ops.dbOpen, rn.snap.Switch = false, nil
 	rn.checkOpen(context.Background())
-	if attention() != "" {
-		t.Fatal(attention())
+	if open() {
+		t.Fatal("still flagged")
 	}
 	rn.checkOpen(context.Background())
 	if len(s.ops.dbChecked) != 2 {
 		t.Fatal("an ordinary deploy of an unflagged database asked")
+	}
+	rn.snap.Switch, s.ops.dbOpen = &DataSwitch{Reason: SwitchUndo}, true
+	rn.checkOpen(context.Background())
+	if _, err := s.st.W.Exec(`UPDATE services SET needs_attention = ? WHERE id = ? AND needs_attention IS NULL`, AttentionVersionsKept, s.svc); err != nil {
+		t.Fatal(err)
+	}
+	if o, a := flags(); !o || a != AttentionVersionsKept {
+		t.Fatal(o, a)
+	}
+	if kept, err := serviceVersionsKept(context.Background(), s.st.R, s.svc); err != nil || !kept {
+		t.Fatal(kept, err)
+	}
+	rows, err := s.st.R.Query(`SELECT `+serviceCols+serviceFrom+` WHERE s.id = ?`, s.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	shown := 0
+	for rows.Next() {
+		r, err := scanService(rows)
+		if err != nil || !r.databaseOpen || r.attention.String != AttentionVersionsKept {
+			t.Fatal(r.databaseOpen, r.attention.String, err)
+		}
+		shown++
+	}
+	if shown != 1 {
+		t.Fatal(shown)
 	}
 }
 
@@ -701,5 +732,75 @@ func TestCheckRunRefusalSaysWhy(t *testing.T) {
 	var reason string
 	if err := s.st.R.QueryRow(`SELECT COALESCE(reason, '') FROM deploys WHERE id = ?`, out.DeployID).Scan(&reason); err != nil || !strings.Contains(reason, "another version") {
 		t.Fatal(reason, err)
+	}
+}
+
+// A failed undo or volume switch whose container was started may have written to the volume
+// it switched to: the deploy says so, and the volume counts as one that may hold the only
+// copy of something.
+func TestAFailedSwitchThatStartedSaysWhereTheWritesAre(t *testing.T) {
+	for _, reason := range []string{SwitchRestore, SwitchUndo} {
+		s := newDataRig(t)
+		s.runner.cfg.Hooks.HelpersGone = func(context.Context, int64) error { return nil }
+		s.ops.startErrFn = func(string) error {
+			s.ops.startErrFn = nil // the new side only
+			return opErr(agent.CodeDocker, "it does not start")
+		}
+		out := s.queueSwitch(reason)
+		s.wait(out.JobID)
+		if r := s.row(out.DeployID); r.status != StatusFailed || !strings.HasPrefix(r.reason, store.OtherDataNote) {
+			t.Errorf("%s: %+v", reason, r)
+		}
+		var raw []byte
+		var snap Snapshot
+		if err := s.st.R.QueryRow(`SELECT snapshot_json FROM deploys WHERE id = ?`, out.DeployID).Scan(&raw); err != nil || json.Unmarshal(raw, &snap) != nil {
+			t.Fatal(err)
+		}
+		sw := snap.Switch
+		if _, err := s.st.W.Exec(`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, engine_version, created_at, since)
+			VALUES (?, ?, ?, 'kept', 'upgrade', '/data', '17', '2000-01-01T00:00:00.000Z', '2000-01-01T00:00:00.000Z')
+			ON CONFLICT(service_id, volume, part) DO UPDATE SET state = 'kept', since = excluded.since`, s.svc, sw.Volume, sw.ToPart); err != nil {
+			t.Fatal(err)
+		}
+		may := func() (yes bool) {
+			if err := s.st.R.QueryRow(`SELECT `+EarlyWrites+` FROM spare_volumes x WHERE x.service_id = ? AND x.part = ?`, s.svc, sw.ToPart).Scan(&yes); err != nil {
+				t.Fatal(err)
+			}
+			return yes
+		}
+		if !may() {
+			t.Errorf("%s: not marked", reason)
+		}
+		// Since a later change of its state, that failure says nothing any more.
+		if _, err := s.st.W.Exec(`UPDATE spare_volumes SET since = '2999-01-01T00:00:00.000Z' WHERE part = ?`, sw.ToPart); err != nil {
+			t.Fatal(err)
+		}
+		if may() {
+			t.Errorf("%s: an old failure still marks it", reason)
+		}
+	}
+}
+
+// A deploy cut off by a kill has no run that could alert: the start-up pass does it.
+func TestInterruptedDeploysAreAlerted(t *testing.T) {
+	s := newDataRig(t)
+	s.runner.cfg.Hooks.HelpersGone = func(context.Context, int64) error { return nil }
+	out := s.queueSwitch(SwitchRestore)
+	s.wait(out.JobID)
+	if _, err := s.st.W.Exec(`UPDATE deploys SET status = 'failed', reason_code = 'interrupted', finished_at = '2030-01-02T00:00:00.000Z' WHERE id = ?`, out.DeployID); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	tell := func(service int64, number int, status, stage, code string, final bool) {
+		got = append(got, fmt.Sprint(service == s.svc, number, status, code, final))
+	}
+	AlertInterrupted(context.Background(), s.st, time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), tell)
+	AlertInterrupted(context.Background(), s.st, time.Date(2030, 1, 3, 0, 0, 0, 0, time.UTC), tell)
+	var number int
+	if err := s.st.R.QueryRow(`SELECT number FROM deploys WHERE id = ?`, out.DeployID).Scan(&number); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprint(true, number, "failed", "interrupted", true); len(got) != 1 || got[0] != want {
+		t.Fatal(got, want)
 	}
 }

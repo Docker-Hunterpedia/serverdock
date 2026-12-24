@@ -129,6 +129,7 @@ jobs:
           .github/scripts/bench-needed_test.sh
           .github/scripts/ci-scope_test.sh
           .github/scripts/docker-rc-needed_test.sh
+          .github/scripts/upgrades-needed_test.sh
           .github/scripts/binary-size_test.sh
           .github/scripts/agent-legs_test.sh
           .github/scripts/split-tests_test.sh
@@ -642,6 +643,7 @@ jobs:
       scope: ${{ steps.diff.outputs.scope }}
       docker_rc: ${{ steps.diff.outputs.docker_rc }}
       docker_rc_reason: ${{ steps.diff.outputs.docker_rc_reason }}
+      upgrades: ${{ steps.diff.outputs.upgrades }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -672,13 +674,14 @@ jobs:
             fi
           fi
           if [ -n "$full" ]; then
-            printf 'bench=true\nreason=%s\ngo=true\nweb=true\nscope=%s\ndocker_rc=true\ndocker_rc_reason=%s\n' "$full" "$full" "$full" >> "$GITHUB_OUTPUT"
+            printf 'bench=true\nreason=%s\ngo=true\nweb=true\nscope=%s\ndocker_rc=true\ndocker_rc_reason=%s\nupgrades=true\n' "$full" "$full" "$full" >> "$GITHUB_OUTPUT"
           else
             .github/scripts/bench-needed.sh
             .github/scripts/ci-scope.sh
             .github/scripts/docker-rc-needed.sh
+            .github/scripts/upgrades-needed.sh
           fi
-          grep -E '^(bench|go|web|reason|scope|docker_rc|docker_rc_reason)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^(bench|go|web|reason|scope|docker_rc|docker_rc_reason|upgrades|upgrades_reason)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
 
   # Docker integration tests (-tags integration): the real Docker on the runner
   # and a local registry:2 on loopback, with the test app image built from
@@ -911,10 +914,11 @@ jobs:
 
   # Major-version upgrades of databases, end to end: the built binary, both versions' real images, kill -9 at
   # every step (plan 0042, D). Its own job: it takes about half an hour, and runs as root, as some failures are
-  # made with a small filesystem mounted over a volume.
+  # made with a small filesystem mounted over a volume. It runs nightly, on demand, on release branches and on
+  # pull requests that change code an upgrade goes through (.github/scripts/upgrades-needed.sh).
   integration-db-upgrades:
     needs: [changes]
-    if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
+    if: needs.changes.outputs.upgrades == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 55
     permissions:

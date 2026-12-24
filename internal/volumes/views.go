@@ -60,6 +60,8 @@ type SpareOut struct {
 	SizeAt    string `json:"size_at,omitempty" doc:"when it was measured"`
 	// SwitchNotes is what to read before volumes.switch to this volume of a database.
 	SwitchNotes []string `json:"switch_notes,omitempty" doc:"for a database's volume that can be switched to: what to read before volumes.switch"`
+	// EarlyWrites is shown with the volume and again before volumes.remove_kept.
+	EarlyWrites string `json:"early_writes,omitempty" doc:"set when something may have run on it without the switch being recorded: it may hold writes that are nowhere else"`
 }
 
 // RestoreOut is how the newest restore of a volume went, read from its job.
@@ -213,7 +215,8 @@ func (d *Deps) volumeOut(ctx context.Context, service int64, name string) (Volum
 	// that was never copied, what was written into it.
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT x.id, x.state, x.reason, COALESCE(x.volume_backup_id, 0), x.since,
 		COALESCE(b.raw_bytes, CASE WHEN x.state IN ('ready', 'kept') THEN x.raw_bytes END, 0),
-		COALESCE(b.finished_at, CASE WHEN x.state IN ('ready', 'kept') AND x.raw_bytes IS NOT NULL THEN x.since END, '')
+		COALESCE(b.finished_at, CASE WHEN x.state IN ('ready', 'kept') AND x.raw_bytes IS NOT NULL THEN x.since END, ''),
+		`+deploy.EarlyWrites+`, COALESCE(x.engine_version, '')
 		FROM spare_volumes x LEFT JOIN volume_backups b ON b.id = (SELECT max(id) FROM volume_backups WHERE service_id = x.service_id AND volume = x.volume AND part = x.part AND state IN ('verified', 'deleted'))
 		WHERE x.service_id = ? AND x.volume = ? ORDER BY x.id DESC LIMIT 50`, service, name)
 	if err != nil {
@@ -222,8 +225,13 @@ func (d *Deps) volumeOut(ctx context.Context, service int64, name string) (Volum
 	defer rows.Close()
 	for rows.Next() {
 		var sp SpareOut
-		if err := rows.Scan(&sp.ID, &sp.State, &sp.Reason, &sp.Backup, &sp.Since, &sp.SizeBytes, &sp.SizeAt); err != nil {
+		var early bool
+		var version string
+		if err := rows.Scan(&sp.ID, &sp.State, &sp.Reason, &sp.Backup, &sp.Since, &sp.SizeBytes, &sp.SizeAt, &early, &version); err != nil {
 			return out, err
+		}
+		if early {
+			sp.EarlyWrites = deploy.EarlyWritesNote(version)
 		}
 		if v.engine != "" && (sp.State == "ready" || sp.State == "kept" || sp.State == "found") {
 			sp.SwitchNotes = deploy.SwitchNotes(v.engine, "", "", "")

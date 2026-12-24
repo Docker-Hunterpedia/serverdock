@@ -389,6 +389,9 @@ func Register(r *actions.Registry, d *Deps) {
 		Name: "volumes.remove_kept", Summary: "Delete a restored or kept volume and what it holds. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in SpareIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in SpareIn) (OKOut, error) { return d.removeKept(ctx, in) },
+		DryRun: func(ctx context.Context, _ actions.Call, in SpareIn) (actions.Plan, error) {
+			return d.removePlan(ctx, in)
+		},
 	})
 	actions.Register(r, actions.Def[VolumeIn, VolumeOut]{
 		Name: "volumes.keep_current", Summary: "Where ServerDock found volumes its records did not know: keep using the present one. The found ones become kept volumes.",

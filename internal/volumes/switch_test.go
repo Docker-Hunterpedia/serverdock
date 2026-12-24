@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -203,4 +204,37 @@ func TestSwitchToAFoundDatabaseVolume(t *testing.T) {
 	if got := g.rows(`SELECT engine_version AS x FROM spare_volumes`); got != "18" {
 		t.Fatal(got)
 	}
+}
+
+// A volume that may hold the only copy of early writes says so before it is deleted.
+func TestAVolumeWithEarlyWritesSaysSo(t *testing.T) {
+	g := newRig(t)
+	marked := g.spare("ready", "upgrade", "0a1b2c3d")
+	g.spare("ready", "restore", "1a1b2c3d")
+	if _, err := g.d.DB.W.Exec(`UPDATE spare_volumes SET engine_version = '18' WHERE id = ?`, marked); err != nil {
+		t.Fatal(err)
+	}
+	const want = "Version 18 may have run on this volume for a moment. What was written then is only here."
+	out := g.must(admin(), "volumes.list", map[string]any{"service": svc}).(ListOut)
+	got := map[int64]string{}
+	for _, s := range out.Volumes[0].Spares {
+		got[s.ID] = s.EarlyWrites
+	}
+	if len(got) != 2 || got[marked] != want {
+		t.Fatal(got)
+	}
+	for id, w := range got {
+		if id != marked && w != "" {
+			t.Error(w)
+		}
+	}
+	res, err := g.dryRun("volumes.remove_kept", map[string]any{"service": svc, "spare": marked})
+	if err != nil || res.Plan == nil || !slices.Contains(res.Plan.Steps, want) || len(g.agent.removed) != 0 {
+		t.Fatal(res.Plan, err)
+	}
+}
+
+func (g *rig) dryRun(name string, in any) (actions.Result, error) {
+	raw, _ := json.Marshal(in)
+	return g.reg.Invoke(context.Background(), admin(), name, raw, actions.Options{Confirm: svc, DryRun: true})
 }

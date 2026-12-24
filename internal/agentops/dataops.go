@@ -376,10 +376,14 @@ type DBCheckResult struct {
 	Grants    []string `json:"grants,omitempty"`
 	Settings  []string `json:"settings,omitempty"` // changed by ALTER SYSTEM, ALTER DATABASE/ROLE or SET PERSIST
 	Definers  []string `json:"definers,omitempty"` // views, routines, triggers and events of another definer
-	// Blockers is code of Postgres that another role owns: it stops an upgrade.
+	// Blockers are Postgres roles without all rights that own something: they stop an upgrade.
 	Blockers []string `json:"blockers,omitempty"`
 	// SecurityDefiners are the service user's own functions that run with their owner's rights.
 	SecurityDefiners []string `json:"security_definers,omitempty"`
+	// NoLoad and NoRun are MySQL's own objects that use MD5(), SHA1() or SHA(), which the next
+	// version does not have: the first cannot be loaded into it, the second load and then fail.
+	NoLoad []string `json:"no_load,omitempty"`
+	NoRun  []string `json:"no_run,omitempty"`
 	// Truncated says a list had more than MaxCheckItems entries: what is shown is not all.
 	Truncated      bool `json:"truncated,omitempty"`
 	MaxConnections int  `json:"max_connections,omitempty"` // Postgres
@@ -388,7 +392,7 @@ type DBCheckResult struct {
 // clean cuts the lists to their bounds and cleans the names.
 func (r *DBCheckResult) clean() {
 	r.Detail = agent.CleanText(r.Detail, agent.MaxDetailText)
-	for _, l := range []*[]string{&r.Databases, &r.Roles, &r.Grants, &r.Settings, &r.Definers, &r.Blockers, &r.SecurityDefiners} {
+	for _, l := range []*[]string{&r.Databases, &r.Roles, &r.Grants, &r.Settings, &r.Definers, &r.Blockers, &r.SecurityDefiners, &r.NoLoad, &r.NoRun} {
 		if len(*l) > MaxCheckItems {
 			*l, r.Truncated = (*l)[:MaxCheckItems], true
 		}

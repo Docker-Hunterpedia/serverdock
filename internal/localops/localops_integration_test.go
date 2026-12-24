@@ -131,7 +131,7 @@ func TestIntegrationPostgresCheckAndSecret(t *testing.T) {
 	contains(t, "grants", res.Grants, "reader on t")
 	contains(t, "settings", res.Settings, "server: work_mem", "role reader: statement_timeout")
 	contains(t, "definers", res.Definers, "v")
-	contains(t, "blockers", res.Blockers, "lowf() (owner reader)")
+	contains(t, "blockers", res.Blockers, "reader owns function public.lowf(), view public.v")
 	contains(t, "security definers", res.SecurityDefiners, "adminonly()")
 	contains(t, "restrictions", res.Grants, "PUBLIC may not run adminonly()", "PUBLIC on column t.a", "PUBLIC may not connect", "default privileges of app in schema public", "reader on schema s2")
 
@@ -178,6 +178,35 @@ func TestIntegrationMySQLCheck(t *testing.T) {
 	contains(t, "grants", res.Grants, "'reader'@'%' SELECT on other")
 	contains(t, "settings", res.Settings, "max_connections")
 	contains(t, "definers", res.Definers, "app.v", "app.tg")
+	if n := len(res.NoLoad) + len(res.NoRun); n != 0 {
+		t.Errorf("nothing calls a removed function, but listed: %+v", res)
+	}
+
+	// What uses MD5(), SHA1() or SHA(): MySQL 9.7 refuses the first group when it is created,
+	// so the dump cannot be loaded, and runs into an unknown function in the second.
+	docker(t, "exec", r.container, "mysql", "-uroot", "-proot-pw", "app", "-e",
+		"CREATE TABLE h(a varchar(50), g char(32) AS (md5(a)) STORED, d char(40) DEFAULT (Sha1('x')), CONSTRAINT hc CHECK (length(SHA(a)) = 40), KEY hi ((md5(a)))); "+
+			"CREATE VIEW hv AS SELECT MD5 (a) x FROM h; "+
+			"CREATE PROCEDURE hp() SELECT Md5(a) FROM h; CREATE FUNCTION hf(s text) RETURNS char(40) DETERMINISTIC RETURN SHA1 (s); "+
+			"CREATE TRIGGER ht BEFORE UPDATE ON h FOR EACH ROW SET NEW.a = md5(NEW.a); CREATE EVENT he ON SCHEDULE EVERY 1 DAY DO SELECT sha(1); "+
+			// None of these calls one of the three.
+			"CREATE TABLE ok(a text, b char(64) AS (sha2(a, 256)) STORED, md5 char(32) DEFAULT 'md5(x)'); CREATE VIEW okv AS SELECT sha2(a, 256) x, 'md5(' y, md5 FROM ok; "+
+			"CREATE PROCEDURE okp() SELECT sha2(a, 256), md5 FROM ok")
+	res, err = r.check(t, "mysql", env("right-pw")...)
+	if err != nil || !res.OK {
+		t.Fatalf("%+v %v", res, err)
+	}
+	for _, l := range []struct {
+		name      string
+		got, want []string
+	}{
+		{"no load", res.NoLoad, []string{"check constraint hc", "column h.d", "column h.g", "index h.hi", "view hv"}},
+		{"no run", res.NoRun, []string{"event he", "function hf", "procedure hp", "trigger ht"}},
+	} {
+		if got := slices.Sorted(slices.Values(l.got)); !slices.Equal(got, l.want) {
+			t.Errorf("%s: %q, want %q", l.name, got, l.want)
+		}
+	}
 }
 
 func TestIntegrationRedisCheck(t *testing.T) {

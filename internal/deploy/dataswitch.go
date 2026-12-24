@@ -38,13 +38,21 @@ func SwitchNotes(engine, since, present, other string) []string {
 	return append(notes, "Everything else in it is as it was then: users removed since come back with the passwords they had, rights taken away since come back, and "+settings+" apply again.")
 }
 
-// UpgradeFacts is what holds for every upgrade of a database from version from.
-func UpgradeFacts(from string) []string {
-	return []string{
+// UpgradeFacts is what holds for every upgrade of an engine's database from version from.
+func UpgradeFacts(engine, from string) []string {
+	facts := []string{
 		"The database is down from the start of the upgrade to its end. A new backup is made first, so it takes longer than the try.",
 		"The volume of version " + from + " is kept: going back to it is possible until it is removed.",
 		"If the upgrade fails, version " + from + " starts again on its unchanged volume.",
 	}
+	// What apps have to know about the version that is gone to, from its release notes.
+	switch {
+	case engine == "mysql" && from == "8.4":
+		facts = append(facts, "Apps that use MD5(), SHA1() or SHA() in SQL stop working: MySQL 9.7 has them only in its classic_hashing component, which ServerDock does not install. SHA2() stays. SQL that uses library or external as a name without backquotes fails too.")
+	case engine == "postgres" && from == "17":
+		facts = append(facts, "PostgreSQL 18 reports a change blocked by ON DELETE or ON UPDATE RESTRICT with error code 23001 instead of 23503: an app that looks for the code must know both.")
+	}
+	return facts
 }
 
 // DataSwitch is what a deploy that changes a service's data does to one volume (plan 0042). The

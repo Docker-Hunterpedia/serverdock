@@ -131,7 +131,7 @@ func TestCheckQueriesFitAnExecArgument(t *testing.T) {
 			t.Error(len(q))
 		}
 	}
-	for _, q := range []string{myQuery(strings.Repeat("a", 63), strings.Repeat("b", 63)), postgresCompare, mysqlCompare, postgresState, mysqlState} {
+	for _, q := range []string{myQuery(strings.Repeat("a", 63), strings.Repeat("b", 63)), myRemoved(strings.Repeat("b", 63)), postgresOwners, postgresState, postgresCompare, mysqlCompare, postgresState, mysqlState} {
 		if len(q) > dockerapi.MaxExecArg {
 			t.Error(len(q))
 		}
