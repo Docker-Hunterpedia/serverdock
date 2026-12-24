@@ -135,6 +135,7 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 			s.Cmd = []string{"pg_restore", "--clean", "--if-exists", "--no-owner", "--single-transaction", "--exit-on-error", "-U", p.info.User, "-d", p.info.DBName}
 		} else {
 			s.Cmd = []string{"pg_dump", "-Fc", "-U", p.info.User, "-d", p.info.DBName}
+			s.SizeCmd = []string{"psql", "-XAt", "-U", p.info.User, "-d", p.info.DBName, "-c", "SELECT pg_database_size(current_database())"}
 		}
 	case databases.MySQL:
 		root := p.env[t.RootVar]
@@ -147,6 +148,7 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 			// failure leaves it part-restored, and the service is flagged).
 			s.Cmd = []string{"mysql", "-uroot", p.info.DBName}
 		} else {
+			s.SizeCmd = []string{"mysql", "-uroot", "-N", "-B", "-e", "SELECT SUM(data_length + index_length) FROM information_schema.tables WHERE table_schema = DATABASE()", p.info.DBName}
 			s.Cmd = []string{"mysqldump", "--single-transaction", "--routines", "--triggers", "--no-tablespaces", "-uroot", "--databases", p.info.DBName}
 		}
 	case databases.Redis:
@@ -155,6 +157,7 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 		}
 		if !restore {
 			s.Cmd = []string{"redis-cli", "--no-auth-warning", "--rdb", "-"}
+			s.SizeCmd = []string{"redis-cli", "--no-auth-warning", "INFO", "memory"}
 		}
 	default:
 		return s, errors.New("unknown engine")
@@ -233,7 +236,7 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 		return fail("the backup failed: " + r.clean(p, err))
 	}
 	args.DumpBytes, args.DumpSHA256, args.RawBytes = out.DumpBytes, out.DumpSHA256, out.RawBytes
-	args.Wrapped, args.Dump.Cmd, args.Dump.Env = "", nil, nil
+	args.Wrapped, args.Dump.Cmd, args.Dump.Env, args.Dump.SizeCmd = "", nil, nil, nil
 	if _, err := d.Ops.BackupVerify(ctx, args); err != nil {
 		r.deleteObject(context.WithoutCancel(ctx), p.target, key)
 		return fail("the backup was uploaded but did not verify, so it was deleted: " + r.clean(p, err))

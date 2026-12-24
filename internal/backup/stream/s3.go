@@ -432,7 +432,18 @@ const (
 	LargeFrom     = 70 << 30
 	LargePartSize = 16 << 20
 	maxParts      = 10000
+	// MaxCopy is the largest copy an S3 target takes (as stored, after compression).
+	MaxCopy = maxParts * LargePartSize
 )
+
+// SizeWarning is what to say before the start of a copy of raw bytes that may not get
+// smaller (a volume); "" below the limit. It is a warning, never a refusal.
+func SizeWarning(raw int64) string {
+	if raw <= MaxCopy {
+		return ""
+	}
+	return "An S3 target takes up to 160 GB per copy. This one is larger before compression and fails if it does not get small enough."
+}
 
 // Expect sets the part size of the uploads that follow from the size one is expected to
 // have. A target that is not S3 has no parts and is left alone.

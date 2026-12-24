@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
@@ -59,6 +60,8 @@ type DumpSpec struct {
 	Engine string   `json:"engine"` // postgres | mysql | redis
 	Cmd    []string `json:"cmd"`    // the dump argv (backup_run), or the restore argv (backup_restore; empty for redis)
 	Env    []string `json:"env"`    // NAME=value for the exec; may hold a secret
+	// backup_run without an estimate: prints the database's raw size in bytes.
+	SizeCmd []string `json:"size_cmd,omitempty"`
 }
 
 // String, GoString, Format and LogValue keep the exec environment out of logs and errors.
@@ -133,7 +136,7 @@ func (a BackupArgs) check(needContainer bool) ([]byte, error) {
 	default:
 		return nil, opErr(agent.CodeInvalid, "bad engine")
 	}
-	if len(a.Dump.Cmd) > 32 || len(a.Dump.Env) > 8 {
+	if len(a.Dump.Cmd) > 32 || len(a.Dump.SizeCmd) > 32 || len(a.Dump.Env) > 8 {
 		return nil, opErr(agent.CodeInvalid, "bad dump spec")
 	}
 	key, err := base64.StdEncoding.DecodeString(a.DataKey)
@@ -153,6 +156,34 @@ func (h *handlers) ownContainer(ctx context.Context, id string, service int64) (
 		return info, opErr(agent.CodeRefusedUnowned, "the container is not this service's ServerDock container")
 	}
 	return info, nil
+}
+
+// rawSizeTimeout bounds the one query for a database's size.
+const rawSizeTimeout = 30 * time.Second
+
+// rawSize asks the database how large it is. A failure is not one of the backup: it only
+// leaves the size unknown.
+func (h *handlers) rawSize(ctx context.Context, a BackupArgs) (int64, bool) {
+	if len(a.Dump.SizeCmd) == 0 {
+		return 0, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, rawSizeTimeout)
+	defer cancel()
+	id, err := h.Docker.ExecCreate(ctx, a.Container, a.Dump.SizeCmd, a.Dump.Env)
+	if err != nil {
+		return 0, false
+	}
+	var out, stderr stderrTail
+	if code, err := h.Docker.ExecStart(ctx, id, &out, &stderr); err != nil || code != 0 {
+		return 0, false
+	}
+	// Redis answers INFO, the others the number alone.
+	s := out.String()
+	if _, after, ok := strings.Cut(s, "used_memory:"); ok {
+		s, _, _ = strings.Cut(after, "\n")
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	return n, err == nil && n > 0
 }
 
 // target opens the op's backup target: S3 here, the others through the function the server
@@ -229,7 +260,14 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 	if err != nil {
 		return nil, h.fail(ctx, "exec_create", err)
 	}
-	stream.Expect(s3, a.Estimate)
+	estimate := a.Estimate
+	if estimate == 0 {
+		var known bool
+		if estimate, known = h.rawSize(ctx, a); !known {
+			h.Log.Info("the size of the database is not known before its backup; an S3 copy can be up to 80 GB", "service", a.Service)
+		}
+	}
+	stream.Expect(s3, estimate)
 	up, err := s3.NewUpload(ctx, a.Key)
 	if err != nil {
 		return nil, opErr(agent.CodeDocker, "%s", agent.CleanText(err.Error(), 240))
