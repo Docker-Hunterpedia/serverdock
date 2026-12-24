@@ -43,6 +43,12 @@ type DNS struct {
 	dbTimeout time.Duration
 
 	once sync.Once
+
+	// Servers reaches the server a tunnel runs on (plan 0041, E; tunnel.go); nil: no tunnels.
+	Servers tunnelResolver
+	// Life ends the work a tunnel does after its caller returned (nil: never).
+	Life        context.Context
+	tunnelLocks sync.Map // server name, lower case -> *sync.Mutex
 }
 
 // deadline is ctx with that bound: a caller without a deadline is never left waiting, also not

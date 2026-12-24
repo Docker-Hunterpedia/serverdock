@@ -27,6 +27,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup"
+	"github.com/Docker-Hunterpedia/serverdock/internal/cfanalytics"
 	"github.com/Docker-Hunterpedia/serverdock/internal/changes"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
@@ -228,6 +229,9 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	dockerview.RegisterPrune(reg, dv)
 	servers.Register(reg, servers.Deps{Registry: &servers.Registry{DB: st}})
 	deploy.RegisterNetdataActions(reg, &deploy.GuardDeps{DB: st})
+	deploy.RegisterGuardActions(reg, &deploy.GuardDeps{DB: st})
+	deploy.RegisterRequestActions(reg, &deploy.GuardDeps{DB: st})
+	cfanalytics.Register(reg, cfanalytics.Deps{DB: st})
 }
 
 // ---- helpers --------------------------------------------------------------------------------

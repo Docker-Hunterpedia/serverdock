@@ -56,6 +56,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/registry"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/reqlog"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
@@ -910,6 +911,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	github.RegisterActions(reg, builds.github)
 	// ShieldDock (plan 0015 Phase 1): host checks, the panel IP allowlist, alert episodes.
 	shieldDeps := newShield(ctx, &cfg, st, auditLog, log, shieldNotifier(alertEngine))
+	var guardSync atomic.Pointer[deploy.GuardDeps] // plan 0040, set below
+	shieldDeps.AppProtection = func(ctx context.Context) string {
+		if g := guardSync.Load(); g != nil {
+			return g.AppProtection(ctx)
+		}
+		return "not_available"
+	}
 	shield.Register(reg, shieldDeps)
 	// The daily digest (plan 0018 N-2) rides the housekeeping job: no timer of its own.
 	maint.shieldDigest = shieldDigestTask(shieldDeps, alertEngine)
@@ -923,11 +931,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		alertEngine.TaskFinished(deploy.TaskAlertKey(ev.Kind, id), ev.Service, ev.Name, ev.Reason, ev.Failed)
 	}
 	cronJobs := deploy.NewCron(deploy.CronConfig{Resolver: resolver, OnTask: taskEnded, Log: log})
-	dnsSide := &deploy.DNS{DB: st, Box: box, Log: log, Now: time.Now, Install: installID, Notice: alertEngine.Notice, Resolve: alertEngine.Resolve} // plan 0041
+	dnsSide := &deploy.DNS{DB: st, Box: box, Log: log, Now: time.Now, Install: installID, Notice: alertEngine.Notice, Resolve: alertEngine.Resolve, Servers: resolver, Life: cpCtx} // plan 0041
 	// A hold after a restore with nothing to protect ends here; one that stands raises its alert.
 	if err := dnsSide.AtStart(ctx); err != nil {
 		log.Warn("the Cloudflare hold could not be checked", "err", err.Error())
 	}
+	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
@@ -1022,9 +1031,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if mgr != nil {
 		caPEM = mgr.CAPEM
 	}
-	// Set below, once the guard's dependencies exist (plan 0040).
-	var guardSync atomic.Pointer[deploy.GuardDeps]
-	ss := deploy.NewServerSync(deploy.SyncConfig{DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
+	ss := deploy.NewServerSync(deploy.SyncConfig{DNS: dnsSide, DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
 		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService,
 		Domains: domStore, ACME: domainACME(st, cfg), PanelHosts: func() []string { return cfg.PanelHosts }, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
 		Renew: serverReg, Disconnect: h.CloseSession, CAPEM: caPEM,
@@ -1116,6 +1123,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		serverDeps.Upgrade, serverDeps.Upgrading = up.Upgrade, resolver.Upgrading
 		serverDeps.Renew = ss.RenewNow
 	}
+	serverDeps.Tunnel = dnsSide.RevokedTunnel
 	serverDeps.Records = dnsSide.RevokedRecords // plan 0041
 	servers.Register(reg, serverDeps)
 	dockerview.RegisterReads(reg, dockerView)
@@ -1126,12 +1134,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Plan 0040: each registers nothing until its track fills it.
 	guardDeps := &deploy.GuardDeps{DB: st, Box: box, Data: cfg.Data, Log: log, Routes: routes, Servers: ss, Ops: opsClient,
 		Live: liveLogs, Jobs: sched, Alerts: alertEngine, Outbound: notifyPolicy(st, docker)}
+	guardDeps.Episodes, guardDeps.Run = shieldDeps.Episodes, inv
+	shieldDeps.Access.OnRefused(func(ctx context.Context) { go guardDeps.ApplyConsoleRequests(context.WithoutCancel(ctx)) })
 	guardSync.Store(guardDeps)
 	dailyHK.Guard = guardDeps
 	deploy.RegisterGuardActions(reg, guardDeps)
 	deploy.RegisterRequestActions(reg, guardDeps)
 	deploy.RegisterNetdataActions(reg, guardDeps)
-	cfanalytics.Register(reg, cfanalytics.Deps{DB: st, Box: box, Log: log})
+	cfanalytics.Register(reg, cfanalytics.Deps{DB: st, Box: box, Log: log,
+		HidePath: func(p string) string { return reqlog.HidePath(p, nil, false) }})
 	collector = metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
 		OnRollup: withGuardRead(rollupHook(alertEngine, engine, cfg.Data), guardDeps)})
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})
@@ -1326,6 +1337,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		defer cancel()
 		if err := booter.Run(bctx); err != nil && agentCtx.Err() == nil {
 			log.Warn("app network and routes are not ready yet; they are retried when a service action needs them", "err", err.Error())
+		}
+		if cfg.Proxy { // this server's Cloudflare tunnel, in the background: it may pull an image
+			boot.Go(func() {
+				if err := dnsSide.EnsureTunnel(agentCtx, ""); err != nil && agentCtx.Err() == nil {
+					log.Warn("the Cloudflare tunnel of this server is not as wanted", "err", err.Error())
+				}
+			})
 		}
 	})
 	// The health request (D7) goes through the real path: the proxy on the loopback

@@ -916,7 +916,7 @@ func (s *DNS) AddedTx(ctx context.Context, tx *sql.Tx, row domainstore.Domain, i
 		if _, err := tx.ExecContext(ctx, `UPDATE domains SET proxied = 1 WHERE id = ?`, row.ID); err != nil {
 			return err
 		}
-		if ok && server == "" && row.CertSource == domainstore.SourceACME && dns01Allowed(row.Name) {
+		if ok && server == "" && row.CertSource == domainstore.SourceACME && dns01Allowed(server) {
 			if _, err := tx.ExecContext(ctx, `UPDATE domains SET challenge = 'dns', zone_id = ? WHERE id = ?`, zone.ID, row.ID); err != nil {
 				return err
 			}
@@ -954,9 +954,9 @@ func (s *DNS) AddedTx(ctx context.Context, tx *sql.Tx, row domainstore.Domain, i
 	return nil
 }
 
-// dns01Allowed reports whether a certificate by DNS check can be asked for the name yet.
-// Tests replace it.
-var dns01Allowed = func(name string) bool { return newNameGate(name, true) == nil }
+// dns01Allowed reports whether a certificate by DNS check can be asked for an exact name of
+// an app on server yet. Tests replace it.
+var dns01Allowed = func(server string) bool { return newNameGate(server, true) == nil }
 
 // AfterAdd does that work once the change is applied, and says what happened in out. The
 // domain stays whatever Cloudflare does.
@@ -1414,6 +1414,9 @@ func (d *svcDeps) dnsSet(ctx context.Context, in DNSSetIn) (DomainChangeOut, err
 		return out, err
 	}
 	if server != "" {
+		if in.DNS01 && !dns01Allowed(server) {
+			return out, newNameGate(server, true)
+		}
 		if err := d.proxyGate(ctx, server); err != nil {
 			return out, err
 		}
@@ -1489,7 +1492,7 @@ func (d *svcDeps) dnsSet(ctx context.Context, in DNSSetIn) (DomainChangeOut, err
 			if _, err := tx.ExecContext(ctx, `UPDATE domains SET proxied = 1 WHERE name = ?`, name); err != nil {
 				return err
 			}
-			if hasZone && source == domainstore.SourceACME && (server == "" || in.DNS01) && dns01Allowed(name) {
+			if hasZone && source == domainstore.SourceACME && (server == "" || in.DNS01) && dns01Allowed(server) {
 				if _, err := tx.ExecContext(ctx, `UPDATE domains SET challenge = 'dns', zone_id = ? WHERE name = ?`, zone.ID, name); err != nil {
 					return err
 				}

@@ -188,7 +188,11 @@ func TestRequestIDAllocations(t *testing.T) {
 		w := discardResponse{h: http.Header{}}
 		return testing.AllocsPerRun(200, func() { _ = serveHost(w, r, next, false) })
 	}
-	if base, with := allocs(0), allocs(3); with-base > 2 {
-		t.Errorf("%v allocations over the base path's %v", with-base, base)
+	most := 2.0
+	if raceDetector {
+		most++ // sync.Pool then drops records on purpose, and a new one is allocated
+	}
+	if base, with := allocs(0), allocs(3); with-base > most {
+		t.Errorf("%v allocations over the base path's %v, at most %v", with-base, base, most)
 	}
 }

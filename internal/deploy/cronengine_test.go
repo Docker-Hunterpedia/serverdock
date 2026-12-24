@@ -147,6 +147,8 @@ func TestCronNeverOverlapsItself(t *testing.T) {
 	}
 	r.ops.finish(r.ops.idOf(0), 0, "")
 	r.untilStates("succeeded skipped")
+	// The run's row is written before its event is sent.
+	r.until("the run's event", func() bool { return len(r.ev.all()) > 0 })
 	if n := len(r.ev.all()); n != 1 {
 		t.Errorf("%d events: a skipped time is not a failure", n)
 	}

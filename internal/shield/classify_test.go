@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/Docker-Hunterpedia/serverdock/internal/edgepolicy"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -202,6 +203,14 @@ func TestMutationPerField(t *testing.T) {
 			},
 			tighter: func() (Settings, Settings) {
 				return Settings{}, Settings{Delivery: DeliveryState{DigestOn: true}}
+			},
+		},
+		"Guard": {
+			weaker: func() (Settings, Settings) {
+				return Settings{Guard: GuardView{Policy: &edgepolicy.Policy{CloudflareOnly: true}}}, Settings{}
+			},
+			tighter: func() (Settings, Settings) {
+				return Settings{}, Settings{Guard: GuardView{Policy: &edgepolicy.Policy{CloudflareOnly: true}}}
 			},
 		},
 	}

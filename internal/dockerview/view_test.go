@@ -208,6 +208,7 @@ func TestClassifier(t *testing.T) {
 			ctr(4, "other", "running", imgid("d"), sd("serverdock.instance", "ffffffffffffffffffffffffffffffff"), nil, nil),
 			ctr(5, "dropped", "running", imgid("d"), dockerapi.SDFacts{Any: true, Dropped: true}, nil, nil),
 			ctr(6, "plain", "exited", imgid("e"), dockerapi.SDFacts{}, nil, nil),
+			ctr(7, "serverdock-tunnel", "running", imgid("d"), sd("serverdock.tunnel", install), nil, nil),
 		),
 		Images: list(
 			dockerapi.InvImage{ID: imgid("a"), Tags: []string{"nginx:1"}, TagsSHA: hid(1), SharedSize: -1},
@@ -233,7 +234,7 @@ func TestClassifier(t *testing.T) {
 		t.Fatal(err)
 	}
 	cls := func(m ManagedOut) string { return m.Class }
-	want := []string{ClassServerDock, ClassOrphan, ClassBuilder, ClassOtherInstall, ClassOtherInstall, ClassForeign}
+	want := []string{ClassServerDock, ClassOrphan, ClassBuilder, ClassOtherInstall, ClassOtherInstall, ClassForeign, ClassServerDock}
 	for i, c := range out.Containers {
 		if cls(c.Managed) != want[i] {
 			t.Errorf("container %s: %s, want %s", c.Name, c.Managed.Class, want[i])

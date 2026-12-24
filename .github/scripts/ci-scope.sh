@@ -4,7 +4,7 @@
 #
 #   go   Go code, module files, workflows, CI scripts, bench files, or a repo
 #        file Go embeds or a Go test reads (docs/security.md, docs/api/,
-#        web/dist/). Runs lint-test, build and integration.
+#        web/dist/). Runs lint, go-test (gate: lint-test), build and integration.
 #   web  The web app (web/), the API description its types come from
 #        (docs/api/), the committed screenshots and their script, or anything
 #        that sets go (e2e runs the real binary). Runs web and the e2e jobs.
