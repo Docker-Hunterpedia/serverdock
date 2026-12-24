@@ -341,9 +341,15 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 
 	// A database's pooler and upgrade helper go first (plan 0042): they hold the data.
 	if h := r.cfg.Hooks; h != nil {
-		if h.BeforeDelete != nil {
-			if err := h.BeforeDelete(ctx, p.Service); err != nil {
-				return fail("what belongs to the service could not be removed: " + agent.CleanText(err.Error(), 160))
+		if h.DeleteFirst != nil {
+			first, err := h.DeleteFirst(ctx, p.Service)
+			if err != nil {
+				return fail("what belongs to the service could not be read: " + agent.CleanText(err.Error(), 160))
+			}
+			for _, id := range first {
+				if err := r.removeFirst(ctx, id); err != nil {
+					return fail("what belongs to the service could not be removed: " + agent.CleanText(err.Error(), 160))
+				}
 			}
 		}
 		if err := h.helpersGone(ctx, p.Service); err != nil {
@@ -454,6 +460,101 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		r.cfg.Log.Info("a service was deleted", "service", p.Target, "volumes", strings.Join(out.Volumes, "; "))
 	}
 	return out, nil
+}
+
+// firstLockBound is how long removeFirst waits for work of the other service that runs now.
+const firstLockBound = 10 * time.Minute
+
+// removeFirst deletes a service that goes with the one a delete job is deleting, inside that
+// job: it needs no other worker. It takes the same steps in the same order, but no volumes
+// (they are kept) and never the project, which still has the job's own service. Every step
+// can be run again, so a delete that was cut off is finished by the next one.
+func (r *Runner) removeFirst(ctx context.Context, service int64) error {
+	// Queued work of it must not start; running work is waited for under its lock.
+	if err := r.cfg.Jobs.CancelServiceWork(ctx, service); err != nil {
+		return errors.New("its jobs could not be cancelled")
+	}
+	lctx, lcancel := context.WithTimeout(ctx, firstLockBound)
+	unlock, err := r.cfg.Locks.Lock(lctx, service)
+	lcancel()
+	if err != nil {
+		return errors.New("it is busy")
+	}
+	defer unlock()
+	step := func(d time.Duration) (context.Context, context.CancelFunc) { return context.WithTimeout(ctx, d) }
+	var grace int
+	switch err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT stop_grace_s FROM services WHERE id = ?`, service).Scan(&grace); {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return errors.New("its records could not be read")
+	}
+	rctx, rcancel := step(SwitchBound)
+	err = r.cfg.Routes.ReplaceOverride(rctx, service, Override{Kind: OverrideNotRunning})
+	rcancel()
+	if err != nil && !errors.Is(err, ErrRoutesNotReady) {
+		return errors.New("the proxy could not confirm that its route was removed")
+	}
+	done := false
+	defer func() {
+		if !done { // as after a failed delete: the route follows the database again
+			cctx, ccancel := step(SwitchBound)
+			_ = r.cfg.Routes.ClearOverride(cctx, service)
+			ccancel()
+		}
+	}()
+	if r.cfg.HoldTasks != nil {
+		defer r.cfg.HoldTasks(ctx, service)()
+	}
+	if err := r.endServiceTasks(ctx, service); err != nil {
+		return errors.New("a command of it could not be stopped")
+	}
+	cctx, ccancel := step(RemoveBound)
+	list, err := r.cfg.Ops.ContainerList(cctx)
+	ccancel()
+	if err != nil {
+		return errors.New("Docker could not list the containers")
+	}
+	svc := strconv.FormatInt(service, 10)
+	for _, c := range list.Containers {
+		if c.Unowned || c.Labels.Service != svc {
+			continue
+		}
+		sctx, cancel := step(time.Duration(grace)*time.Second + StopExtra)
+		err := r.cfg.Ops.ContainerStop(sctx, c.ID, grace)
+		cancel()
+		if err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
+			return errors.New("its container could not be stopped")
+		}
+		if !agentops.IsCode(err, agent.CodeNotFound) {
+			sctx, cancel = step(RemoveBound)
+			err = r.cfg.Ops.ContainerRemove(sctx, c.ID)
+			cancel()
+			if err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
+				return errors.New("its container could not be removed")
+			}
+		}
+		r.cfg.Tracker.Untrack(c.ID)
+	}
+	if err := removeLogs(r.cfg.LogRoot, service); err != nil {
+		return errors.New("its deploy logs could not be removed")
+	}
+	dctx, dcancel := step(SwitchBound + ApplyBound)
+	defer dcancel()
+	err = r.cfg.Routes.DeleteRoutes(dctx, service, func() error {
+		_, derr := r.deleteRows(dctx, service)
+		return derr
+	})
+	var me *MutateError
+	switch {
+	case errors.As(err, &me):
+		return errors.New("its records could not be deleted")
+	case err != nil && !errors.Is(err, ErrRoutesNotReady):
+		r.cfg.Log.Warn("the proxy did not confirm the routes after a service delete", "service", service, "err", err.Error())
+	}
+	done = true
+	r.cfg.Log.Info("a service was deleted with the one it belongs to", "service", svc)
+	return nil
 }
 
 // deleteRows deletes the service (its deploys and stages go with it) and, when it
