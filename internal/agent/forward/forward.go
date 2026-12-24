@@ -4,6 +4,12 @@
 // database port's TLS is the Handshake its Forward brings.
 //
 // One goroutine per open port, per direction of a connection and per UDP client; no timer.
+//
+// An established TCP connection has no write deadline and no TCP_USER_TIMEOUT: a peer that
+// reads nothing for a while (a database client working through a result) is alive, and both
+// would end it, the second also while its kernel answers every window probe. A peer that is
+// gone is found by keepalive when the connection is idle, and by the kernel's retransmission
+// and probe limits (tcp_retries2, about 15 minutes) when data is on its way.
 package forward
 
 import (
@@ -94,14 +100,17 @@ type timeouts struct {
 	handshake  time.Duration // until TLS is done
 	firstByte  time.Duration // a database client's first byte after TLS
 	dial       time.Duration
-	write      time.Duration // every write: a peer that stops reading is cut
 	udpNew     time.Duration // a UDP client that never answered back
 	udpSilence time.Duration // one that did
+	// keepalive finds an idle peer that is gone, on both sides of a connection.
+	keepalive net.KeepAliveConfig
 }
 
 var defaultTimeouts = timeouts{
 	handshake: 10 * time.Second, firstByte: 10 * time.Second, dial: 10 * time.Second,
-	write: time.Minute, udpNew: 5 * time.Second, udpSilence: time.Minute,
+	udpNew: 5 * time.Second, udpSilence: time.Minute,
+	// Gone after 1 minute of silence and 8 probes 30 s apart: 5 minutes.
+	keepalive: net.KeepAliveConfig{Enable: true, Idle: time.Minute, Interval: 30 * time.Second, Count: 8},
 }
 
 // Manager holds the open ports.
@@ -131,12 +140,12 @@ type port struct {
 	key    portKey // never changes: read without the lock
 	f      Forward
 	ln     net.Listener
-	pc     *net.UDPConn
+	udp    []*datagramConn // IPv4 and IPv6 apart
 	failed string
 	gone   bool // its listener is closed for good
 
 	conns    map[*conn]struct{}
-	clients  map[netip.AddrPort]*udpClient
+	clients  map[udpKey]*udpClient
 	overflow entry // shared by addresses the full table has no room for
 	shaking  int   // unfinished handshakes
 	trace    trace
@@ -286,7 +295,7 @@ func (m *Manager) Apply(cfg Config) ([]Status, error) {
 			}
 		}
 		for a, c := range p.clients {
-			if moved || !m.allowed(p, a.Addr().Unmap()) {
+			if moved || !m.allowed(p, a.from.Addr().Unmap()) {
 				m.dropClient(p, c)
 			}
 		}
@@ -296,7 +305,7 @@ func (m *Manager) Apply(cfg Config) ([]Status, error) {
 		k := portKey{f.Proto, f.Port}
 		p := m.ports[k]
 		if p == nil {
-			p = &port{key: k, f: next[k], conns: map[*conn]struct{}{}, clients: map[netip.AddrPort]*udpClient{}}
+			p = &port{key: k, f: next[k], conns: map[*conn]struct{}{}, clients: map[udpKey]*udpClient{}}
 			m.ports[k] = p
 		}
 		m.open(p)
@@ -323,28 +332,26 @@ func (m *Manager) Retry(proto Proto, number uint16) (Status, bool) {
 
 // open binds p when it has a target and is not bound. m.mu is held.
 func (m *Manager) open(p *port) {
-	if !p.f.Target.IsValid() || p.failed != "" || p.ln != nil || p.pc != nil {
+	if !p.f.Target.IsValid() || p.failed != "" || p.ln != nil || p.udp != nil {
 		return
 	}
-	addr := net.JoinHostPort(m.opt.Host, strconv.Itoa(int(p.f.Port)))
 	var err error
 	if p.f.Proto == TCP {
 		var ln net.Listener
-		if ln, err = net.Listen("tcp", addr); err == nil {
+		lc := net.ListenConfig{KeepAliveConfig: m.t.keepalive}
+		if ln, err = lc.Listen(context.Background(), "tcp", net.JoinHostPort(m.opt.Host, strconv.Itoa(int(p.f.Port)))); err == nil {
 			p.ln, p.gone = ln, false
 			m.wg.Add(1)
 			go m.accept(p, ln)
 		}
 	} else {
-		var ua *net.UDPAddr
-		var pc *net.UDPConn
-		if ua, err = net.ResolveUDPAddr("udp", addr); err == nil {
-			pc, err = net.ListenUDP("udp", ua)
-		}
-		if err == nil {
-			p.pc, p.gone = pc, false
-			m.wg.Add(1)
-			go m.receive(p, pc)
+		var socks []*datagramConn
+		if socks, err = listenUDP(m.opt.Host, p.f.Port); err == nil {
+			p.udp, p.gone = socks, false
+			for _, s := range socks {
+				m.wg.Add(1)
+				go m.receive(p, s)
+			}
 		}
 	}
 	if err != nil {
@@ -376,10 +383,10 @@ func (m *Manager) closePort(p *port) {
 		_ = p.ln.Close()
 		p.ln = nil
 	}
-	if p.pc != nil {
-		_ = p.pc.Close()
-		p.pc = nil
+	for _, s := range p.udp {
+		closeQuietly(s.c)
 	}
+	p.udp = nil
 }
 
 // Close closes every port and connection and returns when no goroutine is left.

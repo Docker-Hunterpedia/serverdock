@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -12,9 +13,10 @@ import (
 const maxDatagram = 4 << 10
 
 // udpClient is one sender: its own socket to the target, so that answers find it. All but
-// addr and up are under Manager.mu.
+// key, sock and up are under Manager.mu.
 type udpClient struct {
-	addr   netip.AddrPort // as the listener saw it
+	key    udpKey
+	sock   *datagramConn // the listener its datagrams came to
 	up     *net.UDPConn
 	ticket ticket
 	last   time.Time
@@ -29,16 +31,16 @@ func (m *Manager) dropClient(p *port, c *udpClient) {
 		return
 	}
 	c.dead = true
-	delete(p.clients, c.addr)
+	delete(p.clients, c.key)
 	m.give(&c.ticket)
 	closeQuietly(c.up)
 }
 
-func (m *Manager) receive(p *port, pc *net.UDPConn) {
+func (m *Manager) receive(p *port, s *datagramConn) {
 	defer m.wg.Done()
 	buf := make([]byte, maxDatagram+1)
 	for {
-		n, from, err := pc.ReadFromUDPAddrPort(buf)
+		n, from, to, err := s.read(buf)
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
 				return
@@ -47,14 +49,14 @@ func (m *Manager) receive(p *port, pc *net.UDPConn) {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
-		m.datagram(p, pc, from, buf[:n])
+		m.datagram(p, s, udpKey{from: from, to: to}, buf[:n])
 	}
 }
 
-// datagram passes one datagram of from on to the target.
-func (m *Manager) datagram(p *port, pc *net.UDPConn, from netip.AddrPort, data []byte) {
+// datagram passes one datagram on to the target.
+func (m *Manager) datagram(p *port, s *datagramConn, key udpKey, data []byte) {
 	defer m.recovered(p)
-	up, burst := m.client(p, pc, from, len(data))
+	up, burst := m.client(p, s, key, len(data))
 	m.tellBurst(p, burst)
 	if up != nil {
 		// A client cut since then has a closed socket: nothing reaches the old target.
@@ -62,19 +64,20 @@ func (m *Manager) datagram(p *port, pc *net.UDPConn, from netip.AddrPort, data [
 	}
 }
 
-// client returns the socket a datagram of from and of this size goes to, nil to drop it.
-func (m *Manager) client(p *port, pc *net.UDPConn, from netip.AddrPort, size int) (up *net.UDPConn, burst bool) {
-	peer := from.Addr().Unmap().WithZone("")
+// client returns the socket a datagram of key and of this size goes to, nil to drop it.
+func (m *Manager) client(p *port, s *datagramConn, key udpKey, size int) (up *net.UDPConn, burst bool) {
+	peer := key.from.Addr().Unmap().WithZone("")
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if p.gone || p.pc != pc {
+	if p.gone || !slices.Contains(p.udp, s) {
 		return nil, false
 	}
-	if size > maxDatagram {
+	// No answer can come from a broadcast or a group address.
+	if size > maxDatagram || key.to.IsMulticast() || key.to == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
 		p.trace.dropped++
 		return nil, false
 	}
-	c := p.clients[from]
+	c := p.clients[key]
 	if c == nil {
 		why := refusedAddress
 		var t ticket
@@ -93,10 +96,10 @@ func (m *Manager) client(p *port, pc *net.UDPConn, from netip.AddrPort, size int
 		if why != accepted {
 			return nil, burst
 		}
-		c = &udpClient{addr: from, up: to, ticket: t}
-		p.clients[from] = c
+		c = &udpClient{key: key, sock: s, up: to, ticket: t}
+		p.clients[key] = c
 		m.wg.Add(1)
-		go m.answers(p, pc, c)
+		go m.answers(p, c)
 	}
 	c.confirmed = c.confirmed || c.answered
 	c.last = time.Now()
@@ -104,7 +107,7 @@ func (m *Manager) client(p *port, pc *net.UDPConn, from netip.AddrPort, size int
 }
 
 // answers carries the target's datagrams to c until it has been silent too long.
-func (m *Manager) answers(p *port, pc *net.UDPConn, c *udpClient) {
+func (m *Manager) answers(p *port, c *udpClient) {
 	defer m.wg.Done()
 	defer m.forget(p, c)
 	defer m.recovered(p)
@@ -118,7 +121,7 @@ func (m *Manager) answers(p *port, pc *net.UDPConn, c *udpClient) {
 		var ne net.Error
 		switch {
 		case err == nil:
-			m.answer(p, pc, c, buf[:n])
+			m.answer(p, c, buf[:n])
 		case errors.Is(err, syscall.ECONNREFUSED): // the target is not listening yet
 		case errors.As(err, &ne) && ne.Timeout(): // the client may have sent since
 		default:
@@ -145,7 +148,7 @@ func (m *Manager) expiry(c *udpClient) (time.Time, bool) {
 }
 
 // answer sends one datagram of the target to c.
-func (m *Manager) answer(p *port, pc *net.UDPConn, c *udpClient, data []byte) {
+func (m *Manager) answer(p *port, c *udpClient, data []byte) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch {
@@ -155,6 +158,6 @@ func (m *Manager) answer(p *port, pc *net.UDPConn, c *udpClient, data []byte) {
 	default:
 		c.answered, c.last = true, time.Now()
 		// Under the lock, so that nothing is sent after a cut. A UDP write does not wait.
-		_, _ = pc.WriteToUDPAddrPort(data, c.addr)
+		c.sock.reply(data, c.key)
 	}
 }

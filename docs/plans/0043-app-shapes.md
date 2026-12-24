@@ -578,9 +578,21 @@ States are text, never colour alone. A change is announced once, not once per co
 | Idle plain TCP connection (heap and stacks, without kernel socket buffers) | 17 to 21 KB; the estimate above said 10 KB |
 | Idle TLS connection | 36 to 39 KB |
 | UDP client | 9 to 10 KB |
-| Every limit at once, worked out from these: 500 plain, 100 TLS, 1,024 UDP, the address table | about 25 MB |
 | One connection, one way: direct / forwarded / TLS ended here | 1,560 / 790 / 430 MB/s |
-| `forward` linked into a release binary, gzip: full / slim | +40 KB / +50 KB. The slim agent is not wired to it, so it gains nothing |
+| `forward` linked into a release binary, gzip: full / slim | +45 KB / +84 KB. The slim agent is not wired to it, so it gains nothing |
+
+**What the limits cost at most** (500 plain and 100 TLS connections, 1,024 UDP clients, a full address table):
+
+| State | ServerDock's memory | The kernel's |
+|---|---|---|
+| All idle | about 25 MB: 10.5 plain + 3.9 TLS + 10 UDP + 0.5 table | little |
+| Every TCP connection stalled both ways | about 70 MB, worked out, not measured: each direction blocked in a write holds a 32 KB buffer, and TLS its record buffers | socket queues. Measured on loopback, counting all four sockets of a connection: 5 MB stalled one way, 11 MB both ways, so the server's two sockets hold at most that. 600 such connections would be several GB; the kernel stops at `net.ipv4.tcp_mem` (about 9 % of RAM, some 90 MB on 1 GB), and near it **all** TCP on the server slows down, the websites too |
+
+The counts per port and per address are what bound this: one address holds at most 32 connections to an app port and 10 to a database port, and can by itself reach the kernel's limit on a 1 GB server. Any TCP server has this; fixed socket buffers would trade throughput over long distances for a lower worst case. **For the security and footprint reviews.**
+
+**Established TCP connections have no write deadline and no `TCP_USER_TIMEOUT`.** A peer that reads nothing for a while is alive. `TCP_USER_TIMEOUT` was tried and rejected: on Linux 6.18 it also ends a connection whose peer answers every window probe, once the window has been closed that long (tcp(7) says the same). A peer that is gone is found by keepalive on both sides when idle (1 minute, then 8 probes 30 s apart: 5 minutes), and otherwise by the kernel's `tcp_retries2` limit: about 15 minutes with data under way, up to about 30 after a long pause. `TestDeadPeers` drops the packets in its own network namespace and needs root, so **CI may skip it**.
+
+**UDP answers leave from the address the client wrote to** (`IP_PKTINFO`, `IPV6_PKTINFO`; one socket per family). IPv6 is proven only in CI.
 
 - **Reason for the forwarder's memory:** a listener is the feature, and only an admin opens one. "Background work" gets one row: a goroutine per open port, connection and UDP client, no timer. The single-node ceiling (200 MB) and both worker limits stay.
 - **Release binary: about +155 KB gzip** (A 35, B 5, C 30, D 65, E 8, actions 12), no new module. The slim agent gets only the name check, `pools`, the `NET_RAW` rule and E: about +6 KB.

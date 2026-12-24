@@ -160,3 +160,32 @@ func TestUDPTargetNotListening(t *testing.T) {
 	}
 	eventually(t, "it to be forgotten", func() bool { return active(m) == 0 })
 }
+
+// On a server with several addresses a UDP answer leaves from the one the client wrote to,
+// with the listener on every address.
+func TestUDPAnswersFromTheAddressWrittenTo(t *testing.T) {
+	m, port := rig(t, Options{}), freePort(t)
+	m.opt.Host = ""
+	apply(t, m, udp(port, udpTarget(t, nil), local))
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	// One sender to two addresses: two flows, each answered from its own.
+	for _, to := range []string{"127.0.0.2", "127.0.0.1", "127.0.0.2"} {
+		server := netip.AddrPortFrom(netip.MustParseAddr(to), port)
+		if _, err := c.WriteToUDPAddrPort([]byte(to), server); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		b := make([]byte, 64)
+		n, from, err := c.ReadFromUDPAddrPort(b)
+		if err != nil || string(b[:n]) != to || from != server {
+			t.Fatalf("wrote to %s: %q from %s, %v", to, b[:n], from, err)
+		}
+	}
+	if active(m) != 2 {
+		t.Error("flows", active(m))
+	}
+}

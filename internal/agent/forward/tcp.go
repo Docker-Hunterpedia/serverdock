@@ -172,7 +172,7 @@ func (m *Manager) serve(ctx context.Context, p *port, c *conn, f Forward) {
 	}
 
 	dctx, done := context.WithTimeout(ctx, m.t.dial)
-	var d net.Dialer
+	d := net.Dialer{KeepAliveConfig: m.t.keepalive}
 	up, err := d.DialContext(dctx, "tcp", f.Target.String())
 	done()
 	if err != nil {
@@ -208,7 +208,7 @@ func (m *Manager) relay(p *port, client, up net.Conn, first time.Duration) {
 			return
 		}
 		if w, can := dst.(interface{ CloseWrite() error }); can {
-			ok = dst.SetWriteDeadline(time.Now().Add(m.t.write)) == nil && w.CloseWrite() == nil
+			ok = w.CloseWrite() == nil
 		}
 	}
 	wg.Go(func() { one(client, up, 0) })
@@ -240,9 +240,6 @@ func (m *Manager) copy(dst, src net.Conn, first time.Duration) error {
 				if err := src.SetReadDeadline(time.Time{}); err != nil {
 					return err
 				}
-			}
-			if err := dst.SetWriteDeadline(time.Now().Add(m.t.write)); err != nil {
-				return err
 			}
 			if _, err := dst.Write(buf[:n]); err != nil {
 				return err

@@ -521,20 +521,47 @@ func TestTLSEndedByTheHook(t *testing.T) {
 	}
 }
 
-func TestAPeerThatStopsReadingIsCut(t *testing.T) {
+// quickKeepalive finds an idle dead peer in about 4 s instead of 5 minutes.
+var quickKeepalive = net.KeepAliveConfig{Enable: true, Idle: time.Second, Interval: time.Second, Count: 3}
+
+// A peer that reads nothing for longer than any bound here is alive: nothing ends it, on
+// either side, and not one byte is lost.
+func TestAPeerThatPausesReadingIsKept(t *testing.T) {
+	const size = 32 << 20 // more than the socket buffers on the way hold
+	sent := bytes.Repeat([]byte("0123456789abcdef"), size/16)
+	got := make(chan int64, 1)
 	g := newTarget(t, func(c *net.TCPConn) {
-		b := make([]byte, 1<<20)
-		for {
-			if _, err := c.Write(b); err != nil {
-				return
-			}
-		}
+		var wg sync.WaitGroup
+		wg.Go(func() { _, _ = c.Write(sent) })
+		defer wg.Wait()             // closing before all is written would cut it short
+		time.Sleep(8 * time.Second) // the target pauses too, before it reads the client's bytes
+		n, _ := io.Copy(io.Discard, c)
+		got <- n
 	})
 	m, port := rig(t, Options{}), freePort(t)
-	m.t.write = 300 * time.Millisecond
+	m.t.keepalive = quickKeepalive
 	apply(t, m, Config{Forwards: []Forward{plain(port, g.addr, local)}})
-	open(t, port) // never reads
-	eventually(t, "the connection to be cut", func() bool { s := m.Stats()[0]; return s.Counts["accepted"] == 1 && s.Active == 0 })
+	c := open(t, port)
+	_ = c.SetDeadline(time.Now().Add(time.Minute))
+	wrote := make(chan error, 1)
+	go func() {
+		_, err := c.Write(sent)
+		_ = c.CloseWrite()
+		wrote <- err
+	}()
+	time.Sleep(8 * time.Second)
+	if m.Stats()[0].Active != 1 {
+		t.Fatal("cut while paused")
+	}
+	if n, err := io.CopyN(io.Discard, c, size); err != nil || n != size {
+		t.Fatal(n, err)
+	}
+	if err := <-wrote; err != nil {
+		t.Fatal(err)
+	}
+	if n := <-got; n != size {
+		t.Fatal("the target got", n)
+	}
 }
 
 func TestAPanicStaysInItsConnection(t *testing.T) {
