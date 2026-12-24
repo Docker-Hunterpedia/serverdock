@@ -172,7 +172,7 @@ func (d *Deps) queueUpgrade(ctx context.Context, c actions.Call, in UpgradeIn) (
 		return UpgradeOut{}, err
 	}
 	out, err := d.queueSwitched(ctx, c, in.Service, info.ServiceID, live, raw, sw, nil)
-	out.Note = strings.Join(deploy.UpgradeFacts(from.Version), " ")
+	out.Note = strings.Join(deploy.UpgradeFacts(info.Engine, from.Version), " ")
 	return out, err
 }
 

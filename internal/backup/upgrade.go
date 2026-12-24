@@ -138,7 +138,7 @@ func (d *Deps) upgradeCheck(ctx context.Context, in UpgradeCheckIn) (UpgradeChec
 	if err != nil {
 		return out, err
 	}
-	out = UpgradeCheckOut{Service: in.Service, From: from.Version, To: to.Version, Image: to.Image, Problems: []string{}, Losses: []string{}, Facts: deploy.UpgradeFacts(from.Version)}
+	out = UpgradeCheckOut{Service: in.Service, From: from.Version, To: to.Version, Image: to.Image, Problems: []string{}, Losses: []string{}, Facts: deploy.UpgradeFacts(info.Engine, from.Version)}
 	problem := func(format string, a ...any) {
 		out.Problems = append(out.Problems, agent.CleanText(fmt.Sprintf(format, a...), 300))
 	}
@@ -172,6 +172,9 @@ func (d *Deps) upgradeCheck(ctx context.Context, in UpgradeCheckIn) (UpgradeChec
 			problem("the stored password does not work: %s", res.Detail)
 		default:
 			out.Losses = databases.Losses(res)
+			for _, n := range res.NoLoad {
+				problem("cannot be loaded into MySQL 9.7: %s uses MD5(), SHA1() or SHA(), which it does not allow there. Change it first (SHA2() stays)", n)
+			}
 			for _, b := range res.Blockers {
 				problem("the function %s belongs to another role than the database's user: loading the data would run its code with all rights. Read it, then change its owner (ALTER FUNCTION ... OWNER TO) or drop it", b)
 			}

@@ -184,6 +184,30 @@ func myQuery(user, db string) string {
 		")"
 }
 
+// removedCall matches a call of MD5(), SHA1() or SHA(), which MySQL 9.6 moved out of the
+// server, and not of sha2() or of a stored function of a schema (`db`.`md5`).
+const removedCall = "'(^|[^0-9a-z_$.`''\"])(md5|sha1?)[[:space:]]*[(]'"
+
+// myRemoved lists db's objects that call them. MySQL does not allow them in a table's
+// definition or a view any more, so those cannot be loaded; code loads and fails when it runs.
+// db has passed nameRe.
+func myRemoved(db string) string {
+	uses := func(col string) string { return "REGEXP_LIKE(" + col + ", " + removedCall + ", 'i')" }
+	from := func(what, name, table, schema, where string) string {
+		return "SELECT CONCAT(" + what + ", ' ', " + name + ") AS n FROM information_schema." + table + " WHERE " + schema + " = '" + db + "' AND (" + where + ")"
+	}
+	return "SELECT JSON_OBJECT(" +
+		"'no_load', " + myList(from("'column'", "table_name, '.', column_name", "columns", "table_schema",
+		uses("generation_expression")+" OR extra LIKE '%DEFAULT_GENERATED%' AND "+uses("column_default"))+
+		" UNION "+from("'check constraint'", "constraint_name", "check_constraints", "constraint_schema", uses("check_clause"))+
+		" UNION "+from("'index'", "table_name, '.', index_name", "statistics", "table_schema", uses("expression"))+
+		" UNION "+from("'view'", "table_name", "views", "table_schema", uses("view_definition"))) + "," +
+		"'no_run', " + myList(from("LOWER(routine_type)", "routine_name", "routines", "routine_schema", uses("routine_definition"))+
+		" UNION "+from("'trigger'", "trigger_name", "triggers", "trigger_schema", uses("action_statement"))+
+		" UNION "+from("'event'", "event_name", "events", "event_schema", uses("event_definition"))) +
+		")"
+}
+
 func (h *handlers) checkMySQL(ctx context.Context, container, ip string, vars map[string]string) (any, error) {
 	user, db, pw, root := vars["MYSQL_USER"], vars["MYSQL_DATABASE"], vars["MYSQL_PASSWORD"], vars["MYSQL_ROOT_PASSWORD"]
 	if !nameRe().MatchString(user) || !nameRe().MatchString(db) || pw == "" || root == "" {
@@ -202,7 +226,18 @@ func (h *handlers) checkMySQL(ctx context.Context, container, ip string, vars ma
 		return r, err
 	}
 	// A persisted max_execution_time must not end the check.
-	return client("root", root, "SET SESSION max_execution_time = 0; "+myQuery(user, db))
+	// Two calls: an argument of an exec is bounded.
+	const unlimited = "SET SESSION max_execution_time = 0; "
+	r, err := client("root", root, unlimited+myQuery(user, db))
+	if err != nil || !r.OK {
+		return r, err
+	}
+	removed, err := client("root", root, unlimited+myRemoved(db))
+	if err != nil || !removed.OK {
+		return removed, err
+	}
+	r.NoLoad, r.NoRun = removed.NoLoad, removed.NoRun
+	return r, nil
 }
 
 // checkRedis: redis-cli exits 0 when it is refused, so only PONG counts.
