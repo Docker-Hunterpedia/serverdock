@@ -9,6 +9,7 @@
 	import FormDialog from './FormDialog.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	import type { Targets } from './targets';
+	import { passwordWords } from './upgrades';
 	import TargetSelect from './TargetSelect.svelte';
 	import { absolute } from './time';
 	import { LIVE_SAYS, MODE_WORDS, SPARE_STATE, STOP_SAYS, changedWords, copyWords, howLong, sizeWords, spareKind, spareWhy, type Copy, type Spare, type Volume } from './volumes';
@@ -129,6 +130,7 @@
 			lines: [
 				`${service} is stopped and started again on the volume of ${absolute(s.since)}. It is down in between.`,
 				'The volume in use now is kept. What was written to it since stays there and is not in the other one.',
+				...(v.database ? [passwordWords(v.database)] : []),
 				'Only a signed-in administrator can cancel or repeat a switch. Your next step is a fresh authenticator code.'
 			],
 			label: `Type ${service} to confirm`,
@@ -142,14 +144,17 @@
 		await act(`to switch ${v.name}`, 'Queuing the switch…', async () => {
 			const out = await withStepUp(() => runAction<components['schemas']['VolumesSwitchOutput']>('volumes.switch', { service, volume: v.name, to: s.id }, giveUpAfter(30_000), service));
 			queued = out.deploy;
-			return `The switch is queued as deploy #${out.deploy}. It has not happened yet: follow that deploy.`;
+			return `The switch is queued as deploy #${out.deploy}. It has not happened yet: follow that deploy.${out.note ? ` ${out.note}` : ''}`;
 		});
 	}
+
+	/** A database's volume that an upgrade or its undo left behind holds another version than the one in use. */
+	const otherVersion = (s: Spare) => !!v.database && (s.reason === 'upgrade' || s.reason === 'undo') && s.state === 'kept';
 
 	async function remove(s: Spare) {
 		const r = await typed?.ask({
 			title: `Delete the volume beside ${v.name}?`,
-			lines: [`${spareKind(s)} ${sizeWords(s)}`, `The volume of ${absolute(s.since)} and everything in it is deleted. This cannot be undone. The volume in use is not touched.`, 'Your next step is a fresh authenticator code.'],
+			lines: [`${spareKind(s)} ${sizeWords(s)}`, ...(otherVersion(s) ? ['It holds the other version of the database: deleting it ends the way back.'] : []), `The volume of ${absolute(s.since)} and everything in it is deleted. This cannot be undone. The volume in use is not touched.`, 'Your next step is a fresh authenticator code.'],
 			label: `Type ${service} to confirm`,
 			value: '',
 			confirm: 'Delete volume',
@@ -265,8 +270,9 @@
 			{#each v.spares as s (s.id)}
 				<li data-testid="spare">
 					<p><strong>{SPARE_STATE[s.state] ?? s.state}</strong>, since {absolute(s.since)}. {spareWhy(s)}{#if ['ready', 'kept', 'found'].includes(s.state)}{' '}{sizeWords(s)}{/if}</p>
+					{#if otherVersion(s)}<p class="hint">It holds the other version of the database: to use it, go to that version on <a href="/databases/{service}">the database’s page</a>.</p>{/if}
 					<div class="actions">
-						{#if !v.database && ['ready', 'kept', 'found'].includes(s.state)}
+						{#if !otherVersion(s) && ['ready', 'kept', 'found'].includes(s.state)}
 							<button type="button" onclick={() => switchTo(s)} aria-disabled={busy ? 'true' : undefined}>Switch to it<span class="sr"> ({v.name}, volume {s.id})</span></button>
 						{/if}
 						{#if s.state === 'ready' || s.state === 'kept'}
@@ -276,7 +282,6 @@
 				</li>
 			{/each}
 		</ul>
-		{#if v.database}<p class="hint">Switching the data of a database is not possible yet.</p>{/if}
 	{/if}
 	{#if queued}<p><a href="/services/{service}/deploys/{queued}">Follow deploy #{queued}</a></p>{/if}
 </div>

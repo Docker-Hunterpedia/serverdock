@@ -144,6 +144,30 @@ test('that the app is still down is a line of its own, whatever became of the co
 	await sound(page, 'copies with the app down');
 });
 
+test('the volume of a database switches, but not to the other version an upgrade left behind', async ({ page, server, admin }) => {
+	const since = '2026-12-01T03:00:00Z';
+	const spares = [
+		{ id: 21, state: 'kept', reason: 'upgrade', since },
+		{ id: 22, state: 'kept', reason: 'restore', backup: 2, since }
+	];
+	await open(page, server, admin, listed([{ name: 'data', mount_path: '/data', database: 'postgres', spares }]));
+	const rows = page.getByTestId('spare');
+	await expect(rows.first()).toContainText('to use it, go to that version on the database’s page');
+	await expect(rows.first().getByRole('link', { name: 'the database’s page' })).toHaveAttribute('href', '/databases/shop/web');
+	await expect(rows.first().getByRole('button', { name: /Switch to it/ })).toHaveCount(0);
+	await rows.first().getByRole('button', { name: /^Delete volume 21/ }).click();
+	const del = page.getByRole('dialog');
+	await expect(del).toContainText('deleting it ends the way back');
+	await del.getByRole('button', { name: 'Cancel' }).click();
+	await page.getByRole('button', { name: 'Switch to it (data, volume 22)' }).click();
+	const ask = page.getByRole('dialog', { name: 'Switch data of shop/web?' });
+	await expect(ask).toContainText('other users in that volume keep their old ones');
+	await mockAction(page, 'volumes.switch', { service: 'shop/web', deploy: 13, job: 10, status: 'queued', note: 'The password of app is set to today’s.' });
+	await ask.getByRole('textbox').fill('shop/web');
+	await ask.getByRole('button', { name: 'Switch' }).click();
+	await expect(status(page)).toContainText('queued as deploy #13. It has not happened yet: follow that deploy. The password of app is set to today’s.');
+});
+
 test('newer data that was found is a choice; long names fit 320 px with 200 % text; an unread list is unknown', async ({ page, server, admin, allow5xx }) => {
 	allow5xx();
 	const found = { ...volume, name: LONG, mount_path: `/srv/${LONG}`, spares: [{ id: 13, state: 'found', reason: 'found', since: '2026-12-01T03:00:00Z' }] };

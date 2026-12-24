@@ -183,7 +183,10 @@ export const JS_TRACKS = {
 	volumeBackups: 6_100,
 	// Large text on a small screen (cards, usage rows and tables wrap instead of overflowing): under 50 B over the allowance, rounded
 	// up to 100 B; the maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
-	largeText: 100
+	largeText: 100,
+	// Plan 0042 D4 (upgrading a database and the way back, the convert stage of its deploy, switching a database's volume):
+	// measured +3,204 B (470,835 -> 474,039 B), rounded up to 3,200 B plus the unused rest of the tracks above. Lazy route chunks.
+	databaseUpgrade: 3_300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

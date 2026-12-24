@@ -15,6 +15,7 @@
 	import { focusStatus } from '../../../../../lib/focus';
 	import TargetSelect from '../../../../../lib/TargetSelect.svelte';
 	import { leftWords, type Target, type Targets, type TargetUse } from '../../../../../lib/targets';
+	import DatabaseUpgrade from '../../../../../lib/DatabaseUpgrade.svelte';
 	import PoolerCard from '../../../../../lib/PoolerCard.svelte';
 	import PageHeading from '../../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
@@ -94,6 +95,15 @@
 		ctrl?.abort();
 		setStepUpHandler(undefined);
 	});
+
+	/** A card's refused or failed action: said and focused. */
+	async function showAlert(msg: string, l: { id: string; text: string }[] = []) {
+		status = '';
+		alert = msg;
+		links = l;
+		await tick();
+		alerts?.focus();
+	}
 
 	async function saveSchedule(e: SubmitEvent) {
 		e.preventDefault();
@@ -270,18 +280,21 @@
 		</Card>
 	{/if}
 
+	{#if db?.upgrade_to || db?.undo_to}
+		<DatabaseUpgrade
+			{db}
+			onstatus={(s) => ((alert = null), (links = []), (status = s))}
+			onalert={showAlert}
+			onstep={(why, verb) => ((stepWhy = why), (stepVerb = verb))}
+		/>
+	{/if}
+
 	{#if may && db?.engine === 'postgres'}
 		<PoolerCard
 			bind:this={pooler}
 			database={ref}
 			onstatus={(s) => ((alert = null), (links = []), (status = s))}
-			onalert={async (msg, l = []) => {
-				status = '';
-				alert = msg;
-				links = l;
-				await tick();
-				alerts?.focus();
-			}}
+			onalert={showAlert}
 			onstep={(why, verb) => ((stepWhy = why), (stepVerb = verb))}
 		/>
 	{/if}

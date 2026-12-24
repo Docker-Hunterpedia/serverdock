@@ -1,0 +1,152 @@
+import type { Page } from '@playwright/test';
+import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { deployGetFixture, mockAction, mockActionError, stageRows } from './seed';
+import type { Admin, TestServer } from './server';
+
+// Plan 0042, D: a database's upgrade to the next major version and the way back. All of it needs Docker, so it is mocked.
+test.use({ storageState: { cookies: [], origins: [] } });
+
+const LONG = 'database: a_database_with_a_very_long_name_that_has_no_break_anywhere_at_all';
+const LOSSES = ['user or role: reporting', LONG];
+const db = {
+	service: 'shop/db',
+	engine: 'postgres',
+	version: '17',
+	upgrade_to: '18',
+	host: 'db',
+	port: 5432,
+	image: 'postgres:17',
+	url: 'postgres://app:<password>@db:5432/app',
+	password_variable: 'DB_PASSWORD',
+	created_at: '2026-01-01T00:00:00Z',
+	timezone: 'UTC',
+	keep: 7
+};
+const after = { ...db, version: '18', upgrade_to: undefined, undo_to: '17', undo_since: '2026-12-03T10:00:00Z' };
+const backups = { engine: 'postgres', keep: 7, backups: [], restores: [], restore_test_days: 0, target: false };
+const checked = { service: 'shop/db', from: '17', to: '18', image: 'postgres:18', problems: [], losses: LOSSES };
+
+async function open(page: Page, server: TestServer, admin: Admin, database: object = db) {
+	await mockAction(page, 'databases.list', { databases: [database], engines: [] });
+	await mockAction(page, 'backups.list', backups);
+	await mockAction(page, 'databases.pooler_get', { service: 'shop/db', present: false, direct_url: 'x', update_available: false, applied: false, direct_holders: [], pooled_holders: [] });
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/databases/shop/db`);
+}
+const card = (page: Page) => page.getByTestId('upgrade');
+const status = (page: Page) => page.locator('main .alerts [role="status"]').first();
+const alert = (page: Page) => page.locator('main .alerts [role="alert"]').first();
+const bodies = (page: Page, name: string) => {
+	const seen: { body: Record<string, unknown>; confirm?: string }[] = [];
+	page.on('request', (r) => r.url().endsWith(`/actions/${name}`) && seen.push({ body: r.postDataJSON(), confirm: r.headers()['x-confirm'] }));
+	return seen;
+};
+
+async function sound(page: Page, what: string) {
+	await expectNoAxeViolations(page, what);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth), `horizontal overflow on ${what}`).toBeLessThanOrEqual(page.viewportSize()!.width);
+}
+
+test('the check comes first: problems say why not, and offer nothing to start', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	await expect(card(page)).toContainText('PostgreSQL, version 17 now. Version 18 is offered.');
+	await mockAction(page, 'databases.upgrade_check', { ...checked, problems: ['the database is not running', 'not enough free disk space'], losses: [] });
+	await page.getByRole('button', { name: 'Check what an upgrade would do' }).click();
+	await expect(status(page)).toContainText('not possible yet, for 2 reasons');
+	await expect(status(page)).toBeFocused();
+	await expect(card(page)).toContainText('not enough free disk space');
+	await expect(page.getByRole('button', { name: /Upgrade to|Try it/ })).toHaveCount(0);
+	await mockActionError(page, 'databases.upgrade_check', 409, 'conflict', 'the version of this database is not known');
+	await page.getByRole('button', { name: 'Check again' }).click();
+	await expect(alert(page)).toContainText('is not known');
+	await expect(alert(page)).toBeFocused();
+	await sound(page, 'a refused check');
+});
+
+test('nothing is ticked, the try comes first, and the confirmation says what happens', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	await mockAction(page, 'databases.upgrade_check', checked);
+	await page.getByRole('button', { name: 'Check what an upgrade would do' }).click();
+	for (const l of LOSSES) await expect(page.getByRole('checkbox', { name: l })).not.toBeChecked();
+	await expect(page.getByRole('checkbox', { name: 'Upgrade without a try' })).not.toBeChecked();
+	await expect(card(page)).toContainText('No try of version 18 has passed');
+
+	await mockAction(page, 'databases.upgrade_try', { service: 'shop/db', job: 4, status: 'queued' });
+	await page.getByRole('button', { name: 'Try it (no downtime)' }).click();
+	await expect(status(page)).toContainText('Try queued (job 4). The live database is not touched.');
+
+	const sent = bodies(page, 'databases.upgrade');
+	const go = page.getByRole('button', { name: 'Upgrade to version 18' });
+	await go.click();
+	await expect(alert(page)).toContainText('The upgrade was not started.');
+	await expect(alert(page)).toContainText('Tick every line');
+	await expect(alert(page)).toContainText('try it first');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	for (const l of LOSSES) await page.getByRole('checkbox', { name: l }).check();
+	await page.getByRole('checkbox', { name: 'Upgrade without a try' }).check();
+	await sound(page, 'the losses');
+
+	const size = page.viewportSize()!;
+	await page.setViewportSize({ width: 320, height: 800 });
+	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+	expect(await page.evaluate(() => document.documentElement.scrollWidth), '320 px with 200 % text').toBeLessThanOrEqual(320);
+	await go.click();
+	const ask = page.getByRole('dialog', { name: 'Upgrade shop/db to version 18?' });
+	await expect(ask).toContainText('down from the start to the end. How long that takes is not known');
+	await expect(ask).toContainText('No try was made');
+	await expect(ask).toContainText('version 17 keeps running');
+	expect(await ask.evaluate((e) => e.scrollWidth - e.clientWidth), 'the dialog').toBeLessThanOrEqual(0);
+	await ask.getByRole('button', { name: 'Cancel' }).click();
+	await expect(status(page)).toContainText('Nothing was changed.');
+	expect(sent).toHaveLength(0);
+	await page.evaluate(() => (document.documentElement.style.fontSize = ''));
+	await page.setViewportSize(size);
+
+	await mockAction(page, 'databases.upgrade', { service: 'shop/db', from: '17', to: '18', deploy: 6, job: 8, status: 'queued', note: 'The old volume is kept.' });
+	await go.click();
+	await ask.getByRole('textbox').fill('shop/db');
+	await ask.getByRole('button', { name: 'Upgrade to version 18' }).click();
+	await expect(status(page)).toContainText('queued as deploy #6. It has not happened yet');
+	await expect(status(page)).toBeFocused();
+	await expect(page.getByRole('link', { name: 'Follow deploy #6' })).toHaveAttribute('href', '/services/shop/db/deploys/6');
+	expect(sent[0].body).toEqual({ service: 'shop/db', skip_try: true, accept: LOSSES });
+});
+
+test('the way back says what stays behind before it asks', async ({ page, server, admin }) => {
+	await open(page, server, admin, after);
+	await expect(card(page)).toContainText(/Everything written since .*2026.* stays in the volume of version 18, not in that of version 17\./);
+	await expect(card(page)).toContainText('other users in that volume keep their old ones');
+	await expect(page.getByRole('button', { name: 'Check what an upgrade would do' })).toHaveCount(0);
+	const sent = bodies(page, 'databases.upgrade_undo');
+	await mockAction(page, 'databases.upgrade_undo', { service: 'shop/db', from: '18', to: '17', deploy: 7, job: 9, status: 'queued', note: 'Data written since is in the other volume.' });
+	await page.getByRole('button', { name: 'Go to version 17' }).click();
+	const ask = page.getByRole('dialog', { name: 'Go to version 17 of shop/db?' });
+	await expect(ask).toContainText('Everything written since');
+	await expect(ask).toContainText('No backup is made first.');
+	await ask.getByRole('textbox').fill('shop/db');
+	await ask.getByRole('button', { name: 'Go to version 17' }).click();
+	await expect(status(page)).toContainText('queued as deploy #7. It has not happened yet: follow that deploy. Data written since is in the other volume.');
+	expect(sent).toHaveLength(1);
+	await sound(page, 'the way back');
+});
+
+test('a member is told who can do it, and is offered nothing', async ({ page, server, admin }) => {
+	await page.route('**/api/v1/auth/session', async (route) => {
+		const res = await route.fetch();
+		await route.fulfill({ response: res, json: { ...(await res.json()), role: 'member', may: ['databases.list', 'backups.list', 'system.info'] } });
+	});
+	await open(page, server, admin, { ...after, upgrade_to: '19' });
+	await expect(card(page)).toContainText('need a signed-in administrator. An API token cannot do it either.');
+	await expect(card(page).getByRole('button')).toHaveCount(0);
+});
+
+test('the deploy shows the copy of the data with its time so far, and no percentage', async ({ page, server, admin }) => {
+	const stages = stageRows('stop_first', 4).map((s, i) => (i === 4 ? { ...s, stage: 'convert' } : s));
+	await mockAction(page, 'deploys.get', deployGetFixture({ deploy: { stage: 'convert', strategy: 'stop_first' }, stages, progress: null }));
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api/deploys/3`);
+	await expect(page.getByTestId('stage-convert')).toContainText('Copy the data into the new version');
+	const line = page.getByTestId('convert-progress');
+	await expect(line).toContainText(/Copying the data into the new version: \d+ (min|s).* so far at the last check\. The database is down/);
+	await expect(line).not.toContainText('%');
+});
