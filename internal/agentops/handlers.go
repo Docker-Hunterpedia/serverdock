@@ -1049,7 +1049,7 @@ func (h *handlers) networkEnsure(ctx context.Context, raw json.RawMessage, _ *ag
 		}
 		a.Subnet = picked
 	}
-	n, err := h.Docker.NetworkEnsure(ctx, dockerapi.NetworkSpec{
+	n, err := h.ensureAppNetwork(ctx, dockerapi.NetworkSpec{
 		Name: a.Name, Subnet: a.Subnet, Labels: map[string]string{LabelInstance: h.Instance},
 	})
 	if err != nil {

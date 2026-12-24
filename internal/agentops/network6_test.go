@@ -1,0 +1,259 @@
+package agentops
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+)
+
+type hostFiles map[string]string
+
+func (f hostFiles) ReadFile(name string, _ int) ([]byte, error) {
+	v, ok := f[name]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return []byte(v), nil
+}
+
+func (f hostFiles) ReadDir(name string) ([]string, error) {
+	var out []string
+	for n := range f {
+		if path.Dir(n) == name {
+			out = append(out, path.Base(n))
+		}
+	}
+	if out == nil {
+		return nil, fs.ErrNotExist
+	}
+	return out, nil
+}
+
+const nfFile = "/proc/sys/net/bridge/bridge-nf-call-ip6tables"
+
+func useHost(t *testing.T, mods ...func(hostFiles)) hostFiles {
+	t.Helper()
+	f := hostFiles{
+		"/proc/net/ipv6_route":                   "00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000400 00000001 00000000 00000003     eth0\n",
+		"/proc/sys/net/ipv6/conf/all/forwarding": "1",
+		"/proc/sys/net/ipv6/conf/eth0/accept_ra": "1",
+		"/lib/systemd/system/docker.service":     "[Service]\nExecStart=/usr/bin/dockerd -H fd://\n",
+		nfFile:                                   "1",
+	}
+	for _, m := range mods {
+		m(f)
+	}
+	old := hostFS
+	hostFS = f
+	t.Cleanup(func() { hostFS = old })
+	return f
+}
+
+// v6docker is a Docker with at most the app network.
+type v6docker struct {
+	mu      sync.Mutex
+	network map[string]any // nil: there is none
+	creates []map[string]any
+	deletes int
+	refuse6 bool // a create with IPv6 fails
+}
+
+var apiPrefix = regexp.MustCompile(`^/v[0-9.]+`)
+
+func (d *v6docker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	w.Header().Set("Api-Version", "1.47")
+	switch p := apiPrefix.ReplaceAllString(r.URL.Path, ""); {
+	case p == "/_ping":
+		io.WriteString(w, "OK")
+	case p == "/version":
+		io.WriteString(w, `{"Version":"27.3.1","ApiVersion":"1.47","MinAPIVersion":"1.24"}`)
+	case p == "/info":
+		io.WriteString(w, `{"MemTotal":1073741824,"NCPU":2}`)
+	case p == "/networks/create":
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		d.creates = append(d.creates, req)
+		if d.refuse6 && req["EnableIPv6"] == true {
+			w.WriteHeader(500)
+			io.WriteString(w, `{"message":"cannot set up IPv6"}`)
+			return
+		}
+		d.network = map[string]any{"Id": strings.Repeat("a", 64), "Name": req["Name"], "Driver": "bridge", "Labels": req["Labels"],
+			"Options": req["Options"], "IPAM": req["IPAM"], "EnableIPv6": req["EnableIPv6"] == true}
+		w.WriteHeader(201)
+		io.WriteString(w, `{"Id":"`+strings.Repeat("a", 64)+`"}`)
+	case strings.HasPrefix(p, "/networks/") && r.Method == http.MethodDelete:
+		d.deletes++
+		d.network = nil
+		w.WriteHeader(204)
+	case strings.HasPrefix(p, "/networks/") && d.network != nil:
+		_ = json.NewEncoder(w).Encode(d.network)
+	default:
+		w.WriteHeader(404)
+		io.WriteString(w, `{"message":"no such thing"}`)
+	}
+}
+
+// vanish removes the network behind the agent's back.
+func (d *v6docker) vanish() { d.mu.Lock(); d.network = nil; d.mu.Unlock() }
+
+func (d *v6docker) state() (creates []map[string]any, deletes int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.creates, d.deletes
+}
+
+func newV6(t *testing.T, d *v6docker, on bool) *handlers {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "sd6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	ln, err := net.Listen("unix", filepath.Join(dir, "d.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &httptest.Server{Listener: ln, Config: &http.Server{Handler: d}}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	c := dockerapi.New(filepath.Join(dir, "d.sock"))
+	t.Cleanup(c.Close)
+	h := &handlers{Deps: Deps{Docker: c, Instance: testInstance, AppIPv6: on, Log: quiet}, network: testNet}
+	h.initIPv6()
+	return h
+}
+
+func ensure(t *testing.T, h *handlers) dockerapi.NetworkInfo {
+	t.Helper()
+	n, err := h.ensureAppNetwork(context.Background(), dockerapi.NetworkSpec{Name: testNet, Subnet: testSubnet, Labels: map[string]string{LabelInstance: testInstance}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestAppNetworkWithoutTheOptionIsAsBefore(t *testing.T) {
+	useHost(t)
+	d := &v6docker{}
+	h := newV6(t, d, false)
+	ensure(t, h)
+	creates, _ := d.state()
+	if _, set := creates[0]["EnableIPv6"]; set || len(creates[0]["IPAM"].(map[string]any)["Config"].([]any)) != 1 {
+		t.Errorf("the create changed: %v", creates[0])
+	}
+	if h.ipv6Status() != nil {
+		t.Error("a status nobody asked for")
+	}
+}
+
+func TestAppNetworkGetsIPv6AndKeepsItsSubnet(t *testing.T) {
+	useHost(t)
+	d := &v6docker{}
+	h := newV6(t, d, true)
+	if s := h.ipv6Status(); s.On || s.Reason == "" {
+		t.Errorf("before it exists: %+v", s)
+	}
+	first := ensure(t, h)
+	if !first.EnableIPv6 || !dockerapi.IsAppSubnet6(first.Subnet6) || first.Subnet != testSubnet {
+		t.Fatalf("%+v", first)
+	}
+	if s := h.ipv6Status(); !s.On || s.Reason != "" {
+		t.Errorf("%+v", s)
+	}
+	d.vanish()
+	if again := ensure(t, h); again.Subnet6 != first.Subnet6 {
+		t.Errorf("made again with %q, was %q", again.Subnet6, first.Subnet6)
+	}
+}
+
+func TestAppNetworkIPv6Refusals(t *testing.T) {
+	for name, tc := range map[string]struct {
+		host    func(hostFiles)
+		refuse6 bool
+		creates int
+		deletes int
+		want    string
+	}{
+		"no default route":       {host: func(f hostFiles) { delete(f, "/proc/net/ipv6_route") }, creates: 1, want: "default route"},
+		"router advertisements":  {host: func(f hostFiles) { f["/proc/sys/net/ipv6/conf/all/forwarding"] = "0" }, creates: 1, want: "accept_ra"},
+		"bridge not filtered":    {host: func(f hostFiles) { f[nfFile] = "0" }, creates: 2, deletes: 1, want: "bridge-nf-call-ip6tables"},
+		"Docker refuses the net": {refuse6: true, creates: 2, want: "Docker did not make"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var mods []func(hostFiles)
+			if tc.host != nil {
+				mods = append(mods, tc.host)
+			}
+			useHost(t, mods...)
+			d := &v6docker{refuse6: tc.refuse6}
+			h := newV6(t, d, true)
+			if n := ensure(t, h); n.EnableIPv6 {
+				t.Errorf("IPv6 is on: %+v", n)
+			}
+			creates, deletes := d.state()
+			if len(creates) != tc.creates || deletes != tc.deletes {
+				t.Errorf("%d creates and %d deletes", len(creates), deletes)
+			}
+			if s := h.ipv6Status(); s.On || !strings.Contains(s.Reason, tc.want) {
+				t.Errorf("%+v", s)
+			}
+			// It stays off for this start, also when the network vanishes.
+			d.vanish()
+			if n := ensure(t, h); n.EnableIPv6 {
+				t.Errorf("IPv6 turned on later: %+v", n)
+			}
+		})
+	}
+}
+
+// A network that exists is never made again or removed, whatever the option and the host say.
+func TestAppNetworkThatExistsStays(t *testing.T) {
+	host := useHost(t)
+	d := &v6docker{}
+	ensure(t, newV6(t, d, false)) // an installation from before
+	h := newV6(t, d, true)
+	ensure(t, h)
+	creates, deletes := d.state()
+	if s := h.ipv6Status(); len(creates) != 1 || deletes != 0 || s.On || !strings.Contains(s.Reason, "Gateway mode recovery") {
+		t.Errorf("%d creates, %d deletes, %+v", len(creates), deletes, h.ipv6Status())
+	}
+
+	d = &v6docker{}
+	first := ensure(t, newV6(t, d, true))
+	host[nfFile] = "0" // the next start finds the firewall check failing
+	for _, on := range []bool{true, false} {
+		h = newV6(t, d, on)
+		n := ensure(t, h)
+		creates, deletes = d.state()
+		if n.Subnet6 != first.Subnet6 || len(creates) != 1 || deletes != 0 {
+			t.Errorf("on=%v: %+v, %d creates, %d deletes", on, n, len(creates), deletes)
+		}
+		if !strings.Contains(h.ipv6.reason, "firewall") {
+			t.Errorf("on=%v: no warning: %q", on, h.ipv6.reason)
+		}
+		if s := h.ipv6Status(); on && !s.On {
+			t.Errorf("%+v", s)
+		}
+	}
+	// Vanished while the option is off: it is made again as it was.
+	d.vanish()
+	if n := ensure(t, h); n.Subnet6 != first.Subnet6 {
+		t.Errorf("%+v", n)
+	}
+}
