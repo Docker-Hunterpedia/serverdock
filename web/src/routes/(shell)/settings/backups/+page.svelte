@@ -104,7 +104,7 @@
 				view.stepVerb = 'Confirm';
 				await setTask('state_backup_upload', on);
 				await view.load();
-				return on ? 'Off-site copies are on. The next state backup is copied to the S3 target.' : 'Off-site copies are off. State backups stay on this server only.';
+				return on ? 'Off-site copies are on. The next state backup is copied to the target chosen under Storage.' : 'Off-site copies are off. State backups stay on this server only.';
 			},
 			'Nothing was changed: '
 		);
@@ -136,7 +136,7 @@
 					<span aria-hidden="true">◇</span> <strong>Stored only on this server</strong>, in <code>{m.backup.directory}</code>. If this server's disk is lost, so are they: copy them off it by hand.
 				</p>
 			{:else}
-				<p class="txt" data-testid="has-remote">Archives are written to <code>{m.backup.directory}</code> and copied to your S3 target.</p>
+				<p class="txt" data-testid="has-remote">Archives are written to <code>{m.backup.directory}</code> and copied to the target chosen under Storage.</p>
 			{/if}
 			<dl class="kv">
 				<dt>Passphrase</dt>
@@ -160,7 +160,7 @@
 			<Card id="offsite" title="Copies off this server">
 				<p class="txt">Each copy holds everything needed to rebuild this server, including its master key and every secret, encrypted with your backup passphrase. Anyone who can read the bucket and knows the passphrase can open it.</p>
 				<dl class="kv" data-testid="offsite">
-					<dt>Copy to S3</dt>
+					<dt>Copy off this server</dt>
 					<dd>{r.enabled ? (r.passphrase_strength === 'strong' ? 'On' : 'On, waiting for a stronger passphrase') : 'Off'}{#if !r.target_configured}{' · '}no S3 target is saved. <a href="/settings/backups/storage">Set one in Storage</a>{/if}</dd>
 					<dt>Passphrase</dt>
 					<dd>{strengthWords(r.passphrase_strength)}</dd>

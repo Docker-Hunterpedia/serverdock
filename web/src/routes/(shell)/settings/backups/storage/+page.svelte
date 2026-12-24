@@ -1,158 +1,234 @@
 <script lang="ts">
-	// Settings > Backups (plan 0008): the S3 target database backups go to. The secret key is sealed with the master
-	// key and never shown or returned; Save keeps it unless a new one is typed. Test writes, reads and deletes a small object.
-	import { getContext, onMount } from 'svelte';
-	import { ApiError, Cancelled, runAction, withStepUp } from '../../../../../lib/api';
+	// Settings > Backups > Storage (plan 0042, A): where backups are kept. Several targets, one default, and the one that takes
+	// ServerDock's own state archives. What the server says about a target (a warning, a problem) is shown as it is.
+	import { getContext, onDestroy, onMount, tick } from 'svelte';
+	import { ApiError, Cancelled, giveUpAfter, runAction, unknownOutcome, withStepUp } from '../../../../../lib/api';
 	import Card from '../../../../../lib/Card.svelte';
-	import Field from '../../../../../lib/Field.svelte';
+	import { copyText } from '../../../../../lib/copy';
+	import { DATABASES_DOCS_URL } from '../../../../../lib/databases';
+	import { focusStatus } from '../../../../../lib/focus';
+	import FormDialog from '../../../../../lib/FormDialog.svelte';
 	import type { MaintView } from '../../../../../lib/maintview.svelte';
-	import { DATABASES_DOCS_URL, type Target, type TargetInput, type TargetTest } from '../../../../../lib/databases';
-	import { loadErrorMessage } from '../../../../../lib/services';
-	import { absolute } from '../../../../../lib/time';
+	import { loadErrorMessage, notDone } from '../../../../../lib/services';
+	import StatusIcon from '../../../../../lib/StatusIcon.svelte';
+	import TargetForm from '../../../../../lib/TargetForm.svelte';
+	import { copiesWords, kindWord, nameOf, placeWords, type Target, type Targets } from '../../../../../lib/targets';
 
 	const view = getContext<MaintView>('maint');
-	let target: Target | undefined = $state();
+	const MAX = 8;
+	let list: Targets | undefined = $state();
+	let failedLoad = $state(false);
+	/** undefined: no form; null: a new target; else the one being changed. */
+	let editing: Target | null | undefined = $state();
 	let busy = $state(false);
+	let dialog: FormDialog | undefined = $state();
+	let ctrl: AbortController | undefined;
 
-	let endpoint = $state('');
-	let region = $state('');
-	let bucket = $state('');
-	let prefix = $state('');
-	let accessKey = $state('');
-	let secretKey = $state('');
-	let pathStyle = $state(true);
-	let allowHTTP = $state(false);
-	let allowPrivate = $state(false);
-	let errors: Record<string, string> = $state({});
-
-	function fill(t: Target) {
-		endpoint = t.endpoint ?? '';
-		region = t.region ?? '';
-		bucket = t.bucket ?? '';
-		prefix = t.prefix ?? '';
-		accessKey = t.access_key ?? '';
-		pathStyle = t.configured ? t.path_style : true;
-		allowHTTP = t.allow_http;
-		allowPrivate = t.allow_private;
-		secretKey = '';
-	}
-
-	async function load() {
+	async function load(): Promise<boolean> {
+		ctrl?.abort();
+		const c = (ctrl = new AbortController());
 		try {
-			target = await runAction<Target>('backups.target_get', {});
-			fill(target);
-			view.error = null;
+			const out = await runAction<Targets>('backups.targets', {}, c.signal);
+			if (c !== ctrl) return false;
+			list = out;
+			failedLoad = false;
+			return true;
 		} catch (e) {
-			const msg = await loadErrorMessage(e);
-			if (msg !== undefined) await view.stop(msg);
+			const msg = c === ctrl ? await loadErrorMessage(e) : undefined;
+			if (msg === undefined) return false;
+			failedLoad = true;
+			await view.stop(msg);
+			return false;
 		}
 	}
 	onMount(() => void load());
+	onDestroy(() => ctrl?.abort());
 
-	const LABELS: Record<string, string> = { endpoint: 'Endpoint', region: 'Region', bucket: 'Bucket', prefix: 'Folder', ak: 'Access key', sk: 'Secret key' };
+	const targets = $derived(list?.targets ?? []);
+	const archives = $derived(targets.find((t) => t.state_archives));
 
-	async function save(e: SubmitEvent) {
-		e.preventDefault();
+	/** The list and the tabs' marks, read again. Both are awaited: the marks' read clears the alert when it arrives. */
+	async function reread() {
+		const [, read] = await Promise.all([view.load(), load()]);
+		return read;
+	}
+
+	async function open(t: Target | null) {
+		view.say('');
+		editing = undefined;
+		await tick();
+		editing = t;
+	}
+	async function closeForm() {
+		const was = editing;
+		editing = undefined;
+		await tick();
+		document.getElementById(was ? `edit-${was.id}` : 'add-target')?.focus();
+	}
+
+	/** One change to the list: asks for a code when the server wants one, then shows what it has now. */
+	async function change(why: string, verb: string, run: () => Promise<string>) {
 		if (busy) return;
-		const errs: Record<string, string> = {};
-		const ep = endpoint.trim();
-		if (!/^https?:\/\/[^/\s?#@]+\/?$/.test(ep)) errs.endpoint = 'The address only, for example https://s3.eu-central-1.amazonaws.com. No path.';
-		else if (ep.startsWith('http://') && !allowHTTP) errs.endpoint = 'Use https, or tick Allow plain http for a local test service.';
-		if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(region.trim())) errs.region = 'For example eu-central-1 (MinIO: us-east-1).';
-		if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket.trim())) errs.bucket = '3 to 63 lowercase letters, digits, dots and hyphens.';
-		if (prefix.trim() !== '' && !/^([A-Za-z0-9][A-Za-z0-9._-]{0,62}\/){1,4}$/.test(prefix.trim())) errs.prefix = 'Folder names ending in /, for example servers/web1/.';
-		if (accessKey.trim().length < 3) errs.ak = 'Enter the access key.';
-		const keep = !!target?.has_secret && secretKey === '';
-		if (!keep && (secretKey.length < 8 || secretKey.length > 256)) errs.sk = 'Enter the secret key (8 to 256 characters).';
-		errors = errs;
-		if (Object.keys(errs).length) {
-			const n = Object.keys(errs).length;
-			await view.stop(
-				`${n} ${n === 1 ? 'problem' : 'problems'}. Nothing was saved.`,
-				Object.keys(errs).map((k) => ({ id: `bt-${k}`, text: `${LABELS[k]}: ${errs[k]}` }))
-			);
-			return;
-		}
-		const input: TargetInput = { endpoint: ep, region: region.trim(), bucket: bucket.trim(), prefix: prefix.trim(), access_key: accessKey.trim(), path_style: pathStyle, allow_http: allowHTTP, allow_private: allowPrivate };
-		if (keep) input.keep_secret = true;
-		else input.secret_key = secretKey;
 		busy = true;
-		view.stepWhy = 'to save the S3 target';
-		view.stepVerb = 'Save';
-		view.say('Saving…');
+		view.stepWhy = why;
+		view.stepVerb = verb;
+		view.say('Sending…');
 		try {
-			target = await withStepUp(() => runAction<Target>('backups.target_set', input));
-			fill(target);
-			view.say('Saved. Choose Test connection to check it.');
-			void view.load();
-		} catch (err) {
-			if (err instanceof Cancelled) {
-				view.say('Cancelled. Nothing was saved.');
+			const done = await withStepUp(run);
+			const read = await reread();
+			view.say(read ? done : `${done} The list could not be read again: use Refresh.`);
+			await focusStatus();
+		} catch (e) {
+			if (e instanceof Cancelled) {
+				view.say('Cancelled. Nothing was changed.');
 				return;
 			}
-			await view.stop(err instanceof ApiError ? err.message : 'The target could not be saved.');
+			if (!(e instanceof ApiError)) throw e;
+			if (e.status === 401) return void (await view.fail(e, ''));
+			await reread();
+			await view.stop(e.code === 'network' ? unknownOutcome('look at the list before trying again') : notDone('Not changed: ', e));
 		} finally {
 			busy = false;
-			secretKey = '';
 		}
 	}
 
-	async function test() {
+	const makeDefault = (t: Target) =>
+		change(`to make ${nameOf(t)} the default`, 'Make default', async () => {
+			await runAction('backups.target_default', { id: t.id! }, giveUpAfter(30_000));
+			return `${nameOf(t)} is now the default. Databases that follow the default send their next backup there.`;
+		});
+	const useForArchives = (t: Target | undefined) =>
+		change(t ? `to copy state archives to ${nameOf(t)}` : 'to stop copying state archives', 'Save', async () => {
+			await runAction('backups.target_default', { id: t?.id ?? 0, state_archives: true }, giveUpAfter(30_000));
+			return t ? `State archives are now copied to ${nameOf(t)}.` : 'State archives are no longer copied to a target. They stay on this server.';
+		});
+
+	async function test(t: Target) {
 		if (busy) return;
 		busy = true;
-		view.say('Testing the connection…');
+		view.say(`Testing ${nameOf(t)}…`);
 		try {
-			const out = await runAction<TargetTest>('backups.target_test', {});
-			if (out.ok) view.say(out.message);
-			else await view.stop(out.message);
-		} catch (err) {
-			await view.stop(err instanceof ApiError ? err.message : 'The test could not run.');
+			const out = await runAction<{ ok: boolean; message: string }>('backups.target_test', { id: t.id }, giveUpAfter(60_000));
+			if (out.ok) {
+				view.say(`${nameOf(t)}: ${out.message}`);
+				await focusStatus();
+			} else await view.stop(`${nameOf(t)}: ${out.message}`);
+		} catch (e) {
+			if (!(e instanceof ApiError)) throw e;
+			await view.stop(e.code === 'network' ? 'Could not reach the server: the result of the test is not known. Try again.' : e.message);
 		} finally {
 			busy = false;
 		}
+	}
+
+	async function remove(t: Target) {
+		const name = t.name!;
+		const n = t.copies ?? 0;
+		const r = await dialog?.ask({
+			title: `Remove the target ${name}?`,
+			lines: [
+				n ? `${copiesWords(n)} kept there can no longer be restored from ServerDock. No copy is deleted: they stay where they are.` : 'No copies are kept there.',
+				'Its saved credentials are forgotten. Your next step is a fresh authenticator code.'
+			],
+			label: `Type ${name} to confirm`,
+			value: '',
+			confirm: 'Remove target',
+			match: name,
+			invalid: `Type ${name} exactly as shown, then choose Remove target.`,
+			danger: true
+		});
+		if (!r?.ok) return view.say('Cancelled. Nothing was removed.');
+		await change(`to remove ${name}`, 'Remove target', async () => {
+			const out = await runAction<{ unreachable: number }>('backups.target_remove', { id: t.id!, name }, giveUpAfter(30_000), name);
+			return `Removed ${name}.${out.unreachable ? ` ${copiesWords(out.unreachable)} there can no longer be restored from ServerDock.` : ''}`;
+		});
+	}
+
+	async function copy(t: Target) {
+		view.say((await copyText(t.public_key!)) ? 'Public key copied.' : 'Could not copy. Select the key and copy it yourself.');
 	}
 </script>
 
 <div class="stack">
-	<Card id="target" title="S3 target for backups">
-		<p>Database backups are compressed, encrypted on this server with a key sealed by the master key, uploaded to this bucket, then downloaded again and checked. Keep a copy of the master key off this server: without it no backup can be opened. <a href={DATABASES_DOCS_URL}>How backups work</a></p>
-		{#if target?.configured && target.updated_at}<p class="small">Saved {absolute(target.updated_at)}.</p>{/if}
-		<form onsubmit={save} novalidate>
-			<Field id="bt-endpoint" label="Endpoint" bind:value={endpoint} error={errors.endpoint} hint="The S3 service's address, for example https://s3.eu-central-1.amazonaws.com or your MinIO address." autocomplete="off" />
-			<Field id="bt-region" label="Region" bind:value={region} error={errors.region} autocomplete="off" />
-			<Field id="bt-bucket" label="Bucket" bind:value={bucket} error={errors.bucket} autocomplete="off" />
-			<Field id="bt-prefix" label="Folder (optional)" bind:value={prefix} error={errors.prefix} hint="Backups go under this folder, for example servers/web1/." autocomplete="off" />
-			<Field id="bt-ak" label="Access key" bind:value={accessKey} error={errors.ak} autocomplete="off" />
-			<Field id="bt-sk" label="Secret key" type="password" bind:value={secretKey} error={errors.sk} autocomplete="new-password" hint={target?.has_secret ? 'A secret key is saved and never shown. Leave this empty to keep it, or type a new one.' : 'Sealed with the master key; never shown again.'} />
-			<label class="chk"><input type="checkbox" bind:checked={pathStyle} aria-describedby="bt-ps-h" /> Path-style addresses</label>
-			<p id="bt-ps-h" class="hint">On for MinIO and most services that are not AWS.</p>
-			<label class="chk"><input type="checkbox" bind:checked={allowHTTP} aria-describedby="bt-http-h" /> Allow plain http</label>
-			<p id="bt-http-h" class="hint">Only for a local test service: the keys and backups would cross the network without TLS.</p>
-			<label class="chk"><input type="checkbox" bind:checked={allowPrivate} aria-describedby="bt-priv-h" /> Allow private addresses</label>
-			<p id="bt-priv-h" class="hint">For a MinIO on your own network. Loopback and cloud metadata addresses are refused even then. The change is recorded in the audit log.</p>
-			<div class="actions">
-				<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Save</button>
-				<button type="button" onclick={test} aria-disabled={busy || !target?.configured ? 'true' : undefined}>Test connection</button>
-			</div>
-		</form>
+	<Card id="targets" title="Backup targets" testid="targets">
+		<p>Backups are compressed, encrypted on this server with a key sealed by the master key, sent to a target, then read back and checked. Keep a copy of the master key off this server: without it no backup can be opened. <a href={DATABASES_DOCS_URL}>How backups work</a></p>
+		{#if list?.waiting}<p class="unknown-note">{list.waiting}</p>{/if}
+		{#if !list}
+			<p class="note">{failedLoad ? '◌ Unknown: the targets could not be read. Reload the page to try again.' : 'Reading the targets…'}</p>
+		{:else if !targets.length}
+			<p>No target yet, so databases are not backed up.</p>
+		{:else}
+			<p>ServerDock's own state archives: {archives ? `copied to ${nameOf(archives)} when copies off this server are on.` : 'not copied to any target.'}</p>
+			<ul class="targets" role="list">
+				{#each targets as t (t.id)}
+					<li data-testid="target">
+						<h3>{nameOf(t)}</h3>
+						<p class="small">{kindWord(t.kind)}{t.default ? ' · default' : ''}{t.state_archives ? ' · takes the state archives' : ''} · {copiesWords(t.copies)}</p>
+						<p class="long">{placeWords(t)}</p>
+						{#if t.warning}<p class="warn"><StatusIcon name="warn" /> {t.warning}</p>{/if}
+						{#if t.problem}<p class="problem"><StatusIcon name="error" /> Cannot be used now: {t.problem}</p>{/if}
+						{#if t.kind === 'sftp'}
+							<p class="long small">Pinned host key: <code>{t.fingerprint}</code></p>
+							{#if t.public_key}
+								<p class="small">Add this line to <code>authorized_keys</code> on the server. It allows file transfer only.</p>
+								<div class="codeblock"><code>{t.public_key}</code><button type="button" onclick={() => copy(t)}>Copy public key<span class="sr"> of {nameOf(t)}</span></button></div>
+							{/if}
+						{/if}
+						<div class="actions">
+							<button type="button" onclick={() => test(t)} aria-disabled={busy ? 'true' : undefined}>Test<span class="sr"> {nameOf(t)}</span></button>
+							<button type="button" id="edit-{t.id}" onclick={() => open(t)}>Change<span class="sr"> {nameOf(t)}</span></button>
+							{#if !t.default}<button type="button" onclick={() => makeDefault(t)}>Make default<span class="sr"> target {nameOf(t)}</span></button>{/if}
+							{#if t.state_archives}<button type="button" onclick={() => useForArchives(undefined)}>Stop copying state archives here</button>
+							{:else if t.kind !== 'local'}<button type="button" onclick={() => useForArchives(t)}>Copy state archives here<span class="sr"> target {nameOf(t)}</span></button>{/if}
+							<button type="button" onclick={() => remove(t)}>Remove<span class="sr"> {nameOf(t)}</span></button>
+						</div>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		{#if list && !list.waiting}
+			{#if targets.length < MAX}<div class="actions"><button type="button" id="add-target" onclick={() => open(null)}>Add a target</button></div>
+			{:else}<p class="small">There are {MAX} targets, which is the most.</p>{/if}
+		{/if}
 	</Card>
+
+	{#if list && editing !== undefined}
+		<div class="panel targetform">
+			{#key editing}<TargetForm {view} edit={editing ?? undefined} {list} onsaved={reread} onclose={closeForm} />{/key}
+		</div>
+	{/if}
 </div>
 
+<FormDialog bind:this={dialog} />
 
 <style>
-	.chk {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.5rem;
-		min-height: var(--target);
-		font-weight: 600;
+	.targetform {
+		padding: 1rem 1.25rem 1.125rem;
 	}
-	.chk input {
-		width: 1.25rem;
-		height: 1.25rem;
-		margin: 0;
-	}
-	.chk + .hint {
+	.targetform :global(h2) {
 		margin-top: 0;
+		font-size: 0.9375rem;
+	}
+	.targets {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.targets li {
+		padding: 1rem 0;
+		border-top: 1px solid var(--line);
+	}
+	.targets h3 {
+		margin: 0;
+		font-size: 1rem;
+		overflow-wrap: anywhere;
+	}
+	.long {
+		overflow-wrap: anywhere;
+	}
+	.warn,
+	.problem {
+		font-weight: 600;
+		overflow-wrap: anywhere;
 	}
 </style>
