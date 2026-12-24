@@ -116,6 +116,9 @@ func Load(src Source, project string, vars []Var) (*Stack, error) {
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 {
 		return nil, errors.New("the Compose file is empty")
 	}
+	if err := bounded(&doc); err != nil {
+		return nil, &Error{Problems: []Problem{{Path: "(file)", Reason: err.Error()}}}
+	}
 	l := &loader{src: src, ip: newInterpolator(vars)}
 	st := l.top(doc.Content[0], project)
 	if len(l.problems) > 0 {
