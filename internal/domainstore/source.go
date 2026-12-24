@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 )
 
 // Transaction-level helpers for step 6 and 7's actions: each one is the real code of
@@ -109,9 +111,21 @@ func (s *Store) SwitchToAutomaticTx(ctx context.Context, tx *sql.Tx, name string
 	if err := s.deleteLegacyTx(ctx, tx, key); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE domains SET certificate_id = NULL, cert_source = 'acme', cert_key_lost = 0, cert_put_refused = 0, acme_started_at = ?, cert_obtained_at = NULL,
+	// A wildcard is proved by DNS-01 only (plan 0041), so it takes the zone it is in.
+	challenge, zone := "", sql.NullInt64{}
+	if domains.IsWildcard(key) {
+		z, ok, err := ZoneHolding(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		if !ok || z.Token == nil || z.State == ZoneRefused {
+			return ErrNoZone
+		}
+		challenge, zone = "dns", sql.NullInt64{Int64: z.ID, Valid: true}
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE domains SET challenge = coalesce(nullif(?, ''), challenge), zone_id = coalesce(?, zone_id), certificate_id = NULL, cert_source = 'acme', cert_key_lost = 0, cert_put_refused = 0, acme_started_at = ?, cert_obtained_at = NULL,
 		cert_error_code = NULL, cert_error_detail = NULL, cert_error_at = NULL, cert_retry_after = NULL, cert_fail_times = '[]'
-		WHERE name = ? AND kind = 'app' AND cert_source = 'upload'`, fmtT(s.Now()), key)
+		WHERE name = ? AND kind = 'app' AND cert_source = 'upload'`, challenge, zone, fmtT(s.Now()), key)
 	if err != nil {
 		return err
 	}

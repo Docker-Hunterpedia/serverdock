@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -575,36 +576,60 @@ func (g *GuardDeps) guardRead(ctx context.Context, server string, args edgepolic
 	return out, nil
 }
 
-type seenRead struct {
-	at   time.Time
-	apps map[int64]edgepolicy.AppGuard
-}
+// maxSeen bounds what is held of one server's answer.
+const maxSeen = 1000
 
-// seenFor is how long an answer words a state: a little more than the time between looks.
-const seenFor = 15 * time.Minute
-
+// remember keeps what a server said until it answers again: silence improves no state.
+// forgetSeen drops what is about a revoked server or a deleted app.
 func (g *GuardDeps) remember(server string, apps []edgepolicy.AppGuard) {
-	m := make(map[int64]edgepolicy.AppGuard, len(apps))
-	for _, a := range apps {
+	m := make(map[int64]edgepolicy.AppGuard, min(len(apps), maxSeen))
+	for _, a := range apps[:min(len(apps), maxSeen)] {
 		m[a.Service] = *cleanCounters(a)
 	}
 	g.seenMu.Lock()
 	defer g.seenMu.Unlock()
 	if g.seen == nil {
-		g.seen = map[string]seenRead{}
+		g.seen = map[string]map[int64]edgepolicy.AppGuard{}
 	}
-	g.seen[server] = seenRead{g.now(), m}
+	g.seen[server] = m
 }
 
 func (g *GuardDeps) lastSaid(server string, service int64) *edgepolicy.AppGuard {
 	g.seenMu.Lock()
 	defer g.seenMu.Unlock()
-	s := g.seen[server]
-	a, ok := s.apps[service]
-	if !ok || g.now().Sub(s.at) > seenFor {
+	a, ok := g.seen[server][service]
+	if !ok {
 		return nil
 	}
 	return &a
+}
+
+// forgetSeen keeps what is about an app of apps on a server that is not revoked.
+func (g *GuardDeps) forgetSeen(ctx context.Context, apps []guardTarget) {
+	servers := map[string]bool{"": true}
+	if err := queryEach(ctx, g.DB.R, `SELECT name FROM servers WHERE state <> 'revoked'`, nil, func(rows *sql.Rows) error {
+		var n string
+		err := rows.Scan(&n)
+		servers[n] = true
+		return err
+	}); err != nil {
+		return
+	}
+	keep := map[string]map[int64]bool{}
+	for _, a := range apps {
+		if keep[a.server] == nil {
+			keep[a.server] = map[int64]bool{}
+		}
+		keep[a.server][a.id] = true
+	}
+	g.seenMu.Lock()
+	defer g.seenMu.Unlock()
+	for server, m := range g.seen {
+		maps.DeleteFunc(m, func(id int64, _ edgepolicy.AppGuard) bool { return !servers[server] || !keep[server][id] })
+		if len(m) == 0 {
+			delete(g.seen, server)
+		}
+	}
 }
 
 // skew is the server's clock minus this one, as measured at its last sync.
@@ -626,9 +651,12 @@ func (g *GuardDeps) skew(server string) time.Duration {
 const maxSkew = 2 * time.Minute
 
 // checkClocks looks at the ends (unix seconds) being set, against the clocks of the servers
-// that will keep them: under an hour away on a clock that is off is refused, else warned.
-func (g *GuardDeps) checkClocks(servers []string, ends []int64) (warning string, err error) {
+// that will keep them. On a clock that is off, an end under an hour away is refused when
+// refuse is set, and warned about otherwise: one wrong clock must not block the rules of
+// all apps.
+func (g *GuardDeps) checkClocks(servers []string, ends []int64, refuse bool) (warning string, err error) {
 	now := g.now().Unix()
+	var warnings []string
 	for _, server := range servers {
 		off := g.skew(server)
 		if off.Abs() <= maxSkew {
@@ -639,18 +667,26 @@ func (g *GuardDeps) checkClocks(servers []string, ends []int64) (warning string,
 		if off < 0 {
 			way = "behind"
 		}
+		said := ""
 		for _, end := range ends {
 			if end <= now {
 				continue
 			}
 			// A clock ahead reaches the end that much sooner.
-			if end-now-int64(max(off, 0)/time.Second) < 3600 {
+			switch soon := end-now-int64(max(off, 0)/time.Second) < 3600; {
+			case soon && refuse:
 				return "", actions.ConflictCode("guard_clock", "the clock of %s is %d minutes %s, so an end less than an hour away would not be kept: set the clock right, or choose a later end", name, minutes, way)
+			case soon:
+				said = fmt.Sprintf("The clock of %s is %d minutes %s: an end less than an hour away is not kept there.", name, minutes, way)
+			case said == "":
+				said = fmt.Sprintf("The clock of %s is %d minutes %s: end times are that much off there.", name, minutes, way)
 			}
-			warning = fmt.Sprintf("The clock of %s is %d minutes %s: end times are that much off there.", name, minutes, way)
+		}
+		if said != "" {
+			warnings = append(warnings, said)
 		}
 	}
-	return warning, nil
+	return strings.Join(warnings, " "), nil
 }
 
 // cleanCounters bounds what a server says about one app.

@@ -656,6 +656,12 @@ func TestGuardClockSkew(t *testing.T) {
 	if o, err := attack(2); err != nil || !strings.Contains(o.Notice, "3 minutes behind") {
 		t.Error(o.Notice, err)
 	}
+	// The rules for all apps are saved and the server is named.
+	off = time.Hour
+	out, err := r.invoke(r.admin(true), "guard.rules_set", GuardRulesIn{Version: r.rulesVersion(), Rules: []GuardRule{rule}})
+	if err != nil || !strings.Contains(out.(GuardChangeOut).Notice, "not kept there") {
+		t.Error("for all apps:", out, err)
+	}
 	off = time.Minute
 	if o, err := attack(1); err != nil || strings.Contains(o.Notice, "clock") {
 		t.Error(o.Notice, err)
@@ -702,5 +708,55 @@ func TestGuardChangeOfACallerWhoLeft(t *testing.T) {
 	b, _ := json.Marshal(GuardAttackIn{Service: r.ref, Hours: 2})
 	if _, err := r.reg.Invoke(ctx, r.admin(true), "guard.attack_set", b, actions.Options{}); err != nil || !called {
 		t.Error(err, called)
+	}
+}
+
+// The server's clock is not ours: it drops ended sign-in alarms itself.
+func TestGuardSigninOfAServerBehind(t *testing.T) {
+	r := newCtlRig(t)
+	if _, err := r.set(false, func(s *GuardSettings) { s.SigninDetect = true }); err != nil {
+		t.Fatal(err)
+	}
+	r.read = edgepolicy.ReadResult{Apps: []edgepolicy.AppGuard{{Service: r.svc, SigninUntil: r.clock().Unix() - 1800}}}
+	r.g.watch(context.Background())
+	if eps := r.eps.Open(); len(eps) != 1 || eps[0].Source != shield.SourceAppSignin {
+		t.Errorf("%+v", eps)
+	}
+}
+
+// Silence improves no state; what is held goes with a revoked server or a deleted app.
+func TestGuardSilenceAndWhatIsHeld(t *testing.T) {
+	r := newCtlRig(t)
+	if _, err := r.set(false, func(s *GuardSettings) { s.VisitorPerMin = 60 }); err != nil {
+		t.Fatal(err)
+	}
+	r.read = edgepolicy.ReadResult{Apps: []edgepolicy.AppGuard{{Service: r.svc, Partly: true}}}
+	r.g.watch(context.Background())
+	r.hang = map[string]bool{"": true}
+	r.now = r.now.Add(24 * time.Hour)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	r.g.watch(ctx)
+	st, err := loadStoredGuard(context.Background(), r.st.R, r.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.g.status("", r.svc, st); got.State != GuardPartly {
+		t.Errorf("%+v", got)
+	}
+
+	// A revoked server, and an app that is gone.
+	r.hang = nil
+	mustExec(t, r.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('old', 'revoked', 'x', 'x')`)
+	r.g.remember("old", []edgepolicy.AppGuard{{Service: r.svc}})
+	r.g.remember("gone", []edgepolicy.AppGuard{{Service: r.svc}})
+	r.g.forgetSeen(context.Background(), []guardTarget{{id: r.svc, server: "old"}, {id: r.svc}})
+	if len(r.g.seen) != 1 || len(r.g.seen[""]) != 1 {
+		t.Errorf("%+v", r.g.seen)
+	}
+	mustExec(t, r.st, `DELETE FROM app_guard`)
+	r.g.watch(context.Background())
+	if len(r.g.seen[""]) != 0 {
+		t.Errorf("%+v", r.g.seen)
 	}
 }

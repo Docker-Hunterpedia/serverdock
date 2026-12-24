@@ -30,7 +30,7 @@ func domainConfig(st *store.Store, ds *domainstore.Store, client *agentops.Clien
 		Store: ds, Certs: client, Jobs: sched,
 		PanelHosts: func() []string { return cfg.PanelHosts },
 		ACME:       domainACME(st, cfg),
-		Status:     client.CertStatus,
+		Status:     client.CertStatusFailures, // this binary's agent: covered_by too
 		KeepIPFlag: cfg.PanelKeepIP,
 	}
 }

@@ -3,7 +3,6 @@ package deploy
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -16,11 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
-	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 )
 
 // wildcardRow stores a wildcard as no action can yet (plan 0041: from step 41-C2 on).
@@ -233,18 +230,6 @@ func TestSkippedNamesNeverReachTheWildcardsApp(t *testing.T) {
 	}
 }
 
-func TestWildcardIsNotAcceptedFromAPersonYet(t *testing.T) {
-	g := newDomRig(t)
-	for _, in := range []DomainAddIn{{Service: "p/web", Name: "*.example.com"}, {Service: "p/web", Name: "*.example.com", Source: "upload"}} {
-		if _, err := g.invoke(domAdmin, "domains.add", in); !errors.Is(err, actions.ErrInvalidInput) || !strings.Contains(err.Error(), "not available yet") {
-			t.Errorf("%+v: %v", in, err)
-		}
-	}
-	if _, err := g.ds.Get(context.Background(), "*.example.com"); !errors.Is(err, domainstore.ErrNotFound) {
-		t.Errorf("stored: %v", err)
-	}
-}
-
 // A stored wildcard is never the primary domain (SD_FQDN must be a real address), and a
 // redirect to a name that only the wildcard serves is refused: it would loop.
 func TestWildcardIsNeverPrimaryNorARedirectTarget(t *testing.T) {
@@ -266,5 +251,45 @@ func TestWildcardIsNeverPrimaryNorARedirectTarget(t *testing.T) {
 		if _, err := g.invoke(domAdmin, "domains.set_redirect", map[string]any{"name": "www.example.org", "to": to}); err == nil {
 			t.Errorf("a redirect to %s was taken", to)
 		}
+	}
+}
+
+// Plan 0041: the boot part carries both marks. Without Proxied the proxy would judge
+// Cloudflare's addresses as visitors until the first sync; without Block a name that was left
+// out would be answered by the wildcard.
+func TestBootPartKeepsProxiedAndBlock(t *testing.T) {
+	g := newDomRigCfg(t, func(c *DomainConfig) { c.PanelHosts = func() []string { return nil } })
+	g.add("ok.example.com")
+	g.add("hidden.example.com")
+	mustExec(t, g.st, `UPDATE domains SET proxied = 1 WHERE name = 'ok.example.com'`)
+	wildcardRow(t, g, "*.example.com")
+	mustExec(t, g.st, `UPDATE domains SET proxied = 1 WHERE name = '*.example.com'`)
+	g.routes.dom.hide = map[string]bool{"hidden.example.com": true}
+	boot, _, err := g.routes.BootPart(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]proxy.Domain{}
+	for _, d := range boot.Domains {
+		got[d.Host] = d
+	}
+	if !got["ok.example.com"].Proxied || !got["*.example.com"].Proxied || !got["hidden.example.com"].Block {
+		t.Errorf("boot: %+v", boot.Domains)
+	}
+}
+
+// Plan 0040: a changed guard is sent. Without it in the send hash a table-only change of the
+// protection would never reach the proxy.
+func TestGuardIsInTheSendHash(t *testing.T) {
+	part := func(s agentops.DomainSpec) domainPart {
+		s.Host = "a.example.com"
+		return domainPart{specs: []agentops.DomainSpec{s}}
+	}
+	seen := map[string]bool{}
+	for _, s := range []agentops.DomainSpec{{}, {Guard: 1}, {Guard: 2}, {Guard: 1, Closed: true}} {
+		seen[part(s).hash()] = true
+	}
+	if len(seen) != 4 {
+		t.Errorf("%d different hashes of 4 guards", len(seen))
 	}
 }

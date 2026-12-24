@@ -57,6 +57,7 @@ func (g *GuardDeps) watch(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	g.forgetSeen(ctx, targets)
 	type app struct {
 		guardTarget
 		st storedGuard
@@ -104,7 +105,6 @@ func (g *GuardDeps) watch(ctx context.Context) {
 		}
 		g.Episodes.Observe(record, source, key, title, bad)
 	}
-	now := g.now().Unix()
 	noLog := map[string]bool{} // servers whose log did not answer
 	for _, x := range apps {
 		t, st := x.guardTarget, x.st
@@ -127,7 +127,7 @@ func (g *GuardDeps) watch(ctx context.Context) {
 				a = have
 			}
 		}
-		observe(shield.SourceAppSignin, t, "Many failed sign-ins from many networks on "+t.ref, a.SigninUntil > now, false)
+		observe(shield.SourceAppSignin, t, "Many failed sign-ins from many networks on "+t.ref, a.SigninUntil != 0, false)
 		observe(shield.SourceAppBansFull, t, "The ban table is full on the server of "+t.ref, a.BansFull, false)
 		observe(shield.SourceAppCountry, t, "Network data is missing for a rule of "+t.ref, len(a.Missing) > 0, true)
 		observe(shield.SourceAppNotEnforced, t, "The protection of "+t.ref+" is not enforced", status.State == GuardNotEnforced, false)

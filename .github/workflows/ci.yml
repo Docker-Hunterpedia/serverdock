@@ -24,7 +24,8 @@ env:
 # Scope: each job runs only for the work it checks (the `changes` job decides, with
 # .github/scripts/ci-scope.sh and bench-needed.sh):
 #   go    Go, module, workflow, CI-script or bench files, or a repo file a Go test
-#         reads (docs/security.md, docs/api/): lint-test, build, integration.
+#         reads (docs/security.md, docs/api/): lint, go-test, lint-test, build,
+#         integration.
 #   web   web/ or docs/api/, or anything that sets go: web, e2e-ui, e2e-docker.
 #   bench bench-needed.sh: bench, and integration together with go.
 # Docs, Markdown and site/-only changes run none of them; the required checks pass
@@ -34,7 +35,60 @@ env:
 # everything: add it, then push or re-run the workflow.
 
 jobs:
+  # The required check: green only when the static checks and every part of the Go tests are.
   lint-test:
+    needs: [changes, lint, go-test]
+    if: always() && needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: lint and all parts of go-test succeeded
+        env:
+          LINT: ${{ needs.lint.result }}
+          GO_TEST: ${{ needs.go-test.result }}
+        run: |
+          echo "lint: $LINT, go-test: $GO_TEST"
+          test "$LINT" = success && test "$GO_TEST" = success
+
+  # The Go tests under -race, in parts that run at the same time. The first two packages take
+  # longest; "rest" is every other package, so a new one is never forgotten.
+  go-test:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [deploy, cmd, rest, testhooks]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # internal/deploy alone takes 330 to 600 s under -race on a runner (none slow, no hang), so the 10 min
+      # default of go test is too close; the integration steps use 20 min for the same reason.
+      # testhooks: the tag build with the lock-order checker, which only internal/testbin and this part use. The
+      # whole package, so the checker sees every runner, resync, watcher and delete test: any lock taken out of
+      # order fails the run (TestMain).
+      - name: go test -race (${{ matrix.part }})
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          case "$PART" in
+          deploy) go test -race -timeout 20m ./internal/deploy ;;
+          cmd) go test -race -timeout 20m ./cmd/serverdock ;;
+          rest)
+            all=$(go list ./...)
+            mapfile -t pkgs < <(grep -vE '^[^/]+/[^/]+/[^/]+/(internal/deploy|cmd/serverdock)$' <<<"$all")
+            go test -race -timeout 20m "${pkgs[@]}"
+            ;;
+          testhooks) go test -race -tags testhooks -count=1 -timeout 20m ./internal/deploy ./internal/agentops ;;
+          *) echo "unknown part $PART"; exit 1 ;;
+          esac
+
+  lint:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
@@ -74,13 +128,6 @@ jobs:
           .github/scripts/docker-rc-needed_test.sh
           .github/scripts/binary-size_test.sh
           .github/scripts/agent-legs_test.sh
-      # internal/deploy alone takes 330 to 600 s under -race on a runner (874 tests, none slow, no hang: plan 0019 added
-      # about 40 s), so the 10 min default of go test is too close; the integration steps use 20 min for the same reason.
-      - run: go test -race -timeout 20m ./...
-      - name: test hooks and the lock-order checker (the tag build that only internal/testbin and this step use)
-        # The whole package, so the checker sees every runner, resync, watcher and
-        # delete test: any lock taken out of order fails the run (TestMain).
-        run: go test -race -tags testhooks -count=1 -timeout 20m ./internal/deploy ./internal/agentops
       - name: govulncheck, with the narrow accepted list (.github/vuln-accepted.json, maintainer accepted 2026-12-11)
         # JSON mode exits 0 with findings, so the filter decides: it fails on any called finding that is not
         # accepted, on a stale, fixed or expired entry, and on an empty stream; pipefail catches a failed scan.
@@ -1154,7 +1201,7 @@ jobs:
         if: needs.changes.outputs.go == 'true'
         # TestContactDefaultFromPebbleIsClassified runs its own child process (certmagic remembers a contact for the life of the process).
         run: |
-          go test -race -count=1 -v -timeout 20m -run 'TestPebbleImageIssuesOneCertificate|TestPebbleIssuesOverHTTP01|TestPebbleIssuesOverTLSALPN01|TestIssuanceFailureLeavesAppsAndPanelServing|TestDeployDuringIssuanceCausesNoLoad|TestDeployWhilePauseRecordedCausesNoLoad|TestAddDomainUnderLoadIsOneLoad|TestCertificateSurvivesRestartWithoutReissue|TestRemovedAndReaddedDomainReusesTheStoredCert|TestTestToProductionServesTheProductionCert|TestNoEmailWithExistingDefaultAccount|TestContactDefaultFromPebbleIsClassified|TestEmptyUsersDefaultFolderIsRemovedAtStart|TestIssuanceOverIPv6Only|TestHSTSHeaderOnTheRealPanelDomain|TestKeepIPFlagKeepsTheIPPanel|TestIPPanelAnswersAgainWhenTheDomainCertExpires|TestUploadedCertServedAndReplacedUnderLoad|TestConcurrentCertStatusDuringLoadsIsRaceFree|TestChallengeAnsweredOnTheHTTPSServer|TestFailedDomainChangeKeepsWorkingDomainsServing|TestEventSubscribedOnceDeliveredOnce' ./internal/agent/proxy 2>&1 | grep -v '^{' | tee pebble-agent.log
+          go test -race -count=1 -v -timeout 20m -run 'TestPebbleImageIssuesOneCertificate|TestPebbleIssuesOverHTTP01|TestPebbleIssuesAWildcardOverDNS01|TestPebbleIssuesOverTLSALPN01|TestIssuanceFailureLeavesAppsAndPanelServing|TestDeployDuringIssuanceCausesNoLoad|TestDeployWhilePauseRecordedCausesNoLoad|TestAddDomainUnderLoadIsOneLoad|TestCertificateSurvivesRestartWithoutReissue|TestRemovedAndReaddedDomainReusesTheStoredCert|TestTestToProductionServesTheProductionCert|TestNoEmailWithExistingDefaultAccount|TestContactDefaultFromPebbleIsClassified|TestEmptyUsersDefaultFolderIsRemovedAtStart|TestIssuanceOverIPv6Only|TestHSTSHeaderOnTheRealPanelDomain|TestKeepIPFlagKeepsTheIPPanel|TestIPPanelAnswersAgainWhenTheDomainCertExpires|TestUploadedCertServedAndReplacedUnderLoad|TestConcurrentCertStatusDuringLoadsIsRaceFree|TestChallengeAnsweredOnTheHTTPSServer|TestFailedDomainChangeKeepsWorkingDomainsServing|TestEventSubscribedOnceDeliveredOnce' ./internal/agent/proxy 2>&1 | grep -v '^{' | tee pebble-agent.log
           exit "${PIPESTATUS[0]}"
       - name: the control-plane suite (the whole server over Pebble)
         if: needs.changes.outputs.go == 'true'

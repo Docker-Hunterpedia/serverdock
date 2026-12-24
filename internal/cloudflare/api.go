@@ -311,11 +311,33 @@ func (c *Client) CreateTunnel(ctx context.Context, accountID, name, secretBase64
 	return out, nil
 }
 
-// DeleteTunnel removes a tunnel.
+// ListTunnels lists the account's tunnels that are not deleted and whose name starts with prefix
+// (the first page only).
+func (c *Client) ListTunnels(ctx context.Context, accountID, prefix string) ([]Tunnel, error) {
+	if !validID(accountID) {
+		return nil, bad()
+	}
+	q := url.Values{"is_deleted": {"false"}, "per_page": {"100"}, "include_prefix": {prefix}}
+	var all []Tunnel
+	if _, err := c.do(ctx, call{method: http.MethodGet, path: "/accounts/" + accountID + "/cfd_tunnel", query: q, quiet: true}, &all); err != nil {
+		return nil, err
+	}
+	var out []Tunnel
+	for _, t := range all {
+		if validID(t.ID) && len(t.Name) <= 255 && strings.HasPrefix(t.Name, prefix) {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+// DeleteTunnel removes a tunnel, also one with active connections: cascade, as cloudflared's own
+// forced delete sends it, ends them and removes what hangs on the tunnel, private routes included.
+// Without it a tunnel that a revoked server still runs could never be ended.
 func (c *Client) DeleteTunnel(ctx context.Context, accountID, id string) error {
 	if !validID(accountID) || !validID(id) {
 		return bad()
 	}
-	_, err := c.do(ctx, call{method: http.MethodDelete, path: "/accounts/" + accountID + "/cfd_tunnel/" + id, quiet: true}, nil)
+	_, err := c.do(ctx, call{method: http.MethodDelete, path: "/accounts/" + accountID + "/cfd_tunnel/" + id, query: url.Values{"cascade": {"true"}}, quiet: true}, nil)
 	return err
 }

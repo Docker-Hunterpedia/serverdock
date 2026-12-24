@@ -104,6 +104,9 @@ func TestAppProtectionDetours(t *testing.T) {
 	ended := func(x edgepolicy.Rule) edgepolicy.Rule { x.Until = now - 1; return x }
 	watch := func(x edgepolicy.Rule) edgepolicy.Rule { x.State = edgepolicy.ModeWatch; return x }
 	until := func(x edgepolicy.Rule, u int64) edgepolicy.Rule { x.Until = u; return x }
+	checkRule := func(id int64, paths ...string) edgepolicy.Rule {
+		return edgepolicy.Rule{ID: id, Action: "check", Match: edgepolicy.Match{Networks: []string{"hosting"}, Paths: paths}}
+	}
 	country := func(id int64) edgepolicy.Rule {
 		return edgepolicy.Rule{ID: id, Action: "block", Match: edgepolicy.Match{Countries: []string{"DE"}, CountriesNot: true}}
 	}
@@ -131,6 +134,8 @@ func TestAppProtectionDetours(t *testing.T) {
 		"app: a block that all apps have too": {old: l(r(1, "block", office)), new: l(), others: l(r(5, "block", office))},
 		"app: an allow that all apps have":    {old: l(), new: l(r(1, "allow", office)), others: l(r(5, "allow", office))},
 		"app: the one for all ends sooner":    {old: l(r(1, "block", office)), new: l(), others: l(until(r(5, "block", office), now+9)), weaker: true},
+		"check: path condition dropped":       {old: l(checkRule(1, "/login")), new: l(checkRule(1)), weaker: true},
+		"check: path condition added":         {old: l(checkRule(1)), new: l(checkRule(1, "/login"), checkRule(2))},
 	} {
 		view := func(x []edgepolicy.Rule) Settings {
 			return Settings{Guard: GuardView{Policy: &edgepolicy.Policy{Rules: x}, Now: now, Others: c.others}}
@@ -145,6 +150,13 @@ func TestAppProtectionDetours(t *testing.T) {
 	}
 	if !Classify(view(true, r(1, "allow", world)), view(false, r(1, "allow", world))).Weakens {
 		t.Error("switching on again let everybody through")
+	}
+	// Under attack 600 a minute apply although none is set.
+	limit := func(per int) Settings {
+		return Settings{Guard: GuardView{Policy: &edgepolicy.Policy{VisitorPerMin: per, VisitorBurst: min(per, 1000), AttackUntil: now + 60}, Now: now}}
+	}
+	if !Classify(limit(0), limit(100_000)).Weakens || Classify(limit(0), limit(60)).Weakens {
+		t.Error("a limit set during an attack is judged against the one that applies")
 	}
 	if !Classify(Settings{}, Settings{Guard: GuardView{Policy: &edgepolicy.Policy{Log: &edgepolicy.Log{Mode: "all", ShowUUIDs: true}}}}).Weakens {
 		t.Error("a log that starts with UUIDs shown")

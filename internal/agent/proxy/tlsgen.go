@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strings"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
 // ownPlaceholders are the only placeholders the generator writes (E2). Caddy
@@ -120,19 +124,61 @@ func (c Config) tlsApp() m {
 	if automate := append(append([]string{}, prod...), test...); len(automate) > 0 {
 		certs["automate"] = automate
 	}
+	// Caddy takes the first policy that matches, so the order is (plan 0041): exact names by
+	// HTTP-01, exact names by DNS-01, exact uploads, wildcards, wildcard uploads, catch-all. A
+	// wildcard ahead of the uploads would take their names.
+	dns := map[string]bool{}
+	for _, d := range c.TLS.Domains {
+		if d.Challenge == proxyspec.ChallengeDNS {
+			dns[d.Host] = true
+		}
+	}
 	var policies []m
-	if len(prod) > 0 {
-		policies = append(policies, m{"subjects": prod, "issuers": []m{c.acmeIssuer(false)}})
+	manager := m{"via": managerVia}
+	if names := c.panelNames(); len(names) > 0 && slices.ContainsFunc(up, domains.IsWildcard) {
+		manager["panel"] = names
 	}
-	if len(test) > 0 {
-		policies = append(policies, m{"subjects": test, "issuers": []m{c.acmeIssuer(true)}})
+	issue := func(names []string, keep func(string) bool, test, byDNS bool) {
+		var subjects []string
+		for _, n := range names {
+			if keep(n) {
+				subjects = append(subjects, n)
+			}
+		}
+		if len(subjects) == 0 {
+			return
+		}
+		iss := c.acmeIssuer(test)
+		if byDNS {
+			useDNS01(iss)
+		}
+		policies = append(policies, m{"subjects": subjects, "issuers": []m{iss}})
 	}
-	if len(up) > 0 {
-		// D12: the uploaded names are served by the manager from an in-memory map. The
-		// explicit issuer is never used: the names are not in automate and the global
-		// permission refuses every on-demand request.
-		policies = append(policies, m{"subjects": up, "get_certificate": []m{{"via": managerVia}}, "issuers": []m{c.acmeIssuer(false)}})
+	// D12: the uploaded names are served by the manager from an in-memory map. The explicit
+	// issuer is never used: the names are not in automate and the global permission refuses
+	// every on-demand request.
+	upload := func(wild bool) {
+		var subjects []string
+		for _, n := range up {
+			if domains.IsWildcard(n) == wild {
+				subjects = append(subjects, n)
+			}
+		}
+		if len(subjects) > 0 {
+			policies = append(policies, m{"subjects": subjects, "get_certificate": []m{manager}, "issuers": []m{c.acmeIssuer(false)}})
+		}
 	}
+	http01 := func(n string) bool { return !domains.IsWildcard(n) && !dns[n] }
+	dns01 := func(n string) bool { return !domains.IsWildcard(n) && dns[n] }
+	issue(prod, http01, false, false)
+	issue(test, http01, true, false)
+	issue(prod, dns01, false, true)
+	issue(test, dns01, true, true)
+	upload(false)
+	// Let's Encrypt gives a wildcard by DNS-01 only.
+	issue(prod, domains.IsWildcard, false, true)
+	issue(test, domains.IsWildcard, true, true)
+	upload(true)
 	// The catch-all (Revision 8, systems): a name that matches no listed subject (an
 	// issuance that finished just after the load that removed its name, a leftover in the
 	// cache) would otherwise get Caddy's default public policy (caddytls/tls.go: not
@@ -140,13 +186,27 @@ func (c Config) tlsApp() m {
 	// lists. This last policy has NO subjects, runs in on-demand mode (it has a
 	// certificate manager, so maintenance skips it), uses the explicit issuer, and the
 	// global deny blocks any issuance; an unknown SNI still gets the panel leaf.
-	policies = append(policies, m{"get_certificate": []m{{"via": managerVia}}, "issuers": []m{c.acmeIssuer(false)}})
+	policies = append(policies, m{"get_certificate": []m{manager}, "issuers": []m{c.acmeIssuer(false)}})
 	app["automation"] = m{
 		"policies": policies,
 		// D1: every on-demand path is denied.
 		"on_demand": m{"permission": c.denyModule()},
 	}
 	return app
+}
+
+// useDNS01 makes an ACME issuer prove its names by DNS-01 (the internal issuer of the tests
+// proves nothing).
+func useDNS01(iss m) {
+	ch, ok := iss["challenges"].(m)
+	if !ok {
+		return
+	}
+	d := m{"provider": m{"name": dnsModuleName}, "ttl": "60s"}
+	if len(dns01Resolvers) > 0 {
+		d["resolvers"] = dns01Resolvers
+	}
+	ch["dns"] = d
 }
 
 // denyModule is the global on-demand permission. Server mode subscribes the

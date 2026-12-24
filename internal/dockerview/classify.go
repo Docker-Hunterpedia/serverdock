@@ -141,6 +141,10 @@ func (s *snapshot) sdClass(sd dockerapi.SDFacts) (class string, labels map[strin
 		}
 		return ClassOtherInstall, nil
 	}
+	// The Cloudflare tunnel's container and network carry their own label (plan 0041).
+	if i, ok := sd.Labels["serverdock.tunnel"]; ok && i == s.f.Install && s.f.Install != "" {
+		return ClassServerDock, sd.Labels
+	}
 	if i, ok := sd.Labels[policy.LabelInstance]; ok && i == s.f.Install && s.f.Install != "" {
 		return ClassServerDock, sd.Labels
 	}

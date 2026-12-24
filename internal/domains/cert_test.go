@@ -164,6 +164,18 @@ func TestWildcardCoversOneLabelOnly(t *testing.T) {
 	mustRefuse(t, validParams(t, cn, "www.example.com"), CodeHostname)
 }
 
+// Plan 0041: an upload for a wildcard domain must hold exactly that name.
+func TestAWildcardDomainNeedsThatNameOnItsCertificate(t *testing.T) {
+	if !Covers([]string{"*.example.com"}, "*.example.com") {
+		t.Error("the name itself was refused")
+	}
+	for _, sans := range [][]string{{"shop.example.com", "example.com"}, {"*.shop.example.com"}, {"*.example.org"}} {
+		if Covers(sans, "*.example.com") {
+			t.Errorf("%v covers the wildcard", sans)
+		}
+	}
+}
+
 func TestWildcardOverAWholeSuffixRefused(t *testing.T) {
 	for _, dns := range [][]string{{"*.com"}, {"*.com", "www.example.com"}, {"www.example.com", "*.co"}} {
 		h := newHier(t, certOpt{cn: "www.example.com", dns: dns})

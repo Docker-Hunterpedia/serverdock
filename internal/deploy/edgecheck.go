@@ -29,10 +29,16 @@ const claimRules = `SELECT count(*) FROM guard_rules WHERE service_id = ? AND st
 // CheckEdgeChange refuses a way in that would get round what protects the service: behind
 // Cloudflare or a tunnel a visitor's address is only claimed. It runs in the transaction
 // that writes the change.
-func CheckEdgeChange(ctx context.Context, tx *sql.Tx, service int64, host string, _ /*to*/ EdgeKind) error {
+func CheckEdgeChange(ctx context.Context, tx *sql.Tx, service int64, host string, to EdgeKind) error {
+	if edgeCheckTest != nil {
+		return edgeCheckTest(ctx, tx, service, host, to)
+	}
 	var n int
 	if err := tx.QueryRowContext(ctx, claimRules, service).Scan(&n); err != nil || n == 0 {
 		return err
 	}
 	return actions.ConflictCode("guard_edge_claims", "%s would be reached through Cloudflare, where ServerDock cannot prove who a visitor is, and the app has a rule that lets people in by address. Remove that rule and use an access rule in Cloudflare, or put the private name on a second app", agent.CleanText(host, 253))
 }
+
+// edgeCheckTest is set only by tests, to see the question asked and to refuse.
+var edgeCheckTest func(context.Context, *sql.Tx, int64, string, EdgeKind) error

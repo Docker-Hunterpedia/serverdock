@@ -931,11 +931,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		alertEngine.TaskFinished(deploy.TaskAlertKey(ev.Kind, id), ev.Service, ev.Name, ev.Reason, ev.Failed)
 	}
 	cronJobs := deploy.NewCron(deploy.CronConfig{Resolver: resolver, OnTask: taskEnded, Log: log})
-	dnsSide := &deploy.DNS{DB: st, Box: box, Log: log, Now: time.Now, Install: installID, Notice: alertEngine.Notice, Resolve: alertEngine.Resolve} // plan 0041
+	dnsSide := &deploy.DNS{DB: st, Box: box, Log: log, Now: time.Now, Install: installID, Notice: alertEngine.Notice, Resolve: alertEngine.Resolve, Servers: resolver, Life: cpCtx} // plan 0041
 	// A hold after a restore with nothing to protect ends here; one that stands raises its alert.
 	if err := dnsSide.AtStart(ctx); err != nil {
 		log.Warn("the Cloudflare hold could not be checked", "err", err.Error())
 	}
+	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
@@ -1030,7 +1031,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if mgr != nil {
 		caPEM = mgr.CAPEM
 	}
-	ss := deploy.NewServerSync(deploy.SyncConfig{DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
+	ss := deploy.NewServerSync(deploy.SyncConfig{DNS: dnsSide, DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
 		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService,
 		Domains: domStore, ACME: domainACME(st, cfg), PanelHosts: func() []string { return cfg.PanelHosts }, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
 		Renew: serverReg, Disconnect: h.CloseSession, CAPEM: caPEM,
@@ -1122,6 +1123,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		serverDeps.Upgrade, serverDeps.Upgrading = up.Upgrade, resolver.Upgrading
 		serverDeps.Renew = ss.RenewNow
 	}
+	serverDeps.Tunnel = dnsSide.RevokedTunnel
+	serverDeps.Records = dnsSide.RevokedRecords // plan 0041
 	servers.Register(reg, serverDeps)
 	dockerview.RegisterReads(reg, dockerView)
 	dockerview.RegisterPrune(reg, dockerView)
@@ -1334,6 +1337,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		defer cancel()
 		if err := booter.Run(bctx); err != nil && agentCtx.Err() == nil {
 			log.Warn("app network and routes are not ready yet; they are retried when a service action needs them", "err", err.Error())
+		}
+		if cfg.Proxy { // this server's Cloudflare tunnel, in the background: it may pull an image
+			boot.Go(func() {
+				if err := dnsSide.EnsureTunnel(agentCtx, ""); err != nil && agentCtx.Err() == nil {
+					log.Warn("the Cloudflare tunnel of this server is not as wanted", "err", err.Error())
+				}
+			})
 		}
 	})
 	// The health request (D7) goes through the real path: the proxy on the loopback

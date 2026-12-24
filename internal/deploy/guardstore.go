@@ -57,7 +57,7 @@ type GuardDeps struct {
 	// seen is what each server last said of its apps: the overview, the card and an app's
 	// page word the state from it. offset stands for the measured clock offset in tests.
 	seenMu sync.Mutex
-	seen   map[string]seenRead
+	seen   map[string]map[int64]edgepolicy.AppGuard
 	offset func(server string) time.Duration
 }
 
