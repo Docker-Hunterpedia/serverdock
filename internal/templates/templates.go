@@ -1,14 +1,329 @@
 // Package templates installs and updates apps from the catalog that comes with ServerDock
-// (plan 0044, E). What is here so far is what the server wires up.
+// (plan 0044, E). A template is a Compose file and what a file cannot say; it is applied
+// by the Compose package, so it can do nothing a pasted file cannot.
 package templates
 
-import "github.com/Docker-Hunterpedia/serverdock/internal/actions"
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
+)
 
 // Ref names one version of a template, as compose_stacks records it.
 type Ref struct{ Name, Version string }
 
 // Deps is what the template actions need.
-type Deps struct{}
+type Deps struct {
+	compose.Deps
+	// Files is the catalog. It is read when it is asked for.
+	Files fs.FS
+}
 
-// Register adds the template actions: none yet.
-func Register(*actions.Registry, Deps) {}
+// ListOut is the output of templates.list.
+type ListOut struct {
+	Templates []*Template `json:"templates"`
+}
+
+// GetIn is the input of templates.get.
+type GetIn struct {
+	Template string `json:"template" doc:"the template's id, as templates.list gives it"`
+}
+
+// Validate implements actions.Validator.
+func (in GetIn) Validate() error {
+	if !idPattern.MatchString(in.Template) {
+		return errors.New("template: not a template's id")
+	}
+	return nil
+}
+
+// InstallIn is the input of templates.install.
+type InstallIn struct {
+	Template string `json:"template"`
+	Project  string `json:"project" doc:"the name of a new project: the template's services are made in it"`
+	Domain   string `json:"domain,omitempty" doc:"the app's address; needed when the app needs HTTPS"`
+	// The site login is made before the domain, for an app whose first account is nobody's
+	// yet or has a known password.
+	LoginUser     string `json:"login_user,omitempty" doc:"with a domain, for a template whose first account is setup or default: the name of the login in front of the app"`
+	LoginPassword string `json:"login_password,omitempty" sd:"secret" doc:"its password, 8 to 256 characters"`
+}
+
+// Validate implements actions.Validator. It never echoes a value.
+func (in InstallIn) Validate() error {
+	if err := (GetIn{Template: in.Template}).Validate(); err != nil {
+		return err
+	}
+	if err := policy.ValidateName(in.Project); err != nil {
+		return fmt.Errorf("project: %w", err)
+	}
+	if len(in.Domain) > 253 {
+		return errors.New("domain: too long")
+	}
+	if (in.LoginUser == "") != (in.LoginPassword == "") {
+		return errors.New("login_user and login_password: give both or neither")
+	}
+	if in.LoginUser != "" {
+		if err := proxyspec.ValidateLoginUser(in.LoginUser); err != nil {
+			return err
+		}
+		if err := proxyspec.ValidatePassword(in.LoginPassword); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// InstallOut is the output of templates.install.
+type InstallOut struct {
+	Project  string   `json:"project"`
+	Services []string `json:"services"`
+	Account  string   `json:"account" doc:"generated, or unclaimed: confirm with templates.claimed once the first account is yours"`
+	Notice   string   `json:"notice"`
+}
+
+// ProjectIn is the input of templates.claimed.
+type ProjectIn struct {
+	Project string `json:"project"`
+}
+
+// Validate implements actions.Validator.
+func (in ProjectIn) Validate() error {
+	if err := policy.ValidateName(in.Project); err != nil {
+		return fmt.Errorf("project: %w", err)
+	}
+	return nil
+}
+
+// ClaimedOut is the output of templates.claimed.
+type ClaimedOut struct {
+	Project string `json:"project"`
+	// Changed are the services whose settings changed and whose deploy was queued.
+	Changed []string `json:"changed"`
+	Notice  string   `json:"notice"`
+}
+
+// Register adds the template actions and the guard of unclaimed projects.
+func Register(r *actions.Registry, d Deps) {
+	if d.Registry == nil || d.Files == nil {
+		panic("templates: Register needs the registry and the catalog")
+	}
+	r.SetGuard(d.guard)
+	actions.Register(r, actions.Def[actions.None, ListOut]{
+		Name: "templates.list", Summary: "List the apps ServerDock can install from its own catalog, with their licences, images and who can sign in first.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead,
+		Execute: func(context.Context, actions.Call, actions.None) (ListOut, error) {
+			all, err := Catalog(d.Files)
+			return ListOut{Templates: all}, err
+		},
+	})
+	actions.Register(r, actions.Def[GetIn, Template]{
+		Name: "templates.get", Summary: "One template of the catalog.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead, Target: func(in GetIn) string { return in.Template },
+		Execute: func(_ context.Context, _ actions.Call, in GetIn) (Template, error) {
+			t, err := d.find(in.Template)
+			if err != nil {
+				return Template{}, err
+			}
+			return *t, nil
+		},
+	})
+	actions.Register(r, actions.Def[InstallIn, InstallOut]{
+		Name: "templates.install", Summary: "Make a new project from a template: its services, generated passwords and, with a domain, the address (behind a site login while the app's first account is nobody's). Needs fresh two-factor confirmation; API tokens are always denied.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in InstallIn) string { return in.Project },
+		Execute: d.install,
+	})
+	actions.Register(r, actions.Def[ProjectIn, ClaimedOut]{
+		Name: "templates.claimed", Summary: "Confirm that the first account of an installed template is yours. Until then the project gets no open port, and no domain without a site login. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in ProjectIn) string { return in.Project },
+		Execute: d.claimed,
+	})
+}
+
+func (d Deps) find(id string) (*Template, error) {
+	all, err := Catalog(d.Files)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range all {
+		if t.ID == id {
+			return t, nil
+		}
+	}
+	return nil, actions.NotFound("there is no template %s", id)
+}
+
+func randomHex(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// call runs an action as the same actor, with its own checks and audit row.
+func (d Deps) call(ctx context.Context, c actions.Call, name string, in any) (any, error) {
+	raw, err := marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	res, err := d.Registry.Invoke(ctx, c.Actor, name, raw, actions.Options{RequestID: c.RequestID})
+	if err != nil {
+		return nil, err
+	}
+	return res.Out, nil
+}
+
+func (d Deps) install(ctx context.Context, c actions.Call, in InstallIn) (InstallOut, error) {
+	var out InstallOut
+	if d.DB == nil || d.Box == nil {
+		return out, actions.Unavailable("templates cannot be installed right now: the master key or the database is not available")
+	}
+	t, err := d.find(in.Template)
+	if err != nil {
+		return out, err
+	}
+	closed := t.FirstAccount.Kind != AccountGenerated
+	switch {
+	case t.Needs.HTTPS && in.Domain == "":
+		return out, actions.InvalidInput("domain: %s needs HTTPS, so give its address", t.Name)
+	case in.Domain != "" && closed && in.LoginUser == "":
+		return out, actions.InvalidInput("login_user: %s starts without an account of yours, so the address opens only behind a site login", t.Name)
+	}
+	var exists bool
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE name = ?)`, in.Project).Scan(&exists); err != nil {
+		return out, err
+	}
+	if exists {
+		return out, actions.Conflict("the project %s exists already: a template is installed into a new one", in.Project)
+	}
+	vars, err := t.values(in.Domain, randomHex)
+	if err != nil {
+		return out, err
+	}
+	res, err := compose.Apply(ctx, d.Deps, c, compose.StackIn{Project: in.Project, File: t.file, Variables: vars},
+		compose.Origin{Source: compose.SourceTemplate, Template: t.ID, Version: t.Version})
+	if err != nil {
+		return out, err
+	}
+	out = InstallOut{Project: in.Project, Account: "generated", Services: []string{}}
+	for _, s := range res.Services {
+		out.Services = append(out.Services, s.Service)
+	}
+	// The mark comes before anything that opens the app.
+	if closed {
+		out.Account = "unclaimed"
+		if err := d.setAccount(ctx, in.Project, "", "unclaimed"); err != nil {
+			return out, fmt.Errorf("the services are saved, but the project could not be marked; delete it and install again: %w", err)
+		}
+	}
+	if in.Domain != "" {
+		web := in.Project + "/" + t.Web.Service
+		partly := func(what string, err error) (InstallOut, error) {
+			return InstallOut{}, actions.Conflict("the services of %s are saved, but %s failed: %s", in.Project, what, userText(err))
+		}
+		if closed {
+			if _, err := d.call(ctx, c, "services.set_login", map[string]any{"service": web, "username": in.LoginUser, "password": in.LoginPassword}); err != nil {
+				return partly("the site login", err)
+			}
+		}
+		if _, err := d.call(ctx, c, "domains.add", map[string]any{"service": web, "name": in.Domain}); err != nil {
+			return partly("the domain", err)
+		}
+	}
+	out.Notice = "Saved, not deployed yet."
+	return out, nil
+}
+
+func (d Deps) setAccount(ctx context.Context, project, from, to string) error {
+	return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE compose_stacks SET account = ? WHERE source = 'template' AND ifnull(account, '') = ?
+			AND project_id = (SELECT id FROM projects WHERE name = ?)`, to, from, project)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return errors.Join(err, errors.New("no such mark to change"))
+		}
+		return nil
+	})
+}
+
+func (d Deps) claimed(ctx context.Context, c actions.Call, in ProjectIn) (ClaimedOut, error) {
+	out := ClaimedOut{Project: in.Project, Changed: []string{}}
+	id, account, err := d.installed(ctx, in.Project)
+	if err != nil {
+		return out, err
+	}
+	if account != "unclaimed" {
+		return out, actions.Conflict("%s has no first account to claim", in.Project)
+	}
+	t, err := d.find(id)
+	if err != nil {
+		return out, err
+	}
+	// The settings first: the mark stays when they cannot be saved, and pressing again
+	// finishes.
+	for _, s := range t.FirstAccount.Then {
+		ref := in.Project + "/" + s.Service
+		res, err := d.call(ctx, c, "services.env_get", map[string]any{"service": ref})
+		if err != nil {
+			return out, err
+		}
+		env, ok := res.(deploy.EnvGetOut)
+		if !ok {
+			return out, errors.New("templates: unexpected answer of services.env_get")
+		}
+		vars := []deploy.EnvVarIn{}
+		for _, v := range env.Vars {
+			one := deploy.EnvVarIn{Name: v.Name, Secret: v.Secret, Keep: v.Secret}
+			if v.Value != nil {
+				one.Value = *v.Value
+			}
+			if v.Name == s.Name {
+				one = deploy.EnvVarIn{Name: v.Name, Value: s.Value}
+			}
+			vars = append(vars, one)
+		}
+		if _, err := d.call(ctx, c, "services.env_set", deploy.EnvSetIn{Service: ref, BaseVersion: env.Version, Vars: vars}); err != nil {
+			return out, err
+		}
+		var live bool
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT s.active_deploy_id IS NOT NULL FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, in.Project, s.Service).Scan(&live); err != nil {
+			return out, err
+		}
+		if live {
+			if _, err := d.call(ctx, c, "services.deploy", map[string]any{"service": ref}); err != nil {
+				return out, err
+			}
+			out.Changed = append(out.Changed, ref)
+		}
+	}
+	if err := d.setAccount(ctx, in.Project, "unclaimed", "claimed"); err != nil {
+		return out, err
+	}
+	out.Notice = "The project is an ordinary one now. The site login stays until you remove it."
+	if len(out.Changed) > 0 {
+		out.Notice += " The changed settings apply once the queued deploys are done."
+	}
+	return out, nil
+}
+
+// installed says which template a project came from and whether its account is claimed.
+func (d Deps) installed(ctx context.Context, project string) (template, account string, err error) {
+	var acc sql.NullString
+	err = d.DB.R.QueryRowContext(ctx, `SELECT c.template, c.account FROM compose_stacks c JOIN projects p ON p.id = c.project_id WHERE p.name = ? AND c.source = 'template'`, project).Scan(&template, &acc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", actions.NotFound("%s was not installed from a template", project)
+	}
+	return template, acc.String, err
+}

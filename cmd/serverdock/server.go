@@ -68,6 +68,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
 	"github.com/Docker-Hunterpedia/serverdock/internal/update"
+	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
 	"github.com/Docker-Hunterpedia/serverdock/web"
 )
 
@@ -987,7 +988,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved})
 	// Templates and adoption (plan 0044): their actions.
-	templates.Register(reg, templates.Deps{})
+	templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS})
 	adopt.Register(reg, adopt.Deps{})
 	// One-click databases (plan 0008): services made from pinned templates, through the same actions.
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})

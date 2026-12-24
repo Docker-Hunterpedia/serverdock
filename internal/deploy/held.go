@@ -28,6 +28,8 @@ var heldRules = map[string]heldRef{
 	"compose.deploy":      heldProject,
 	"databases.create":    heldProject,
 	"services.create":     heldProject,
+	"templates.claimed":   heldProject,
+	"templates.install":   heldProject,
 	"environments.create": heldProject, // and the environment it copies
 	"environments.delete": heldProject,
 	"environments.set":    heldProject,
