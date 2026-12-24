@@ -44,7 +44,13 @@ func (rn *run) buildMounts(ctx context.Context) ([]policy.MountExpect, *failure)
 			next++
 		case policy.MountVolume:
 			name := volumeName(rn.r.cfg.Instance, rn.svc.id, m.Source, m.Part)
-			if f := rn.ensureVolume(ctx, m.Source, m.Part, name); f != nil {
+			// An upgrade's new volume does not exist yet: the convert stage makes it. What must
+			// be there now, before the old version stops, is the volume it reads.
+			part := m.Part
+			if sw := rn.snap.Switch; sw != nil && sw.Reason == SwitchUpgrade && m.Source == sw.Volume {
+				part = sw.FromPart
+			}
+			if f := rn.ensureVolume(ctx, m.Source, part, volumeName(rn.r.cfg.Instance, rn.svc.id, m.Source, part)); f != nil {
 				return nil, f
 			}
 			out = append(out, policy.MountExpect{Type: policy.MountVolume, Source: name, Target: m.Target, ReadOnly: m.ReadOnly})

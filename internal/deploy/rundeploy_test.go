@@ -101,6 +101,8 @@ type fakeOps struct {
 	volInUse     map[string]bool
 	volEnsureFn  func(name string) error
 	gone         map[string]bool // volumes that do not exist
+	unmade       bool            // a volume with a part does not exist until it is named made
+	made         string
 	volRemoveFn  func(name string) error
 	volRemoveSeq []string // the volume_remove calls, in order
 
@@ -437,7 +439,7 @@ func (f *fakeOps) VolumeMustExist(ctx context.Context, name string, _ int64) err
 	f.rec(ctx, "volume_must_exist", name)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.gone[name] {
+	if f.gone[name] || f.unmade && name != f.made && strings.Contains(name, ".") {
 		return &agent.OpError{Code: agent.CodeNotFound, Msg: "the volume does not exist"}
 	}
 	return nil

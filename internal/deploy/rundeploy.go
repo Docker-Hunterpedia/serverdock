@@ -538,6 +538,11 @@ func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
 			if f := rn.convert(pctx); f != nil {
 				return f
 			}
+			// Docker would make an empty volume for a container that names a missing one.
+			sw := rn.snap.Switch
+			if f := rn.ensureVolume(pctx, sw.Volume, sw.ToPart, volumeName(rn.r.cfg.Instance, rn.svc.id, sw.Volume, sw.ToPart)); f != nil {
+				return f
+			}
 		} else if h := rn.r.cfg.Hooks; h.BeforeStart != nil {
 			if err := h.BeforeStart(pctx, rn.dataDeploy()); err != nil {
 				if pctx.Err() != nil {

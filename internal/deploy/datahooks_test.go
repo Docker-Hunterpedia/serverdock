@@ -188,7 +188,16 @@ func TestUpgradeConvertsBetweenStopAndStart(t *testing.T) {
 func TestUpgradeWhoseNewVersionDoesNotStart(t *testing.T) {
 	s := newDataRig(t)
 	upgrades := 0
-	s.runner.cfg.Hooks.Convert = func(context.Context, DataDeploy) error {
+	s.ops.unmade = true // as with Docker: the new volume is there once convert made it
+	s.runner.cfg.Hooks.Convert = func(_ context.Context, dd DataDeploy) error {
+		sw := dd.Snapshot.Switch
+		name, err := DockerVolumeName(dd.Input.Instance, dd.Service, sw.Volume, sw.ToPart)
+		s.ops.mu.Lock()
+		s.ops.made = name
+		s.ops.mu.Unlock()
+		if err != nil {
+			return err
+		}
 		s.ops.startErrFn = func(string) error {
 			s.ops.startErrFn = nil // the new version only
 			return opErr(agent.CodeDocker, "it does not start")
@@ -201,6 +210,28 @@ func TestUpgradeWhoseNewVersionDoesNotStart(t *testing.T) {
 	out := s.queueSwitch(SwitchUpgrade)
 	s.wait(out.JobID)
 	if r := s.row(out.DeployID); r.status != StatusFailed || r.appSafe != AppSafeYes || s.part() != "" || upgrades != 0 || countPrefix(s.ops.names(), "start:") != starts+2 {
+		t.Fatalf("%+v %v", r, s.ops.names())
+	}
+}
+
+// The volume the upgrade reads is looked for before the old version stops.
+func TestUpgradeWithoutItsVolumeStopsNothing(t *testing.T) {
+	s := newDataRig(t)
+	s.runner.cfg.Hooks.Convert = func(context.Context, DataDeploy) error { t.Error("converted"); return nil }
+	s.runner.cfg.Hooks.CommitUpgrade = func(context.Context, *sql.Tx, DataDeploy) error { return nil }
+	s.runner.cfg.Hooks.HelpersGone = func(context.Context, int64) error { return nil }
+	stops := countPrefix(s.ops.names(), "stop:")
+	s.ops.mu.Lock()
+	s.ops.gone = map[string]bool{}
+	for _, call := range s.ops.calls { // the first deploy's volume
+		if name, ok := strings.CutPrefix(call, "volume_ensure:"); ok {
+			s.ops.gone[name] = true
+		}
+	}
+	s.ops.mu.Unlock()
+	out := s.queueSwitch(SwitchUpgrade)
+	s.wait(out.JobID)
+	if r := s.row(out.DeployID); r.status != StatusFailed || countPrefix(s.ops.names(), "stop:") != stops {
 		t.Fatalf("%+v %v", r, s.ops.names())
 	}
 }
