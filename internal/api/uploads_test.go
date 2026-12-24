@@ -70,14 +70,6 @@ func ownerOf(t *testing.T, f *fixture, name string) uploads.Owner {
 	return uploads.Owner{Kind: "token", ID: strconv.FormatInt(c.ID, 10)}
 }
 
-// unread fails the test when the server reads it.
-type unread struct{ t *testing.T }
-
-func (u unread) Read([]byte) (int, error) {
-	u.t.Error("the body of a refused upload was sent")
-	return 0, io.EOF
-}
-
 func TestTheUploadRouteTakesTheArchiveOfTheIdsOwnerOnly(t *testing.T) {
 	f, ups, dir, srv := uploadServer(t, time.Minute, time.Minute)
 	body := oneFile(t)
