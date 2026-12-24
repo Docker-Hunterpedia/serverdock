@@ -331,6 +331,25 @@ func TestStopFirstStartsEveryOldContainerAgain(t *testing.T) {
 	}
 }
 
+// An image the agent would refuse at create is refused at the check stage, before a stop-first
+// deploy has stopped anything.
+func TestStopFirstStopsNothingForAnImageWithOurLabels(t *testing.T) {
+	g := newRRig(t)
+	_, oldIDs := g.liveFour(g.svc)
+	g.ops.imageLabels = []string{"io.serverdock.process"}
+	g.start(false)
+	d, job := g.deploy(g.svc, web3, stopFirstSnap)
+	if s := g.wait(job); s != jobs.StateFailed {
+		t.Fatal(s)
+	}
+	if r := g.row(d); r.code != CodePolicy || !strings.Contains(r.reason, "io.serverdock.*") {
+		t.Error(r)
+	}
+	if g.ops.count("stop") != 0 || g.ops.count("create") != 0 || !g.stillRuns(oldIDs) {
+		t.Error("the old version was touched", g.ops.count("stop"), g.ops.count("create"))
+	}
+}
+
 // A candidate that can be neither stopped nor removed: the old version is not started
 // beside it.
 func TestStopFirstKeepsTheOldVersionStoppedWhileACandidateIsLeft(t *testing.T) {

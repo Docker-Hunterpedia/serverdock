@@ -339,8 +339,7 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 		info.VolumesAltered = !slices.Equal(info.Volumes, volumes)
 		var reserved []string
 		for k := range r.Config.Labels {
-			// io.serverdock.* too (plan 0043: the process mark): an image must not bring one.
-			if policy.IsReservedLabelKey(k) || len(k) > 3 && strings.EqualFold(k[:3], "io.") && policy.IsReservedLabelKey(k[3:]) {
+			if policy.IsReservedImageLabelKey(k) {
 				reserved = append(reserved, k)
 			}
 		}

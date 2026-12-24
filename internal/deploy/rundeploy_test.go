@@ -84,6 +84,7 @@ type fakeOps struct {
 	stopErrFn    func(id string) error // an error for a stop of this container id
 	startErrFn   func(id string) error // an error for a start of this container id
 	imagesGone   atomic.Bool           // the local image store has no image (inspect by id says not found)
+	imageLabels  []string              // reserved label keys the image reports
 	netMissing   atomic.Bool           // the app network is "pruned": create and network_inspect say so
 	labelsSeen   []map[string]string
 	specs        []dockerapi.CreateSpec // every create the runner sent
@@ -185,7 +186,7 @@ func (f *fakeOps) ImageInspect(ctx context.Context, ref string, byID bool) (agen
 	if byID && f.imagesGone.Load() {
 		return agentops.ImageInfo{}, &agent.OpError{Code: agent.CodeNotFound, Msg: "no such image"}
 	}
-	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}}, nil
+	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}, ReservedLabelKeys: f.imageLabels}, nil
 }
 
 func (f *fakeOps) ContainerCreate(ctx context.Context, name string, spec dockerapi.CreateSpec, ip, _ string) (agentops.CreateResult, error) {
