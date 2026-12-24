@@ -130,3 +130,40 @@ func TestStaticCommandBeforeADeploy(t *testing.T) {
 	}
 	g.serves(svc, d)
 }
+
+// Whatever needs a container is refused for a static site, on the server.
+func TestStaticSiteRefusals(t *testing.T) {
+	g := newBuildRig(t)
+	must[ServiceChangeOut](g.svcRig, "services.create", m{"project": "p", "name": "site", "image_ref": "nginx:1", "static": m{"dir": "/srv"}})
+	admin := seedSession(t, g.svcRig, "sess-s")
+	RegisterMetricsActions(g.reg, MetricsDeps{DB: g.st, Now: time.Now})
+	RegisterLogActions(g.reg, &LiveLogs{DB: g.st, Src: &struct{ LiveLogSource }{}})
+	for name, in := range map[string]m{
+		"services.restart":       {"service": "p/site"},
+		"services.set_command":   {"service": "p/site", "command": []string{"ls"}},
+		"services.set_processes": {"service": "p/site", "replicas": 2},
+		"services.set_volumes":   {"service": "p/site", "volumes": []m{{"kind": "volume", "name": "data", "target": "/data"}}},
+		"metrics.service":        {"service": "p/site"},
+		"logs.live":              {"service": "p/site"},
+		"cron.create":            {"service": "p/site", "name": "j", "schedule": "0 3 * * *", "command": []string{"ls"}},
+	} {
+		if _, err := callAs[any](g.svcRig, admin, name, in); err == nil || !strings.Contains(err.Error(), StaticMessage) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// The commands that run in a container of the app: none for a static site.
+func TestStaticSiteHasNoOneOffOrScheduledCommands(t *testing.T) {
+	r := newCronRig(t)
+	r.site("site")
+	r.run()
+	for name, in := range map[string]map[string]any{
+		"services.run_command": {"service": "p/site", "command": []string{"ls"}},
+		"cron.create":          {"service": "p/site", "name": "j", "schedule": "0 3 * * *", "command": []string{"ls"}},
+	} {
+		if _, err := r.invoke(adminTok, name, in); err == nil || !strings.Contains(err.Error(), StaticMessage) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

@@ -602,3 +602,65 @@ func TestStaticCommandsAroundADeploy(t *testing.T) {
 		t.Fatalf("calls %v", g.ops.names())
 	}
 }
+
+// A protected site stays protected: the rules travel with the files on every domain and on
+// the public port, and maintenance names no files at all.
+func TestStaticSiteKeepsItsProtection(t *testing.T) {
+	g := newSiteRig(t)
+	mustExec(t, g.st, `UPDATE services SET container_port = NULL, static_json = '{"dir":"/public","spa":true}' WHERE id = ?`, g.svc)
+	res, err := g.st.W.Exec(`INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at)
+		VALUES (?, 2, 'deploy', '{"v":2,"image_ref":"nginx:1","health":{"kind":"running","timeout_s":5,"passes":1},"strategy":"blue_green","drain_s":10,"stop_grace_s":10,"static":{"dir":"/public","spa":true}}', 'succeeded', 'user', '1', 'x')`, g.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, _ := res.LastInsertId()
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, live, g.svc)
+	g.must(adminTok, "services.set_login", m{"service": "p/web", "username": "ana", "password": "correct-horse-9"})
+	site := proxyspec.SiteRef{Service: g.svc, SPA: true}
+	if err := g.st.R.QueryRow(`SELECT active_deploy_id FROM services WHERE id = ?`, g.svc).Scan(&site.Deploy); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string, files, maintenance bool) {
+		t.Helper()
+		r, d := g.rulesOf("app.example.org")
+		if len(r.Logins) != 1 || r.Maintenance != maintenance || (d.Site != nil) != files || d.Site != nil && *d.Site != site || d.Upstream != "" {
+			t.Fatalf("%s: rules %+v, domain %+v (site %+v)", when, r, d, d.Site)
+		}
+		a := g.lastArgs()
+		for _, p := range a.Routes {
+			if p.Port == 18080 && (p.Rules == 0 || (p.Site != nil) != files) {
+				t.Fatalf("%s: the public port %+v", when, p)
+			}
+		}
+	}
+	check("signed in only", true, false)
+	g.must(writeTok, "services.set_maintenance", m{"service": "p/web", "on": true})
+	check("in maintenance", true, true)
+}
+
+// The second delete path (what goes with another service) removes the folders too, and stops
+// when it cannot.
+func TestStaticRemoveFirst(t *testing.T) {
+	g := newRRig(t)
+	svc, other := g.site("site"), g.site("other")
+	g.start(false)
+	g.services()
+	g.publishOK(svc)
+	g.ops.smu.Lock()
+	g.ops.rmErr = errors.New("no")
+	g.ops.smu.Unlock()
+	if err := g.runner.removeFirst(context.Background(), other, svc); err == nil || !strings.Contains(err.Error(), "its files could not be removed") {
+		t.Fatalf("%v", err)
+	}
+	g.ops.smu.Lock()
+	g.ops.rmErr = nil
+	g.ops.smu.Unlock()
+	if err := g.runner.removeFirst(context.Background(), other, svc); err != nil {
+		t.Fatal(err)
+	}
+	g.ops.smu.Lock()
+	defer g.ops.smu.Unlock()
+	if len(g.ops.folders) != 0 {
+		t.Fatalf("folders left: %v", g.ops.folders)
+	}
+}
