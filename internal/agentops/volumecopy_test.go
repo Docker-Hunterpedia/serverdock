@@ -41,6 +41,8 @@ type volDocker struct {
 	archive []byte
 	stall   chan struct{} // when set, the archive hangs after its bytes until this closes
 	left    []any         // the helpers a list by label finds
+	// archives, when set, answers one reading after the other (the last one again and again).
+	archives [][]byte
 }
 
 func (f *volDocker) log(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
@@ -92,7 +94,16 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "containers/"+vcHelper+"/archive":
 		f.log("archive")
 		w.Header().Set("Content-Type", "application/x-tar")
-		_, _ = w.Write(f.archive)
+		f.mu.Lock()
+		if len(f.archives) > 0 {
+			f.archive = f.archives[0]
+			if len(f.archives) > 1 {
+				f.archives = f.archives[1:]
+			}
+		}
+		b := f.archive
+		f.mu.Unlock()
+		_, _ = w.Write(b)
 		if f.stall != nil {
 			w.(http.Flusher).Flush()
 			select {
@@ -287,5 +298,62 @@ func TestRecoverVolumeCopies(t *testing.T) {
 	}
 	if got := f.seen(); !slices.Equal(got, []string{"start", "remove"}) {
 		t.Fatal(got)
+	}
+}
+
+// cutTar is a volume's tar whose file "m" lost its end: Docker's archive stops there. have < 0
+// ends it right after m's header.
+func cutTar(t *testing.T, have int) (whole, cut []byte) {
+	t.Helper()
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	at := 0
+	for _, f := range []struct{ name, body string }{{"./a", "aa"}, {"./m", strings.Repeat("m", 4096)}, {"./n/x", "x"}, {"./z", "zz"}} {
+		if f.name == "./m" {
+			_ = w.Flush()
+			at = b.Len() + 512
+		}
+		if f.name == "./n/x" {
+			_ = w.WriteHeader(&tar.Header{Name: "./n/", Typeflag: tar.TypeDir, Mode: 0o755})
+		}
+		_ = w.WriteHeader(&tar.Header{Name: f.name, Typeflag: tar.TypeReg, Mode: 0o600, Size: int64(len(f.body))})
+		_, _ = w.Write([]byte(f.body))
+	}
+	_ = w.Close()
+	return b.Bytes(), b.Bytes()[:at+max(have, 0)]
+}
+
+// Beside a running app a file that shrinks while it is read is padded, or left out when
+// nothing of it came, and the rest is read from a new archive. With Stop any cut fails.
+func TestVolumeOutLiveGoesPastACut(t *testing.T) {
+	args := agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, Live: true, MaxS: 60}
+	for have, want := range map[int][]string{1000: {"./a", "./m", "./n/", "./n/x", "./z"}, -1: {"./a", "./n/", "./n/x", "./z"}} {
+		whole, cut := cutTar(t, have)
+		f := &volDocker{archives: [][]byte{cut, whole}}
+		var names []string
+		res, err := volumeRig(t, f).VolumeOut(context.Background(), args, readAll(&names))
+		if err != nil {
+			t.Fatal(have, err)
+		}
+		if !slices.Equal(names, want) || res.Changed != 1 || !slices.Equal(res.ChangedNames, []string{"m"}) || res.Entries != int64(len(want)) {
+			t.Fatalf("%d: %v %+v", have, names, res)
+		}
+	}
+
+	// The same file cut in every reading is passed once; a cut that never moves on is given up.
+	_, cut := cutTar(t, 1000)
+	f := &volDocker{archives: [][]byte{cut}}
+	var names []string
+	_, err := volumeRig(t, f).VolumeOut(context.Background(), args, readAll(&names))
+	if err == nil || !strings.Contains(err.Error(), "m kept changing") || !strings.Contains(err.Error(), "Stop the app") {
+		t.Fatal(err)
+	}
+
+	whole, cut := cutTar(t, 1000)
+	stop := args
+	stop.Live = false
+	f = &volDocker{archives: [][]byte{cut, whole}}
+	if _, err := volumeRig(t, f).VolumeOut(context.Background(), stop, readAll(&names)); err == nil {
+		t.Fatal("a cut copy with Stop succeeded")
 	}
 }

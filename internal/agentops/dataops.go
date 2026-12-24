@@ -156,7 +156,10 @@ type VolumeOutArgs struct {
 	// happens (the Stop choice); "" copies beside the running app.
 	Hold  string `json:"hold,omitempty"`
 	Grace int    `json:"grace,omitempty"`
-	MaxS  int    `json:"max_s"` // the longest the copy may take
+	// Live is "Keep it running": a file that changes while it is read is padded or left out
+	// and counted, instead of failing the copy.
+	Live bool `json:"live,omitempty"`
+	MaxS int  `json:"max_s"` // the longest the copy may take
 }
 
 // Check validates the request.
@@ -173,6 +176,9 @@ func (a VolumeOutArgs) Check() error {
 		if err := checkContainer(a.Hold); err != nil {
 			return err
 		}
+	}
+	if a.Live && a.Hold != "" {
+		return fmt.Errorf("%w: a copy beside the running app stops nothing", errArgs)
 	}
 	if a.Grace < 0 || a.Grace > MaxGraceS || a.MaxS < 1 || a.MaxS > MaxVolumeCopyS {
 		return fmt.Errorf("%w: limits", errArgs)
@@ -206,12 +212,18 @@ type VolumeStreamResult struct {
 	Skipped    int64  `json:"skipped"`               // devices and sockets left out
 	HoldMS     int64  `json:"hold_ms,omitempty"`     // how long the app was down (volume_out)
 	TreeSHA256 string `json:"tree_sha256,omitempty"` // what was written (volume_in)
+	// Changed is how many files of a live copy changed while they were read (padded or left
+	// out), and the first of their names.
+	Changed      int64    `json:"changed,omitempty"`
+	ChangedNames []string `json:"changed_names,omitempty"`
 }
 
 // Valid reports whether every field is in range.
 func (r VolumeStreamResult) Valid() bool {
 	return r.Entries >= 0 && r.Entries <= MaxVolumeEntries && r.Bytes >= 0 && r.Bytes <= MaxVolumeBytes &&
 		r.Skipped >= 0 && r.Skipped <= MaxVolumeEntries && r.HoldMS >= 0 &&
+		r.Changed >= 0 && r.Changed <= MaxVolumeEntries && len(r.ChangedNames) <= 5 &&
+		!slices.ContainsFunc(r.ChangedNames, func(n string) bool { return len(n) > 130 }) &&
 		(r.TreeSHA256 == "" || sha256Re().MatchString(r.TreeSHA256))
 }
 

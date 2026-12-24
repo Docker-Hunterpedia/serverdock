@@ -11,6 +11,7 @@ import (
 	"io"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -199,7 +200,7 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 	}
 
 	fw := NewFrameWriter(data)
-	res, err := h.copyOut(ctx, helper, target, fw)
+	res, err := h.copyOut(ctx, helper, target, fw, a.Live)
 	if err != nil {
 		_ = fw.Abort()
 		return nil, err
@@ -212,56 +213,189 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 	return res, nil
 }
 
+// The bounds of a copy beside the running app, whose files change while Docker reads them.
+const (
+	maxCopyAttempts = 20 // readings of the archive in all
+	maxStuck        = 5  // readings in a row that got no further
+	maxChangedNames = 5
+)
+
 // copyOut reads the helper's volume and writes its tar, checked and written again, to w.
-func (h *handlers) copyOut(ctx context.Context, helper, target string, w io.Writer) (VolumeStreamResult, error) {
-	var res VolumeStreamResult
-	failed := func(err error) (VolumeStreamResult, error) {
-		switch {
-		case errors.Is(ctx.Err(), context.DeadlineExceeded):
-			return res, opErr(agent.CodeTimeout, "the copy took longer than its limit")
-		case ctx.Err() != nil:
-			return res, opErr(agent.CodeCancelled, "cancelled")
-		case errors.Is(err, ErrTarTooLarge):
-			return res, opErr(agent.CodeConflict, "the volume is over the size limit of a copy")
-		case errors.Is(err, ErrTarRefused):
-			return res, opErr(agent.CodeConflict, "%v", err)
-		case errors.Is(err, ErrTarTruncated), errors.Is(err, io.ErrUnexpectedEOF):
-			return res, opErr(agent.CodeDocker, msgCopyCutOff)
+//
+// Docker cuts its archive off at a file that shrank, or could not be opened, while it was read
+// (one that only grew is simply cut at its old size). Beside a running app (live) that does not
+// fail the copy: the file is padded to its size, or left out when nothing of it was read, the
+// archive is read again and everything up to that name is skipped. Docker walks a directory in
+// byte order of the names, so "up to that name" means the same in every reading.
+func (h *handlers) copyOut(ctx context.Context, helper, target string, w io.Writer, live bool) (VolumeStreamResult, error) {
+	bw := bufio.NewWriterSize(w, MaxFrame)
+	c := &volumeCopy{tw: tar.NewWriter(bw), live: live, buf: make([]byte, 32<<10), left: map[string]bool{}}
+	stuck := 0
+	for attempt := 1; ; attempt++ {
+		before, had := c.resume, c.resumed
+		err := c.read(ctx, h, helper, target)
+		if err == nil {
+			break
 		}
-		return res, h.fail(ctx, agent.OpVolumeOut, err)
+		if !live || !errors.Is(err, errCut) || ctx.Err() != nil {
+			return c.res, h.copyError(ctx, err)
+		}
+		if c.resumed && (!had || walksAfter(c.resume, before)) {
+			stuck = 0
+		} else {
+			stuck++
+		}
+		if stuck >= maxStuck || attempt >= maxCopyAttempts {
+			name := "a file"
+			if len(c.res.ChangedNames) > 0 {
+				name = c.res.ChangedNames[len(c.res.ChangedNames)-1]
+			}
+			return c.res, opErr(agent.CodeConflict, "%s kept changing while it was read, so the copy was given up: choose Stop the app", name)
+		}
 	}
+	if err := c.tw.Close(); err != nil {
+		return c.res, h.copyError(ctx, err)
+	}
+	if err := bw.Flush(); err != nil {
+		return c.res, h.copyError(ctx, err)
+	}
+	return c.res, nil
+}
+
+func (h *handlers) copyError(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return opErr(agent.CodeTimeout, "the copy took longer than its limit")
+	case ctx.Err() != nil:
+		return opErr(agent.CodeCancelled, "cancelled")
+	case errors.Is(err, ErrTarTooLarge):
+		return opErr(agent.CodeConflict, "the volume is over the size limit of a copy")
+	case errors.Is(err, ErrTarRefused):
+		return opErr(agent.CodeConflict, "%v", err)
+	case errors.Is(err, errCut), errors.Is(err, ErrTarTruncated), errors.Is(err, io.ErrUnexpectedEOF):
+		return opErr(agent.CodeDocker, msgCopyCutOff)
+	}
+	return h.fail(ctx, agent.OpVolumeOut, err)
+}
+
+// errCut marks a reading of Docker's archive that ended early.
+var errCut = errors.New("agentops: Docker's archive ended early")
+
+// volumeCopy is one volume_out's output over one or more readings.
+type volumeCopy struct {
+	tw      *tar.Writer
+	live    bool
+	buf     []byte
+	res     VolumeStreamResult
+	resume  string // the walk name of the last entry dealt with
+	resumed bool
+	left    map[string]bool // walk names left out, so that no hard link points at nothing
+}
+
+// walkName is an entry's path as Docker walks it; "" is the volume's root.
+func walkName(name string) string {
+	return strings.Trim(strings.TrimPrefix(name, "."), "/")
+}
+
+// walksAfter reports whether Docker's walk reaches a after b.
+func walksAfter(a, b string) bool {
+	return slices.Compare(strings.Split(a, "/"), strings.Split(b, "/")) > 0
+}
+
+func (c *volumeCopy) changed(name string) {
+	c.res.Changed++
+	if len(c.res.ChangedNames) < maxChangedNames {
+		c.res.ChangedNames = append(c.res.ChangedNames, agent.CleanText(name, 120))
+	} else { // the last is the newest, for the message of a copy that is given up
+		c.res.ChangedNames[maxChangedNames-1] = agent.CleanText(name, 120)
+	}
+}
+
+// read takes one reading of the archive and writes what comes after the last one.
+func (c *volumeCopy) read(ctx context.Context, h *handlers, helper, target string) error {
 	body, err := h.Docker.ArchiveGet(ctx, helper, target+"/.")
 	if err != nil {
-		return failed(err)
+		return err
 	}
 	defer body.Close()
-	bw := bufio.NewWriterSize(w, MaxFrame)
-	tw := tar.NewWriter(bw)
 	vt := NewVolumeTar(body, TarOptions{SkipDevices: true})
+	cut := func(err error) error {
+		if errors.Is(err, ErrTarTruncated) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return errCut
+		}
+		return err
+	}
 	for {
 		hdr, err := vt.Next()
 		if errors.Is(err, io.EOF) {
-			break
+			c.res.Skipped = vt.Skipped()
+			return nil
 		}
 		if err != nil {
-			return failed(err)
+			return cut(err)
+		}
+		name := walkName(hdr.Name)
+		if c.resumed && !walksAfter(name, c.resume) {
+			continue
+		}
+		if hdr.Typeflag == tar.TypeLink && c.left[walkName(hdr.Linkname)] {
+			c.left[name] = true
+			c.changed(name)
+			continue
+		}
+		// The first piece before the header: a file of which nothing can be read is left out.
+		n, rerr := 0, error(nil)
+		if hdr.Typeflag == tar.TypeReg && hdr.Size > 0 {
+			n, rerr = io.ReadAtLeast(vt, c.buf, 1)
+			if n == 0 {
+				if c.live {
+					c.left[name] = true
+					c.changed(name)
+					c.resume, c.resumed = name, true
+				}
+				return cut(rerr)
+			}
 		}
 		hdr.Format, hdr.Uname, hdr.Gname = tar.FormatPAX, "", ""
-		if err := tw.WriteHeader(hdr); err != nil {
-			return failed(err)
+		if err := c.tw.WriteHeader(hdr); err != nil {
+			return err
 		}
-		if _, err := io.Copy(tw, vt); err != nil {
-			return failed(err)
+		written := int64(0)
+		for {
+			if n > 0 {
+				if _, err := c.tw.Write(c.buf[:n]); err != nil {
+					return err
+				}
+				written += int64(n)
+			}
+			if rerr != nil || hdr.Typeflag != tar.TypeReg || hdr.Size == 0 {
+				break
+			}
+			n, rerr = vt.Read(c.buf)
+		}
+		if hdr.Typeflag == tar.TypeReg && written < hdr.Size {
+			if !c.live {
+				return errCut
+			}
+			clear(c.buf)
+			for left := hdr.Size - written; left > 0; {
+				k := min(left, int64(len(c.buf)))
+				if _, err := c.tw.Write(c.buf[:k]); err != nil {
+					return err
+				}
+				left -= k
+			}
+			c.changed(name)
+		}
+		c.res.Entries++
+		if hdr.Typeflag == tar.TypeReg {
+			c.res.Bytes += hdr.Size
+		}
+		c.resume, c.resumed = name, true
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return cut(rerr)
 		}
 	}
-	if err := tw.Close(); err != nil {
-		return failed(err)
-	}
-	if err := bw.Flush(); err != nil {
-		return failed(err)
-	}
-	res.Entries, res.Bytes, res.Skipped = vt.Entries(), vt.Bytes(), vt.Skipped()
-	return res, nil
 }
 
 // recoverCopies runs once per process, at the first container list (the resync's, as it
