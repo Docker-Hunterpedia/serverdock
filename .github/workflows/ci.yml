@@ -778,6 +778,12 @@ jobs:
         # SIGKILL at every blue-green and stop-first stage and started again; -v prints
         # the OUTAGE lines (SIGKILL to the first 2xx).
         run: go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock
+      - name: a static site built from a repository folder, checked to have run (plan 0043)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 15m -v -run '^TestStaticSiteFromARepository$' ./cmd/serverdock 2>&1 | grep -v '^{' | tee static.log
+          .github/scripts/pass-check.sh static.log TestStaticSiteFromARepository
       - name: start a TLS registry on the Docker bridge for the remote-agent tests
         if: ${{ !cancelled() }}
         # A remote agent refuses a loopback registry, so the M10b tests pull from a second registry:2 on the bridge
