@@ -99,41 +99,68 @@ func (s *DNS) makeRecord(ctx context.Context, server, name, value string, still 
 	if err != nil {
 		return err
 	}
+	fresh := false // no earlier call wrote this row, so only this one can have made its record
 	if err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		have, err := domainstore.Challenges(ctx, tx, `zone_id = ? AND name = ? AND content = ?`, z.ID, name, value)
+		if err != nil {
+			return err
+		}
+		fresh = len(have) == 0
 		return domainstore.AddChallengeTx(ctx, tx, server, z.ID, name, value, s.now())
 	}); err != nil {
 		return err
 	}
+	maybe, err := s.publishChallenge(ctx, c, z, name, value, still)
+	if !maybe && fresh {
+		// Certainly no record: the row would only count against the server's limit, since
+		// certmagic never cleans up after a failed present.
+		if derr := s.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `DELETE FROM dns_records WHERE zone_id = ? AND kind = 'challenge' AND name = ? AND content = ? AND cf_record_id IS NULL`, z.ID, name, value)
+			return err
+		}); derr != nil && s.Log != nil {
+			s.Log.Warn("the row of a DNS check that made no record was not removed", "name", name, "err", derr.Error())
+		}
+	}
+	return err
+}
+
+// publishChallenge makes the record at Cloudflare. maybe is true when a record of ours is
+// there, or may be: then its row has to stay.
+func (s *DNS) publishChallenge(ctx context.Context, c *cloudflare.Client, z domainstore.Zone, name, value string, still func(context.Context) error) (maybe bool, err error) {
 	// Listed first: what Cloudflare answers to an identical record is not documented.
 	recs, err := c.Records(ctx, z.CFZoneID, cloudflare.RecordFilter{Name: name})
 	if err != nil {
-		return fmt.Errorf("reading the DNS record of the check: %w", err)
+		return false, fmt.Errorf("reading the DNS record of the check: %w", err)
 	}
 	for _, r := range recs {
 		// A check's record name handed to another zone by a CNAME is not followed: a record
 		// beside the CNAME would never be read.
 		if r.Type == "CNAME" && strings.EqualFold(r.Name, name) {
-			return &domains.CheckError{Code: domains.CodeDNSCNAME, Err: fmt.Errorf("%s is a CNAME record", name)}
+			return false, &domains.CheckError{Code: domains.CodeDNSCNAME, Err: fmt.Errorf("%s is a CNAME record", name)}
 		}
 	}
 	for _, r := range recs {
 		if s.isChallenge(r, name, value) {
-			return s.confirmChallenge(ctx, z.ID, name, value, r.ID)
+			return true, s.confirmChallenge(ctx, z.ID, name, value, r.ID)
 		}
 		if r.Type == "TXT" && strings.EqualFold(r.Name, name) && cloudflare.UnquoteTXT(r.Content) == value {
-			return nil // somebody else's record with that value serves the check: it is never ours to remove
+			return false, nil // somebody else's record with that value serves the check: it is never ours to remove
 		}
 	}
 	if still != nil {
 		if err := still(ctx); err != nil {
-			return &domains.CheckError{Code: domains.CodeDNSRefused, Err: err}
+			return false, &domains.CheckError{Code: domains.CodeDNSRefused, Err: err}
 		}
 	}
 	r, err := c.CreateRecord(ctx, z.CFZoneID, cloudflare.RecordSpec{Type: "TXT", Name: name, Content: value, TTL: challengeTTL, Comment: s.RecordComment()})
 	if err != nil {
-		return fmt.Errorf("creating the DNS record of the check: %w", err)
+		// Only an answer that says no proves it: after silence, a 5xx or an unreadable
+		// answer the record may be there.
+		refused := errors.Is(err, cloudflare.ErrRefused) || errors.Is(err, cloudflare.ErrRejected) ||
+			errors.Is(err, cloudflare.ErrRateLimited) || errors.Is(err, cloudflare.ErrNotFound)
+		return !refused, fmt.Errorf("creating the DNS record of the check: %w", err)
 	}
-	return s.confirmChallenge(ctx, z.ID, name, value, r.ID)
+	return true, s.confirmChallenge(ctx, z.ID, name, value, r.ID)
 }
 
 func (s *DNS) confirmChallenge(ctx context.Context, zone int64, name, value, id string) error {
@@ -195,7 +222,10 @@ func (s *DNS) removeChallenge(ctx context.Context, row domainstore.Challenge) er
 // challengeStale. There is no timer of its own: it runs once a day, never in the way of an
 // order. A
 // younger row is never touched, since an order may still wait for its record.
-func (s *DNS) SweepChallenges(ctx context.Context) {
+func (s *DNS) SweepChallenges(ctx context.Context) { s.sweepChallenges(ctx, `1`) }
+
+// sweepChallenges is SweepChallenges for the rows that match where, a trusted SQL condition.
+func (s *DNS) sweepChallenges(ctx context.Context, where string, args ...any) {
 	if s == nil || s.DB == nil {
 		return
 	}
@@ -204,8 +234,8 @@ func (s *DNS) SweepChallenges(ctx context.Context) {
 	}
 	// A zone whose token is dead is left out: its rows would fill every pass, and the others
 	// would never be reached. A new token brings it back.
-	rows, err := domainstore.Challenges(ctx, s.DB.R, `created_at < ? AND zone_id IN (SELECT id FROM dns_zones WHERE token IS NOT NULL AND state <> ?)`,
-		s.now().Add(-challengeStale).UTC().Format(domainstore.TimeLayout), domainstore.ZoneRefused)
+	rows, err := domainstore.Challenges(ctx, s.DB.R, `created_at < ? AND zone_id IN (SELECT id FROM dns_zones WHERE token IS NOT NULL AND state <> ?) AND (`+where+`)`,
+		append([]any{s.now().Add(-challengeStale).UTC().Format(domainstore.TimeLayout), domainstore.ZoneRefused}, args...)...)
 	if err != nil {
 		return
 	}

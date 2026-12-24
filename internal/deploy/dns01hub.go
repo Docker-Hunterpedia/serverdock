@@ -2,7 +2,6 @@ package deploy
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"sync"
@@ -277,6 +276,10 @@ func (ss *ServerSync) askDNS01(ctx context.Context, server string, l *dns01Loop)
 			refused = code == domains.CodeDNSRefused
 			done = &proxyspec.DNS01Done{ID: req.ID, OK: code == "", Code: code}
 		}
+		if done != nil && done.Code == domains.CodeDNSLimit {
+			slower() // not a refusal: the loop goes on, ever more slowly
+			continue
+		}
 		if !refused {
 			backoff = 0
 			ss.resolveDNS01(server, "")
@@ -303,7 +306,7 @@ func (ss *ServerSync) dns01Handle(ctx context.Context, server string, seq uint64
 	const refused = domains.CodeDNSRefused
 	s := ss.cfg.DNS01
 	if !ss.dns01.allow(strings.ToLower(server), ss.cfg.Now()) {
-		return refused, false
+		return domains.CodeDNSLimit, false
 	}
 	base, ok := strings.CutPrefix(req.Name, challengeLabel)
 	if req.ID <= 0 || !ok || !challengeValue(req.Value) || len(req.Name) > 253 {
@@ -339,13 +342,20 @@ func (ss *ServerSync) dns01Handle(ctx context.Context, server string, seq uint64
 			return refused, false
 		}
 		var open int
-		err = ss.cfg.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM dns_records WHERE kind = 'challenge' AND server_name = ? COLLATE NOCASE AND NOT (name = ? AND content = ?)`,
-			server, req.Name, req.Value).Scan(&open)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		count := func() error {
+			return ss.cfg.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM dns_records WHERE kind = 'challenge' AND server_name = ? COLLATE NOCASE AND NOT (name = ? AND content = ?)`,
+				server, req.Name, req.Value).Scan(&open)
+		}
+		err = count()
+		if err == nil && open >= dns01OpenMax { // left-over rows are swept first (plan 0041)
+			s.sweepChallenges(ctx, `server_name = ? COLLATE NOCASE`, server)
+			err = count()
+		}
+		if err != nil {
 			return domains.CodeDNSAPIDown, false
 		}
 		if open >= dns01OpenMax {
-			return refused, false
+			return domains.CodeDNSLimit, false
 		}
 		err = s.present(ctx, server, req.Name, req.Value, allowed)
 	case proxyspec.DNS01Cleanup:

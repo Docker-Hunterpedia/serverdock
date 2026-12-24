@@ -523,7 +523,7 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			}
 		}
 		o.Message = domainMessage(o, r, s, stat.ConfigError)
-		if by := statuses[server+"\x00"+r.Name].CoveredBy; by != "" && s.Kind == domains.StateSettingUp {
+		if by := statuses[server+"\x00"+r.Name].CoveredBy; s.Kind == domains.StateSettingUp && d.servedBy(ctx, r.Name, by) {
 			o.Message = &domains.Message{Heading: "… Setting up HTTPS", Happened: "Served with the certificate of " + by + "; its own is still being issued."}
 		}
 		if r.RouteError != "" {
@@ -538,6 +538,17 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		return nil, err
 	}
 	return out, nil
+}
+
+// servedBy reports whether by is the stored wildcard over name. It comes from a server, so
+// nothing else it says is shown.
+func (d *svcDeps) servedBy(ctx context.Context, name, by string) bool {
+	_, parent, ok := strings.Cut(name, ".")
+	if !ok || by != "*."+parent {
+		return false
+	}
+	_, err := d.DomainStore.Get(ctx, by)
+	return err == nil
 }
 
 // fillDomains attaches the domains to service outputs (services.get, services.list).

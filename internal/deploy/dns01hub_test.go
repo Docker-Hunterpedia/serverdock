@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/cloudflare/cftest"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domaincheck"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 )
@@ -49,6 +51,7 @@ func newAskRig(t *testing.T, panelHosts ...string) *askRig {
 	}
 	g.dns = &DNS{DB: g.DB, Box: box, Log: log, Now: time.Now, API: g.cf.API(), Install: "1a2b3c4d5e6f7a8b"}
 	g.ss.cfg.DNS01 = g.dns
+	t.Cleanup(func() { g.ss.dns01.stop("web1") }) // a loop backing off outlives its rig
 	g.ss.cfg.Log = log
 	g.ss.cfg.PanelHosts = func() []string { return panelHosts }
 	g.routes.dom.cfg.PanelHosts = g.ss.cfg.PanelHosts
@@ -267,7 +270,7 @@ func TestWhatAServerMayAskFor(t *testing.T) {
 	}
 	for i := range dns01OpenMax + 1 {
 		got := ask("present", name, strings.Repeat(string(rune('c'+i)), 43))
-		if want := map[bool]string{true: domains.CodeDNSRefused}[i == dns01OpenMax]; got != want {
+		if want := map[bool]string{true: domains.CodeDNSLimit}[i == dns01OpenMax]; got != want {
 			var n int
 			_ = g.DB.R.QueryRow(`SELECT count(*) FROM dns_records WHERE server_name = ?`, "web1").Scan(&n)
 			t.Errorf("record %d: %q, %d rows", i+1, got, n)
@@ -280,7 +283,7 @@ func TestWhatAServerMayAskFor(t *testing.T) {
 	for range dns01PerHour {
 		g.ss.dns01.allow("web1", now)
 	}
-	if got := ask("cleanup", name, strings.Repeat("c", 43)); got != domains.CodeDNSRefused {
+	if got := ask("cleanup", name, strings.Repeat("c", 43)); got != domains.CodeDNSLimit {
 		t.Errorf("over the hour's limit: %q", got)
 	}
 	if !g.ss.dns01.allow("web1", now.Add(2*time.Hour)) {
@@ -434,4 +437,138 @@ func TestDNSSetWithADNSCheckOnAnEnrolledServer(t *testing.T) {
 			t.Fatalf("%v, %q", err, challenge(t, g))
 		}
 	})
+}
+
+// A failure that certainly made no record leaves no row, so it does not fill the limit of
+// 8: a CNAME, Cloudflare down or saying no. A row whose record may exist stays, counts, and
+// is swept at the limit once it is old. This server's checks (C3) leave no row either.
+func TestFailedChecksDoNotFillTheLimit(t *testing.T) {
+	g := newAskRig(t)
+	s := g.start(t, "web1")
+	if err := g.add("shop/api", "*.shop.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	g.ss.dns01.stop("web1")
+	mustExec(t, g.DB, `INSERT INTO domains(name, kind, service_id, cert_source, challenge, zone_id, created_at) SELECT '*.here.example.com', 'app', ?, 'acme', 'dns', id, 'x' FROM dns_zones`, g.lsvc)
+	ctx := context.Background()
+	const name, here = "_acme-challenge.shop.example.com", "_acme-challenge.here.example.com"
+	n := 0
+	value := func() string { n++; return fmt.Sprintf("%043d", n) }
+	ask := func() string {
+		code, _ := g.ss.dns01Handle(ctx, "web1", s.Seq, proxyspec.DNS01Request{ID: 1, Op: proxyspec.DNS01Present, Name: name, Value: value()})
+		return code
+	}
+	rows := func() (n int) {
+		if err := g.DB.R.QueryRow(`SELECT count(*) FROM dns_records WHERE kind = 'challenge'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// Twelve tries of each, more than the limit and than the refusals that stop a loop.
+	fails := func(why, want string) {
+		t.Helper()
+		for range 12 {
+			if got := ask(); got != want || rows() != 0 {
+				t.Fatalf("%s: %q, %d rows", why, got, rows())
+			}
+			var ce *domains.CheckError
+			if err := g.dns.PresentTXT(ctx, here, value()); !errors.As(err, &ce) || ce.Code != want || rows() != 0 {
+				t.Fatalf("%s on this server: %v, %d rows", why, err, rows())
+			}
+		}
+	}
+	var cnames []string
+	for _, at := range []string{name, here} {
+		cnames = append(cnames, g.cf.Put("z1", rec("CNAME", at, "elsewhere.example.net", "")))
+	}
+	fails("a CNAME", domains.CodeDNSCNAME)
+	zs, err := domainstore.Zones(ctx, g.DB.R, `1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := g.dns.Client(zs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range cnames {
+		if err := c.DeleteRecord(ctx, "z1", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.cf.Fail(cftest.Failure{Method: "GET", Path: "dns_records", Status: 503})
+	fails("Cloudflare down", domains.CodeDNSAPIDown)
+	g.cf.Heal()
+	g.cf.Fail(cftest.Failure{Method: "POST", Path: "dns_records", Status: 400})
+	fails("Cloudflare says no", domains.CodeDNSAPIDown)
+	g.cf.Heal()
+	if got := ask(); got != "" || rows() != 1 {
+		t.Fatalf("after all that: %q, %d rows", got, rows())
+	}
+	mustExec(t, g.DB, `DELETE FROM dns_records WHERE kind = 'challenge'`)
+
+	// A 5xx to the write: the record may be there, so the row stays and counts.
+	g.cf.Fail(cftest.Failure{Method: "POST", Path: "dns_records", Status: 503})
+	for i := range dns01OpenMax {
+		if got := ask(); got != domains.CodeDNSAPIDown || rows() != i+1 {
+			t.Fatalf("unknown %d: %q, %d rows", i+1, got, rows())
+		}
+	}
+	g.cf.Heal()
+	if got := ask(); got != domains.CodeDNSLimit || rows() != dns01OpenMax {
+		t.Fatalf("at the limit: %q, %d rows", got, rows())
+	}
+	mustExec(t, g.DB, `UPDATE dns_records SET created_at = ? WHERE kind = 'challenge'`, time.Now().Add(-challengeStale-time.Minute).UTC().Format(domainstore.TimeLayout))
+	if got := ask(); got != "" || rows() != 1 {
+		t.Fatalf("once they are old: %q, %d rows", got, rows())
+	}
+}
+
+// Over the limit is not a refusal: the loop goes on and no alert says one.
+func TestALimitDoesNotStopTheQuestion(t *testing.T) {
+	quick(t)
+	g := newAskRig(t)
+	var mu sync.Mutex
+	var told int
+	g.box.extra = map[string]agent.Handler{agent.OpDNS01Next: func(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+		var a agentops.DNS01NextArgs
+		if err := json.Unmarshal(raw, &a); err != nil {
+			return nil, err
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if a.Done != nil && a.Done.Code == domains.CodeDNSLimit {
+			told++
+		}
+		return proxyspec.DNS01Request{ID: 1, Op: proxyspec.DNS01Present, Name: askName, Value: valueOne}, nil
+	}}
+	for range dns01PerHour {
+		g.ss.dns01.allow("web1", time.Now())
+	}
+	g.start(t, "web1")
+	if err := g.add("shop/api", "*.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "more answers than the refusals that stop a loop", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return told > dns01Refusals
+	})
+	if slices.Contains(g.alertKinds(), alerts.KindDNS01Refused) {
+		t.Error("an alert for a limit")
+	}
+}
+
+// What a server says serves a name is shown only when it is the stored wildcard over it.
+func TestServedByAStoredWildcardOnly(t *testing.T) {
+	g := newAskRig(t)
+	g.start(t, "web1")
+	if err := g.add("shop/api", "*.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	d := &svcDeps{ServiceDeps: ServiceDeps{DomainStore: g.ds}}
+	for by, want := range map[string]bool{"*.example.com": true, "*.other.com": false, "call this number": false, "": false} {
+		if got := d.servedBy(context.Background(), "a.example.com", by); got != want {
+			t.Errorf("%q: %t", by, got)
+		}
+	}
 }

@@ -94,6 +94,8 @@ var rows = sync.OnceValue(func() map[string]row {
 			"ServerDock keeps retrying. Check the zone's token in Settings > DNS."},
 		"dns_cname": {"▲ The check's name is a CNAME", "_acme-challenge of <name> is a CNAME record that points elsewhere. ServerDock does not follow it, so no certificate can be requested by DNS check.",
 			"Remove that CNAME record at Cloudflare."},
+		"dns_limit": {"▲ Too many DNS checks", "ServerDock did not make the record for the DNS check of <name>: too many records of this server's checks are still open, or it asked too often.",
+			"ServerDock keeps retrying. Left-over records are removed once they are 15 minutes old."},
 		"test_cert": {"◇ Test certificate", "This domain uses Let's Encrypt's staging service. Browsers will show a warning.",
 			"When testing is done, switch to real certificates."},
 		"not_public": {"◇ Not publicly trusted", "The certificate comes from <issuer>, which browsers don't trust by default.",

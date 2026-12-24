@@ -11,6 +11,7 @@ const (
 	CodeDNSPort53  = "dns_port53"
 	CodeDNSNotSeen = "dns_not_seen"
 	CodeDNSCNAME   = "dns_cname"
+	CodeDNSLimit   = "dns_limit" // the hub's limits for one server, not a refusal of the name
 )
 
 const checkProblemPrefix = "urn:serverdock:"
@@ -29,7 +30,7 @@ func (e *CheckError) Unwrap() error { return e.Err }
 // reached Let's Encrypt, so it does not count against its limits.
 func IsDNSCheckCode(code string) bool {
 	switch code {
-	case CodeDNSFailed, CodeDNSToken, CodeDNSAPIDown, CodeDNSHubAway, CodeDNSHold, CodeDNSRefused, CodeDNSPort53, CodeDNSNotSeen, CodeDNSCNAME:
+	case CodeDNSFailed, CodeDNSToken, CodeDNSAPIDown, CodeDNSHubAway, CodeDNSHold, CodeDNSRefused, CodeDNSPort53, CodeDNSNotSeen, CodeDNSCNAME, CodeDNSLimit:
 		return true
 	}
 	return false
