@@ -15,7 +15,7 @@
 
 	/** `reason` sets the words of the page's code dialog: the server asks for a fresh code for a new or changed command
 	 *  of an app with a folder of the server, as for its start command. */
-	let { ctx, docker, reason }: { ctx: ServiceCtx; docker: DockerInfo | undefined; reason: (why: string) => void } = $props();
+	let { ctx, docker, reason, from }: { ctx: ServiceCtx; docker: DockerInfo | undefined; reason: (why: string) => void; from: (key: string) => string } = $props();
 	const first = untrack(() => ctx.service!);
 
 	type Worker = { key: number; name: string; line: CommandLine; copies: string; mem: string; cpu: string; health: { kind: string; timeout_s: number; passes: number } };
@@ -156,13 +156,13 @@
 	{/if}
 	{#if warning}<p class="hint warn-line" data-testid="memory-warning">Warning: {warning}.</p>{/if}
 	<form novalidate onsubmit={save}>
-		<Field id="p-copies" label="Copies of the app (web)" bind:value={copies} inputmode="numeric" error={errors['p-copies']} hint="1 to 10. A copy that runs but does not answer still gets requests." />
+		<Field id="p-copies" label="Copies of the app (web)" bind:value={copies} inputmode="numeric" error={errors['p-copies']} hint={`1 to 10. A copy that runs but does not answer still gets requests.${from('app.replicas')}`} />
 		{#each workers as w, i (w.key)}
 			<fieldset>
 				<legend>Worker {i + 1}{w.name.trim() ? `: ${w.name.trim()}` : ''}</legend>
 				<Field id={id(w.key, 'name')} label="Name" bind:value={w.name} autocomplete="off" maxlength={20} error={errors[id(w.key, 'name')]} />
 				<CommandField id={id(w.key, 'cmd')} label="Command" bind:line={w.line} error={errors[id(w.key, 'cmd')]} />
-				<Field id={id(w.key, 'copies')} label="Copies" bind:value={w.copies} inputmode="numeric" error={errors[id(w.key, 'copies')]} />
+				<Field id={id(w.key, 'copies')} label="Copies" bind:value={w.copies} inputmode="numeric" error={errors[id(w.key, 'copies')]} hint={from(`processes.${w.name}.replicas`).trim()} />
 				<Field id={id(w.key, 'mem')} label="Memory limit (MB)" bind:value={w.mem} inputmode="numeric" error={errors[id(w.key, 'mem')]} hint="Empty means no limit." />
 				<Field id={id(w.key, 'cpu')} label="CPU limit (CPUs)" bind:value={w.cpu} inputmode="decimal" error={errors[id(w.key, 'cpu')]} hint="Empty means no limit." />
 				<button type="button" onclick={() => remove(w, i)}>Remove worker<span class="sr"> {w.name.trim() || i + 1}</span></button>

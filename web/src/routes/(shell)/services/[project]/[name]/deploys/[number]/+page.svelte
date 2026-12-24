@@ -20,6 +20,7 @@
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
 	import { ApiError, Cancelled, runAction, signedOutReason } from '../../../../../../../lib/api';
 	import { DeployWatch } from '../../../../../../../lib/deploywatch.svelte';
+	import { fromWords, loweredLines } from '../../../../../../../lib/configfile';
 	import { takeCreated, type Created } from '../../../../../../../lib/flow.svelte';
 	import {
 		KIND_WORDS,
@@ -130,6 +131,7 @@
 	});
 	const strategy = $derived(d?.strategy || 'blue_green');
 	const cfg = $derived(watch.data?.config ?? undefined);
+	const file = $derived(watch.data?.config_file ?? undefined);
 	const logParts = $derived(watch.log.kind === 'text' ? splitLog(watch.log.log.text ?? '') : undefined);
 
 	async function say(error: string) {
@@ -353,6 +355,12 @@
 				<dt>Environment</dt>
 				<dd data-testid="deploy-env">{#if cfg?.env_version}Version {cfg.env_version} (names only; values are never shown here){:else}None: this deploy ran with no variables of its own.{/if}</dd>
 				{#if cfg?.file_version}<dt>Config files</dt><dd>Version {cfg.file_version}</dd>{/if}
+				{#if file}
+					<dt>From {fromWords(file)}</dt>
+					<dd data-testid="deploy-config-file">
+						{#if file.lost}The file can no longer be read. Build again.{:else}{file.keys?.join(', ') || 'No setting'}{#each loweredLines(file) as line (line)}<br />{line}{/each}{/if}
+					</dd>
+				{/if}
 				<dt>Memory limit</dt>
 				<dd data-testid="deploy-memory">{!cfg ? 'Not recorded for this deploy' : cfg.memory_mb ? `${cfg.memory_mb.toLocaleString('en-US')} MB` : 'No limit'}</dd>
 				<dt>CPU limit</dt>
