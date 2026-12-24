@@ -63,7 +63,8 @@ func TestCopiesAndAWorkerOnARealDaemon(t *testing.T) {
 	for _, ip := range web {
 		want = append(want, ip)
 	}
-	out, _ := itRun(t, "busybox:musl", "", []string{project}, "nslookup", "-type=a", "web")
+	// The dot keeps nslookup from adding the host's search domain, which this network cannot ask.
+	out, _ := itRun(t, "busybox:musl", "", []string{project}, "nslookup", "-type=a", "web.")
 	for _, ip := range want {
 		if !strings.Contains(out, ip) {
 			t.Errorf("Docker's DNS does not give %s for web:\n%s", ip, out)
@@ -72,7 +73,7 @@ func TestCopiesAndAWorkerOnARealDaemon(t *testing.T) {
 	if got := itDocker(t, "exec", worker, "wget", "-q", "-T", "5", "-O-", "http://web:8080/cgi-bin/id"); !strings.HasPrefix(got, "app-") {
 		t.Errorf("the worker asked web: %q", got)
 	}
-	if out, ok := itRun(t, "busybox:musl", "", []string{project}, "nslookup", "-type=a", "worker"); ok {
+	if out, ok := itRun(t, "busybox:musl", "", []string{project}, "nslookup", "-type=a", "worker."); ok {
 		t.Error("the worker resolves by name:", out)
 	}
 
