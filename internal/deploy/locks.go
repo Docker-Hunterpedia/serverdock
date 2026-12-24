@@ -6,8 +6,8 @@ import (
 )
 
 // LOCK ORDER (plan 0004 "Lock order", extended by plan 0005 step 9). Four locks exist.
-// They are taken in this order only, never the reverse, never two projects' locks and
-// never two services' locks by one goroutine: the project lock, then the service
+// They are taken in this order only, never the reverse, never two projects' locks by one
+// goroutine, and two services' locks only through LockAfter (a database, then its pooler): the project lock, then the service
 // lock, then the allocator's lock, then the route lock. The test-only checker
 // (lockcheck_on.go, built with -tags testhooks) fails a run that breaks it.
 //
@@ -51,6 +51,14 @@ func (l *ServiceLocks) Lock(ctx context.Context, service int64) (unlock func(), 
 		l.unref(service, e)
 		return nil, context.Cause(ctx)
 	}
+}
+
+// LockAfter is Lock for a service that goes with first, whose lock the caller holds: a
+// database and then its pooler (plan 0042), in a delete job. It is the only place where one
+// goroutine holds two services' locks; the reverse order is never taken.
+func (l *ServiceLocks) LockAfter(ctx context.Context, first, service int64) (unlock func(), err error) {
+	defer lockPermit(l, first, service)()
+	return l.Lock(ctx, service)
 }
 
 // TryLock takes the lock if it is free; it never waits.

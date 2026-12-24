@@ -676,6 +676,7 @@ func newRRig(t *testing.T, opts ...rigOpt) *rrig {
 			}
 			return g.sched.Stopping()
 		},
+		CancelWork: func(ctx context.Context, service int64) error { return g.sched.CancelServiceWork(ctx, service) },
 		DeleteSignal: func(job int64) <-chan struct{} {
 			if g.sched == nil {
 				return nil
