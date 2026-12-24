@@ -38,7 +38,15 @@ func TestIntegrationMySQL(t *testing.T) {
 			env := []string{"MYSQL_USER=app", "MYSQL_DATABASE=app", "MYSQL_PASSWORD=" + pw, "MYSQL_ROOT_PASSWORD=" + rootPW}
 			name := "sd-43d3-my" + tag
 			addr := start(t, "my"+tag, image, "3306", env)
-			a := Access{Engine: "mysql", Addr: addr, User: "app", DBName: "app", Password: pw, RootPassword: rootPW}
+			var authority string
+			for end := time.Now().Add(3 * time.Minute); ; time.Sleep(2 * time.Second) {
+				if authority, err = docker(t, "exec", name, "cat", "/var/lib/mysql/ca.pem"); err == nil {
+					break
+				} else if time.Now().After(end) {
+					t.Fatal(authority, err)
+				}
+			}
+			a := Access{Engine: "mysql", Addr: addr, User: "app", DBName: "app", Password: pw, RootPassword: rootPW, Authority: authority}
 			if err := ready(t, a); err != nil {
 				t.Fatal(err)
 			}
@@ -60,6 +68,17 @@ func TestIntegrationMySQL(t *testing.T) {
 				}
 				sql(c[1])
 			}
+			sql("CREATE USER 'nul'@'%'; UPDATE mysql.user SET authentication_string = NULL WHERE user = 'nul'; FLUSH PRIVILEGES")
+			if err := check(); !errors.Is(err, ErrNotRefused) {
+				t.Error("an account with nothing stored:", err)
+			}
+			sql("DROP USER 'nul'@'%'")
+			// An account moved to the other method that takes a password.
+			sql("ALTER USER 'app'@'%' IDENTIFIED WITH sha256_password BY '" + pw + "'")
+			if err := check(); err != nil {
+				t.Error("the app user with sha256_password:", err)
+			}
+			sql("ALTER USER 'app'@'%' IDENTIFIED WITH caching_sha2_password BY '" + pw + "'")
 			// Nobody can reach it, so it is no way in.
 			sql("CREATE USER 'local'@'localhost'")
 			if err := check(); err != nil {
@@ -73,6 +92,22 @@ func TestIntegrationMySQL(t *testing.T) {
 				change(&other)
 				if err := CheckRefused(context.Background(), d.DialContext, other); err == nil || errors.Is(err, ErrNotRefused) {
 					t.Error(what, err)
+				}
+			}
+
+			// What MySQL answers to some sign-ins differs from start to start.
+			for i := range 8 {
+				if out, err := docker(t, "restart", name); err != nil {
+					t.Fatal(out, err)
+				}
+				ip, err := docker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name)
+				if err != nil || ip == "" {
+					t.Fatal(ip, err)
+				}
+				addr = net.JoinHostPort(ip, "3306")
+				a.Addr = addr
+				if err := ready(t, a); err != nil {
+					t.Fatal("after restart", i+1, err)
 				}
 			}
 

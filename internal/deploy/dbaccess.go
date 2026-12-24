@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"sync"
 	"time"
@@ -33,7 +34,8 @@ const acceptsWrongPassword = "this database accepts a wrong password over the ne
 
 // DatabaseCheck makes the check of one running database from the variables its live
 // version runs with. check is the engine's refusal checks.
-func DatabaseCheck(db *store.Store, box *secretbox.Box, check func(ctx context.Context, engine, addr, user, dbName, password, rootPassword string) error) func(context.Context, int64, string) error {
+func DatabaseCheck(db *store.Store, box *secretbox.Box, authority func(context.Context, int64, string) (string, error),
+	check func(ctx context.Context, engine, addr, user, dbName, password, rootPassword, authority string) error) func(context.Context, int64, string) error {
 	return func(ctx context.Context, service int64, addr string) error {
 		creds, err := databaseCreds(ctx, db, box, service)
 		if err != nil {
@@ -43,8 +45,35 @@ func DatabaseCheck(db *store.Store, box *secretbox.Box, check func(ctx context.C
 		if v := creds.shortPassword(); v != "" {
 			return fmt.Errorf("the password in %s is shorter than %d characters: set a longer one and deploy", v, minDatabasePassword)
 		}
-		return check(ctx, creds.engine, addr, creds.user, creds.dbName, creds.password, creds.rootPassword)
+		var ca string
+		if creds.engine == "mysql" {
+			if ca, err = authority(ctx, service, addr); err != nil {
+				return fmt.Errorf("its certificate authority cannot be read: %w", err)
+			}
+		}
+		return check(ctx, creds.engine, addr, creds.user, creds.dbName, creds.password, creds.rootPassword, ca)
 	}
+}
+
+// DatabaseAuthority is the certificate authority of the MySQL database that runs at addr,
+// read from its container.
+func (r *Routes) DatabaseAuthority(ctx context.Context, service int64, addr string) (string, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", err
+	}
+	ca, ok := r.ports.agent.(interface {
+		DBCaRead(context.Context, string) (string, error)
+	})
+	if !ok {
+		return "", errors.New("public ports are not available here")
+	}
+	for _, c := range r.state.snapshot() {
+		if c.Service == service && c.IP == host && c.State == StateRunning {
+			return ca.DBCaRead(ctx, c.ID)
+		}
+	}
+	return "", errors.New("the database has no running container")
 }
 
 type dbCreds struct {

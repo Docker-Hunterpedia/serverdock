@@ -6,6 +6,7 @@ package databases
 import (
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -20,6 +21,7 @@ const (
 	mySecureConnection = 0x8000
 	myPluginAuth       = 0x80000
 	myPlugin           = "caching_sha2_password"
+	mySha256Plugin     = "sha256_password"
 	myAccessDenied     = 1045
 )
 
@@ -59,10 +61,14 @@ func mySend(w io.Writer, seq byte, p []byte) error {
 	return nil
 }
 
-// myConnect reads the greeting and switches to TLS. The certificate is not checked: the
-// hop to the container on this server's own network is the one the forwarder passes
-// through, and no authority is known here before the database is asked.
-func myConnect(c net.Conn) (*mySession, []byte, error) {
+// myConnect reads the greeting and switches to TLS with a server whose certificate comes
+// from the database's own authority, so that no password goes to anything else that may
+// have taken its address. The certificate MySQL makes carries no name to check.
+func myConnect(c net.Conn, authority string) (*mySession, []byte, error) {
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM([]byte(authority)) {
+		return nil, nil, fmt.Errorf("%w: its certificate authority is not known", errUnclear)
+	}
 	greeting, _, err := myPacket(c)
 	if err != nil || greeting[0] != 10 {
 		return nil, nil, errUnclear
@@ -74,16 +80,25 @@ func myConnect(c net.Conn) (*mySession, []byte, error) {
 	if err := mySend(c, 1, head); err != nil {
 		return nil, nil, err
 	}
-	secured := tls.Client(c, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) //nolint:gosec // see above
+	secured := tls.Client(c, &tls.Config{MinVersion: tls.VersionTLS12,
+		InsecureSkipVerify: true, //nolint:gosec // the chain is verified below, without a name
+		VerifyConnection: func(s tls.ConnectionState) error {
+			opts := x509.VerifyOptions{Roots: roots, Intermediates: x509.NewCertPool()}
+			for _, cert := range s.PeerCertificates[1:] {
+				opts.Intermediates.AddCert(cert)
+			}
+			_, err := s.PeerCertificates[0].Verify(opts)
+			return err
+		}})
 	if err := secured.Handshake(); err != nil {
-		return nil, nil, fmt.Errorf("%w: it offers no TLS", errUnclear)
+		return nil, nil, fmt.Errorf("%w: no TLS with the certificate of its authority", errUnclear)
 	}
 	return &mySession{c: secured, seq: 2}, head, nil
 }
 
 // mySignIn signs in as user. refused is true only for a plain "access denied".
-func mySignIn(c net.Conn, user, password string) (s *mySession, refused bool, err error) {
-	s, head, err := myConnect(c)
+func mySignIn(c net.Conn, authority, user, password string) (s *mySession, refused bool, err error) {
+	s, head, err := myConnect(c, authority)
 	if err != nil {
 		return nil, false, err
 	}
@@ -121,6 +136,11 @@ func mySignIn(c net.Conn, user, password string) (s *mySession, refused bool, er
 			if err := mySend(s.c, s.seq, answer); err != nil {
 				return nil, false, err
 			}
+		case p[0] == 0xfe && strings.HasPrefix(string(p[1:]), mySha256Plugin+"\x00"):
+			// Over TLS this method takes the password itself.
+			if err := mySend(s.c, s.seq, append([]byte(password), 0)); err != nil {
+				return nil, false, err
+			}
 		case len(p) == 2 && p[0] == 0x01 && p[1] == 0x04:
 			if err := mySend(s.c, s.seq, append([]byte(password), 0)); err != nil {
 				return nil, false, err
@@ -132,8 +152,8 @@ func mySignIn(c net.Conn, user, password string) (s *mySession, refused bool, er
 	return nil, false, errUnclear
 }
 
-func myMustRefuse(c net.Conn, user, password string) error {
-	_, refused, err := mySignIn(c, user, password)
+func myMustRefuse(c net.Conn, authority, user, password string) error {
+	_, refused, err := mySignIn(c, authority, user, password)
 	switch {
 	case err != nil:
 		return err
@@ -143,32 +163,33 @@ func myMustRefuse(c net.Conn, user, password string) error {
 	return nil
 }
 
-// mysqlNoSignIn: the anonymous account without a password, which MySQL lets run commands
-// when it exists.
-func mysqlNoSignIn(c net.Conn, _ Access, _ string, _ func() (net.Conn, error)) error {
-	return myMustRefuse(c, "", "")
+// mysqlNoSignIn: the app's user with no password. Not an account that does not exist:
+// for one, MySQL picks a method at each start, and not every one ends in a clear refusal.
+// An anonymous account without a password is found in the list of accounts.
+func mysqlNoSignIn(c net.Conn, a Access, _ string, _ func() (net.Conn, error)) error {
+	return myMustRefuse(c, a.Authority, a.User, "")
 }
 
 func mysqlWrongPassword(c net.Conn, a Access, wrong string, _ func() (net.Conn, error)) error {
-	return myMustRefuse(c, a.User, wrong)
+	return myMustRefuse(c, a.Authority, a.User, wrong)
 }
 
 // myOpenAccounts counts the accounts that are not only for the server itself, not locked,
 // and have nothing stored to check a password against.
-const myOpenAccounts = "SELECT COUNT(*) FROM mysql.user WHERE authentication_string = '' AND plugin <> 'mysql_no_login' " +
+const myOpenAccounts = "SELECT COUNT(*) FROM mysql.user WHERE COALESCE(authentication_string, '') = '' AND plugin <> 'mysql_no_login' " +
 	"AND account_locked <> 'Y' AND host NOT IN ('localhost', '127.0.0.1', '::1')"
 
 // mysqlAccounts: the app user signs in with its stored password, and root's list of
 // accounts holds none that is reachable and needs no password.
 func mysqlAccounts(c net.Conn, a Access, _ string, dial func() (net.Conn, error)) error {
-	if _, refused, err := mySignIn(c, a.User, a.Password); err != nil || refused {
+	if _, refused, err := mySignIn(c, a.Authority, a.User, a.Password); err != nil || refused {
 		return fmt.Errorf("%w: the stored password does not sign in", errUnclear)
 	}
 	conn, err := dial()
 	if err != nil {
 		return err
 	}
-	s, refused, err := mySignIn(conn, "root", a.RootPassword)
+	s, refused, err := mySignIn(conn, a.Authority, "root", a.RootPassword)
 	if err != nil || refused {
 		return errNoList
 	}

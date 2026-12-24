@@ -762,7 +762,7 @@ func TestAChangeDuringTheCheckIsNotOpenedOver(t *testing.T) {
 // A password that became short closes the port, whatever refused it before.
 func TestAShortPasswordKeepsTheDatabaseClosed(t *testing.T) {
 	a := newAccessRig(t)
-	a.r.DatabaseCheck = DatabaseCheck(a.st, testBox(t, 7), func(context.Context, string, string, string, string, string, string) error { return nil })
+	a.r.DatabaseCheck = DatabaseCheck(a.st, testBox(t, 7), a.r.DatabaseAuthority, func(context.Context, string, string, string, string, string, string, string) error { return nil })
 	a.open()
 	a.settle()
 	a.live("short-password")
