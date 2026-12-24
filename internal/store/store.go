@@ -323,3 +323,10 @@ const VolumeWasFilling = "was being filled"
 // VolumeBeingRemoved marks the spare row of a volume that is being removed: no switch or undo
 // goes to it. It stays after a crash, and removing the volume again is still allowed.
 const VolumeBeingRemoved = "being removed"
+
+// The notes put before the reason of a failed data deploy whose container was started: what
+// was written to it then is only in the volume it ran on. Fixed words, which an alert repeats.
+const (
+	NewDataNote   = "the new version may have run: what was written to it then is in its kept volume, not in the database that runs now"
+	OtherDataNote = "the volume switched to may have been started on: what was written to it then is only there, not in what runs now"
+)

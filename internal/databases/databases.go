@@ -373,7 +373,7 @@ func (d Deps) list(ctx context.Context) (ListOut, error) {
 		COALESCE((SELECT v.from_version || ' ' || v.created_at FROM volume_switches v WHERE v.id = (SELECT max(w.id) FROM volume_switches w
 				WHERE w.service_id = x.service_id AND w.reason IN ('upgrade', 'undo') AND w.from_version IS NOT NULL)
 			AND v.to_version = x.engine_version AND EXISTS (SELECT 1 FROM spare_volumes k WHERE k.service_id = x.service_id AND k.volume = v.volume
-				AND k.part = v.from_part AND k.state IN ('ready', 'kept'))), ''),
+				AND k.part = v.from_part AND k.state IN ('ready', 'kept') AND COALESCE(k.error, '') NOT IN ('`+store.VolumeBeingRemoved+`', '`+store.VolumeWasFilling+`'))), ''),
 		COALESCE((SELECT json_object('kind', json_extract(d.snapshot_json, '$.switch.reason'), 'state', iif(j.state = 'queued', 'waiting', 'running'),
 				'version', json_extract(d.snapshot_json, '$.switch.to_version'), 'deploy', d.number)
 			FROM deploys d JOIN jobs j ON j.id = d.job_id WHERE d.service_id = x.service_id AND j.kind = 'data_deploy' AND j.state IN ('queued', 'running')

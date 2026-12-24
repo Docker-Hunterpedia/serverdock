@@ -305,3 +305,34 @@ func TestListShowsARunningUpgradeAndAFailedTry(t *testing.T) {
 		t.Fatalf("%+v", d.Upgrade)
 	}
 }
+
+// A volume that is being removed, or was half filled, is no way back: the list offers what
+// upgrade_undo takes.
+func TestListOffersNoUndoToAVolumeThatIsGoing(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.call(admin(), "databases.create", map[string]any{"project": "shop", "name": "pg", "engine": Postgres, "deploy": true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`UPDATE databases SET engine_version = '18'`,
+		`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, engine_version, created_at, since) SELECT service_id, 'data', '', 'kept', 'upgrade', '/x', '17', 'x', 'x' FROM databases`,
+		`INSERT INTO volume_switches(service_id, volume, reason, from_part, to_part, from_target, to_target, from_image, to_image, from_version, to_version, deploy_id, created_at)
+			SELECT service_id, 'data', 'upgrade', '', '0a1b2c3d', '/x', '/y', 'a', 'b', '17', '18', (SELECT max(id) FROM deploys), '2026-01-03T10:00:00.000Z' FROM databases`,
+	} {
+		if _, err := g.st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, mark := range []string{store.VolumeBeingRemoved, store.VolumeWasFilling} {
+		if _, err := g.st.W.Exec(`UPDATE spare_volumes SET error = ?`, mark); err != nil {
+			t.Fatal(err)
+		}
+		out, err := g.call(admin(), "databases.list", map[string]any{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := out.(ListOut).Databases[0]; d.UndoTo != "" {
+			t.Error(mark, d.UndoTo)
+		}
+	}
+}
