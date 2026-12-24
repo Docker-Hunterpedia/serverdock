@@ -75,6 +75,11 @@ func TestEveryLocalOpHasAHandlerAndNoRemoteOpDoes(t *testing.T) {
 			if has {
 				t.Errorf("%s has a handler before its track", sp.Name)
 			}
+		case slices.Contains([]string{agent.OpSitePut, agent.OpSiteRemove, agent.OpSiteList}, sp.Name):
+			// Served by internal/siteops, which only the server links (plan 0043).
+			if has {
+				t.Errorf("%s has a handler here", sp.Name)
+			}
 		case slices.Contains(guardOps, sp.Name):
 			// Only with a guard (guard_test.go, plan 0040).
 			if has {

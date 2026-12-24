@@ -217,6 +217,7 @@ func (s *siteAnswer) file(name string) bool {
 		return false
 	}
 	defer f.Close()
+	_ = s.root.Close() // the open file is all that is needed now; a slow visitor holds only it
 	s.headers(name)
 	// The deploy is part of the tag: builds often give every file the same time.
 	s.w.Header().Set("Etag", fmt.Sprintf(`"%x-%x-%x"`, s.ref.Deploy, info.Size(), info.ModTime().UnixNano()))
@@ -233,6 +234,7 @@ func (s *siteAnswer) notFound() {
 		return
 	}
 	defer f.Close()
+	_ = s.root.Close()
 	s.headers("404.html")
 	s.w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	s.w.WriteHeader(http.StatusNotFound)

@@ -1,22 +1,38 @@
-package agentops
+package siteops
 
 import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
+	"net"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+)
+
+const (
+	testInstance = "0123456789abcdef0123456789abcdef"
+	imgID        = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	otherImgID   = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 )
 
 // fakeArchive stands in for Docker's archive of a container (plan 0042's ArchiveGet).
@@ -30,12 +46,160 @@ func (f *fakeArchive) ArchiveGet(_ context.Context, id, _ string) (io.ReadCloser
 	return f.open()
 }
 
-func useArchive(t testing.TB, open func() (io.ReadCloser, error)) *fakeArchive {
-	a := &fakeArchive{open: open}
-	old := archiverOf
-	archiverOf = func(*dockerapi.Client) (imageArchiver, bool) { return a, true }
-	t.Cleanup(func() { archiverOf = old })
-	return a
+type fakeContainer struct {
+	id, name, state string
+	labels          map[string]string
+	mounts          []dockerapi.ContainerMount
+}
+
+// fakeDocker is Docker as far as the ops need it. Like Docker, it makes a volume for every
+// folder the image declares and no mount covers.
+type fakeDocker struct {
+	mu           sync.Mutex
+	images       map[string]dockerapi.ImageInfo
+	containers   []*fakeContainer
+	createBodies [][]byte
+	removed      []string
+	// createErr is answered by a create that Docker has carried out all the same.
+	createErr error
+	// copies makes a volume for each declared folder whatever is mounted over it.
+	copies bool
+}
+
+func (f *fakeDocker) ImageInspect(_ context.Context, ref string) (dockerapi.ImageInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i, ok := f.images[ref]
+	if !ok {
+		return i, dockerapi.ErrNotFound
+	}
+	return i, nil
+}
+
+func (f *fakeDocker) ContainerCreate(_ context.Context, name string, spec dockerapi.CreateSpec, verify func([]byte) error) (string, error) {
+	body, err := spec.Marshal()
+	if err != nil {
+		return "", err
+	}
+	if err := verify(body); err != nil {
+		return "", err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.createBodies = append(f.createBodies, body)
+	sum := sha256.Sum256([]byte(name))
+	c := &fakeContainer{id: hex.EncodeToString(sum[:]), name: name, state: "created", labels: spec.Labels}
+	covered := map[string]bool{}
+	for _, m := range spec.HostConfig.Mounts {
+		covered[m.Target] = true
+		c.mounts = append(c.mounts, dockerapi.ContainerMount{Target: m.Target})
+	}
+	for _, v := range f.images[spec.Image].Volumes {
+		if f.copies || !covered[path.Clean(v)] {
+			c.mounts = append(c.mounts, dockerapi.ContainerMount{Target: v, Name: strings.Repeat("e", 64), Anonymous: true})
+		}
+	}
+	f.containers = append(f.containers, c)
+	if f.createErr != nil {
+		return "", f.createErr
+	}
+	return c.id, nil
+}
+
+func (f *fakeDocker) ContainerInspect(_ context.Context, id string) (dockerapi.ContainerInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.containers {
+		if c.id == id {
+			return dockerapi.ContainerInfo{ID: c.id, Name: c.name, Labels: c.labels, Mounts: c.mounts}, nil
+		}
+	}
+	return dockerapi.ContainerInfo{}, dockerapi.ErrNotFound
+}
+
+func (f *fakeDocker) ContainerList(_ context.Context, o dockerapi.ListOptions) ([]dockerapi.ContainerSummary, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []dockerapi.ContainerSummary
+next:
+	for _, c := range f.containers {
+		for _, l := range o.Labels {
+			k, v, hasV := strings.Cut(l, "=")
+			if got, ok := c.labels[k]; !ok || hasV && got != v {
+				continue next
+			}
+		}
+		out = append(out, dockerapi.ContainerSummary{ID: c.id, Names: []string{c.name}, State: c.state, Labels: c.labels})
+	}
+	return out, nil
+}
+
+func (f *fakeDocker) ContainerRemove(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, c := range f.containers {
+		if c.id == id {
+			f.containers = slices.Delete(f.containers, i, i+1)
+			f.removed = append(f.removed, id)
+			return nil
+		}
+	}
+	return dockerapi.ErrNotFound
+}
+
+type rig struct {
+	fd    *fakeDocker
+	sites *Sites
+	sess  *hub.Session
+	cl    *agentops.Client
+}
+
+var quiet = slog.New(slog.DiscardHandler)
+
+// newRig serves the ops as the server's own agent does, over a real session.
+func newRig(t *testing.T, arch Archiver, mods ...func(*Deps)) *rig {
+	t.Helper()
+	fd := &fakeDocker{images: map[string]dockerapi.ImageInfo{imgID: {ID: imgID}}}
+	d := Deps{Docker: fd, Instance: testInstance, Data: t.TempDir(), Log: quiet, Archive: arch,
+		Space: func(string) (uint64, uint64, bool, error) { return 100 << 30, 1 << 20, true, nil }}
+	for _, m := range mods {
+		m(&d)
+	}
+	sites := New(d)
+	ctx, cancel := context.WithCancel(context.Background())
+	h := hub.New(ctx, quiet)
+	a, b := net.Pipe()
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = h.Attach(ctx, hub.LocalID, a, 0) })
+	wg.Go(func() {
+		_ = agent.Serve(ctx, b, agent.Config{Version: "t", Mode: agent.ModeLocal, Ops: sites.Handlers()}, 0, quiet)
+	})
+	t.Cleanup(func() { cancel(); wg.Wait() })
+	var sess *hub.Session
+	for i := 0; i < 500 && sess == nil; i++ {
+		if s, ok := h.Get(hub.LocalID); ok {
+			sess = s
+		} else {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if sess == nil {
+		t.Fatal("agent did not attach")
+	}
+	<-sess.HelloDone()
+	return &rig{fd: fd, sites: sites, sess: sess, cl: agentops.NewClient(sess)}
+}
+
+func (r *rig) rawCall(op string, args any) (json.RawMessage, error) {
+	return r.sess.Call(context.Background(), op, args, nil)
+}
+
+func opCode(err error) string {
+	var oe *agent.OpError
+	if errors.As(err, &oe) {
+		return oe.Code
+	}
+	return ""
 }
 
 type ent struct {
@@ -70,15 +234,14 @@ func bytesArchive(b []byte) func() (io.ReadCloser, error) {
 	return func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b)), nil }
 }
 
-func siteRig(t *testing.T, mods ...func(*Deps)) (*rig, string) {
+func siteRig(t *testing.T, open func() (io.ReadCloser, error), mods ...func(*Deps)) (*rig, string, *fakeArchive) {
 	t.Helper()
-	data := t.TempDir()
-	r := newRig(t, append([]func(*Deps){func(d *Deps) { d.Data = data }}, mods...)...)
-	r.fd.addImage("shop:1", imgID)
-	return r, data
+	a := &fakeArchive{open: open}
+	r := newRig(t, a, mods...)
+	return r, r.sites.Data, a
 }
 
-var putArgs = SitePutArgs{Service: 7, Deploy: 3, ImageID: imgID, Dir: "/usr/share/nginx/html"}
+var putArgs = agentops.SitePutArgs{Service: 7, Deploy: 3, ImageID: imgID, Dir: "/usr/share/nginx/html"}
 
 // left is every path below the sites folder.
 func left(t testing.TB, data string) []string {
@@ -99,8 +262,8 @@ func siteContainers(f *fakeDocker) []string {
 	defer f.mu.Unlock()
 	var out []string
 	for _, c := range f.containers {
-		if _, ok := c.Labels[policy.LabelSite]; ok {
-			out = append(out, c.Name)
+		if _, ok := c.labels[policy.LabelSite]; ok {
+			out = append(out, c.name)
 		}
 	}
 	return out
@@ -121,8 +284,7 @@ func nothingKept(t *testing.T, r *rig, data string) {
 }
 
 func TestSitePut(t *testing.T) {
-	r, data := siteRig(t)
-	a := useArchive(t, bytesArchive(siteTar(t,
+	r, data, a := siteRig(t, bytesArchive(siteTar(t,
 		dirEnt("html"), fileEnt("html/index.html", "home"), dirEnt("html/css"), fileEnt("html/css/a.css", "a{}"),
 		fileEnt("html/implicit/deeper/x.txt", "x"), dirEnt("html/empty"),
 		ent{name: "html/link", typ: tar.TypeSymlink, link: "/etc/passwd"}, ent{name: "html/up", typ: tar.TypeSymlink, link: "../../.."},
@@ -135,7 +297,7 @@ func TestSitePut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res != (SitePutResult{Files: 4, Bytes: 12, Links: 4, Special: 3, Index: true}) {
+	if res != (agentops.SitePutResult{Files: 4, Bytes: 12, Links: 4, Special: 3, Index: true}) {
 		t.Errorf("%+v", res)
 	}
 	want := "s7 s7/d3 s7/d3/css s7/d3/css/a.css s7/d3/empty s7/d3/hard s7/d3/implicit s7/d3/implicit/deeper s7/d3/implicit/deeper/x.txt s7/d3/index.html"
@@ -160,20 +322,17 @@ func TestSitePut(t *testing.T) {
 	if len(siteContainers(r.fd)) != 0 || len(a.ids) != 1 || len(r.fd.createBodies) != 1 {
 		t.Fatalf("helpers %v, reads %v", siteContainers(r.fd), a.ids)
 	}
-	if q := r.fd.deleteQueries; len(q) != 1 || !strings.Contains(q[0], a.ids[0]) || !strings.Contains(q[0], "v=1") {
-		t.Errorf("remove: %v", q)
+	if !slices.Equal(r.fd.removed, a.ids) {
+		t.Errorf("removed: %v", r.fd.removed)
 	}
 	var body struct{ Labels map[string]string }
 	_ = json.Unmarshal(r.fd.createBodies[0], &body)
-	if len(body.Labels) != 3 || body.Labels[policy.LabelSite] != "7" || body.Labels[LabelInstance] != testInstance || body.Labels[LabelManaged] != "1" {
+	if len(body.Labels) != 3 || body.Labels[policy.LabelSite] != "7" || body.Labels[agentops.LabelInstance] != testInstance || body.Labels[agentops.LabelManaged] != "1" {
 		t.Errorf("labels: %v", body.Labels)
-	}
-	if r.fd.called("POST /containers/"+a.ids[0]+"/start") != 0 {
-		t.Error("the helper was started")
 	}
 	// A deploy's folder that is there is whole: it is not read again.
 	res, err = r.cl.SitePut(context.Background(), putArgs)
-	if err != nil || res != (SitePutResult{Existed: true, Index: true}) || len(a.ids) != 1 {
+	if err != nil || res != (agentops.SitePutResult{Existed: true, Index: true}) || len(a.ids) != 1 {
 		t.Errorf("again: %+v %v", res, err)
 	}
 }
@@ -200,8 +359,7 @@ func TestSitePutRefusesAndKeepsNothing(t *testing.T) {
 		"hard link escaping": {siteTar(t, dirEnt("html"), ent{name: "html/h", typ: tar.TypeLink, link: "../../x"}), agent.CodePolicy},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r, data := siteRig(t)
-			useArchive(t, bytesArchive(c.tar))
+			r, data, _ := siteRig(t, bytesArchive(c.tar))
 			_, err := r.cl.SitePut(context.Background(), putArgs)
 			if opCode(err) != c.code {
 				t.Errorf("%v", err)
@@ -216,8 +374,7 @@ func TestSitePutRefusesAndKeepsNothing(t *testing.T) {
 
 // A few bytes of archive must not become gigabytes of copies.
 func TestSitePutHardLinkCopiesCount(t *testing.T) {
-	r, data := siteRig(t)
-	useArchive(t, endless(t, func(i int) *tar.Header {
+	r, data, _ := siteRig(t, endless(t, func(i int) *tar.Header {
 		if i == 0 {
 			return &tar.Header{Name: "html/big", Typeflag: tar.TypeReg, Size: MaxSiteBytes/2 + 1}
 		}
@@ -276,8 +433,7 @@ func TestSitePutLimits(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r, data := siteRig(t)
-			useArchive(t, endless(t, next))
+			r, data, _ := siteRig(t, endless(t, next))
 			_, err := r.cl.SitePut(context.Background(), putArgs)
 			if opCode(err) != agent.CodePolicy || !strings.Contains(err.Error(), "too large") {
 				t.Errorf("%v", err)
@@ -302,24 +458,15 @@ func TestSitePutFullDisk(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			looks := 0
-			r, data := siteRig(t, func(d *Deps) {
-				d.freeBytes = func(string) (uint64, error) {
-					if len(c.free) == 0 {
-						return 0, errors.New("no statfs")
+			r, data, a := siteRig(t, bytesArchive(big), func(d *Deps) {
+				d.Space = func(string) (uint64, uint64, bool, error) {
+					if len(c.free) == 0 || c.inodes == 0 {
+						return 0, 0, false, errors.New("no statfs")
 					}
 					looks++
-					return c.free[min(looks, len(c.free))-1], nil
+					return c.free[min(looks, len(c.free))-1], c.inodes, true, nil
 				}
 			})
-			old := freeInodes
-			freeInodes = func(string) (uint64, bool, error) {
-				if c.inodes == 0 {
-					return 0, false, errors.New("no statfs")
-				}
-				return c.inodes, true, nil
-			}
-			t.Cleanup(func() { freeInodes = old })
-			a := useArchive(t, bytesArchive(big))
 			_, err := r.cl.SitePut(context.Background(), putArgs)
 			if opCode(err) != agent.CodeDiskFull || len(a.ids) != c.reads {
 				t.Errorf("%v, %d reads", err, len(a.ids))
@@ -332,13 +479,12 @@ func TestSitePutFullDisk(t *testing.T) {
 func TestSitePutRefusals(t *testing.T) {
 	good := bytesArchive(siteTar(t, dirEnt("html")))
 	t.Run("arguments", func(t *testing.T) {
-		r, data := siteRig(t)
-		useArchive(t, good)
-		for _, edit := range []func(*SitePutArgs){
-			func(a *SitePutArgs) { a.Service = 0 }, func(a *SitePutArgs) { a.Deploy = -1 },
-			func(a *SitePutArgs) { a.ImageID = "nginx:latest" }, func(a *SitePutArgs) { a.Dir = "/" },
-			func(a *SitePutArgs) { a.Dir = "html" }, func(a *SitePutArgs) { a.Dir = "/a/../etc" },
-			func(a *SitePutArgs) { a.Dir = "/a\n" },
+		r, data, _ := siteRig(t, good)
+		for _, edit := range []func(*agentops.SitePutArgs){
+			func(a *agentops.SitePutArgs) { a.Service = 0 }, func(a *agentops.SitePutArgs) { a.Deploy = -1 },
+			func(a *agentops.SitePutArgs) { a.ImageID = "nginx:latest" }, func(a *agentops.SitePutArgs) { a.Dir = "/" },
+			func(a *agentops.SitePutArgs) { a.Dir = "html" }, func(a *agentops.SitePutArgs) { a.Dir = "/a/../etc" },
+			func(a *agentops.SitePutArgs) { a.Dir = "/a\n" },
 		} {
 			a := putArgs
 			edit(&a)
@@ -355,18 +501,15 @@ func TestSitePutRefusals(t *testing.T) {
 		nothingKept(t, r, data)
 	})
 	t.Run("image with our labels", func(t *testing.T) {
-		r, data := siteRig(t)
-		useArchive(t, good)
-		b, _ := json.Marshal(map[string]any{"Id": imgID, "Config": map[string]any{"Labels": map[string]string{"serverdock.service": "1"}}})
-		r.fd.images[imgID] = string(b)
+		r, data, _ := siteRig(t, good)
+		r.fd.images[imgID] = dockerapi.ImageInfo{ID: imgID, HasReservedLabel: true}
 		if _, err := r.cl.SitePut(context.Background(), putArgs); opCode(err) != agent.CodePolicy {
 			t.Errorf("%v", err)
 		}
 		nothingKept(t, r, data)
 	})
 	t.Run("no image, no folder", func(t *testing.T) {
-		r, data := siteRig(t)
-		useArchive(t, func() (io.ReadCloser, error) { return nil, dockerapi.ErrNotFound })
+		r, data, _ := siteRig(t, func() (io.ReadCloser, error) { return nil, dockerapi.ErrNotFound })
 		if _, err := r.cl.SitePut(context.Background(), putArgs); opCode(err) != agent.CodeNotFound || !strings.Contains(err.Error(), "no folder") {
 			t.Errorf("%v", err)
 		}
@@ -378,32 +521,18 @@ func TestSitePutRefusals(t *testing.T) {
 		nothingKept(t, r, data)
 	})
 	t.Run("docker error", func(t *testing.T) {
-		r, data := siteRig(t)
-		useArchive(t, func() (io.ReadCloser, error) { return nil, errors.New("secret words of docker") })
+		r, data, _ := siteRig(t, func() (io.ReadCloser, error) { return nil, errors.New("secret words of docker") })
 		if _, err := r.cl.SitePut(context.Background(), putArgs); opCode(err) != agent.CodeDocker || strings.Contains(err.Error(), "secret") {
 			t.Errorf("%v", err)
 		}
 		nothingKept(t, r, data)
-	})
-	t.Run("no data folder", func(t *testing.T) {
-		r := newRig(t)
-		useArchive(t, good)
-		if _, err := r.cl.SitePut(context.Background(), putArgs); opCode(err) != agent.CodeInvalid {
-			t.Errorf("%v", err)
-		}
-		if err := r.cl.SiteRemove(context.Background(), 1, 0); opCode(err) != agent.CodeInvalid {
-			t.Errorf("%v", err)
-		}
-		if _, err := r.cl.SiteList(context.Background()); opCode(err) != agent.CodeInvalid {
-			t.Errorf("%v", err)
-		}
 	})
 }
 
 // Only our own helpers that never ran are removed: a container that has the label from its
 // image, another install's helper and one that was started all stay.
 func TestSiteSweepLeavesForeignContainers(t *testing.T) {
-	own := map[string]string{LabelManaged: "1", LabelInstance: testInstance, policy.LabelSite: "7"}
+	own := map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: testInstance, policy.LabelSite: "7"}
 	with := func(k, v string) map[string]string {
 		l := map[string]string{}
 		for key, val := range own {
@@ -416,37 +545,39 @@ func TestSiteSweepLeavesForeignContainers(t *testing.T) {
 		}
 		return l
 	}
-	for _, how := range []string{"site_list", "site_put"} {
+	for _, how := range []string{"site_list", "site_put", "start"} {
 		t.Run(how, func(t *testing.T) {
-			r, data := siteRig(t)
-			useArchive(t, bytesArchive(siteTar(t, dirEnt("html"), fileEnt("html/index.html", "x"))))
+			r, data, _ := siteRig(t, bytesArchive(siteTar(t, dirEnt("html"), fileEnt("html/index.html", "x"))))
 			for name, c := range map[string]*fakeContainer{
-				"left":          {Labels: own},
-				"foreign":       {Labels: map[string]string{policy.LabelSite: "7"}},
-				"other-install": {Labels: with(LabelInstance, strings.Repeat("9", 32))},
-				"a-service":     {Labels: with(LabelService, "7")},
-				"no-managed":    {Labels: with(LabelManaged, "")},
-				"ran":           {Labels: own, State: "exited"},
-				"runs":          {Labels: own, State: "running"},
+				"left":          {labels: own},
+				"foreign":       {labels: map[string]string{policy.LabelSite: "7"}},
+				"other-install": {labels: with(agentops.LabelInstance, strings.Repeat("9", 32))},
+				"a-service":     {labels: with(agentops.LabelService, "7")},
+				"no-managed":    {labels: with(agentops.LabelManaged, "")},
+				"ran":           {labels: own, state: "exited"},
+				"runs":          {labels: own, state: "running"},
 			} {
-				c.Name = name
-				if c.State == "" {
-					c.State = "created"
+				c.id, c.name = name, name
+				if c.state == "" {
+					c.state = "created"
 				}
-				r.fd.add(c)
+				r.fd.containers = append(r.fd.containers, c)
 			}
 			tmp := filepath.Join(data, "sites", "s9", siteTmp+"abc")
 			if err := os.MkdirAll(tmp, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			var err error
-			if how == "site_list" {
-				var l SiteListResult
+			switch how {
+			case "site_list":
+				var l agentops.SiteListResult
 				if l, err = r.cl.SiteList(context.Background()); len(l.Sites) != 0 {
 					t.Errorf("a temporary folder is listed: %+v", l)
 				}
-			} else {
+			case "site_put":
 				_, err = r.cl.SitePut(context.Background(), putArgs)
+			case "start":
+				r.sites.Sweep(context.Background())
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -463,8 +594,7 @@ func TestSiteSweepLeavesForeignContainers(t *testing.T) {
 }
 
 func TestSiteListAndRemove(t *testing.T) {
-	r, data := siteRig(t)
-	useArchive(t, bytesArchive(siteTar(t, dirEnt("html"), dirEnt("html/a"), fileEnt("html/a/x", "x"))))
+	r, data, _ := siteRig(t, bytesArchive(siteTar(t, dirEnt("html"), dirEnt("html/a"), fileEnt("html/a/x", "x"))))
 	ctx := context.Background()
 	if l, err := r.cl.SiteList(ctx); err != nil || len(l.Sites) != 0 {
 		t.Fatalf("%+v %v", l, err)
@@ -506,15 +636,83 @@ func TestSiteListAndRemove(t *testing.T) {
 
 // Without an archive reader (plan 0042's ArchiveGet) the agent says so instead of trying.
 func TestSitePutWithoutArchiveReader(t *testing.T) {
-	r, data := siteRig(t)
-	old := archiverOf
-	archiverOf = func(*dockerapi.Client) (imageArchiver, bool) { return nil, false }
-	t.Cleanup(func() { archiverOf = old })
+	r := newRig(t, nil)
 	if _, err := r.cl.SitePut(context.Background(), putArgs); err == nil || !strings.Contains(err.Error(), "not available") {
 		t.Errorf("%v", err)
 	}
 	if len(r.fd.createBodies) != 0 {
 		t.Error("a container was made")
+	}
+	nothingKept(t, r, r.sites.Data)
+}
+
+// The image's VOLUME folders get an empty mount each, so Docker copies nothing; what cannot be
+// matched exactly, and a Docker that makes volumes all the same, are refused.
+func TestSitePutImageVolumes(t *testing.T) {
+	tar := siteTar(t, dirEnt("html"), fileEnt("html/index.html", "x"))
+	many := make([]string, MaxSiteVolumes+1)
+	for i := range many {
+		many[i] = "/v" + strconv.Itoa(i)
+	}
+	for name, c := range map[string]struct {
+		volumes []string
+		altered bool
+		copies  bool
+		mounts  []string // nil: refused
+	}{
+		"nested and twice": {volumes: []string{"/v", "/v/a", "/v/a/b", "/v//", "/html/data"}, mounts: []string{"/html/data", "/v", "/v/a", "/v/a/b"}},
+		"the most":         {volumes: many[:MaxSiteVolumes], mounts: slices.Sorted(slices.Values(many[:MaxSiteVolumes]))},
+		"too many":         {volumes: many},
+		"cut or cleaned":   {volumes: []string{"/v"}, altered: true},
+		"relative":         {volumes: []string{"data"}},
+		"the root":         {volumes: []string{"/v/.."}},
+		"copies anyway":    {volumes: []string{"/v"}, copies: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, data, a := siteRig(t, bytesArchive(tar))
+			r.fd.images[imgID] = dockerapi.ImageInfo{ID: imgID, Volumes: c.volumes, VolumesAltered: c.altered}
+			r.fd.copies = c.copies
+			_, err := r.cl.SitePut(context.Background(), putArgs)
+			if c.mounts == nil {
+				if opCode(err) != agent.CodePolicy || !strings.Contains(err.Error(), "VOLUME") || len(a.ids) != 0 {
+					t.Errorf("%v, %d reads", err, len(a.ids))
+				}
+				if !c.copies && len(r.fd.createBodies) != 0 {
+					t.Error("a container was made")
+				}
+				nothingKept(t, r, data)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body struct {
+				HostConfig struct{ Mounts []dockerapi.Mount }
+			}
+			_ = json.Unmarshal(r.fd.createBodies[0], &body)
+			var got []string
+			for _, m := range body.HostConfig.Mounts {
+				if m.Type != "tmpfs" || m.Source != "" {
+					t.Errorf("%+v", m)
+				}
+				got = append(got, m.Target)
+			}
+			if !slices.Equal(got, c.mounts) {
+				t.Errorf("mounts %v", got)
+			}
+		})
+	}
+}
+
+// A create whose answer is lost has still made the container: it is found and removed.
+func TestSitePutRemovesAHelperOfALostCreate(t *testing.T) {
+	r, data, _ := siteRig(t, bytesArchive(siteTar(t, dirEnt("html"))))
+	r.fd.createErr = context.DeadlineExceeded
+	if _, err := r.cl.SitePut(context.Background(), putArgs); opCode(err) != agent.CodeTimeout {
+		t.Errorf("%v", err)
+	}
+	if len(r.fd.removed) != 1 {
+		t.Errorf("removed: %v", r.fd.removed)
 	}
 	nothingKept(t, r, data)
 }
@@ -537,8 +735,9 @@ func FuzzExtractSite(f *testing.F) {
 			t.Fatal(err)
 		}
 		defer site.Close()
-		h := &handlers{Deps: Deps{Data: data, Log: quiet, freeBytes: func(string) (uint64, error) { return 100 << 30, nil }}}
-		_, _ = h.extractSite(context.Background(), &fakeArchive{open: bytesArchive(raw)}, "id", "/html", data, site, "tmp")
+		h := New(Deps{Data: data, Log: quiet, Archive: &fakeArchive{open: bytesArchive(raw)},
+			Space: func(string) (uint64, uint64, bool, error) { return 100 << 30, 0, false, nil }})
+		_, _ = h.extractSite(context.Background(), "id", "/html", data, site, "tmp")
 		_ = filepath.WalkDir(data, func(p string, d fs.DirEntry, _ error) error {
 			if !d.IsDir() && (!d.Type().IsRegular() || !strings.HasPrefix(p, filepath.Join(data, "tmp")+"/")) {
 				t.Fatalf("%s %v", p, d.Type())
