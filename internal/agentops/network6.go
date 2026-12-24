@@ -37,7 +37,7 @@ type ipv6State struct {
 	subnet string
 	// reason is why there is no IPv6, or the warning about a network that has it.
 	reason string
-	// held is why IPv6 is refused for what was seen at this or an earlier start.
+	// held is set when the record of Docker's filter could not be used.
 	held error
 
 	// shown is what was last told, under its own lock: a status never waits for Docker.
@@ -100,7 +100,13 @@ func (osFiles) ReadDir(name string) ([]string, error) {
 // happens when the app network is first asked for. With the option off, a network with IPv6 is
 // seen, and checked again, by whoever first asks for it (network_ensure, server_info).
 func (h *handlers) initIPv6() {
-	h.ipv6.held = h.rememberFilter()
+	why := h.rememberFilter()
+	if errors.Is(why, errFilterRecord) {
+		h.ipv6.held = why
+	}
+	if why != nil && h.Data != "" { // only tests have no data folder
+		h.Log.Warn("IPv6 is refused for what was seen of Docker's settings", "reason", why)
+	}
 	if !h.AppIPv6 {
 		return
 	}

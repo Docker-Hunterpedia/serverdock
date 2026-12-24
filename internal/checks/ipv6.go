@@ -149,20 +149,44 @@ func IPv6Firewall(fsys IPv6FS, engine Engine) error {
 	return unchangedSinceStart(fsys, judged)
 }
 
-// FilterOff says whether the files turn Docker's filter off: the unit (with its drop-ins and
-// environment files), and daemon.json. What cannot be read says nothing here; IPv6Firewall
-// refuses that.
+// FilterOff says whether Docker's filter may be turned off by the unit (with its drop-ins and
+// environment files) or by daemon.json: it is off, or what is there cannot be judged. No unit
+// file, no daemon.json and an empty one say nothing. A configuration file the unit names
+// counts for the unit.
 func FilterOff(fsys IPv6FS) (unit, daemon bool) {
 	config := daemonJSON
-	if args, _, _, err := dockerdArgs(fsys); err == nil {
+	args, _, _, err := dockerdArgs(fsys)
+	switch {
+	case err == nil:
 		unit = argsFilterOff(args) != ""
 		config = configFile(args)
+	case unitExists(fsys):
+		unit = true
 	}
-	var d map[string]any
-	if b, err := fsys.ReadFile(config, ipv6FileLimit); err == nil && path.IsAbs(config) && json.Unmarshal(b, &d) == nil {
-		daemon = daemonFilterOff(d) != ""
+	if !path.IsAbs(config) {
+		return true, false
 	}
-	return unit, daemon
+	bad := false
+	switch b, err := fsys.ReadFile(config, ipv6FileLimit); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		bad = true
+	case strings.TrimSpace(string(b)) != "":
+		var d map[string]any
+		bad = json.Unmarshal(b, &d) != nil || daemonFilterOff(d) != ""
+	}
+	if config != daemonJSON {
+		return unit || bad, false
+	}
+	return unit, bad
+}
+
+// unitExists says whether there is a docker.service, readable or not.
+func unitExists(fsys IPv6FS) bool {
+	return slices.ContainsFunc(dockerUnitDirs[:], func(dir string) bool {
+		_, err := fsys.ReadFile(dir+"/docker.service", ipv6FileLimit)
+		return !errors.Is(err, fs.ErrNotExist)
+	})
 }
 
 // argsFilterOff is the filter switch dockerd's command line turns off, or "". Each is a

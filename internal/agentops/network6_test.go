@@ -30,6 +30,9 @@ func (f hostFiles) ReadFile(name string, _ int) ([]byte, error) {
 	if !ok {
 		return nil, fs.ErrNotExist
 	}
+	if v == "!" { // there, and cannot be read
+		return nil, fs.ErrPermission
+	}
 	return []byte(v), nil
 }
 
@@ -429,19 +432,32 @@ func TestIPv6FilterSeenOffIsRemembered(t *testing.T) {
 	unitOff := "[Service]\nExecStart=\nExecStart=/usr/bin/dockerd --ip6tables=false\n"
 	daemonOff := `{"ip6tables":false}`
 	newDocker := func(h hostFiles) { h["@pid"] = "200" }
+	exec := func(line string) map[string]string {
+		return map[string]string{dropIn: "[Service]\nExecStart=\nExecStart=" + line + "\n"}
+	}
+	const custom = "/etc/docker/other.json"
+	named := exec("/usr/bin/dockerd --config-file=" + custom)
+	named[custom] = daemonOff
 	newBoot := func(h hostFiles) { newDocker(h); h[bootFile] = "99999999-2222-3333-4444-555555555555\n" }
 	for name, tc := range map[string]struct {
 		off   map[string]string
 		later func(hostFiles)
 		want  string // part of the reason; "": IPv6 is allowed
 	}{
-		"unit, ServerDock restarted":    {off: map[string]string{dropIn: unitOff}, want: "restart the server"},
-		"unit, Docker restarted":        {off: map[string]string{dropIn: unitOff}, later: newDocker, want: "restart the server"},
-		"unit, a new boot":              {off: map[string]string{dropIn: unitOff}, later: newBoot},
-		"daemon.json, ServerDock only":  {off: map[string]string{daemon: daemonOff}, want: "restart Docker"},
-		"daemon.json, Docker restarted": {off: map[string]string{daemon: daemonOff}, later: newDocker},
-		"both: the unit's rule wins":    {off: map[string]string{dropIn: unitOff, daemon: daemonOff}, later: newDocker, want: "restart the server"},
-		"both, a new boot":              {off: map[string]string{dropIn: unitOff, daemon: daemonOff}, later: newBoot},
+		"unit, ServerDock restarted":      {off: map[string]string{dropIn: unitOff}, want: "restart the server"},
+		"unit, Docker restarted":          {off: map[string]string{dropIn: unitOff}, later: newDocker, want: "restart the server"},
+		"unit, a new boot":                {off: map[string]string{dropIn: unitOff}, later: newBoot},
+		"daemon.json, ServerDock only":    {off: map[string]string{daemon: daemonOff}, want: "restart Docker"},
+		"daemon.json, Docker restarted":   {off: map[string]string{daemon: daemonOff}, later: newDocker},
+		"both: the unit's rule wins":      {off: map[string]string{dropIn: unitOff, daemon: daemonOff}, later: newDocker, want: "restart the server"},
+		"both, a new boot":                {off: map[string]string{dropIn: unitOff, daemon: daemonOff}, later: newBoot},
+		"through a shell":                 {off: exec(`/bin/sh -c "exec dockerd --ip6tables=false"`), later: newDocker, want: "restart the server"},
+		"an environment file pattern":     {off: map[string]string{dropIn: "[Service]\nEnvironmentFile=-/etc/default/dock*\n"}, later: newDocker, want: "restart the server"},
+		"a specifier":                     {off: exec("/usr/bin/dockerd --label=%H"), later: newDocker, want: "restart the server"},
+		"off in a named config file":      {off: named, later: newDocker, want: "restart the server"},
+		"a unit that cannot be read":      {off: map[string]string{dropIn: "!"}, later: newDocker, want: "restart the server"},
+		"daemon.json that does not parse": {off: map[string]string{daemon: `{"ip6tables":`}, want: "restart Docker"},
+		"daemon.json that cannot be read": {off: map[string]string{daemon: "!"}, want: "restart Docker"},
 	} {
 		host := useHost(t)
 		data := t.TempDir()
@@ -535,5 +551,72 @@ func TestOSFilesChangedSeesASwitchedLink(t *testing.T) {
 	}
 	if got, err := (osFiles{}).Changed(link); err != nil || !got.After(old) {
 		t.Errorf("the link's own change is missed: %v, %v %v", got, old, err)
+	}
+}
+
+// What appears while ServerDock runs is kept too, not only what was there at its start.
+func TestIPv6FilterSeenOffWhileRunning(t *testing.T) {
+	host := useHost(t)
+	data := t.TempDir()
+	same := func(dp *Deps) { dp.Data = data }
+	h := newV6(t, &v6docker{}, true, same) // a clean start, decided for IPv6
+	host["/etc/docker/daemon.json"] = `{"ip6tables":false}`
+	if n := ensure(t, h); n.EnableIPv6 {
+		t.Fatalf("%+v", n)
+	}
+	delete(host, "/etc/docker/daemon.json")
+	h = newV6(t, &v6docker{}, true, same)
+	if n := ensure(t, h); n.EnableIPv6 || !strings.Contains(h.ipv6Status().Reason, "restart Docker") {
+		t.Errorf("not remembered: %+v %+v", n, h.ipv6Status())
+	}
+}
+
+// A normal server gets no record: the units as packaged, a daemon.json that is absent or just
+// being written, Docker not installed, or installed while ServerDock runs.
+func TestIPv6NoFilterRecordOnANormalServer(t *testing.T) {
+	const unit, daemon = "/lib/systemd/system/docker.service", "/etc/docker/daemon.json"
+	packaged := func(name string) string {
+		b, err := os.ReadFile(filepath.Join("..", "checks", "testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	sysconfig := map[string]string{
+		"/etc/sysconfig/docker":         "# /etc/sysconfig/docker\n\nOPTIONS='--selinux-enabled --log-driver=journald --live-restore'\n",
+		"/etc/sysconfig/docker-storage": "DOCKER_STORAGE_OPTIONS=\n",
+		"/etc/sysconfig/docker-network": "DOCKER_NETWORK_OPTIONS=\n",
+	}
+	for name, tc := range map[string]struct {
+		unit  string
+		files map[string]string
+		later string // the unit that appears while ServerDock runs
+		on    bool
+	}{
+		"docker-ce on Ubuntu":            {unit: "docker-ce-noble.service", on: true},
+		"docker.io on Ubuntu":            {unit: "docker.io-noble.service", on: true},
+		"moby-engine on Fedora":          {unit: "moby-engine-fedora.service", files: sysconfig, on: true},
+		"an empty daemon.json":           {unit: "docker-ce-noble.service", files: map[string]string{daemon: ""}, on: true},
+		"no Docker unit":                 {},
+		"Docker installed while running": {later: "docker-ce-noble.service", on: true},
+	} {
+		host := useHost(t)
+		delete(host, unit)
+		if tc.unit != "" {
+			host[unit] = packaged(tc.unit)
+		}
+		maps.Copy(host, tc.files)
+		data := t.TempDir()
+		h := newV6(t, &v6docker{}, tc.later == "", func(dp *Deps) { dp.Data = data })
+		if tc.later != "" {
+			host[unit] = packaged(tc.later)
+			h.AppIPv6 = true
+		}
+		if n := ensure(t, h); n.EnableIPv6 != tc.on {
+			t.Errorf("%s: IPv6 %v, %+v", name, n.EnableIPv6, h.ipv6Status())
+		}
+		if _, err := os.Stat(filepath.Join(data, "ipv6-filter.json")); !os.IsNotExist(err) {
+			t.Errorf("%s: a record was made (%v)", name, err)
+		}
 	}
 }

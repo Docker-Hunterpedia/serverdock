@@ -1,8 +1,9 @@
 package agentops
 
-// What was once seen of Docker's filter being turned off (plan 0043, E). Fixing the file does
-// not change the Docker that runs, and nothing it says tells: the finding is kept in the data
-// folder until what runs can have read the fix. Looked at once, at start.
+// What was once seen of Docker's filter being turned off, or of settings that could not be
+// judged (plan 0043, E). Fixing the file does not change the Docker that runs, and nothing it
+// says tells: the finding is kept in the data folder until what runs can have read the fix.
+// Looked at, at every start and with every check; no loop.
 
 import (
 	"encoding/json"
@@ -32,8 +33,9 @@ type filterRecord struct {
 
 var errFilterRecord = errors.New("ServerDock cannot read or write ipv6-filter.json in its data folder: see the log")
 
-// rememberFilter looks whether the files turn Docker's filter off, keeps that, and returns why
-// IPv6 is refused because of what was seen; nil when nothing holds.
+// rememberFilter looks whether the files may turn Docker's filter off, keeps that, and returns
+// why IPv6 is refused because of what was seen; nil when nothing holds. The record is written
+// only when it changes. Callers hold the IPv6 lock, or are the start.
 func (h *handlers) rememberFilter() error {
 	unit, daemon := checks.FilterOff(hostFS)
 	refuse := func(err error) error {
@@ -88,12 +90,10 @@ func (h *handlers) rememberFilter() error {
 			return refuse(err)
 		}
 	}
-	why := errors.New("Docker's daemon.json turned its filter off and Docker has not restarted since: restart Docker, then ServerDock")
 	if held.Kind == offInUnit {
-		why = errors.New("Docker's systemd unit turned its filter off since the server started: restart the server")
+		return errors.New("Docker's systemd unit turned its filter off, or could not be read: restart the server")
 	}
-	h.Log.Warn("IPv6 is refused: Docker's filter was seen turned off", "reason", why)
-	return why
+	return errors.New("Docker's daemon.json turned its filter off, or could not be read: restart Docker, then ServerDock")
 }
 
 func writeRecord(file string, r filterRecord) error {
@@ -126,13 +126,22 @@ func writeRecord(file string, r filterRecord) error {
 	return nil
 }
 
-// held puts what was remembered over a check's answer: what the files say now speaks first.
+// held records what the files say now and puts what is remembered over a check's answer: what
+// the files say now speaks first. A record that could not be used stays refused until the next
+// start, as what was to be kept may be lost.
 func (h *handlers) held(err error) error {
-	if h.ipv6.held == nil {
+	why := h.ipv6.held
+	if why == nil {
+		why = h.rememberFilter()
+		if errors.Is(why, errFilterRecord) {
+			h.ipv6.held = why
+		}
+	}
+	if why == nil {
 		return err
 	}
 	if unit, daemon := checks.FilterOff(hostFS); err != nil && (unit || daemon) {
 		return err
 	}
-	return h.ipv6.held
+	return why
 }
