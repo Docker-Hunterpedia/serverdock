@@ -227,7 +227,8 @@
 	.cards li {
 		border: 1px solid var(--line);
 		border-radius: 0.75rem;
-		padding: 0.75rem 1rem;
+		/* the sides do not grow with the text on a small screen */
+		padding: 0.75rem min(1rem, 5vw);
 		background: var(--surface);
 	}
 	.card-title {
@@ -239,17 +240,21 @@
 		margin: 0;
 	}
 	dl div {
-		display: grid;
-		/* min(): with large text on a small screen the label column gives way, so a card never gets wider than the page. */
-		grid-template-columns: minmax(min(5rem, 40%), 8rem) minmax(0, 1fr);
-		gap: 0.5rem;
+		/* Label beside value; with large text on a small screen the value goes under its label, so a card never gets wider than the page. */
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 0.5rem;
 		padding: 0.25rem 0;
 	}
 	dt {
+		flex: 0 1 8rem;
+		min-width: 0;
 		overflow-wrap: anywhere;
 		color: var(--muted);
 	}
 	dd {
+		flex: 1 1 4.5rem;
+		min-width: 0;
 		margin: 0;
 		overflow-wrap: anywhere;
 	}

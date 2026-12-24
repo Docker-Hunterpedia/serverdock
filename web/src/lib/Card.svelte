@@ -34,7 +34,7 @@
 		justify-content: space-between;
 		gap: 0.75rem;
 		min-height: 3.25rem;
-		padding: 0.5rem 1.25rem;
+		padding: 0.5rem min(1.25rem, 6.25vw);
 		border-bottom: 1px solid var(--line);
 	}
 	h2 {
@@ -48,7 +48,7 @@
 		gap: 0.75rem;
 	}
 	.panel-body {
-		padding: 1rem 1.25rem 1.125rem;
+		padding: 1rem min(1.25rem, 6.25vw) 1.125rem;
 	}
 	/* A table or card list ends the card: no extra gap under it. */
 	.panel-body :global(table),

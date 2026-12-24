@@ -583,6 +583,7 @@
 	/* In the card layout each environment's name sits above its cell: beside it, a narrow phone leaves the version and the
 	   promote button a sliver. */
 	.envtable :global(.cards dl div) {
+		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: 0.25rem;
 		padding: 0.5rem 0;

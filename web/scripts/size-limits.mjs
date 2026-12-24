@@ -171,7 +171,10 @@ export const JS_TRACKS = {
 	// Plan 0042 A5 (backup targets under Settings > Backups > Storage, a database's target): measured +8,151 B (430,565 -> 438,716 B),
 	// rounded up to 8,200 B; the plan estimated 5 KB. All in lazy route chunks. The maintainer approved higher ceilings for Phase 2
 	// in writing (2026-12-23).
-	backupTargets: 8_200
+	backupTargets: 8_200,
+	// Large text on a small screen (cards, usage rows and tables wrap instead of overflowing): under 50 B over the allowance, rounded
+	// up to 100 B; the maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
+	largeText: 100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

@@ -182,10 +182,11 @@ test.describe('xterm.js under the panel CSP', () => {
 		const box = (await slider.boundingBox())!;
 		await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
 		await page.mouse.down();
-		await page.mouse.move(box.x + box.width / 2, box.y - 400, { steps: 5 });
-		await page.mouse.up();
+		// Up to the window's edge and no further: Firefox does not always report a move outside the window.
+		await page.mouse.move(box.x + box.width / 2, 1, { steps: 5 });
 		expect(afterWheel).toBeGreaterThan(0);
 		await expect.poll(top).toBe(0);
+		await page.mouse.up();
 		await expect(page.locator('.xterm-rows > div').first()).toContainText('A B C D E F G');
 		expect(await page.evaluate(() => window.violations)).toEqual([]);
 	});
