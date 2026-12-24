@@ -26,7 +26,8 @@
 	let offers: EngineOffer[] | undefined = $state();
 	let offersFailed = $state(false);
 	const keyOf = (o: EngineOffer) => (o.version ? `${o.engine}@${o.version}` : o.engine);
-	const labelOf = (o: EngineOffer) => (o.version ? `${engineLabel(o.engine)} ${o.version}` : engineLabel(o.engine));
+	/** The default offer names no version: its image does (mongo:8.0.40 is 8.0). */
+	const labelOf = (o: EngineOffer) => `${engineLabel(o.engine)} ${o.version ?? o.image.match(/:(\d+\.\d+)/)?.[1] ?? ''}`.trim();
 	const offer = $derived(offers?.find((o) => keyOf(o) === choice));
 	const engine = $derived(choice.split('@')[0]);
 	const named = $derived(engine !== 'redis' && engine !== 'clickhouse');
@@ -124,18 +125,22 @@
 				{#each PLAIN_ENGINES as e (e.id)}
 					<label class="chk eng"><input type="radio" name="engine" value={e.id} bind:group={choice} /> {e.label}</label>
 				{/each}
-				{#each offers ?? [] as o (keyOf(o))}
+				{#each offers ?? [] as o, i (keyOf(o))}
+					<!-- each radio has its own description, so that arrowing to it says its limit or why not -->
 					<label class="chk eng"
-						><input type="radio" name="engine" value={keyOf(o)} bind:group={choice} aria-describedby={choice === keyOf(o) ? 'db-facts' : undefined} />
+						><input type="radio" name="engine" value={keyOf(o)} bind:group={choice} aria-describedby={o.refused ? `db-no-${i}` : `db-facts-${i}`} />
 						{labelOf(o)}{#if o.refused}<span class="no">{' '}(cannot run here)</span>{/if}</label
 					>
 				{/each}
 			</fieldset>
 			{#if offersFailed}<p class="unknown-note">◌ MongoDB and ClickHouse: this server could not be asked whether it can run them. Reload the page to try again.</p>{/if}
-			{#each (offers ?? []).filter((o) => o.refused) as o (keyOf(o))}
-				<p class="hint"><strong>{labelOf(o)} cannot run here:</strong> {o.refused}</p>
+			{#each offers ?? [] as o, i (keyOf(o))}
+				{#if o.refused}
+					<p class="hint why" id="db-no-{i}"><strong>{labelOf(o)} cannot run here:</strong> {o.refused}</p>
+				{:else}
+					<div hidden={choice !== keyOf(o)}><EngineFacts id="db-facts-{i}" offer={o} label={labelOf(o)} /></div>
+				{/if}
 			{/each}
-			{#if offer}<EngineFacts id="db-facts" {offer} label={labelOf(offer)} />{/if}
 			<div class="formgrid">
 			<Field id="db-project" label="Project" bind:value={project} error={errors.project} hint="The project of the services that use it." autocomplete="off" />
 			<Field id="db-name" label="Name" bind:value={name} error={errors.name} hint="The host name other services connect to, for example db." autocomplete="off" />
@@ -163,6 +168,7 @@
 		margin: 0;
 	}
 	.engines {
+		min-inline-size: 0;
 		border: 0;
 		margin: 0 0 1rem;
 		padding: 0;
@@ -185,7 +191,13 @@
 	.no {
 		font-weight: 400;
 	}
+	.why {
+		overflow-wrap: anywhere;
+	}
 	.eng {
+		max-width: 100%;
+		flex-wrap: wrap;
+		overflow-wrap: anywhere;
 		border: 1px solid var(--line-2);
 		border-radius: 0.625rem;
 		padding: 0 0.875rem;

@@ -260,6 +260,13 @@ test('a database chooses its target, and says where its backups go', async ({ pa
 	await expect(status(page)).toContainText('New backups go to Disk.');
 	await expect(status(page)).toBeFocused();
 	await expect(page.locator('main')).toContainText('lost');
+	// a refused choice stays chosen
+	await mockActionError(page, 'backups.target_use', 409, 'conflict', 'a backup of this database is running');
+	await page.getByLabel('Target for new backups').selectOption('0');
+	await page.getByRole('button', { name: 'Save target' }).click();
+	await expect(page.locator('main .alerts [role="alert"]').first()).toContainText('is running');
+	await expect(page.getByLabel('Target for new backups')).toHaveValue('0');
+	await page.unroute('**/api/v1/actions/backups.target_use');
 	// what did not move with the choice is said with the result
 	await mockAction(page, 'backups.target_use', { service: 'shop/db', id: 0, left: [{ id: 2, name: 'Disk', place: 'the folder /srv/b on this server', copies: 3 }] });
 	await page.getByLabel('Target for new backups').selectOption('0');

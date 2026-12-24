@@ -116,7 +116,7 @@
 			</p>
 		{/if}
 		<div class="switch">
-			<label class="chk"><input type="checkbox" role="switch" id="r-nnp" aria-describedby="r-nnp-h" bind:checked={nnp} /> No new privileges <span aria-hidden="true" class="state">: {nnp ? 'On' : 'Off'}</span></label>
+			<label class="chk"><input type="checkbox" role="switch" id="r-nnp" aria-describedby="r-nnp-h" bind:checked={nnp} /> <span>No new privileges <span aria-hidden="true" class="state">: {nnp ? 'On' : 'Off'}</span></span></label>
 		</div>
 		<p id="r-nnp-h" class="hint indent">
 			Stops processes in the container from gaining more privileges, for example through setuid programs. Off by default: some images start as root and then switch users, and need it off.

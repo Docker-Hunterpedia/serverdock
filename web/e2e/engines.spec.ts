@@ -27,16 +27,24 @@ const alert = (page: Page) => page.locator('main .alerts [role="alert"]').first(
 test('what each engine needs is said; one that cannot run here is shown with why; the version is sent', async ({ page, server, admin }) => {
 	await mockAction(page, 'databases.list', { databases: [], engines });
 	await open(page, server, admin, '/databases/new');
-	await expect(page.getByRole('radio', { name: 'MongoDB (cannot run here)' })).toBeVisible();
-	await expect(page.locator('main')).toContainText('MongoDB cannot run here: MongoDB 8 does not start on Linux 7.0.5.');
+	await expect(page.getByRole('radio', { name: 'MongoDB 8.0 (cannot run here)' })).toBeVisible();
+	await expect(page.locator('main')).toContainText('MongoDB 8.0 cannot run here: MongoDB 8 does not start on Linux 7.0.5.');
 	const sent: Record<string, unknown>[] = [];
 	page.on('request', (r) => r.url().endsWith('/actions/databases.create') && sent.push(r.postDataJSON()));
 	await page.getByLabel('Project').fill('shop');
 	await page.getByLabel('Name', { exact: true }).fill('db');
 
-	await page.getByRole('radio', { name: 'MongoDB (cannot run here)' }).check();
+	// each radio says its own facts before it is chosen; a refused one says why, not what it would get
+	const refused = page.getByRole('radio', { name: 'MongoDB 8.0 (cannot run here)' });
+	await expect(refused).toHaveAccessibleDescription(/does not start on Linux 7\.0\.5/);
+	await expect(refused).not.toHaveAccessibleDescription(/memory limit/);
+	await expect(page.getByRole('radio', { name: 'MongoDB 7.0' })).toHaveAccessibleDescription(/memory limit of 768 MB.*Supported until 31 August 2027/);
+	await expect(page.getByRole('radio', { name: 'ClickHouse 26.8' })).toHaveAccessibleDescription(/memory limit of 1024 MB.*Restore tests will probably not run here/);
+	await expect(page.getByText('memory limit of 1024 MB')).toBeHidden();
+
+	await page.getByRole('radio', { name: 'MongoDB 8.0 (cannot run here)' }).check();
 	await page.getByRole('button', { name: 'Create database' }).click();
-	await expect(alert(page)).toContainText('Nothing was created. MongoDB cannot run here');
+	await expect(alert(page)).toContainText('Nothing was created. MongoDB 8.0 cannot run here');
 	await expect(alert(page)).toBeFocused();
 	expect(sent).toHaveLength(0);
 
@@ -47,7 +55,7 @@ test('what each engine needs is said; one that cannot run here is shown with why
 	await expect(page.getByLabel('Database name (optional)')).toBeVisible();
 	await sound(page, 'MongoDB chosen');
 
-	await page.getByRole('radio', { name: 'ClickHouse' }).check();
+	await page.getByRole('radio', { name: 'ClickHouse 26.8' }).check();
 	await expect(page.getByLabel('Database name (optional)')).toHaveCount(0);
 	await expect(page.locator('main')).toContainText('named app');
 	await expect(page.locator('main')).toContainText('Restore tests will probably not run here.');
@@ -57,6 +65,18 @@ test('what each engine needs is said; one that cannot run here is shown with why
 	await page.getByRole('button', { name: 'Create database' }).click();
 	await expect(alert(page)).toContainText('not enough memory');
 	expect(sent[0]).toMatchObject({ engine: 'mongodb', version: '7.0' });
+});
+
+test('the form fits 320 px with 200 % text', async ({ page, server, admin }) => {
+	await mockAction(page, 'databases.list', { databases: [], engines });
+	await open(page, server, admin, '/databases/new');
+	await expect(page.getByRole('radio', { name: 'ClickHouse 26.8' })).toBeVisible();
+	await page.setViewportSize({ width: 320, height: 800 });
+	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+	for (const name of ['MongoDB 7.0', 'ClickHouse 26.8']) {
+		await page.getByRole('radio', { name }).check();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth), name).toBeLessThanOrEqual(320);
+	}
 });
 
 test('a server that cannot be asked offers the three it always has, and says so', async ({ page, server, admin, allow5xx }) => {
