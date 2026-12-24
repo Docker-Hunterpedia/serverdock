@@ -30,6 +30,8 @@ func TestSlimAgentDeps(t *testing.T) {
 		mod + "internal/cfanalytics",
 		// Plan 0042: the database helpers and the other target kinds are the server's own.
 		mod + "internal/localops", mod + "internal/backup/targets", "github.com/pkg/sftp", "golang.org/x/crypto/ssh",
+		// Plan 0043: no ports are forwarded on an enrolled server.
+		mod + "internal/agent/forward",
 	}
 	for _, dep := range strings.Fields(string(out)) {
 		for _, p := range prefixes {

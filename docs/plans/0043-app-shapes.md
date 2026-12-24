@@ -569,7 +569,7 @@ States are text, never colour alone. A change is announced once, not once per co
 |---|---|---|
 | Processes, replicas, release step, IPv6 | **0** in ServerDock; pools about 5 KB at the limit | 2 small file reads per container every 15 s, as today |
 | Static sites | **0**, and no web server container per site | one open file per request, no cache |
-| Forwarder | **0 without a port**; about 15 KB per open port | 10 KB per plain connection, 100 KB with TLS, 12 KB per UDP client with its 4 KiB buffer, 0.5 MB for addresses: **about 28 MB with every limit reached at once** |
+| Forwarder | **0 without a port**; about 15 KB per open port | about 20 KB per idle plain connection, 37 KB with TLS, 10 KB per UDP client. **With every limit reached and every connection stalled: about 120 MB on a 1 GB server, about 69 MB of it sockets** (see "Memory" below) |
 
 **Measured in D1** (Go 1.27, amd64, 4 cores under a load of 20 to 40 from other builds, loopback; `internal/agent/forward/measure_test.go`):
 
@@ -581,7 +581,7 @@ States are text, never colour alone. A change is announced once, not once per co
 | One connection, one way: direct / forwarded / TLS ended here | 1,560 / 790 / 430 MB/s |
 | `forward` linked into a release binary, gzip: full / slim | +45 KB / +84 KB. The slim agent is not wired to it, so it gains nothing |
 
-**Memory** (decided after two security reviews of D1: bound it by construction and cut nobody for being slow). Every connection has small socket buffers: 16 KB asked each way, which the kernel doubles, on the client side right after the accept and on the target side before connecting. A direction that moves 256 KB within 4 s takes a 512 KB buffer for that direction from a budget of **32 MB** for the process, at most **8 MB** of it for one address (IPv6: per /64); it gives it back when the connection closes. With the budget used up a connection stays small: slower, never cut. The segment size is capped at 8 KB, because a window below two segments stalls (loopback's segments are 64 KB). The app limit went from 500 to **300** to keep the worst case under 150 MB.
+**Memory** (decided after two security reviews of D1: bound it by construction and cut nobody for being slow). Every connection has small socket buffers: 16 KB asked each way, which the kernel doubles, on the client side right after the accept and on the target side before connecting. A direction that moves 256 KB within 4 s takes a 512 KB buffer for that direction from a budget for the process of **a 64th of the server's memory, at most 32 MiB** (about 15 MiB on 1 GB, 30 on 2 GB; 15 MiB when the memory cannot be read), at most **8 MiB** of it, and never more than half, for one address (IPv6: per /64); it gives it back when the connection closes. With the budget used up a connection stays small: slower, never cut. The segment size is capped at 8 KB, because a window below two segments stalls (loopback's segments are 64 KB). The app limit went from 500 to **300** to keep the worst case under 150 MB.
 
 **Worst case**, measured (`TestWorstCaseMemory`, `FORWARD_WORST=1`): 300 app and 100 database connections stalled both ways and the whole budget taken, on a loopback with MTU 1500.
 

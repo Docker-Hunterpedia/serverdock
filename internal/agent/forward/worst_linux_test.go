@@ -57,6 +57,7 @@ func TestWorstCaseMemory(t *testing.T) {
 		return s, s.HandshakeContext(ctx)
 	}
 	m := rig(t, clock())
+	m.budget, m.share = budgetFor(980 << 20) // a 1 GB server
 	var cfg Config
 	for i := range 9 {
 		f := plain(freePort(t), g.addr, local)

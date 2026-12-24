@@ -359,6 +359,8 @@ func TestUnreadAnswersAreBounded(t *testing.T) {
 // and give them back. The others go on with small ones.
 func TestFastConnectionsShareABudget(t *testing.T) {
 	m, down, up := rig(t, clock()), freePort(t), freePort(t)
+	m.budget, m.share = budgetFor(1 << 30) // whatever this machine has
+	all1, addr1 := m.budget/growCost*growCost, m.share/growCost*growCost
 	sink := newTarget(t, func(c *net.TCPConn) { _, _ = io.Copy(io.Discard, c) })
 	apply(t, m, Config{Forwards: []Forward{plain(down, endless(t).addr, local), plain(up, sink.addr, local)}})
 	spent := func() (all, most int) {
@@ -410,11 +412,11 @@ func TestFastConnectionsShareABudget(t *testing.T) {
 	start(up, 1, 1)
 	eventually(t, "an upload to take a large buffer", func() bool { all, _ := spent(); return all == growCost })
 	start(down, 1, 15)
-	eventually(t, "the address's share", func() bool { _, most := spent(); return most == budgetAddr })
+	eventually(t, "the address's share", func() bool { _, most := spent(); return most == addr1 })
 	for host := byte(2); host <= 6; host++ {
 		start(down, host, 12)
 	}
-	eventually(t, "the whole budget", func() bool { all, _ := spent(); return all == budgetAll })
+	eventually(t, "the whole budget", func() bool { all, _ := spent(); return all == all1 })
 	time.Sleep(time.Second)
 	held := func() (n int) {
 		for _, s := range m.Stats() {
@@ -422,7 +424,7 @@ func TestFastConnectionsShareABudget(t *testing.T) {
 		}
 		return n
 	}
-	if all, most := spent(); all > budgetAll || most > budgetAddr || held() != len(conns) {
+	if all, most := spent(); all > all1 || most > addr1 || held() != len(conns) {
 		t.Fatal(all, most, held(), len(conns))
 	}
 	before := got.Load()
@@ -443,7 +445,7 @@ func TestASmallConnectionKeepsMoving(t *testing.T) {
 	})
 	cert := selfSigned(t)
 	m, port := rig(t, Options{}), freePort(t)
-	m.spent = budgetAll // nothing left to grow with
+	m.spent = m.budget // nothing left to grow with
 	apply(t, m, Config{Forwards: []Forward{{Proto: TCP, Port: port, Target: g.addr, Database: true, Allow: []netip.Prefix{one32},
 		Handshake: func(ctx context.Context, c net.Conn) (net.Conn, error) {
 			s := tls.Server(c, &tls.Config{Certificates: []tls.Certificate{cert}})
@@ -462,5 +464,23 @@ func TestASmallConnectionKeepsMoving(t *testing.T) {
 	}
 	if n := <-got; n != size {
 		t.Fatal("arrived", n)
+	}
+}
+
+func TestTheBudgetFollowsTheServersMemory(t *testing.T) {
+	for _, c := range []struct {
+		total     uint64
+		all, addr int
+	}{
+		{1 << 30, 16 << 20, 8 << 20},
+		{980 << 20, 980 << 14, 980 << 13}, // a "1 GB" server as it reports itself
+		{2 << 30, 32 << 20, 8 << 20},
+		{16 << 30, 32 << 20, 8 << 20},
+		{512 << 20, 8 << 20, 4 << 20},
+		{0, smallHost, smallHost / 2},
+	} {
+		if all, addr := budgetFor(c.total); all != c.all || addr != c.addr {
+			t.Errorf("%d bytes: %d and %d", c.total, all, addr)
+		}
 	}
 }

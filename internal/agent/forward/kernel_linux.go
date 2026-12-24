@@ -13,6 +13,15 @@ func onFD(c *net.TCPConn, f func(fd int)) {
 	}
 }
 
+// totalMemory is the server's memory in bytes, 0 when unknown.
+func totalMemory() uint64 {
+	var i unix.Sysinfo_t
+	if unix.Sysinfo(&i) != nil {
+		return 0
+	}
+	return uint64(i.Totalram) * uint64(i.Unit) //nolint:unconvert // 32 bits on some
+}
+
 // queued is what the kernel has not yet had acknowledged on c (SIOCOUTQ), 0 when unknown
 // and for a socket that was reset: it still reports the bytes it will never send.
 func queued(c *net.TCPConn) (n int) {

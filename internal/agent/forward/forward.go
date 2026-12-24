@@ -134,7 +134,8 @@ type Manager struct {
 	// UDP has a table of its own: its senders can be forged, and must not push TCP's
 	// addresses into the shared entry.
 	table, udpTable addrTable
-	spent           int                // of the buffer budget (budget.go)
+	budget, share   int                // of large buffers, in all and of one address (budget.go)
+	spent           int                // of the budget
 	spentBy         map[netip.Addr]int // of it, by address
 	// Counted over all ports.
 	appConns, dbConns, udpClients int
@@ -176,7 +177,8 @@ func New(opt Options) *Manager {
 	if opt.OwnAddrs == nil {
 		opt.OwnAddrs = interfaceAddrs
 	}
-	return &Manager{opt: opt, t: defaultTimeouts, ports: map[portKey]*port{}, send: (*datagramConn).reply,
+	all, share := budgetFor(totalMemory())
+	return &Manager{budget: all, share: share, opt: opt, t: defaultTimeouts, ports: map[portKey]*port{}, send: (*datagramConn).reply,
 		udpTable: addrTable{quiet: time.Second}, table: addrTable{quiet: time.Minute}, spentBy: map[netip.Addr]int{}}
 }
 

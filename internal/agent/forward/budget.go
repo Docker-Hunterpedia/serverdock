@@ -19,14 +19,29 @@ const (
 	// Ethernet segments are smaller anyway.
 	segment = 8 << 10
 
-	growCost   = 2 * largeBuffer // what one large buffer is charged
-	budgetAll  = 32 << 20
-	budgetAddr = 8 << 20 // of one address (IPv6: /64)
+	growCost = 2 * largeBuffer // what one large buffer is charged
+	// The most the budget and one address's share of it (IPv6: /64) can be: budgetFor.
+	budgetMost = 32 << 20
+	addrMost   = 8 << 20
+	// smallHost is the budget when the server's memory cannot be read: that of 1 GB.
+	smallHost = 15 << 20
 
 	// fast is what a direction moves within fastWithin to be worth a large buffer.
 	fast       = 256 << 10
 	fastWithin = 4 * time.Second // 64 KB/s: reachable with small buffers up to about 300 ms
 )
+
+// budgetFor is the budget and one address's share of it on a server with total bytes of
+// memory, 0 when unknown. The kernel limits the TCP memory of the whole host
+// (net.ipv4.tcp_mem, about 9 % of memory), Caddy's, the panel's and every app's with it, so
+// the budget is a 64th of the memory.
+func budgetFor(total uint64) (all, addr int) {
+	all = smallHost
+	if total > 0 {
+		all = int(min(total/64, budgetMost))
+	}
+	return all, min(addrMost, all/2)
+}
 
 // shrink makes both buffers of a new client connection small. Right after the accept, not on
 // the listener: a listener with a small receive buffer agrees a window scale that leaves no
@@ -43,7 +58,7 @@ func (m *Manager) grow(c *conn, upload bool) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	addr := group(c.peer)
-	if c.dead || m.spent+growCost > budgetAll || m.spentBy[addr]+growCost > budgetAddr {
+	if c.dead || m.spent+growCost > m.budget || m.spentBy[addr]+growCost > m.share {
 		return false
 	}
 	m.spent += growCost
