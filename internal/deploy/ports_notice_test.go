@@ -200,3 +200,22 @@ func TestACloseThatCannotGetTheLockIsSentLater(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// The "not confirmed" line goes also where the queued sync finds nothing left to send.
+func TestAQueuedSyncClearsItsLineWithNothingToSend(t *testing.T) {
+	g, _, _, _ := liveRig(t)
+	g.r.lock <- struct{}{}
+	free := sync.OnceFunc(g.r.release)
+	defer free()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if err := g.r.SyncPorts(ctx, false); err == nil {
+		t.Fatal("sent without the lock")
+	}
+	free()
+	for end := time.Now().Add(10 * time.Second); len(g.r.PortProblems()) != 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%+v", g.r.PortProblems())
+		}
+	}
+}

@@ -384,7 +384,7 @@ func (r *Routes) SyncPorts(ctx context.Context, retry bool) error {
 		return errNoPorts
 	}
 	if err := r.acquire(ctx); err != nil {
-		r.queueSync(retry)
+		r.queueSync()
 		return err
 	}
 	defer r.release()
@@ -397,8 +397,10 @@ func (r *Routes) SyncPorts(ctx context.Context, retry bool) error {
 
 // queueSync makes a sync that could not get the route lock once the lock is free: what
 // was saved, a close too, must not wait for the next change of some route. One waits at a
-// time, and Needs attention shows the change as unconfirmed meanwhile.
-func (r *Routes) queueSync(retry bool) {
+// time, and Needs attention shows the change as unconfirmed meanwhile. It always binds the
+// failed ports again: that also serves a caller who asked for it while another waited, and
+// clears the line where nothing is left to send.
+func (r *Routes) queueSync() {
 	r.ports.mu.Lock()
 	if !slices.ContainsFunc(r.ports.problems, func(p PortProblem) bool { return p.Port == 0 }) {
 		r.ports.problems = append(r.ports.problems, PortProblem{Reason: "a change of the public ports is not confirmed by the server"})
@@ -419,7 +421,7 @@ func (r *Routes) queueSync(retry bool) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), r.ports.bound)
 		defer cancel()
-		if err := r.syncForwards(ctx, retry); err != nil {
+		if err := r.syncForwards(ctx, true); err != nil {
 			r.log.Warn("the public ports are still not confirmed", "err", err.Error())
 		}
 		if r.ports.unknown {
