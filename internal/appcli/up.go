@@ -176,7 +176,9 @@ func (c *cli) up(ctx context.Context, args []string) error {
 		return err
 	}
 	opts := uparchive.Options{IncludeEnv: o.includeEnv, Include: o.include, List: o.dryRun,
-		Dockerfile: dockerfile, Context: app.ContextDir, Config: app.ConfigPath}
+		Dockerfile: dockerfile, Context: app.ContextDir,
+		// Where the build would look, when the app does not read the file.
+		Config: first(app.ConfigPath, path.Join(app.ContextDir, appconfig.FileName))}
 	if assumed != "" {
 		c.note("Assumed ./Dockerfile and all of the folder: %s.", assumed)
 	}

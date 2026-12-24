@@ -270,8 +270,8 @@ func TestUpPacksAsTheAppBuilds(t *testing.T) {
 		},
 		"the Dockerfile's own ignore file": {
 			info("apps/web", "Dockerfile", ""),
-			map[string]string{"apps/web/Dockerfile": "FROM scratch", "apps/web/Dockerfile.dockerignore": "*\n!src\n", "apps/web/src/a": "x", "apps/web/b": "x"},
-			[]string{"apps/web/src/a", "apps/web/Dockerfile"}, []string{"apps/web/b"},
+			map[string]string{"apps/web/Dockerfile": "FROM scratch", "apps/web/Dockerfile.dockerignore": "*\n!src\n", "apps/web/src/a": "x", "apps/web/b": "x", "serverdock.toml": ""},
+			[]string{"apps/web/src/a", "apps/web/Dockerfile"}, []string{"apps/web/b", "serverdock.toml"},
 		},
 		"serverdock.toml names it": {
 			info("", "Dockerfile", "serverdock.toml"),
