@@ -308,6 +308,8 @@ type ContainerInfo struct {
 	ImageID string // Image: the image id the container was created from
 	Labels  map[string]string
 	State   ContainerState
+	// HealthInterval is how often Docker runs the health check; zero when there is none.
+	HealthInterval time.Duration
 	// LabelsDropped is true when a serverdock.* label was not kept (see ourLabels):
 	// an ownership check must refuse such a container.
 	LabelsDropped bool
@@ -363,8 +365,9 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 			Health     *struct{ Status string }
 		}
 		Config struct {
-			Labels map[string]string
-			User   string
+			Labels      map[string]string
+			User        string
+			Healthcheck *struct{ Interval int64 }
 		}
 		Mounts []struct {
 			Type, Name, Source, Destination string
@@ -419,6 +422,10 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 	}
 	if r.State.Health != nil {
 		info.State.Health = agent.CleanText(r.State.Health.Status, 32)
+		info.HealthInterval = 30 * time.Second // Docker's default
+		if h := r.Config.Healthcheck; h != nil && h.Interval > 0 {
+			info.HealthInterval = time.Duration(h.Interval)
+		}
 	}
 	return info, nil
 }

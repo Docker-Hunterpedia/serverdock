@@ -11,8 +11,8 @@ func TestHealthCheckOfKindContainer(t *testing.T) {
 	r := newRig(t)
 	for status, want := range map[string]HealthResult{
 		"healthy":   {OK: true},
-		"starting":  {Err: "Docker's health check has not passed yet"},
-		"unhealthy": {Err: "Docker's health check says unhealthy"},
+		"starting":  {Err: "Docker's health check has not passed yet; it runs every 30 s"},
+		"unhealthy": {Err: "Docker's health check says unhealthy; it runs every 30 s"},
 		"":          {Err: NoHealthCheck},
 	} {
 		c := r.fd.add(&fakeContainer{Name: "h" + status, Labels: ours(nil), Health: status})
@@ -20,6 +20,11 @@ func TestHealthCheckOfKindContainer(t *testing.T) {
 		if err != nil || got != want {
 			t.Errorf("%q: %+v %v", status, got, err)
 		}
+	}
+	// The image's own interval is named: a gate shorter than it can never pass.
+	slow := r.fd.add(&fakeContainer{Name: "slow", Labels: ours(nil), Health: "starting", HealthEvery: 90_000_000_000})
+	if got, err := r.cl.HealthCheck(ctx5(t), HealthArgs{Target: slow.ID, Kind: KindContainer}); err != nil || got.Err != "Docker's health check has not passed yet; it runs every 90 s" {
+		t.Error(got, err)
 	}
 	other := r.fd.add(&fakeContainer{Name: "theirs", Labels: map[string]string{}, Health: "healthy"})
 	if _, err := r.cl.HealthCheck(ctx5(t), HealthArgs{Target: other.ID, Kind: KindContainer}); !IsCode(err, agent.CodeRefusedUnowned) {
