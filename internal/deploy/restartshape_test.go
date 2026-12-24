@@ -73,3 +73,24 @@ func TestARestartOfAnAppWithoutVisitorsDoesNotDrain(t *testing.T) {
 		t.Fatal(s, time.Since(start), g.jobError(job))
 	}
 }
+
+// The button can say about how long a restart takes: the drain counts only for an app that
+// visitors reach.
+func TestTheServiceSaysAboutHowLongARestartTakes(t *testing.T) {
+	g := newRRig(t)
+	g.deployedFour()
+	estimate := func() int {
+		out, err := g.invoke(rigWrite, "services.get", m{"service": "p/web"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(ServiceOut).RestartEstimateS
+	}
+	if got := estimate(); got != 4*restartStartS {
+		t.Error("without visitors:", got)
+	}
+	g.expose(g.svc, 9000)
+	if got := estimate(); got != 4*restartStartS+3*10 {
+		t.Error("with visitors:", got)
+	}
+}

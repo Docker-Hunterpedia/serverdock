@@ -343,3 +343,27 @@ func hasVisitors(ctx context.Context, q rowQuerier, service int64) (has bool, er
 	err = q.QueryRowContext(ctx, `SELECT public_port IS NOT NULL OR EXISTS (SELECT 1 FROM domains WHERE service_id = s.id) FROM services s WHERE id = ?`, service).Scan(&has)
 	return has, err
 }
+
+// restartStartS is a rough time for one container to stop, start and pass its check.
+const restartStartS = 5
+
+// restartEstimate is about how long a restart of wanted takes: every container in turn, and
+// the drain of each web copy when visitors come and another copy takes them. 0 when it cannot
+// be said.
+func restartEstimate(ctx context.Context, q rowQuerier, service int64, wanted []wantedInstance, drainS int) int {
+	web := 0
+	for _, w := range wanted {
+		if w.process == "" {
+			web++
+		}
+	}
+	exposed, err := hasVisitors(ctx, q, service)
+	if err != nil {
+		return 0
+	}
+	n := len(wanted) * restartStartS
+	if exposed && web > 1 {
+		n += web * drainS
+	}
+	return n
+}

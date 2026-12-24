@@ -242,6 +242,7 @@ type ServiceOut struct {
 	ContainersWanted  int              `json:"containers_wanted,omitempty" doc:"how many containers the live version has, when it has several and their state is known"`
 	ContainersRunning *int             `json:"containers_running,omitempty" doc:"how many of them run now: 2 of 3 running"`
 	Instances         []InstanceStatus `json:"instances,omitempty" doc:"each container of the live version, when it has several"`
+	RestartEstimateS  int              `json:"restart_estimate_s,omitempty" doc:"about how many seconds a restart of several containers takes, one at a time"`
 	Restart           *RestartStatus   `json:"restart,omitempty" doc:"set while a restart of several containers runs"`
 	Replicas          int              `json:"replicas,omitempty" doc:"the saved copies of the web process; left out when it is 1"`
 	Processes         []Process        `json:"processes,omitempty" doc:"the saved extra processes; left out when there are none"`
@@ -1182,6 +1183,7 @@ func (d *svcDeps) fillInstances(ctx context.Context, o *ServiceOut, r svcRow) {
 	}
 	running := runningCount(o.Instances)
 	o.ContainersWanted, o.ContainersRunning = len(wanted), &running
+	o.RestartEstimateS = restartEstimate(ctx, d.DB.R, r.id, wanted, o.DrainS)
 }
 
 // state is the service's state as the control plane sees it: from the state map
