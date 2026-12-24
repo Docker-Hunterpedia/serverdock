@@ -318,6 +318,13 @@ func (rc *Reconciler) serviceResync(ctx context.Context, service int64) error {
 		rc.lateBusy(service)
 		return nil // another job holds it: that job's own resync follows
 	}
+	if rc.cfg.Server == "" { // deferred first, so it runs when the lock is free again
+		defer func() {
+			if _, _, static, err := rc.liveSite(ctx, service); static && err == nil {
+				rc.queueSites(ctx, false, service)
+			}
+		}()
+	}
 	defer unlock()
 	rc.lateDone(service)
 	items, err := rc.collect(ctx, service)

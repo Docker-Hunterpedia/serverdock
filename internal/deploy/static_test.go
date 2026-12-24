@@ -276,14 +276,14 @@ func refuseDeployAbove(n int64) func([]agentops.Route) error {
 	}
 }
 
-func TestStaticDeployKeepsTheLiveAndThePreviousFolder(t *testing.T) {
+func TestStaticDeployKeepsOnlyTheLiveFolder(t *testing.T) {
 	g := newRRig(t)
 	svc := g.site("site")
 	g.start(false)
 	a := g.publishOK(svc)
 	b := g.publishOK(svc)
 	c := g.publishOK(svc)
-	if !slices.Equal(g.ops.has(svc), []int64{b, c}) {
+	if !slices.Equal(g.ops.has(svc), []int64{c}) {
 		t.Fatalf("folders %v, deploys %d %d %d", g.ops.has(svc), a, b, c)
 	}
 }
@@ -295,7 +295,7 @@ func TestStaticRollbackUnpacksAgainAndAnImageThatIsGoneFails(t *testing.T) {
 	svc := g.site("site")
 	g.start(false)
 	g.publishOK(svc)
-	live := g.publishOK(svc)
+	g.publishOK(svc)
 	again := g.publishOK(svc, func(s *Snapshot) { s.ImageID = testImageID })
 	g.serves(svc, again)
 	if got := g.ops.puts[len(g.ops.puts)-1]; got.Deploy != again || got.ImageID != testImageID {
@@ -307,7 +307,7 @@ func TestStaticRollbackUnpacksAgainAndAnImageThatIsGoneFails(t *testing.T) {
 		t.Fatalf("job %s: %+v", s, g.row(d))
 	}
 	g.serves(svc, again)
-	if !slices.Equal(g.ops.has(svc), []int64{live, again}) {
+	if !slices.Equal(g.ops.has(svc), []int64{again}) {
 		t.Fatalf("folders %v", g.ops.has(svc))
 	}
 }
@@ -402,12 +402,11 @@ func TestStaticDeleteThatFailsAfterTheFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if so := out.(ServiceOut); so.State != ServiceMissing || g.attention(svc) != AttentionSiteMissing {
-		t.Fatalf("state %q, attention %q", so.State, g.attention(svc))
+	if so := out.(ServiceOut); so.State != ServiceMissing || so.NeedsAttention != AttentionSiteMissing {
+		t.Fatalf("state %q, attention %q", so.State, so.NeedsAttention)
 	}
 	rc := NewReconciler(ReconcilerConfig{DB: g.st, Ops: &recOps{fakeOps: g.ops}, Routes: g.routes, Locks: g.runner.cfg.Locks, Act: g.runner.cfg.Inv})
-	list, _ := g.ops.SiteList(context.Background())
-	if rc.checkSite(context.Background(), g.ops, list, svc, d) || rc.publishAgain(context.Background(), g.ops, svc) != true || g.ops.count("site_put") != 1 {
+	if rc.tendSite(context.Background(), g.ops, svc) != siteDone || g.ops.count("site_put") != 1 || d == 0 {
 		t.Fatalf("the folder of a service being deleted was published again: %v", g.ops.names())
 	}
 }
@@ -495,28 +494,29 @@ func TestStaticResyncPublishesAMissingFolderAgain(t *testing.T) {
 	}
 }
 
-// With the image gone too the service needs attention and is never shown as published; the
-// tries end.
+// With the image gone too the service needs attention and is never shown as published, and
+// nothing more is tried; a failure that may pass is tried again.
 func TestStaticResyncWithTheImageGoneNeedsAttention(t *testing.T) {
 	for name, code := range map[string]string{"image gone": agent.CodeNotFound, "docker fails": agent.CodeDocker} {
 		t.Run(name, func(t *testing.T) {
 			r := newRecRig(t, nil)
+			r.start(false)
+			r.services()
 			svc := r.site("site")
 			r.staticLive(svc, 1)
 			r.ops.putFn = putError(code, "no")
 			r.run()
-			r.until("the flag", func() bool { return r.attention(svc) == AttentionSiteMissing })
-			want := 1
-			if code == agent.CodeDocker {
-				want = len(siteRetries)
-			}
-			r.until("the publisher ends", func() bool {
-				r.rec.sites.mu.Lock()
-				defer r.rec.sites.mu.Unlock()
-				return !r.rec.sites.running
+			r.until("the flag", func() bool {
+				state, why := r.shown("site")
+				return state == ServiceMissing && why == AttentionSiteMissing
 			})
-			if n := r.ops.count("site_put"); n != want {
-				t.Fatalf("%d tries, want %d", n, want)
+			if code == agent.CodeDocker {
+				r.until("more tries than the waits", func() bool { return r.ops.count("site_put") > len(siteRetries) })
+				return
+			}
+			r.until("the publisher ends", r.publisherIdle)
+			if n := r.ops.count("site_put"); n != 1 {
+				t.Fatalf("%d tries", n)
 			}
 		})
 	}
@@ -568,7 +568,7 @@ func TestStaticSiteIsNotAContainer(t *testing.T) {
 	if so.State != ServicePublished || so.Static == nil || so.Static.Dir != "/public" || so.Instances != nil {
 		t.Fatalf("%+v", so)
 	}
-	mustExec(t, g.st, `UPDATE services SET needs_attention = ? WHERE id = ?`, AttentionSiteMissing, svc)
+	g.routes.State().SetFilesGone(svc, true)
 	out, _ = g.invoke(rigRead, "services.get", map[string]any{"service": "p/site"})
 	if so := out.(ServiceOut); so.State != ServiceMissing {
 		t.Fatalf("state %q with the files gone", so.State)
@@ -704,6 +704,20 @@ func TestStaticSiteAutoUpdate(t *testing.T) {
 	if d == first || g.ops.puts[len(g.ops.puts)-1].ImageID != newImage || !g.noContainers() {
 		t.Fatalf("the new image was not published: %+v", g.ops.puts)
 	}
+	// The image's own label says a new major version, whatever the tag says.
+	major := "sha256:" + strings.Repeat("d", 64)
+	g.ops.imageVersions = map[string]string{major: "2.0.0"}
+	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
+		return agentops.PullResult{ImageID: major, RepoDigest: "acme/api@" + queued.PinDigest}, nil
+	}
+	dm, jm := g.deploy(svc, staticSnap, func(s *Snapshot) {
+		s.ImageRef, s.PinDigest, s.FromRef = queued.ImageRef, queued.PinDigest, queued.FromRef
+	})
+	if s := g.wait(jm); s != jobs.StateFailed || g.row(dm).code != CodeMajorVersion || g.row(dm).appSafe != AppSafeYes {
+		t.Fatalf("major: job %s: %+v", s, g.row(dm))
+	}
+	g.serves(svc, d)
+	g.ops.imageVersions = nil
 	// A new version whose folder has no page is the health gate failing: the old one serves.
 	g.ops.noIndex = true
 	d2, job := g.deploy(svc, staticSnap, func(s *Snapshot) {

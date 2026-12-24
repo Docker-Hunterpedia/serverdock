@@ -72,7 +72,7 @@ func TestStaticSiteSettings(t *testing.T) {
 		}
 	}
 	res, err := callAs[ServiceChangeOut](g.svcRig, adminTok, "services.set_static", change)
-	if err != nil || res.Service.Static.Dir != "/public" || res.Notice != "Saved. Redeploy to use it." || gitFolderFlag(t, g, "folder") {
+	if err != nil || res.Service.Static.Dir != "/public" || res.Notice != "Saved. Start a build to use it." || gitFolderFlag(t, g, "folder") {
 		t.Fatalf("%+v %v", res, err)
 	}
 	res = must[ServiceChangeOut](g.svcRig, "services.set_static", m{"service": "p/folder", "dir": "out/web", "spa": true})

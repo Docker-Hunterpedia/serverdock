@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -39,8 +40,8 @@ const (
 	CodeSiteIndex = "no_index"   // the folder has no index.html
 )
 
-// AttentionSiteMissing: the live version's folder is gone and could not be published
-// again yet. The service is not shown as published while it is set.
+// AttentionSiteMissing: what needs_attention shows, when it holds no other reason, while
+// the live version's folder is gone (StateMap.FilesGone). Nothing stores it.
 const AttentionSiteMissing = "site_files_missing"
 
 // ServicePublished is the state of a static site whose live folder is there.
@@ -51,7 +52,9 @@ const (
 	staticRemoteMessage  = "a static site runs on this server only"
 	staticShapeMessage   = "a static site has no container, so no health check or deploy strategy"
 	staticCommandMessage = "a folder of ready files has no program to run: remove the command before and after the deploy"
-	staticSourceMessage  = "set static.dir to a folder of the image first (services.set_static): it names a folder of the repository"
+	// staticNoDockerfileMessage is why a folder of ready files takes no build settings.
+	staticNoDockerfileMessage = "a folder of ready files needs no dockerfile and no context_dir: static.dir names the folder"
+	staticSourceMessage       = "set static.dir to a folder of the image first (services.set_static): it names a folder of the repository"
 )
 
 // How long a delete or a clean-up waits for one removal.
@@ -90,7 +93,7 @@ func (d *svcDeps) checkStaticCreate(_ context.Context, in ServiceCreateIn) error
 		return actions.InvalidInput("%v", spec.Validate())
 	}
 	if in.Git.Dockerfile != "" || in.Git.ContextDir != "" {
-		return actions.InvalidInput("a folder of ready files needs no dockerfile and no context_dir: static.dir names the folder")
+		return actions.InvalidInput("%s", staticNoDockerfileMessage)
 	}
 	return nil
 }
@@ -131,7 +134,7 @@ func registerStaticActions(r *actions.Registry, d *svcDeps) {
 
 func (d *svcDeps) setStatic(ctx context.Context, c actions.Call, in SetStaticIn) (ServiceChangeOut, error) {
 	var id int64
-	folder := false
+	folder, built := false, false
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		cur, err := d.load(ctx, tx, in.Service)
 		if err != nil {
@@ -148,17 +151,22 @@ func (d *svcDeps) setStatic(ctx context.Context, c actions.Call, in SetStaticIn)
 		if err := json.Unmarshal([]byte(cur.static.String), &spec); err != nil {
 			return errors.New("the stored static setting cannot be read")
 		}
+		was := folderSite(spec)
 		if in.Dir != nil {
 			spec.Dir = *in.Dir
 		}
 		if in.SPA != nil {
 			spec.SPA = *in.SPA
 		}
-		if folder = folderSite(spec); folder {
-			git, err := hasGit(ctx, tx, cur.id)
-			if err != nil {
-				return err
-			}
+		git, err := hasGit(ctx, tx, cur.id)
+		if err != nil {
+			return err
+		}
+		// A repository's files reach the image only by a build: its folder, or a change
+		// between a folder of the repository and one of the image.
+		folder = folderSite(spec)
+		built = git && (folder || was != folder)
+		if folder {
 			if !git {
 				return actions.InvalidInput("%v", spec.Validate())
 			}
@@ -184,7 +192,7 @@ func (d *svcDeps) setStatic(ctx context.Context, c actions.Call, in SetStaticIn)
 		return ServiceChangeOut{}, err
 	}
 	notice := "Saved. Redeploy to use it."
-	if folder {
+	if built {
 		notice = "Saved. Start a build to use it."
 	}
 	return ServiceChangeOut{Service: so, Applied: true, Notice: notice}, nil
@@ -241,13 +249,22 @@ func (rn *run) publish(pctx context.Context, extracted *bool) *failure {
 	if f := rn.enter(sctx, StageExtract); f != nil {
 		return f
 	}
-	// A second attempt must not take what an earlier one left for the image's content.
-	err := rn.r.cfg.Ops.SiteRemove(sctx, rn.svc.id, rn.deploy)
+	// What an earlier attempt left under this deploy's id is never taken for the image's
+	// content: a second attempt removes first, and so does a first one that finds a folder.
+	var err error
+	if rn.attempt > 1 {
+		err = rn.r.cfg.Ops.SiteRemove(sctx, rn.svc.id, rn.deploy)
+	}
 	var res agentops.SitePutResult
 	if err == nil {
 		*extracted = true
 		pausePoint("extract:before")
-		res, err = rn.r.cfg.Ops.SitePut(sctx, agentops.SitePutArgs{Service: rn.svc.id, Deploy: rn.deploy, ImageID: rn.imageID, Dir: siteImageDir(*rn.snap.Static)})
+		put := agentops.SitePutArgs{Service: rn.svc.id, Deploy: rn.deploy, ImageID: rn.imageID, Dir: siteImageDir(*rn.snap.Static)}
+		if res, err = rn.r.cfg.Ops.SitePut(sctx, put); err == nil && res.Existed {
+			if err = rn.r.cfg.Ops.SiteRemove(sctx, rn.svc.id, rn.deploy); err == nil {
+				res, err = rn.r.cfg.Ops.SitePut(sctx, put)
+			}
+		}
 	}
 	if err != nil {
 		if sctx.Err() != nil {
@@ -304,25 +321,16 @@ func (rn *run) publishLive(ctx context.Context) *failure {
 	rn.switchDetail = "the proxy serves the new files"
 	pausePoint("switch:after")
 	pausePoint("commit:before")
-	warned := len(rn.warnings)
 	if f := rn.commit(ctx); f != nil {
 		return f
 	}
-	confirmed := len(rn.warnings) == warned // the commit warns when the proxy did not confirm
 	pausePoint("commit:after")
 
-	rn.soft("the attention flag", func(ctx context.Context, tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE services SET needs_attention = NULL WHERE id = ? AND needs_attention = ?`, rn.svc.id, AttentionSiteMissing)
-		return err
-	})
+	rn.r.cfg.Tracker.State().SetFilesGone(rn.svc.id, false)
 	if rn.svc.hasActive {
 		pausePoint("stop_old:before")
-		rn.soft("the stop_old stage", func(ctx context.Context, tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE deploy_stages SET state = 'running', started_at = ? WHERE deploy_id = ? AND stage = ?`, rn.now(), rn.deploy, StageStopOld)
-			return err
-		})
 		detail := "the older folders are kept: the proxy did not confirm the final routes"
-		if confirmed {
+		if !rn.unconfirmed {
 			detail = rn.dropOldFolders(ctx)
 		}
 		rn.softStage(StageStopOld, StageOK, detail)
@@ -331,19 +339,20 @@ func (rn *run) publishLive(ctx context.Context) *failure {
 	return nil
 }
 
-// dropOldFolders keeps the live folder and the one it replaced, and removes the others.
+// dropOldFolders removes every folder but the live one. A rollback publishes its version
+// again from the image, so no older folder is kept; a download that is open keeps its file.
 func (rn *run) dropOldFolders(ctx context.Context) string {
 	ctx, cancel := context.WithTimeout(ctx, siteRemoveBound)
 	defer cancel()
 	list, err := rn.r.cfg.Ops.SiteList(ctx)
 	if err == nil {
-		err = removeFolders(ctx, rn.r.cfg.Ops, list, rn.svc.id, []int64{rn.deploy, rn.svc.activeDeploy})
+		err = removeFolders(ctx, rn.r.cfg.Ops, list, rn.svc.id, []int64{rn.deploy})
 	}
 	if err != nil {
 		rn.r.cfg.Log.Warn("the older folders of a site could not be removed", "deploy", rn.deploy, "err", err.Error())
 		return "an older folder could not be removed; the next resync removes it"
 	}
-	return "the previous version's files are kept, older ones are removed"
+	return "the older versions' files are removed"
 }
 
 func removeFolders(ctx context.Context, ops SiteOps, list agentops.SiteListResult, service int64, keep []int64) error {
@@ -378,16 +387,8 @@ func (rn *run) staticCheck(ctx context.Context) *failure {
 	if _, err := policy.ValidateImageRef(rn.snap.ImageRef, rn.r.cfg.Policy); err != nil {
 		return &failure{code: CodePolicy, msg: "the image reference is not allowed: " + agent.CleanText(err.Error(), 200)}
 	}
-	info, err := rn.r.cfg.Ops.ImageInspect(ctx, rn.imageID, true)
-	rn.op(ctx, err)
-	if err != nil {
-		if ctx.Err() != nil {
-			return rn.ctxFailure(ctx)
-		}
-		return &failure{code: CodeDocker, msg: "Docker could not inspect the image: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
-	}
-	if _, err := policy.CheckImage(policy.ImageFacts{LabelKeys: info.ReservedLabelKeys, Volumes: info.Volumes, ExposedPorts: info.ExposedPorts}); err != nil {
-		return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
+	if _, _, f := rn.judgeImage(ctx); f != nil {
+		return f
 	}
 	if !commands {
 		return rn.leave(ctx, StageCheck, "no container is started for a static site")
@@ -510,266 +511,279 @@ func (r *Runner) removeSite(ctx context.Context, service int64) error {
 	}
 	// The files are gone while the service still is there: it must not say it is published,
 	// also when a later step of the delete fails.
-	return r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE services SET needs_attention = ? WHERE id = ? AND static_json IS NOT NULL AND needs_attention IS NULL`,
-			AttentionSiteMissing, service)
-		return err
-	})
+	r.cfg.Tracker.State().SetFilesGone(service, true)
+	return nil
 }
 
 // ---- resync ----
 
-// siteRetries are the waits before each try to publish a missing folder again.
+// siteRetries are the waits between tries to publish a missing folder: the first try is
+// at once, and the last wait repeats while something is missing.
 var siteRetries = []time.Duration{0, 30 * time.Second, 5 * time.Minute}
 
-// sitePublisher is the one publisher of missing folders: it exists only while there are some.
+// sitePublisher looks after the folders of the static sites, one site at a time. Its one
+// goroutine, and its timer, exist only while there is something to look at.
 type sitePublisher struct {
 	mu      sync.Mutex
-	pending map[int64]bool
+	ctx     context.Context // of the latest connection that asked
+	sweep   bool            // a full resync asked: the folders of no site, and every site
+	pending map[int64]int   // the sites to look at, and how often each was asked for
 	running bool
+	wake    chan struct{}
 }
 
-type siteRow struct {
-	static, local bool
-	active        int64
-}
+// resyncSites looks at the folders after a full resync, beside it: it never waits for a
+// publish or a removal.
+func (rc *Reconciler) resyncSites(ctx context.Context) { rc.queueSites(ctx, true) }
 
-// resyncSites looks at the folders after a resync: those of no service and those of
-// versions that are no longer kept are removed, and a live folder that is missing is
-// queued to be published again. Nothing is removed on a read that is not complete.
-func (rc *Reconciler) resyncSites(ctx context.Context) {
+// queueSites asks for the folders of the sites to be looked at.
+func (rc *Reconciler) queueSites(ctx context.Context, sweep bool, ids ...int64) {
 	ops, ok := rc.cfg.Ops.(SiteOps)
 	if !ok {
-		return
-	}
-	lctx, cancel := context.WithTimeout(ctx, siteRemoveBound)
-	defer cancel()
-	list, err := ops.SiteList(lctx)
-	if err != nil {
-		rc.cfg.Log.Warn("the folders of the static sites could not be listed; the next resync looks again", "err", agent.CleanText(err.Error(), 200))
-		return
-	}
-	rows, err := rc.siteRows(lctx)
-	if err != nil {
-		rc.cfg.Log.Warn("the static sites could not be read; the next resync looks again", "err", err.Error())
-		return
-	}
-	for _, s := range list.Sites {
-		if _, there := rows[s.Service]; !there && !list.Truncated && s.Service > 0 {
-			if err := ops.SiteRemove(lctx, s.Service, 0); err != nil {
-				rc.cfg.Log.Warn("the folders of a deleted site could not be removed", "service", s.Service, "err", agent.CleanText(err.Error(), 200))
-			}
-		}
-	}
-	var missing []int64
-	for id, row := range rows {
-		if row.static && row.local && rc.checkSite(lctx, ops, list, id, row.active) {
-			missing = append(missing, id)
-		}
-	}
-	if len(missing) == 0 {
 		return
 	}
 	p := &rc.sites
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.pending == nil {
-		p.pending = map[int64]bool{}
+		p.pending, p.wake = map[int64]int{}, make(chan struct{}, 1)
 	}
-	for _, id := range missing {
-		p.pending[id] = true
+	p.ctx, p.sweep = ctx, p.sweep || sweep
+	for _, id := range ids {
+		p.pending[id]++
 	}
 	if !p.running {
 		p.running = true
-		go rc.publishMissing(ctx, ops)
+		go rc.tendSites(ops)
+		return
+	}
+	select {
+	case p.wake <- struct{}{}:
+	default:
 	}
 }
 
-func (rc *Reconciler) siteRows(ctx context.Context) (map[int64]siteRow, error) {
-	rs, err := rc.cfg.DB.R.QueryContext(ctx, `SELECT s.id, s.static_json IS NOT NULL, p.server_name IS NULL, COALESCE(s.active_deploy_id, 0)
-		FROM services s JOIN projects p ON p.id = s.project_id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rs.Close()
-	out := map[int64]siteRow{}
-	for rs.Next() {
-		var id int64
-		var row siteRow
-		if err := rs.Scan(&id, &row.static, &row.local, &row.active); err != nil {
-			return nil, err
-		}
-		out[id] = row
-	}
-	return out, rs.Err()
-}
+type siteResult int
 
-// checkSite cleans one site's folders under its lock and reports whether the live one has
-// to be published again. A site that a job works on is left to that job.
-func (rc *Reconciler) checkSite(ctx context.Context, ops SiteOps, list agentops.SiteListResult, service, active int64) bool {
-	unlock, ok := rc.cfg.Locks.TryLock(service)
-	if !ok {
-		return false
-	}
-	defer unlock()
-	p := &pass{rc: rc, ctx: ctx}
-	if busy, err := p.runningJob(service); err != nil || busy.running {
-		return false
-	}
-	keep, err := rc.keptFolders(ctx, service)
-	if err == nil {
-		err = removeFolders(ctx, ops, list, service, keep)
-	}
-	if err != nil {
-		rc.cfg.Log.Warn("the older folders of a site could not be removed", "service", service, "err", agent.CleanText(err.Error(), 200))
-	}
-	switch {
-	case active < 1 || rc.cfg.Routes.State().DeleteFailed(service):
-		return false
-	case hasFolder(list, service, active):
-		rc.siteFlag(ctx, service, false)
-		p.raiseUnknownSafe(service, active)
-		return false
-	case !list.Truncated:
-		rc.siteFlag(ctx, service, true)
-	}
-	return true
-}
+const (
+	siteDone   siteResult = iota // nothing more to do
+	siteBusy                     // a job works on it: uses up no try
+	siteFailed                   // try again later
+)
 
-// keptFolders are the deploys whose folders stay: the live one, the one live before it, and
-// any that is queued or running. It reads the live one itself, under the service's lock.
-func (rc *Reconciler) keptFolders(ctx context.Context, service int64) ([]int64, error) {
-	rs, err := rc.cfg.DB.R.QueryContext(ctx, `SELECT active_deploy_id FROM services WHERE id = ?1 AND active_deploy_id IS NOT NULL
-		UNION SELECT id FROM (SELECT d.id FROM deploys d JOIN services s ON s.id = d.service_id
-			WHERE d.service_id = ?1 AND d.committed_at IS NOT NULL AND d.id IS NOT s.active_deploy_id ORDER BY d.committed_at DESC, d.id DESC LIMIT 1)
-		UNION SELECT id FROM deploys WHERE service_id = ?1 AND status IN ('queued', 'running')`, service)
-	if err != nil {
-		return nil, err
-	}
-	defer rs.Close()
-	var out []int64
-	for rs.Next() {
-		var id int64
-		if err := rs.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rs.Err()
-}
-
-// siteFlag sets or clears AttentionSiteMissing, never over another reason.
-func (rc *Reconciler) siteFlag(ctx context.Context, service int64, missing bool) {
-	q := `UPDATE services SET needs_attention = NULL WHERE id = ?1 AND needs_attention = ?2`
-	if missing {
-		q = `UPDATE services SET needs_attention = ?2 WHERE id = ?1 AND needs_attention IS NULL`
-	}
-	var one int
-	look := `SELECT 1 FROM services WHERE id = ?1 AND needs_attention = ?2`
-	if missing {
-		look = `SELECT 1 FROM services WHERE id = ?1 AND needs_attention IS NULL AND ?2 <> ''`
-	}
-	if err := rc.cfg.DB.R.QueryRowContext(ctx, look, service, AttentionSiteMissing).Scan(&one); err != nil {
-		return // nothing to change, so nothing is written
-	}
-	if err := rc.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, q, service, AttentionSiteMissing)
-		return err
-	}); err != nil {
-		rc.cfg.Log.Warn("a site's attention flag could not be written", "service", service, "err", err.Error())
-	}
-}
-
-// publishMissing publishes the queued sites one at a time, with a few tries further apart,
-// and ends. What is still missing then keeps its flag: the next resync, or a redeploy,
-// tries again.
-func (rc *Reconciler) publishMissing(ctx context.Context, ops SiteOps) {
+// tendSites is the publisher's goroutine. It ends when nothing is left, or when the latest
+// connection that asked has ended; both are decided under one hold of the lock, so that
+// nothing queued meanwhile is lost.
+func (rc *Reconciler) tendSites(ops SiteOps) {
 	p := &rc.sites
-	defer func() {
+	fails := 0
+	for {
 		p.mu.Lock()
-		p.running, p.pending = false, nil
-		p.mu.Unlock()
-	}()
-	for _, wait := range siteRetries {
-		if wait > 0 {
-			c, stop := rc.cfg.NewTimer(wait)
-			select {
-			case <-ctx.Done():
-				stop()
-				return
-			case <-c:
-			}
-		}
-		p.mu.Lock()
-		ids := make([]int64, 0, len(p.pending))
-		for id := range p.pending {
-			ids = append(ids, id)
-		}
-		p.mu.Unlock()
-		slices.Sort(ids)
-		for _, id := range ids {
-			if ctx.Err() != nil {
-				return
-			}
-			if rc.publishAgain(ctx, ops, id) {
-				p.mu.Lock()
-				delete(p.pending, id)
-				p.mu.Unlock()
-			}
-		}
-		p.mu.Lock()
-		left := len(p.pending)
-		p.mu.Unlock()
-		if left == 0 {
+		ctx := p.ctx
+		if ctx.Err() != nil || !p.sweep && len(p.pending) == 0 {
+			p.running = false
+			p.mu.Unlock()
 			return
 		}
+		sweep := p.sweep
+		p.sweep = false
+		select {
+		case <-p.wake: // what it told of is taken now
+		default:
+		}
+		p.mu.Unlock()
+
+		if sweep {
+			rc.sweepSites(ctx, ops)
+		}
+		p.mu.Lock()
+		asked := maps.Clone(p.pending)
+		p.mu.Unlock()
+		failed := false
+		for _, id := range slices.Sorted(maps.Keys(asked)) {
+			if ctx.Err() != nil {
+				break
+			}
+			switch rc.tendSite(ctx, ops, id) {
+			case siteDone:
+				p.mu.Lock()
+				if p.pending[id] == asked[id] { // not asked for again since
+					delete(p.pending, id)
+				}
+				p.mu.Unlock()
+			case siteFailed:
+				failed = true
+			}
+		}
+
+		p.mu.Lock()
+		left := len(p.pending) > 0 || p.sweep
+		p.mu.Unlock()
+		if !left || ctx.Err() != nil {
+			continue // the top of the loop decides
+		}
+		if failed {
+			fails++
+		}
+		wait := siteRetries[min(max(fails, 1), len(siteRetries)-1)]
+		c, stop := rc.cfg.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+		case <-p.wake:
+		case <-c:
+		}
+		stop()
 	}
 }
 
-// publishAgain publishes the live folder of one site from its image, under the service's
-// lock, so that no deploy or delete runs beside it. It reports that there is nothing more
-// to try.
-func (rc *Reconciler) publishAgain(ctx context.Context, ops SiteOps, service int64) bool {
-	unlock, ok := rc.cfg.Locks.TryLock(service)
-	if !ok {
-		return false
+// sweepSites removes the folders that belong to no static site, and queues every site of
+// this server. Nothing is removed on a read that is not complete.
+func (rc *Reconciler) sweepSites(ctx context.Context, ops SiteOps) {
+	list, err := ops.SiteList(ctx)
+	if err != nil {
+		rc.cfg.Log.Warn("the folders of the static sites could not be listed; the next resync looks again", "err", agent.CleanText(err.Error(), 200))
+		return
 	}
-	defer unlock()
-	if rc.cfg.Routes.State().DeleteFailed(service) {
-		return true // its delete is finishing
+	rs, err := rc.cfg.DB.R.QueryContext(ctx, `SELECT s.id, p.server_name IS NULL FROM services s JOIN projects p ON p.id = s.project_id WHERE s.static_json IS NOT NULL`)
+	if err != nil {
+		rc.cfg.Log.Warn("the static sites could not be read; the next resync looks again", "err", err.Error())
+		return
+	}
+	defer rs.Close()
+	sites := map[int64]bool{}
+	for rs.Next() {
+		var id int64
+		var local bool
+		if err := rs.Scan(&id, &local); err != nil {
+			rc.cfg.Log.Warn("the static sites could not be read; the next resync looks again", "err", err.Error())
+			return
+		}
+		sites[id] = local
+	}
+	if err := rs.Err(); err != nil {
+		rc.cfg.Log.Warn("the static sites could not be read; the next resync looks again", "err", err.Error())
+		return
+	}
+	for _, s := range list.Sites {
+		if _, static := sites[s.Service]; !static && !list.Truncated && s.Service > 0 {
+			if err := ops.SiteRemove(ctx, s.Service, 0); err != nil {
+				rc.cfg.Log.Warn("the folders of no static site could not be removed", "service", s.Service, "err", agent.CleanText(err.Error(), 200))
+			}
+		}
+	}
+	p := &rc.sites
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for id, local := range sites {
+		if local {
+			p.pending[id]++
+		}
+	}
+}
+
+// liveSite is the live deploy of a static site of this server, 0 before the first; ok is
+// false for what is no such site.
+func (rc *Reconciler) liveSite(ctx context.Context, service int64) (deploy int64, attention string, ok bool, err error) {
+	err = rc.cfg.DB.R.QueryRowContext(ctx, `SELECT COALESCE(s.active_deploy_id, 0), COALESCE(s.needs_attention, '')
+		FROM services s JOIN projects p ON p.id = s.project_id
+		WHERE s.id = ? AND s.static_json IS NOT NULL AND p.server_name IS NULL`, service).Scan(&deploy, &attention)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", false, nil
+	}
+	return deploy, attention, err == nil, err
+}
+
+// tendSite looks at one site: whether its live folder is there, and, under the service's
+// lock and with no job at work, removes the other folders and publishes a missing one again.
+func (rc *Reconciler) tendSite(ctx context.Context, ops SiteOps, service int64) siteResult {
+	state := rc.cfg.Routes.State()
+	unlock, locked := rc.cfg.Locks.TryLock(service)
+	if locked {
+		defer unlock()
 	}
 	p := &pass{rc: rc, ctx: ctx}
-	if busy, err := p.runningJob(service); err != nil || busy.running {
-		return false
+	busy := !locked
+	if locked {
+		job, err := p.runningJob(service)
+		busy = err != nil || job.running
 	}
-	var deploy int64
+	// The row first, the folders after: what was committed by then has its folder.
+	active, attention, ok, err := rc.liveSite(ctx, service)
+	if err != nil {
+		return siteFailed
+	}
+	if !ok {
+		state.SetFilesGone(service, false)
+		return siteDone
+	}
+	list, err := ops.SiteList(ctx)
+	if err != nil {
+		rc.cfg.Log.Warn("the folders of a site could not be listed", "service", service, "err", agent.CleanText(err.Error(), 200))
+		return siteFailed
+	}
+	present := active > 0 && hasFolder(list, service, active)
+	missing := active > 0 && !present
+	if busy {
+		if missing && !list.Truncated {
+			state.SetFilesGone(service, true)
+		}
+		if missing {
+			return siteBusy
+		}
+		state.SetFilesGone(service, false)
+		return siteDone
+	}
+	// Only once the proxy has the latest list: until then it may name an older folder.
+	if rc.cfg.Routes.Ready() && !rc.cfg.Routes.Stale() {
+		if err := removeFolders(ctx, ops, list, service, []int64{active}); err != nil {
+			rc.cfg.Log.Warn("the older folders of a site could not be removed", "service", service, "err", agent.CleanText(err.Error(), 200))
+		}
+	}
+	if !missing {
+		state.SetFilesGone(service, false)
+		if present {
+			p.raiseUnknownSafe(service, active)
+		}
+		return siteDone
+	}
+	if !list.Truncated {
+		state.SetFilesGone(service, true)
+	}
+	if attention == AttentionDeleteInterrupted || state.DeleteFailed(service) {
+		return siteDone // a delete was asked for: it is not written again
+	}
+	return rc.publishAgain(ctx, ops, service, active)
+}
+
+// publishAgain publishes the live folder of one site from its image. The caller holds the
+// service's lock, so that no deploy or delete runs beside it.
+func (rc *Reconciler) publishAgain(ctx context.Context, ops SiteOps, service, deploy int64) siteResult {
+	state := rc.cfg.Routes.State()
 	var image sql.NullString
 	var raw string
-	err := rc.cfg.DB.R.QueryRowContext(ctx, `SELECT d.id, d.image_id, d.snapshot_json FROM services s JOIN deploys d ON d.id = s.active_deploy_id
-		WHERE s.id = ? AND s.static_json IS NOT NULL AND ifnull(s.needs_attention, '') <> ?`, service, AttentionDeleteInterrupted).Scan(&deploy, &image, &raw)
-	if err != nil {
-		return errors.Is(err, sql.ErrNoRows) // deleted meanwhile
+	if err := rc.cfg.DB.R.QueryRowContext(ctx, `SELECT image_id, snapshot_json FROM deploys WHERE id = ? AND service_id = ?`, deploy, service).Scan(&image, &raw); err != nil {
+		return siteFailed
 	}
 	snap, err := ParseSnapshot(raw)
 	if err != nil || snap.Static == nil || !image.Valid {
-		rc.siteFlag(ctx, service, true)
-		return true
+		state.SetFilesGone(service, true)
+		return siteDone
 	}
 	res, err := ops.SitePut(ctx, agentops.SitePutArgs{Service: service, Deploy: deploy, ImageID: image.String, Dir: siteImageDir(*snap.Static)})
 	switch {
 	case agentops.IsCode(err, agent.CodeNotFound):
 		rc.cfg.Log.Warn("a static site cannot be published again: its image is gone; redeploy it", "service", service)
-		rc.siteFlag(ctx, service, true)
-		return true
+		state.SetFilesGone(service, true)
+		return siteDone
 	case err != nil:
 		rc.cfg.Log.Warn("a static site could not be published again", "service", service, "err", agent.CleanText(err.Error(), 200))
-		rc.siteFlag(ctx, service, true)
-		return false
+		state.SetFilesGone(service, true)
+		return siteFailed
 	case !res.Index:
-		rc.siteFlag(ctx, service, true)
-		return true
+		state.SetFilesGone(service, true)
+		return siteDone
 	}
-	rc.siteFlag(ctx, service, false)
-	p.raiseUnknownSafe(service, deploy)
-	return true
+	state.SetFilesGone(service, false)
+	(&pass{rc: rc, ctx: ctx}).raiseUnknownSafe(service, deploy)
+	return siteDone
 }

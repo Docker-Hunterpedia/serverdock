@@ -457,6 +457,7 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 	// Outside the route lock: Cloudflare can take its time.
 	r.sweepRecords(ctx)
 	r.cfg.Tracker.State().ClearDeleteFailed(p.Service)
+	r.cfg.Tracker.State().SetFilesGone(p.Service, false)
 	out.Status = "deleted"
 	if len(out.Volumes) > 0 {
 		// The outcome of each volume is in the action's output and here; the audit row

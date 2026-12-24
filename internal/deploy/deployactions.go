@@ -38,6 +38,8 @@ type DeployOut struct {
 	Superseded int `json:"superseded,omitempty"`
 	// Warning is what a rollback does not undo.
 	Warning string `json:"warning,omitempty" doc:"of a rollback: later deploys ran a command that may have changed the database"`
+	// StaticDir is set by a rollback of a static site.
+	StaticDir string `json:"static_dir,omitempty" doc:"a rollback of a static site: the folder it publishes, that of the version rolled back to"`
 }
 
 // ServiceDeployIn is the input of services.deploy.
@@ -426,7 +428,12 @@ func (d *svcDeps) redeploy(ctx context.Context, c actions.Call, in ServiceRefIn)
 	if err := f.refuseLost(); err != nil {
 		return DeployOut{}, err
 	}
+	live := snap.Static
 	f.apply(&snap, r.strategy, false)
+	// The live image of a folder site holds that folder only: another one needs a build.
+	if live != nil && snap.Static != nil && live.Dir != snap.Static.Dir && (folderSite(*live) || folderSite(*snap.Static)) {
+		return DeployOut{}, actions.Conflict("static.dir changed since the live version was built: start a build (builds.start)")
+	}
 	if err := snap.Validate(); err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
@@ -475,7 +482,13 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 	if err := f.refuseLost(); err != nil {
 		return DeployOut{}, err
 	}
+	was := snap.Static
 	f.apply(&snap, strategySetting(snap), true)
+	// A static site's folder belongs to the content that is rolled back to; whether
+	// unknown paths get index.html is today's setting.
+	if was != nil && snap.Static != nil {
+		snap.Static = &StaticSpec{Dir: was.Dir, SPA: snap.Static.SPA}
+	}
 	if err := snap.Validate(); err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
@@ -599,6 +612,9 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 	})
 	if err == nil {
 		out.Warning = rollbackWarning(behind, in.To)
+		if snap.Static != nil {
+			out.StaticDir = snap.Static.Dir
+		}
 	}
 	return out, err
 }

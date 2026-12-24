@@ -18,6 +18,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -113,6 +114,32 @@ type StateMap struct {
 	// fact as needs_attention = delete_interrupted, kept in memory in case that write
 	// failed too): the reconciler never starts their containers.
 	deleteFailed map[int64]struct{}
+	// filesGone holds the static sites whose live folder is not there (plan 0043 C). It
+	// stands apart from needs_attention, which may hold another reason: the resync, a
+	// delete, a publish again and the commit keep it.
+	filesGone map[int64]struct{}
+}
+
+// SetFilesGone records whether the live folder of a static site is missing.
+func (s *StateMap) SetFilesGone(service int64, gone bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !gone {
+		delete(s.filesGone, service)
+		return
+	}
+	if s.filesGone == nil {
+		s.filesGone = map[int64]struct{}{}
+	}
+	s.filesGone[service] = struct{}{}
+}
+
+// FilesGone reports whether the live folder of a static site is missing.
+func (s *StateMap) FilesGone(service int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.filesGone[service]
+	return ok
 }
 
 // MarkDeleteFailed records that a delete of the service failed.
@@ -861,6 +888,7 @@ type routeRow struct {
 	containerPort int
 	deploy        int64 // the active deploy, 0 if none
 	ip            string
+	static        bool // a static site (plan 0043 C)
 }
 
 // rows reads this server's routes only: a service of a project on a remote server (plan 0031
@@ -873,7 +901,7 @@ func (r *Routes) rows(ctx context.Context) ([]routeRow, error) {
 	// container was built to listen on), falling back to the service's setting.
 	rs, err := r.db.R.QueryContext(ctx, `
 		SELECT s.id, s.public_port, COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.container_port') END, s.container_port, 0),
-		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, '')
+		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, ''), s.static_json IS NOT NULL
 		FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 		WHERE s.public_port IS NOT NULL AND p.server_name IS NULL ORDER BY s.public_port`)
 	if err != nil {
@@ -883,7 +911,7 @@ func (r *Routes) rows(ctx context.Context) ([]routeRow, error) {
 	var out []routeRow
 	for rs.Next() {
 		var x routeRow
-		if err := rs.Scan(&x.service, &x.port, &x.containerPort, &x.deploy, &x.ip); err != nil {
+		if err := rs.Scan(&x.service, &x.port, &x.containerPort, &x.deploy, &x.ip, &x.static); err != nil {
 			return nil, err
 		}
 		out = append(out, x)
@@ -906,9 +934,13 @@ func (r *Routes) build(ctx context.Context) ([]agentops.Route, error) {
 		rules := r.rules.at[x.service]
 		guard, closed := r.guards.of(x.service)
 		deploy, ip, port := x.deploy, x.ip, x.containerPort
-		if site, err := r.staticRef(ctx, x.service); err != nil {
-			return nil, err
-		} else if site != nil {
+		var site *proxyspec.SiteRef
+		if x.static {
+			if site, err = r.staticRef(ctx, x.service); err != nil {
+				return nil, err
+			}
+		}
+		if site != nil {
 			out = append(out, agentops.Route{Port: x.port, Rules: rules, Guard: guard, Closed: closed, Site: site})
 			continue
 		}

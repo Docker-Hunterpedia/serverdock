@@ -11138,6 +11138,8 @@ export interface components {
                 job: number;
                 /** @description <project>/<service> */
                 service: string;
+                /** @description a rollback of a static site: the folder it publishes, that of the version rolled back to */
+                static_dir?: string;
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
@@ -11529,6 +11531,8 @@ export interface components {
             job: number;
             /** @description <project>/<service> */
             service: string;
+            /** @description a rollback of a static site: the folder it publishes, that of the version rolled back to */
+            static_dir?: string;
             /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
             status: string;
             superseded?: number;
@@ -12367,6 +12371,8 @@ export interface components {
             job: number;
             /** @description <project>/<service> */
             service: string;
+            /** @description a rollback of a static site: the folder it publishes, that of the version rolled back to */
+            static_dir?: string;
             /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
             status: string;
             superseded?: number;
@@ -12462,6 +12468,8 @@ export interface components {
                 job: number;
                 /** @description <project>/<service> */
                 service: string;
+                /** @description a rollback of a static site: the folder it publishes, that of the version rolled back to */
+                static_dir?: string;
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
@@ -12821,6 +12829,8 @@ export interface components {
             job: number;
             /** @description <project>/<service> */
             service: string;
+            /** @description a rollback of a static site: the folder it publishes, that of the version rolled back to */
+            static_dir?: string;
             /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
             status: string;
             superseded?: number;
@@ -12923,6 +12933,8 @@ export interface components {
                 job: number;
                 /** @description <project>/<service> */
                 service: string;
+                /** @description a rollback of a static site: the folder it publishes, that of the version rolled back to */
+                static_dir?: string;
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
@@ -13306,6 +13318,8 @@ export interface components {
                 job: number;
                 /** @description <project>/<service> */
                 service: string;
+                /** @description a rollback of a static site: the folder it publishes, that of the version rolled back to */
+                static_dir?: string;
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
@@ -13695,6 +13709,8 @@ export interface components {
                 job: number;
                 /** @description <project>/<service> */
                 service: string;
+                /** @description a rollback of a static site: the folder it publishes, that of the version rolled back to */
+                static_dir?: string;
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
@@ -14153,6 +14169,8 @@ export interface components {
                 job: number;
                 /** @description <project>/<service> */
                 service: string;
+                /** @description a rollback of a static site: the folder it publishes, that of the version rolled back to */
+                static_dir?: string;
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
@@ -14526,6 +14544,8 @@ export interface components {
                 job: number;
                 /** @description <project>/<service> */
                 service: string;
+                /** @description a rollback of a static site: the folder it publishes, that of the version rolled back to */
+                static_dir?: string;
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
@@ -14942,6 +14962,8 @@ export interface components {
                 job: number;
                 /** @description <project>/<service> */
                 service: string;
+                /** @description a rollback of a static site: the folder it publishes, that of the version rolled back to */
+                static_dir?: string;
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
@@ -15313,6 +15335,8 @@ export interface components {
                 job: number;
                 /** @description <project>/<service> */
                 service: string;
+                /** @description a rollback of a static site: the folder it publishes, that of the version rolled back to */
+                static_dir?: string;
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
@@ -15686,6 +15710,8 @@ export interface components {
                 job: number;
                 /** @description <project>/<service> */
                 service: string;
+                /** @description a rollback of a static site: the folder it publishes, that of the version rolled back to */
+                static_dir?: string;
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
@@ -16067,6 +16093,8 @@ export interface components {
                 job: number;
                 /** @description <project>/<service> */
                 service: string;
+                /** @description a rollback of a static site: the folder it publishes, that of the version rolled back to */
+                static_dir?: string;
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
@@ -16481,6 +16509,8 @@ export interface components {
                 job: number;
                 /** @description <project>/<service> */
                 service: string;
+                /** @description a rollback of a static site: the folder it publishes, that of the version rolled back to */
+                static_dir?: string;
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;

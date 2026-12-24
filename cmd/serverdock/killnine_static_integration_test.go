@@ -132,10 +132,7 @@ func runStaticKill(t *testing.T, v1, v2 string, st killStage) {
 	if k.activeDeploy() != k.deployID(live) {
 		t.Errorf("the active deploy is %d, want number %d", k.activeDeploy(), live)
 	}
-	folders := []string{"d" + strconv.FormatInt(k.deployID(1), 10)}
-	if st.committed {
-		folders = append(folders, "d"+strconv.FormatInt(k.deployID(2), 10)) // the previous one is kept
-	}
+	folders := []string{"d" + strconv.FormatInt(k.deployID(live), 10)} // only the live one is kept
 	site := filepath.Join(k.data, "sites", "s1")
 	k.waitFor("the folders "+strings.Join(folders, " "), 60*time.Second, func() bool {
 		list, err := os.ReadDir(site)

@@ -375,7 +375,12 @@ func (d *svcDeps) portService(ctx context.Context, ref string) (svcRow, error) {
 		return svcRow{}, actions.Conflict("public ports are not available for apps on another server")
 	case database:
 		return svcRow{}, actions.Conflict("a managed database or its pooler is not opened as a port of an app; database access from outside is not available yet")
-	case isStatic(ctx, d.DB.R, cur.id):
+	}
+	var static bool
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT static_json IS NOT NULL FROM services WHERE id = ?`, cur.id).Scan(&static); err != nil {
+		return svcRow{}, err // a read that fails refuses
+	}
+	if static {
 		return svcRow{}, actions.Conflict("a static site has no port to open")
 	}
 	return cur, nil

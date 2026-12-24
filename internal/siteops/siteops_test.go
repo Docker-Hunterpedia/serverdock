@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -751,4 +752,47 @@ func FuzzExtractSite(f *testing.F) {
 func TestSweepWithoutSitesAsksNothing(t *testing.T) {
 	// A nil Docker: any call panics.
 	New(Deps{Data: t.TempDir(), Instance: testInstance}).Sweep(context.Background())
+}
+
+// A publish that takes long does not hold up the removal of another folder.
+func TestSiteRemoveDoesNotWaitForAPublish(t *testing.T) {
+	tarball := siteTar(t, dirEnt("html"), fileEnt("html/index.html", "x"))
+	var block atomic.Bool
+	blocked, release := make(chan struct{}), make(chan struct{})
+	r, data, _ := siteRig(t, func() (io.ReadCloser, error) {
+		if block.Load() {
+			close(blocked)
+			<-release
+		}
+		return bytesArchive(tarball)()
+	})
+	ctx := context.Background()
+	if _, err := r.cl.SitePut(ctx, putArgs); err != nil {
+		t.Fatal(err)
+	}
+	block.Store(true)
+	done := make(chan error, 1)
+	go func() {
+		a := putArgs
+		a.Deploy++
+		_, err := r.cl.SitePut(ctx, a)
+		done <- err
+	}()
+	<-blocked
+	defer func() {
+		close(release)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	short, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for _, p := range [][2]int64{{putArgs.Service + 1, 1}, {putArgs.Service + 1, 0}, {putArgs.Service, putArgs.Deploy}} {
+		if _, err := r.sess.Call(short, agent.OpSiteRemove, agentops.SiteRemoveArgs{Service: p[0], Deploy: p[1]}, nil); err != nil {
+			t.Fatalf("%v: %v", p, err)
+		}
+	}
+	if got := strings.Join(left(t, data), " "); strings.Contains(got, "d"+strconv.FormatInt(putArgs.Deploy, 10)+" ") {
+		t.Errorf("left: %s", got)
+	}
 }

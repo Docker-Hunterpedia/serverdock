@@ -20439,6 +20439,10 @@
                 "description": "\u003cproject\u003e/\u003cservice\u003e",
                 "type": "string"
               },
+              "static_dir": {
+                "description": "a rollback of a static site: the folder it publishes, that of the version rolled back to",
+                "type": "string"
+              },
               "status": {
                 "description": "queued: the deploy runs when the scheduler picks it; poll deploys.get",
                 "type": "string"
@@ -21604,6 +21608,10 @@
           },
           "service": {
             "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "static_dir": {
+            "description": "a rollback of a static site: the folder it publishes, that of the version rolled back to",
             "type": "string"
           },
           "status": {
@@ -24133,6 +24141,10 @@
             "description": "\u003cproject\u003e/\u003cservice\u003e",
             "type": "string"
           },
+          "static_dir": {
+            "description": "a rollback of a static site: the folder it publishes, that of the version rolled back to",
+            "type": "string"
+          },
           "status": {
             "description": "queued: the deploy runs when the scheduler picks it; poll deploys.get",
             "type": "string"
@@ -24441,6 +24453,10 @@
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              },
+              "static_dir": {
+                "description": "a rollback of a static site: the folder it publishes, that of the version rolled back to",
                 "type": "string"
               },
               "status": {
@@ -25514,6 +25530,10 @@
             "description": "\u003cproject\u003e/\u003cservice\u003e",
             "type": "string"
           },
+          "static_dir": {
+            "description": "a rollback of a static site: the folder it publishes, that of the version rolled back to",
+            "type": "string"
+          },
           "status": {
             "description": "queued: the deploy runs when the scheduler picks it; poll deploys.get",
             "type": "string"
@@ -25814,6 +25834,10 @@
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              },
+              "static_dir": {
+                "description": "a rollback of a static site: the folder it publishes, that of the version rolled back to",
                 "type": "string"
               },
               "status": {
@@ -26966,6 +26990,10 @@
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              },
+              "static_dir": {
+                "description": "a rollback of a static site: the folder it publishes, that of the version rolled back to",
                 "type": "string"
               },
               "status": {
@@ -28123,6 +28151,10 @@
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              },
+              "static_dir": {
+                "description": "a rollback of a static site: the folder it publishes, that of the version rolled back to",
                 "type": "string"
               },
               "status": {
@@ -29522,6 +29554,10 @@
                 "description": "\u003cproject\u003e/\u003cservice\u003e",
                 "type": "string"
               },
+              "static_dir": {
+                "description": "a rollback of a static site: the folder it publishes, that of the version rolled back to",
+                "type": "string"
+              },
               "status": {
                 "description": "queued: the deploy runs when the scheduler picks it; poll deploys.get",
                 "type": "string"
@@ -30635,6 +30671,10 @@
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              },
+              "static_dir": {
+                "description": "a rollback of a static site: the folder it publishes, that of the version rolled back to",
                 "type": "string"
               },
               "status": {
@@ -31892,6 +31932,10 @@
                 "description": "\u003cproject\u003e/\u003cservice\u003e",
                 "type": "string"
               },
+              "static_dir": {
+                "description": "a rollback of a static site: the folder it publishes, that of the version rolled back to",
+                "type": "string"
+              },
               "status": {
                 "description": "queued: the deploy runs when the scheduler picks it; poll deploys.get",
                 "type": "string"
@@ -32999,6 +33043,10 @@
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              },
+              "static_dir": {
+                "description": "a rollback of a static site: the folder it publishes, that of the version rolled back to",
                 "type": "string"
               },
               "status": {
@@ -34117,6 +34165,10 @@
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              },
+              "static_dir": {
+                "description": "a rollback of a static site: the folder it publishes, that of the version rolled back to",
                 "type": "string"
               },
               "status": {
@@ -35255,6 +35307,10 @@
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              },
+              "static_dir": {
+                "description": "a rollback of a static site: the folder it publishes, that of the version rolled back to",
                 "type": "string"
               },
               "status": {
@@ -36517,6 +36573,10 @@
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              },
+              "static_dir": {
+                "description": "a rollback of a static site: the folder it publishes, that of the version rolled back to",
                 "type": "string"
               },
               "status": {

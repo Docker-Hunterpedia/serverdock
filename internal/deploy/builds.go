@@ -408,6 +408,16 @@ func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g 
 	if err != nil {
 		return actions.InvalidInput("repo_url: %v", err)
 	}
+	// A folder of ready files is built without them; the default is what such a source shows.
+	if g.Dockerfile != "Dockerfile" || g.ContextDir != "" {
+		var folder bool
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT substr(json_extract(static_json, '$.dir'), 1, 1) <> '/' FROM services WHERE id = ?), 0)`, service).Scan(&folder); err != nil {
+			return err
+		}
+		if folder {
+			return actions.InvalidInput("%s", staticNoDockerfileMessage)
+		}
+	}
 	kind := "git"
 	var cred, inst, ghRepo any
 	if g.GitHub {

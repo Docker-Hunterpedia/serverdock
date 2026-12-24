@@ -1042,6 +1042,10 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 		o.State, o.LastKnownState, o.StateAgeS = d.remoteState(ctx, r)
 	} else {
 		o.State = d.state(r)
+		// Another reason stays as it is: the state says "missing" whatever the reason says.
+		if o.NeedsAttention == "" && r.static.Valid && d.Routes.State().FilesGone(r.id) {
+			o.NeedsAttention = AttentionSiteMissing
+		}
 	}
 	d.fillInstances(ctx, &o, r)
 	if r.server.Valid {
@@ -1242,7 +1246,7 @@ func stateFromMap(routes *Routes, r svcRow) string {
 		switch {
 		case !r.activeDeploy.Valid:
 			return ServiceMissing
-		case r.attention.String == AttentionSiteMissing || r.attention.String == AttentionDeleteInterrupted:
+		case routes.State().FilesGone(r.id):
 			return ServiceMissing
 		}
 		return ServicePublished

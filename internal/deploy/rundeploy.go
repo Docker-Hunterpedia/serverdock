@@ -181,12 +181,13 @@ type svcInfo struct {
 
 // run is one execution (one attempt) of a deploy job.
 type run struct {
-	r       *Runner
-	job     jobs.Job
-	deploy  int64
-	svc     svcInfo
-	snap    Snapshot
-	attempt int
+	unconfirmed bool // the proxy did not confirm the routes after the commit
+	r           *Runner
+	job         jobs.Job
+	deploy      int64
+	svc         svcInfo
+	snap        Snapshot
+	attempt     int
 
 	stage        string // the stage in progress ("" before the first)
 	ip           string // container 1's address
@@ -1010,33 +1011,22 @@ func nullStr(s string) any {
 
 // ---- stage 2: check ----
 
-func (rn *run) check(ctx context.Context) *failure {
-	if f := rn.enter(ctx, StageCheck); f != nil {
-		return f
-	}
-	if _, err := policy.ValidateImageRef(rn.snap.ImageRef, rn.r.cfg.Policy); err != nil { // again, at the check stage
-		return &failure{code: CodePolicy, msg: "the image reference is not allowed: " + agent.CleanText(err.Error(), 200)}
-	}
-	if f := rn.checkHostLimits(ctx); f != nil {
-		return f
-	}
-	if f := rn.networkReady(ctx); f != nil {
-		return f
-	}
-	if f := rn.ensureProjectNetwork(ctx); f != nil {
-		return f
-	}
+// judgeImage inspects the pulled image and applies the image rules, the major version guard
+// of an automatic update among them: the one judgement of an app and of a static site.
+func (rn *run) judgeImage(ctx context.Context) (policy.ImageReport, agentops.ImageInfo, *failure) {
+	var none policy.ImageReport
+	var noInfo agentops.ImageInfo
 	info, err := rn.r.cfg.Ops.ImageInspect(ctx, rn.imageID, true)
 	rn.op(ctx, err)
 	if err != nil {
 		if ctx.Err() != nil {
-			return rn.ctxFailure(ctx)
+			return none, noInfo, rn.ctxFailure(ctx)
 		}
-		return &failure{code: CodeDocker, msg: "Docker could not inspect the image: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
+		return none, noInfo, &failure{code: CodeDocker, msg: "Docker could not inspect the image: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
 	}
 	rep, err := policy.CheckImage(policy.ImageFacts{LabelKeys: info.ReservedLabelKeys, Volumes: info.Volumes, ExposedPorts: info.ExposedPorts})
 	if err != nil {
-		return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
+		return none, noInfo, &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
 	}
 	if rn.snap.PinDigest != "" {
 		// An update the policy allows is never a new major version, whatever the tag says
@@ -1057,8 +1047,31 @@ func (rn *run) check(ctx context.Context) *failure {
 			}
 		}
 		if autoupdate.MajorDiffers(old, info.Version) {
-			return &failure{code: CodeMajorVersion, msg: "the image says it is version " + agent.CleanText(info.Version, 64) + ", a new major version: automatic updates never install one", appSafe: AppSafeYes}
+			return none, noInfo, &failure{code: CodeMajorVersion, msg: "the image says it is version " + agent.CleanText(info.Version, 64) + ", a new major version: automatic updates never install one", appSafe: AppSafeYes}
 		}
+	}
+	return rep, info, nil
+}
+
+func (rn *run) check(ctx context.Context) *failure {
+	if f := rn.enter(ctx, StageCheck); f != nil {
+		return f
+	}
+	if _, err := policy.ValidateImageRef(rn.snap.ImageRef, rn.r.cfg.Policy); err != nil { // again, at the check stage
+		return &failure{code: CodePolicy, msg: "the image reference is not allowed: " + agent.CleanText(err.Error(), 200)}
+	}
+	if f := rn.checkHostLimits(ctx); f != nil {
+		return f
+	}
+	if f := rn.networkReady(ctx); f != nil {
+		return f
+	}
+	if f := rn.ensureProjectNetwork(ctx); f != nil {
+		return f
+	}
+	rep, info, f := rn.judgeImage(ctx)
+	if f != nil {
+		return f
 	}
 	subnet, err := rn.r.cfg.AppNet.Subnet(ctx)
 	if err != nil {
