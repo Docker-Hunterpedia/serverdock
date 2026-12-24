@@ -234,15 +234,28 @@ func (p *pass) recordFound(items []*rcItem) error {
 	return nil
 }
 
+// insertFound makes the volume found unless the records explain why this container mounts it:
+// it is the service's current volume, or the container's deploy is a recorded one that mounts
+// exactly it. A container of a deploy the records do not know (a database put back from an older
+// time) may hold the newest data, whatever a spare row of the volume says.
 func (rc *Reconciler) insertFound(ctx context.Context, it *rcItem, short, part, target string) error {
 	return rc.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		var known bool
-		// A service without a row for the name has no record that this volume differs from.
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM service_volumes WHERE service_id = ?1 AND kind = 'volume' AND name = ?2 AND part = ?3)
-			OR EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND volume = ?2 AND part = ?3)
-			OR NOT EXISTS (SELECT 1 FROM service_volumes WHERE service_id = ?1 AND kind = 'volume' AND name = ?2)`,
-			it.svc, short, part).Scan(&known); err != nil || known {
+		var current, recorded bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM service_volumes WHERE service_id = ?1 AND kind = 'volume' AND name = ?2 AND part = ?3),
+			EXISTS (SELECT 1 FROM deploys d, json_each(CASE WHEN json_valid(d.snapshot_json) THEN d.snapshot_json ELSE '{}' END, '$.mounts') m
+				WHERE d.id = ?4 AND d.service_id = ?1 AND json_extract(m.value, '$.source') = ?2 AND COALESCE(json_extract(m.value, '$.part'), '') = ?3)`,
+			it.svc, short, part, it.deploy).Scan(&current, &recorded); err != nil || current {
 			return err
+		}
+		if recorded {
+			// An older version's container: nothing to say when the volume has its row, or the
+			// service no longer has a volume of that name to differ from.
+			var known bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND volume = ?2 AND part = ?3)
+				OR NOT EXISTS (SELECT 1 FROM service_volumes WHERE service_id = ?1 AND kind = 'volume' AND name = ?2)`,
+				it.svc, short, part).Scan(&known); err != nil || known {
+				return err
+			}
 		}
 		var version any
 		if rc.cfg.Hooks != nil && rc.cfg.Hooks.EngineVersion != nil {
@@ -257,24 +270,54 @@ func (rc *Reconciler) insertFound(ctx context.Context, it *rcItem, short, part, 
 			}
 		}
 		now := jobs.FormatTime(time.Now())
-		_, err := tx.ExecContext(ctx, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, engine_version, created_at, since)
-			VALUES (?, ?, ?, 'found', 'found', ?, ?, ?, ?)`, it.svc, short, part, agent.CleanText(target, 256), version, now, now)
-		if err == nil {
+		res, err := tx.ExecContext(ctx, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, engine_version, created_at, since)
+			VALUES (?, ?, ?, 'found', 'found', ?, ?, ?, ?)
+			ON CONFLICT(service_id, volume, part) DO UPDATE SET state = 'found', reason = 'found', error = NULL, job_id = NULL,
+				engine_version = COALESCE(excluded.engine_version, engine_version), since = excluded.since
+			WHERE state <> 'found'`, it.svc, short, part, agent.CleanText(target, 256), version, now, now)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
 			rc.cfg.Log.Warn("a volume with newer data that the records do not know was found; deploys of its service wait for a choice", "service", it.svc, "volume", short)
 		}
+		return nil
+	})
+}
+
+// metaStateRestored is when the console last put a state archive back.
+const metaStateRestored = "restored_at"
+
+// MarkStateRestored is what `serverdock state restore` records in the restored database (plan
+// 0042). The records are from another time than Docker's volumes: a volume they call filling,
+// ready or failed may since have become the one the app runs on. Each such row becomes found, so
+// that a person decides, and from now on no spare volume is removed automatically.
+func MarkStateRestored(ctx context.Context, db *store.Store, now time.Time) error {
+	return db.WriteTx(ctx, func(tx *sql.Tx) error {
+		at := jobs.FormatTime(now)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, metaStateRestored, at); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE spare_volumes SET state = 'found', reason = 'found', error = NULL, job_id = NULL, since = ?
+			WHERE state IN ('filling', 'ready', 'failed')`, at)
 		return err
 	})
 }
 
-// CleanSpares removes the volume of every failed spare row of the given services, and then the
-// row (plan 0042): a restore or an upgrade that failed, or that a crash cut off, made it, so no
-// Docker volume stays behind. A volume Docker does not let go of (still in use, no answer) keeps
-// its row for the next time.
+// CleanSpares removes the volume of every failed spare row of the given services of this
+// server, and then the row (plan 0042): a restore or an upgrade that failed, or that a crash
+// cut off, made it. It keeps too long rather than delete too early: nothing is removed once a
+// state archive was put back, nor a volume named in mounted (those a container listed in this
+// pass mounts or mounted). A volume Docker does not let go of keeps its row for the next time.
 func CleanSpares(ctx context.Context, db *store.Store, ops interface {
 	VolumeRemove(ctx context.Context, name string, service int64) error
-}, instance string, services []int64, log *slog.Logger) error {
+}, instance string, services []int64, mounted map[string]bool, log *slog.Logger) error {
 	if len(instance) < 8 {
 		return nil
+	}
+	var restored bool
+	if err := db.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM meta WHERE key = ?)`, metaStateRestored).Scan(&restored); err != nil || restored {
+		return err
 	}
 	for _, service := range services {
 		type spare struct {
@@ -299,6 +342,9 @@ func CleanSpares(ctx context.Context, db *store.Store, ops interface {
 			return err
 		}
 		for _, s := range failed {
+			if mounted[volumeName(instance, service, s.short, s.part)] {
+				continue
+			}
 			vctx, cancel := context.WithTimeout(ctx, VolumeRemoveBound)
 			err := ops.VolumeRemove(vctx, volumeName(instance, service, s.short, s.part), service)
 			cancel()

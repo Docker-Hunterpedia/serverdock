@@ -252,11 +252,20 @@ func (rc *Reconciler) fullResync(ctx context.Context, first bool, onApplied func
 		p.finish(id)
 	}
 	// The volumes of restores and upgrades that failed (plan 0042).
-	if err := CleanSpares(ctx, rc.cfg.DB, rc.cfg.Ops, rc.cfg.Instance, ids, rc.cfg.Log); err != nil {
-		rc.cfg.Log.Warn("the volumes of failed restores could not be cleaned up", "err", err.Error())
-	}
-	if rc.cfg.Server == "" && rc.cfg.Hooks != nil && rc.cfg.Hooks.Resynced != nil {
-		rc.cfg.Hooks.Resynced(ctx)
+	// Not for an enrolled server: its agent does not say what a container mounts (B7).
+	if rc.cfg.Server == "" {
+		mounted := map[string]bool{}
+		for _, it := range items {
+			for _, v := range it.volumes {
+				mounted[v.Name] = true
+			}
+		}
+		if err := CleanSpares(ctx, rc.cfg.DB, rc.cfg.Ops, rc.cfg.Instance, ids, mounted, rc.cfg.Log); err != nil {
+			rc.cfg.Log.Warn("the volumes of failed restores could not be cleaned up", "err", err.Error())
+		}
+		if rc.cfg.Hooks != nil && rc.cfg.Hooks.Resynced != nil {
+			rc.cfg.Hooks.Resynced(ctx)
+		}
 	}
 	rc.removeOrphanNetworks(ctx)
 	return true, nil
@@ -314,6 +323,11 @@ func (rc *Reconciler) serviceResync(ctx context.Context, service int64) error {
 		return fmt.Errorf("reading the service: %w", err)
 	}
 	p := &pass{rc: rc, ctx: ctx, items: items, svcs: svcs, skipped: map[int64]bool{}}
+	if rc.cfg.Server == "" {
+		if err := p.recordFound(items); err != nil {
+			return fmt.Errorf("recording the volumes found: %w", err)
+		}
+	}
 	p.settleLocked(service)
 	cs := p.containers(service)
 	if rc.cfg.Proxy {

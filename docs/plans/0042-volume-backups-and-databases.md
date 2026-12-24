@@ -740,6 +740,7 @@ None of these is offered to members (`member.go`), to an MCP client or as a chan
 - `0026` runs at the first start, after the usual backup. Schedules and the S3 target keep working without a visit to the panel. Existing databases keep their image; their next deploy gets the readiness check.
 - An older binary refuses the newer schema. Going back means putting the pre-migration backup back, and then the records name the old volumes. **The release notes say: going back below this version after a volume switch or a database upgrade is not supported.** An undo before it is no way out either: it leaves everything written since the switch in the kept volume.
 - **After a restore of ServerDock's state from an older archive,** the live data can be in a volume the records do not know. The resync looks for volumes with our labels but without a row, **before** it removes any container, and records them as `found`, with the mount path and image version of the container that used them.
+  - **What the records say is not trusted then.** A volume mounted by a container of a deploy the records do not know becomes `found` whatever row it had; `serverdock state restore` turns every `filling`, `ready` and `failed` row into `found`; and after it ServerDock removes no spare volume by itself.
   - **While a `found` volume exists for a name, ordinary deploys of that service are refused**: "ServerDock found newer data of this app that its records do not know. Choose which to use." Otherwise the next deploy would silently start on the old data.
   - The person chooses `volumes.switch` to it, or `volumes.keep_current`, which makes it an ordinary kept volume. For a database whose found volume is of another offered version, the switch also takes that version's image, as an undo does.
   - Nothing found is ever deleted by itself. For enrolled servers this comes with B7.
@@ -815,7 +816,7 @@ Conditions from the security and systems reviews of step 0a.
 | B, D, E | A wrong password fails against the real image for every op that checks one (see "Where a password is really checked"); `db_check` uses the container's own address |
 | D, E | The helper's Postgres starts with its own `hba_file` |
 | B, D, E | Args carry the engine version, never a mount path (`agentops.DataDir`) |
-| B, D | A `spare_volumes` row turned `failed` is removed with its Docker volume (`deploy.CleanSpares`, at every resync; B also calls it before a restore). So when Docker answers that a new volume's name already existed, the job deletes its row instead of failing it: a `failed` row always means a volume the job made |
+| B, D | A `spare_volumes` row turned `failed` is removed with its Docker volume by `deploy.CleanSpares` (at every resync of the panel's server; B also calls it before a restore). It never removes a volume a container of the pass mounts, never on an enrolled server before B7, and never anything once `serverdock state restore` ran (`meta.restored_at`), which turns `filling`, `ready` and `failed` rows into `found`. So when Docker answers that a new volume's name already existed, the job deletes its row instead of failing it: a `failed` row always means a volume the job made |
 
 ## Steps
 

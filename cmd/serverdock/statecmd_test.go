@@ -91,6 +91,9 @@ func TestStateRestoreFromTheConsole(t *testing.T) {
 	}
 	defer st.Close()
 	var v string
+	if err := st.R.QueryRow(`SELECT value FROM meta WHERE key = 'restored_at'`).Scan(&v); err != nil || v == "" {
+		t.Fatalf("the restore is not marked: %q %v", v, err) // plan 0042: no volume is removed by itself from here on
+	}
 	if err := st.R.QueryRow(`SELECT value FROM meta WHERE key = 'marker'`).Scan(&v); err != nil || v != "from-archive" {
 		t.Fatalf("marker %q %v", v, err)
 	}

@@ -239,11 +239,17 @@ func TestMembersCannotRepeatOrCancelASwitch(t *testing.T) {
 	if err == nil || c.jobState(out.JobID) != jobs.StateQueued {
 		t.Fatal("a member cancelled a switch:", err)
 	}
+	if _, err = c.invoke(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin), "deploys.cancel", cancel); err == nil || c.jobState(out.JobID) != jobs.StateQueued {
+		t.Fatal("an admin's token cancelled a switch:", err)
+	}
 	if _, err = c.invoke(rigWrite, "services.deploy", m{"service": "p/web"}); err == nil || !strings.Contains(err.Error(), dataSwitchingMessage) {
 		t.Fatal("a deploy during a switch:", err)
 	}
 	if _, err := c.invoke(rigWrite, "services.set_volumes", m{"service": "p/web", "volumes": []any{}}); err == nil {
 		t.Fatal("volumes changed during a switch")
+	}
+	if _, err := c.invoke(actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)), "deploys.cancel", cancel); err != nil {
+		t.Fatal("a signed-in admin cancels it:", err)
 	}
 }
 
@@ -328,5 +334,82 @@ func TestKeepSetHoldsTheImageOfAKeptVolume(t *testing.T) {
 	ks, err := keepSet(context.Background(), st.R)
 	if err != nil || !ks.Kept(testImageID) || ks.Kept("sha256:new") {
 		t.Fatal(ks, err)
+	}
+}
+
+// A state archive made while a restore was filling a volume, put back after the app switched to
+// it: the volume is never removed, a person decides, whatever its row said.
+func TestAStateRestoreNeverLosesTheSwitchedVolume(t *testing.T) {
+	for _, state := range []string{"filling", "ready", "failed"} {
+		for _, container := range []string{"unknown deploy", "gone"} {
+			for _, marked := range []bool{true, false} {
+				if container == "gone" && !marked {
+					continue // nothing tells of the newer time
+				}
+				name := state + ", container " + container
+				g := newRecRig(t, func(_ *recRig, c *ReconcilerConfig) { c.Instance = instance })
+				mustExec(t, g.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'data', '/data', 'x')`, g.svc)
+				mustExec(t, g.st, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since)
+					VALUES (?, 'data', 'eeeeeeee', ?, 'restore', '/data', 'x', 'x')`, g.svc, state)
+				g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+				x := volumeName(instance, g.svc, "data", "eeeeeeee")
+				if container != "gone" {
+					// The deploy that switched to X is not in the archive.
+					id := g.put(g.svc, 4711, 1, "10.250.0.3", false)
+					g.ops.inspectFn = func(_ context.Context, got string) (agentops.ContainerState, error, bool) {
+						if got != id {
+							return agentops.ContainerState{}, nil, false
+						}
+						c := g.ops.find(id)
+						if c == nil {
+							return agentops.ContainerState{}, nil, false
+						}
+						return agentops.ContainerState{ID: id, State: "exited", ImageID: c.image, Owned: true, Labels: c.labels,
+							Volumes: []agentops.StateVolume{{Name: x, Target: "/data"}}}, nil, true
+					}
+				}
+				if marked {
+					if err := MarkStateRestored(context.Background(), g.st, time.Now()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				g.resync(true)
+				g.resync(false)
+				var got string
+				if err := g.st.R.QueryRow(`SELECT state FROM spare_volumes WHERE part = 'eeeeeeee'`).Scan(&got); err != nil || got != "found" {
+					t.Fatal(name, marked, got, err)
+				}
+				if len(g.ops.volRemoveSeq) != 0 {
+					t.Fatal(name, "removed:", g.ops.volRemoveSeq)
+				}
+			}
+		}
+	}
+}
+
+// A failed volume a listed container mounts stays, and after a state restore nothing is removed.
+func TestCleanSparesKeepsRatherThanDeletes(t *testing.T) {
+	g := newRecRig(t, func(_ *recRig, c *ReconcilerConfig) { c.Instance = instance })
+	mustExec(t, g.st, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since)
+		VALUES (?, 'data', 'eeeeeeee', 'failed', 'restore', '/data', 'x', 'x')`, g.svc)
+	x := volumeName(instance, g.svc, "data", "eeeeeeee")
+	clean := func(mounted map[string]bool) {
+		if err := CleanSpares(context.Background(), g.st, g.ops, instance, []int64{g.svc}, mounted, g.rec.cfg.Log); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clean(map[string]bool{x: true})
+	if err := MarkStateRestored(context.Background(), g.st, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, g.st, `UPDATE spare_volumes SET state = 'failed'`) // one that failed later
+	clean(nil)
+	if len(g.ops.volRemoveSeq) != 0 {
+		t.Fatal(g.ops.volRemoveSeq)
+	}
+	mustExec(t, g.st, `DELETE FROM meta WHERE key = 'restored_at'`)
+	clean(nil)
+	if !slices.Equal(g.ops.volRemoveSeq, []string{x}) {
+		t.Fatal(g.ops.volRemoveSeq)
 	}
 }
