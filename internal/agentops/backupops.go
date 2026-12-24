@@ -623,7 +623,9 @@ func (h *handlers) restoreClickHouse(ctx context.Context, a BackupArgs, in io.Re
 	if code != 0 || !ok {
 		return nil, failed("the free disk space cannot be read, so nothing was restored", code, stderr)
 	}
-	if need := a.RawBytes + clickhouseSpare; free < need {
+	// Twice the backup's size: the file, and the data restored from it beside it (a
+	// ClickHouse backup holds the parts as they are on disk, so both are that size).
+	if need := 2*a.RawBytes + clickhouseSpare; free < need {
 		return nil, opErr(agent.CodeDiskFull, "not enough free disk space: the restore needs %d MB and %d MB are free", need>>20, free>>20)
 	}
 	if code, stderr, err = exec(nil, io.Discard, []string{"install", "-d", "-o", "clickhouse", "-g", "clickhouse", clickhouseDir + "/backups"}, nil); err != nil {

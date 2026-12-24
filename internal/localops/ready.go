@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -48,13 +49,36 @@ func (d *handlers) ready(ctx context.Context, raw json.RawMessage, _ *agent.Out)
 	if err != nil {
 		return agentops.DBReadyResult{Detail: "the database has no address yet"}, nil
 	}
-	if d.answers(ctx, a.Engine, a.Container, ip.String()) {
+	switch ready, refused := d.answers(ctx, a.Engine, a.Container, ip.String()); {
+	case ready:
 		return agentops.DBReadyResult{Ready: true}, nil
+	case refused:
+		return agentops.DBReadyResult{Refused: true, Detail: "the database does not accept the password of its variables. If the password was changed, " +
+			"change it in the database too; if the first start was cut short, the user was never made: delete the database and create it again"}, nil
 	}
 	return agentops.DBReadyResult{Detail: "the database does not answer on the network yet"}, nil
 }
 
-func (d *handlers) answers(ctx context.Context, engine, id, ip string) bool {
+// mongoSignIn signs in with the container's own variables: a MongoDB whose first start was
+// cut short answers a ping and has no user.
+const mongoSignIn = `const c = connect("mongodb://%s/admin"); c.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD); print(c.runCommand({ping:1}).ok)`
+
+func (d *handlers) answers(ctx context.Context, engine, id, ip string) (ready, refused bool) {
+	if engine == "mongodb" {
+		// mongosh is a heavy process: it starts only once the port is open.
+		conn, err := d.Dial(ctx, "tcp", net.JoinHostPort(ip, "27017"))
+		if err != nil {
+			return false, false
+		}
+		conn.Close()
+		code, out := d.exec(ctx, id, "mongosh", "--quiet", "--nodb", "--eval", fmt.Sprintf(mongoSignIn, net.JoinHostPort(ip, "27017")))
+		return code == 0 && strings.TrimSpace(out) == "1", code > 0 && strings.Contains(out, "Authentication failed")
+	}
+	return d.up(ctx, engine, id, ip), false
+}
+
+// up is the question of the engines that need no sign-in to be judged, and of ClickHouse.
+func (d *handlers) up(ctx context.Context, engine, id, ip string) bool {
 	switch engine {
 	case "postgres":
 		code, _ := d.exec(ctx, id, "pg_isready", "-h", ip, "-t", "3")
@@ -66,15 +90,6 @@ func (d *handlers) answers(ctx context.Context, engine, id, ip string) bool {
 	case "redis":
 		code, out := d.exec(ctx, id, "redis-cli", "-h", ip, "ping")
 		return code >= 0 && (strings.TrimSpace(out) == "PONG" || strings.Contains(out, "NOAUTH"))
-	case "mongodb":
-		// mongosh is a heavy process: it starts only once the port is open.
-		conn, err := d.Dial(ctx, "tcp", net.JoinHostPort(ip, "27017"))
-		if err != nil {
-			return false
-		}
-		conn.Close()
-		code, out := d.exec(ctx, id, "mongosh", "--quiet", "mongodb://"+net.JoinHostPort(ip, "27017")+"/", "--eval", "db.runCommand({ping:1}).ok")
-		return code == 0 && strings.TrimSpace(out) == "1"
 	case "clickhouse":
 		if !d.ping(ctx, "http://"+net.JoinHostPort(ip, "8123")+"/ping") {
 			return false

@@ -157,19 +157,29 @@ exec "$0" --config <(printf 'password: "%s"\n' "$p") "$@"`
 	// takes about the size of the data, which is checked first.
 	clickhouseDump = `set -e
 f=/var/lib/clickhouse/backups/sd-backup.tar
-rm -f "$f"
-trap 'rm -f "$f"' EXIT
+# ClickHouse's lock file too: a server killed during a BACKUP leaves it, and refuses the
+# name from then on.
+rm -f "$f" "$f.lock"
+trap 'rm -f "$f" "$f.lock"' EXIT
 need=$(du -sk /var/lib/clickhouse/store 2>/dev/null | cut -f1)
 free=$(df -Pk /var/lib/clickhouse | awk 'NR==2 {print $4}')
 if [ "${need:-0}" -gt "${free:-0}" ]; then
 	echo "not enough free disk space: the backup needs about $((need / 1024)) MB and $((free / 1024)) MB are free" >&2
 	exit 1
 fi
+# Before a restore only: one that was cut after the drop left no database to back up.
+[ -z "${SD_CREATE:-}" ] || clickhouse-client -q "CREATE DATABASE IF NOT EXISTS $SD_DB"
 clickhouse-client -q "BACKUP DATABASE $SD_DB TO File('sd-backup.tar')" >/dev/null
 cat "$f"`
 	clickhouseRestore = `set -e
 clickhouse-client -q "DROP DATABASE IF EXISTS $SD_DB SYNC"
 clickhouse-client -q "RESTORE DATABASE $SD_DB FROM File('sd-restore.tar')" >/dev/null`
+)
+
+// The raw size of the two, so that it is known before the first copy.
+const (
+	mongoSize      = `const c = connect("mongodb://127.0.0.1:27017/admin"); c.auth(process.env.SD_USER, process.env.MONGO_INITDB_ROOT_PASSWORD); print(Number(c.getSiblingDB(process.env.SD_DB).stats().dataSize))`
+	clickhouseSize = `clickhouse-client -q "SELECT sum(bytes_on_disk) FROM system.parts WHERE active AND database = '$SD_DB'"`
 )
 
 // dumpSpec is the argv and environment of a dump (restore false) or a restore.
@@ -225,6 +235,7 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 		} else {
 			s.Cmd = []string{"bash", "-c", mongoConfig, "mongodump", "--username", p.info.User, "--authenticationDatabase", "admin",
 				"--archive", "--db", p.info.DBName}
+			s.SizeCmd = []string{"mongosh", "--quiet", "--nodb", "--eval", mongoSize}
 		}
 	case databases.ClickHouse:
 		pw := p.env[t.PassVar]
@@ -237,6 +248,7 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 			s.Cmd = []string{"bash", "-c", clickhouseRestore}
 		} else {
 			s.Cmd = []string{"bash", "-c", clickhouseDump}
+			s.SizeCmd = []string{"bash", "-c", clickhouseSize}
 		}
 	default:
 		return s, errors.New("unknown engine")
@@ -303,6 +315,9 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	spec, err := dumpSpec(p, false)
 	if err != nil {
 		return fail(err.Error())
+	}
+	if kind == "pre_restore" && p.info.Engine == databases.ClickHouse {
+		spec.Env = append(spec.Env, "SD_CREATE=1")
 	}
 	var dataKey [32]byte
 	if _, err := rand.Read(dataKey[:]); err != nil {

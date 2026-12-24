@@ -51,6 +51,13 @@ func TestClickHouseRestore(t *testing.T) {
 	if got[len(got)-1] != "rm" {
 		t.Fatal("the file was left:", got)
 	}
+	// Room for the file but not for the restored data beside it: nothing is dropped.
+	big := rs
+	big.RawBytes = 1 << 30
+	got, err = ran(big, "1835008") // 1.5 GiB and the spare
+	if !IsCode(err, agent.CodeDiskFull) || strings.Join(got, " ") != "df" {
+		t.Fatal("room for one copy only:", got, err)
+	}
 	got, err = ran(rs, "1000")
 	if !IsCode(err, agent.CodeDiskFull) || strings.Join(got, " ") != "df" {
 		t.Fatal(got, err)

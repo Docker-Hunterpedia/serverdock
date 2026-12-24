@@ -306,6 +306,11 @@ func (d *svcDeps) cloneProject(ctx context.Context, tx *sql.Tx, c actions.Call, 
 	if err := policy.CheckServiceCount(n + len(sources) - 1); err != nil { // it asks whether one more fits
 		return out, actions.Conflict("%v", err)
 	}
+	if !server.Valid && d.Hooks != nil && d.Hooks.CheckClone != nil { // plan 0042
+		if err := d.Hooks.CheckClone(ctx, pid); err != nil {
+			return out, err
+		}
+	}
 	now := d.stamp()
 	res, err := tx.ExecContext(ctx, `INSERT INTO projects(name, created_at, server_name) VALUES (?, ?, ?)`, in.To, now, server)
 	if err != nil {

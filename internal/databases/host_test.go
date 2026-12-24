@@ -188,3 +188,64 @@ func TestListNamesTheKernel(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+// A new ClickHouse reports nothing to its maker and bounds its logs; MongoDB's shell asks
+// for no updates.
+func TestSettingsFiles(t *testing.T) {
+	text := func(engine string) (all string) {
+		for _, f := range settingsFiles(engine) {
+			all += f["content"].(string)
+		}
+		return all
+	}
+	for _, want := range []string{"<enabled>false</enabled>", "<send_logical_errors>false</send_logical_errors>", "<level>warning</level>",
+		"<size>10M</size>", "<count>3</count>", "<ttl>event_date + INTERVAL 3 DAY DELETE</ttl>", `<part_log remove="1"/>`, `<query_metric_log remove="1"/>`} {
+		if !strings.Contains(text(ClickHouse), want) {
+			t.Error("clickhouse:", want)
+		}
+	}
+	if !strings.Contains(text(MongoDB), `updateURL: ""`) || settingsFiles(Postgres) != nil {
+		t.Error(text(MongoDB))
+	}
+}
+
+func TestMongoDBOwnDatabasesAreRefused(t *testing.T) {
+	for _, name := range []string{"admin", "config", "local"} {
+		if err := (CreateIn{Project: "p", Name: "db", Engine: MongoDB, DBName: name}).Validate(); err == nil {
+			t.Error(name, "was accepted")
+		}
+	}
+	if err := (CreateIn{Project: "p", Name: "db", Engine: Postgres, DBName: "local"}).Validate(); err != nil {
+		t.Error(err)
+	}
+}
+
+// A clone runs beside its original, so it is judged as another database.
+func TestCloneCheck(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.call(admin(), "databases.create", map[string]any{"project": "shop", "name": "docs", "engine": MongoDB}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(h Host, project int64) error {
+		return CloneCheck(g.st, func() Host { return h })(context.Background(), project)
+	}
+	if err := check(server(8000, "6.18.0", newCPU), 1); err != nil {
+		t.Error(err)
+	}
+	for what, c := range map[string]struct {
+		h     Host
+		words string
+	}{
+		"the sum":    {server(1900, "6.18.0", newCPU), "would add up to 1536 MiB"},
+		"the kernel": {server(8000, "7.0.5", newCPU), "does not start"},
+		"the memory": {server(1000, "6.18.0", newCPU), "at least"},
+	} {
+		if err := check(c.h, 1); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), c.words) {
+			t.Error(what, err)
+		}
+	}
+	// A project without a database is not judged.
+	if err := check(server(100, "7.0.5", newCPU), 99); err != nil {
+		t.Error(err)
+	}
+}

@@ -1475,7 +1475,11 @@ func (rn *run) health(ctx context.Context) *failure {
 				return f
 			}
 		}
-		if ok && rn.databaseAnswers(hctx, &lastErr) {
+		answers := ok && rn.databaseAnswers(hctx, &lastErr)
+		if rn.gate.refused { // plan 0042: waiting does not change a password
+			return &failure{code: CodeHealthTimeout, msg: agent.CleanText(lastErr, 400)}
+		}
+		if answers {
 			passes++
 			if passes >= h.Passes {
 				return rn.leave(ctx, StageHealth, fmt.Sprintf("healthy: %d consecutive checks passed", passes))

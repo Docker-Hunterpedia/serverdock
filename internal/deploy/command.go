@@ -49,6 +49,12 @@ func (d *svcDeps) setCommand(ctx context.Context, c actions.Call, in SetCommandI
 			return err
 		}
 		if now != val { // Compose sends every command again, changed or not
+			// Plan 0042: the command of a database holds how it asks for its password.
+			if engine, err := databaseEngine(ctx, tx, cur.id); err != nil {
+				return err
+			} else if engine != "" {
+				return actions.Conflict("the command of a managed database cannot be changed")
+			}
 			if err := d.bindGate(ctx, tx, c, cur.id); err != nil { // a command can read the host's files too
 				return err
 			}

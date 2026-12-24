@@ -61,6 +61,8 @@ type DataHooks struct {
 	BeforeDelete func(ctx context.Context, service int64) error
 	// Cloned runs in the clone's transaction for every cloned service.
 	Cloned func(ctx context.Context, tx *sql.Tx, source, clone int64, note func(string, ...any)) error
+	// CheckClone refuses a clone of a project whose databases this server cannot take again.
+	CheckClone func(ctx context.Context, project int64) error
 	// Resynced runs after a resync of this server.
 	Resynced func(ctx context.Context)
 	// EngineVersion is databases.ImageVersion (package databases imports this one).
