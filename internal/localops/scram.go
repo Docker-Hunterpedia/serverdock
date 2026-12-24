@@ -21,7 +21,9 @@ func (h *handlers) scramSecret(ctx context.Context, raw json.RawMessage, _ *agen
 	}
 	// Check allows only [a-z0-9_] in the user, so it can stand in the statement.
 	out, _, code, err := h.run(ctx, a.Container, []string{"psql", "-XqtA", "-w", "-U", a.User, "-d", "template1", "-c",
-		"SELECT rolpassword FROM pg_authid WHERE rolname = '" + a.User + "'"}, nil)
+		"SELECT rolpassword FROM pg_authid WHERE rolname = '" + a.User + "'"},
+		// Set at the connection: a time limit a person set for the role would cut even a SET.
+		[]string{"PGOPTIONS=-c statement_timeout=0"})
 	if err != nil {
 		return nil, err
 	}
