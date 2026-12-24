@@ -68,7 +68,9 @@ func it6Get(t *testing.T, from, addr string) int {
 	switch {
 	case err == nil:
 		return 0
+	case strings.Contains(string(out), "bad address"): // never sent, so it says nothing about isolation
 	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		t.Logf("%s asks %s: %s", from, addr, strings.TrimSpace(string(out)))
 		return 1
 	}
 	t.Fatalf("docker exec %s wget: %v %s", from, err, out)
@@ -90,7 +92,8 @@ func it6Must(t *testing.T, from, addr string) bool {
 	}
 }
 
-// it6LinkLocal is the link-local address of the container's eth0, with the zone to ask it by.
+// it6LinkLocal is the link-local address of the container's eth0, with the zone to ask it by
+// ("%eth0": BusyBox's wget does not take the "%25" of a URL).
 func it6LinkLocal(t *testing.T, name string) string {
 	t.Helper()
 	out := ""
@@ -100,7 +103,7 @@ func it6LinkLocal(t *testing.T, name string) string {
 		for i := range f {
 			if f[i] == "inet6" && i+1 < len(f) {
 				addr, _, _ := strings.Cut(f[i+1], "/")
-				return addr + "%25eth0"
+				return addr + "%eth0"
 			}
 		}
 	}
@@ -163,8 +166,10 @@ func TestIntegrationAppNetworkIPv6Isolation(t *testing.T) {
 	probe := func(round string) {
 		t.Helper()
 		open, addrA, addrB := it6Addr(t, c), it6Addr(t, a), it6Addr(t, b)
-		if !it6Must(t, d, open) || !it6Must(t, d, it6LinkLocal(t, c)) {
-			t.Fatalf("%s: a control request failed, so the test proves nothing", round)
+		for _, addr := range []string{open, it6LinkLocal(t, c)} {
+			if !it6Must(t, d, addr) {
+				t.Fatalf("%s: the control request to %s failed, so the test proves nothing", round, addr)
+			}
 		}
 		llA, llB := it6LinkLocal(t, a), it6LinkLocal(t, b)
 		if !it6Must(t, a, addrA) || !it6Must(t, a, llA) || !it6Must(t, b, addrB) || !it6Must(t, b, llB) {
