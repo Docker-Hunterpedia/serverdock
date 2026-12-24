@@ -90,6 +90,8 @@ const (
 	KindPortUnconfirmed = "port_unconfirmed"
 	// KindPortOpenedByToken: an API token opened a port to everyone (plan 0043).
 	KindPortOpenedByToken = "port_opened_by_token"
+	// KindDatabaseAccessClosed: ServerDock removed the access to a database from outside.
+	KindDatabaseAccessClosed = "database_access_closed"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).
@@ -394,6 +396,40 @@ func (e *Engine) Wait() {
 
 // Raise queues an occurrence.
 func (e *Engine) Raise(a Alert) { e.enqueue(func(ctx context.Context) { e.raise(ctx, a) }) }
+
+// Record writes an alert in the caller's transaction, so that what it reports and the
+// report are one change. Raise sends it; SendRecorded sends one that a stop left unsent.
+func Record(ctx context.Context, tx *sql.Tx, a Alert, now time.Time) error {
+	var svc any
+	if a.Service > 0 {
+		svc = a.Service
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO alerts(key, kind, service_id, title, detail, first_at, last_at, count, quiet) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0)
+		ON CONFLICT(key) DO UPDATE SET title = excluded.title, detail = excluded.detail, service_id = excluded.service_id, last_at = excluded.last_at,
+		resolved_at = NULL, last_sent_at = NULL, send_state = NULL, digested_at = NULL`,
+		a.Key, a.Kind, svc, a.Title, a.Detail, now.Unix(), now.Unix())
+	return err
+}
+
+// SendRecorded raises the alerts of a kind that were recorded and never sent.
+func (e *Engine) SendRecorded(ctx context.Context, kind string) error {
+	if e == nil {
+		return nil
+	}
+	rows, err := e.DB.R.QueryContext(ctx, `SELECT key, ifnull(service_id, 0), title, detail FROM alerts WHERE kind = ? AND send_state IS NULL AND resolved_at IS NULL`, kind)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		a := Alert{Kind: kind}
+		if err := rows.Scan(&a.Key, &a.Service, &a.Title, &a.Detail); err != nil {
+			return err
+		}
+		e.Raise(a)
+	}
+	return rows.Err()
+}
 
 // Resolve queues the end of a condition (nothing is sent).
 func (e *Engine) Resolve(key string) { e.enqueue(func(ctx context.Context) { e.resolve(ctx, key) }) }

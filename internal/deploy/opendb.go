@@ -51,5 +51,9 @@ func (rn *run) checkOpen(ctx context.Context) {
 			_, err := tx.ExecContext(ctx, `UPDATE services SET database_open = ? WHERE id = ?`, res.OK, rn.svc.id)
 			return err
 		})
+		// Such a database is never reachable from outside (plan 0043).
+		if routes, ok := rn.r.cfg.Routes.(interface{ DatabasesChanged(context.Context) }); ok && res.OK {
+			routes.DatabasesChanged(cctx)
+		}
 	}
 }

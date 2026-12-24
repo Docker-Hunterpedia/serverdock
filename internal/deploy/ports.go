@@ -92,8 +92,12 @@ type portsState struct {
 	stopped      bool
 	alerted      bool
 
-	mu       sync.Mutex // guards problems: Needs attention must not wait for an apply
-	problems []PortProblem
+	db databasePorts
+
+	mu         sync.Mutex // guards problems: Needs attention must not wait for an apply
+	problems   []PortProblem
+	dbProblems []PortProblem
+	raw        map[int64][]int64 // database ports kept closed by raw sockets, and by whom
 }
 
 // PortProblem is a public port that needs a person. Port 0: a change is not confirmed.
@@ -102,6 +106,8 @@ type PortProblem struct {
 	Port    int
 	Service int64
 	Reason  string
+	// Database names a database whose port is closed because it could not be checked.
+	Database string
 }
 
 // PortProblems are the ports that could not be opened, or one entry for a change the
@@ -109,7 +115,7 @@ type PortProblem struct {
 func (r *Routes) PortProblems() []PortProblem {
 	r.ports.mu.Lock()
 	defer r.ports.mu.Unlock()
-	return slices.Clone(r.ports.problems)
+	return slices.Concat(r.ports.problems, r.ports.dbProblems)
 }
 
 func (r *Routes) setPortProblems(p []PortProblem) {
@@ -147,6 +153,8 @@ func (r *Routes) portsConfirm(ctx context.Context, service int64) error {
 // enablePorts makes these routes send the public ports to a.
 func (r *Routes) enablePorts(a PortsAgent) {
 	r.ports.agent, r.ports.bound, r.ports.first = a, portSendBound, portRetryFirst
+	r.ports.db.state, r.ports.db.holds = map[int64]*dbState{}, map[int64]int{}
+	r.ports.db.ctx, r.ports.db.stop = context.WithCancel(context.Background())
 	bounded := func(f func(context.Context) error) func(context.Context) error {
 		return func(ctx context.Context) error {
 			ctx, cancel := context.WithTimeout(ctx, r.ports.bound)
@@ -169,7 +177,7 @@ func (r *Routes) closeForwards(ctx context.Context) error {
 	if len(r.ports.sent) == 0 && !r.ports.unknown {
 		return nil
 	}
-	want, _, err := r.buildForwards(ctx)
+	want, _, _, err := r.buildForwards(ctx)
 	if err != nil {
 		return err
 	}
@@ -183,6 +191,7 @@ func (r *Routes) closeForwards(ctx context.Context) error {
 		f := want[i]
 		switch {
 		case f.Target == "":
+		case f.Mode != "": // a database port goes only where buildForwards says
 		case old.Target == "":
 			f.Target = ""
 		case runsAt(containers, old.Service, old.Target):
@@ -207,20 +216,24 @@ func runsAt(containers []Container, service int64, target string) bool {
 
 // sendForwards makes the agent's ports the ones the database and the containers say.
 func (r *Routes) sendForwards(ctx context.Context) error {
-	want, _, err := r.buildForwards(ctx)
+	want, _, needs, err := r.buildForwards(ctx)
 	if err != nil {
 		return err
 	}
 	again := r.ports.unknown || r.ports.resend || r.ports.retry && len(r.PortProblems()) > 0
-	if !again && slices.EqualFunc(want, r.ports.sent, sameForward) {
-		return nil
+	if again || !slices.EqualFunc(want, r.ports.sent, sameForward) {
+		if err := r.applyForwards(ctx, want, r.ports.retry); err != nil {
+			return err
+		}
 	}
-	return r.applyForwards(ctx, want, r.ports.retry)
+	r.lookAtDatabases(needs)
+	return nil
 }
 
 func sameForward(a, b agentops.PortForward) bool {
 	return a.Proto == b.Proto && a.Port == b.Port && a.Service == b.Service && a.Target == b.Target &&
-		a.Public == b.Public && slices.Equal(a.Allow, b.Allow)
+		a.Public == b.Public && slices.Equal(a.Allow, b.Allow) &&
+		a.Mode == b.Mode && slices.Equal(a.Names, b.Names) && a.Container == b.Container && a.StartedAt == b.StartedAt
 }
 
 // narrows reports whether list closes, or lets fewer connect to, a port the agent may
@@ -270,7 +283,11 @@ func (r *Routes) applyForwards(ctx context.Context, list []agentops.PortForward,
 		r.PortAlerts.Resolve(portUnconfirmedKey)
 	}
 	var problems []PortProblem
+	raw := map[int64][]int64{}
 	for i, s := range got {
+		if len(s.RawServices) > 0 && i < len(list) {
+			raw[list[i].Service] = s.RawServices
+		}
 		if s.State == agentops.PortRefused {
 			r.ports.resend = true // tried again at the next apply
 		}
@@ -279,6 +296,9 @@ func (r *Routes) applyForwards(ctx context.Context, list []agentops.PortForward,
 		}
 	}
 	r.setPortProblems(problems)
+	r.ports.mu.Lock()
+	r.ports.raw = raw
+	r.ports.mu.Unlock()
 	return nil
 }
 
@@ -314,8 +334,15 @@ func (r *Routes) retryPorts() {
 
 // StopPorts ends the retries, for a server that stops.
 func (r *Routes) StopPorts() {
+	if r.ports.db.stop != nil {
+		r.ports.db.stop()
+		defer r.ports.db.wg.Wait() // after the lock is free
+	}
 	r.lock <- struct{}{}
 	defer r.release()
+	for service := range r.ports.db.state {
+		r.dropDBState(service)
+	}
 	r.ports.stopped = true
 	if r.ports.timer != nil {
 		r.ports.timer.Stop()
@@ -397,33 +424,44 @@ func (r *Routes) syncForwards(ctx context.Context, retry bool) error {
 // buildForwards is the complete list for the agent, in a stable order, and for each closed
 // port why it has no target. A forward has a target only while the version its app serves
 // has a running container. The route lock is held and r.replicas is loaded.
-func (r *Routes) buildForwards(ctx context.Context) ([]agentops.PortForward, map[portName]string, error) {
+func (r *Routes) buildForwards(ctx context.Context) ([]agentops.PortForward, map[portName]string, []dbNeed, error) {
 	rows, err := r.db.R.QueryContext(ctx, `
 		SELECT f.proto, f.public_port, f.container_port, f.allow_json, f.public, s.id,
 		       s.public_port IS NOT NULL OR EXISTS (SELECT 1 FROM domains x WHERE x.service_id = s.id),
 		       COALESCE(s.container_port, 0),
 		       COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.container_port') END, 0),
-		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, '')
+		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, ''), f.mode, f.names_json, s.database_open, p.name || '/' || s.name
 		FROM port_forwards f JOIN services s ON s.id = f.service_id JOIN projects p ON p.id = s.project_id
 		LEFT JOIN deploys d ON d.id = s.active_deploy_id
-		WHERE f.held = 0 AND f.mode = 'plain' AND p.server_name IS NULL ORDER BY f.proto, f.public_port`)
+		WHERE f.held = 0 AND p.server_name IS NULL ORDER BY f.proto, f.public_port`)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading the public ports: %w", err)
+		return nil, nil, nil, fmt.Errorf("reading the public ports: %w", err)
 	}
 	defer rows.Close()
 	containers := r.state.snapshot()
 	list, why := []agentops.PortForward{}, map[portName]string{}
+	var needs []dbNeed
 	for rows.Next() {
 		var f agentops.PortForward
 		var port, saved, live int
 		var deploy int64
 		var allow, ip string
-		var web bool
-		if err := rows.Scan(&f.Proto, &f.Port, &port, &allow, &f.Public, &f.Service, &web, &saved, &live, &deploy, &ip); err != nil {
-			return nil, nil, err
+		var web, acceptsWrong bool
+		var mode, names, ref string
+		if err := rows.Scan(&f.Proto, &f.Port, &port, &allow, &f.Public, &f.Service, &web, &saved, &live, &deploy, &ip, &mode, &names, &acceptsWrong, &ref); err != nil {
+			return nil, nil, nil, err
 		}
 		if err := json.Unmarshal([]byte(allow), &f.Allow); err != nil {
-			return nil, nil, fmt.Errorf("reading the public ports: %w", err)
+			return nil, nil, nil, fmt.Errorf("reading the public ports: %w", err)
+		}
+		if mode != "plain" {
+			f.Mode = agentops.PortModeTLS
+			if mode == agentops.PortModePostgres {
+				f.Mode = agentops.PortModePostgres
+			}
+			if err := json.Unmarshal([]byte(names), &f.Names); err != nil {
+				return nil, nil, nil, fmt.Errorf("reading the public ports: %w", err)
+			}
 		}
 		name := portName{f.Proto, f.Port}
 		switched := 0
@@ -437,6 +475,29 @@ func (r *Routes) buildForwards(ctx context.Context) ([]agentops.PortForward, map
 			}
 		}
 		switch {
+		case f.Mode != "":
+			a := r.firstRunning(containers, f.Service, deploy, ip, "")
+			i := slices.IndexFunc(containers, func(c Container) bool {
+				return c.Service == f.Service && c.Deploy == deploy && c.IP == a && c.State == StateRunning
+			})
+			found := a != "" && i >= 0
+			var c Container
+			if found {
+				c = containers[i]
+			}
+			closed, need := r.dbTarget(&f, c, found, acceptsWrong, ref)
+			if need != nil {
+				need.addr = net.JoinHostPort(a, strconv.Itoa(port))
+				needs = append(needs, *need)
+			}
+			switch {
+			case f.Container != "":
+				f.Target = net.JoinHostPort(a, strconv.Itoa(port))
+			case closed != "":
+				why[name] = closed
+			default:
+				why[name] = reason
+			}
 		// A forward to the web port would go around the logins and protection of the app.
 		// A rollback or a saved change can make it one: it is checked at each send.
 		case f.Proto == "tcp" && web && (port == saved || port == live || port == switched):
@@ -450,7 +511,7 @@ func (r *Routes) buildForwards(ctx context.Context) ([]agentops.PortForward, map
 		}
 		list = append(list, f)
 	}
-	return list, why, rows.Err()
+	return list, why, needs, rows.Err()
 }
 
 type portName struct {

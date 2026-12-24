@@ -65,6 +65,9 @@ type Container struct {
 	State   string // running, restarting, or Docker's word (exited, created, ...)
 	IP      string // "" when it cannot be trusted
 	ImageID string
+	// StartedAt is when the container last started: a database is checked anew after
+	// every start, Docker's own restarts included.
+	StartedAt string
 }
 
 // ContainerFromInspect turns a container_inspect result into a state map entry.
@@ -83,7 +86,7 @@ func ContainerFromInspect(st agentops.ContainerState) (Container, bool) {
 	if err1 != nil || err2 != nil || svc < 1 || dep < 1 {
 		return Container{}, false
 	}
-	c := Container{ID: st.ID, Service: svc, Deploy: dep, State: st.State, ImageID: st.ImageID}
+	c := Container{ID: st.ID, Service: svc, Deploy: dep, State: st.State, ImageID: st.ImageID, StartedAt: st.StartedAt}
 	switch {
 	case st.Restarting:
 		c.State = StateRestarting
@@ -373,6 +376,9 @@ type Routes struct {
 	ProjectPool netip.Prefix
 	// PortAlerts, when set, is told about public ports that need a person.
 	PortAlerts PortAlerts
+	// DatabaseCheck asks a running database whether it may be opened to the outside (plan
+	// 0043, D). nil: none can be checked, so no database port opens.
+	DatabaseCheck func(ctx context.Context, service int64, addr string) error
 }
 
 // NewRoutes returns a Routes. Nothing is applied until Sync (or Replace-style

@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -121,8 +123,20 @@ type PortOut struct {
 	ContainerPort int      `json:"container_port"`
 	Allow         []string `json:"allow"`
 	Public        bool     `json:"public"`
-	State         string   `json:"state" doc:"open (the listener accepts), closed, held (closed since a state restore) or unknown (the server could not be asked)"`
+	State         string   `json:"state" doc:"open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked)"`
 	Reason        string   `json:"reason,omitempty" doc:"why it is not open"`
+	// Database is set for access to a database from outside.
+	Database *PortDatabaseOut `json:"database,omitempty"`
+}
+
+// PortDatabaseOut is how to connect to an opened database.
+type PortDatabaseOut struct {
+	Engine   string   `json:"engine"`
+	Names    []string `json:"names" doc:"the names of its certificate; connect to one of them"`
+	User     string   `json:"user,omitempty"`
+	DBName   string   `json:"db_name,omitempty"`
+	Password string   `json:"password_variable" doc:"the secret variable of the database service that holds the password"`
+	URL      string   `json:"url" doc:"the connection string with the password left as <password>"`
 }
 
 // PortsOut is the output of ports.list.
@@ -214,7 +228,7 @@ func registerPortActions(r *actions.Registry, d *svcDeps) {
 // only on the agent's word, to whom the agent says, and one the agent still holds after
 // it was removed is listed until it is closed.
 func (d *svcDeps) ports(ctx context.Context, service string) ([]PortOut, error) {
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT p.name || '/' || s.name, f.proto, f.public_port, f.container_port, f.allow_json, f.public, f.held, f.mode
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT p.name || '/' || s.name, f.proto, f.public_port, f.container_port, f.allow_json, f.public, f.held, f.mode, f.names_json, s.id
 		FROM port_forwards f JOIN services s ON s.id = f.service_id JOIN projects p ON p.id = s.project_id
 		ORDER BY f.proto, f.public_port`)
 	if err != nil {
@@ -223,12 +237,16 @@ func (d *svcDeps) ports(ctx context.Context, service string) ([]PortOut, error) 
 	defer rows.Close()
 	all := []PortOut{}
 	var held, database []bool
+	var names []string
+	var ids []int64
 	saved := map[portName]bool{}
 	for rows.Next() {
 		var x PortOut
 		var allow, mode string
 		var h bool
-		if err := rows.Scan(&x.Service, &x.Proto, &x.PublicPort, &x.ContainerPort, &allow, &x.Public, &h, &mode); err != nil {
+		var certNames string
+		var id int64
+		if err := rows.Scan(&x.Service, &x.Proto, &x.PublicPort, &x.ContainerPort, &allow, &x.Public, &h, &mode, &certNames, &id); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(allow), &x.Allow); err != nil {
@@ -236,9 +254,18 @@ func (d *svcDeps) ports(ctx context.Context, service string) ([]PortOut, error) 
 		}
 		saved[portName{x.Proto, x.PublicPort}] = true
 		all, held, database = append(all, x), append(held, h), append(database, mode != "plain")
+		names, ids = append(names, certNames), append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	rows.Close()
+	for i := range all {
+		if database[i] {
+			if all[i].Database, err = d.portDatabase(ctx, ids[i], names[i], all[i].PublicPort); err != nil {
+				return nil, err
+			}
+		}
 	}
 	now, serr := d.portStates(ctx)
 	out := []PortOut{}
@@ -251,12 +278,10 @@ func (d *svcDeps) ports(ctx context.Context, service string) ([]PortOut, error) 
 		s, known := now.states[name]
 		open := known && s.State == agentops.PortOpen
 		switch {
-		case open && (held[i] || database[i]):
+		case open && (held[i] || database[i] && now.why[name] != ""):
 			x.State, x.Reason = "open", "being closed: the server has not confirmed it yet"
 		case held[i]:
 			x.State, x.Reason = "held", "closed since the state was restored, until an admin confirms it"
-		case database[i]:
-			x.State, x.Reason = "closed", "database access from outside is not available yet"
 		case errors.Is(serr, ErrRoutesNotReady):
 			x.State, x.Reason = "closed", "the containers have not been listed yet since the start"
 		case errors.Is(serr, errPortsBusy):
@@ -271,6 +296,8 @@ func (d *svcDeps) ports(ctx context.Context, service string) ([]PortOut, error) 
 			x.State = "open"
 		case known && s.State == agentops.PortFailed:
 			x.State, x.Reason = "closed", "the port could not be opened ("+s.Error+"); another program may hold it"
+		case database[i] && now.checking[name]:
+			x.State, x.Reason = "checking", "the database is being checked before the port opens"
 		case known && s.State == agentops.PortRefused:
 			x.State, x.Reason = "closed", s.Error
 		case now.why[name] != "":
@@ -312,6 +339,7 @@ type portNow struct {
 	states      map[portName]agentops.PortTrace
 	why         map[portName]string // why a closed one has no target
 	unconfirmed bool                // a change has no answer yet
+	checking    map[portName]bool   // databases whose check is not finished
 }
 
 var errPortsBusy = errors.New("the public ports are being changed")
@@ -337,7 +365,13 @@ func (d *svcDeps) portStates(ctx context.Context) (portNow, error) {
 	replicas, err := replicaAddrs(ctx, r.db.R)
 	if err == nil {
 		r.replicas = replicas
-		_, now.why, err = r.buildForwards(ctx)
+		_, now.why, _, err = r.buildForwards(ctx)
+		now.checking = map[portName]bool{}
+		for _, st := range r.ports.db.state {
+			if st.verdict == dbChecking {
+				now.checking[portName{"tcp", st.port}] = true
+			}
+		}
 	}
 	now.unconfirmed = r.ports.unknown
 	r.release()
@@ -374,7 +408,7 @@ func (d *svcDeps) portService(ctx context.Context, ref string) (svcRow, error) {
 	case remote:
 		return svcRow{}, actions.Conflict("public ports are not available for apps on another server")
 	case database:
-		return svcRow{}, actions.Conflict("a managed database or its pooler is not opened as a port of an app; database access from outside is not available yet")
+		return svcRow{}, actions.Conflict("a managed database is opened with database access from outside, not as a port of an app")
 	case isStatic(ctx, d.DB.R, cur.id):
 		return svcRow{}, actions.Conflict("a static site has no port to open")
 	}
@@ -611,4 +645,39 @@ func sshPorts(root fs.FS) []int {
 		out = []int{22}
 	}
 	return out
+}
+
+// portDatabase is how to connect to an opened database. It never holds the password.
+func (d *svcDeps) portDatabase(ctx context.Context, service int64, names string, port int) (*PortDatabaseOut, error) {
+	out := &PortDatabaseOut{}
+	if err := json.Unmarshal([]byte(names), &out.Names); err != nil {
+		return nil, err
+	}
+	creds, err := databaseCreds(ctx, d.DB, d.Box, service)
+	if err != nil {
+		if creds.engine == "" {
+			return nil, err
+		}
+		out.Engine = creds.engine
+		return out, nil // its variables cannot be read: the port is still listed
+	}
+	out.Engine, out.User, out.DBName, out.Password = creds.engine, creds.user, creds.dbName, creds.passVar
+	if len(out.Names) > 0 {
+		out.URL = databaseURL(creds, net.JoinHostPort(out.Names[0], strconv.Itoa(port)))
+	}
+	return out, nil
+}
+
+// databaseURL is the connection string a client uses, with the password left out.
+func databaseURL(c dbCreds, at string) string {
+	user := url.PathEscape(c.user)
+	switch c.engine {
+	case "postgres":
+		return "postgres://" + user + ":<password>@" + at + "/" + url.PathEscape(c.dbName) + "?sslmode=verify-full&sslrootcert=serverdock-ca.pem&require_auth=scram-sha-256"
+	case "redis":
+		return "rediss://:<password>@" + at
+	case "mongodb":
+		return "mongodb://" + user + ":<password>@" + at + "/?tls=true&tlsCAFile=serverdock-ca.pem&authSource=admin"
+	}
+	return "clickhouse://" + user + ":<password>@" + at + "/" + url.PathEscape(c.dbName) + "?secure=true"
 }
