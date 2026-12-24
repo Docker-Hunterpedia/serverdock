@@ -54,6 +54,7 @@ type UpgradeCheckOut struct {
 	Problems []string `json:"problems"`
 	Losses   []string `json:"losses" doc:"what would not come along; databases.upgrade needs every line in acknowledged"`
 	TriedAt  string   `json:"tried_at,omitempty" doc:"when a try of this version last passed, within the last 7 days"`
+	Try      *RestoreTestOut `json:"try,omitempty" doc:"the newest try of this version, whatever its state; absent: never tried"`
 }
 
 func (d *Deps) upgradeOps() (UpgradeOps, error) {
@@ -184,6 +185,9 @@ func (d *Deps) upgradeCheck(ctx context.Context, in UpgradeCheckIn) (UpgradeChec
 		problem("not enough disk space: about %d MB are needed for the new copy of the data and %d MB are free", need>>20, si.DockerRootFreeBytes>>20)
 	}
 	if out.TriedAt, err = d.triedAt(ctx, info.ServiceID, to.Version); err != nil {
+		return out, err
+	}
+	if out.Try, err = d.newestTest(ctx, `engine_version = ?`, info.ServiceID, to.Version); err != nil {
 		return out, err
 	}
 	return out, nil

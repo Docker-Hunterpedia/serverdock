@@ -142,6 +142,19 @@ func TestUpgradeTry(t *testing.T) {
 	if at := g.upgradeCheck().TriedAt; at == "" {
 		t.Fatal("the passed try is not shown")
 	}
+	if try := g.upgradeCheck().Try; try == nil || try.State != "passed" {
+		t.Fatal("the try's result is not shown:", try)
+	}
+	// A try that did not pass is shown too, with its reason.
+	if _, err := g.st.W.Exec(`UPDATE restore_tests SET state = 'failed', detail = 'it did not load'`); err != nil {
+		t.Fatal(err)
+	}
+	if out := g.upgradeCheck(); out.Try == nil || out.Try.State != "failed" || out.Try.Detail != "it did not load" || out.TriedAt != "" {
+		t.Fatalf("%+v", out)
+	}
+	if _, err := g.st.W.Exec(`UPDATE restore_tests SET state = 'passed'`); err != nil {
+		t.Fatal(err)
+	}
 	g.now = g.now.Add(TryValid + time.Minute)
 	if at := g.upgradeCheck().TriedAt; at != "" {
 		t.Fatal("a try of more than 7 days ago still counts:", at)

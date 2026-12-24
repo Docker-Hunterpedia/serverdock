@@ -471,11 +471,16 @@ func (d *Deps) settleTests(ctx context.Context, since time.Time) {
 	}
 }
 
-// lastTest is the newest restore test of a database, nil when there was none.
+// lastTest is the newest restore test of a database, nil when there was none. A try of an
+// upgrade is not one: upgrade_check reports it.
 func (d *Deps) lastTest(ctx context.Context, service int64) (*RestoreTestOut, error) {
+	return d.newestTest(ctx, `engine_version IS NULL`, service)
+}
+
+func (d *Deps) newestTest(ctx context.Context, where string, service int64, args ...any) (*RestoreTestOut, error) {
 	var t RestoreTestOut
 	err := d.DB.R.QueryRowContext(ctx, `SELECT id, COALESCE(backup_id, 0), state, COALESCE(detail, ''), started_at, COALESCE(finished_at, '')
-		FROM restore_tests WHERE service_id = ? AND engine_version IS NULL ORDER BY id DESC LIMIT 1`, service).Scan(&t.ID, &t.Backup, &t.State, &t.Detail, &t.StartedAt, &t.FinishedAt)
+		FROM restore_tests WHERE service_id = ? AND `+where+` ORDER BY id DESC LIMIT 1`, append([]any{service}, args...)...).Scan(&t.ID, &t.Backup, &t.State, &t.Detail, &t.StartedAt, &t.FinishedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

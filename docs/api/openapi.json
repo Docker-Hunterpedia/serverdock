@@ -5981,6 +5981,42 @@
           "tried_at": {
             "description": "when a try of this version last passed, within the last 7 days",
             "type": "string"
+          },
+          "try": {
+            "additionalProperties": false,
+            "description": "the newest try of this version, whatever its state; absent: never tried",
+            "properties": {
+              "backup": {
+                "description": "the backup that was tested; absent when its record is gone",
+                "type": "integer"
+              },
+              "detail": {
+                "description": "what was read back, such as 42 tables, or why the test failed. Never what the database printed",
+                "type": "string"
+              },
+              "finished_at": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "state": {
+                "description": "running, passed, failed or not_run (it could not start or was cut off, so it says nothing about the backup)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "started_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
