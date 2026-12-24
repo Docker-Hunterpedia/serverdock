@@ -473,7 +473,7 @@ func validInput(name string) string {
 		return `{"id":1,"name":"n"}`
 	case "backups.schedule_set":
 		return `{"service":"p/x","schedule":"@daily"}`
-	case "backups.list", "backups.run", "backups.test_restore":
+	case "backups.list", "backups.run", "backups.test_restore", "databases.upgrade_check", "databases.upgrade_try":
 		return `{"service":"p/x"}`
 	case "backups.restore":
 		return `{"service":"p/x","backup":1}`

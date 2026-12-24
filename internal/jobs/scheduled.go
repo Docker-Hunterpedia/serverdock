@@ -71,6 +71,8 @@ const RestoreTestJobTimeoutS = 40 * 60
 type RestoreTestPayload struct {
 	Service int64 `json:"service"`
 	Backup  int64 `json:"backup"`
+	// Version, when set, makes it the try of an upgrade to that version (plan 0042, D).
+	Version string `json:"version,omitempty"`
 }
 
 const restoreTestPendingSQL = `SELECT EXISTS (SELECT 1 FROM jobs WHERE state IN ('queued', 'running') AND lock_key = '` + RestoreTestLockKey + `'

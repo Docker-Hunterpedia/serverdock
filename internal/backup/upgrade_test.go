@@ -1,0 +1,169 @@
+package backup
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+)
+
+// upgradeOps adds what an upgrade asks of the agent to the fake.
+type upgradeOps struct {
+	*fakeOps
+	check    agentops.DBCheckResult
+	checked  []agentops.DBCheckArgs
+	pulled   []string
+	pullErr  error
+	diskFree int64
+}
+
+const newImage = "sha256:" + "cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34"
+
+func (f *upgradeOps) DBCheck(_ context.Context, a agentops.DBCheckArgs) (agentops.DBCheckResult, error) {
+	f.checked = append(f.checked, a)
+	return f.check, nil
+}
+
+func (f *upgradeOps) ImagePull(_ context.Context, ref string, _ time.Duration, _ func(agentops.PullProgress)) (agentops.PullResult, error) {
+	f.pulled = append(f.pulled, ref)
+	return agentops.PullResult{ImageID: newImage}, f.pullErr
+}
+
+func (f *upgradeOps) ServerInfo(context.Context) (agent.ServerInfoResult, json.RawMessage, error) {
+	return agent.ServerInfoResult{DockerRootFreeBytes: f.diskFree}, nil, nil
+}
+
+func upgradeRig(t *testing.T) (*rig, *upgradeOps, *[]tested) {
+	t.Helper()
+	g, heard := testRig(t, "postgres")
+	g.st.W.Exec(`UPDATE databases SET engine_version = '17'`)
+	ops := &upgradeOps{fakeOps: g.ops, check: agentops.DBCheckResult{OK: true}, diskFree: 100 << 30}
+	g.deps.Ops = ops
+	return g, ops, heard
+}
+
+func (g *rig) upgradeCheck() UpgradeCheckOut {
+	g.t.Helper()
+	out, err := g.call(admin(), "databases.upgrade_check", map[string]any{"service": "shop/db"})
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return out.(UpgradeCheckOut)
+}
+
+func TestUpgradeCheck(t *testing.T) {
+	g, ops, _ := upgradeRig(t)
+	g.bucketTarget()
+	ops.check.Roles = []string{"boss"}
+	out := g.upgradeCheck()
+	if out.From != "17" || out.To != "18" || out.Image != "postgres:18.7-alpine" || len(out.Problems) != 0 || out.TriedAt != "" ||
+		len(out.Losses) != 1 || out.Losses[0] != "user or role: boss" {
+		t.Fatalf("%+v", out)
+	}
+	// db_check got the live variables; the password is in none of the answer.
+	raw, _ := json.Marshal(out)
+	pw := ""
+	for _, e := range ops.checked[0].Env.Get() {
+		if v, ok := strings.CutPrefix(e, "POSTGRES_PASSWORD="); ok {
+			pw = v
+		}
+	}
+	if pw == "" || len(ops.checked[0].Env.Get()) != 3 || strings.Contains(string(raw), pw) {
+		t.Fatal(ops.checked, string(raw))
+	}
+}
+
+func TestUpgradeCheckProblems(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(g *rig, ops *upgradeOps)
+		want   string
+	}{
+		"wrong password": {func(_ *rig, o *upgradeOps) { o.check = agentops.DBCheckResult{Detail: "refused"} }, "stored password does not work"},
+		"disk too small": {func(_ *rig, o *upgradeOps) { o.diskFree = 1 << 20 }, "not enough disk space"},
+		"disk unknown":   {func(_ *rig, o *upgradeOps) { o.diskFree = agent.FreeUnknown }, "cannot be read"},
+		"not our image": {func(g *rig, _ *upgradeOps) {
+			// A later deploy of another image (a snapshot itself cannot be changed).
+			if _, err := g.st.W.Exec(`INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, committed_at)
+				SELECT 8, 1, 2, kind, json_set(snapshot_json, '$.image_ref', 'postgres:17'), status, actor_kind, actor_id, created_at, committed_at FROM deploys WHERE id = 7`); err != nil {
+				panic(err)
+			}
+			g.st.W.Exec(`UPDATE services SET active_deploy_id = 8`)
+		}, "only ServerDock's own image"},
+		"not live": {func(g *rig, _ *upgradeOps) { g.st.W.Exec(`UPDATE services SET active_deploy_id = NULL`) }, "deploy it first"},
+		"no target": {func(g *rig, _ *upgradeOps) {
+			g.st.W.Exec(`UPDATE backup_targets SET removed_at = 'x', secret = NULL, is_default = 0, state_archives = 0`)
+		}, "backup target"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, ops, _ := upgradeRig(t)
+			g.bucketTarget()
+			c.change(g, ops)
+			if out := g.upgradeCheck(); len(out.Problems) != 1 || !strings.Contains(out.Problems[0], c.want) {
+				t.Fatalf("%q", out.Problems)
+			}
+		})
+	}
+}
+
+func TestUpgradeTry(t *testing.T) {
+	g, ops, heard := upgradeRig(t)
+	try := func() (QueuedOut, error) {
+		out, err := g.call(admin(), "databases.upgrade_try", map[string]any{"service": "shop/db"})
+		if err != nil {
+			return QueuedOut{}, err
+		}
+		return out.(QueuedOut), nil
+	}
+	q, err := try()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := try(); err == nil || !strings.Contains(err.Error(), "already queued") {
+		t.Fatal(err)
+	}
+	ops.count = 3
+	if err := g.runJob(q.Job); err != nil {
+		t.Fatal(err)
+	}
+	g.st.W.Exec(`UPDATE jobs SET state = 'succeeded', finished_at = 'x' WHERE id = ?`, q.Job)
+	if len(ops.pulled) != 1 || ops.pulled[0] != "postgres:18.7-alpine" || ops.starts[len(ops.starts)-1].ImageID != newImage {
+		t.Fatal(ops.pulled, ops.starts)
+	}
+	// It is the upgrade's try: not the database's restore test, and no alert.
+	if l := g.lastTest(); l.State != "" || len(*heard) != 0 {
+		t.Fatal(l, *heard)
+	}
+	g.bucketTarget()
+	if at := g.upgradeCheck().TriedAt; at == "" {
+		t.Fatal("the passed try is not shown")
+	}
+	g.now = g.now.Add(TryValid + time.Minute)
+	if at := g.upgradeCheck().TriedAt; at != "" {
+		t.Fatal("a try of more than 7 days ago still counts:", at)
+	}
+}
+
+func TestUpgradeRefused(t *testing.T) {
+	g, _, _ := upgradeRig(t)
+	for version, want := range map[string]string{"18": "newest", "": "not known"} {
+		g.st.W.Exec(`UPDATE databases SET engine_version = NULLIF(?, '')`, version)
+		for _, a := range []string{"databases.upgrade_check", "databases.upgrade_try"} {
+			if _, err := g.call(admin(), a, map[string]any{"service": "shop/db"}); err == nil || !strings.Contains(err.Error(), want) {
+				t.Error(a, version, err)
+			}
+		}
+	}
+	g.st.W.Exec(`UPDATE databases SET engine_version = '17'`)
+	g.st.W.Exec(`UPDATE backups SET engine_version = '18'`)
+	if _, err := g.call(admin(), "databases.upgrade_try", map[string]any{"service": "shop/db"}); err == nil || !strings.Contains(err.Error(), "no verified backup of version 17") {
+		t.Error(err)
+	}
+	if _, err := g.call(actions.TokenActor("r", actions.RoleAdmin, actions.ScopeRead), "databases.upgrade_check", map[string]any{"service": "shop/db"}); err == nil {
+		t.Error("a read token signed in to the database")
+	}
+}
