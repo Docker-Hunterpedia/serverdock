@@ -65,6 +65,9 @@ type Container struct {
 	State   string // running, restarting, or Docker's word (exited, created, ...)
 	IP      string // "" when it cannot be trusted
 	ImageID string
+	// StartedAt is when the container last started: a database is checked anew after
+	// every start, Docker's own restarts included.
+	StartedAt string
 }
 
 // ContainerFromInspect turns a container_inspect result into a state map entry.
@@ -83,7 +86,7 @@ func ContainerFromInspect(st agentops.ContainerState) (Container, bool) {
 	if err1 != nil || err2 != nil || svc < 1 || dep < 1 {
 		return Container{}, false
 	}
-	c := Container{ID: st.ID, Service: svc, Deploy: dep, State: st.State, ImageID: st.ImageID}
+	c := Container{ID: st.ID, Service: svc, Deploy: dep, State: st.State, ImageID: st.ImageID, StartedAt: st.StartedAt}
 	switch {
 	case st.Restarting:
 		c.State = StateRestarting
@@ -373,6 +376,12 @@ type Routes struct {
 	ProjectPool netip.Prefix
 	// PortAlerts, when set, is told about public ports that need a person.
 	PortAlerts PortAlerts
+	// DatabaseCheck asks a running database whether it may be opened to the outside (plan
+	// 0043, D). nil: none can be checked, so no database port opens.
+	DatabaseCheck func(ctx context.Context, service int64, addr string) error
+	// PrepareDatabaseCA makes or reads the certificate authority of database ports,
+	// before the first one is saved.
+	PrepareDatabaseCA func() error
 }
 
 // NewRoutes returns a Routes. Nothing is applied until Sync (or Replace-style
@@ -619,8 +628,9 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	// Plan 0043: forwards that are gone close before a route may take their port.
 	// Neither call fails the apply: a service without a forward cannot fail by one. Whoever
 	// is about to move or stop a container asks portsConfirm for its own service.
-	if err := r.portsBefore(ctx); err != nil {
-		r.log.Warn("public ports could not be closed", "err", err.Error())
+	closeErr := r.portsBefore(ctx)
+	if closeErr != nil {
+		r.log.Warn("public ports could not be closed", "err", closeErr.Error())
 	}
 	// Plan 0040: the policies, then the routes, then what the routes no longer need.
 	after, err := r.pushGuards(ctx)
@@ -634,6 +644,9 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	}
 	if err == nil {
 		after(ctx)
+	}
+	// After a send that failed, a second would only cost its bound again: the retry has it.
+	if err == nil && closeErr == nil {
 		// A retry of the routes also tries the ports that could not be opened.
 		r.ports.retry = retry
 		perr := r.portsAfter(ctx)

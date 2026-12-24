@@ -859,3 +859,37 @@ func TestATokensBackupsAreTenMinutesApart(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A database open to the outside is held closed while its data is replaced; when it
+// cannot be, nothing is restored (plan 0043, D).
+func TestARestoreHoldsTheDatabaseClosed(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.target()
+	out, _ := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	g.runJob(out.(QueuedOut).Job)
+	restore := func() error {
+		q, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.runJob(q.(QueuedOut).Job)
+	}
+	var during []string
+	g.deps.HoldDatabase = func(context.Context, int64) (func(), error) {
+		during = append(during, fmt.Sprint("held after ", len(g.ops.restores)))
+		return func() { during = append(during, fmt.Sprint("released after ", len(g.ops.restores))) }, nil
+	}
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(during, ", ") != "held after 0, released after 1" {
+		t.Fatal(during)
+	}
+	g.deps.HoldDatabase = func(context.Context, int64) (func(), error) {
+		return nil, errors.New("the port could not be closed")
+	}
+	if err := restore(); err == nil || !strings.Contains(err.Error(), "nothing was restored: the port could not be closed") || len(g.ops.restores) != 1 {
+		t.Fatal(err, len(g.ops.restores))
+	}
+}

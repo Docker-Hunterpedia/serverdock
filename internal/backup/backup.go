@@ -61,6 +61,9 @@ type Deps struct {
 
 	DB  *store.Store
 	Box *secretbox.Box
+	// HoldDatabase closes a database's outside access while a restore replaces its data
+	// (plan 0043, D); nil: there is none.
+	HoldDatabase func(ctx context.Context, service int64) (release func(), err error)
 	// OpenWrapped opens a backup's wrapped data key; nil: Box.Open. The server sets it so that a backup
 	// made before a master key re-key opens with the retired key (plan 0033 D7).
 	OpenWrapped func(aad string, wrapped []byte) ([]byte, error)

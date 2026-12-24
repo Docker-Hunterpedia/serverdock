@@ -152,6 +152,16 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 		finish("failed", "nothing was restored: "+r.clean(pp, err))
 		return runOut{Restore: rid, State: "failed"}, err
 	}
+	// The restored data may hold other users: closed until the database was checked again.
+	if d.HoldDatabase != nil {
+		release, herr := d.HoldDatabase(ctx, p.Service)
+		if herr != nil {
+			msg := "nothing was restored: " + herr.Error()
+			finish("failed", msg)
+			return runOut{Restore: rid, State: "failed"}, errors.New(msg)
+		}
+		defer release()
+	}
 	_, err = d.Ops.BackupRestore(ctx, agentops.BackupArgs{Container: pp.container, Service: p.Service, Target: from.Args, Key: b.key,
 		DataKey: base64.StdEncoding.EncodeToString(dataKey), Dump: spec, DumpBytes: b.dump, DumpSHA256: b.sha, RawBytes: b.raw})
 	if err != nil {

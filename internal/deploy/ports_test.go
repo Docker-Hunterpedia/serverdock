@@ -25,11 +25,14 @@ type fakeForwarder struct {
 	each  func([]agentops.PortForward)
 
 	sendFails, hang, refuse bool
+	calls                   int
+	raw                     []int64 // containers with raw sockets keep a database port closed
 }
 
 func (f *fakeForwarder) PortsApply(ctx context.Context, list []agentops.PortForward, _ bool) ([]agentops.PortStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
 	if f.hang {
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -44,6 +47,9 @@ func (f *fakeForwarder) PortsApply(ctx context.Context, list []agentops.PortForw
 	out := []agentops.PortStatus{}
 	for _, x := range list {
 		s := agentops.PortStatus{Proto: x.Proto, Port: x.Port, State: cmp.Or(f.state, agentops.PortOpen)}
+		if f.raw != nil && x.Mode != "" && x.Target != "" {
+			s.State, s.RawServices = agentops.PortRefused, f.raw
+		}
 		if f.refuse {
 			s.State, s.Error = agentops.PortRefused, "the address is not a running container of the app"
 		}

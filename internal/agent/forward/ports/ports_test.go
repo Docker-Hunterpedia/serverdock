@@ -1,6 +1,8 @@
 package ports
 
 import (
+	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -8,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/portca"
 )
 
 // A port is reported open only when it is bound, a failed one is tried again on request,
@@ -51,5 +54,30 @@ func TestApplyReportsWhatIsReallyOpen(t *testing.T) {
 	}
 	if !slices.Equal(opened, []bool{true, false}) {
 		t.Error(opened)
+	}
+}
+
+// A certificate authority that cannot be read closes the database's port only, with the
+// reason; the app's port opens.
+func TestABrokenCAStopsOnlyTheDatabasePort(t *testing.T) {
+	s := New(Options{CA: func() (*portca.CA, error) { return nil, errors.New("ca.pem is empty") }})
+	t.Cleanup(s.Close)
+	free := func() int {
+		l, err := net.Listen("tcp", ":0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		return l.Addr().(*net.TCPAddr).Port
+	}
+	target := "10.250.0.2:5432"
+	targets := []netip.Prefix{netip.MustParsePrefix("10.250.0.0/16")}
+	got, err := s.Apply([]agentops.PortForward{
+		{Proto: "tcp", Port: free(), Target: target, Allow: []string{"192.0.2.0/24"}, Mode: agentops.PortModePostgres, Names: []string{"db"},
+			Verify: func(context.Context) error { return nil }},
+		{Proto: "tcp", Port: free(), Target: target, Public: true},
+	}, nil, targets, false)
+	if err != nil || got[0].State != agentops.PortFailed || got[0].Error == "" || got[1].State != agentops.PortOpen {
+		t.Fatal(got, err)
 	}
 }

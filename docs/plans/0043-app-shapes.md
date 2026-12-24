@@ -260,7 +260,7 @@ New ops, local-only: `site_put {service, deploy, image_id, dir}`, `site_remove`,
 - **One `ports_apply` inside an apply of the routes has 5 seconds**; the confirmation before a container is stopped keeps the caller's time.
 - **While a change is unconfirmed** it is sent again with a back-off (5 s to 5 min; no timer otherwise), `ports.list` shows what the agent enforces, and a close or a narrowing raises a loud alert. A port that could not be opened is a line of Needs attention.
 - **The agent applies closures and narrowing before it asks Docker**, with the targets and refused ranges it last checked. A bad entry gets its own result. The whole project pool is refused, also for networks made later, and the list is sent again after a project network is made.
-- **A held port is held for everybody:** `ports.set` says "confirm it first". A token that opens a port to everyone raises a notice. The refusal alert is quiet.
+- **A held port is held for everybody:** `ports.set` says "confirm it first". A token that opens or widens a port raises a notice each time. The refusal alert is quiet.
 
 ### Ports of an app
 
@@ -309,7 +309,7 @@ Off by default. The database is not restarted and its configuration is not chang
 | Unfinished handshakes | – | 5 per port, 2 per address |
 | UDP clients per port; per address | 256; 32 | – |
 
-- **Over all ports** an address (IPv6: per /64) holds at most **64** TCP connections, and the last **100** of the 300 app places go only to a port that holds fewer than 32, so that idle connections on a few ports do not lock the other apps out. With every place taken, a port that holds fewer than 32 takes the longest idle connection of the port that holds the most. When every UDP place or a port's is taken, a client gives way, first of those that never answered back, then the one longest silent; a port with fewer than 64 takes from one with more.
+- **Over all ports** an address (IPv6: per /64) holds at most **64** TCP connections, and the last **100** of the 300 app places go only to a port that holds fewer than 32, so that idle connections on a few ports do not lock the other apps out. With every place taken, a port that holds fewer than 32 takes the longest idle connection of the address that holds the most, if that address holds at least 2 more than the newcomer's; a newcomer whose address holds nothing may else take from the port that holds the most. When every UDP place or a port's is taken, a client gives way: the longest silent of all; where that one answered back and sent something within the last second, or at least 64 never answered back, the longest silent of those that never did. A client that answered back and sent within the last second is never dropped, so where nobody may give way the newcomer is refused. A port with fewer than 64 takes from one with more.
 - **The form and the guide say:** visitors behind one shared address (a proxy, an office, a mobile carrier) share its cap: 32 connections on one app port and 64 over all ports (10 on a database port).
 - **A large buffer** is taken back from a connection that has moved less than 64 KiB in 10 s and has nothing queued, when another needs it.
 - In all: 300 TCP connections of apps, 1,024 UDP clients, and **100 database connections counted on their own**, so busy app ports can't block them. **One deadline of 10 s** covers the time until TLS is done; dialing and every write have their own.

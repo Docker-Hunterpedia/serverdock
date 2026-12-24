@@ -797,6 +797,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 	registerProcessActions(r, d)
 	registerStaticActions(r, d)
 	registerPortActions(r, d)
+	registerDatabaseAccess(r, d)
 	registerDeployCommandActions(r, d)
 	registerFileActions(r, d)
 	registerSiteActions(r, d)

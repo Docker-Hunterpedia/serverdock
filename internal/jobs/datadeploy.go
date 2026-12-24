@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 )
 
 // A data deploy (plan 0042) switches the data a service runs on: a switch, an upgrade or an
@@ -103,6 +104,15 @@ func (s *Store) EnqueueDataDeploy(ctx context.Context, n NewDataDeploy) (Enqueue
 		}
 		if busy > 0 {
 			return ErrServiceBusy
+		}
+		// A switch of data can bring back old users with old passwords (plan 0043): not
+		// while the database can be reached from outside.
+		var outside bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM port_forwards WHERE service_id = ? AND mode <> 'plain')`, n.ServiceID).Scan(&outside); err != nil {
+			return err
+		}
+		if outside {
+			return actions.Conflict("database access from outside is open for this database: close the access first; the other data may let old users with old passwords in")
 		}
 		if n.InTx != nil {
 			if err := n.InTx(ctx, tx); err != nil {

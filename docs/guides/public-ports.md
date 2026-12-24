@@ -1,0 +1,79 @@
+# Public ports and database access from outside
+
+A service on a domain goes through the proxy. A public port does not: it forwards TCP or UDP
+straight to the app, without the proxy's logins and protection. Open one only for what cannot
+use a domain, and prefer a list of addresses to "everyone".
+
+## Ports of an app
+
+Open them under the service's settings, or with `ports.set`; close them with `ports.close`.
+
+- Every deploy cuts the open connections of the port, and so does a restart of ServerDock.
+  Clients must reconnect.
+- Visitors behind one shared address (a proxy, an office, a mobile carrier) share its limit:
+  32 connections on one port and 64 over all ports.
+- There are 300 places for app connections. When all are taken, an idle connection can be cut
+  to let another app or visitor in.
+- About 400 stalled connections put the whole host's TCP memory under pressure, so other
+  sites get slower too.
+- A port that another program holds stays closed until you set it again. Ports 32768 to 60999
+  are also used by outgoing connections.
+
+### Known limits under attack
+
+- An attacker with hundreds of addresses (one IPv6 /48 is enough) on about 10 ports can cut
+  most quiet TCP connections once all places are taken.
+- On UDP, a client that answered and sent something within the last second is never dropped.
+  A flood of forged senders can still cut up to 64 clients that were silent for longer.
+- 8 or more real addresses can hold every place of one UDP port and keep new clients out.
+
+## Database access from outside
+
+PostgreSQL, Redis, MongoDB and ClickHouse databases can be reached over TLS from a list of
+addresses (never from everyone). MySQL cannot yet. Only a signed-in administrator with a fresh
+two-factor code can open it; API tokens cannot. The password must have at least 20 characters.
+
+Before the port opens, ServerDock signs in without a password and with a wrong one, and both
+must be refused. It checks again after every start of the database's container, after a
+restore and after a data switch. Changes made inside a running database (new users, a changed
+`pg_hba.conf`, Redis ACL) stay unseen until the next of these checks. A database that lets
+such a sign-in in has its access removed, and you are told.
+
+While access is open:
+
+- Changes that run something with the database's password (command, variables, files, source,
+  another image, promote, every rollback, deploy commands, one-off and scheduled tasks) need a
+  signed-in administrator with a fresh code.
+- Upgrades of the database, their undo and data switches are refused: close the access first.
+- A deploy of the same image tag by a token with write scope is still allowed, although the
+  registry may have moved the tag. Pin a digest if that matters.
+- After a restore that failed or was cut off, the port opens again once the check passes, even
+  though the data may be only half restored. Look at the database before you rely on it.
+
+### The certificate authority
+
+Download it on the database page (`serverdock-ca.pem`). Give it to the client only; do not
+install it into the system's trust store. Never switch certificate checking off
+(`sslmode=require`, `--insecure`, `tlsInsecure`, `verificationMode` none): then anyone on the
+way can read the password.
+
+| Engine | How the client gets the file |
+|---|---|
+| PostgreSQL | `sslrootcert=serverdock-ca.pem` is in the connection string (libpq 16 or later) |
+| Redis | `redis-cli --tls --cacert serverdock-ca.pem`; libraries that read the string use `ssl_ca_certs` |
+| MongoDB | `tlsCAFile=serverdock-ca.pem` is in the connection string |
+| ClickHouse | `clickhouse-client --config-file client.xml`, see below |
+
+ClickHouse's connection string cannot name the file. `client.xml`:
+
+```xml
+<config><openSSL><client>
+  <caConfig>serverdock-ca.pem</caConfig>
+  <loadDefaultCAFile>false</loadDefaultCAFile>
+  <verificationMode>strict</verificationMode>
+  <invalidCertificateHandler><name>RejectCertificateHandler</name></invalidCertificateHandler>
+</client></openSSL></config>
+```
+
+There is no rotation of the authority. To replace it, delete `ports-ca/ca.pem` in ServerDock's
+data folder, restart ServerDock and give your clients the new file.

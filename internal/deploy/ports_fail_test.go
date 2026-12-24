@@ -84,7 +84,7 @@ func TestAnUnconfirmedChangeIsShownAsItIs(t *testing.T) {
 	if err := g.r.SyncPorts(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
-	if l := must[PortsOut](g, "ports.list", m{}).Ports; len(l) != 0 || !slices.Equal(al.resolved, []string{portUnconfirmedKey}) || len(g.r.PortProblems()) != 0 {
+	if l := must[PortsOut](g, "ports.list", m{}).Ports; len(l) != 0 || !slices.Equal(al.resolved, []string{openedByTokenKey("tcp", 5000), PortUnconfirmedKey}) || len(g.r.PortProblems()) != 0 {
 		t.Fatal(l, al.resolved, g.r.PortProblems())
 	}
 }

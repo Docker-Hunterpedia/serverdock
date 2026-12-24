@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -121,8 +123,21 @@ type PortOut struct {
 	ContainerPort int      `json:"container_port"`
 	Allow         []string `json:"allow"`
 	Public        bool     `json:"public"`
-	State         string   `json:"state" doc:"open (the listener accepts), closed, held (closed since a state restore) or unknown (the server could not be asked)"`
+	State         string   `json:"state" doc:"open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked)"`
 	Reason        string   `json:"reason,omitempty" doc:"why it is not open"`
+	// Database is set for access to a database from outside.
+	Database *PortDatabaseOut `json:"database,omitempty"`
+}
+
+// PortDatabaseOut is how to connect to an opened database.
+type PortDatabaseOut struct {
+	Engine   string   `json:"engine"`
+	Names    []string `json:"names" doc:"the names of its certificate; connect to one of them"`
+	User     string   `json:"user,omitempty"`
+	DBName   string   `json:"db_name,omitempty"`
+	Password string   `json:"password_variable" doc:"the secret variable of the database service that holds the password"`
+	URL      string   `json:"url" doc:"the connection string with the password left as <password>"`
+	CAUsage  string   `json:"ca_usage" doc:"how this engine's client is given the CA file (databases.access_ca)"`
 }
 
 // PortsOut is the output of ports.list.
@@ -176,15 +191,7 @@ func registerPortActions(r *actions.Registry, d *svcDeps) {
 			return fmt.Sprintf("%s to=%d ranges=%d public=%t", in.ref().target(), in.ContainerPort, len(in.Allow), in.Public)
 		},
 		Execute: func(ctx context.Context, c actions.Call, in PortSetIn) (PortChangeOut, error) {
-			out, err := d.setPort(ctx, in)
-			// An opened port outlives the token that opened it: say so.
-			if err == nil && in.Public && c.Actor.Kind() != actions.KindUser && d.Routes.PortAlerts != nil {
-				d.Routes.PortAlerts.Raise(alerts.Alert{Key: fmt.Sprintf("%s:%s:%d", alerts.KindPortOpenedByToken, in.Proto, in.PublicPort),
-					Kind: alerts.KindPortOpenedByToken, Event: true, ServiceRef: in.Service,
-					Title:  fmt.Sprintf("An API token opened %s port %d to everyone", in.Proto, in.PublicPort),
-					Detail: fmt.Sprintf("The port of %s stays open until it is closed, also when the token is revoked.", in.Service)})
-			}
-			return out, err
+			return d.setPort(ctx, c, in)
 		},
 	})
 	actions.Register(r, actions.Def[PortRefIn, PortChangeOut]{
@@ -214,7 +221,7 @@ func registerPortActions(r *actions.Registry, d *svcDeps) {
 // only on the agent's word, to whom the agent says, and one the agent still holds after
 // it was removed is listed until it is closed.
 func (d *svcDeps) ports(ctx context.Context, service string) ([]PortOut, error) {
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT p.name || '/' || s.name, f.proto, f.public_port, f.container_port, f.allow_json, f.public, f.held, f.mode
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT p.name || '/' || s.name, f.proto, f.public_port, f.container_port, f.allow_json, f.public, f.held, f.mode, f.names_json, s.id
 		FROM port_forwards f JOIN services s ON s.id = f.service_id JOIN projects p ON p.id = s.project_id
 		ORDER BY f.proto, f.public_port`)
 	if err != nil {
@@ -223,12 +230,16 @@ func (d *svcDeps) ports(ctx context.Context, service string) ([]PortOut, error) 
 	defer rows.Close()
 	all := []PortOut{}
 	var held, database []bool
+	var names []string
+	var ids []int64
 	saved := map[portName]bool{}
 	for rows.Next() {
 		var x PortOut
 		var allow, mode string
 		var h bool
-		if err := rows.Scan(&x.Service, &x.Proto, &x.PublicPort, &x.ContainerPort, &allow, &x.Public, &h, &mode); err != nil {
+		var certNames string
+		var id int64
+		if err := rows.Scan(&x.Service, &x.Proto, &x.PublicPort, &x.ContainerPort, &allow, &x.Public, &h, &mode, &certNames, &id); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(allow), &x.Allow); err != nil {
@@ -236,9 +247,18 @@ func (d *svcDeps) ports(ctx context.Context, service string) ([]PortOut, error) 
 		}
 		saved[portName{x.Proto, x.PublicPort}] = true
 		all, held, database = append(all, x), append(held, h), append(database, mode != "plain")
+		names, ids = append(names, certNames), append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	rows.Close()
+	for i := range all {
+		if database[i] {
+			if all[i].Database, err = d.portDatabase(ctx, ids[i], names[i], all[i].PublicPort); err != nil {
+				return nil, err
+			}
+		}
 	}
 	now, serr := d.portStates(ctx)
 	out := []PortOut{}
@@ -251,12 +271,10 @@ func (d *svcDeps) ports(ctx context.Context, service string) ([]PortOut, error) 
 		s, known := now.states[name]
 		open := known && s.State == agentops.PortOpen
 		switch {
-		case open && (held[i] || database[i]):
+		case open && (held[i] || database[i] && now.why[name] != ""):
 			x.State, x.Reason = "open", "being closed: the server has not confirmed it yet"
 		case held[i]:
 			x.State, x.Reason = "held", "closed since the state was restored, until an admin confirms it"
-		case database[i]:
-			x.State, x.Reason = "closed", "database access from outside is not available yet"
 		case errors.Is(serr, ErrRoutesNotReady):
 			x.State, x.Reason = "closed", "the containers have not been listed yet since the start"
 		case errors.Is(serr, errPortsBusy):
@@ -271,6 +289,8 @@ func (d *svcDeps) ports(ctx context.Context, service string) ([]PortOut, error) 
 			x.State = "open"
 		case known && s.State == agentops.PortFailed:
 			x.State, x.Reason = "closed", "the port could not be opened ("+s.Error+"); another program may hold it"
+		case database[i] && now.checking[name]:
+			x.State, x.Reason = "checking", "the database is being checked before the port opens"
 		case known && s.State == agentops.PortRefused:
 			x.State, x.Reason = "closed", s.Error
 		case now.why[name] != "":
@@ -312,6 +332,7 @@ type portNow struct {
 	states      map[portName]agentops.PortTrace
 	why         map[portName]string // why a closed one has no target
 	unconfirmed bool                // a change has no answer yet
+	checking    map[portName]bool   // databases whose check is not finished
 }
 
 var errPortsBusy = errors.New("the public ports are being changed")
@@ -337,7 +358,13 @@ func (d *svcDeps) portStates(ctx context.Context) (portNow, error) {
 	replicas, err := replicaAddrs(ctx, r.db.R)
 	if err == nil {
 		r.replicas = replicas
-		_, now.why, err = r.buildForwards(ctx)
+		_, now.why, _, err = r.buildForwards(ctx)
+		now.checking = map[portName]bool{}
+		for _, st := range r.ports.db.state {
+			if st.verdict == dbChecking {
+				now.checking[portName{"tcp", st.port}] = true
+			}
+		}
 	}
 	now.unconfirmed = r.ports.unknown
 	r.release()
@@ -374,14 +401,13 @@ func (d *svcDeps) portService(ctx context.Context, ref string) (svcRow, error) {
 	case remote:
 		return svcRow{}, actions.Conflict("public ports are not available for apps on another server")
 	case database:
-		return svcRow{}, actions.Conflict("a managed database or its pooler is not opened as a port of an app; database access from outside is not available yet")
-	case isStatic(ctx, d.DB.R, cur.id):
-		return svcRow{}, actions.Conflict("a static site has no port to open")
+		return svcRow{}, actions.Conflict("a managed database is opened with database access from outside, not as a port of an app")
 	}
-	return cur, nil
+	// A site has no port; what cannot be read is not taken for an app.
+	return cur, refuseStatic(ctx, d.DB.R, cur.id)
 }
 
-func (d *svcDeps) setPort(ctx context.Context, in PortSetIn) (PortChangeOut, error) {
+func (d *svcDeps) setPort(ctx context.Context, c actions.Call, in PortSetIn) (PortChangeOut, error) {
 	cur, err := d.portService(ctx, in.Service)
 	if err != nil {
 		return PortChangeOut{}, err
@@ -400,6 +426,7 @@ func (d *svcDeps) setPort(ctx context.Context, in PortSetIn) (PortChangeOut, err
 	if err != nil {
 		return PortChangeOut{}, err
 	}
+	widened := false
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		var owner int64
 		var id sql.NullInt64
@@ -442,6 +469,9 @@ func (d *svcDeps) setPort(ctx context.Context, in PortSetIn) (PortChangeOut, err
 		if forwards+1 > agentops.MaxPortForwards || ranges+len(allow) > agentops.MaxPortRanges {
 			return actions.Conflict("a server has at most %d public ports and %d address ranges in all", agentops.MaxPortForwards, agentops.MaxPortRanges)
 		}
+		if widened, err = widens(ctx, tx, id, in.ContainerPort, allow, in.Public); err != nil {
+			return err
+		}
 		now := d.Now().Unix()
 		if id.Valid {
 			_, err = tx.ExecContext(ctx, `UPDATE port_forwards SET container_port = ?, allow_json = ?, public = ?, updated_at = ? WHERE id = ?`,
@@ -455,18 +485,65 @@ func (d *svcDeps) setPort(ctx context.Context, in PortSetIn) (PortChangeOut, err
 	if err != nil {
 		return PortChangeOut{}, err
 	}
+	// Told as soon as it is saved: from here on the port opens, whether or not the caller
+	// waits for the answer. An opened port outlives the token that opened it.
+	if widened && c.Actor.Kind() != actions.KindUser && d.Routes.PortAlerts != nil {
+		d.Routes.PortAlerts.Raise(alerts.Alert{Key: openedByTokenKey(in.Proto, in.PublicPort), Kind: alerts.KindPortOpenedByToken,
+			Event: true, Every: true, ServiceRef: in.Service,
+			Title:  fmt.Sprintf("An API token opened %s port %d", in.Proto, in.PublicPort),
+			Detail: fmt.Sprintf("Container port %d of %s is open to %s until the port is closed, also when the token is revoked.", in.ContainerPort, in.Service, whoMay(in.Public, allow))})
+	}
 	return d.applyPort(ctx, in.ref())
+}
+
+func openedByTokenKey(proto string, port int) string {
+	return fmt.Sprintf("%s:%s:%d", alerts.KindPortOpenedByToken, proto, port)
+}
+
+// widens reports whether the saved forward id lets in more than it did: it is new, goes to
+// another port of the app, or names addresses that no range it had holds.
+func widens(ctx context.Context, q queryer, id sql.NullInt64, containerPort int, allow []string, public bool) (bool, error) {
+	if !id.Valid {
+		return true, nil
+	}
+	var port int
+	var saved string
+	var everyone bool
+	if err := q.QueryRowContext(ctx, `SELECT container_port, allow_json, public FROM port_forwards WHERE id = ?`, id).Scan(&port, &saved, &everyone); err != nil {
+		return false, err
+	}
+	var had []string
+	if err := json.Unmarshal([]byte(saved), &had); err != nil {
+		return false, err
+	}
+	if port != containerPort || public && !everyone {
+		return true, nil
+	}
+	if everyone {
+		return false, nil
+	}
+	return slices.ContainsFunc(allow, func(a string) bool {
+		p := netip.MustParsePrefix(a) // portRanges made it
+		return !slices.ContainsFunc(had, func(h string) bool {
+			x, err := netip.ParsePrefix(h)
+			return err == nil && x.Bits() <= p.Bits() && x.Contains(p.Addr())
+		})
+	}), nil
 }
 
 // applyPort sends the change and says what became of the port.
 func (d *svcDeps) applyPort(ctx context.Context, ref PortRefIn) (PortChangeOut, error) {
-	d.ensureRoutes(ctx)
-	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), portApplyBound)
+	// The change is saved: a caller that hangs up neither stops it nor turns it into a
+	// failure in the audit log.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*portApplyBound)
 	defer cancel()
+	d.ensureRoutes(ctx)
+	actx, stop := context.WithTimeout(ctx, portApplyBound)
+	defer stop()
 	serr := d.Routes.SyncPorts(actx, true)
 	out := PortChangeOut{Applied: serr == nil, Port: PortOut{Service: ref.Service, Proto: ref.Proto, PublicPort: ref.PublicPort, State: "closed", Allow: []string{}}}
 	if serr != nil {
-		out.Notice = "saved, but the server has not confirmed it; it is sent again with the next change"
+		out.Notice = "saved, but the server has not confirmed it; it is tried again by itself"
 		d.Log.Warn("the public ports could not be applied", "err", serr.Error())
 	}
 	list, err := d.ports(ctx, ref.Service)
@@ -488,6 +565,16 @@ func (d *svcDeps) closePort(ctx context.Context, in PortRefIn) (PortChangeOut, e
 	}
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		// Database access is closed by databases.close_access (and here too: closing is safe).
+		var database bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM port_forwards WHERE service_id = ? AND proto = ? AND public_port = ? AND mode <> 'plain')`,
+			cur.id, in.Proto, in.PublicPort).Scan(&database); err != nil {
+			return err
+		}
+		if database {
+			if err := markClosing(ctx, tx, cur.id); err != nil {
+				return err
+			}
+		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM port_forwards WHERE service_id = ? AND proto = ? AND public_port = ?`, cur.id, in.Proto, in.PublicPort)
 		if err != nil {
 			return err
@@ -500,9 +587,12 @@ func (d *svcDeps) closePort(ctx context.Context, in PortRefIn) (PortChangeOut, e
 	if err != nil {
 		return PortChangeOut{}, err
 	}
+	if d.Routes.PortAlerts != nil {
+		d.Routes.PortAlerts.Resolve(openedByTokenKey(in.Proto, in.PublicPort))
+	}
 	out, err := d.applyPort(ctx, in)
 	if err == nil && !out.Applied && out.Port.State != "open" {
-		out.Port.State, out.Notice = "unknown", "removed, but the server has not confirmed that the port is closed; it is sent again with the next change, and a restart of ServerDock closes it"
+		out.Port.State, out.Notice = "unknown", "removed, but the server has not confirmed that the port is closed; it is tried again by itself, and a restart of ServerDock closes it"
 	}
 	return out, err
 }
@@ -611,4 +701,59 @@ func sshPorts(root fs.FS) []int {
 		out = []int{22}
 	}
 	return out
+}
+
+// portDatabase is how to connect to an opened database. It never holds the password.
+func (d *svcDeps) portDatabase(ctx context.Context, service int64, names string, port int) (*PortDatabaseOut, error) {
+	out := &PortDatabaseOut{}
+	if err := json.Unmarshal([]byte(names), &out.Names); err != nil {
+		return nil, err
+	}
+	creds, err := databaseCreds(ctx, d.DB, d.Box, service)
+	if err != nil {
+		if creds.engine == "" {
+			return nil, err
+		}
+		out.Engine, out.CAUsage = creds.engine, caUsage(creds.engine)
+		return out, nil // its variables cannot be read: the port is still listed
+	}
+	out.Engine, out.User, out.DBName, out.Password = creds.engine, creds.user, creds.dbName, creds.passVar
+	out.CAUsage = caUsage(creds.engine)
+	if len(out.Names) > 0 {
+		out.URL = databaseURL(creds, net.JoinHostPort(out.Names[0], strconv.Itoa(port)))
+	}
+	return out, nil
+}
+
+// caUsage is how each engine's client is given the CA file. Checked against the real
+// clients; none of them may be told to skip the check instead.
+func caUsage(engine string) string {
+	switch engine {
+	case "postgres":
+		return "The string names it (sslrootcert=serverdock-ca.pem): keep the file where the client runs, or put its full path there."
+	case "redis":
+		return "redis-cli needs --tls --cacert serverdock-ca.pem; libraries that read the string use its ssl_ca_certs."
+	case "mongodb":
+		return "The string names it (tlsCAFile=serverdock-ca.pem): keep the file where the client runs, or put its full path there."
+	}
+	return "The string cannot name it. Give clickhouse-client --config-file with a file that sets openSSL.client.caConfig to serverdock-ca.pem and verificationMode to strict."
+}
+
+// DatabaseURL is the connection string shown for an opened database; the password is never
+// in it.
+func DatabaseURL(engine, userName, dbName, at string) string {
+	return databaseURL(dbCreds{engine: engine, user: userName, dbName: dbName}, at)
+}
+
+func databaseURL(c dbCreds, at string) string {
+	user := url.PathEscape(c.user)
+	switch c.engine {
+	case "postgres":
+		return "postgres://" + user + ":<password>@" + at + "/" + url.PathEscape(c.dbName) + "?sslmode=verify-full&sslrootcert=serverdock-ca.pem&require_auth=scram-sha-256"
+	case "redis":
+		return "rediss://default:<password>@" + at + "?ssl_ca_certs=serverdock-ca.pem"
+	case "mongodb":
+		return "mongodb://" + user + ":<password>@" + at + "/?tls=true&tlsCAFile=serverdock-ca.pem&authSource=admin"
+	}
+	return "clickhouse://" + user + ":<password>@" + at + "/" + url.PathEscape(c.dbName) + "?secure"
 }

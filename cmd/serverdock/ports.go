@@ -1,12 +1,18 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
+	"net"
+	"sync"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/forward/ports"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
+	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
+	"github.com/Docker-Hunterpedia/serverdock/internal/portca"
 )
 
 // forwarderMemory is the forwarder's worst case of heap and stacks (plan 0043, "Memory"):
@@ -43,11 +49,69 @@ func refusalAlert(proto string, port int) alerts.Alert {
 func portAttention(problems []deploy.PortProblem) []housekeeping.AttentionOut {
 	out := []housekeeping.AttentionOut{}
 	for _, p := range problems {
-		a := housekeeping.AttentionOut{Code: "port_unconfirmed", Severity: "warning", Link: "/", Text: "A change of the public ports is not confirmed by the server. It is tried again."}
-		if p.Port != 0 {
-			a.Code, a.Text = "port_closed", fmt.Sprintf("Public %s port %d could not be opened: %s. Set it again to retry.", p.Proto, p.Port, p.Reason)
+		a := housekeeping.AttentionOut{Code: "port_unconfirmed", Severity: "warning", Link: "/services", Text: "A change of the public ports is not confirmed by the server. It is tried again."}
+		switch {
+		case p.Unchecked:
+			a.Code, a.Text = "database_unchecked", fmt.Sprintf("Access to %s from outside is closed: it could not be checked (%s). It is checked again.", p.App, p.Reason)
+			a.Link = "/databases/" + p.App + "#access"
+		case p.Port != 0:
+			of := ""
+			if p.App != "" {
+				of = " of " + p.App
+				a.Link = "/services/" + p.App + "/settings#ports"
+				if p.Database {
+					a.Link = "/databases/" + p.App + "#access"
+				}
+			}
+			a.Code, a.Text = "port_closed", fmt.Sprintf("Public %s port %d%s could not be opened: %s. Set it again to retry.", p.Proto, p.Port, of, p.Reason)
 		}
 		out = append(out, a)
 	}
 	return out
+}
+
+// portAlerts gives the routes their alerts. At a start no port is open, so an unconfirmed
+// change of before the restart, which is only an open row now, is resolved.
+func portAlerts(ctx context.Context, routes *deploy.Routes, engine *alerts.Engine, log *slog.Logger) {
+	routes.PortAlerts = engine
+	engine.Resolve(deploy.PortUnconfirmedKey)
+	// Access that was removed just before a stop: its alert was recorded and not sent.
+	if err := engine.SendRecorded(ctx, alerts.KindDatabaseAccessClosed); err != nil && log != nil {
+		log.Warn("alerts: a recorded alert could not be sent", "err", err.Error())
+	}
+}
+
+// databaseCA is this install's database CA, made at the first use. cert is its
+// certificate, nil before there is one.
+func databaseCA(data string) (get func() (*portca.CA, error), cert func() ([]byte, error)) {
+	var mu sync.Mutex
+	var ca *portca.CA
+	get = func() (*portca.CA, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if ca != nil {
+			return ca, nil
+		}
+		c, err := portca.Open(data)
+		if err == nil {
+			ca = c
+		}
+		return c, err
+	}
+	cert = func() ([]byte, error) {
+		if !portca.Exists(data) {
+			return nil, nil
+		}
+		c, err := get()
+		if err != nil {
+			return nil, err
+		}
+		return c.CertPEM(), nil
+	}
+	return get, cert
+}
+
+// refusalChecks are the engines' checks, over the path the forwarder takes to a container.
+func refusalChecks(ctx context.Context, engine, addr, user, dbName, password string) error {
+	return databases.CheckRefused(ctx, (&net.Dialer{}).DialContext, databases.Access{Engine: engine, Addr: addr, User: user, DBName: dbName, Password: password})
 }

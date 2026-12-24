@@ -2,10 +2,10 @@ package deploy
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"testing"
 
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
@@ -18,20 +18,20 @@ import (
 // The whole way of one setting (plan 0040): the admin's own proxy as stored reaches the
 // address the running proxy gives the app, through the hub's send and the real guard ops.
 func TestAStoredProxyReachesTheAppsVisitorAddress(t *testing.T) {
-	free := func() string {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer l.Close()
-		return l.Addr().String()
-	}
 	dir, err := os.MkdirTemp("", "visitor") // certmagic may still write while the test ends
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	ap := proxy.NewApplier(proxy.Config{DataDir: dir, Listen: free(), Edge: &proxy.Edge{HTTPSListen: free()}})
+	// The proxy refuses port 0: ports outside the range the kernel hands out, so that no
+	// connection of another test can be given one before the proxy binds it.
+	plain := lowPort(t, "127.0.0.1")
+	secure := lowPort(t, "127.0.0.1")
+	for secure == plain {
+		secure = lowPort(t, "127.0.0.1")
+	}
+	at := func(p int) string { return "127.0.0.1:" + strconv.Itoa(p) }
+	ap := proxy.NewApplier(proxy.Config{DataDir: dir, Listen: at(plain), Edge: &proxy.Edge{HTTPSListen: at(secure)}})
 	if err := ap.Start(); err != nil {
 		t.Fatal(err)
 	}

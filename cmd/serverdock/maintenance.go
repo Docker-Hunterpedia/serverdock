@@ -520,7 +520,7 @@ func (m *maintenance) statusRaw(ctx context.Context) (housekeeping.MaintenanceOu
 	// This server's own app network has IPv6 and failed a check at this start (plan 0043, E);
 	// an enrolled server's warning is on its own row.
 	if st := m.appIPv6.Load(); st != nil && st.On && st.Reason != "" {
-		out.Attention = append(out.Attention, housekeeping.AttentionOut{Code: "app_ipv6", Severity: "warning", Text: st.Reason})
+		out.Attention = append(out.Attention, housekeeping.AttentionOut{Code: "app_ipv6", Severity: "warning", Link: "/servers/local", Text: st.Reason})
 	}
 	out.Attention = append(out.Attention, bindRootAttention(m.bindRoots)...)
 	out.Attention = append(out.Attention, backupRootAttention(m.backupRoots)...)

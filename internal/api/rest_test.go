@@ -393,6 +393,10 @@ func validInput(name string) string {
 		return `{"service":"p/x","public_port":9000}`
 	case "ports.set":
 		return `{"service":"p/x","proto":"tcp","public_port":9000,"container_port":80,"public":true}`
+	case "databases.open_access":
+		return `{"service":"p/x","public_port":9000,"allow":["192.0.2.1"],"names":["db.example.com"]}`
+	case "databases.close_access":
+		return `{"service":"p/x"}`
 	case "ports.close", "ports.confirm", "ports.activity":
 		return `{"service":"p/x","proto":"tcp","public_port":9000}`
 	case "services.delete_result":
@@ -616,7 +620,7 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 403
 					case "t.limited":
 						want = 429
-					case "domains.check", "certificates.get":
+					case "domains.check", "certificates.get", "databases.access_ca":
 						want = 503 // the fixture has no checker or domain store: an authorised call says "unavailable"
 					case "ports.activity":
 						want = 404 // the fixture has no forwarded port

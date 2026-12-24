@@ -585,15 +585,10 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		if err := tokenRules(tx, imageRef, publicPort, containerPort, cur); err != nil {
 			return err
 		}
-		// Running another image than the live one (plan 0043, "While access is open").
-		var live string
-		if err := tx.QueryRowContext(ctx, `SELECT ifnull((SELECT d.image_id FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?), '')`, r.id).Scan(&live); err != nil {
+		// Any rollback while a database is open (plan 0043): an older version brings its
+		// variables, files and command with it, the image aside.
+		if err := accessGate(ctx, tx, c, r.id, d.Now()); err != nil {
 			return err
-		}
-		if live != src.imageID.String {
-			if err := accessGate(ctx, tx, c, r.id, d.Now()); err != nil {
-				return err
-			}
 		}
 		return swapGate(tx, imageRef)
 	})

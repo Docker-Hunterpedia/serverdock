@@ -61,6 +61,9 @@ type Deps struct {
 	// DatabaseAccess says whether a database of this server may be reached from outside
 	// (plan 0043, D); the server's own agent only.
 	DatabaseAccess func(context.Context) (bool, error)
+	// DatabaseCA returns the certificate of the database CA, nil before there is one;
+	// the server's own agent only.
+	DatabaseCA func() ([]byte, error)
 	// Forwarder opens the public ports (plan 0043, D); the server's own agent only.
 	Forwarder Forwarder
 	// ProjectPool is the range project networks are made from: its addresses may never

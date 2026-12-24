@@ -175,7 +175,7 @@ func (m *Manager) take(p *port, peer netip.Addr) (ticket, result) {
 		open = len(p.clients)
 	}
 	if open >= cl.perPort || e.conns >= cl.perAddr || *total >= most &&
-		!(tcp && !p.f.Database && open < smallPort && m.displace(open)) {
+		!(tcp && !p.f.Database && open < smallPort && m.displace(open, who)) {
 		return ticket{}, refusedLimit
 	}
 	if p.f.Database {
@@ -227,10 +227,13 @@ func (m *Manager) give(t *ticket) {
 	t.e = nil
 }
 
-// replace drops a UDP client to make a place for a new one of p: the longest silent of
-// those that never answered back, as forged senders never do, else the longest silent. Of p
-// itself when p has all it may or holds its share, else of a port that holds more than its
-// share. Manager.mu is held.
+// replace drops a UDP client to make a place for a new one of p: of p itself when p has
+// all it may or holds its share, else of a port that holds more than its share. A client
+// that answered back and sent something within the last second is never dropped: it would
+// come straight back, and a small flood would go on ending live sessions. The longest silent
+// goes; where that one is live, or a share's worth never answered back, as forged senders
+// never do, the longest silent of those. With none, the newcomer is refused. Manager.mu is
+// held.
 func (m *Manager) replace(p *port) {
 	from := []*port{p}
 	if len(p.clients) < udpShare {
@@ -246,45 +249,81 @@ func (m *Manager) replace(p *port) {
 			}
 		}
 	}
-	var of *port
-	var oldest *udpClient
+	var of, unheard *port
+	var oldest, silent *udpClient
+	forged := 0
 	for _, x := range from {
 		for _, c := range x.clients {
-			if oldest == nil || !c.confirmed && oldest.confirmed || c.confirmed == oldest.confirmed && c.last.Before(oldest.last) {
+			if oldest == nil || c.last.Before(oldest.last) {
 				of, oldest = x, c
+			}
+			if c.confirmed {
+				continue
+			}
+			if forged++; silent == nil || c.last.Before(silent.last) {
+				unheard, silent = x, c
 			}
 		}
 	}
-	if oldest != nil {
+	if forged >= udpShare || unheard != nil && time.Since(oldest.last) < time.Second {
+		of, oldest = unheard, silent
+	}
+	if oldest != nil && (!oldest.confirmed || time.Since(oldest.last) >= time.Second) {
 		m.dropClient(of, oldest)
 	}
 }
 
-// displace frees one app place for a port that holds open connections: with every place
-// taken, the longest idle connection of the port holding the most goes, if that port holds
-// clearly more. Idle connections on many ports so do not lock the next app out. Manager.mu
-// is held.
-func (m *Manager) displace(open int) bool {
+// displace frees one app place for a port that holds few, when every place is taken: the
+// longest idle connection of the address that holds the most goes, if it holds at least 2
+// more than the newcomer's address. A newcomer whose address holds nothing may else take
+// from the port that holds the most. So idle connections on many ports do not lock the next
+// app out, and a few addresses cannot end other people's. Manager.mu is held.
+func (m *Manager) displace(open int, who netip.Addr) bool {
+	type holder struct {
+		n    int
+		idle *conn // the longest idle one
+	}
+	longer := func(a, b *conn) bool { return b == nil || a.moved.Load() < b.moved.Load() }
+	by := map[netip.Addr]holder{}
 	var big *port
 	for _, x := range m.ports {
-		if x.f.Proto == TCP && !x.f.Database && len(x.conns) > open+1 && (big == nil || len(x.conns) > len(big.conns)) {
+		if x.f.Proto != TCP || x.f.Database {
+			continue
+		}
+		for c := range x.conns {
+			if c.dead {
+				continue
+			}
+			h := by[group(c.peer)]
+			if h.n++; longer(c, h.idle) {
+				h.idle = c
+			}
+			by[group(c.peer)] = h
+		}
+		if len(x.conns) > open+1 && (big == nil || len(x.conns) > len(big.conns)) {
 			big = x
 		}
 	}
-	if big == nil {
-		return false
+	mine := by[who].n
+	var most holder
+	for _, h := range by {
+		if h.n >= mine+2 && (h.n > most.n || h.n == most.n && longer(h.idle, most.idle)) {
+			most = h
+		}
 	}
-	var idle *conn
-	for c := range big.conns {
-		if !c.dead && (idle == nil || c.moved.Load() < idle.moved.Load()) {
-			idle = c
+	idle := most.idle
+	if idle == nil && mine == 0 && big != nil {
+		for c := range big.conns {
+			if !c.dead && longer(c, idle) {
+				idle = c
+			}
 		}
 	}
 	if idle == nil {
 		return false
 	}
 	idle.cut()
-	delete(big.conns, idle)
+	delete(idle.ticket.p.conns, idle)
 	m.give(&idle.ticket) // at once: finish finds nothing left to give
 	m.giveBack(idle)
 	return true

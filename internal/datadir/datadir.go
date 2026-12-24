@@ -79,7 +79,7 @@ func check(dir string, st fs.FileInfo, euid int) error {
 // "agent.token" is the shared agent token of earlier releases (removed in plan 0031 D13); the
 // file may still exist after an upgrade, and it stays a secret until it is deleted.
 func SecretPaths() []string {
-	return []string{"keys/", "keys/retired/", "pki/", "caddy/", "setup-token", "agent.token", "backups/", "run/tunnel/"}
+	return []string{"keys/", "keys/retired/", "pki/", "caddy/", "setup-token", "agent.token", "backups/", "run/tunnel/", "ports-ca/"}
 }
 
 // MaxSocketPath is the longest path a unix socket can have on Linux.

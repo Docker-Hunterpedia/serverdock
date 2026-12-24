@@ -136,6 +136,14 @@ func (h *handlers) taskBegin(ctx context.Context, raw json.RawMessage, _ *agent.
 }
 
 func (h *handlers) beginTask(ctx context.Context, op, id string) (any, error) {
+	info, err := h.Docker.ContainerInspect(ctx, id)
+	if err != nil {
+		return nil, h.fail(ctx, op, err)
+	}
+	if err := h.portsMayStart(ctx, info); err != nil {
+		h.discard(context.WithoutCancel(ctx), id)
+		return nil, err
+	}
 	if err := h.Docker.ContainerStart(ctx, id); err != nil {
 		// Nothing ran (the program is not in the image, say): leave nothing behind.
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)

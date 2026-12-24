@@ -60,6 +60,10 @@ type Forward struct {
 	// deadline; ctx ends with it and when the connection is cut.
 	Database  bool
 	Handshake func(ctx context.Context, c net.Conn) (net.Conn, error)
+	// Verify, when set, is asked once the target is dialled and before a byte goes to
+	// it: an error ends the connection. A database uses it to refuse a container that
+	// was started again since it was checked (plan 0043, D).
+	Verify func(ctx context.Context) error
 }
 
 // Config is the complete list: what it does not name is closed.

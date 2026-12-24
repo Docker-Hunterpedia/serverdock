@@ -339,7 +339,8 @@ func versionNumber(ctx context.Context, q rowQuerier, service, id int64) (int, e
 // fail turns an internal failure into what the caller may see.
 func (e *envActions) fail(err error, op string) error {
 	var ue *actions.UserError
-	if errors.As(err, &ue) {
+	var denied *actions.DeniedError
+	if errors.As(err, &ue) || errors.As(err, &denied) {
 		return err
 	}
 	e.Log.Error("env: "+op+" failed", "err", fmt.Sprintf("%T", err)) // the type only: nothing here may carry a value
