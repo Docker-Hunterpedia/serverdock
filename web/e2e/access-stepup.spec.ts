@@ -59,6 +59,9 @@ for (const tab of ['', '/environment', '/settings']) {
 		await form.getByRole('button', { name: 'Deploy' }).click();
 		await expect(code(page)).toContainText('to deploy another image of shop/api');
 		await expect(code(page)).toHaveCount(1);
+		// Its field is its own: two code dialogs on one page would share the label.
+		await expect(code(page).getByLabel('Code from your authenticator')).toBeFocused();
+		await expect(page.locator('#stepup-code')).toHaveCount(1);
 		await code(page).getByRole('button', { name: 'Cancel' }).click();
 		await expect(form).toContainText('No code was entered, so nothing was deployed.');
 		await expect(form.getByRole('textbox')).toHaveValue('ghcr.io/x/api:2');

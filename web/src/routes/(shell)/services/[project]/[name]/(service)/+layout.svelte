@@ -47,9 +47,19 @@
 	ctx.focusAlert = () => alerts?.focus();
 	ctx.redeploy = () => void redeploy();
 	// Deploy is offered on every tab; a tab without a code dialog of its own uses this one.
+	// It is there only while it asks: two of them on one page would share their ids.
 	let stepUp: StepUpDialog | undefined = $state();
+	let asking = $state(false);
 	onMount(() => {
-		setStepUpFallback((why, verb) => stepUp!.ask(why, verb));
+		setStepUpFallback(async (why, verb) => {
+			asking = true;
+			await tick();
+			try {
+				return await stepUp!.ask(why, verb);
+			} finally {
+				asking = false;
+			}
+		});
 		return () => setStepUpFallback(undefined);
 	});
 
@@ -302,7 +312,7 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 <FormDialog bind:this={formDialog} />
-<StepUpDialog bind:this={stepUp} />
+{#if asking}<StepUpDialog bind:this={stepUp} />{/if}
 
 {#if ctx.notFound}
 	<PageHeading>Service not found</PageHeading>
