@@ -234,7 +234,18 @@ type Registry struct {
 	// every caller (the system invoker included): the M7b update closes writes before
 	// it takes its rollback snapshot (plan 0010 D6).
 	writesClosed atomic.Pointer[func() bool]
+
+	// guard, when set, can refuse any action that is not a read, after the policy allowed it
+	// and before it runs.
+	guard atomic.Pointer[Guard]
 }
+
+// Guard refuses an action for what it would change: in is the action's decoded input. Its error
+// is the action's.
+type Guard func(ctx context.Context, name string, in any) error
+
+// SetGuard installs the guard. It must be cheap: it sees every action that is not a read.
+func (r *Registry) SetGuard(g Guard) { r.guard.Store(&g) }
 
 // ErrWritesClosed is the message of an action refused while writes are closed.
 const ErrWritesClosed = "ServerDock is updating itself, so changes are refused until it has restarted. Try again in a minute."
@@ -730,6 +741,15 @@ func (r *Registry) invoke(ctx context.Context, actor Actor, executor, name strin
 		run = func(ctx context.Context) (Result, error) {
 			out, err := p.exec(ctx, call)
 			return Result{Out: out}, markExec(err)
+		}
+	}
+	if g := r.guard.Load(); g != nil && act.risk != RiskRead {
+		guarded := run
+		run = func(ctx context.Context) (Result, error) {
+			if err := (*g)(ctx, act.name, p.input); err != nil {
+				return Result{}, markExec(err)
+			}
+			return guarded(ctx)
 		}
 	}
 	if act.risk == RiskRead && !act.sensitive && !act.auditRead {

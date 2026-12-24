@@ -244,7 +244,7 @@ func Register(r *actions.Registry, d *Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[ConfirmedIn, EnqueueOut]{
-		Name: ActionReboot, Summary: "Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. Needs fresh two-factor sign-in and the server's name as the confirmation.",
+		Name: ActionReboot, Summary: "Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. A MongoDB 8 database does not start on Linux 6.19 to 7.0.13. Needs fresh two-factor sign-in and the server's name as the confirmation.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: target,
 		Execute: func(ctx context.Context, c actions.Call, _ ConfirmedIn) (EnqueueOut, error) {
 			return d.enqueue(ctx, c, checks.UpdateReboot, "")

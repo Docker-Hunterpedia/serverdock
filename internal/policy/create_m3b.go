@@ -87,6 +87,30 @@ func checkLimits(hc map[string]any, ex *ExactCreate) error {
 	return nil
 }
 
+// NetRaw is the capability every app, task and database container is made without: all
+// apps share one bridge, and with raw sockets one could pose as another on it (plan 0043, D).
+const NetRaw = "NET_RAW"
+
+// checkCapDrop accepts exactly ["NET_RAW"] or nothing. The control plane leaves it out
+// only for an agent without noraw/1, whose check would refuse the field.
+func checkCapDrop(hc map[string]any, ex *ExactCreate) error {
+	raw, present := hc["CapDrop"]
+	if !present {
+		if ex != nil && ex.NoRaw {
+			return errors.New("HostConfig.CapDrop must be NET_RAW")
+		}
+		return nil
+	}
+	arr, ok := raw.([]any)
+	if !ok || len(arr) != 1 || arr[0] != NetRaw {
+		return errors.New("HostConfig.CapDrop may only be [NET_RAW]")
+	}
+	if ex != nil && !ex.NoRaw {
+		return errors.New("HostConfig.CapDrop is not expected")
+	}
+	return nil
+}
+
 func checkSecurityOpt(hc map[string]any, ex *ExactCreate) error {
 	raw, present := hc["SecurityOpt"]
 	if !present {

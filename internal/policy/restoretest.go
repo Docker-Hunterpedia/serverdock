@@ -88,7 +88,7 @@ func checkRestoreTestHost(v any, exp RestoreTestExpect) error {
 	if !ok {
 		return errors.New("HostConfig must be an object")
 	}
-	if err := keysOf(hc, "HostConfig", []string{"RestartPolicy", "LogConfig", "NetworkMode", "PidsLimit", "Memory", "MemorySwap", "SecurityOpt", "CpuShares", "OomScoreAdj"}, nil); err != nil {
+	if err := keysOf(hc, "HostConfig", []string{"RestartPolicy", "LogConfig", "NetworkMode", "PidsLimit", "Memory", "MemorySwap", "SecurityOpt", "CapDrop", "CpuShares", "OomScoreAdj"}, nil); err != nil {
 		return err
 	}
 	if rp, ok := hc["RestartPolicy"].(map[string]any); !ok || len(rp) != 1 || rp["Name"] != "no" {
@@ -119,6 +119,9 @@ func checkRestoreTestHost(v any, exp RestoreTestExpect) error {
 	}
 	if so, ok := hc["SecurityOpt"].([]any); !ok || len(so) != 1 || so[0] != noNewPrivileges {
 		return errors.New("HostConfig.SecurityOpt must be [no-new-privileges:true]")
+	}
+	if cd, ok := hc["CapDrop"].([]any); !ok || len(cd) != 1 || cd[0] != NetRaw {
+		return errors.New("HostConfig.CapDrop must be [NET_RAW]")
 	}
 	return nil
 }

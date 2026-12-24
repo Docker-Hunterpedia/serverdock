@@ -20,7 +20,7 @@ func restoreTestTree() map[string]any {
 			"RestartPolicy": map[string]any{"Name": "no"},
 			"LogConfig":     map[string]any{"Type": "none", "Config": map[string]any{}},
 			"NetworkMode":   "none", "PidsLimit": PidsLimit, "Memory": 256 << 20, "MemorySwap": 256 << 20,
-			"SecurityOpt": []any{"no-new-privileges:true"}, "CpuShares": 128, "OomScoreAdj": 1000,
+			"SecurityOpt": []any{"no-new-privileges:true"}, "CapDrop": []any{"NET_RAW"}, "CpuShares": 128, "OomScoreAdj": 1000,
 		},
 		"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{}},
 	}
@@ -89,6 +89,8 @@ func TestRestoreTestBody(t *testing.T) {
 		"swap":                   {host("MemorySwap", -1), "memory limit"},
 		"another process limit":  {host("PidsLimit", -1), "PidsLimit"},
 		"no no-new-privileges":   {host("SecurityOpt", []any{}), "SecurityOpt"},
+		"raw sockets":            {without("CapDrop", "HostConfig"), "CapDrop"},
+		"another drop":           {host("CapDrop", []any{"ALL"}), "CapDrop"},
 		"seccomp off":            {host("SecurityOpt", []any{"no-new-privileges:true", "seccomp=unconfined"}), "SecurityOpt"},
 		"an endpoint":            {func(m map[string]any) { sub(m, "NetworkingConfig", "EndpointsConfig")[tNet] = map[string]any{} }, "joins no network"},
 		"another key of network": {func(m map[string]any) { sub(m, "NetworkingConfig")["X"] = 1 }, "not allowed"},

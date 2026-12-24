@@ -152,6 +152,9 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 		if err := d.bindGate(ctx, tx, c, to.id); err != nil {
 			return err
 		}
+		if err := accessGate(ctx, tx, c, to.id, d.Now()); err != nil {
+			return err
+		}
 		if other {
 			if err := autoupdate.TurnOff(ctx, tx, to.id, "a version of "+in.From+" was promoted, which is from another image repository"); err != nil {
 				return err

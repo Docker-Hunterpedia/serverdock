@@ -54,7 +54,7 @@ var (
 // RestoreTestDB is the throwaway database of a test.
 type RestoreTestDB struct {
 	Test     int64  `json:"test"`   // the id of the restore_tests row
-	Engine   string `json:"engine"` // postgres | mysql | redis
+	Engine   string `json:"engine"` // postgres | mysql | redis | mongodb | clickhouse
 	User     string `json:"user"`
 	DBName   string `json:"db_name"`
 	Password string `json:"password"` // secret; made for this test, never the live one
@@ -89,7 +89,7 @@ type RestoreTestCheckArgs struct {
 	ID string        `json:"id"`
 }
 
-// RestoreTestCheckResult is how many tables (Postgres, MySQL) or keys (Redis) were read back.
+// RestoreTestCheckResult is how many tables (collections for MongoDB) or keys (Redis) were read back.
 type RestoreTestCheckResult struct {
 	Count int64 `json:"count"`
 }
@@ -117,7 +117,7 @@ func (d RestoreTestDB) check() error {
 		return opErr(agent.CodeInvalid, "bad password")
 	}
 	switch d.Engine {
-	case "postgres", "mysql":
+	case "postgres", "mysql", "mongodb", "clickhouse":
 		if !restoreTestNameRe().MatchString(d.User) || !restoreTestNameRe().MatchString(d.DBName) {
 			return opErr(agent.CodeInvalid, "bad user or database name")
 		}
@@ -135,6 +135,11 @@ func (d RestoreTestDB) spec() (env, cmd []string) {
 		return []string{"POSTGRES_USER=" + d.User, "POSTGRES_PASSWORD=" + d.Password, "POSTGRES_DB=" + d.DBName}, nil
 	case "mysql":
 		return []string{"MYSQL_ROOT_PASSWORD=" + d.Password, "MYSQL_USER=" + d.User, "MYSQL_PASSWORD=" + d.Password, "MYSQL_DATABASE=" + d.DBName}, nil
+	case "mongodb":
+		return []string{"MONGO_INITDB_ROOT_USERNAME=" + d.User, "MONGO_INITDB_ROOT_PASSWORD=" + d.Password},
+			[]string{"mongod", "--auth", "--wiredTigerCacheSizeGB", "0.25"}
+	case "clickhouse":
+		return []string{"CLICKHOUSE_USER=" + d.User, "CLICKHOUSE_PASSWORD=" + d.Password}, nil
 	}
 	return nil, []string{"redis-server", "--requirepass", d.Password, "--appendonly", "no", "--save", ""}
 }
@@ -146,6 +151,10 @@ func (d RestoreTestDB) clientEnv() []string {
 		return []string{"PGPASSWORD=" + d.Password}
 	case "mysql":
 		return []string{"MYSQL_PWD=" + d.Password}
+	case "mongodb":
+		return []string{"MONGO_INITDB_ROOT_PASSWORD=" + d.Password, "SD_DB=" + d.DBName}
+	case "clickhouse":
+		return []string{"CLICKHOUSE_USER=" + d.User, "CLICKHOUSE_PASSWORD=" + d.Password, "SD_DB=" + d.DBName}
 	}
 	return []string{"REDISCLI_AUTH=" + d.Password}
 }
@@ -300,6 +309,7 @@ func (h *handlers) restoreTestStart(ctx context.Context, raw json.RawMessage, _ 
 			LogConfig:     dockerapi.LogConfig{Type: "none", Config: map[string]string{}},
 			NetworkMode:   "none", PidsLimit: policy.PidsLimit, Memory: mem, MemorySwap: mem,
 			SecurityOpt: []string{"no-new-privileges:true"},
+			CapDrop:     []string{policy.NetRaw},
 			CPUShares:   policy.RestoreTestCPUShares, OomScoreAdj: policy.RestoreTestOomScoreAdj,
 		},
 		NetworkingConfig: dockerapi.NetworkingConfig{EndpointsConfig: map[string]dockerapi.EndpointConfig{}},
@@ -348,6 +358,12 @@ func (h *handlers) restoreTestReady(ctx context.Context, op, id string, d Restor
 		argv = []string{"mysqladmin", "-h127.0.0.1", "--protocol=tcp", "--silent", "-uroot", "ping"}
 	case "redis":
 		argv, want = []string{"redis-cli", "--no-auth-warning", "ping"}, "PONG" // it exits 0 while it is still loading, too
+	case "mongodb":
+		// The image first runs a temporary server beside its shell script; the real one is
+		// the container's first process.
+		argv, want = []string{"bash", "-c", mongoReady}, "1"
+	case "clickhouse":
+		argv, want = []string{"clickhouse-client", "-q", "SELECT 1"}, "1"
 	}
 	for {
 		info, err := h.ownRestoreTest(ctx, op, id, d.Test)
@@ -375,6 +391,13 @@ func (h *handlers) restoreTestReady(ctx context.Context, op, id string, d Restor
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// PostgresEmptyLoadCmd loads a dump into an empty server: the restore test, and an upgrade's
+// try and convert. Such a server has only the database's own user, so a GRANT to another role
+// would fail a load that is whole: grants do not come along.
+func PostgresEmptyLoadCmd(user, db string) []string {
+	return []string{"pg_restore", "--no-privileges", "--clean", "--if-exists", "--no-owner", "--single-transaction", "--exit-on-error", "-U", user, "-d", db}
 }
 
 // testExec runs argv in a test's container. Its stderr is thrown away, always.
@@ -474,6 +497,25 @@ END LOOP; END $sd$`
 	myTableNames  = `SELECT HEX(CONVERT(table_name USING utf8mb4)) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'`
 )
 
+// MongoDB and ClickHouse: ready, and one row of every collection or table read inside the
+// container. Only a count comes out. Names go as values, never as part of a statement.
+const (
+	mongoSignIn        = `const c = connect("mongodb://127.0.0.1:27017/admin"); c.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD); `
+	mongoReady         = `[ "$(cat /proc/1/comm)" = mongod ] && mongosh --quiet --nodb --eval '` + mongoSignIn + `print(c.runCommand({ping: 1}).ok)'`
+	mongoReadBack      = mongoSignIn + `const d = c.getSiblingDB(process.env.SD_DB); let n = 0; for (const i of d.getCollectionInfos({type: "collection"})) { if (i.name.startsWith("system.")) continue; d.getCollection(i.name).findOne(); n++ } print(n)`
+	clickhouseReadBack = `set -e
+list=$(clickhouse-client --param_db="$SD_DB" -q "SELECT name, engine LIKE '%MergeTree' OR engine LIKE '%Log' FROM system.tables WHERE database = {db:String} FORMAT TSV")
+n=0
+while IFS=$'\t' read -r t readable; do
+	[ -n "$t" ] || continue
+	n=$((n + 1))
+	if [ "$readable" = 1 ]; then
+		clickhouse-client --param_db="$SD_DB" --param_t="$t" -q 'SELECT * FROM {db:Identifier}.{t:Identifier} LIMIT 1' </dev/null >/dev/null
+	fi
+done <<<"$list"
+echo "$n"`
+)
+
 var errReadBack = "the restored database could not be read back"
 
 func (h *handlers) restoreTestCheck(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
@@ -523,6 +565,12 @@ func (h *handlers) restoreTestCheck(ctx context.Context, raw json.RawMessage, _ 
 		return RestoreTestCheckResult{Count: int64(len(list))}, nil
 	}
 	argv := []string{"redis-cli", "--no-auth-warning", "dbsize"}
+	switch a.DB.Engine {
+	case "mongodb":
+		argv = []string{"mongosh", "--quiet", "--nodb", "--eval", mongoReadBack}
+	case "clickhouse":
+		argv = []string{"bash", "-c", clickhouseReadBack}
+	}
 	if a.DB.Engine == "postgres" {
 		argv = []string{"psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-U", a.DB.User, "-d", a.DB.DBName, "-c", pgReadRows, "-c", pgCountTables}
 	}

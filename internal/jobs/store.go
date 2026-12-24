@@ -374,40 +374,9 @@ func (s *Store) EnqueueDelete(ctx context.Context, n NewDelete) (Deleted, error)
 		if err := pruneFinished(ctx, tx, now); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, state FROM jobs WHERE lock_key = ? AND state IN ('queued', 'running') ORDER BY id`, lock)
-		if err != nil {
+		var err error
+		if out.Cancelled, out.CancelRunning, err = s.cancelServiceWork(ctx, tx, lock); err != nil {
 			return err
-		}
-		type jr struct {
-			id    int64
-			state string
-		}
-		var list []jr
-		for rows.Next() {
-			var j jr
-			if err := rows.Scan(&j.id, &j.state); err != nil {
-				rows.Close()
-				return err
-			}
-			list = append(list, j)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		rows.Close()
-		for _, j := range list {
-			if j.state == StateQueued {
-				if _, err := s.cancelTx(ctx, tx, j.id, ReasonDeleted); err != nil {
-					return err
-				}
-				out.Cancelled = append(out.Cancelled, j.id)
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE jobs SET cancel_requested = 1, cancel_reason = ? WHERE id = ? AND state = 'running'`, ReasonDeleted, j.id); err != nil {
-				return err
-			}
-			out.CancelRunning = append(out.CancelRunning, j.id)
 		}
 		payload, _ := json.Marshal(struct {
 			Service       int64  `json:"service"`
@@ -422,6 +391,57 @@ func (s *Store) EnqueueDelete(ctx context.Context, n NewDelete) (Deleted, error)
 		return Deleted{}, err
 	}
 	return out, nil
+}
+
+// cancelServiceWork ends the queued jobs of a service that is going away and flags the running
+// ones. Its own delete job, if one waits, is left to run: a delete of nothing succeeds.
+func (s *Store) cancelServiceWork(ctx context.Context, tx *sql.Tx, lock string) (cancelled, running []int64, err error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, state FROM jobs WHERE lock_key = ? AND state IN ('queued', 'running') AND kind <> ? ORDER BY id`, lock, KindServiceDelete)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	type jr struct {
+		id    int64
+		state string
+	}
+	var list []jr
+	for rows.Next() {
+		var j jr
+		if err := rows.Scan(&j.id, &j.state); err != nil {
+			return nil, nil, err
+		}
+		list = append(list, j)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	rows.Close()
+	for _, j := range list {
+		if j.state == StateQueued {
+			if _, err := s.cancelTx(ctx, tx, j.id, ReasonDeleted); err != nil {
+				return nil, nil, err
+			}
+			cancelled = append(cancelled, j.id)
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET cancel_requested = 1, cancel_reason = ? WHERE id = ? AND state = 'running'`, ReasonDeleted, j.id); err != nil {
+			return nil, nil, err
+		}
+		running = append(running, j.id)
+	}
+	return cancelled, running, nil
+}
+
+// CancelServiceWork is what a delete job does to the work of a service it deletes along with
+// its own (a database's pooler, plan 0042). It returns the running jobs it flagged; a
+// scheduler must also close their contexts (Scheduler.CancelServiceWork).
+func (s *Store) CancelServiceWork(ctx context.Context, service int64) (running []int64, err error) {
+	err = s.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, running, err = s.cancelServiceWork(ctx, tx, LockKey(service))
+		return err
+	})
+	return running, err
 }
 
 func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob int64, now time.Time, out *Enqueued) error {

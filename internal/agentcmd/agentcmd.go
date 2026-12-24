@@ -73,6 +73,8 @@ type Config struct {
 	Proxy       bool
 	HTTPListen  string
 	HTTPSListen string
+	// AppIPv6 is --app-ipv6=on (plan 0043, E).
+	AppIPv6 bool
 	// Cert is the enrolled identity (DATA/identity, plan 0028); when set no token is used.
 	Cert *tls.Certificate
 }
@@ -86,6 +88,7 @@ func (a Agent) ParseFlags(args []string, stderr io.Writer) (Config, error) {
 	fs.StringVar(&c.ID, "id", "", "optional: this server's name; it comes from the certificate and must match it if given")
 	fs.StringVar(&c.DockerSocket, "docker-socket", dockerapi.DefaultSocket, "Docker socket path")
 	fs.StringVar(&c.Data, "data", "/data", "data directory: the enrolled identity (identity/) and Caddy storage when the proxy is enabled")
+	appIPv6 := fs.String("app-ipv6", "off", AppIPv6Help)
 	if a.StartEdge != nil {
 		fs.BoolVar(&c.Proxy, "proxy", false, "serve this server's own app domains from an embedded Caddy on :80 and :443 (an enrolled server; the full serverdock binary)")
 		fs.StringVar(&c.HTTPListen, "http-listen", ":80", "with --proxy: the HTTP listen address (ACME HTTP-01 and the redirect to https)")
@@ -99,6 +102,10 @@ func (a Agent) ParseFlags(args []string, stderr io.Writer) (Config, error) {
 	}
 	if fs.NArg() != 0 {
 		return c, fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+	var err error
+	if c.AppIPv6, err = ParseAppIPv6(*appIPv6); err != nil {
+		return c, err
 	}
 	if err := (&agent.ClientConfig{URL: c.Server, CAFingerprint: c.CAFingerprint}).Validate(); err != nil {
 		return c, fmt.Errorf("--server: %w", err)
@@ -218,6 +225,7 @@ func (a Agent) Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	}
 	if cfg.Cert != nil {
 		deps := RemoteDeps(docker, instance, cfg.Data, a.Version, log, edge)
+		deps.AppIPv6 = cfg.AppIPv6
 		// The renewal's key and certificate files (plan 0033): the agent serves identity_csr and
 		// identity_install, and its dial loop dials with a complete renewal pair first.
 		renew := &agent.Renewer{Data: cfg.Data, Euid: os.Geteuid(), CAFingerprint: cfg.CAFingerprint}

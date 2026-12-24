@@ -42,6 +42,7 @@ type CreateInput struct {
 	MemoryMB        int  // 0 = no limit
 	CPUsMilli       int  // 0 = no limit
 	NoNewPrivileges bool // adds SecurityOpt no-new-privileges:true
+	NoRaw           bool // drops NET_RAW; for an agent with noraw/1 (plan 0043)
 	// ProjectNetwork joins the project network (policy.ProjectNetworkName) with
 	// the service name as its one alias.
 	ProjectNetwork bool
@@ -184,6 +185,10 @@ func (in CreateInput) applyM3b(spec *dockerapi.CreateSpec) (*policy.ExactCreate,
 	if in.NoNewPrivileges {
 		spec.HostConfig.SecurityOpt = []string{"no-new-privileges:true"}
 		ex.NoNewPrivileges = true
+	}
+	if in.NoRaw {
+		spec.HostConfig.CapDrop = []string{policy.NetRaw}
+		ex.NoRaw = true
 	}
 	if in.ProjectNetwork {
 		if in.Instance == "" {

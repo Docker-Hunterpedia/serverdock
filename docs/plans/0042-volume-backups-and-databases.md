@@ -277,7 +277,7 @@ ServerDock never deletes a kept volume by itself. The page shows its size and ag
 | Licence | SSPL v1, not approved as open source by the OSI. The form says: "Free for your own apps. Conditions apply only if you offer MongoDB itself to others as a service", with a link [25] | Apache-2.0 |
 | CPU, amd64 | AVX [13] | x86-64-v3, so AVX2 [14]. A build for older CPUs exists, but **no image of it is published** [9] |
 | CPU, arm64 | ARMv8.2-A or later; no Raspberry Pi 4 [13] | ARMv8.2-A with RCpc; no Raspberry Pi 4 [14] |
-| Memory limit set | 512 MB, WiredTiger cache 256 MB | set by step C1, see "Memory" |
+| Memory limit set | 768 MB, WiredTiger cache 256 MB (measured, step C1) | 1,024 MB, mark cache 256 MB (measured, step C1) |
 
 - **The CPU is checked before anything is pulled**, from `/proc/cpuinfo`, on demand: `avx` for MongoDB; `avx2 bmi1 bmi2 f16c fma abm movbe` for ClickHouse; `atomics dcpop` (and `lrcpc`) on arm64.
 
@@ -302,9 +302,29 @@ A "2 GB" server reports about 1.9 GiB, so the thresholds are in MiB of `MemTotal
 
 - **The sum counts too.** Creating one of the two is refused when the memory limits of all databases and poolers together would pass `MemTotal` minus 400 MiB. For the other engines it is a warning. A database without a limit is named, not guessed.
 - **ClickHouse is offered from 2 GB, far below its maker's advice.** The page recommends 32 GB and calls "as low as 2 GB" possible with tuning and slow inserts [26]. The form says so: "ClickHouse recommends 32 GB. On this server it works for small data, and slowly."
-- **1,024 MB as the container's limit has no source.** It is used only if C1 proves it with an insert, a query and a backup; otherwise the smallest limit that passes, and the threshold rises with it.
+- **1,024 MB as ClickHouse's limit** was proven by step C1 (see "Measured").
 - On a 2 GB server the form also says: "Restore tests will probably not run here." A test needs the container's limit plus 512 MB free.
 - **Database containers have no swap** (`spec.go:171`), and dump and restore tools run inside the same limit. So a backup could get its own database killed. Step C1 measures `memory.peak` during readiness, dump and restore, with more data than the cache holds, and idle CPU. Its figures replace the ones above **before** the form is built.
+
+### Measured (step C1, 2026-12-24)
+
+Real images on amd64, kernel 6.18, cgroup v1, no swap, the machine shared and at load 20 to 38: **memory is read from the container's cgroup, and no timing below means anything.** "Anonymous" is what the programs hold (`total_rss`); the cgroup's own peak always reaches the limit, because it counts the page cache. Data: 600,000 documents (600 MB) for MongoDB, loaded from a second container; 5 million rows (480 MB of text) and, at 512 MB, 10 million (950 MB) for ClickHouse.
+
+| | MongoDB 8.0.40 | MongoDB 7.0.50 | ClickHouse 26.8.73 |
+|---|---|---|---|
+| Limit that passed insert, query, dump, restore | 768 MB | 768 MB | 1,024, 768 and 512 MB |
+| Limit that failed | 512 MB: killed (out of memory) with mongosh beside the server | not tried | none |
+| Anonymous after the first start | 87 MB (peak 267) | 69 MB (peak 236) | 85 MB |
+| Anonymous, highest seen | 595 MB (restore) | 542 MB (restore) | 144 MB (sampled after each step) |
+| Idle CPU | 0.5 % of one core | 0.3 % | 2.2 to 2.4 % of one core |
+
+- **MongoDB gets 768 MB, not 512:** the dump and restore tools run inside the limit.
+- **ClickHouse keeps 1,024 MB.** With the settings below it passed at 512 too, so 1,024 has room. A mark cache of 256 MB works.
+- **The `app` user may run `BACKUP` and `RESTORE`.** A wrong password is refused over the native protocol and over HTTP, and the user `default` does not exist.
+- **The MongoDB tools' password by `--config` from a process substitution works** and is not in any command line; a wrong one fails.
+- **MongoDB 7.0 is pinned as `mongo:7.0.50`.**
+- The extra disk of a ClickHouse backup is about the backup's own size: 540 MB for a store of 830 MB.
+- The thresholds below stand: each new limit plus 400 MiB is under the "refused" figure.
 
 ### How they run
 
@@ -335,7 +355,7 @@ None needs a password. **The limit for databases is 10 minutes, also for existin
 | Restore | drop the database, `mongorestore --archive` from stdin | file in through the stdin of `dd of=<fixed path>` (an argument list, no shell), `DROP DATABASE app SYNC`, `RESTORE DATABASE app` |
 | Extra disk | none | **about the size of the data**, checked before the start |
 | One moment in time | **No.** The page says so and names a volume backup with Stop | per table |
-| Restore test limit | 768 MB | the container's limit plus 256 MB |
+| Restore test limit | 768 MB | the container's limit plus 256 MB (1,280 MB) |
 | Not in it | other databases, users and roles | other databases, users, grants |
 
 - **MySQL dumps get `--events`** (`backup.go:863`); without it scheduled events vanish on a restore.
@@ -444,11 +464,22 @@ The variables page says for those three: "Changing this does not change the pass
 - **`databases.pooler_set`** `{service, mode, max_clients, pool_size}` (Postgres only) makes a service `<db>-pool` in the same project. **`databases.pooler_remove`** deletes it. Off until asked for.
 - **Image:** `edoburu/pgbouncer:v1.26.2-p0`, about 10 MB, amd64 and arm64 [22], pinned by the digest of its index: `sha256:001ba8507c02529935f25116d7ca678b95a1112c7b1d8b682f6d986b8c76f28c`. It is a community image; **its fixes reach users with a ServerDock release**, and the page offers "Update pooler" then. Image, command and files change only through `pooler_set`.
 - **Configuration** is two config files, `pgbouncer.ini` and the secret `userlist.txt`. The latter holds the SCRAM secret copied from Postgres, not the password; PgBouncer accepts that when both sides use the same secret and the entry names no user [23]. The op `db_scram_secret` reads it, and `%v` hides its result. Exactly one database is listed, never `*`. No console users.
-- **Defaults and caps:** mode `transaction`, 200 clients (10 to 2,000), 10 connections to Postgres (1 to 50, at most half of its `max_connections`), memory limit 64 MB.
+- **Defaults and caps:** mode `transaction`, 200 clients (10 to 2,000), 10 connections to Postgres (1 to 50, at most a third of its `max_connections`), memory limit 64 MB.
 - **What the form says about `transaction`:** `LISTEN`, session `SET`, session advisory locks and temporary tables do not work through it; prepared statements do [23]. Use `session` or the direct address for them, and the direct address for migrations.
 - **How apps get it:** the page shows both strings, "Direct" and "Pooled"; only the host differs. ServerDock never rewrites an app's variables. It lists the services that hold the direct address.
 - **A new password:** the page says "The pooler still has the old password". **Update pooler first signs in to Postgres with the new password.** If that fails: "The database does not accept this password yet. Changing the variable does not change it inside the database."
 - After an upgrade or a switch the pooler is updated in the same way, because the SCRAM secret is new. Clones copy it with the new password. Deleting the database lists the pooler and deletes it first.
+- **Measured (E1, PgBouncer 1.26.2, cgroup v1, one busy development machine).** Limit 64 MB. Idle after a load: 10 to 13 MB charged to the cgroup, of it 7.9 MB resident; under 0.1% of one core (43 to 53 ms of CPU in 60 s). Peak with 40 pgbench clients on 3 connections: 12 to 15 MB. At the caps (1,980 clients, 50 connections): 19 MB, peak 20 MB, no failed transaction, never near the limit.
+- **As built.** `databases.pooler_get` (admin scope, read) is what the card reads. An upgrade or a switch does not update the pooler by itself: the card then says the pooler has the old password, and "Update pooler" fixes it. The generic service actions are not refused on a pooler service; `pooler_get` reports files or an image that differ, and "Update pooler" writes them again. A clone's pooler has no secret until its database is deployed and "Update pooler" is pressed.
+
+- After review of E.
+  - A pool takes at most a third of `max_connections` (not half). The pooler deploys `blue_green`, so during an update two of them run for a moment; with a third each, the database still has a third for direct users. `stop_first` was not chosen: it would cut the applications off at every update.
+  - The database's delete removes its pooler inside the same job. A job never waits for another job while it holds a worker. It takes the pooler's lock while it holds the database's: the only allowed pair of service locks, in that order (`ServiceLocks.LockAfter`). Running work of the pooler is cancelled through the scheduler.
+  - Only the Connection pooler card changes what a pooler runs. One guard (`internal/databases/pooler_guard.go`) lists what a pooler accepts: deploy without an image, redeploy, rollback, restart, delete, resources, version clean-up, turning automatic updates off, commands, and a promote of exactly the pinned image. Every other service action is refused, a new one too until somebody decides. Public ports are refused: the port is the HTTP proxy's, with no TLS or address protection for Postgres. "Update pooler" turns `no-new-privileges` on again.
+  - `password_state` is read from the files of the live deploy. After a password change inside the database, the old password still signs in through the pooler until "Update pooler" has replaced it: the card must say so.
+  - `pooled_holders` (in `pooler_get` and `pooler_remove`) names the services whose variables hold the pooled address. Each `pooler_get` asks the database: the screen does not poll it.
+  - A database named `pgbouncer` gets no pooler (PgBouncer reserves the name).
+  - No read-only root: ServerDock copies the config files into the container, which Docker refuses on a read-only root, and the image's start script writes there. No `CapDrop: ALL`: the image runs as uid 70 and the pooler has `no-new-privileges`, so its process has no effective capability and can gain none (checked on a real container); dropping the bounding set too would need a new field in the agent's create policy for no gain.
 
 ## Enrolled servers
 
@@ -864,8 +895,7 @@ Each is one session and ends with its tests green.
 The makers' pages have settled the rest [10][13][23] to [27]. These need real containers:
 
 - **MySQL (D1):** options and reserved words that changed between 8.4 and 9.7. The page for 9.7 lists nothing removed in 9.7 itself [28]; the versions between were not checked.
-- **ClickHouse (C1):** whether the `app` user may run `BACKUP` and `RESTORE`; the smallest memory limit; whether a mark cache below 500 MB works.
-- **MongoDB (C1):** the exact 7.0 tag; memory during a dump.
+- **ClickHouse and MongoDB:** settled by step C1, see "Measured". Not measured: arm64.
 - **Docker 25 (B1):** importing an empty image, and the rest of B1.
 
 ## Sources

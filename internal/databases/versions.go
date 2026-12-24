@@ -27,6 +27,9 @@ var versions = map[string][]EngineVersion{
 		{"7.4", templates[Redis].Image, templates[Redis].DataDir},
 		{"8.8", "redis:8.8.6-alpine", templates[Redis].DataDir},
 	},
+	// One each: nothing upgrades them (mongo7 is in host.go).
+	MongoDB:    {{"8.0", templates[MongoDB].Image, templates[MongoDB].DataDir}},
+	ClickHouse: {{"26.8", templates[ClickHouse].Image, templates[ClickHouse].DataDir}},
 }
 
 // Versions lists the offered versions of an engine, oldest first; the first is what a new
@@ -37,7 +40,7 @@ func Versions(engine string) []EngineVersion { return slices.Clone(versions[engi
 // databases.engine_version holds it. ok is false (the version is unknown) for another image, a
 // digest, or a tag that does not name the version.
 func ImageVersion(engine, image string) (version string, ok bool) {
-	repo := map[string]string{Postgres: "postgres", MySQL: "mysql", Redis: "redis"}[engine]
+	repo := map[string]string{Postgres: "postgres", MySQL: "mysql", Redis: "redis", MongoDB: "mongo", ClickHouse: "clickhouse/clickhouse-server"}[engine]
 	ref := strings.TrimPrefix(strings.TrimPrefix(image, "docker.io/"), "library/")
 	tag, found := strings.CutPrefix(ref, repo+":")
 	if repo == "" || !found || strings.Contains(tag, "@") {
@@ -45,7 +48,7 @@ func ImageVersion(engine, image string) (version string, ok bool) {
 	}
 	tag, _, _ = strings.Cut(tag, "-")
 	parts := strings.Split(tag, ".")
-	n := 2 // MySQL, Redis: major and minor
+	n := 2 // the others: major and minor
 	if engine == Postgres {
 		n = 1
 	}

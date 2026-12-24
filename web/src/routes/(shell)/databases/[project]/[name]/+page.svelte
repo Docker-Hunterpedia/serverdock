@@ -168,7 +168,7 @@
 		status = `Queuing a ${what}…`;
 		try {
 			const out = await runAction<Queued>(action, { service: ref });
-			status = action === 'backups.run' ? `Backup queued (job ${out.job}). It runs when the database has no other job; choose Refresh to see it.` : `Restore test queued (job ${out.job}). The live database is not touched; choose Refresh to see the result.`;
+			status = action === 'backups.run' ? `Backup queued (job ${out.job}). It runs when the database has no other job; choose Refresh to see it.` : `Restore test queued (job ${out.job}). The live database is not touched; choose Refresh to see the result.${out.note ? ` ${out.note}` : ''}`;
 			busy = false;
 			await load();
 		} catch (err) {
@@ -204,7 +204,7 @@
 		status = 'Queuing the restore…';
 		try {
 			const out = await withStepUp(() => runAction<Queued>('backups.restore', { service: ref, backup: b.id }, undefined, ref));
-			status = `Restore queued (job ${out.job}). A backup of the current data runs first. Choose Refresh to follow it.`;
+			status = `Restore queued (job ${out.job}). A backup of the current data runs first. Choose Refresh to follow it.${out.note ? ` ${out.note}` : ''}`;
 			await load();
 		} catch (err) {
 			status = '';
@@ -237,6 +237,10 @@
 
 <Alerts error={alert ?? loadError} {links} {status} bind:this={alerts} />
 
+{#if db?.problem}
+	<p class="banner" role="note"><StatusIcon name="error" /> {db.problem}</p>
+{/if}
+
 {#if list?.attention === 'restore_interrupted'}
 	<p class="banner" role="note"><StatusIcon name="error" /> A restore did not finish, so the database may be partly restored. Restore again, or restore the backup taken just before it.</p>
 {/if}
@@ -248,7 +252,7 @@
 				<dt>Host</dt>
 				<dd><code>{db.host}</code> (from services of project {page.params.project})</dd>
 				<dt>Port</dt>
-				<dd><code>{db.port}</code></dd>
+				<dd><code>{db.port}</code>{#if db.engine === 'clickhouse'}{' '}(native protocol; the HTTP interface is on port 8123){/if}</dd>
 				{#if db.db_name}<dt>Database</dt><dd><code>{db.db_name}</code></dd>{/if}
 				{#if db.user}<dt>User</dt><dd><code>{db.user}</code></dd>{/if}
 				<dt>Password</dt>

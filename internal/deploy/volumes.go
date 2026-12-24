@@ -373,6 +373,11 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 			return err
 		}
 		id = cur.id
+		if len(in.Volumes) > 0 {
+			if err := refuseStatic(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		if err := jobs.RefuseSwitching(ctx, tx, id); errors.Is(err, jobs.ErrDataSwitching) {
 			return actions.Conflict("%s", dataSwitchingMessage)
 		} else if err != nil {
@@ -424,6 +429,9 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 			}
 		}
 		if err := d.checkMountsKeepFiles(ctx, tx, cur.id); err != nil {
+			return err
+		}
+		if err := checkSavedShape(ctx, tx, cur.id); err != nil { // a writable mount allows one copy
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE services SET updated_at = ? WHERE id = ?`, now, cur.id)

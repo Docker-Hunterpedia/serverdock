@@ -1186,7 +1186,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a Postgres, MySQL or Redis database as a service of a project: a pinned image, generated credentials stored as secret variables, one named volume, stop-first, no public port. Other services of the project reach it by its name. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied. */
+        /** Create a Postgres, MySQL, Redis, MongoDB or ClickHouse database as a service of a project: a pinned image, generated credentials stored as secret variables, one named volume, stop-first, no public port. Other services of the project reach it by its name. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied. */
         post: operations["databases.create"];
         delete?: never;
         options?: never;
@@ -1205,6 +1205,57 @@ export interface paths {
         put?: never;
         /** The databases created with databases.create: engine, connection details (never a password) and backup schedule. */
         post: operations["databases.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/databases.pooler_get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A Postgres database's connection pooler: its settings, both connection strings (never a password), whether it has the current password, and which services hold the direct or the pooled address. Each read asks the database: do not poll it. After the password is changed inside the database, the old one still signs in through the pooler until it is updated. */
+        post: operations["databases.pooler_get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/databases.pooler_remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete a database's connection pooler. Apps that use the pooled address stop working. Needs fresh two-factor confirmation and the exact <project>/<service> of the database as Confirm; API tokens are always denied. */
+        post: operations["databases.pooler_remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/databases.pooler_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a PgBouncer connection pooler to a Postgres database, change its settings, or update it (after a new password, an upgrade or a ServerDock release). It signs in to the database with the current password first. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["databases.pooler_set"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2002,7 +2053,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. Needs fresh two-factor sign-in and the server's name as the confirmation. */
+        /** Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. A MongoDB 8 database does not start on Linux 6.19 to 7.0.13. Needs fresh two-factor sign-in and the server's name as the confirmation. */
         post: operations["host.reboot"];
         delete?: never;
         options?: never;
@@ -4675,6 +4726,8 @@ export interface components {
         };
         BackupsRestoreOutput: {
             job: number;
+            /** @description restore: what to know before it runs, such as a backup of unknown version */
+            note?: string;
             service: string;
             /** @description queued: poll backups.list */
             status: string;
@@ -4685,6 +4738,8 @@ export interface components {
         };
         BackupsRunOutput: {
             job: number;
+            /** @description restore: what to know before it runs, such as a backup of unknown version */
+            note?: string;
             service: string;
             /** @description queued: poll backups.list */
             status: string;
@@ -5003,6 +5058,8 @@ export interface components {
         };
         BackupsTestRestoreOutput: {
             job: number;
+            /** @description restore: what to know before it runs, such as a backup of unknown version */
+            note?: string;
             service: string;
             /** @description queued: poll backups.list */
             status: string;
@@ -5981,15 +6038,17 @@ export interface components {
             notice?: string;
         };
         DatabasesCreateInput: {
-            /** @description postgres and mysql: the database to create (default: app); a lowercase letter, then lowercase letters, digits and _ (31 at most) */
+            /** @description postgres, mysql and mongodb: the database to create (default: app); a lowercase letter, then lowercase letters, digits and _ (31 at most) */
             db_name?: string;
             /** @description queue the first deploy right away */
             deploy?: boolean;
-            /** @description postgres, mysql or redis */
+            /** @description postgres, mysql, redis, mongodb or clickhouse */
             engine: string;
             /** @description the service name, which is also the host name other services of the project connect to */
             name: string;
             project: string;
+            /** @description empty for the version databases.list offers; 7.0 for mongodb where MongoDB 8 does not start */
+            version?: string;
         };
         DatabasesCreateOutput: {
             database: {
@@ -6006,6 +6065,8 @@ export interface components {
                 /** @description the secret variable of the database service that holds the password (reveal it with services.env_reveal) */
                 password_variable: string;
                 port: number;
+                /** @description why this database cannot start on this server, such as MongoDB 8 on a kernel it does not run on */
+                problem?: string;
                 /** @description the backup schedule (5-field cron), empty when none */
                 schedule?: string;
                 /** @description <project>/<service> */
@@ -6018,6 +6079,8 @@ export interface components {
             /** @description the first deploy's job (with deploy: true) */
             job?: number;
             notice: string;
+            /** @description what to know about this server, such as its memory */
+            warnings?: string[];
         };
         DatabasesListInput: Record<string, never>;
         DatabasesListOutput: {
@@ -6035,6 +6098,8 @@ export interface components {
                 /** @description the secret variable of the database service that holds the password (reveal it with services.env_reveal) */
                 password_variable: string;
                 port: number;
+                /** @description why this database cannot start on this server, such as MongoDB 8 on a kernel it does not run on */
+                problem?: string;
                 /** @description the backup schedule (5-field cron), empty when none */
                 schedule?: string;
                 /** @description <project>/<service> */
@@ -6044,6 +6109,97 @@ export interface components {
                 url: string;
                 user?: string;
             }[];
+            /** @description MongoDB and ClickHouse as this server can have them, with the reason where it cannot */
+            engines: {
+                engine: string;
+                image: string;
+                licence: string;
+                /** @description the memory limit a new database gets */
+                memory_mb: number;
+                /** @description why it cannot be created on this server; empty: it can */
+                refused?: string;
+                /** @description what to send as version to databases.create */
+                version?: string;
+                warnings?: string[];
+            }[];
+        };
+        DatabasesPoolerGetInput: {
+            /** @description <project>/<service> of the Postgres database */
+            service: string;
+        };
+        DatabasesPoolerGetOutput: {
+            /** @description the live pooler runs the saved image and files */
+            applied: boolean;
+            /** @description services of the project whose variables hold the direct address */
+            direct_holders: string[];
+            /** @description the connection string to Postgres itself, with the password left as <password>; use it for migrations */
+            direct_url: string;
+            max_clients?: number;
+            mode?: string;
+            /** @description of the running pooler: current, old (it still has the old password; until Update pooler the old password still signs in through it), missing (no pooler with a password runs), or unchecked (the database could not be asked) */
+            password_state?: string;
+            pool_size?: number;
+            /** @description services of the project whose variables hold the pooled address: they stop working if the pooler is removed */
+            pooled_holders: string[];
+            /** @description the connection string through the pooler: only the host differs */
+            pooled_url?: string;
+            /** @description <project>/<service> of the pooler */
+            pooler?: string;
+            present: boolean;
+            /** @description <project>/<service> of the database */
+            service: string;
+            /** @description the pooler's image or files differ from what Update pooler would write */
+            update_available: boolean;
+        };
+        DatabasesPoolerRemoveInput: {
+            /** @description <project>/<service> of the Postgres database */
+            service: string;
+        };
+        DatabasesPoolerRemoveOutput: {
+            /** @description the delete of the pooler's service */
+            job: number;
+            /** @description services whose variables hold the pooled address, which no longer answers */
+            pooled_holders: string[];
+            pooler: string;
+        };
+        DatabasesPoolerSetInput: {
+            /** @description 10 to 2000 client connections (default 200) */
+            max_clients?: number;
+            /** @description transaction (default; LISTEN, session SET, session advisory locks and temporary tables do not work, prepared statements do) or session */
+            mode?: string;
+            /** @description 1 to 50 connections to Postgres (default 10), at most a third of its max_connections */
+            pool_size?: number;
+            /** @description <project>/<service> of the Postgres database */
+            service: string;
+        };
+        DatabasesPoolerSetOutput: {
+            /** @description the pooler's deploy */
+            job: number;
+            notice: string;
+            pooler: {
+                /** @description the live pooler runs the saved image and files */
+                applied: boolean;
+                /** @description services of the project whose variables hold the direct address */
+                direct_holders: string[];
+                /** @description the connection string to Postgres itself, with the password left as <password>; use it for migrations */
+                direct_url: string;
+                max_clients?: number;
+                mode?: string;
+                /** @description of the running pooler: current, old (it still has the old password; until Update pooler the old password still signs in through it), missing (no pooler with a password runs), or unchecked (the database could not be asked) */
+                password_state?: string;
+                pool_size?: number;
+                /** @description services of the project whose variables hold the pooled address: they stop working if the pooler is removed */
+                pooled_holders: string[];
+                /** @description the connection string through the pooler: only the host differs */
+                pooled_url?: string;
+                /** @description <project>/<service> of the pooler */
+                pooler?: string;
+                present: boolean;
+                /** @description <project>/<service> of the database */
+                service: string;
+                /** @description the pooler's image or files differ from what Update pooler would write */
+                update_available: boolean;
+            };
         };
         DeploysCancelInput: {
             /** @description the deploy's number */
@@ -23514,6 +23670,359 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["DatabasesListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "databases.pooler_get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabasesPoolerGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DatabasesPoolerGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "databases.pooler_remove": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabasesPoolerRemoveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DatabasesPoolerRemoveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "databases.pooler_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabasesPoolerSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DatabasesPoolerSetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

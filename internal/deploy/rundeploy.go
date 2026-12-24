@@ -125,6 +125,7 @@ type RunnerOps interface {
 	ContainerInspect(ctx context.Context, id string) (agentops.ContainerState, error)
 	ContainerList(ctx context.Context) (agentops.ListResult, error)
 	ContainerRestart(ctx context.Context, id string, grace int) error
+	DBReady(ctx context.Context, a agentops.DBReadyArgs) (agentops.DBReadyResult, error)
 	HealthCheck(ctx context.Context, a agentops.HealthArgs) (agentops.HealthResult, error)
 	// VolumeEnsure and VolumeRemove are the named volumes of a service (plan 0005
 	// step 8): ensured at the check stage under the service lock, removed by a delete
@@ -221,6 +222,8 @@ type run struct {
 
 	// unlockProject releases the shared project lock (nil: not held, or already released).
 	unlockProject func()
+
+	gate dbGate // plan 0042
 }
 
 // releaseProject lets go of the shared project lock; calling it again does nothing.
@@ -296,6 +299,9 @@ func (r *Runner) runDeploy(ctx context.Context, c actions.Call, jobID int64) (ou
 	}()
 
 	f := rn.execute(ctx)
+	if f != nil && rn.releaseStarted() {
+		f.retry = false // the command may have changed the database: never run it again by itself
+	}
 	status := rn.statusOf(f)
 	ferr := rn.finish(f)
 	if r.cfg.OnFinished != nil && (f == nil || !f.noRecord) {
@@ -459,11 +465,18 @@ func (rn *run) execute(ctx context.Context) *failure {
 			return &failure{code: CodePolicy, msg: BindsOffMessage}
 		}
 	}
+	// A shape that nothing serves yet fails here, with the old version untouched.
+	if err := unservedShape(rn.snap.Replicas, rn.snap.Processes, rn.snap.Static); err != nil {
+		return &failure{code: CodePolicy, msg: err.Error()}
+	}
 	pausePoint("pull:before")
 	if f := rn.pull(sctx); f != nil {
 		return f
 	}
 	pausePoint("pull:after")
+	if rn.snap.Static != nil { // no container: its own path to the end (static.go)
+		return rn.static(pctx)
+	}
 	pausePoint("check:before")
 	if f := rn.check(sctx); f != nil {
 		return f
@@ -828,7 +841,7 @@ func serviceOpText(ctx context.Context, hook ServiceSecretsFunc, service int64, 
 	return cleanRedactCut(rd, oe.Msg, 240)
 }
 
-func (rn *run) canRetry() bool { return rn.attempt < rn.job.MaxAttempts }
+func (rn *run) canRetry() bool { return rn.attempt < rn.job.MaxAttempts && !rn.releaseStarted() }
 
 // ---- stage 1: pull ----
 
@@ -1073,6 +1086,7 @@ func (rn *run) check(ctx context.Context) *failure {
 		Network: agentops.NetworkName(rn.r.cfg.Instance), Subnet: rn.subnet,
 		Instance: rn.r.cfg.Instance, Env: env, FQDN: fqdn, Commit: rn.snap.Commit, Mounts: mounts, ProjectNetwork: rn.r.cfg.Projects != nil,
 		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
+		NoRaw:   rn.r.dropsNetRaw(),
 		Command: rn.snap.Command, Files: files, Environment: environment,
 	}
 	args, err := BuildCreate(rn.input)
@@ -1107,6 +1121,12 @@ func (rn *run) needEnvironment(ctx context.Context) *failure {
 		return f
 	}
 	return &failure{code: CodeAgentTooOld, msg: "this app is in the " + name + " environment, and the agent on " + rn.r.server.String() + " is too old to run one: upgrade it on the Servers page"}
+}
+
+// dropsNetRaw: the server's agent accepts a container without NET_RAW. Without noraw/1
+// the request is what it was before plan 0043.
+func (r *Runner) dropsNetRaw() bool {
+	return !r.bundled || r.server.Local || r.lease == nil || r.lease.HasCap(agent.CapNoRaw)
 }
 
 // canRunEnvironment: every agent accepts production; another name needs one that lists it.
@@ -1472,7 +1492,11 @@ func (rn *run) health(ctx context.Context) *failure {
 				return f
 			}
 		}
-		if ok {
+		answers := ok && rn.databaseAnswers(hctx, &lastErr)
+		if rn.gate.refused { // plan 0042: waiting does not change a password
+			return &failure{code: CodeHealthTimeout, msg: agent.CleanText(lastErr, 400)}
+		}
+		if answers {
 			passes++
 			if passes >= h.Passes {
 				return rn.leave(ctx, StageHealth, fmt.Sprintf("healthy: %d consecutive checks passed", passes))

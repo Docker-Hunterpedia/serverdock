@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -25,6 +26,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/localops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/tunnel"
@@ -61,12 +63,15 @@ func loadInstallID(ctx context.Context, st *store.Store) (string, error) {
 // appSubnet reads the recorded meta.app_subnet on each proxy_apply that carries
 // an upstream (no cache, no timer; it is recorded lazily after start).
 //
-// data is where this server's tunnel keeps its file (plan 0041).
+// data is where this server's tunnel keeps its file (plan 0041) and, for plan 0043, the
+// sites and the ports CA; appIPv6 is --app-ipv6=on.
+//
+// databaseAccess is asked before a container made with raw sockets is started (plan 0043).
 //
 // bindCheck is the bind-source hook, asked once per create (policy.BindRules.Checker:
 // Docker's data root is read once, not once per mount); nil keeps bind mounts off.
-func localOps(docker *dockerapi.Client, instance, data string, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), bindCheck func() func(string) error, s3Dial func(bool) stream.DialFunc, dirs targets.Dirs, guard agentops.Guard, log *slog.Logger) (map[string]agent.Handler, error) {
-	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, BindCheck: bindCheck, S3Dial: s3Dial, Log: log,
+func localOps(docker *dockerapi.Client, instance, data string, appIPv6, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), bindCheck func() func(string) error, s3Dial func(bool) stream.DialFunc, dirs targets.Dirs, guard agentops.Guard, databaseAccess func(context.Context) (bool, error), log *slog.Logger) (map[string]agent.Handler, error) {
+	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, BindCheck: bindCheck, S3Dial: s3Dial, Log: log, Data: data, AppIPv6: appIPv6, DatabaseAccess: databaseAccess,
 		OpenTarget: func(t agentops.TargetArgs) (stream.Target, error) {
 			return targets.Open(t, targets.Env{Dial: s3Dial, CheckDir: dirs.Check})
 		}}
@@ -75,7 +80,13 @@ func localOps(docker *dockerapi.Client, instance, data string, allowLoopbackRegi
 		d.Tunnel = tunnel.New(docker, instance, data, log)
 		d.Guard = guard
 	}
-	return agentops.Handlers(d)
+	ops, err := agentops.Handlers(d)
+	if err != nil {
+		return nil, err
+	}
+	// The ops only this server's agent has (plan 0042).
+	maps.Copy(ops, localops.Handlers(localops.Deps{Docker: docker, Instance: instance}))
+	return ops, nil
 }
 
 // recordAppSubnet picks (first start) or reads (later starts) the app subnet and
