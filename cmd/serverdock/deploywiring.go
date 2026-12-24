@@ -196,10 +196,14 @@ func bindConfigFor(roots []string, dataDir, dockerSocket, controlSocket, debugSo
 	}
 }
 
-// bindRules builds the rules (a bad root, or any root while ServerDock runs in a
-// container, refuses the start) and logs what is on.
+// bindRules builds the rules and logs what is on. A root that cannot be used now is left out
+// until the next start and shown: Docker starts the apps by itself, so refusing the start
+// would only take the proxy and every other site away. A denied root, a nested pair, and any
+// root while ServerDock runs in a container still refuse the start.
 func bindRules(cfg serverConfig, docker *dockerapi.Client, log *slog.Logger) (*policy.BindRules, []string, error) {
-	rules, err := policy.NewBindRules(bindConfig(cfg, docker))
+	bc := bindConfig(cfg, docker)
+	bc.LeaveOut = true
+	rules, err := policy.NewBindRules(bc)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -208,6 +212,9 @@ func bindRules(cfg serverConfig, docker *dockerapi.Client, log *slog.Logger) (*p
 		return rules, nil, nil
 	}
 	log.Info("bind mounts are on", "roots", rules.Roots())
+	for _, u := range rules.Unusable() {
+		log.Warn("a bind root cannot be used and is left out until the next start: apps with a folder in it cannot be deployed", "root", u.Root, "reason", u.Reason)
+	}
 	mi, merr := os.Open("/proc/self/mountinfo")
 	if merr == nil {
 		defer mi.Close()
