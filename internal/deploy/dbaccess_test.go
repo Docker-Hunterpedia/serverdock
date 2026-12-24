@@ -722,13 +722,20 @@ func TestTheGateHoldsUntilTheCloseIsConfirmed(t *testing.T) {
 		}
 		change := m{"service": "p/db", "after": m{"command": []string{"psql"}}}
 		raw, _ := json.Marshal(change)
-		if _, err := a.reg.Invoke(context.Background(), adminTok, "services.set_deploy_commands", raw, actions.Options{}); !errors.Is(err, actions.ErrDenied) {
+		if _, err := a.reg.Invoke(context.Background(), adminTok, "services.set_deploy_commands", raw, actions.Options{}); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "has not confirmed yet") {
 			t.Fatal(action, "lifted the gate:", err)
+		}
+		// Raw sockets stay refused for as long.
+		if open, err := DatabaseAccessOpen(t.Context(), a.st.R); err != nil || !open {
+			t.Fatal(action, "not counted as open:", err)
 		}
 		a.fw.mu.Lock()
 		a.fw.sendFails = false
 		a.fw.mu.Unlock()
 		a.apply()
+		if open, err := DatabaseAccessOpen(t.Context(), a.st.R); err != nil || open {
+			t.Fatal(action, "still counted as open:", err)
+		}
 		if _, err := a.reg.Invoke(context.Background(), adminTok, "services.set_deploy_commands", raw, actions.Options{}); err != nil {
 			t.Fatal(action, "after the close was confirmed:", err)
 		}

@@ -732,7 +732,7 @@ func caUsage(engine string) string {
 	case "postgres":
 		return "The string names it (sslrootcert=serverdock-ca.pem): keep the file where the client runs, or put its full path there."
 	case "redis":
-		return "redis-cli needs --tls --cacert serverdock-ca.pem; libraries that read the string use its ssl_ca_certs."
+		return "redis-cli needs --tls --cacert serverdock-ca.pem. redis-py reads the file from the string; other libraries take the CA file in their own TLS settings, so remove ssl_ca_certs from the string there."
 	case "mongodb":
 		return "The string names it (tlsCAFile=serverdock-ca.pem): keep the file where the client runs, or put its full path there."
 	}

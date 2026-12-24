@@ -39,6 +39,9 @@ restore and after a data switch. Changes made inside a running database (new use
 `pg_hba.conf`, Redis ACL) stay unseen until the next of these checks. A database that lets
 such a sign-in in has its access removed, and you are told.
 
+A database port takes 20 connections in all, and 10 from one address: visitors behind one
+shared address share those 10.
+
 While access is open:
 
 - Changes that run something with the database's password (command, variables, files, source,
@@ -50,6 +53,12 @@ While access is open:
 - After a restore that failed or was cut off, the port opens again once the check passes, even
   though the data may be only half restored. Look at the database before you rely on it.
 
+### After ServerDock's state is restored
+
+A state restore removes database access: open it again. Public ports of apps come back held,
+closed until an administrator confirms each. On a new host the certificate authority is new, so
+clients need the new file.
+
 ### The certificate authority
 
 Download it on the database page (`serverdock-ca.pem`). Give it to the client only; do not
@@ -60,7 +69,7 @@ way can read the password.
 | Engine | How the client gets the file |
 |---|---|
 | PostgreSQL | `sslrootcert=serverdock-ca.pem` is in the connection string (libpq 16 or later) |
-| Redis | `redis-cli --tls --cacert serverdock-ca.pem`; libraries that read the string use `ssl_ca_certs` |
+| Redis | `redis-cli --tls --cacert serverdock-ca.pem`. redis-py reads `ssl_ca_certs` from the connection string; other libraries take the CA file in their own TLS settings, so remove it from the string there (go-redis refuses a string that has it) |
 | MongoDB | `tlsCAFile=serverdock-ca.pem` is in the connection string |
 | ClickHouse | `clickhouse-client --config-file client.xml`, see below |
 
