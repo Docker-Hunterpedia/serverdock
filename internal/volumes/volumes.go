@@ -48,6 +48,8 @@ type Queue interface {
 	EnqueueScheduledVolumeBackup(ctx context.Context, service int64, volume string, at time.Time) (int64, bool, error)
 	DropScheduledVolumeBackup(ctx context.Context, service int64, volume string) error
 	Store() *jobs.Store
+	EnqueueDataDeploy(ctx context.Context, n jobs.NewDataDeploy) (jobs.Enqueued, error)
+	EnqueueSystem(ctx context.Context, kind string, runAfter time.Time) (int64, bool, error)
 }
 
 // Place is the open target of a copy.
@@ -349,6 +351,25 @@ func Register(r *actions.Registry, d *Deps) {
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in RestoreIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in RestoreIn) (QueuedOut, error) {
 			return d.queueRestore(ctx, c, in)
+		},
+	})
+	actions.Register(r, actions.Def[SwitchIn, SwitchOut]{
+		Name: "volumes.switch", Summary: "Put another volume of the app in use: a restored, kept or found one. The app is stopped and started again; the volume used until now is kept, and what was written to it since stays there. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in SwitchIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in SwitchIn) (SwitchOut, error) {
+			return d.queueSwitch(ctx, c, in)
+		},
+	})
+	actions.Register(r, actions.Def[SpareIn, OKOut]{
+		Name: "volumes.remove_kept", Summary: "Delete a restored or kept volume and what it holds. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in SpareIn) string { return in.Service },
+		Execute: func(ctx context.Context, _ actions.Call, in SpareIn) (OKOut, error) { return d.removeKept(ctx, in) },
+	})
+	actions.Register(r, actions.Def[VolumeIn, VolumeOut]{
+		Name: "volumes.keep_current", Summary: "Where ServerDock found volumes its records did not know: keep using the present one. The found ones become kept volumes.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, Target: func(in VolumeIn) string { return in.Service },
+		Execute: func(ctx context.Context, _ actions.Call, in VolumeIn) (VolumeOut, error) {
+			return d.keepCurrent(ctx, in)
 		},
 	})
 	actions.Register(r, actions.Def[jobIn, runOut]{

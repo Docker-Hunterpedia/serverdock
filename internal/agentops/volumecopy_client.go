@@ -32,8 +32,10 @@ func (c *Client) VolumeIn(ctx context.Context, a VolumeInArgs, produce func(w io
 		return res, errors.New("agentops: this caller cannot run volume ops")
 	}
 	var perr error
+	sw := &streamWriter{}
 	raw, err := ic.CallInput(ctx, agent.OpVolumeIn, a, func(w io.Writer) error {
-		fw := NewFrameWriter(w)
+		sw.w = w
+		fw := NewFrameWriter(sw)
 		bw := bufio.NewWriterSize(fw, MaxFrame)
 		if perr = produce(bw); perr == nil {
 			perr = bw.Flush()
@@ -44,8 +46,9 @@ func (c *Client) VolumeIn(ctx context.Context, a VolumeInArgs, produce func(w io
 		}
 		return fw.Close()
 	})
-	if perr != nil {
-		return res, perr
+	var oe *agent.OpError
+	if perr != nil && !(sw.err != nil && errors.Is(perr, sw.err) && errors.As(err, &oe)) {
+		return res, perr // the data's own failure; a write the agent's refusal ended is not one
 	}
 	if err != nil {
 		return res, err
@@ -54,6 +57,20 @@ func (c *Client) VolumeIn(ctx context.Context, a VolumeInArgs, produce func(w io
 		return res, bad(agent.OpVolumeIn, "result")
 	}
 	return res, nil
+}
+
+// streamWriter keeps the error of the stream, to tell it from one of the data's source.
+type streamWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (s *streamWriter) Write(p []byte) (int, error) {
+	n, err := s.w.Write(p)
+	if err != nil {
+		s.err = err
+	}
+	return n, err
 }
 
 // dataReader is the frames of a data op as plain bytes. It reports io.EOF only once the

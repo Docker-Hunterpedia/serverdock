@@ -12,7 +12,7 @@ import (
 )
 
 // wireVolumes is track B's (plan 0042): it sets VolumeJobs, Hooks.CommitSwitch,
-// Hooks.Committed and Hooks.Resynced, and registers the volume actions.
+// Hooks.Committed, and registers the volume actions.
 func wireVolumes(t *tracks, d trackDeps) {
 	runner := func() (*deploy.Runner, error) {
 		if d.Runner != nil {
@@ -48,6 +48,7 @@ func wireVolumes(t *tracks, d trackDeps) {
 		},
 	}
 	volumes.Register(d.Reg, v)
+	t.Hooks.CommitSwitch, t.Hooks.Committed = v.CommitSwitch, v.Committed
 	t.VolumeJobs, t.SetInvoker = v.Run, v.SetInvoker
 	t.VolumeStart, t.VolumeSettle = v.EnsureSchedules, v.SettleInterrupted
 }

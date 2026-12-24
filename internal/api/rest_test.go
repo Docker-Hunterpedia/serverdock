@@ -333,6 +333,12 @@ func validInput(name string) string {
 		return `{"service":"p/x","volume":"data"}`
 	case "volumes.schedule_set", "volumes.backup":
 		return `{"service":"p/x","volume":"data","mode":"stop"` + map[bool]string{true: `,"schedule":""}`, false: `}`}[name == "volumes.schedule_set"]
+	case "volumes.switch":
+		return `{"service":"p/x","volume":"data","to":1}`
+	case "volumes.remove_kept":
+		return `{"service":"p/x","spare":1}`
+	case "volumes.keep_current":
+		return `{"service":"p/x","volume":"data"}`
 	case "volumes.restore":
 		return `{"service":"p/x","backup":1}`
 	case "volumes.accept_copy":
