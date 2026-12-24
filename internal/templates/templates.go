@@ -34,6 +34,16 @@ type Deps struct {
 // ListOut is the output of templates.list.
 type ListOut struct {
 	Templates []*Template `json:"templates"`
+	// Installed are the projects that came from a template.
+	Installed []Installed `json:"installed"`
+}
+
+// Installed is one project that came from a template.
+type Installed struct {
+	Project  string `json:"project"`
+	Template string `json:"template"`
+	Version  string `json:"version" doc:"of the template, as applied last"`
+	Account  string `json:"account" doc:"unclaimed, claimed, or empty for a generated password"`
 }
 
 // GetIn is the input of templates.get.
@@ -127,9 +137,29 @@ func Register(r *actions.Registry, d Deps) {
 	actions.Register(r, actions.Def[actions.None, ListOut]{
 		Name: "templates.list", Summary: "List the apps ServerDock can install from its own catalog, with their licences, images and who can sign in first.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
-		Execute: func(context.Context, actions.Call, actions.None) (ListOut, error) {
+		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (ListOut, error) {
 			all, err := Catalog(d.Files)
-			return ListOut{Templates: all}, err
+			if err != nil {
+				return ListOut{}, err
+			}
+			out := ListOut{Templates: all, Installed: []Installed{}}
+			if d.DB == nil {
+				return out, nil
+			}
+			rows, err := d.DB.R.QueryContext(ctx, `SELECT p.name, c.template, ifnull(c.template_version, ''), ifnull(c.account, '')
+				FROM compose_stacks c JOIN projects p ON p.id = c.project_id WHERE c.source = 'template' ORDER BY p.name`)
+			if err != nil {
+				return out, err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var one Installed
+				if err := rows.Scan(&one.Project, &one.Template, &one.Version, &one.Account); err != nil {
+					return out, err
+				}
+				out.Installed = append(out.Installed, one)
+			}
+			return out, rows.Err()
 		},
 	})
 	actions.Register(r, actions.Def[GetIn, Template]{

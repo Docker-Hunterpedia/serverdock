@@ -32,6 +32,7 @@ type StatusOut struct {
 	Available string `json:"available,omitempty" doc:"the version in this ServerDock"`
 	Account   string `json:"account" doc:"unclaimed, claimed, or empty for a generated password"`
 	Note      string `json:"note,omitempty" doc:"about the first account"`
+	Web       string `json:"web,omitempty" doc:"<project>/<service> of the service a domain serves"`
 	// Databases are what can be backed up before an update.
 	Databases []string `json:"databases"`
 }
@@ -134,6 +135,7 @@ func (d Deps) status(ctx context.Context, project string) (StatusOut, *Template,
 		return out, nil, nil
 	}
 	out.Name, out.Available, out.Note = all[i].Name, all[i].Version, all[i].FirstAccount.Note
+	out.Web = project + "/" + all[i].Web.Service
 	return out, all[i], nil
 }
 

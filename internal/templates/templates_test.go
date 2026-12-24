@@ -177,6 +177,10 @@ func TestInstallMakesPasswordsAndOpensNothing(t *testing.T) {
 		engine != "postgres" || version != "17" || db != "umami" {
 		t.Errorf("not registered: %v %s %s %s", err, engine, version, db)
 	}
+	list := g.must("templates.list", m{}).(ListOut)
+	if len(list.Installed) != 1 || list.Installed[0] != (Installed{Project: "stats", Template: "umami", Version: "1", Account: "unclaimed"}) {
+		t.Errorf("installed: %+v", list.Installed)
+	}
 	g.refused("databases.register", m{"service": "stats/db"}, "already")
 	g.refused("databases.register", m{"service": "stats/umami"}, "official")
 }
