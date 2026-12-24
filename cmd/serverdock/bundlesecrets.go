@@ -55,6 +55,9 @@ func bundleDecoders() map[string]bundleDecoder {
 		"dns_zones.token":                    text,
 		"tunnels.secret":                     text,
 		"cf_analytics.token":                 text,
+		// The text of a serverdock.toml: it should hold no secret, and nothing says it does not.
+		"service_config_files.body": func(pt []byte) ([]string, error) { return redact.FileLines(string(pt)), nil },
+		"compose_stacks.applied":    stackSecrets,
 		"meta.value": func(pt []byte) ([]string, error) { // the state archives' MAC key
 			return []string{base64.StdEncoding.EncodeToString(pt), base64.RawURLEncoding.EncodeToString(pt), hex.EncodeToString(pt)}, nil
 		},
@@ -96,6 +99,33 @@ func fileSecrets(pt []byte) ([]string, error) {
 			out = append(out, redact.FileLines(f.Content)...)
 		}
 	}
+	return out, nil
+}
+
+// stackSecrets are every text of what a Compose file said when it was applied: which of them
+// are secret is not written there, so all are looked for.
+func stackSecrets(pt []byte) ([]string, error) {
+	var doc any
+	if json.Unmarshal(pt, &doc) != nil {
+		return nil, errors.New("a sealed Compose state was not understood")
+	}
+	var out []string
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case string:
+			out = append(out, redact.FileLines(v)...)
+		case []any:
+			for _, e := range v {
+				walk(e)
+			}
+		case map[string]any:
+			for _, e := range v {
+				walk(e)
+			}
+		}
+	}
+	walk(doc)
 	return out, nil
 }
 

@@ -406,7 +406,11 @@ func (d Deps) list(ctx context.Context) (ListOut, error) {
 				}
 			}
 			if o.UndoTo, o.UndoSince, _ = strings.Cut(undo, " "); o.UndoTo != "" {
-				o.UndoNotes = deploy.SwitchNotes(o.Engine, o.UndoSince, o.Version, o.UndoTo)
+				pooler, err := deploy.PoolerNotes(ctx, d.DB.R, id)
+				if err != nil {
+					return ListOut{}, err
+				}
+				o.UndoNotes = append(deploy.SwitchNotes(o.Engine, o.UndoSince, o.Version, o.UndoTo), pooler...)
 			}
 			// While one goes on, neither is offered.
 			if running != "" {

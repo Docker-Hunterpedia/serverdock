@@ -102,6 +102,23 @@ func (d *svcDeps) restart(ctx context.Context, c actions.Call, in ServiceRefIn) 
 	return RestartOut{Service: r.project + "/" + r.name, Job: id, Status: jobs.StateQueued}, nil
 }
 
+// lastRestart is how the newest restart job of the service ended; nil when there is none or
+// it has not ended yet (its progress is gone a moment before the job is recorded).
+func (d *svcDeps) lastRestart(ctx context.Context, service int64) (*LastRestart, error) {
+	var state, reason string
+	err := d.DB.R.QueryRowContext(ctx, `SELECT state, coalesce(error, '') FROM jobs WHERE kind = ? AND lock_key = ? ORDER BY id DESC LIMIT 1`,
+		jobs.KindRestart, jobs.LockKey(service)).Scan(&state, &reason)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case state != jobs.StateSucceeded && state != jobs.StateFailed && state != jobs.StateCancelled:
+		return nil, nil
+	}
+	return &LastRestart{State: state, Reason: reason}, nil
+}
+
 // restartBudget is how long a restart of the live version may take, in seconds: its
 // containers are restarted one after another.
 func (d *svcDeps) restartBudget(ctx context.Context, r svcRow) (int, error) {

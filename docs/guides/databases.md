@@ -36,6 +36,12 @@ Passwords are secret variables of the service. Someone with root on the server c
 
 These files cannot be changed. After a lost master key, save the service's config files with an empty list (`services.files_set`) and ServerDock writes them again. The variables were lost too: Postgres, MySQL and MongoDB keep their password in the data, so set the password variable to the one the database was made with. A restore of a ClickHouse needs free disk space of twice the backup's size.
 
+## Restoring a Postgres backup
+
+A backup is loaded as the database's superuser. Loading it runs code that is in it, such as the functions behind `CHECK` constraints, domains, indexes and materialized views. If your database has **other users who may create tables or functions**, their code then runs with all rights inside the database's container.
+
+With the one user that ServerDock creates, nothing changes: it is a superuser already. With more users, restore only backups you trust. Restore tests run in a separate container without a network, which is removed afterwards.
+
 ## Backups from CI (API tokens)
 
 `backups.run` with an API token queues a backup, so a job can back up before every deploy. A token is refused while a backup that a token asked for is already waiting or running for that database, and for 10 minutes after the last one it asked for, a failed one counted. These backups show the kind `token` and are kept apart from the scheduled and manual ones: the database's "keep" number applies to them on their own, so a job can never push out the others.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -121,6 +122,9 @@ func TestOwnContainerOnly(t *testing.T) {
 	f.out = "md5abcdef\n"
 	if _, err := call(f, agent.OpDBScramSecret, scramArgs); err == nil {
 		t.Error("an md5 hash passed for a SCRAM secret")
+	}
+	if !slices.Contains(f.env, "PGOPTIONS=-c statement_timeout=0") {
+		t.Error("a time limit of the role can cut the query:", f.env)
 	}
 }
 

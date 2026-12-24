@@ -457,7 +457,7 @@ func TestServerStartsWithOldTokenFlagAndWarns(t *testing.T) {
 	case <-ready:
 	case err := <-done:
 		t.Fatalf("the server did not start: %v", err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(startWait):
 		t.Fatal("not ready")
 	}
 	cancel()
@@ -504,7 +504,7 @@ func TestNoAgentTokenFileIsGenerated(t *testing.T) {
 	case <-ready:
 	case err := <-done:
 		t.Fatal(err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(startWait):
 		t.Fatal("not ready")
 	}
 	cancel()
