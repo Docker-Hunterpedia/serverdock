@@ -136,6 +136,7 @@
 			lines: [
 				`${service} is stopped and started again on the volume of ${absolute(s.since)}. It is down in between.`,
 				// for a database the server's own lines say what comes back with that volume
+				...(s.early_writes ? [s.early_writes] : []),
 				...(s.switch_notes?.length ? s.switch_notes : ['The volume in use now is kept. What was written to it since stays there and is not in the other one.']),
 				'Only a signed-in administrator can cancel or repeat a switch. Your next step is a fresh authenticator code.'
 			],
@@ -161,7 +162,7 @@
 	async function remove(s: Spare) {
 		const r = await typed?.ask({
 			title: `Delete the volume beside ${v.name}?`,
-			lines: [`${spareKind(s)} ${sizeWords(s)}`, ...(otherVersion(s) ? ['It holds the other version of the database: deleting it ends the way back.'] : []), `The volume of ${absolute(s.since)} and everything in it is deleted. This cannot be undone. The volume in use is not touched.`, 'Your next step is a fresh authenticator code.'],
+			lines: [`${spareKind(s)} ${sizeWords(s)}`, ...(s.early_writes ? [s.early_writes] : []), ...(otherVersion(s) ? ['It holds the other version of the database: deleting it ends the way back.'] : []), `The volume of ${absolute(s.since)} and everything in it is deleted. This cannot be undone. The volume in use is not touched.`, 'Your next step is a fresh authenticator code.'],
 			label: `Type ${service} to confirm`,
 			value: '',
 			confirm: 'Delete volume',
@@ -289,6 +290,7 @@
 			{#each v.spares as s (s.id)}
 				<li data-testid="spare">
 					<p><strong>{SPARE_STATE[s.state] ?? s.state}</strong>, since {absolute(s.since)}. {spareWhy(s)}{#if ['ready', 'kept', 'found'].includes(s.state)}{' '}{sizeWords(s)}{/if}</p>
+					{#if s.early_writes}<p><StatusIcon name="warn" /> <bdi>{s.early_writes}</bdi></p>{/if}
 					{#if otherVersion(s)}<p class="hint">It holds the other version of the database: to use it, go to that version on <a href="/databases/{service}">the database’s page</a>.</p>{/if}
 					<div class="actions">
 						{#if !otherVersion(s) && ['ready', 'kept', 'found'].includes(s.state)}

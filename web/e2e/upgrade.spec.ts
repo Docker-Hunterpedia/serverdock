@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
-import { deployGetFixture, mockAction, mockActionError, stageRows } from './seed';
+import { deployGetFixture, mockAction, mockActionError, mockServiceDetail, mockServices, serviceFixture, stageRows } from './seed';
 import type { Admin, TestServer } from './server';
 
 // Plan 0042, D: a database's upgrade to the next major version and the way back. All of it needs Docker, so it is mocked.
@@ -166,13 +166,34 @@ test('a queued or running change offers nothing and links its deploy; a try that
 	await expect(card(page)).toContainText('An upgrade to version 18 is running: the database is down until it ends.');
 	await expect(card(page).getByRole('link', { name: 'Follow deploy #6' })).toHaveAttribute('href', '/services/shop/db/deploys/6');
 	await expect(card(page).getByRole('button')).toHaveCount(0);
+	await page.getByRole('button', { name: 'Refresh' }).click();
+	await expect(status(page)).toContainText('Updated. The upgrade to version 18 is running. 0 backups.');
 	await mockAction(page, 'databases.list', { databases: [{ ...db, try_failed: { version: '18', state: 'failed', detail: 'a table did not load', finished_at: '2026-12-02T10:00:00Z' } }], engines: [] });
 	await page.getByRole('button', { name: 'Refresh' }).click();
+	await expect(status(page)).toContainText('The upgrade to version 18 is no longer queued or running; the database is version 17 now.');
 	await expect(card(page)).toContainText(/The last try of version 18 failed .*2026.*: a table did not load/);
 	await mockAction(page, 'databases.upgrade_check', { ...checked, losses: [], try: { id: 3, state: 'not_run', started_at: '2026-12-02T10:00:00Z', finished_at: '2026-12-02T11:00:00Z', detail: 'not enough memory' } });
 	await page.getByRole('button', { name: 'Check what an upgrade would do' }).click();
 	await expect(card(page)).toContainText(/The last try of version 18 did not run [^]*not enough memory/);
+	await expect(card(page)).not.toContainText('a table did not load');
 	await sound(page, 'a failed try');
+});
+
+test('a database that accepted a wrong password says so on its page and its service page, outside any live region', async ({ page, server, admin }) => {
+	const open_ = serviceFixture({ project: 'shop', name: 'db', database: true, database_open: true, needs_attention: 'versions_kept' });
+	await mockServices(page, [open_]);
+	await mockServiceDetail(page, open_);
+	await open(page, server, admin);
+	const banner = page.getByTestId('database-open');
+	await expect(banner).toContainText('Urgent: This database accepted a wrong password over the network');
+	await expect(banner).toContainText('Correct them inside the database, then deploy it again.');
+	await expect(page.locator('[role="alert"] [data-testid="database-open"], [role="status"] [data-testid="database-open"], [aria-live] [data-testid="database-open"]')).toHaveCount(0);
+	await sound(page, 'an open database');
+	await page.goto(`${server.baseURL}/services/shop/db`);
+	await expect(banner).toContainText('Urgent: This database accepted a wrong password over the network');
+	// its own field: it stands beside versions_kept
+	await expect(page.getByTestId('needs-attention')).toContainText('a database helper could not be removed');
+	await sound(page, 'an open database service');
 });
 
 test('a member is told who can do it, and is offered nothing', async ({ page, server, admin }) => {

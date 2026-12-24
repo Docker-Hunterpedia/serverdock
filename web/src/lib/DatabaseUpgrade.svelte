@@ -196,7 +196,7 @@
 		{#if going}
 			<p><StatusIcon name="warn" /> {going.kind === 'undo' ? 'Going' : 'An upgrade'} to version {going.version} {going.state === 'running' ? 'is running: the database is down until it ends.' : 'is waiting to start: the database goes down when it does.'} <a href="/services/{ref}/deploys/{going.deploy}">Follow deploy #{going.deploy}</a>. Choose Refresh to see how it stands.</p>
 		{/if}
-		{#if db.try_failed}
+		{#if db.try_failed && !check}
 			<p><StatusIcon name="error" /> The last try of version {db.try_failed.version} {failedTry(db.try_failed.state)} {absolute(db.try_failed.finished_at)}: <bdi>{db.try_failed.detail}</bdi></p>
 		{/if}
 

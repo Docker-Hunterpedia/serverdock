@@ -128,6 +128,9 @@ export function suggestedPort(imageRef: string): { image: string; port: number }
 	return port ? { image, port } : undefined;
 }
 
+/** The database let a wrong password in (its own field, beside needs_attention): the lists and the banners say the same. */
+export const DATABASE_OPEN = 'This database accepted a wrong password over the network: its own access rules let others in. Correct them inside the database, then deploy it again.';
+
 /** What needs attention on a service, one entry per reason (the Overview list). */
 export type Attention = { symbol?: string; icon?: IconName; text: string };
 export function attentionOf(s: Service): Attention[] {
@@ -154,15 +157,13 @@ export function attentionOf(s: Service): Attention[] {
 		}
 		out.push({ icon: 'error', text: `A process in ${s.service} ran out of memory at ${at}${detail}.` });
 	}
+	if (s.database_open) out.push({ icon: 'error', text: DATABASE_OPEN });
 	switch (s.needs_attention) {
 		case 'delete_interrupted':
 			out.push({ icon: 'warn', text: 'A delete did not finish. Delete the service again to finish it.' });
 			break;
 		case 'versions_kept':
 			out.push({ icon: 'warn', text: 'A deploy or an upgrade was left unfinished: two versions may be running, or a database helper could not be removed. ServerDock settles this by itself; try again once the service has settled.' });
-			break;
-		case 'database_open':
-			out.push({ icon: 'error', text: 'This database accepted a wrong password over the network: its own access rules let others in. Correct them inside the database, then deploy it again.' });
 			break;
 		case 'delete_confirm_again':
 			out.push({ icon: 'warn', text: 'A delete of this service needed a fresh confirmation and did not run. Nothing was deleted. Open the service and use Delete again.' });

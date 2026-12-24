@@ -13,6 +13,7 @@
 	import { ApiError, runAction } from '../../../../../../lib/api';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
 	import {
+		DATABASE_OPEN,
 		SEC6_DOCS_URL,
 		breakable,
 		appAddress,
@@ -320,8 +321,11 @@
 			<p class="note" data-testid="status-unknown"><span aria-hidden="true">◌</span> Status unknown: could not load this service again. What is shown below may be out of date. Use Refresh to try again.</p>
 		{/if}
 		{#if !ctx.loadError}
+		{#if svc.database_open}
+			<div class="banner" data-testid="database-open"><p><StatusIcon name="error" /> <strong>Urgent:</strong> {DATABASE_OPEN}</p></div>
+		{/if}
 		{#if svc.needs_attention === 'versions_kept'}
-			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> Two versions of this service may be running after an unfinished stop-first deploy. ServerDock settles this by itself; try again once the service has settled.</p></div>
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A deploy or an upgrade was left unfinished: two versions may be running, or a database helper could not be removed. ServerDock settles this by itself; try again once the service has settled.</p></div>
 		{:else if svc.needs_attention === 'previous_version_down'}
 			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> A stop-first deploy failed and the previous version did not come back. Deploy again or roll back to a version that was live.</p></div>
 		{:else if svc.needs_attention === 'delete_confirm_again'}
