@@ -1,1 +1,2 @@
-ignored
+noted
+networks.default: every stack has one private network of its own

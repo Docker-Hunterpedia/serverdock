@@ -1,0 +1,2 @@
+noted
+services.web.container_name: no effect: ServerDock names containers itself, and services reach each other by the service's name

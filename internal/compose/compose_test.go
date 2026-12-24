@@ -112,10 +112,6 @@ func TestDenyListFixtures(t *testing.T) {
 		{"device_cgroup_rules", svc("    device_cgroup_rules: [\"c 1:3 mr\"]\n"), "services.app.device_cgroup_rules", "device"},
 		{"devices", svc("    devices: [\"/dev/sda:/dev/sda\"]\n"), "services.app.devices", "devices"},
 		{"cap_add", svc("    cap_add: [SYS_ADMIN]\n"), "services.app.cap_add", "capabilities"},
-		{"host ip port", svc("    ports: [\"127.0.0.1:8080:80\"]\n"), "services.app.ports", "host address"},
-		{"host ip port long", svc("    ports: [{target: 80, published: 8080, host_ip: 0.0.0.0}]\n"), "services.app.ports", "host address"},
-		{"ipv6 host ip port", svc("    ports: [\"[::1]:8080:80\"]\n"), "services.app.ports", "host address"},
-		{"udp", svc("    ports: [\"53:53/udp\"]\n"), "services.app.ports", "TCP"},
 		{"docker socket", svc("    volumes: [\"/var/run/docker.sock:/var/run/docker.sock\"]\n"), "services.app.volumes", "Docker socket"},
 		{"bind mount", svc("    volumes: [\"/etc:/host-etc:ro\"]\n"), "services.app.volumes", "bind mounts"},
 		{"relative bind", svc("    volumes: [\"./data:/data\"]\n"), "services.app.volumes", "bind mounts"},
@@ -126,7 +122,7 @@ func TestDenyListFixtures(t *testing.T) {
 		{"serverdock label", svc("    labels: {serverdock.managed: \"1\"}\n"), "services.app.labels", "reserved"},
 		{"serverdock label list", svc("    labels: [\"SERVERDOCK.project=1\"]\n"), "services.app.labels", "reserved"},
 		{"volumes_from", svc("    volumes_from: [db]\n"), "services.app.volumes_from", "another container"},
-		{"build", svc("    build: .\n"), "services.app.build", "M5"},
+		{"build", svc("    build: .\n"), "services.app.build", "from Git"},
 		{"unknown key", svc("    tty: true\n"), "services.app.tty", "not supported"},
 		{"unknown top key", "foo: 1\n" + svc(""), "foo", "not supported"},
 	}
@@ -147,7 +143,11 @@ func TestEveryProblemIsListed(t *testing.T) {
 // The policy judges the resolved model: values that only become dangerous after
 // interpolation are refused.
 func TestPolicyRunsOnTheResolvedModel(t *testing.T) {
-	refused(t, "services:\n  app:\n    image: nginx:1\n    ports: [\"${BIND}:8080:80\"]\n", "services.app.ports", "host address", Var{Name: "BIND", Value: "127.0.0.1"})
+	// An interpolated host address makes the port one that is only suggested.
+	bound := mustLoad(t, "services:\n  app:\n    image: nginx:1\n    ports: [\"${BIND}:8080:80\"]\n", Var{Name: "BIND", Value: "127.0.0.1"})
+	if a := bound.Services[0]; a.PublicPort != 0 || len(bound.Suggestions) != 1 || bound.Suggestions[0].HostIP != "127.0.0.1" {
+		t.Fatalf("%+v %+v", a, bound.Suggestions)
+	}
 	refused(t, "services:\n  app:\n    image: nginx:1\n    volumes: [\"${SRC}:/s\"]\n", "services.app.volumes", "Docker socket", Var{Name: "SRC", Value: "/var/run/docker.sock"})
 	refused(t, "services:\n  app:\n    image: nginx:1\n    restart: ${R}\n", "services.app.restart", "unless-stopped", Var{Name: "R", Value: "no"})
 }
@@ -287,13 +287,12 @@ func TestStackShapeRules(t *testing.T) {
 	refused(t, "name: other\nservices:\n  a:\n    image: nginx:1\n", "name", "deployed as")
 	refused(t, "services:\n  a:\n    image: nginx:1\n    depends_on: [b]\n  b:\n    image: nginx:1\n    depends_on: [a]\n", "services", "cycle")
 	refused(t, "services:\n  a:\n    image: nginx:1\n    volumes: [d:/d]\n  b:\n    image: nginx:1\n    volumes: [d:/e]\nvolumes:\n  d:\n", "services.b.volumes", "already used")
-	refused(t, "services:\n  a:\n    image: nginx:1\n    ports: [\"80\", \"81\"]\n", "services.a.ports", "at most one")
 	refused(t, "services:\n  a:\n    image: nginx:1\n    volumes: [nope:/d]\n", "services.a.volumes", "not declared")
 	refused(t, "services:\n  a:\n    command: x\n", "services.a.image", "needs an image")
-	refused(t, "services:\n  a:\n    image: nginx:1\n    deploy: {replicas: 3}\n", "services.a.deploy.replicas", "one replica")
+	refused(t, "services:\n  a:\n    image: nginx:1\n    deploy: {replicas: 11}\n", "services.a.deploy.replicas", "1 to 10")
 	refused(t, "services:\n  a:\n    image: nginx:1\n    mem_limit: 1000000\n", "services.a.mem_limit", "MiB")
 	refused(t, "services:\n  a:\n    image: nginx:1\n    command: \"sh -c 'echo hi'\"\n", "services.a.command", "quotes")
-	refused(t, "services:\n  a:\n    image: nginx:1\n    depends_on: {b: {condition: service_healthy}}\n  b:\n    image: nginx:1\n", "services.a.depends_on", "service_started")
+	refused(t, "services:\n  a:\n    image: nginx:1\n    depends_on: {b: {condition: service_completed_successfully}}\n  b:\n    image: nginx:1\n", "services.a.depends_on", "before a deploy")
 	if _, err := Load(Inline(good), "Bad Name", nil); err == nil {
 		t.Fatal("a bad project name was accepted")
 	}

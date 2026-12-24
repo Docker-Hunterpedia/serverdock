@@ -1,2 +1,1 @@
-refused
-services.web.deploy.replicas: one replica per service in Phase 1
+works

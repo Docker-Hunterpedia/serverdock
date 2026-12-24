@@ -20,6 +20,17 @@ import (
 type Stack struct {
 	Name     string
 	Services []Service // in deploy order: every service after the ones it depends on
+	// Notes are the keys that are accepted and do nothing, or not quite what they say.
+	Notes []Note
+	// Suggestions are published ports that ServerDock does not open by itself.
+	Suggestions []PortSuggestion
+}
+
+// Note is one thing the person should know about a key of the file. Nothing of a file is
+// dropped without one.
+type Note struct {
+	Path string `json:"path"`
+	Text string `json:"text"`
 }
 
 // Service is one Compose service as ServerDock will run it.
@@ -35,6 +46,15 @@ type Service struct {
 	MemoryMB      int // 0: no limit
 	CPUsMilli     int // 0: no limit
 	StopGraceS    int // -1: the default
+	// Ports are the file's ports; the web one of them is in ContainerPort and PublicPort.
+	Ports []Port
+	// Entrypoint, User, WorkingDir, Init, ShmMB and Healthcheck are the run options.
+	Entrypoint       []string
+	User, WorkingDir string
+	Init             bool
+	ShmMB            int
+	Healthcheck      *policy.HealthCheck // the main process only
+	Replicas         int                 // 0: not said
 	// NoNewPrivileges is security_opt ["no-new-privileges:true"], the one option allowed.
 	NoNewPrivileges bool
 }
@@ -102,6 +122,9 @@ func Load(src Source, project string, vars []Var) (*Stack, error) {
 		sort.SliceStable(l.problems, func(i, j int) bool { return l.problems[i].Path < l.problems[j].Path })
 		return nil, &Error{Problems: l.problems}
 	}
+	sort.SliceStable(l.notes, func(i, j int) bool { return l.notes[i].Path < l.notes[j].Path })
+	st.Notes = l.notes
+	st.Suggestions = suggest(st.Services, nil)
 	return st, nil
 }
 
@@ -114,14 +137,21 @@ type loader struct {
 	src      Source
 	ip       *interpolator
 	problems []Problem
+	notes    []Note
 	nodes    int
-	volumes  map[string]bool   // top-level volumes
+	volumes  map[string]string // top-level volumes: the name in the file -> ServerDock's
 	volUser  map[string]string // volume -> the service that mounts it
 }
 
 func (l *loader) bad(path, format string, a ...any) {
 	if len(l.problems) < maxProblems {
 		l.problems = append(l.problems, Problem{Path: path, Reason: fmt.Sprintf(format, a...)})
+	}
+}
+
+func (l *loader) note(path, format string, a ...any) {
+	if len(l.notes) < maxProblems {
+		l.notes = append(l.notes, Note{Path: path, Text: fmt.Sprintf(format, a...)})
 	}
 }
 
@@ -265,11 +295,13 @@ func (l *loader) top(root *yaml.Node, project string) *Stack {
 		case key == "name":
 			if s, ok := l.plain(path, p[1]); ok && s != project {
 				l.bad(path, "the file names the stack %q, but it is being deployed as %q: remove name or deploy it under that name", clip(s, 40), project)
+			} else if ok {
+				l.note(path, "the stack is deployed under this name in any case")
 			}
 		case key == "version":
-			// Obsolete and informational in the Compose specification; Compose itself ignores it.
+			l.note(path, "obsolete: Docker Compose ignores it too")
 		case strings.HasPrefix(key, "x-"):
-			// Extension fields only hold values for anchors; they do nothing themselves.
+			l.note(clip(path, 60), "an extension field: it only holds values for anchors")
 		case key == "include":
 			l.fileRefs(path, p[1], "include")
 		case key == "configs" || key == "secrets":
@@ -314,8 +346,13 @@ func (l *loader) top(root *yaml.Node, project string) *Stack {
 	return st
 }
 
+// volumeName is ServerDock's form of a volume's name: Compose allows "_" and capitals.
+func volumeName(name string) string {
+	return strings.ReplaceAll(strings.ToLower(name), "_", "-")
+}
+
 func (l *loader) topVolumes(n *yaml.Node) {
-	l.volumes = map[string]bool{}
+	l.volumes = map[string]string{}
 	if n == nil {
 		return
 	}
@@ -323,13 +360,23 @@ func (l *loader) topVolumes(n *yaml.Node) {
 	if !ok {
 		return
 	}
+	taken := map[string]string{}
 	for _, p := range ps {
 		name, path := p[0].Value, "volumes."+p[0].Value
-		if err := policy.ValidateVolumeName(name); err != nil {
+		short := volumeName(name)
+		if err := policy.ValidateVolumeName(short); err != nil {
 			l.bad(path, "the volume name: %v", err)
 			continue
 		}
-		l.volumes[name] = true
+		if other, ok := taken[short]; ok {
+			l.bad(path, "the volumes %s and %s would both be called %s: rename one", clip(other, 40), clip(name, 40), short)
+			continue
+		}
+		taken[short] = name
+		l.volumes[name] = short
+		if short != name {
+			l.note(path, "the volume is called %s here: names have lowercase letters, digits and -", short)
+		}
 		v := l.deref(p[1])
 		if v.Kind == yaml.ScalarNode && v.Tag == "!!null" {
 			continue
@@ -362,7 +409,7 @@ func (l *loader) topNetworks(n *yaml.Node) {
 	for _, p := range ps {
 		path := "networks." + p[0].Value
 		v := l.deref(p[1])
-		if v.Kind == yaml.MappingNode {
+		if v.Kind == yaml.MappingNode && len(v.Content) > 0 {
 			vps, _ := l.pairs(path, v)
 			for _, q := range vps {
 				if q[0].Value == "external" {
@@ -375,6 +422,8 @@ func (l *loader) topNetworks(n *yaml.Node) {
 		}
 		if p[0].Value != "default" {
 			l.bad(path, "only the default network is supported: the stack's services share one private network")
+		} else {
+			l.note(path, "every stack has one private network of its own")
 		}
 	}
 }

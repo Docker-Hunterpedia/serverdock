@@ -1,2 +1,2 @@
-refused
-services.web.depends_on.db.condition: only service_started is supported: services are deployed in order
+noted
+services.web.depends_on.db.condition: a service is deployed after db's deploy passed its health check

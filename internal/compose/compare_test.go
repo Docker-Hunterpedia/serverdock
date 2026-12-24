@@ -55,7 +55,9 @@ func TestCompareThreeWays(t *testing.T) {
 // applied, without a word.
 func TestEveryServiceFieldIsCompared(t *testing.T) {
 	// Name is which service it is; DependsOn is the order of the deploys, not a setting.
-	skip := map[string]bool{"Name": true, "DependsOn": true}
+	// Ports are what the web port (ContainerPort, PublicPort) is picked from; the others are
+	// only suggested.
+	skip := map[string]bool{"Name": true, "DependsOn": true, "Ports": true}
 	base := Service{StopGraceS: -1}
 	typ := reflect.TypeOf(base)
 	for i := range typ.NumField() {

@@ -2,6 +2,7 @@ package compose
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -32,6 +33,17 @@ const (
 	sNNP     = "no_new_privileges"
 	sEnv     = "env."
 	sVolume  = "volume:"
+	// The run options, the copies and the health check's kind.
+	sEntrypoint = "entrypoint"
+	sUser       = "user"
+	sWorkdir    = "working_dir"
+	sInit       = "init"
+	sShm        = "shm_mb"
+	sCheck      = "healthcheck"
+	sReplicas   = "replicas"
+	// sHealth is what a deploy waits for: "container", a kind chosen on the service page,
+	// or "" for the default.
+	sHealth = "health"
 	// sService is not a setting: it asks about a service that was applied and is gone.
 	sService = "service"
 )
@@ -92,6 +104,41 @@ func splitEnv(s string) (value string, secret bool) {
 	return value, flag == "s"
 }
 
+func checkValue(h *policy.HealthCheck) string {
+	if h == nil {
+		return ""
+	}
+	b, _ := json.Marshal(h.Filled())
+	return string(b)
+}
+
+func valueCheck(s string) *policy.HealthCheck {
+	if s == "" {
+		return nil
+	}
+	h := &policy.HealthCheck{}
+	_ = json.Unmarshal([]byte(s), h)
+	return h
+}
+
+// runSettings are the settings that services.set_run_options saves together.
+var runSettings = []string{sEntrypoint, sUser, sWorkdir, sInit, sShm, sCheck}
+
+func setRun(st state, entrypoint []string, user, workdir string, init bool, shm int, check *policy.HealthCheck) {
+	st[sEntrypoint], st[sUser], st[sWorkdir], st[sShm], st[sCheck] = argvValue(entrypoint), user, workdir, itoa(shm), checkValue(check)
+	if init {
+		st[sInit] = "true"
+	}
+}
+
+// copies: one is what a service has without saying.
+func copies(n int) string {
+	if n <= 1 {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
 func imageValue(ref string) string {
 	if p, err := policy.PullRef(ref); err == nil {
 		return p
@@ -135,6 +182,11 @@ func fileState(s Service) state {
 	for _, v := range s.Volumes {
 		f[sVolume+v.Target] = mountValue(v.Name, false, v.ReadOnly)
 	}
+	setRun(f, s.Entrypoint, s.User, s.WorkingDir, s.Init, s.ShmMB, s.Healthcheck)
+	f[sReplicas] = copies(s.Replicas)
+	if s.Healthcheck != nil {
+		f[sHealth] = deploy.HealthContainer
+	}
 	return f
 }
 
@@ -164,7 +216,22 @@ func appState(so deploy.ServiceOut, vars []deploy.EnvVarOut, values map[string]s
 			p[sVolume+v.Target] = mountValue(v.Name, false, v.ReadOnly)
 		}
 	}
+	if r := so.Run; r != nil {
+		setRun(p, r.Entrypoint, r.User, r.WorkingDir, r.Init, r.ShmMB, r.Healthcheck)
+	}
+	p[sReplicas] = copies(so.Replicas)
+	if so.Health.Kind != defaultHealth(so.ContainerPort != nil) {
+		p[sHealth] = so.Health.Kind
+	}
 	return p
+}
+
+// defaultHealth is the kind services.create gives a service.
+func defaultHealth(port bool) string {
+	if port {
+		return "tcp"
+	}
+	return "running"
 }
 
 // Kinds of a Change.
@@ -208,7 +275,14 @@ func shown(key, v string) string {
 			source += " (read only)"
 		}
 		return source
-	case key == sCommand:
+	case key == sCheck:
+		h := valueCheck(v)
+		line := h.Shell
+		if line == "" {
+			line = strings.Join(h.Command, " ")
+		}
+		return clip(fmt.Sprintf("%s (every %ds, timeout %ds, %d retries, start period %ds)", line, h.IntervalS, h.TimeoutS, h.Retries, h.StartPeriodS), 200)
+	case key == sCommand || key == sEntrypoint:
 		return clip(strings.Join(valueArgv(v), " "), 200)
 	}
 	return clip(v, 200)
@@ -246,8 +320,8 @@ func compare(f, p state, l *applied) []Change {
 	var out []Change
 	for _, k := range slices.Sorted(maps.Keys(keys)) {
 		fv, pv := f[k], p[k]
-		if fv == pv {
-			continue
+		if fv == pv || k == sHealth && fv == "" && pv != deploy.HealthContainer {
+			continue // a check chosen on the service page is not the file's to take away
 		}
 		lv, known := l.lookup(k)
 		kind := KindConflict
@@ -272,12 +346,20 @@ func compare(f, p state, l *applied) []Change {
 		if k == sPort && fv == "" && kind != KindKeep {
 			c.Kind, c.Options, c.Note = KindKeep, nil, "a Compose file cannot take a port away: it stays"
 		}
+		if k == sReplicas && atLeastOne(fv) > atLeastOne(pv) {
+			c.Kind, c.Options, c.Note = KindKeep, nil, "a file never raises the copies of an app that exists: change them on the service page"
+		}
 		if strings.HasPrefix(k, sVolume) && pv != "" && c.Kind != KindKeep {
 			c.Note = "no data is deleted: a volume that is no longer mounted is kept"
 		}
 		out = append(out, c)
 	}
 	return out
+}
+
+func atLeastOne(v string) int {
+	n, _ := strconv.Atoi(v)
+	return max(n, 1)
 }
 
 // newer reports whether image a is a later version of the same repository than b.

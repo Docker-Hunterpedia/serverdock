@@ -41,6 +41,14 @@ type StackIn struct {
 	// Digest and Choices carry what compose.check saw and what the person chose.
 	Digest  string   `json:"digest,omitempty" doc:"compose.deploy: the digest compose.check returned; needed when an existing stack changes, and refused when the app or the file changed since"`
 	Choices []Choice `json:"choices,omitempty" doc:"compose.deploy: one for each conflict compose.check listed"`
+	// WebPorts picks the web port of a service that publishes several.
+	WebPorts []WebPort `json:"web_ports,omitempty" doc:"of a service with several published TCP ports, the one the web address serves (default: the first, or the one chosen last time)"`
+}
+
+// WebPort picks one service's web port.
+type WebPort struct {
+	Service       string `json:"service"`
+	ContainerPort int    `json:"container_port"`
 }
 
 // Choice answers one conflict of the second apply.
@@ -77,6 +85,9 @@ func (in StackIn) Validate() error {
 			return errors.New("choices: a setting is answered twice")
 		}
 		answered[key] = true
+	}
+	if len(in.WebPorts) > MaxServices {
+		return fmt.Errorf("web_ports: at most one for each service")
 	}
 	if len(in.Digest) > 64 {
 		return errors.New("digest: not a digest of compose.check")
@@ -123,6 +134,14 @@ type PlannedService struct {
 	Env           []string `json:"env,omitempty" doc:"variable names; secret ones end in \" (secret)\""`
 	ContainerPort int      `json:"container_port,omitempty"`
 	PublicPort    int      `json:"public_port,omitempty"`
+	Published     []int    `json:"published,omitempty" doc:"the container ports of the published TCP ports, any of which can be the web port"`
+	Entrypoint    []string `json:"entrypoint,omitempty"`
+	User          string   `json:"user,omitempty"`
+	WorkingDir    string   `json:"working_dir,omitempty"`
+	Init          bool     `json:"init,omitempty"`
+	ShmMB         int      `json:"shm_mb,omitempty"`
+	Healthcheck   string   `json:"healthcheck,omitempty" doc:"Docker's own check, which the deploy waits for"`
+	Replicas      int      `json:"replicas,omitempty"`
 	Volumes       []string `json:"volumes,omitempty" doc:"name:target[:ro]"`
 	MemoryMB      int      `json:"memory_mb,omitempty"`
 	CPUsMilli     int      `json:"cpus_milli,omitempty"`
@@ -137,6 +156,8 @@ type CheckOut struct {
 	Problems []Problem        `json:"problems" doc:"every refused key with its reason (empty when ok)"`
 	Services []PlannedService `json:"services" doc:"in deploy order"`
 	Digest   string           `json:"digest,omitempty" doc:"of what was seen: give it to compose.deploy"`
+	Notes    []Note           `json:"notes" doc:"keys that are accepted and have no effect, or not quite the one they say"`
+	Ports    []PortSuggestion `json:"ports" doc:"published ports that are not opened by themselves"`
 	Kept     []string         `json:"kept,omitempty" doc:"services of the project that the file does not list: compose.deploy leaves them as they are"`
 }
 
@@ -201,7 +222,7 @@ func Register(r *actions.Registry, d Deps) {
 
 // Check reads a file and compares it with the project, without changing anything.
 func Check(ctx context.Context, d Deps, c actions.Call, in StackIn) (CheckOut, error) {
-	out := CheckOut{Problems: []Problem{}, Services: []PlannedService{}}
+	out := CheckOut{Problems: []Problem{}, Services: []PlannedService{}, Notes: []Note{}, Ports: []PortSuggestion{}}
 	if err := in.Validate(); err != nil {
 		return out, actions.InvalidInput("%v", err)
 	}
@@ -215,11 +236,12 @@ func Check(ctx context.Context, d Deps, c actions.Call, in StackIn) (CheckOut, e
 		out.Problems = []Problem{{Path: "(file)", Reason: err.Error()}}
 		return out, nil
 	}
-	sp, err := comparePlan(ctx, d, c, in.Project, st)
+	sp, err := comparePlan(ctx, d, c, in.Project, st, in.WebPorts)
 	if err != nil {
 		return out, err
 	}
 	out.OK, out.Digest, out.Kept = true, sp.digest, sp.kept
+	out.Notes, out.Ports = append(out.Notes, st.Notes...), append(out.Ports, st.Suggestions...)
 	for _, s := range sp.services {
 		p := planned(in.Project, s.svc, s.exists)
 		p.Changes = append([]Change{}, s.changes...)
@@ -244,7 +266,16 @@ func unclaimed(ctx context.Context, d Deps, project string) error {
 
 func planned(project string, s Service, exists bool) PlannedService {
 	p := PlannedService{Service: project + "/" + s.Name, Image: s.Image, Command: s.Command, ContainerPort: s.ContainerPort, PublicPort: s.PublicPort,
-		MemoryMB: s.MemoryMB, CPUsMilli: s.CPUsMilli, DependsOn: s.DependsOn, Exists: exists}
+		MemoryMB: s.MemoryMB, CPUsMilli: s.CPUsMilli, DependsOn: s.DependsOn, Exists: exists,
+		Entrypoint: s.Entrypoint, User: s.User, WorkingDir: s.WorkingDir, Init: s.Init, ShmMB: s.ShmMB, Replicas: s.Replicas}
+	if s.Healthcheck != nil {
+		p.Healthcheck = shown(sCheck, checkValue(s.Healthcheck))
+	}
+	for _, port := range s.Ports {
+		if port.Published != 0 && port.Protocol == "tcp" && port.HostIP == "" {
+			p.Published = append(p.Published, port.Target)
+		}
+	}
 	for _, e := range s.Env {
 		n := e.Name
 		if e.Secret {

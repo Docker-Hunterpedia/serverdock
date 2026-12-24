@@ -213,7 +213,7 @@ func (sp *stackPlan) sum(project string) (string, error) {
 }
 
 // comparePlan reads the app beside the stack. Nothing is changed.
-func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st *Stack) (*stackPlan, error) {
+func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st *Stack, web []WebPort) (*stackPlan, error) {
 	if d.Box == nil {
 		return nil, errUnavailable()
 	}
@@ -257,10 +257,20 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 
 	s := &stepper{ctx: ctx, reg: d.Registry, call: c}
 	listed := map[string]bool{}
-	for _, svc := range st.Services {
+	for _, w := range web {
+		if !slices.ContainsFunc(st.Services, func(s Service) bool { return s.Name == w.Service }) {
+			return nil, actions.InvalidInput("web_ports: the file has no service %s", clip(w.Service, 40))
+		}
+	}
+	for i, svc := range st.Services {
 		listed[svc.Name] = true
 		r, exists := have[svc.Name]
-		one := &servicePlan{svc: svc, exists: exists, f: fileState(svc), p: state{}, last: sp.doc.Services[svc.Name]}
+		last := sp.doc.Services[svc.Name]
+		if err := pickWeb(&svc, last, web); err != nil {
+			return nil, err
+		}
+		st.Services[i] = svc
+		one := &servicePlan{svc: svc, exists: exists, f: fileState(svc), p: state{}, last: last}
 		sp.services = append(sp.services, one)
 		if !exists {
 			if one.last != nil {
@@ -313,6 +323,11 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 		}
 	}
 	slices.Sort(sp.kept)
+	taken, err := takenPorts(ctx, d, project)
+	if err != nil {
+		return nil, err
+	}
+	st.Suggestions = suggest(st.Services, taken)
 	sp.digest, err = sp.sum(project)
 	return sp, err
 }
@@ -387,7 +402,7 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 	if err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
-	sp, err := comparePlan(ctx, d, c, in.Project, st)
+	sp, err := comparePlan(ctx, d, c, in.Project, st, in.WebPorts)
 	if err != nil {
 		return DeployOut{}, err
 	}
@@ -457,22 +472,57 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 		if err := queueDeploys(s, &out, sp, deploys); err != nil {
 			return DeployOut{}, err
 		}
-		out.Notice = "Saved, and a deploy of every service is queued."
+		out.Notice = "Saved, and the deploys are queued. A service that depends on another starts once that one is healthy."
+		if slices.ContainsFunc(out.Services, func(d DeployedService) bool { return d.Note != "" }) {
+			out.Notice = "Saved. Not every service is deployed: see each one."
+		}
 	} else {
 		out.Notice = "Saved. Deploy the services to apply."
 	}
 	return out, nil
 }
 
-// queueDeploys queues the deploy of every applied service, in the file's order.
-func queueDeploys(s *stepper, out *DeployOut, _ *stackPlan, deploys []int) error {
+// queueDeploys queues the deploy of every applied service, in the file's order. A service
+// starts only after the deploys of the ones it names in depends_on have succeeded (plan
+// 0044, "Waiting for the database"); an unrelated failure stops nothing.
+func queueDeploys(s *stepper, out *DeployOut, sp *stackPlan, deploys []int) error {
+	jobOf := map[string]int64{}
+	notStarted := map[string]bool{}
+	base := s.ctx
+	defer func() { s.ctx = base }()
 	for _, i := range deploys {
-		res, err := s.run("services.deploy", map[string]any{"service": out.Services[i].Service})
-		if err != nil {
-			return partial(err, *out, out.Services[i].Service, DeployedService{})
+		ds := &out.Services[i]
+		var after []int64
+		var failed string
+		svc := sp.services[slices.IndexFunc(sp.services, func(p *servicePlan) bool { return sp.stack.Name+"/"+p.svc.Name == ds.Service })].svc
+		for _, dep := range svc.DependsOn {
+			if notStarted[dep] {
+				failed = dep
+			} else if j := jobOf[dep]; j != 0 {
+				after = append(after, j)
+			}
 		}
-		if d, ok := res.(deploy.DeployOut); ok {
-			out.Services[i].Job = d.Job
+		var err error
+		var res any
+		if failed != "" {
+			err = actions.Conflict("not started: %s/%s did not succeed", sp.stack.Name, failed)
+		} else {
+			s.ctx = base
+			if len(after) > 0 {
+				s.ctx = deploy.WithAfter(base, after...)
+			}
+			res, err = s.run("services.deploy", map[string]any{"service": ds.Service})
+		}
+		var ue *actions.UserError
+		switch {
+		case errors.As(err, &ue) && errors.Is(err, actions.ErrConflict) && strings.HasPrefix(ue.Msg, "not started: "):
+			ds.Note, notStarted[svc.Name] = ue.Msg, true
+		case err != nil:
+			return partial(err, *out, ds.Service, DeployedService{})
+		default:
+			if d, ok := res.(deploy.DeployOut); ok {
+				ds.Job, jobOf[svc.Name] = d.Job, d.Job
+			}
 		}
 	}
 	return nil
@@ -575,6 +625,18 @@ func applyService(s *stepper, project string, one *servicePlan, use func(string)
 			}
 		}
 	}
+	// Copies go down before a volume becomes writable, and go up after volumes are set.
+	setCopies := func() error {
+		if !differ(t, p, sReplicas) {
+			return nil
+		}
+		return s.change("services.set_processes", map[string]any{"service": ref, "replicas": atLeastOne(t[sReplicas])}, sReplicas)
+	}
+	if !created {
+		if err := setCopies(); err != nil {
+			return err
+		}
+	}
 	upd := map[string]any{"service": ref}
 	var updated []string
 	if differ(t, p, sImage) {
@@ -589,6 +651,18 @@ func applyService(s *stepper, project string, one *servicePlan, use func(string)
 	}
 	if differ(t, p, sGrace) {
 		upd["stop_grace_s"], updated = num(t[sGrace]), append(updated, sGrace)
+	}
+	// The wait of the deploy follows the check, so a changed check sets it too.
+	if differ(t, p, sHealth) || t[sHealth] == deploy.HealthContainer && differ(t, p, sCheck) {
+		h := map[string]any{"kind": t[sHealth]}
+		if t[sHealth] == "" {
+			h["kind"] = defaultHealth(t[sPort] != "")
+		}
+		if check := valueCheck(t[sCheck]); check != nil && t[sHealth] == deploy.HealthContainer {
+			// The deploy waits for as long as the check may take to say "healthy".
+			h["timeout_s"] = gateS(*check)
+		}
+		upd["health"], updated = h, append(updated, sHealth)
 	}
 	if len(updated) > 0 {
 		if err := s.change("services.update", upd, updated...); err != nil {
@@ -611,6 +685,18 @@ func applyService(s *stepper, project string, one *servicePlan, use func(string)
 	}
 	if differ(t, p, sCommand) {
 		if err := s.change("services.set_command", map[string]any{"service": ref, "command": valueArgv(t[sCommand])}, sCommand); err != nil {
+			return err
+		}
+	}
+	if differ(t, p, runSettings...) {
+		run := map[string]any{"init": t[sInit] == "true", "user": t[sUser], "working_dir": t[sWorkdir], "shm_mb": num(t[sShm])}
+		if t[sEntrypoint] != "" {
+			run["entrypoint"] = valueArgv(t[sEntrypoint])
+		}
+		if check := valueCheck(t[sCheck]); check != nil {
+			run["healthcheck"] = check
+		}
+		if err := s.change("services.set_run_options", map[string]any{"service": ref, "run": run}, runSettings...); err != nil {
 			return err
 		}
 	}
@@ -644,5 +730,62 @@ func applyService(s *stepper, project string, one *servicePlan, use func(string)
 			return err
 		}
 	}
+	if created {
+		return setCopies()
+	}
 	return nil
+}
+
+// pickWeb sets the service's web port: the one the person chose, else the one chosen last
+// time, else the file's first.
+func pickWeb(svc *Service, last *applied, web []WebPort) error {
+	want, chosen := 0, false
+	if v, ok := last.lookup(sPort); ok {
+		want, _ = strconv.Atoi(v)
+	}
+	for _, w := range web {
+		if w.Service == svc.Name {
+			want, chosen = w.ContainerPort, true
+		}
+	}
+	p := webPort(svc.Ports, want)
+	if chosen && (p == nil || p.Target != want) {
+		return actions.InvalidInput("web_ports: %s publishes no TCP port %d", svc.Name, want)
+	}
+	if p != nil {
+		svc.ContainerPort, svc.PublicPort = p.Target, 0
+		if p.Published >= 1024 {
+			svc.PublicPort = p.Published
+		}
+	}
+	return nil
+}
+
+// takenPorts are the server's ports that other projects use.
+func takenPorts(ctx context.Context, d Deps, project string) (map[string]bool, error) {
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT 'tcp', s.public_port FROM services s JOIN projects p ON p.id = s.project_id
+		WHERE s.public_port IS NOT NULL AND p.name <> ?1
+		UNION ALL SELECT f.proto, f.public_port FROM port_forwards f JOIN services s ON s.id = f.service_id
+		JOIN projects p ON p.id = s.project_id WHERE p.name <> ?1`, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var proto string
+		var port int
+		if err := rows.Scan(&proto, &port); err != nil {
+			return nil, err
+		}
+		out[fmt.Sprintf("%s/%d", proto, port)] = true
+	}
+	return out, rows.Err()
+}
+
+// gateS is the wait of a deploy for a check: the time it may take to give up, at least one
+// whole check, at least the default, at most the limit.
+func gateS(h policy.HealthCheck) int {
+	f := h.Filled()
+	return min(policy.MaxHealthTimeoutS, max(60, healthGateS(h), f.StartPeriodS+f.IntervalS*(f.Retries+1)))
 }

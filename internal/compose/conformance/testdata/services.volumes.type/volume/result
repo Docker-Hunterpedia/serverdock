@@ -1,1 +1,2 @@
-ignored
+noted
+services.web.volumes[0].type: a named volume is what a mount is without it

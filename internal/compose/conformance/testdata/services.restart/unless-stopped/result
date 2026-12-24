@@ -1,1 +1,2 @@
-ignored
+noted
+services.web.restart: ServerDock restarts every service unless it is stopped

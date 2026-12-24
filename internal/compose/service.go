@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -37,12 +40,18 @@ var denied = map[string]string{
 	"isolation":           "the isolation technology cannot be chosen from a stack",
 	"oom_kill_disable":    "the out-of-memory killer cannot be turned off",
 	"privileged_mode":     "privileged containers can take over the host",
-	"build":               "building images needs a git source, which arrives with M5: use an image",
+	"build":               "building an image is not part of a stack: deploy it from Git as its own service, and name an image here",
 	"env_file":            "", // judged by fileRefs
 	"extends":             "", // judged by fileRefs
 	"configs":             "configs are not supported: pass values as variables",
 	"secrets":             "secrets are not supported: pass secret values as secret variables",
 	"labels":              "", // judged by labels()
+}
+
+// noted are service keys that are accepted and have no effect.
+var noted = map[string]string{
+	"container_name": "no effect: ServerDock names containers itself, and services reach each other by the service's name",
+	"pull_policy":    "no effect: every deploy pulls the image it names",
 }
 
 func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
@@ -56,7 +65,8 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 		return svc, false
 	}
 	before := len(l.problems)
-	var ports, expose []int
+	var expose []int
+	var health *yaml.Node
 	for _, p := range ps {
 		key, path := p[0].Value, base+"."+p[0].Value
 		v := p[1]
@@ -69,11 +79,38 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 				svc.Image = s
 			}
 		case "command":
-			svc.Command = l.command(path, v)
+			svc.Command = l.command(path, v, "command")
+		case "entrypoint":
+			svc.Entrypoint = l.command(path, v, "entrypoint")
+			if len(svc.Entrypoint) == 0 && len(l.problems) == before {
+				l.bad(path, "an empty entrypoint is not supported: leave the key out to keep the image's own")
+			}
+		case "user":
+			if s, ok := l.plain(path, v); ok {
+				if err := policy.ValidateUser(s); err != nil {
+					l.bad(path, "%v", err)
+				}
+				svc.User = s
+			}
+		case "working_dir":
+			if s, ok := l.plain(path, v); ok {
+				if err := policy.ValidateWorkingDir(s); err != nil {
+					l.bad(path, "%v", err)
+				}
+				svc.WorkingDir = s
+			}
+		case "init":
+			svc.Init = l.boolean(path, v)
+		case "shm_size":
+			if s, ok := l.plain(path, v); ok {
+				svc.ShmMB = l.shm(path, s)
+			}
+		case "healthcheck":
+			health = v
 		case "environment":
 			svc.Env = l.environment(path, v)
 		case "ports":
-			ports = l.ports(path, v, &svc.PublicPort)
+			svc.Ports = l.ports(path, v)
 		case "expose":
 			if list, ok := l.strList(path, v); ok {
 				for _, s := range list {
@@ -90,8 +127,11 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 		case "depends_on":
 			svc.DependsOn = l.dependsOn(path, v)
 		case "restart":
-			if s, ok := l.plain(path, v); ok && s != "unless-stopped" && s != "always" {
-				l.bad(path, "ServerDock restarts every service unless it is stopped: use unless-stopped or always")
+			if s, ok := l.plain(path, v); ok {
+				if s != "unless-stopped" && s != "always" {
+					l.bad(path, "ServerDock restarts every service unless it is stopped: use unless-stopped or always")
+				}
+				l.note(path, "ServerDock restarts every service unless it is stopped")
 			}
 		case "networks":
 			l.serviceNetworks(path, v)
@@ -121,10 +161,14 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 			}
 		case "labels":
 			l.labels(path, v)
+		case "logging":
+			l.logging(path, v)
 		case "env_file", "extends":
 			l.fileRefs(path, v, key)
 		default:
-			if reason, ok := denied[key]; ok && reason != "" {
+			if text, ok := noted[key]; ok {
+				l.note(path, "%s", text)
+			} else if reason, ok := denied[key]; ok && reason != "" {
 				l.bad(path, "%s", reason)
 			} else {
 				l.bad(path, "not supported by ServerDock")
@@ -132,41 +176,75 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 		}
 	}
 	if svc.Image == "" {
-		l.bad(base+".image", "every service needs an image (building one needs a git source, which arrives with M5)")
+		if !slices.ContainsFunc(ps, func(p [2]*yaml.Node) bool { return p[0].Value == "build" }) {
+			l.bad(base+".image", "every service needs an image")
+		}
 	}
+	web := webPort(svc.Ports, 0)
 	switch {
-	case len(ports) > 1 || len(expose) > 1 || (len(ports) == 1 && len(expose) == 1 && ports[0] != expose[0]):
-		l.bad(base+".ports", "a service has at most one container port in ServerDock")
-	case len(ports) == 1:
-		svc.ContainerPort = ports[0]
-	case len(expose) == 1:
+	case web != nil:
+		svc.ContainerPort = web.Target
+		if web.Published >= 1024 {
+			svc.PublicPort = web.Published
+		}
+	case len(expose) > 0:
 		svc.ContainerPort = expose[0]
+	default:
+		for _, p := range svc.Ports {
+			if p.Protocol == "tcp" {
+				svc.ContainerPort = p.Target
+				break
+			}
+		}
+	}
+	for i, p := range svc.Ports {
+		if p.Published == 0 && p.Protocol == "tcp" && p.Target != svc.ContainerPort {
+			l.note(fmt.Sprintf("%s.ports[%d]", base, i), "not published: other services of the stack reach it at port %d", p.Target)
+		}
+	}
+	for _, p := range expose {
+		if p != svc.ContainerPort {
+			l.note(base+".expose", "no effect for port %d: services of the stack reach every port of each other", p)
+		}
+	}
+	if health != nil {
+		svc.Healthcheck = l.healthcheck(base+".healthcheck", health)
 	}
 	if len(svc.Env) > policy.MaxEnvVars {
 		l.bad(base+".environment", "at most %d variables", policy.MaxEnvVars)
 	}
-	if len(svc.Command) > 0 {
-		if err := policy.ValidateCommand(svc.Command); err != nil {
-			l.bad(base+".command", "%v", err)
-		} else if refs, _ := policy.CommandRefs(svc.Command); len(refs) > 0 {
-			have := map[string]bool{}
-			for _, e := range svc.Env {
-				have[e.Name] = true
-			}
-			for _, r := range refs {
-				if !have[r] {
-					l.bad(base+".command", "the command uses $(%s), which is not in the service's environment", r)
-				}
-			}
-		}
+	l.refs(base+".command", "the command", svc.Command, svc.Env)
+	l.refs(base+".entrypoint", "the entrypoint", svc.Entrypoint, svc.Env)
+	if h := svc.Healthcheck; h != nil {
+		l.refs(base+".healthcheck.test", "the health check", h.Command, svc.Env)
+	}
+	if svc.Replicas > 1 && slices.ContainsFunc(svc.Volumes, func(v Volume) bool { return !v.ReadOnly }) {
+		l.bad(base+".deploy.replicas", "a service with a writable volume runs one copy: two containers must not write to it")
 	}
 	return svc, len(l.problems) == before
+}
+
+// refs checks an argv and that every $(NAME) in it is one of the service's variables.
+func (l *loader) refs(path, what string, argv []string, env []EnvVar) {
+	if len(argv) == 0 {
+		return
+	}
+	if err := policy.ValidateCommand(argv); err != nil {
+		l.bad(path, "%v", err)
+		return
+	}
+	refs, _ := policy.CommandRefs(argv)
+	for _, r := range refs {
+		if !slices.ContainsFunc(env, func(e EnvVar) bool { return e.Name == r }) {
+			l.bad(path, "%s uses $(%s), which is not in the service's environment", what, clip(r, 60))
+		}
+	}
 }
 
 // command reads a list (argv) or a string, which is split on spaces with no shell
 // quoting rules: a string with a quote is refused so nothing is split differently from
 // what the author meant.
-func (l *loader) command(path string, n *yaml.Node) []string {
+func (l *loader) command(path string, n *yaml.Node, what string) []string {
 	n = l.deref(n)
 	var out []string
 	switch n.Kind {
@@ -176,7 +254,7 @@ func (l *loader) command(path string, n *yaml.Node) []string {
 			return nil
 		}
 		if strings.ContainsAny(s, `"'\`) {
-			l.bad(path, "a command written as one string cannot use quotes: write it as a list of arguments")
+			l.bad(path, "%s written as one string cannot use quotes: write it as a list of arguments", article(what))
 			return nil
 		}
 		out = strings.Fields(s)
@@ -197,10 +275,17 @@ func (l *loader) command(path string, n *yaml.Node) []string {
 	// $$(NAME) in the file, since Compose reads $ itself), which the container create
 	// fills in from the service's own sealed variables.
 	if l.usesSecret(n) {
-		l.bad(path, "a secret variable cannot be written into the command: put it in environment and write $$(NAME) in the command")
+		l.bad(path, "a secret variable cannot be written into the %s: put it in environment and write $$(NAME) in the %s", what, what)
 		return nil
 	}
 	return out
+}
+
+func article(what string) string {
+	if what == "entrypoint" {
+		return "an entrypoint"
+	}
+	return "a " + what
 }
 
 // usesSecret reports whether interpolating any scalar under n uses a secret variable.
@@ -283,49 +368,85 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 	return out
 }
 
-// ports reads the ports list. Only TCP, one container port, an optional published
-// port, and never a host IP (the proxy is the only entry point; plan 0002 deny list).
-func (l *loader) ports(path string, n *yaml.Node, public *int) []int {
+// Port is one entry of a service's ports.
+type Port struct {
+	Target    int
+	Published int // 0: none
+	Protocol  string
+	HostIP    string // "": every address
+}
+
+// webPort is the entry the web address serves: the published TCP port with container port
+// want, else the first published TCP port. One bound to a single host address is never it:
+// the proxy is reachable from everywhere.
+func webPort(ports []Port, want int) *Port {
+	var first *Port
+	for i, p := range ports {
+		if p.Published == 0 || p.Protocol != "tcp" || p.HostIP != "" {
+			continue
+		}
+		if p.Target == want {
+			return &ports[i]
+		}
+		if first == nil {
+			first = &ports[i]
+		}
+	}
+	return first
+}
+
+// ports reads the ports list. One published TCP port becomes the web port; every other one
+// is a suggestion that a person opens on the Ports card.
+func (l *loader) ports(path string, n *yaml.Node) []Port {
 	n = l.deref(n)
 	if n.Kind != yaml.SequenceNode {
 		l.bad(path, "must be a list")
 		return nil
 	}
-	var out []int
+	if len(n.Content) > maxPorts {
+		l.bad(path, "at most %d ports", maxPorts)
+		return nil
+	}
+	var out []Port
 	for i, c := range n.Content {
 		p := fmt.Sprintf("%s[%d]", path, i)
 		c = l.deref(c)
-		var target, published int
+		port := Port{Protocol: "tcp"}
 		if c.Kind == yaml.MappingNode {
 			ps, ok := l.pairs(p, c)
 			if !ok {
 				continue
 			}
 			for _, kv := range ps {
-				s, ok := l.plain(p+"."+kv[0].Value, kv[1])
+				kp := p + "." + kv[0].Value
+				s, ok := l.plain(kp, kv[1])
 				if !ok {
 					continue
 				}
 				switch kv[0].Value {
 				case "target":
-					target, _ = strconv.Atoi(s)
+					port.Target, _ = strconv.Atoi(s)
 				case "published":
-					published, _ = strconv.Atoi(s)
-					if published == 0 {
-						l.bad(p+".published", "a published port must be one number")
-					}
+					port.Published = l.published(kp, s)
 				case "host_ip":
-					l.bad(p+".host_ip", "a port cannot be bound to a host address: ServerDock's proxy serves published ports")
+					port.HostIP = l.hostIP(kp, s)
 				case "protocol":
-					if s != "tcp" {
-						l.bad(p+".protocol", "only TCP ports are supported")
+					if s != "tcp" && s != "udp" {
+						l.bad(kp, "only TCP and UDP ports are supported")
 					}
-				case "mode", "name", "app_protocol":
-					if kv[0].Value == "mode" && s != "ingress" && s != "host" {
-						l.bad(p+".mode", "not supported")
+					port.Protocol = s
+					if s == "tcp" {
+						l.note(kp, "TCP is what a port is without it")
 					}
+				case "mode":
+					if s != "ingress" && s != "host" {
+						l.bad(kp, "not supported")
+					}
+					l.note(kp, "no effect: this server has no cluster")
+				case "name", "app_protocol":
+					l.note(kp, "no effect: a label for people")
 				default:
-					l.bad(p+"."+kv[0].Value, "not supported by ServerDock")
+					l.bad(kp, "not supported by ServerDock")
 				}
 			}
 		} else {
@@ -334,62 +455,83 @@ func (l *loader) ports(path string, n *yaml.Node, public *int) []int {
 				continue
 			}
 			var err error
-			target, published, err = shortPort(s)
-			if err != nil {
+			if port, err = shortPort(s); err != nil {
 				l.bad(p, "%v", err)
 				continue
 			}
 		}
-		if policy.ValidateContainerPort(target) != nil {
+		if policy.ValidateContainerPort(port.Target) != nil {
 			l.bad(p, "the container port must be a number from 1 to 65535")
 			continue
 		}
-		out = append(out, target)
-		if published != 0 {
-			if *public != 0 {
-				l.bad(p, "a service has at most one published port")
-			}
-			*public = published
-		}
+		out = append(out, port)
 	}
 	return out
 }
 
-// shortPort parses "C", "H:C" and their "/tcp" forms. A host IP, a range or another
-// protocol is refused.
-func shortPort(s string) (target, published int, err error) {
-	s, proto, _ := strings.Cut(s, "/")
-	if proto != "" && proto != "tcp" {
-		return 0, 0, fmt.Errorf("only TCP ports are supported")
+const maxPorts = 32
+
+func (l *loader) published(path, s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 || n > 65535 {
+		l.bad(path, "a published port must be one number from 1 to 65535")
+		return 0
 	}
-	if strings.Contains(s, "-") {
-		return 0, 0, fmt.Errorf("port ranges are not supported")
-	}
-	parts := strings.Split(s, ":")
-	switch len(parts) {
-	case 1:
-		t, err := strconv.Atoi(parts[0])
-		return t, 0, portErr(err)
-	case 2:
-		h, err := strconv.Atoi(parts[0])
-		if err != nil {
-			return 0, 0, fmt.Errorf("a port cannot be bound to a host address: ServerDock's proxy serves published ports")
-		}
-		t, err := strconv.Atoi(parts[1])
-		return t, h, portErr(err)
-	default:
-		if _, aerr := netip.ParseAddr(strings.Trim(strings.Join(parts[:len(parts)-2], ":"), "[]")); aerr == nil || len(parts) > 2 {
-			return 0, 0, fmt.Errorf("a port cannot be bound to a host address: ServerDock's proxy serves published ports")
-		}
-		return 0, 0, fmt.Errorf("not a port")
-	}
+	return n
 }
 
-func portErr(err error) error {
-	if err != nil {
-		return fmt.Errorf("not a port number")
+// hostIP reads a host address; every address is "".
+func (l *loader) hostIP(path, s string) string {
+	a, err := netip.ParseAddr(strings.Trim(s, "[]"))
+	if err != nil || a.Zone() != "" {
+		l.bad(path, "not an IP address")
+		return ""
 	}
-	return nil
+	if a.IsUnspecified() {
+		return ""
+	}
+	return a.String()
+}
+
+// shortPort parses "C", "H:C", "IP:H:C", "IP::C" and their "/tcp" and "/udp" forms. A range
+// or another protocol is refused.
+func shortPort(s string) (Port, error) {
+	p := Port{Protocol: "tcp"}
+	s, proto, has := strings.Cut(s, "/")
+	if has {
+		if proto != "tcp" && proto != "udp" {
+			return p, fmt.Errorf("only TCP and UDP ports are supported")
+		}
+		p.Protocol = proto
+	}
+	i := strings.LastIndexByte(s, ':')
+	target, rest := s[i+1:], s[:max(i, 0)]
+	published, ip := rest, ""
+	if j := strings.LastIndexByte(rest, ':'); j >= 0 {
+		ip, published = rest[:j], rest[j+1:]
+	}
+	if strings.Contains(target, "-") || strings.Contains(published, "-") {
+		return p, fmt.Errorf("port ranges are not supported")
+	}
+	var err error
+	if p.Target, err = strconv.Atoi(target); err != nil {
+		return p, fmt.Errorf("not a port number")
+	}
+	if published != "" {
+		if p.Published, err = strconv.Atoi(published); err != nil || p.Published < 1 || p.Published > 65535 {
+			return p, fmt.Errorf("not a port number")
+		}
+	}
+	if ip != "" {
+		a, err := netip.ParseAddr(strings.Trim(ip, "[]"))
+		if err != nil || a.Zone() != "" {
+			return p, fmt.Errorf("not an IP address before the port")
+		}
+		if !a.IsUnspecified() {
+			p.HostIP = a.String()
+		}
+	}
+	return p, nil
 }
 
 // mounts reads a service's volumes: only named volumes of the stack, each used by one
@@ -415,7 +557,9 @@ func (l *loader) mounts(path, svc string, n *yaml.Node) []Volume {
 			for _, kv := range ps {
 				switch kv[0].Value {
 				case "type":
-					typ, _ = l.plain(p+".type", kv[1])
+					if typ, _ = l.plain(p+".type", kv[1]); typ == "volume" {
+						l.note(p+".type", "a named volume is what a mount is without it")
+					}
 				case "source":
 					source, _ = l.plain(p+".source", kv[1])
 				case "target":
@@ -471,7 +615,7 @@ func (l *loader) mounts(path, svc string, n *yaml.Node) []Volume {
 		case source == "":
 			l.bad(p, "anonymous volumes are not supported: name the volume and declare it under the top-level volumes")
 			continue
-		case !l.volumes[source]:
+		case l.volumes[source] == "":
 			l.bad(p, "the volume %s is not declared under the top-level volumes", clip(source, 40))
 			continue
 		}
@@ -484,7 +628,7 @@ func (l *loader) mounts(path, svc string, n *yaml.Node) []Volume {
 			continue
 		}
 		l.volUser[source] = svc
-		out = append(out, Volume{Name: source, Target: target, ReadOnly: ro})
+		out = append(out, Volume{Name: l.volumes[source], Target: target, ReadOnly: ro})
 	}
 	return out
 }
@@ -499,17 +643,24 @@ func (l *loader) dependsOn(path string, n *yaml.Node) []string {
 		var out []string
 		for _, p := range ps {
 			out = append(out, p[0].Value)
-			// condition, restart and required only change waiting rules; ServerDock deploys
-			// in order and does not wait for health, so a condition other than
-			// service_started would be a promise it does not keep.
-			if vps, ok := l.pairs(path+"."+p[0].Value, p[1]); ok {
-				for _, q := range vps {
-					s, _ := l.plain(path+"."+p[0].Value+"."+q[0].Value, q[1])
-					if q[0].Value == "condition" && s != "service_started" {
-						l.bad(path+"."+p[0].Value+".condition", "only service_started is supported: services are deployed in order")
-					} else if q[0].Value != "condition" && q[0].Value != "required" && q[0].Value != "restart" {
-						l.bad(path+"."+p[0].Value+"."+q[0].Value, "not supported by ServerDock")
-					}
+			vps, ok := l.pairs(path+"."+p[0].Value, p[1])
+			if !ok {
+				continue
+			}
+			for _, q := range vps {
+				qp := path + "." + p[0].Value + "." + q[0].Value
+				s, _ := l.plain(qp, q[1])
+				switch {
+				case q[0].Value == "condition" && (s == "service_started" || s == "service_healthy"):
+					l.note(qp, "a service is deployed after %s's deploy passed its health check", clip(p[0].Value, 40))
+				case q[0].Value == "condition" && s == "service_completed_successfully":
+					l.bad(qp, "a service that runs once and ends is not supported: use the command before a deploy")
+				case q[0].Value == "condition":
+					l.bad(qp, "only service_started and service_healthy are supported")
+				case q[0].Value == "required" || q[0].Value == "restart":
+					l.note(qp, "no effect: only the order of the deploys is followed")
+				default:
+					l.bad(qp, "not supported by ServerDock")
 				}
 			}
 		}
@@ -526,7 +677,7 @@ func (l *loader) serviceNetworks(path string, n *yaml.Node) {
 		ps, _ := l.pairs(path, n)
 		for _, p := range ps {
 			names = append(names, p[0].Value)
-			if v := l.deref(p[1]); !(v.Kind == yaml.ScalarNode && v.Tag == "!!null") {
+			if v := l.deref(p[1]); !(v.Kind == yaml.ScalarNode && v.Tag == "!!null" || v.Kind == yaml.MappingNode && len(v.Content) == 0) {
 				l.bad(path+"."+p[0].Value, "network settings (aliases, addresses) are not supported")
 			}
 		}
@@ -536,6 +687,8 @@ func (l *loader) serviceNetworks(path string, n *yaml.Node) {
 	for _, name := range names {
 		if name != "default" {
 			l.bad(path, "only the default network is supported: the stack's services share one private network")
+		} else {
+			l.note(path, "every stack has one private network of its own")
 		}
 	}
 }
@@ -560,7 +713,9 @@ func (l *loader) labels(path string, n *yaml.Node) {
 			return
 		}
 	}
-	l.bad(path, "labels are not supported by ServerDock")
+	if len(keys) > 0 {
+		l.note(path, "no effect: ServerDock puts only its own labels on containers")
+	}
 }
 
 func (l *loader) deploy(path string, n *yaml.Node, svc *Service) {
@@ -572,8 +727,17 @@ func (l *loader) deploy(path string, n *yaml.Node, svc *Service) {
 		pp := path + "." + p[0].Value
 		switch p[0].Value {
 		case "replicas":
-			if s, _ := l.plain(pp, p[1]); s != "1" {
-				l.bad(pp, "one replica per service in Phase 1")
+			if s, ok := l.plain(pp, p[1]); ok {
+				n, err := strconv.Atoi(s)
+				if err != nil || n < 1 || n > deploy.MaxReplicas {
+					l.bad(pp, "copies must be 1 to %d", deploy.MaxReplicas)
+					continue
+				}
+				if n == 1 {
+					l.note(pp, "one copy is what a service has without it")
+				} else {
+					svc.Replicas = n
+				}
 			}
 		case "resources":
 			rps, ok := l.pairs(pp, p[1])
@@ -611,8 +775,8 @@ func (l *loader) deploy(path string, n *yaml.Node, svc *Service) {
 	}
 }
 
-// memory parses a Compose byte value ("512m", "1g", "268435456") into whole MiB.
-func (l *loader) memory(path, s string) int {
+// byteSize parses a Compose byte value ("512m", "1g", "268435456").
+func byteSize(s string) (float64, bool) {
 	t := strings.ToLower(strings.TrimSpace(s))
 	mult := float64(1)
 	for _, u := range []struct {
@@ -625,11 +789,16 @@ func (l *loader) memory(path, s string) int {
 		}
 	}
 	f, err := strconv.ParseFloat(t, 64)
-	if err != nil || f <= 0 || math.IsInf(f, 0) {
+	return f * mult, err == nil && f > 0 && !math.IsInf(f, 0)
+}
+
+// memory parses a byte value into whole MiB.
+func (l *loader) memory(path, s string) int {
+	b, ok := byteSize(s)
+	if !ok {
 		l.bad(path, "not a memory size")
 		return 0
 	}
-	b := f * mult
 	if math.Mod(b, 1<<20) != 0 {
 		l.bad(path, "the memory limit must be a whole number of MiB")
 		return 0
@@ -696,3 +865,151 @@ func parseDuration(s string) (int, error) {
 	}
 	return total, nil
 }
+
+func (l *loader) boolean(path string, n *yaml.Node) bool {
+	s, ok := l.plain(path, n)
+	if ok && s != "true" && s != "false" {
+		l.bad(path, "must be true or false")
+	}
+	return s == "true"
+}
+
+func (l *loader) shm(path, s string) int {
+	b, ok := byteSize(s)
+	if !ok || math.Mod(b, 1<<20) != 0 {
+		l.bad(path, "not a size in whole MiB")
+		return 0
+	}
+	mb := int(min(b/(1<<20), 1<<30))
+	if err := policy.ValidateShmMB(mb); err != nil {
+		l.bad(path, "%v", err)
+		return 0
+	}
+	return mb
+}
+
+func (l *loader) logging(path string, n *yaml.Node) {
+	if _, ok := l.pairs(path, n); ok {
+		l.note(path, "no effect: ServerDock reads and limits the logs itself")
+	}
+}
+
+// healthcheck reads Docker's own health check, which the deploy then waits for. nil: the
+// file turns a check off or gives none, and ServerDock waits for none of the image's.
+func (l *loader) healthcheck(path string, n *yaml.Node) *policy.HealthCheck {
+	ps, ok := l.pairs(path, n)
+	if !ok {
+		return nil
+	}
+	const unused = "no effect: a deploy waits for a health check only when the file gives one"
+	var h policy.HealthCheck
+	off, hasTest := false, false
+	for _, p := range ps {
+		kp, v := path+"."+p[0].Value, p[1]
+		switch p[0].Value {
+		case "disable":
+			if l.boolean(kp, v) {
+				off = true
+				l.note(kp, unused)
+			} else {
+				l.note(kp, "false is what a check is without it")
+			}
+		case "test":
+			hasTest = true
+			if d := l.deref(v); d.Kind == yaml.SequenceNode {
+				argv := l.command(kp, v, "health check")
+				switch {
+				case len(argv) == 1 && argv[0] == "NONE":
+					off = true
+					l.note(kp, unused)
+				case len(argv) >= 2 && argv[0] == "CMD":
+					h.Command = argv[1:]
+				case len(argv) == 2 && argv[0] == "CMD-SHELL":
+					h.Shell = argv[1]
+				case argv != nil:
+					l.bad(kp, "a list starts with CMD, CMD-SHELL or NONE")
+				}
+			} else if s, sec, ok := l.scalar(kp, v); ok {
+				if sec {
+					l.bad(kp, "a secret variable cannot be written into the health check: put it in environment and use the list form with $$(NAME)")
+				}
+				h.Shell = s
+			}
+		case "interval":
+			if s, ok := l.seconds(kp, v); ok {
+				if s < policy.MinHealthIntervalS {
+					l.note(kp, "raised to %ds: a check runs no more often", policy.MinHealthIntervalS)
+					s = policy.MinHealthIntervalS
+				}
+				h.IntervalS = s
+			}
+		case "timeout":
+			if s, ok := l.seconds(kp, v); ok {
+				h.TimeoutS = max(s, 1)
+			}
+		case "start_period":
+			if s, ok := l.seconds(kp, v); ok {
+				h.StartPeriodS = s
+			}
+		case "retries":
+			if s, ok := l.plain(kp, v); ok {
+				n, err := strconv.Atoi(s)
+				if err != nil || n < 0 {
+					l.bad(kp, "not a number")
+				}
+				h.Retries = n
+			}
+		case "start_interval":
+			l.note(kp, "no effect: the check runs at its interval from the start")
+		default:
+			l.bad(kp, "not supported by ServerDock")
+		}
+	}
+	if off {
+		return nil
+	}
+	if !hasTest {
+		l.bad(path, "a health check needs a test: ServerDock cannot change the image's own")
+		return nil
+	}
+	if h.Shell == "" && len(h.Command) == 0 {
+		return nil // a problem is already listed
+	}
+	if err := h.Validate(); err != nil {
+		l.bad(path, "%v", err)
+		return nil
+	}
+	// A deploy waits at least for one whole check (the first one runs after an interval) and
+	// no longer than 600 s. A check that does not fit is left out, said here and not by a
+	// deploy that can never pass.
+	if need := healthGateS(h); need > policy.MaxHealthTimeoutS {
+		l.note(path, "not set, and the deploy does not wait for it: its interval and timeout need %ds, and a deploy waits at most %ds", need, policy.MaxHealthTimeoutS)
+		return nil
+	}
+	if strings.Contains(h.Shell, "$(") {
+		l.note(path+".test", "a shell would run $(NAME) as a command: to use a variable, write the list form [CMD, ...]")
+	}
+	return &h
+}
+
+// seconds reads a Compose duration, rounded up to whole seconds.
+func (l *loader) seconds(path string, n *yaml.Node) (int, bool) {
+	s, ok := l.plain(path, n)
+	if !ok {
+		return 0, false
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < 0 || d > 24*time.Hour {
+		l.bad(path, "not a duration")
+		return 0, false
+	}
+	return int((d + time.Second - 1) / time.Second), true
+}
+
+// healthGateS is how long a deploy has to wait for the first answer of a check.
+func healthGateS(h policy.HealthCheck) int {
+	f := h.Filled()
+	return f.IntervalS + f.TimeoutS + healthMarginS
+}
+
+const healthMarginS = 5
