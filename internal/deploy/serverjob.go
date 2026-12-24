@@ -439,6 +439,18 @@ func (d *svcDeps) proxyGate(ctx context.Context, server string) error {
 	return nil
 }
 
+// dns01Gate refuses a server whose agent does not ask for DNS-01 records.
+func (d *svcDeps) dns01Gate(ctx context.Context, server string) error {
+	err := d.Gate.Check(ctx, RemoteServer(server), agent.CapProxy, agent.CapDNS01)
+	if errors.Is(err, ErrAgentTooOld) {
+		return actions.ConflictCode("server_agent_old", "%s needs a newer agent for a certificate by DNS check: upgrade it first", agent.CleanText(server, 64))
+	}
+	if err != nil {
+		return domainGateConflict(err, server)
+	}
+	return nil
+}
+
 // serverOfServiceID is the server a service runs on ("" for this server).
 func (d *svcDeps) serverOfServiceID(ctx context.Context, service int64) (string, error) {
 	var n sql.NullString

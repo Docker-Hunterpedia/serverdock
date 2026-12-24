@@ -6183,6 +6183,8 @@ export interface components {
         DomainsDnsSetInput: {
             /** @description accept that Cloudflare's free certificate does not cover a name this deep */
             accept_deep_name?: boolean;
+            /** @description the names of apps on other servers that a DNS check covers, as the refusal names_covered listed them */
+            accept_names?: string[];
             /** @description on another server: get the certificate by a DNS check there too */
             dns01?: boolean;
             name: string;

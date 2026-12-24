@@ -729,9 +729,6 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err := d.needDomains(); err != nil {
 				return DomainChangeOut{}, err
 			}
-			if err := newNameGate("", false); err != nil {
-				return DomainChangeOut{}, err
-			}
 			sv, err := d.serviceID(ctx, in.Service)
 			if err != nil {
 				return DomainChangeOut{}, err
@@ -767,11 +764,9 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				if err := d.proxyGate(ctx, server); err != nil {
 					return DomainChangeOut{}, err
 				}
-				if zone != 0 { // a DNS check needs an agent that asks for its records
-					if err := d.Gate.Check(ctx, RemoteServer(server), agent.CapProxy, agent.CapDNS01); errors.Is(err, ErrAgentTooOld) {
-						return DomainChangeOut{}, actions.ConflictCode("server_agent_old", "%s needs a newer agent for a certificate by DNS check: upgrade it first", agent.CleanText(server, 64))
-					} else if err != nil {
-						return DomainChangeOut{}, domainGateConflict(err, server)
+				if zone != 0 {
+					if err := d.dns01Gate(ctx, server); err != nil {
+						return DomainChangeOut{}, err
 					}
 				}
 				ctx = withDomainServer(ctx, server)

@@ -20,6 +20,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/cloudflare"
 	"github.com/Docker-Hunterpedia/serverdock/internal/cloudflare/cftest"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domaincheck"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -366,4 +367,71 @@ func TestAnOlderAgentGetsNoWildcard(t *testing.T) {
 	if err := g.add("shop/api", "*.example.com"); !errors.As(err, &ue) || ue.Code != "server_agent_old" {
 		t.Fatal(err)
 	}
+}
+
+// domains.dns_set asks for a DNS check of an app on an enrolled server: the trust rules of
+// domains.add apply, and a refusal leaves the name as it was.
+func TestDNSSetWithADNSCheckOnAnEnrolledServer(t *testing.T) {
+	const name, below = "shop.example.com", "a.shop.example.com"
+	set := func(t *testing.T, g *askRig, accept ...string) error {
+		t.Helper()
+		if _, err := g.DB.W.Exec(`UPDATE servers SET info_json = '{"caps":["dns01/1"]}' WHERE name = 'web1'`); err != nil {
+			t.Fatal(err)
+		}
+		chk := &switchableCheck{}
+		chk.set(func(_ context.Context, in domaincheck.Input) (domaincheck.Result, error) {
+			return domaincheck.Result{Name: in.Name, Addrs: []domaincheck.AddrResult{{Verdict: domaincheck.VerdictCloudflare}}}, nil
+		})
+		g.reg = actions.New(g.al, slog.New(slog.NewTextHandler(t.Output(), nil)))
+		RegisterServiceActions(g.reg, ServiceDeps{DB: g.DB, Routes: g.routes, DomainStore: g.ds, DNS: g.dns, Servers: g.ss, Gate: g.res, Check: chk})
+		_, err := g.call("domains.dns_set", DNSSetIn{Name: name, Proxied: true, DNS01: true, AcceptNames: accept})
+		return err
+	}
+	challenge := func(t *testing.T, g *askRig) string {
+		t.Helper()
+		d, err := g.ds.Get(context.Background(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Challenge
+	}
+	rig := func(t *testing.T, panelHosts ...string) *askRig {
+		g := newAskRig(t, panelHosts...)
+		g.start(t, "web1")
+		if err := g.add("shop/api", name); err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	t.Run("names of other servers", func(t *testing.T) {
+		g := rig(t)
+		if err := g.add("p/web", below); err != nil {
+			t.Fatal(err)
+		}
+		var ue *actions.UserError
+		if err := set(t, g); !errors.As(err, &ue) || ue.Code != "names_covered" || !strings.Contains(ue.Msg, below) || challenge(t, g) == "dns" {
+			t.Fatalf("without the list: %v, %q", err, challenge(t, g))
+		}
+		if err := set(t, g, below); err != nil || challenge(t, g) != "dns" {
+			t.Fatalf("%v, %q", err, challenge(t, g))
+		}
+	})
+	t.Run("the panel's name", func(t *testing.T) {
+		g := rig(t, below)
+		if err := set(t, g); err == nil || !strings.Contains(err.Error(), "panel's name") || challenge(t, g) == "dns" {
+			t.Fatalf("%v, %q", err, challenge(t, g))
+		}
+	})
+	t.Run("an older agent", func(t *testing.T) {
+		g := newAskRig(t)
+		g.box.caps = []string{agent.CapDeploy, agent.CapProxy}
+		g.start(t, "web1")
+		if err := g.add("shop/api", name); err != nil {
+			t.Fatal(err)
+		}
+		var ue *actions.UserError
+		if err := set(t, g); !errors.As(err, &ue) || ue.Code != "server_agent_old" || challenge(t, g) == "dns" {
+			t.Fatalf("%v, %q", err, challenge(t, g))
+		}
+	})
 }
