@@ -116,27 +116,32 @@ func (c *cli) deploy(ctx context.Context, args []string) error {
 		c.say("Build #%d of %s is queued; its deploy follows when it succeeds.", b.Build, pos[0])
 		return nil
 	}
+	return c.followBuild(ctx, cl, pos[0], b.Build)
+}
+
+// followBuild waits for a build and then for the deploy that it queues.
+func (c *cli) followBuild(ctx context.Context, cl *client, service string, build int) error {
 	var got deploy.BuildGetOut
 	stage := ""
-	err = c.again(ctx, func(ctx context.Context) (bool, error) {
-		if err := cl.call(ctx, "builds.get", m{"service": pos[0], "number": b.Build}, &got); err != nil {
+	err := c.again(ctx, func(ctx context.Context) (bool, error) {
+		if err := cl.call(ctx, "builds.get", m{"service": service, "number": build}, &got); err != nil {
 			return false, err
 		}
 		if s := first(got.Build.Stage, got.Build.Status); s != stage && !ended(got.Build.Status) {
 			stage = s
-			c.note("Build #%d: %s", b.Build, stage)
+			c.note("Build #%d: %s", build, stage)
 		}
 		return ended(got.Build.Status), nil
 	})
 	if errors.Is(err, errInterrupted) {
-		return &codeError{exitStopped, fmt.Sprintf("no longer waiting; build #%d goes on", b.Build)}
+		return &codeError{exitStopped, fmt.Sprintf("no longer waiting; build #%d goes on", build)}
 	} else if err != nil {
 		return err
 	}
 	if got.Build.Status != "succeeded" || got.Build.Deploy == nil {
-		return &codeError{exitFailed, agent.CleanText(fmt.Sprintf("build #%d %s: %s", b.Build, got.Build.Status, first(got.Build.Reason, "no reason was recorded")), 1000)}
+		return &codeError{exitFailed, agent.CleanText(fmt.Sprintf("build #%d %s: %s", build, got.Build.Status, first(got.Build.Reason, "no reason was recorded")), 1000)}
 	}
-	return c.follow(ctx, cl, pos[0], *got.Build.Deploy)
+	return c.follow(ctx, cl, service, *got.Build.Deploy)
 }
 
 func (c *cli) redeploy(ctx context.Context, args []string) error {

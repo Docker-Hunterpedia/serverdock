@@ -253,6 +253,9 @@ func (d *svcDeps) deploy(ctx context.Context, c actions.Call, in ServiceDeployIn
 		return DeployOut{}, actions.InvalidInput("%s", gitServiceMessage)
 	}
 	image := cur.imageRef
+	if image == placeholderImage && in.ImageRef == nil {
+		return DeployOut{}, actions.Conflict("nothing was uploaded to this service yet: run serverdock up")
+	}
 	if in.ImageRef != nil {
 		pull, err := d.checkImage(*in.ImageRef)
 		if err != nil {

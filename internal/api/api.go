@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -78,6 +79,20 @@ func WithTrustedProxy(log *slog.Logger) ServeOption {
 	}
 }
 
+// capBodies caps every request body at MaxBodyBytes, but for the upload of "serverdock up"
+// (uploads.go): that route reads only after sign-in and the id check, and no more than the
+// size that was announced for the id.
+func capBodies(h http.Handler) http.Handler {
+	capped := http.MaxBytesHandler(h, MaxBodyBytes)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/v1/uploads/") {
+			h.ServeHTTP(w, r)
+			return
+		}
+		capped.ServeHTTP(w, r)
+	})
+}
+
 // Serve serves h on ln until ctx is cancelled, then shuts down gracefully,
 // waiting up to grace for in-flight requests. It returns nil on a clean stop.
 func Serve(ctx context.Context, ln net.Listener, h http.Handler, grace time.Duration, opts ...ServeOption) error {
@@ -85,7 +100,7 @@ func Serve(ctx context.Context, ln net.Listener, h http.Handler, grace time.Dura
 	// WebSocket sessions and long log streams. Slow headers are bounded by
 	// ReadHeaderTimeout; idle keep-alives by IdleTimeout.
 	srv := &http.Server{
-		Handler:           http.MaxBytesHandler(h, MaxBodyBytes),
+		Handler:           capBodies(h),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    MaxHeaderBytes,

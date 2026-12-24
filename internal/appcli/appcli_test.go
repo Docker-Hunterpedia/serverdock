@@ -28,6 +28,7 @@ type panel struct {
 	ans map[string][]any
 	got []string // "action body"
 	raw http.HandlerFunc
+	put http.HandlerFunc // PUT /api/v1/uploads/{id}
 }
 
 type refuse struct {
@@ -49,6 +50,10 @@ func (p *panel) pin() string { return pki.Fingerprint(p.srv.Certificate().Raw) }
 func (p *panel) on(action string, answers ...any) *panel { p.ans[action] = answers; return p }
 
 func (p *panel) serve(w http.ResponseWriter, r *http.Request) {
+	if p.put != nil && r.Method == http.MethodPut {
+		p.put(w, r)
+		return
+	}
 	if p.raw != nil {
 		p.raw(w, r)
 		return

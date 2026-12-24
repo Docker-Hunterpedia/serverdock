@@ -61,3 +61,27 @@ printf '%s\n' "$SERVERDOCK_TOKEN" | serverdock app login https://203.0.113.7 --f
 - The audit log keeps the program's name and the number of arguments, not the arguments.
 
 The other commands end with 0 only when the work is done: `deploy` when the new version is live.
+
+## Send a folder from your computer (`serverdock up`)
+
+`serverdock up` sends a folder to an app, builds it on the server and deploys it. It needs no git repository and no registry. The folder needs a Dockerfile.
+
+```sh
+serverdock up --service shop/web
+```
+
+It first shows what goes and what stays, and asks before it sends. The app is remembered for the folder on your computer, never in the folder.
+
+| Flag | What it does |
+|---|---|
+| `--service shop/web` | The app. Asked for the first time if you leave it out |
+| `--create`, `--port 3000` | Makes the app first. Needs an admin token |
+| `--yes` | Does not ask; needs `--service` |
+| `--dry-run` | Shows what would be sent, and sends nothing |
+| `--include-env`, `--include PATH` | Sends a file that was left out because it may hold a secret |
+
+**Left behind:** what `.dockerignore` names, `.git`, `.env` files, private keys and password files. A link that leads out of the folder stops the command. The limits are 100 MB to send, 512 MB of files and 50,000 entries.
+
+**Who may:** an administrator's admin token, or a token that may only upload to one app. Make the latter in **Settings › Security › API tokens**: choose **Write** and fill in **Only upload to one app**. It can send to that app and read its builds and deploys, and nothing else, so it is the one to give a CI job.
+
+It does not work for databases, static sites, Compose projects, or apps on another server. On an app that builds from git, the next push replaces what you sent.

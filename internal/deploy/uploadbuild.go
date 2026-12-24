@@ -42,6 +42,8 @@ func (in UploadBeginIn) Validate() error {
 type UploadBeginOut struct {
 	Upload    string `json:"upload" doc:"send the gzip tar to PUT /api/v1/uploads/{id} with the same credential"`
 	ExpiresAt string `json:"expires_at"`
+	// ReplacedByPush: the service builds from git too, so the next push replaces the upload.
+	ReplacedByPush bool `json:"replaced_by_push,omitempty"`
 }
 
 // StartUploadIn is the input of builds.start_upload.
@@ -140,7 +142,11 @@ func (e *BuildEngine) uploadBegin(ctx context.Context, c actions.Call, store *up
 	if err != nil {
 		return UploadBeginOut{}, uploadError(err)
 	}
-	return UploadBeginOut{Upload: id, ExpiresAt: jobs.FormatTime(until)}, nil
+	git, err := hasGit(ctx, e.DB.R, r.id)
+	if err != nil {
+		return UploadBeginOut{}, err
+	}
+	return UploadBeginOut{Upload: id, ExpiresAt: jobs.FormatTime(until), ReplacedByPush: git}, nil
 }
 
 func (e *BuildEngine) startUpload(ctx context.Context, c actions.Call, store *uploads.Store, in StartUploadIn) (BuildStartOut, error) {

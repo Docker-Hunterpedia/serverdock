@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -202,5 +203,38 @@ func TestTheRESTLayerCarriesTheOneAppLimit(t *testing.T) {
 	defer res.Body.Close()
 	if res.StatusCode != 403 {
 		t.Errorf("services.list: %d", res.StatusCode)
+	}
+}
+
+// The real server caps request bodies at 1 MiB, but not an upload's.
+func TestAnUploadIsNotCutAtTheServersBodyCap(t *testing.T) {
+	h := capBodies(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, err := io.Copy(io.Discard, r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		fmt.Fprint(w, n)
+	}))
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	for _, c := range []struct {
+		method, path string
+		want         int
+	}{
+		{"PUT", "/api/v1/uploads/abc", 200},
+		{"POST", "/api/v1/uploads/abc", 413},
+		{"POST", "/api/v1/actions/services.list", 413},
+		{"PUT", "/api/v1/actions/services.list", 413},
+	} {
+		req, _ := http.NewRequest(c.method, srv.URL+c.path, bytes.NewReader(make([]byte, MaxBodyBytes+1)))
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != c.want {
+			t.Errorf("%s %s: %d, want %d", c.method, c.path, res.StatusCode, c.want)
+		}
 	}
 }

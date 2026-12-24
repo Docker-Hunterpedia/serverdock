@@ -368,3 +368,43 @@ func TestAOneAppTokenIsNotToldWhichAppItsDeployWaitsFor(t *testing.T) {
 		t.Fatalf("the token: %v %v", out.WaitsFor, err)
 	}
 }
+
+// serverdock up --create: a service with no image and no repository yet.
+func TestAServiceCreatedForAnUpload(t *testing.T) {
+	u := newUploadRig(t)
+	out := must[ServiceChangeOut](u.svcRig, "services.create", m{"project": "p", "name": "laptop", "upload": true, "container_port": 80})
+	if out.Service.ImageRef != placeholderImage || out.Service.Git != nil {
+		t.Fatalf("%+v", out.Service)
+	}
+	for name, extra := range map[string]m{
+		"an image": {"image_ref": "nginx:1"}, "git": {"git": m{"repo_url": "https://github.com/a/b.git", "branch": "main"}},
+		"a deploy": {"deploy": true}, "another server": {"server": "web1"},
+	} {
+		in := m{"project": "p", "name": "x", "upload": true}
+		for k, v := range extra {
+			in[k] = v
+		}
+		if _, err := callAs[any](u.svcRig, adminTok, "services.create", in); !errors.Is(err, actions.ErrInvalidInput) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Nothing to deploy until something was uploaded.
+	if _, err := callAs[any](u.svcRig, adminTok, "services.deploy", m{"service": "p/laptop"}); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "serverdock up") {
+		t.Errorf("deploy before an upload: %v", err)
+	}
+	id, sum := u.send(adminTok, "p/laptop")
+	q, err := callAs[BuildStartOut](u.svcRig, adminTok, "builds.start_upload", m{"service": "p/laptop", "upload": id, "sha256": sum})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := u.runJob(q.Job); err != nil {
+		t.Fatal(err)
+	}
+	if got := must[ServiceOut](u.svcRig, "services.get", m{"service": "p/laptop"}); got.ImageRef == placeholderImage {
+		t.Fatal("the build's image is not the service's")
+	}
+	begun := must[UploadBeginOut](u.svcRig, "builds.upload_begin", m{"service": "p/web", "bytes": 1, "unpacked_bytes": 1})
+	if !begun.ReplacedByPush {
+		t.Error("a git service: the next push replaces an upload")
+	}
+}
