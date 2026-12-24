@@ -269,6 +269,47 @@ func TestALostCreateAnswerLeavesNoContainerInStopFirst(t *testing.T) {
 
 func stopFirstSnap(s *Snapshot) { s.Strategy = jobs.StrategyStopFirst }
 
+// The server goes away in the gap. A create that was never sent made no container, so the
+// previous version is simply down. One that was sent and not answered may have made one:
+// nothing says which version is there, until the server is back.
+func TestAServerLostInTheGapSaysWhetherACandidateMayExist(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		lost            error
+		safe, attention string
+	}{
+		{"never sent", ErrNotSent, AppSafeNo, AttentionPreviousDown},
+		{"no answer", ErrServerDisconnected, AppSafeUnknown, AttentionVersionsKept},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newRRig(t)
+			_, oldIDs := g.liveFour(g.svc)
+			gone := serr("web1", ErrNotSent)
+			g.ops.createFn = func(context.Context, string, dockerapi.CreateSpec, string) (agentops.CreateResult, error, bool) {
+				// From here on nothing reaches the server.
+				g.ops.mu.Lock()
+				g.ops.listErr = gone
+				g.ops.startErrFn = func(string) error { return gone }
+				g.ops.mu.Unlock()
+				return agentops.CreateResult{}, serr("web1", c.lost), true
+			}
+			g.start(false)
+			d, job := g.deploy(g.svc, web3, stopFirstSnap)
+			if s := g.wait(job); s != jobs.StateFailed {
+				t.Fatal(s)
+			}
+			var attention string
+			g.st.R.QueryRow(`SELECT COALESCE(needs_attention, '') FROM services WHERE id = ?`, g.svc).Scan(&attention)
+			if r := g.row(d); r.code != CodeServerDisconnected || r.appSafe != c.safe || attention != c.attention {
+				t.Errorf("code %q app_safe %q attention %q, want %q %q %q: %s", r.code, r.appSafe, attention, CodeServerDisconnected, c.safe, c.attention, r.reason)
+			}
+			if g.stillRuns(oldIDs[:1]) {
+				t.Error("the previous version runs, though nothing could start it")
+			}
+		})
+	}
+}
+
 func TestStopFirstStopsAllOldContainersBeforeItStartsTheNewOnes(t *testing.T) {
 	g := newRRig(t)
 	_, oldIDs := g.liveFour(g.svc)
