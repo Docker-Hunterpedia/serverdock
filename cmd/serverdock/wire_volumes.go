@@ -44,6 +44,12 @@ func wireVolumes(t *tracks, d trackDeps) {
 			r, err := runner()
 			return err == nil && r.AppAnswers(ctx, service)
 		},
+		TryLock: func(service int64) (func(), bool) {
+			if d.Locks == nil || d.Locks() == nil {
+				return nil, false
+			}
+			return d.Locks().TryLock(service)
+		},
 		Lock: func(ctx context.Context, service int64) (func(), error) {
 			if d.Locks == nil || d.Locks() == nil {
 				return nil, errors.New("ServerDock is still starting")

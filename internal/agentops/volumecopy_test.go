@@ -49,6 +49,8 @@ type volDocker struct {
 	// stopGate, when set, is a stop that Docker takes its time over: it ends when this closes,
 	// whether or not the caller still waits.
 	stopGate chan struct{}
+	// failRemoves is how many removals of the helper Docker refuses.
+	failRemoves int
 }
 
 // sent is the last PUT's body: a handler of a cut upload may still be running.
@@ -138,6 +140,17 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case p == "containers/"+vcHelper && r.Method == http.MethodDelete:
 		f.log("remove")
+		f.mu.Lock()
+		fail := f.failRemoves > 0
+		if fail {
+			f.failRemoves--
+		}
+		f.mu.Unlock()
+		if fail {
+			w.WriteHeader(http.StatusInternalServerError)
+			reply(map[string]any{"message": "device or resource busy"})
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		f.log("unexpected " + r.Method + " " + p)
@@ -639,5 +652,55 @@ func TestVolumeInGivesUpAReadingThatStandsStill(t *testing.T) {
 		VolumeIn(context.Background(), restoreArgs(), put(nil))
 	if !agentops.IsCode(err, agent.CodeTimeout) || !strings.Contains(err.Error(), "no progress") {
 		t.Fatal(err)
+	}
+}
+
+// A helper that Docker would not remove goes at a later container list, not only when
+// ServerDock restarts: it keeps the volume from being removed.
+func TestAHelperThatCouldNotBeRemovedIsTriedAgain(t *testing.T) {
+	removes := func(f *volDocker) (n int) {
+		for _, c := range f.seen() {
+			if strings.HasPrefix(c, "remove") {
+				n++
+			}
+		}
+		return n
+	}
+	ctx := context.Background()
+	for name, run := range map[string]func(*agentops.Client) error{
+		"copy": func(c *agentops.Client) error {
+			var names []string
+			_, err := c.VolumeOut(ctx, agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, MaxS: 60}, readAll(&names))
+			return err
+		},
+		"restore": func(c *agentops.Client) error {
+			_, _ = c.VolumeIn(ctx, restoreArgs(), put(nil))
+			return nil
+		},
+	} {
+		f := &volDocker{archive: volumeTarBytes(t, 1), failRemoves: 2}
+		c := volumeRig(t, f, func(d *agentops.Deps) {
+			agentops.SetDiskProbes(d, func() uint64 { return 1 << 40 }, func() uint64 { return 1 << 30 })
+		})
+		if err := run(c); err != nil {
+			t.Fatal(name, err)
+		}
+		for range 500 { // the removal is after the answer's data
+			if removes(f) > 0 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		for want := 2; want <= 3; want++ {
+			if _, err := c.ContainerList(ctx); err != nil {
+				t.Fatal(name, err)
+			}
+			if removes(f) != want {
+				t.Fatal(name, want, f.seen())
+			}
+		}
+		if _, err := c.ContainerList(ctx); err != nil || removes(f) != 3 {
+			t.Fatal(name, "a removed helper is tried again:", f.seen(), err)
+		}
 	}
 }

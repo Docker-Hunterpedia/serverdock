@@ -313,6 +313,7 @@ func (h *handlers) restoreTestStart(ctx context.Context, raw json.RawMessage, _ 
 			LogConfig:     dockerapi.LogConfig{Type: "none", Config: map[string]string{}},
 			NetworkMode:   "none", PidsLimit: policy.PidsLimit, Memory: mem, MemorySwap: mem,
 			SecurityOpt: []string{"no-new-privileges:true"},
+			CapDrop:     []string{policy.NetRaw},
 			CPUShares:   policy.RestoreTestCPUShares, OomScoreAdj: policy.RestoreTestOomScoreAdj,
 		},
 		NetworkingConfig: dockerapi.NetworkingConfig{EndpointsConfig: map[string]dockerapi.EndpointConfig{}},

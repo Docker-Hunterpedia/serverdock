@@ -22,7 +22,8 @@ type ProxyFacts struct {
 // the Servers page use. It reads Docker's version and info, one statfs and the own
 // app network, all bounded; it takes no argument and returns nothing secret.
 func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
-	if err := decode(raw, &Empty{}); err != nil {
+	var args agent.ServerInfoArgs
+	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
 	facts, err := h.Docker.Facts(ctx)
@@ -32,7 +33,7 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 	var r agent.ServerInfoResult
 	r.Instance = h.Instance
 	r.Agent = agent.CleanText(h.Version, agent.MaxAgentVersion)
-	r.Caps = []string{agent.CapDeploy, agent.CapTasks, agent.CapFiles, agent.CapEnvironments}
+	r.Caps = []string{agent.CapDeploy, agent.CapTasks, agent.CapFiles, agent.CapEnvironments, agent.CapNoRaw}
 	r.Docker.Engine, r.Docker.API = facts.Version, facts.DaemonAPIVersion
 	r.OS, r.Arch = runtime.GOOS, runtime.GOARCH
 	r.MemBytes, r.CPUs = facts.MemTotal, facts.NCPU
@@ -40,6 +41,15 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 	if root, err := h.Docker.DataRoot(ctx); err == nil && root != "" {
 		if free, err := h.freeBytes(root); err == nil && free <= 1<<60 {
 			r.DockerRootFreeBytes = int64(free)
+		}
+	}
+	if instancesSupported {
+		r.Caps = append(r.Caps, agent.CapInstances)
+	}
+	if h.AppIPv6 {
+		r.Caps = append(r.Caps, agent.CapIPv6)
+		if args.IPv6 {
+			r.IPv6 = h.ipv6Status()
 		}
 	}
 	if h.Upgrade != nil {

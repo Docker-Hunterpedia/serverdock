@@ -140,8 +140,9 @@ func (h *handlers) beginTask(ctx context.Context, op, id string) (any, error) {
 		// Nothing ran (the program is not in the image, say): leave nothing behind.
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 		defer cancel()
+		info, _ := h.Docker.ContainerInspect(cctx, id) // for the hint; a failed read gives none
 		h.discard(cctx, id)
-		return nil, h.fail(ctx, op, err)
+		return nil, h.startFail(ctx, op, info.CapDrop, err)
 	}
 	return TaskStartResult{ID: id}, nil
 }

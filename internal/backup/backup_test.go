@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -753,31 +754,81 @@ func TestPreUpgradeRetention(t *testing.T) {
 	}
 }
 
-// A token cannot queue one backup after the other: retention would delete the older ones.
-func TestATokenBacksUpADatabaseOnceInSixHours(t *testing.T) {
+// A token's backups are kept apart, so they push out nobody else's; calls sent at once queue
+// one; and a CI job may back up again as soon as its last backup is done.
+func TestATokensBackups(t *testing.T) {
 	g := newRig(t)
 	g.database("redis")
-	g.target()
+	srv := httptest.NewServer(s3test.New()) // retention deletes for real
+	t.Cleanup(srv.Close)
+	g.deps.S3Dial = func(bool) stream.DialFunc {
+		return func(ctx context.Context, n, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, n, srv.Listener.Addr().String())
+		}
+	}
+	if _, err := g.call(admin(), "backups.target_set", map[string]any{"endpoint": "http://minio.test:9000", "region": "us-east-1", "bucket": "bkt",
+		"access_key": "AKID", "secret_key": "S3-SECRET-sentinel", "path_style": true, "allow_http": true, "allow_private": true}); err != nil {
+		t.Fatal(err)
+	}
 	token := actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin)
 	in := map[string]any{"service": "shop/db"}
-	out, err := g.call(token, "backups.run", in)
-	if err != nil {
+	run := func(a actions.Actor) {
+		t.Helper()
+		out, err := g.call(a, "backups.run", in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := g.runJob(out.(QueuedOut).Job); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.st.W.Exec(`UPDATE jobs SET state = 'succeeded'`); err != nil {
+			t.Fatal(err)
+		}
+		g.now = g.now.Add(time.Minute)
+	}
+	count := func(where string) (n int) {
+		t.Helper()
+		if err := g.st.R.QueryRow(`SELECT count(*) FROM backups WHERE state = 'verified' AND ` + where).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := g.st.W.Exec(`UPDATE databases SET keep = 3`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.call(token, "backups.run", in); !errors.Is(err, actions.ErrConflict) {
-		t.Fatal("while the first waits: ", err)
-	}
-	if err := g.runJob(out.(QueuedOut).Job); err != nil {
+	run(admin())
+	run(admin())
+	if _, err := g.st.W.Exec(`UPDATE backups SET kind = 'scheduled' WHERE id = 1`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.st.W.Exec(`UPDATE jobs SET state = 'succeeded'`); err != nil {
-		t.Fatal(err)
+	for range 9 { // more than are kept
+		run(token)
 	}
-	if _, err := g.call(token, "backups.run", in); !errors.Is(err, actions.ErrConflict) {
-		t.Fatal("after the first: ", err)
+	if count(`kind IN ('scheduled', 'manual')`) != 2 || count(`kind = 'token'`) != 3 {
+		t.Fatal(count(`kind IN ('scheduled', 'manual')`), count(`kind = 'token'`))
 	}
-	g.now = g.now.Add(7 * time.Hour)
-	if _, err := g.call(token, "backups.run", in); err != nil {
-		t.Fatal(err)
+
+	for round := range 20 { // the window between the look and the queuing is short
+		if _, err := g.st.W.Exec(`UPDATE jobs SET state = 'succeeded'`); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		var accepted atomic.Int32
+		start := make(chan struct{})
+		for range 24 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				if _, err := g.call(token, "backups.run", in); err == nil {
+					accepted.Add(1)
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		if accepted.Load() != 1 {
+			t.Fatal(accepted.Load(), "backups were accepted at once in round", round)
+		}
 	}
 }

@@ -101,6 +101,13 @@ const (
 	OpConvertLoad   = "convert_load"
 	OpConvertEnd    = "convert_end"
 	OpDBCheck       = "db_check" // signs in to a live database (plan 0042)
+	// Plan 0043, all local-only: static sites, public ports and the database CA.
+	OpSitePut    = "site_put"
+	OpSiteRemove = "site_remove"
+	OpSiteList   = "site_list"
+	OpPortsApply = "ports_apply"
+	OpPortsRead  = "ports_read"
+	OpDBCaRead   = "db_ca_read"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -262,6 +269,14 @@ var opSpecs = []OpSpec{
 	{Name: OpConvertLoad, Timeout: BackupOpTimeout},
 	{Name: OpConvertEnd, Timeout: 5 * time.Minute},
 	{Name: OpDBCheck, Timeout: shortOpTimeout},
+	// Plan 0043. site_put reads up to 1 GiB out of an image; ports_apply runs under the
+	// route lock, like proxy_apply.
+	{Name: OpSitePut, Timeout: helperOpTimeout},
+	{Name: OpSiteRemove, Timeout: 2 * time.Minute},
+	{Name: OpSiteList, MaxResult: 256 << 10, Timeout: shortOpTimeout},
+	{Name: OpPortsApply, MaxResult: 64 << 10, Timeout: ProxyApplyTimeout},
+	{Name: OpPortsRead, MaxResult: 512 << 10, Timeout: shortOpTimeout},
+	{Name: OpDBCaRead, MaxResult: 16 << 10, Timeout: shortOpTimeout},
 }
 
 const (

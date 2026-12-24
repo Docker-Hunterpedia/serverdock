@@ -63,6 +63,23 @@ const ring = (page: Page, key: string) => page.locator(`[data-ring="${key}"]`);
 const fail503 = (page: Page, name: string) => page.route(`**/api/v1/actions/${name}`, (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":{"code":"unavailable","message":"x"}}' }));
 
 test.describe('Server usage rings (plan 0017 D6)', () => {
+	test('with text at 200% every figure stays inside its card, also when all of them are high', async ({ page, server, admin }) => {
+		await healthy(page, { host: { ...HOST, cpu_count: 128, cpu_used_pct: 100, mem_total_bytes: 512 * GIB, mem_available_bytes: GIB, disk_total_bytes: 9000 * GIB, disk_free_bytes: 10 * GIB, swap_total_bytes: 64 * GIB, swap_free_bytes: 0 } });
+		await signIn(page, server, admin);
+		await open(page, server);
+		await expect(ring(page, 'swap').locator('.pct')).toHaveText('100%');
+		await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+		const outside = () =>
+			page.evaluate(() =>
+				[...document.querySelectorAll<HTMLElement>('[data-ring]')].flatMap((card) => {
+					const box = card.getBoundingClientRect();
+					return [...card.querySelectorAll('h3, span, svg')].filter((e) => e.getBoundingClientRect().right > box.right || e.getBoundingClientRect().left < box.left).map((e) => `${card.dataset.ring}: ${e.textContent?.trim() || e.tagName}`);
+				})
+			);
+		await expect.poll(outside).toEqual([]);
+		expect(await overflow(page)).toBeLessThanOrEqual(0);
+	});
+
 	test('four images with their names, text beside them, under a hidden "Server usage" heading', async ({ page, server, admin }) => {
 		await healthy(page);
 		await signIn(page, server, admin);

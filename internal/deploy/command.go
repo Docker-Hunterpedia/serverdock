@@ -59,6 +59,12 @@ func (d *svcDeps) setCommand(ctx context.Context, c actions.Call, in SetCommandI
 			if err := d.bindGate(ctx, tx, c, cur.id); err != nil { // a command can read the host's files too
 				return err
 			}
+			if err := accessGate(ctx, tx, c, cur.id, d.Now()); err != nil {
+				return err
+			}
+			if err := refuseStatic(ctx, tx, cur.id); err != nil {
+				return err
+			}
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE services SET command_json = ?, updated_at = ? WHERE id = ?`, val, d.stamp(), cur.id)
 		return err

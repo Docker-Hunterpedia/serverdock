@@ -63,6 +63,9 @@ func (d *svcDeps) restart(ctx context.Context, c actions.Call, in ServiceRefIn) 
 	if err := d.serverGate(ctx, r.id); err != nil {
 		return RestartOut{}, err
 	}
+	if err := refuseStatic(ctx, d.DB.R, r.id); err != nil {
+		return RestartOut{}, err
+	}
 	if !r.activeDeploy.Valid {
 		return RestartOut{}, actions.Conflict("%s has no live version to restart; deploy it first", in.Service)
 	}

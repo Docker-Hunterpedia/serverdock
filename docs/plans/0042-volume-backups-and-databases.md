@@ -275,7 +275,9 @@ ServerDock never deletes a kept volume by itself. The page shows its size and ag
 - **The disk** is checked by bytes plus one 4 KiB block per entry, and free inodes, before a restore and every 2 s while it fills (1 GiB and 100,000 inodes stay free).
 - **Every switch** needs a volume that exists. `remove_kept` marks its row in the transaction that looks for a queued switch.
 - **File names** of a volume go only to a signed-in administrator (`changed_files`, `changed_names`); the agent's errors hold none. `app_down` is a field of its own.
-- **API tokens:** one copy per volume (and one backup per database) in 6 hours. Tokens' volume copies have `kind` `token` and are kept and deleted only among themselves. Database backups have no such kind (it needs a migration), so there only the rate limit holds.
+- **API tokens:** backups and volume copies that a token asked for have `kind` `token` and are kept and deleted only among themselves, so they never push out scheduled or manual ones. Without Stop, a token is refused only while one of its copies of that volume (or backups of that database) is waiting or running, so a CI job may back up before every deploy. A copy with Stop is one attempt per volume in 6 hours, a failed one included, because each stops the app. The look and the queuing are one step (a mutex), so calls sent at once queue one. (A waiting copy of a volume also refuses a second one for a person, as before.) No migration: `backups.kind` is plain text since 0026.
+- **No resync hook for volume copies.** The main reason: `OnDone` resyncs the service after every job (`cmd/serverdock/server.go`), so an app that a failed or cut-off job left is settled when the job ends. Besides that, the agent deals with the helpers of cut-off copies itself (and tries a helper it could not remove again at the next container list), schedules are queued at start, `filling` rows are settled by the boot pass and the next restore, and a missed `Committed` is called again.
+- **`remove_kept` never waits:** it is refused while a copy, restore or deploy of the app holds its lock.
 - **A Stop copy that fell due while ServerDock was off** waits for its next time; a live one runs at start.
 - **The size of a kept volume** is that of the newest copy read from it (`size_bytes`, `size_at`), absent when none was.
 
@@ -736,7 +738,7 @@ CREATE TABLE db_poolers (
 | `backups.target_set`, `target_default`, `target_probe_host` | admin, fresh code, no tokens |
 | `backups.target_test` | admin; only a saved target |
 | `volumes.schedule_set` | admin, fresh code: it can take an app down |
-| `volumes.backup` | admin; a token only if the volume has a schedule, only in its mode, and at most once in 6 hours per volume (with Stop, any Stop copy counts) |
+| `volumes.backup` | admin; a token only if the volume has a schedule, only in its mode; with Stop one attempt per volume in 6 hours, without it one waiting or running copy at a time |
 | `volumes.restore`, `databases.upgrade_try` | admin |
 | `volumes.accept_copy`, `volumes.keep_current` | admin, session only: the first lets clean-up delete older copies again, the second decides which data an app uses |
 | `volumes.switch`, `volumes.remove_kept`, `backups.target_remove`, `databases.upgrade`, `databases.upgrade_undo`, `databases.pooler_remove` | destructive: typed name, fresh code, never a token |

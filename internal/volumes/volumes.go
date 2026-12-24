@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -79,6 +80,10 @@ type Deps struct {
 	// Answers reports whether the app runs and passes its health check now
 	// (deploy.Runner.AppAnswers).
 	Answers func(ctx context.Context, service int64) bool
+	// TryLock takes the service's lock if it is free, for an action that must not wait.
+	TryLock func(service int64) (func(), bool)
+	// queueMu makes the looks before a copy is queued and the queuing one step.
+	queueMu sync.Mutex
 	Lock    func(ctx context.Context, service int64) (unlock func(), err error)
 	Refresh deploy.ActorRefresher
 	// Alert hears how a volume's copy went: problem is "" when it went well, else ServerDock's
@@ -350,7 +355,7 @@ func Register(r *actions.Registry, d *Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[BackupIn, QueuedOut]{
-		Name: "volumes.backup", Summary: "Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and at most once in 6 hours.",
+		Name: "volumes.backup", Summary: "Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and with stop at most once in 6 hours.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in BackupIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in BackupIn) (QueuedOut, error) {
 			return d.queueBackup(ctx, c, in)

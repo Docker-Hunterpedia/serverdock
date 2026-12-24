@@ -599,6 +599,9 @@ func (d *svcDeps) oneDomainOut(ctx context.Context, name string) (DomainOut, err
 
 // mapDomainErr turns the store's errors into refusals the caller sees.
 func mapDomainErr(err error) error {
+	if r := portRefusal(err); r != err { // the trigger behind checkWebPort, when a forward was saved meanwhile
+		return r
+	}
 	var ne *domains.NameError
 	switch {
 	case err == nil:
@@ -756,8 +759,11 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err != nil {
 				return DomainChangeOut{}, err
 			}
-			if !sv.containerPort.Valid {
+			if !sv.containerPort.Valid && !isStatic(ctx, d.DB.R, sv.id) {
 				return DomainChangeOut{}, actions.InvalidInput("this service has no container port, so a domain has nothing to send visitors to; set one first")
+			}
+			if err := checkWebPort(ctx, d.DB.R, sv.id, 0); err != nil {
+				return DomainChangeOut{}, err
 			}
 			src := domainstore.SourceACME
 			if in.Source == "upload" {
@@ -898,8 +904,11 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err != nil {
 				return DomainChangeOut{}, err
 			}
-			if !sv.containerPort.Valid {
+			if !sv.containerPort.Valid && !isStatic(ctx, d.DB.R, sv.id) {
 				return DomainChangeOut{}, actions.InvalidInput("that service has no container port, so a domain has nothing to send visitors to")
+			}
+			if err := checkWebPort(ctx, d.DB.R, sv.id, 0); err != nil {
+				return DomainChangeOut{}, err
 			}
 			if server, err := d.serverOfServiceID(ctx, sv.id); err != nil {
 				return DomainChangeOut{}, err

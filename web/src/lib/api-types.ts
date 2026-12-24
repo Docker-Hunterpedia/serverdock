@@ -455,7 +455,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue a backup of a database now (an API token: at most once in 6 hours). It runs when the database has no other job; poll backups.list. */
+        /** Queue a backup of a database now. It runs when the database has no other job; poll backups.list. */
         post: operations["backups.run"];
         delete?: never;
         options?: never;
@@ -3991,7 +3991,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and at most once in 6 hours. */
+        /** Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and with stop at most once in 6 hours. */
         post: operations["volumes.backup"];
         delete?: never;
         options?: never;
@@ -4821,7 +4821,7 @@ export interface components {
                 error?: string;
                 finished_at?: string;
                 id: number;
-                /** @description scheduled, manual, pre_restore or pre_update (taken before an automatic app update) */
+                /** @description scheduled, manual (by a signed-in person), token (by an API token; retention counts these on their own), pre_restore, pre_update (taken before an automatic app update) or pre_upgrade */
                 kind: string;
                 /** @description of the compressed dump inside the encrypted object */
                 sha256?: string;
@@ -6211,7 +6211,7 @@ export interface components {
                 /** @description the name other services of the same project connect to */
                 host: string;
                 image: string;
-                /** @description how many scheduled and manual backups are kept */
+                /** @description how many scheduled and manual backups are kept; the backups of API tokens are counted by themselves, the same number */
                 keep: number;
                 /** @description when the newest verified backup finished (RFC 3339); left out when there is none */
                 last_backup_at?: string;
@@ -6244,7 +6244,7 @@ export interface components {
                 /** @description the name other services of the same project connect to */
                 host: string;
                 image: string;
-                /** @description how many scheduled and manual backups are kept */
+                /** @description how many scheduled and manual backups are kept; the backups of API tokens are counted by themselves, the same number */
                 keep: number;
                 /** @description when the newest verified backup finished (RFC 3339); left out when there is none */
                 last_backup_at?: string;

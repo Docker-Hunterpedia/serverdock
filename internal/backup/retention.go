@@ -31,11 +31,12 @@ func (r *Runner) prune(ctx context.Context, service int64) {
 	}
 	cutoff := d.Now().Add(-PreRestoreKeep).UTC().Format(timeLayout)
 	// `keep` counts for each target by itself, and copies at a removed target count for
-	// nothing: copies that cannot be reached never push out copies that can.
+	// nothing: copies that cannot be reached never push out copies that can. The backups of API
+	// tokens are counted by themselves, so that they never push out the others.
 	const reachable = `service_id = ? AND state = 'verified' AND (target_id IS NULL OR target_id NOT IN (SELECT id FROM backup_targets WHERE removed_at IS NOT NULL))`
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, object_key FROM backups WHERE `+reachable+` AND (
-		(kind IN ('scheduled', 'manual') AND id NOT IN (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY target_id ORDER BY id DESC) AS n
-			FROM backups WHERE `+reachable+` AND kind IN ('scheduled', 'manual')) WHERE n <= ?))
+		(kind IN ('scheduled', 'manual', 'token') AND id NOT IN (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY target_id, kind = 'token' ORDER BY id DESC) AS n
+			FROM backups WHERE `+reachable+` AND kind IN ('scheduled', 'manual', 'token')) WHERE n <= ?))
 		OR (kind = 'pre_restore' AND started_at < ?)
 		OR (kind = 'pre_update' AND started_at < ? AND id NOT IN (SELECT max(id) FROM backups WHERE `+reachable+` AND kind = 'pre_update' GROUP BY target_id))
 		OR (kind = 'pre_upgrade' AND started_at < ? AND NOT (id IN (SELECT max(id) FROM backups WHERE `+reachable+` AND kind = 'pre_upgrade')

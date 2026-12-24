@@ -205,7 +205,7 @@ func (ss *ServerSync) RenewIfDue(ctx context.Context, s *hub.Session, m RenewMod
 	defer stop()
 	release, ok := ss.cfg.Resolver.TryExclusive(name)
 	if !ok {
-		return false, refusef("a deploy is running on %s", name)
+		return false, refusef("a deploy or another operation is running on %s", name)
 	}
 	defer release()
 	return true, ss.exchange(rctx, s, ops, row, m)
