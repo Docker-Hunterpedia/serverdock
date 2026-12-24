@@ -342,7 +342,7 @@ A deploy job gets rows in `job_waits` **only for the services it names in `depen
 
 - `compose.check` lists each file the stack names, with its services and whether it is required. The person pastes its lines; the page reads them with the environment import's reader, and an API caller sends them as name, value, secret (`env_files`). Words: "Paste the lines of `.env` (used by web, worker)".
 - They become variables of exactly the services that name the file and are never used for `${...}`. A later file wins over an earlier one; `environment` wins over every file. A `$` in a pasted value is kept as written, with a note (Compose would fill it in).
-- **Secrecy is never taken away.** A variable that is secret on the app, or was in the last applied record, stays secret whatever the flag says, pasted or typed, and the check says so in a note. Making it plain is a step on the service page.
+- **Secrecy is never taken away.** A variable that is secret on the app, or was in the last applied record, stays secret whatever the flag says, pasted or typed, and the check says so in a note; a new value of under 8 characters is then refused, never made plain. Making it plain is a step on the service page.
 - The secret box starts ticked by name (`PWD` included) and by value: a URL with a password in it, `ghp_`, `AKIA`, a PEM header. The name rule is one table that the Go test and the web test both read.
 - Names are checked before the audit row is written, and a bad one is never echoed. Values are kept out of the audit row; names are recorded.
 - A required file not pasted is a problem for a new service. For an app that exists, what it has is kept, with the choice to remove it: "`.env` was not pasted; the app keeps its own". `required: false` asks for nothing. `format` and remote paths stay refused.
@@ -352,13 +352,16 @@ A deploy job gets rows in `job_waits` **only for the services it names in `depen
 
 A mount whose source is a relative folder of the file's project (`./data:/data`, short or long form, judged after variables are filled in and the source is cleaned) is refused until the person says, per mount, that it holds only data.
 
-- **Where the app already has a volume or a host folder at that target, it stays and nothing is asked.** A new volume is offered only where the app has nothing there. Test: an adopted stack, then its own file.
-- **Never offered:** for a read-only mount; for the project folder itself (`.`, `./`); for a source that leaves it (`..`, `~`, an absolute path, also after variables: `${HOME}/x`, `./a/../../x`); or when the **source or the target looks like a file**: its last part has a dot in it (`Caddyfile.json`, `.htpasswd`, also `conf.d`) or is `Caddyfile`, `Dockerfile` or `Makefile`. Words: "this looks like a file: put its contents in a config file on the service page; if it is a folder, name a volume for it in the file". `bind:` options stay refused.
-- **Refused like a shared volume:** one folder, or one inside another, mounted by two services, at two targets, or twice in one service.
+- **What the app has at a target always stays.** If the source differs from the record, nothing is asked; a note says that the app keeps its volume and the new folder is not used. Where a volume of that name is already kept, the words say that its old data comes back. Every mount that stays gets a note ("the app keeps its own; the file's folder is not used"); when the file says `:ro` and the app has it writable, the app's setting stays and the note says so.
+- **The order:**
+  1. A mount whose target the app already has stays, also when it is read-only, looks like a file or is shared.
+  2. Every other mount is checked against **all** mounts of the file, including those that stay: the same folder, or one inside another, is refused like a shared volume, whether two services mount it, one service at two targets, or one twice.
+  3. Then what is **never offered**: a read-only mount; the project folder itself (`.`, `./`); a source that leaves it (`..`, `~`, an absolute path, also after variables: `${HOME}/x`, `./a/../../x`); and a mount whose **source or target looks like a file**: its last part has a dot in it (`Caddyfile.json`, `.htpasswd`, also `conf.d`) or is `Caddyfile`, `Dockerfile` or `Makefile`. Words: "this looks like a file: put its contents in a config file on the service page; if it is a folder, name a volume for it in the file". `bind:` options stay refused.
+  4. Then the question.
 - **The words:** "`web`: `./data` at `/data`. A new volume. It starts with what the image has at that path, and with nothing from your folder. Settings and password files in it will be missing, and the app may start with its defaults."
-- **The answer** is a choice `{service, setting: "volume:/data", use: "empty"}` that the check lists with service, source and target; the page's box is never pre-set. `compose.deploy` refuses without it, also for a new project, and needs the check's digest once such a choice is sent. A template can never answer it.
-- The volume is named as one without a name. The record keeps the source: the same source asks nothing again, a changed one asks again.
-- Tests: refused without the choice; a table of sources and targets for "looks like a file"; every "never offered" and "refused" case; a second apply; a changed source; a template.
+- **The answer** is a choice `{service, setting: "volume:/data", use: "empty"}` that the check lists with service, source and target; the page's box is never pre-set. `empty` is accepted only for this question, and `keep` and `file` are refused there. `compose.deploy` refuses without it, also for a new project, and needs the check's digest once such a choice is sent. A template can never answer it.
+- The volume is named as one without a name. The record keeps the source, so that a changed one is said.
+- Tests: refused without the choice; a table of sources and targets for "looks like a file"; every "never offered" and "refused" case; a second apply; a changed source; a template; an adopted stack followed by its own file; an adopted stack where `web` has `./data` and the file adds `worker` with `./data` (refused).
 
 #### Row 3. A command written as one string
 
