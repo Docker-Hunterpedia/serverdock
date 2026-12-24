@@ -311,6 +311,7 @@ type jobPayload struct {
 	Volume  string `json:"volume"`
 	Mode    string `json:"mode,omitempty"`
 	Backup  int64  `json:"backup,omitempty"` // a restore's copy
+	Token   bool   `json:"token,omitempty"`  // queued by an API token
 }
 
 // Register registers the volume actions.
@@ -319,12 +320,24 @@ func Register(r *actions.Registry, d *Deps) {
 	actions.Register(r, actions.Def[ServiceIn, ListOut]{
 		Name: "volumes.list", Summary: "A service's volumes: their copy schedules, the newest copy and the volumes kept beside them.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
-		Execute: func(ctx context.Context, _ actions.Call, in ServiceIn) (ListOut, error) { return d.list(ctx, in) },
+		Execute: func(ctx context.Context, c actions.Call, in ServiceIn) (ListOut, error) {
+			out, err := d.list(ctx, in)
+			for i := range out.Volumes {
+				hideNames(c.Actor, out.Volumes[i].LastBackup)
+			}
+			return out, err
+		},
 	})
 	actions.Register(r, actions.Def[VolumeIn, BackupsOut]{
 		Name: "volumes.backups", Summary: "The copies of one volume, newest first.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
-		Execute: func(ctx context.Context, _ actions.Call, in VolumeIn) (BackupsOut, error) { return d.backups(ctx, in) },
+		Execute: func(ctx context.Context, c actions.Call, in VolumeIn) (BackupsOut, error) {
+			out, err := d.backups(ctx, in)
+			for i := range out.Backups {
+				hideNames(c.Actor, &out.Backups[i])
+			}
+			return out, err
+		},
 	})
 	actions.Register(r, actions.Def[ScheduleIn, VolumeOut]{
 		Name: "volumes.schedule_set", Summary: "Save how a volume is copied: the schedule (or by hand only), stop or keep running, how many copies to keep and the longest the app may be down. Saving ends a pause. Needs fresh two-factor confirmation; API tokens are always denied.",
@@ -334,7 +347,7 @@ func Register(r *actions.Registry, d *Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[BackupIn, QueuedOut]{
-		Name: "volumes.backup", Summary: "Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and with stop at most once in 6 hours.",
+		Name: "volumes.backup", Summary: "Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and at most once in 6 hours.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in BackupIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in BackupIn) (QueuedOut, error) {
 			return d.queueBackup(ctx, c, in)

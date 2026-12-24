@@ -18,6 +18,10 @@ const MaxFrame = 64 << 10
 // the result line with the reason follows.
 const abortFrame = 0xfffffffe
 
+// aliveFrame instead of a length carries nothing: the sender is reading what it will not send
+// (a live copy going back to where it was cut off), and is not stalled.
+const aliveFrame = 0xfffffffd
+
 // ErrFrameAborted is returned when the sender gave up.
 var ErrFrameAborted = errors.New("agentops: the sender gave up before its data was complete")
 
@@ -65,6 +69,15 @@ func (f *FrameWriter) Close() error {
 	return err
 }
 
+// Alive tells the reader that the sender is at work, without data.
+func (f *FrameWriter) Alive() error {
+	if f.closed {
+		return nil
+	}
+	_, err := f.w.Write(binary.BigEndian.AppendUint32(nil, aliveFrame))
+	return err
+}
+
 // Abort ends the data as incomplete.
 func (f *FrameWriter) Abort() error {
 	if f.closed {
@@ -83,6 +96,8 @@ type FrameReader struct {
 	rest []byte // not yet handed out
 	err  error
 	n    int64
+	// OnAlive, when set, is called for every sign of life that carries no data.
+	OnAlive func()
 }
 
 // NewFrameReader reads frames from r.
@@ -111,6 +126,11 @@ func (f *FrameReader) next() error {
 	}
 	n := binary.BigEndian.Uint32(h[:])
 	switch {
+	case n == aliveFrame:
+		if f.OnAlive != nil {
+			f.OnAlive()
+		}
+		return nil
 	case n == 0:
 		return io.EOF
 	case n == abortFrame:

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -23,23 +24,25 @@ const (
 
 // BackupOut is one copy.
 type BackupOut struct {
-	ID          int64  `json:"id"`
-	TargetID    int64  `json:"target_id,omitempty" doc:"where the copy lies"`
-	Kind        string `json:"kind" doc:"scheduled or manual"`
-	Mode        string `json:"mode" doc:"stop or live"`
-	State       string `json:"state" doc:"running, verified, failed or deleted"`
-	Label       string `json:"label,omitempty" doc:"what a verified copy may claim"`
-	Warning     string `json:"warning,omitempty" doc:"much smaller than the copy before: no old copy is deleted until volumes.accept_copy"`
-	Changed     string `json:"changed,omitempty" doc:"the files that changed while a live copy read them"`
-	Error       string `json:"error,omitempty"`
-	RawBytes    int64  `json:"raw_bytes,omitempty"`
-	StoredBytes int64  `json:"stored_bytes,omitempty"`
-	Entries     int64  `json:"entries,omitempty"`
-	Skipped     int64  `json:"skipped,omitempty" doc:"devices left out"`
-	HoldMS      int64  `json:"hold_ms,omitempty" doc:"how long the app was down"`
-	CopyMS      int64  `json:"copy_ms,omitempty"`
-	StartedAt   string `json:"started_at"`
-	FinishedAt  string `json:"finished_at,omitempty"`
+	ID           int64    `json:"id"`
+	TargetID     int64    `json:"target_id,omitempty" doc:"where the copy lies"`
+	Kind         string   `json:"kind" doc:"scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own)"`
+	Mode         string   `json:"mode" doc:"stop or live"`
+	State        string   `json:"state" doc:"running, verified, failed or deleted"`
+	Label        string   `json:"label,omitempty" doc:"what a verified copy may claim"`
+	Warning      string   `json:"warning,omitempty" doc:"much smaller than the copy before: no old copy is deleted until volumes.accept_copy"`
+	ChangedFiles int64    `json:"changed_files,omitempty" doc:"how many files changed, or could not be read, while a live copy read them"`
+	ChangedNames []string `json:"changed_names,omitempty" doc:"up to five of those files; only for a signed-in administrator"`
+	Error        string   `json:"error,omitempty"`
+	AppDown      string   `json:"app_down,omitempty" doc:"set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error"`
+	RawBytes     int64    `json:"raw_bytes,omitempty"`
+	StoredBytes  int64    `json:"stored_bytes,omitempty"`
+	Entries      int64    `json:"entries,omitempty"`
+	Skipped      int64    `json:"skipped,omitempty" doc:"devices left out"`
+	HoldMS       int64    `json:"hold_ms,omitempty" doc:"how long the app was down"`
+	CopyMS       int64    `json:"copy_ms,omitempty"`
+	StartedAt    string   `json:"started_at"`
+	FinishedAt   string   `json:"finished_at,omitempty"`
 }
 
 // SpareOut is a volume kept beside the one in use.
@@ -49,6 +52,9 @@ type SpareOut struct {
 	Reason string `json:"reason" doc:"restore, upgrade, undo or found"`
 	Backup int64  `json:"backup,omitempty" doc:"the copy it was restored from"`
 	Since  string `json:"since"`
+	// The size is what a copy measured, never a walk over the files.
+	SizeBytes int64  `json:"size_bytes,omitempty" doc:"what its files took when last measured (what removing it frees, about); absent: unknown"`
+	SizeAt    string `json:"size_at,omitempty" doc:"when it was measured"`
 }
 
 // VolumeOut is one volume of a service.
@@ -89,7 +95,16 @@ const backupColumns = `COALESCE(target_id, 0), id, kind, mode, state, COALESCE(w
 
 func scanBackup(row interface{ Scan(...any) error }) (BackupOut, error) {
 	var b BackupOut
-	err := row.Scan(&b.TargetID, &b.ID, &b.Kind, &b.Mode, &b.State, &b.Warning, &b.Changed, &b.Error, &b.RawBytes, &b.StoredBytes, &b.Entries, &b.Skipped, &b.HoldMS, &b.CopyMS, &b.StartedAt, &b.FinishedAt)
+	var changed string
+	err := row.Scan(&b.TargetID, &b.ID, &b.Kind, &b.Mode, &b.State, &b.Warning, &changed, &b.Error, &b.RawBytes, &b.StoredBytes, &b.Entries, &b.Skipped, &b.HoldMS, &b.CopyMS, &b.StartedAt, &b.FinishedAt)
+	b.Error, b.AppDown, _ = strings.Cut(b.Error, appDownMark)
+	if changed != "" && err == nil {
+		var c changedFiles
+		if err := json.Unmarshal([]byte(changed), &c); err != nil {
+			return b, err
+		}
+		b.ChangedFiles, b.ChangedNames = c.Count, c.Names
+	}
 	if b.State == "verified" {
 		b.Label = labelStop
 		if b.Mode == ModeLive {
@@ -97,6 +112,25 @@ func scanBackup(row interface{ Scan(...any) error }) (BackupOut, error) {
 		}
 	}
 	return b, err
+}
+
+// changedFiles is the changed column of a copy.
+type changedFiles struct {
+	Count int64    `json:"count"`
+	Names []string `json:"names"`
+}
+
+// appDownMark parts a copy's error column into the copy's error and that the app did not come
+// back. No cleaned text holds it.
+const appDownMark = "\x1f"
+
+// hideNames leaves of a copy's changed files only their number for everyone but a signed-in
+// administrator: a file's name is the app's data, which a read token or a member's session must
+// not get.
+func hideNames(a actions.Actor, b *BackupOut) {
+	if b != nil && (a.Kind() != actions.KindUser || a.Role() != actions.RoleAdmin) {
+		b.ChangedNames = nil
+	}
 }
 
 // settings is a volume_schedules row; the zero value with keep 7 when there is none.
@@ -147,14 +181,20 @@ func (d *Deps) volumeOut(ctx context.Context, service int64, name string) (Volum
 	if out.SizeWarning, err = d.sizeWarning(ctx, service, name, s.target); err != nil {
 		return out, err
 	}
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, state, reason, COALESCE(volume_backup_id, 0), since FROM spare_volumes WHERE service_id = ? AND volume = ? ORDER BY id DESC LIMIT 50`, service, name)
+	// The size: the newest copy read from that very Docker volume, or else, for a restored one
+	// that was never copied, what was written into it.
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT x.id, x.state, x.reason, COALESCE(x.volume_backup_id, 0), x.since,
+		COALESCE(b.raw_bytes, CASE WHEN x.state IN ('ready', 'kept') THEN x.raw_bytes END, 0),
+		COALESCE(b.finished_at, CASE WHEN x.state IN ('ready', 'kept') AND x.raw_bytes IS NOT NULL THEN x.since END, '')
+		FROM spare_volumes x LEFT JOIN volume_backups b ON b.id = (SELECT max(id) FROM volume_backups WHERE service_id = x.service_id AND volume = x.volume AND part = x.part AND state IN ('verified', 'deleted'))
+		WHERE x.service_id = ? AND x.volume = ? ORDER BY x.id DESC LIMIT 50`, service, name)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var sp SpareOut
-		if err := rows.Scan(&sp.ID, &sp.State, &sp.Reason, &sp.Backup, &sp.Since); err != nil {
+		if err := rows.Scan(&sp.ID, &sp.State, &sp.Reason, &sp.Backup, &sp.Since, &sp.SizeBytes, &sp.SizeAt); err != nil {
 			return out, err
 		}
 		out.Spares = append(out.Spares, sp)
@@ -283,8 +323,8 @@ func (d *Deps) scheduleSet(ctx context.Context, in ScheduleIn) (VolumeOut, error
 	return d.volumeOut(ctx, id, in.Volume)
 }
 
-// tokenStopEvery is how often an API token may stop an app for a copy.
-const tokenStopEvery = 6 * time.Hour
+// tokenEvery is how often an API token may copy a volume.
+const tokenEvery = 6 * time.Hour
 
 func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in BackupIn) (QueuedOut, error) {
 	id, err := d.serviceID(ctx, in.Service)
@@ -298,7 +338,8 @@ func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in BackupIn) (Qu
 	if err := checkMode(v, in.Mode); err != nil {
 		return QueuedOut{}, err
 	}
-	if c.Actor.Kind() == actions.KindToken {
+	token := c.Actor.Kind() == actions.KindToken
+	if token {
 		s, err := d.settings(ctx, d.DB.R, id, in.Volume)
 		if err != nil {
 			return QueuedOut{}, err
@@ -306,15 +347,16 @@ func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in BackupIn) (Qu
 		if s.cron == "" || s.mode != in.Mode {
 			return QueuedOut{}, actions.Conflict("an API token may only copy a volume that has a schedule, in the schedule's mode")
 		}
-		if in.Mode == ModeStop {
-			var recent int
-			since := d.Now().Add(-tokenStopEvery).UTC().Format(timeLayout)
-			if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM volume_backups WHERE service_id = ? AND volume = ? AND mode = 'stop' AND started_at > ?`, id, in.Volume, since).Scan(&recent); err != nil {
-				return QueuedOut{}, err
-			}
-			if recent > 0 {
-				return QueuedOut{}, actions.Conflict("an API token may stop the app for a copy once in 6 hours")
-			}
+		// Once in 6 hours in either mode, so that copies cannot push each other out of the
+		// retention; with stop, any copy with stop counts, whoever made it.
+		var recent int
+		since := d.Now().Add(-tokenEvery).UTC().Format(timeLayout)
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM volume_backups WHERE service_id = ?1 AND volume = ?2 AND started_at > ?3 AND (kind = 'token' OR (?4 = 'stop' AND mode = 'stop'))`,
+			id, in.Volume, since, in.Mode).Scan(&recent); err != nil {
+			return QueuedOut{}, err
+		}
+		if recent > 0 {
+			return QueuedOut{}, actions.Conflict("an API token may copy a volume once in 6 hours")
 		}
 	}
 	s, err := d.settings(ctx, d.DB.R, id, in.Volume)
@@ -339,7 +381,7 @@ func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in BackupIn) (Qu
 	if waiting > 0 {
 		return QueuedOut{}, actions.Conflict("a copy of this volume is queued or running already")
 	}
-	payload, _ := json.Marshal(jobPayload{Service: id, Volume: in.Volume, Mode: in.Mode})
+	payload, _ := json.Marshal(jobPayload{Service: id, Volume: in.Volume, Mode: in.Mode, Token: token})
 	job, err := d.Jobs.Enqueue(ctx, jobs.NewJob{Kind: jobs.KindVolumeBackup, LockKey: jobs.LockKey(id), Actor: jobs.ActorOf(c.Actor), Payload: payload, TimeoutS: jobs.BackupJobTimeoutS})
 	if err != nil {
 		return QueuedOut{}, err

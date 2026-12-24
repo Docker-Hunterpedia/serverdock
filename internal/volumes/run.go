@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -32,6 +31,8 @@ type said struct {
 	msg string
 	// limit: the failure was a limit (time, progress, size), which pauses a schedule.
 	limit bool
+	// down: the app did not answer after the copy either; kept apart from the copy's own error.
+	down string
 }
 
 func (s *said) Error() string { return s.msg }
@@ -65,6 +66,8 @@ func (d *Deps) runJob(ctx context.Context, job int64, kind string) (runOut, erro
 			return runOut{State: "skipped"}, nil
 		}
 		p.Mode = set.mode
+	} else if p.Token {
+		kind = "token"
 	}
 	unlock, err := d.Lock(ctx, p.Service)
 	if err != nil {
@@ -74,7 +77,13 @@ func (d *Deps) runJob(ctx context.Context, job int64, kind string) (runOut, erro
 	id, notice, err := d.backup(ctx, job, kind, p, set)
 	if err == nil {
 		d.alert(p, notice)
-		d.prune(context.WithoutCancel(ctx), p.Service, p.Volume, set.keep)
+		// What is saved now, not what was when the copy began: it takes hours, and a keep that
+		// was raised meanwhile must hold.
+		if now, err := d.settings(context.WithoutCancel(ctx), d.DB.R, p.Service, p.Volume); err != nil {
+			d.Log.Warn("retention of a volume was skipped", "service", p.Service, "err", err.Error())
+		} else {
+			d.prune(context.WithoutCancel(ctx), p.Service, p.Volume, now.keep)
+		}
 		return runOut{Backup: id, State: "verified"}, nil
 	}
 	if errors.Is(ctx.Err(), context.Canceled) {
@@ -82,8 +91,9 @@ func (d *Deps) runJob(ctx context.Context, job int64, kind string) (runOut, erro
 	}
 	msg, limit := "the copy failed; see ServerDock's log", false
 	var s *said
+	var down string
 	if errors.As(err, &s) {
-		msg, limit = s.msg, s.limit
+		msg, limit, down = s.msg, s.limit, s.down
 	}
 	if limit && set.cron != "" {
 		// One outage, not one every night.
@@ -93,6 +103,9 @@ func (d *Deps) runJob(ctx context.Context, job int64, kind string) (runOut, erro
 		}
 		_ = d.Jobs.DropScheduledVolumeBackup(context.WithoutCancel(ctx), p.Service, p.Volume)
 		msg += ". The schedule is paused"
+	}
+	if down != "" {
+		msg += "; and " + down
 	}
 	d.alert(p, msg)
 	return runOut{Backup: id, State: "failed"}, actions.Conflict("%s", msg)
@@ -124,11 +137,20 @@ func (d *Deps) insert(ctx context.Context, job int64, kind, mode, key string, ta
 	return res.LastInsertId()
 }
 
-func (d *Deps) fail(ctx context.Context, id int64, msg string) {
+func (d *Deps) fail(ctx context.Context, id int64, msg, down string) {
 	if _, err := d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE volume_backups SET state = 'failed', error = ?, finished_at = ? WHERE id = ? AND state = 'running'`,
-		agent.CleanText(msg, 400), d.Now().UTC().Format(timeLayout), id); err != nil {
+		errorColumn(msg, down), d.Now().UTC().Format(timeLayout), id); err != nil {
 		d.Log.Error("a failed volume copy could not be recorded", "backup", id, "err", err.Error())
 	}
+}
+
+// errorColumn is a copy's error and, apart from it, that the app did not come back.
+func errorColumn(msg, down string) string {
+	msg = agent.CleanText(msg, 400)
+	if down != "" {
+		msg += appDownMark + agent.CleanText(down, 200)
+	}
+	return msg
 }
 
 // waitForCommands lets a scheduled copy with Stop wait for a running command of the app.
@@ -180,17 +202,17 @@ func (d *Deps) backup(ctx context.Context, job int64, kind string, p jobPayload,
 	}
 	defer func() {
 		if err != nil {
-			msg := "the copy failed; see ServerDock's log"
+			msg, down := "the copy failed; see ServerDock's log", ""
 			var s *said
 			switch {
 			case errors.As(err, &s):
-				msg = s.msg
+				msg, down = s.msg, s.down
 			case ctx.Err() != nil:
 				msg = "cancelled"
 			default:
 				d.Log.Warn("a volume copy failed", "backup", id, "err", agent.CleanText(err.Error(), 300))
 			}
-			d.fail(ctx, id, msg)
+			d.fail(ctx, id, msg, down)
 		}
 	}()
 	switch {
@@ -244,23 +266,30 @@ func (d *Deps) backup(ctx context.Context, job int64, kind string, p jobPayload,
 		down = hold.Release(context.WithoutCancel(ctx))
 	}
 	if cerr != nil {
-		return id, "", cerr
+		return id, "", d.andDown(ctx, p, cerr, down)
 	}
 	if err := d.verify(ctx, key, place.ID, got); err != nil {
 		d.deleteObject(ctx, key, place.ID)
-		return id, "", err
+		return id, "", d.andDown(ctx, p, err, down)
 	}
 	warning, err := d.shrunk(ctx, p.Service, p.Volume, got)
 	if err != nil {
 		return id, "", err
 	}
-	var changed any
+	var changed, appDown any
 	if got.res.Changed > 0 {
-		changed = fmt.Sprintf("%d files changed while they were read: %s", got.res.Changed, strings.Join(got.res.ChangedNames, ", "))
+		raw, err := json.Marshal(changedFiles{got.res.Changed, got.res.ChangedNames})
+		if err != nil {
+			return id, "", err
+		}
+		changed = string(raw)
 	}
-	if _, err := d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE volume_backups SET state = 'verified', warning = ?, changed = ?, dump_bytes = ?, dump_sha256 = ?, raw_bytes = ?, stored_bytes = ?,
+	if down != nil {
+		appDown = errorColumn("", down.Error())
+	}
+	if _, err := d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE volume_backups SET state = 'verified', error = ?, warning = ?, changed = ?, dump_bytes = ?, dump_sha256 = ?, raw_bytes = ?, stored_bytes = ?,
 		entries = ?, skipped = ?, tree_sha256 = ?, hold_ms = ?, copy_ms = ?, finished_at = ? WHERE id = ? AND state = 'running'`,
-		sql.NullString{String: warning, Valid: warning != ""}, changed, got.dumpBytes, got.dumpSHA, got.tree.Bytes, got.storedBytes, got.tree.Entries, got.res.Skipped, got.tree.SHA256,
+		appDown, sql.NullString{String: warning, Valid: warning != ""}, changed, got.dumpBytes, got.dumpSHA, got.tree.Bytes, got.storedBytes, got.tree.Entries, got.res.Skipped, got.tree.SHA256,
 		got.res.HoldMS, copyMS, d.Now().UTC().Format(timeLayout), id); err != nil {
 		return id, "", err
 	}
@@ -270,6 +299,25 @@ func (d *Deps) backup(ctx context.Context, job int64, kind string, p jobPayload,
 		d.Log.Error("the app did not answer after a volume copy", "service", p.Service)
 	}
 	return id, notice, nil
+}
+
+// andDown adds to the failure of a copy that the app did not come back after it: one must not
+// hide the other.
+func (d *Deps) andDown(ctx context.Context, p jobPayload, err, down error) error {
+	if down == nil {
+		return err
+	}
+	d.Log.Error("the app did not answer after a volume copy that failed", "service", p.Service)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		d.alert(p, down.Error()) // a cancelled copy raises no alert of its own
+		return &said{msg: "cancelled", down: down.Error()}
+	}
+	msg, limit := "the copy failed", false
+	var s *said
+	if errors.As(err, &s) {
+		msg, limit = s.msg, s.limit
+	}
+	return &said{msg: msg, limit: limit, down: down.Error()}
 }
 
 // shrunk compares a copy with the newest one without a warning.
@@ -305,20 +353,23 @@ func (d *Deps) requeue(ctx context.Context, service int64, volume string) {
 	}
 }
 
-// EnsureSchedules queues the next run of every schedule that has none (at start).
+// EnsureSchedules queues the next run of every schedule that has none (at start). A copy with
+// Stop that fell due while ServerDock was off waits for its next time, so that starting it does
+// not stop apps in the middle of the day; a copy beside the running app is made up for at once.
 func (d *Deps) EnsureSchedules(ctx context.Context) error {
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT service_id, volume FROM volume_schedules WHERE schedule_cron IS NOT NULL AND paused_reason IS NULL`)
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT service_id, volume, mode FROM volume_schedules WHERE schedule_cron IS NOT NULL AND paused_reason IS NULL`)
 	if err != nil {
 		return err
 	}
 	type key struct {
 		service int64
 		volume  string
+		mode    string
 	}
 	var list []key
 	for rows.Next() {
 		var k key
-		if err := rows.Scan(&k.service, &k.volume); err != nil {
+		if err := rows.Scan(&k.service, &k.volume, &k.mode); err != nil {
 			rows.Close()
 			return err
 		}
@@ -328,7 +379,7 @@ func (d *Deps) EnsureSchedules(ctx context.Context) error {
 		return err
 	}
 	for _, k := range list {
-		if _, ok, err := d.Jobs.Store().QueuedScheduledVolumeBackup(ctx, k.service, k.volume); err == nil && ok {
+		if at, ok, err := d.Jobs.Store().QueuedScheduledVolumeBackup(ctx, k.service, k.volume); err == nil && ok && (k.mode != ModeStop || at.After(d.Now())) {
 			continue
 		}
 		d.requeue(ctx, k.service, k.volume)
@@ -337,7 +388,8 @@ func (d *Deps) EnsureSchedules(ctx context.Context) error {
 }
 
 // SettleInterrupted follows up the copies the boot pass ended "interrupted by restart": their
-// unfinished uploads are aborted, and a scheduled one raises its alert. It runs once.
+// unfinished uploads are aborted, an object that was complete and only being read back is
+// deleted (no row will ever count it), and a scheduled one raises its alert. It runs once.
 func (d *Deps) SettleInterrupted(ctx context.Context, since time.Time) {
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT COALESCE(service_id, 0), volume, kind, object_key, COALESCE(target_id, 0) FROM volume_backups WHERE state = 'failed' AND error = 'interrupted by restart' AND finished_at >= ?`, since.UTC().Format(timeLayout))
 	if err != nil {
@@ -370,6 +422,9 @@ func (d *Deps) SettleInterrupted(ctx context.Context, since time.Time) {
 		actx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		if _, err := place.AbortIncomplete(actx, c.key); err != nil {
 			d.Log.Warn("the incomplete upload of an interrupted volume copy could not be aborted", "err", place.Scrub(err))
+		}
+		if err := place.DeleteObject(actx, c.key); err != nil {
+			d.Log.Warn("the object of an interrupted volume copy could not be deleted", "err", place.Scrub(err))
 		}
 		cancel()
 		place.Close()

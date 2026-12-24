@@ -81,6 +81,18 @@ func (d *Deps) watch(ctx context.Context, cancel context.CancelCauseFunc, progre
 	}
 }
 
+// progressReader counts what was read: a restore and a read-back send nothing to the target.
+type progressReader struct {
+	r io.Reader
+	n *atomic.Int64
+}
+
+func (p progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	p.n.Add(int64(n))
+	return n, err
+}
+
 // uploadExtra is what completing the upload may take after the longest copy.
 const uploadExtra = 10 * time.Minute
 
@@ -146,7 +158,10 @@ func (d *Deps) copyOut(parent context.Context, key string, target, estimate int6
 	gz, _ := gzip.NewWriterLevel(io.MultiWriter(enc, dump), gzip.BestSpeed)
 	got.res, err = d.Ops.VolumeOut(ctx, args, func(r io.Reader) error {
 		armed.Store(true)
-		tee := io.TeeReader(r, gz)
+		if a, ok := r.(interface{ OnAlive(func()) }); ok {
+			a.OnAlive(func() { progress.Add(1) })
+		}
+		tee := io.TeeReader(progressReader{r, &progress}, gz)
 		sum, err := agentops.SumTree(agentops.NewVolumeTar(bufio.NewReaderSize(tee, 32<<10), agentops.TarOptions{}))
 		if err != nil {
 			return err
@@ -169,7 +184,18 @@ func (d *Deps) copyOut(parent context.Context, key string, target, estimate int6
 }
 
 // verify reads the object back, decrypts it and reads the tar to its end mark.
-func (d *Deps) verify(ctx context.Context, key string, target int64, want copied) error {
+func (d *Deps) verify(parent context.Context, key string, target int64, want copied) (err error) {
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+	var progress atomic.Int64
+	var armed atomic.Bool
+	armed.Store(true)
+	go d.watch(ctx, cancel, &progress, &armed)
+	defer func() {
+		if err != nil && errors.Is(context.Cause(ctx), errStalled) {
+			err = &said{msg: "the copy could not be read back: no progress for " + d.stall.String(), limit: true}
+		}
+	}()
 	place, err := d.Open(ctx, target, 0, func(int) {})
 	if err != nil {
 		return failf("the copy could not be read back: the backup target could not be opened")
@@ -184,7 +210,7 @@ func (d *Deps) verify(ctx context.Context, key string, target int64, want copied
 		return bad(err)
 	}
 	defer body.Close()
-	wrapped, rest, digest, err := stream.ReadHeader(body)
+	wrapped, rest, digest, err := stream.ReadHeader(progressReader{body, &progress})
 	if err != nil {
 		return bad(err)
 	}

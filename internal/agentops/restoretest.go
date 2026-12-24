@@ -212,11 +212,12 @@ func (h *handlers) checkTestDisk(ctx context.Context, engine string, raw int64) 
 	return nil
 }
 
-// watchTestDisk runs load and stops it when the free space of Docker's disk falls below
-// policy.MinFreeBytes, or cannot be read several times in a row: how large a dump gets is only
+// watchDisk runs load (of a restore test or a volume restore) and stops it when the free space
+// of Docker's disk falls below policy.MinFreeBytes, its free inodes below minFreeInodes, or the
+// space cannot be read several times in a row: how large the data gets is only
 // known once it is restored, and the live databases write to the same disk. It returns after
 // the watcher has ended; full is set when the disk, not the load, decided.
-func (h *handlers) watchTestDisk(ctx context.Context, load func(ctx context.Context) error) (full bool, err error) {
+func (h *handlers) watchDisk(ctx context.Context, load func(ctx context.Context) error) (full bool, err error) {
 	root, err := h.Docker.DataRoot(ctx)
 	if err != nil {
 		return false, h.testFail(ctx, agent.OpRestoreTestLoad, "Docker's data directory could not be read", err)
@@ -240,6 +241,9 @@ func (h *handlers) watchTestDisk(ctx context.Context, load func(ctx context.Cont
 				low = opErr(agent.CodeDiskFull, "not enough free disk space: the restore was stopped when only %d MB were free", free>>20)
 			default:
 				misses = 0
+				if inodes, ok := h.freeInodes(root); ok && inodes < minFreeInodes {
+					low = opErr(agent.CodeDiskFull, "not enough free disk space: the restore was stopped when only %d inodes were free", inodes)
+				}
 			}
 			if low != nil {
 				cancel()
@@ -427,7 +431,7 @@ func (h *handlers) restoreTestLoad(ctx context.Context, raw json.RawMessage, _ *
 	if _, err := h.ownRestoreTest(ctx, agent.OpRestoreTestLoad, a.Backup.Container, a.DB.Test); err != nil {
 		return nil, err
 	}
-	full, err := h.watchTestDisk(ctx, func(ctx context.Context) error {
+	full, err := h.watchDisk(ctx, func(ctx context.Context) error {
 		if _, err := h.restoreInto(ctx, a.Backup, key, false); err != nil {
 			return h.testLoadErr(ctx, a, err)
 		}

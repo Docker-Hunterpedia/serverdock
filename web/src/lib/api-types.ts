@@ -455,7 +455,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue a backup of a database now. It runs when the database has no other job; poll backups.list. */
+        /** Queue a backup of a database now (an API token: at most once in 6 hours). It runs when the database has no other job; poll backups.list. */
         post: operations["backups.run"];
         delete?: never;
         options?: never;
@@ -3940,7 +3940,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and with stop at most once in 6 hours. */
+        /** Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and at most once in 6 hours. */
         post: operations["volumes.backup"];
         delete?: never;
         options?: never;
@@ -15395,8 +15395,12 @@ export interface components {
             service: string;
         };
         VolumesAcceptCopyOutput: {
-            /** @description the files that changed while a live copy read them */
-            changed?: string;
+            /** @description set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error */
+            app_down?: string;
+            /** @description how many files changed, or could not be read, while a live copy read them */
+            changed_files?: number;
+            /** @description up to five of those files; only for a signed-in administrator */
+            changed_names?: string[];
             copy_ms?: number;
             entries?: number;
             error?: string;
@@ -15404,7 +15408,7 @@ export interface components {
             /** @description how long the app was down */
             hold_ms?: number;
             id: number;
-            /** @description scheduled or manual */
+            /** @description scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own) */
             kind: string;
             /** @description what a verified copy may claim */
             label?: string;
@@ -15443,8 +15447,12 @@ export interface components {
         };
         VolumesBackupsOutput: {
             backups: {
-                /** @description the files that changed while a live copy read them */
-                changed?: string;
+                /** @description set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error */
+                app_down?: string;
+                /** @description how many files changed, or could not be read, while a live copy read them */
+                changed_files?: number;
+                /** @description up to five of those files; only for a signed-in administrator */
+                changed_names?: string[];
                 copy_ms?: number;
                 entries?: number;
                 error?: string;
@@ -15452,7 +15460,7 @@ export interface components {
                 /** @description how long the app was down */
                 hold_ms?: number;
                 id: number;
-                /** @description scheduled or manual */
+                /** @description scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own) */
                 kind: string;
                 /** @description what a verified copy may claim */
                 label?: string;
@@ -15484,8 +15492,12 @@ export interface components {
             database?: string;
             keep?: number;
             last_backup?: {
-                /** @description the files that changed while a live copy read them */
-                changed?: string;
+                /** @description set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error */
+                app_down?: string;
+                /** @description how many files changed, or could not be read, while a live copy read them */
+                changed_files?: number;
+                /** @description up to five of those files; only for a signed-in administrator */
+                changed_names?: string[];
                 copy_ms?: number;
                 entries?: number;
                 error?: string;
@@ -15493,7 +15505,7 @@ export interface components {
                 /** @description how long the app was down */
                 hold_ms?: number;
                 id: number;
-                /** @description scheduled or manual */
+                /** @description scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own) */
                 kind: string;
                 /** @description what a verified copy may claim */
                 label?: string;
@@ -15529,6 +15541,10 @@ export interface components {
                 /** @description restore, upgrade, undo or found */
                 reason: string;
                 since: string;
+                /** @description when it was measured */
+                size_at?: string;
+                /** @description what its files took when last measured (what removing it frees, about); absent: unknown */
+                size_bytes?: number;
                 /** @description filling, ready, kept, failed or found */
                 state: string;
             }[];
@@ -15549,8 +15565,12 @@ export interface components {
                 database?: string;
                 keep?: number;
                 last_backup?: {
-                    /** @description the files that changed while a live copy read them */
-                    changed?: string;
+                    /** @description set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error */
+                    app_down?: string;
+                    /** @description how many files changed, or could not be read, while a live copy read them */
+                    changed_files?: number;
+                    /** @description up to five of those files; only for a signed-in administrator */
+                    changed_names?: string[];
                     copy_ms?: number;
                     entries?: number;
                     error?: string;
@@ -15558,7 +15578,7 @@ export interface components {
                     /** @description how long the app was down */
                     hold_ms?: number;
                     id: number;
-                    /** @description scheduled or manual */
+                    /** @description scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own) */
                     kind: string;
                     /** @description what a verified copy may claim */
                     label?: string;
@@ -15594,6 +15614,10 @@ export interface components {
                     /** @description restore, upgrade, undo or found */
                     reason: string;
                     since: string;
+                    /** @description when it was measured */
+                    size_at?: string;
+                    /** @description what its files took when last measured (what removing it frees, about); absent: unknown */
+                    size_bytes?: number;
                     /** @description filling, ready, kept, failed or found */
                     state: string;
                 }[];
@@ -15645,8 +15669,12 @@ export interface components {
             database?: string;
             keep?: number;
             last_backup?: {
-                /** @description the files that changed while a live copy read them */
-                changed?: string;
+                /** @description set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error */
+                app_down?: string;
+                /** @description how many files changed, or could not be read, while a live copy read them */
+                changed_files?: number;
+                /** @description up to five of those files; only for a signed-in administrator */
+                changed_names?: string[];
                 copy_ms?: number;
                 entries?: number;
                 error?: string;
@@ -15654,7 +15682,7 @@ export interface components {
                 /** @description how long the app was down */
                 hold_ms?: number;
                 id: number;
-                /** @description scheduled or manual */
+                /** @description scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own) */
                 kind: string;
                 /** @description what a verified copy may claim */
                 label?: string;
@@ -15690,6 +15718,10 @@ export interface components {
                 /** @description restore, upgrade, undo or found */
                 reason: string;
                 since: string;
+                /** @description when it was measured */
+                size_at?: string;
+                /** @description what its files took when last measured (what removing it frees, about); absent: unknown */
+                size_bytes?: number;
                 /** @description filling, ready, kept, failed or found */
                 state: string;
             }[];

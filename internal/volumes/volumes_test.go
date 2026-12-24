@@ -8,8 +8,11 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,9 +39,11 @@ type fakeAgent struct {
 
 	volumes map[string]bool // that exist
 	removed []string
-	taken   bool // the next new name exists already
-	inErr   error
-	in      []agentops.VolumeInArgs
+	// inWait is how long the agent reads the volume back, saying nothing.
+	inWait time.Duration
+	taken  bool // the next new name exists already
+	inErr  error
+	in     []agentops.VolumeInArgs
 }
 
 func (f *fakeAgent) VolumeCreateNew(_ context.Context, name string, _ int64) error {
@@ -64,6 +69,7 @@ func (f *fakeAgent) VolumeIn(_ context.Context, a agentops.VolumeInArgs, produce
 	if err := produce(&b); err != nil {
 		return agentops.VolumeStreamResult{}, err
 	}
+	time.Sleep(f.inWait)
 	if f.inErr != nil {
 		return agentops.VolumeStreamResult{}, f.inErr
 	}
@@ -123,6 +129,7 @@ type rig struct {
 	now      time.Time
 	running  string
 	problems []string
+	hangGets atomic.Bool // the target takes a read and sends nothing
 }
 
 func admin() actions.Actor {
@@ -145,7 +152,13 @@ func newRig(t *testing.T) *rig {
 	if g.sched, err = jobs.NewScheduler(jobs.Config{Store: jobs.NewStore(st, clock), Now: clock, Run: func(context.Context, jobs.Job) error { return nil }}); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(g.bucket)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && g.hangGets.Load() && strings.Contains(r.URL.Path, "/volumes/") {
+			<-r.Context().Done()
+			return
+		}
+		g.bucket.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
 	dial := func(bool) stream.DialFunc {
 		return func(ctx context.Context, n, _ string) (net.Conn, error) {
@@ -286,7 +299,7 @@ func TestCopyIsStoredReadBackAndListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	b = g.copies()[0]
-	if !strings.HasPrefix(b.Label, "Stored correctly.") || b.Changed != "2 files changed while they were read: log, wal" || g.agent.args[1].Hold != "" || !g.agent.args[1].Live {
+	if !strings.HasPrefix(b.Label, "Stored correctly.") || b.ChangedFiles != 2 || !slices.Equal(b.ChangedNames, []string{"log", "wal"}) || g.agent.args[1].Hold != "" || !g.agent.args[1].Live {
 		t.Fatalf("%+v %+v", b, g.agent.args[1])
 	}
 
@@ -437,6 +450,12 @@ func TestCopyRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused(token, "volumes.backup", in, "once in 6 hours")
+	g.now = g.now.Add(7 * time.Hour)
+	g.must(token, "volumes.backup", in)
+	g.now = g.now.Add(-7 * time.Hour)
+	if _, err := g.d.DB.W.Exec(`UPDATE jobs SET state = 'cancelled' WHERE kind = ? AND state = 'queued'`, jobs.KindVolumeBackup); err != nil {
+		t.Fatal(err)
+	}
 	refused(admin(), "volumes.backup", map[string]any{"service": svc, "volume": "nope", "mode": "stop"}, "no volume")
 	g.running = "the scheduled job nightly"
 	refused(admin(), "volumes.backup", in, "nightly is running")
@@ -501,8 +520,9 @@ func TestRestoreFillsANewVolumeBesideTheOld(t *testing.T) {
 	if err := restore(); err == nil || !strings.Contains(err.Error(), "free disk space") {
 		t.Fatal(err)
 	}
-	if s := spares(); len(s) != 1 || s[0].State != "failed" {
-		t.Fatal(s)
+	// The volume goes at once, so that it does not sit on a full disk until the next resync.
+	if s := spares(); len(s) != 1 || s[0].State != "failed" || len(g.agent.removed) != 1 || len(g.agent.volumes) != 0 {
+		t.Fatal(s, g.agent.removed, g.agent.volumes)
 	}
 	g.agent.inErr = nil
 
@@ -511,7 +531,7 @@ func TestRestoreFillsANewVolumeBesideTheOld(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := spares()
-	if len(s) != 1 || s[0].State != "ready" || s[0].Reason != "restore" || len(g.agent.removed) != 1 || len(g.agent.volumes) != 1 {
+	if len(s) != 1 || s[0].State != "ready" || s[0].Reason != "restore" || len(g.agent.volumes) != 1 {
 		t.Fatal(s, g.agent.removed, g.agent.volumes)
 	}
 	a := g.agent.in[len(g.agent.in)-1]
