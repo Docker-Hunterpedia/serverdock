@@ -28,7 +28,7 @@ func (d *Deps) TargetInfo(ctx context.Context) (TargetInfo, bool, error) {
 
 // Offsite is an S3 client for the saved target, for ServerDock's own state archives.
 type Offsite struct {
-	*stream.S3
+	stream.Target
 	Info TargetInfo
 	// Scrub removes the target's secret and access key from an error's text.
 	Scrub func(error) string
@@ -44,10 +44,10 @@ func (d *Deps) OpenOffsite(ctx context.Context) (*Offsite, bool, error) {
 	if err != nil || !ok {
 		return nil, false, err
 	}
-	s, err := stream.NewS3(stream.S3Config{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: t.AccessKey, SecretKey: t.SecretKey, PathStyle: t.PathStyle, AllowHTTP: t.AllowHTTP}, d.S3Dial(t.AllowPrivate))
+	s, err := d.openTarget(t)
 	if err != nil {
 		return nil, true, err
 	}
 	rd := redact.New(t.SecretKey, t.AccessKey)
-	return &Offsite{S3: s, Info: TargetInfo{Endpoint: t.Endpoint, Bucket: t.Bucket, Prefix: t.Prefix}, Scrub: rd.Err}, true, nil
+	return &Offsite{Target: s, Info: TargetInfo{Endpoint: t.Endpoint, Bucket: t.Bucket, Prefix: t.Prefix}, Scrub: rd.Err}, true, nil
 }

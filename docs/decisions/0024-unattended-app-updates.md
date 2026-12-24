@@ -40,7 +40,7 @@
 **Consequences.**
 
 - `docs/security.md` gets a supply-chain entry (a compromised upstream tag), with its mitigations and its honest limit: **a malicious or broken image that passes its health check stays live until a human acts.** ServerDock has no post-switch watch in v0.1.0 (a later plan), and no signature check of app images (cosign: a later item under Gaps).
-- The sentence "`jobs.run_deploy` never runs as `system`" stays true: `jobs.run_auto_update` is the exception, and it is listed under [Unattended destructive actions](../security.md#unattended-destructive-actions) with the guards above.
+- The sentence "`jobs.run_deploy` never runs as `system`" stays true: `jobs.run_auto_update` is the exception, and it is listed under [Unattended destructive actions](../security-unattended.md#unattended-destructive-actions) with the guards above.
 - A test pins each guard (`TestOnlyAutoUpdateDeploysRunAsSystem`), and a second test pins that no other path accepts the system actor.
 - The registry client that lists tags is a new outbound surface. It dials with the rule-10 address checks, judges each host (including the token realm) by its own `allow_private`, follows no redirects and uses no proxy.
 - Policy changes are classified like ShieldDock's settings (ADR 0022): widening changes (on, minor, a longer window, resume) are `Sensitive` and recorded as such; the verdict goes into the audit row and one quiet alert names the actor.

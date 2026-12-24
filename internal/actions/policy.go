@@ -246,7 +246,7 @@ func (r *Registry) authorize(a Actor, executor string, act *action, target strin
 
 // UnlistedUnattendedDestructive returns the destructive actions with a System
 // reason whose name does not appear (in backticks) in the "Unattended destructive
-// actions" section of docs/security.md (doc is the file's text). Every registry
+// actions" section of docs/security-unattended.md (doc is the file's text). Every registry
 // that can hold such an action is checked with it: the server's, and the one
 // `admin reset` builds.
 func UnlistedUnattendedDestructive(list []Info, doc string) []string {

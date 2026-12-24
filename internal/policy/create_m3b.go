@@ -160,7 +160,7 @@ func checkMounts(hc map[string]any, exp CreateExpect, ids labelIDs) error {
 			if err != nil {
 				return errors.New("the service label is not an id")
 			}
-			if err := CheckVolumeDockerName(exp.Instance, svc, src); err != nil {
+			if err := CheckDataVolumeName(exp.Instance, svc, src); err != nil {
 				return fmt.Errorf("volume mount: %w", err)
 			}
 			if volumes[src] {

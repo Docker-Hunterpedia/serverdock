@@ -437,7 +437,7 @@ type Upload struct {
 }
 
 // NewUpload starts a multipart upload of key.
-func (s *S3) NewUpload(ctx context.Context, key string) (*Upload, error) {
+func (s *S3) NewUpload(ctx context.Context, key string) (ObjectWriter, error) {
 	id, err := s.createMultipart(ctx, key)
 	if err != nil {
 		return nil, err

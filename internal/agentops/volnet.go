@@ -20,7 +20,7 @@ func (h *handlers) checkVolumeName(a VolumeArgs) error {
 	if !policy.ValidObjectID(a.Service) {
 		return opErr(agent.CodeInvalid, "service must be a positive id")
 	}
-	if err := policy.CheckVolumeDockerName(h.Instance, a.Service, a.Name); err != nil {
+	if err := policy.CheckDataVolumeName(h.Instance, a.Service, a.Name); err != nil {
 		return opErr(agent.CodePolicy, "%v", err)
 	}
 	return nil
@@ -55,9 +55,17 @@ func (h *handlers) volumeEnsure(ctx context.Context, raw json.RawMessage, _ *age
 	if err := h.checkVolumeName(a); err != nil {
 		return nil, err
 	}
+	if a.MustExist && a.MustBeNew {
+		return nil, opErr(agent.CodeInvalid, "must_exist and must_be_new exclude each other")
+	}
+	if strings.Contains(a.Name, ".") && !a.MustExist && !a.MustBeNew {
+		return nil, opErr(agent.CodeInvalid, "a volume with a part is checked or made new, never ensured")
+	}
 	v, err := h.Docker.VolumeInspect(ctx, a.Name)
 	created := false
 	switch {
+	case errors.Is(err, dockerapi.ErrNotFound) && a.MustExist:
+		return nil, opErr(agent.CodeNotFound, "the volume does not exist")
 	case errors.Is(err, dockerapi.ErrNotFound):
 		// Docker's create is idempotent for a name that exists, so the result is
 		// checked like an existing volume (another creator may have won).
@@ -67,6 +75,8 @@ func (h *handlers) volumeEnsure(ctx context.Context, raw json.RawMessage, _ *age
 		created = true
 	case err != nil:
 		return nil, h.fail(ctx, agent.OpVolumeEnsure, err)
+	case a.MustBeNew:
+		return nil, opErr(agent.CodeConflict, "the volume already exists")
 	}
 	if err := h.checkOurVolume(v, a.Service); err != nil {
 		return nil, err
@@ -81,6 +91,9 @@ func (h *handlers) volumeRemove(ctx context.Context, raw json.RawMessage, _ *age
 	}
 	if err := h.checkVolumeName(a); err != nil {
 		return nil, err
+	}
+	if a.MustExist || a.MustBeNew {
+		return nil, opErr(agent.CodeInvalid, "must_exist and must_be_new are for volume_ensure")
 	}
 	v, err := h.Docker.VolumeInspect(ctx, a.Name)
 	if err != nil {
@@ -184,7 +197,7 @@ func (h *handlers) checkVolumeMounts(ctx context.Context, spec dockerapi.CreateS
 			}
 			service = n
 		}
-		if err := policy.CheckVolumeDockerName(h.Instance, service, m.Source); err != nil {
+		if err := policy.CheckDataVolumeName(h.Instance, service, m.Source); err != nil {
 			return opErr(agent.CodePolicy, "volume mount refused: %v", err)
 		}
 		v, err := h.Docker.VolumeInspect(ctx, m.Source)

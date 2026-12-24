@@ -155,10 +155,20 @@ func checkKeys(b []byte, t reflect.Type) error {
 
 var rawMessageType = reflect.TypeOf(json.RawMessage(nil))
 
-// derefType strips pointers.
+// jsonTyper is a wrapper that decodes from the JSON of another type (agentops.Hidden).
+type jsonTyper interface{ JSONType() reflect.Type }
+
+// derefType strips pointers and such wrappers, so the key check sees what is decoded.
 func derefType(t reflect.Type) reflect.Type {
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
+	for t != nil {
+		switch {
+		case t.Kind() == reflect.Pointer:
+			t = t.Elem()
+		case t.Implements(reflect.TypeFor[jsonTyper]()):
+			t = reflect.Zero(t).Interface().(jsonTyper).JSONType()
+		default:
+			return t
+		}
 	}
 	return t
 }

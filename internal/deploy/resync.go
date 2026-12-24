@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -54,6 +55,7 @@ type rcItem struct {
 	deploy  int64
 	attempt int
 	gone    bool // removed during this pass
+	volumes []agentops.StateVolume
 }
 
 // rsvc is what the resync reads of a service.
@@ -73,11 +75,13 @@ type rsvc struct {
 
 // pass is one resync: the list as it was seen and the services' rows.
 type pass struct {
-	rc    *Reconciler
-	ctx   context.Context
-	first bool
-	items []*rcItem
-	svcs  map[int64]*rsvc
+	// unrecorded are the services whose found volume could not be written: left alone.
+	unrecorded map[int64]bool
+	rc         *Reconciler
+	ctx        context.Context
+	first      bool
+	items      []*rcItem
+	svcs       map[int64]*rsvc
 	// applied: the routes of this pass were applied (or there is no proxy), so the
 	// finish half may remove and start containers.
 	applied bool
@@ -116,7 +120,7 @@ func (rc *Reconciler) collect(ctx context.Context, only int64) ([]*rcItem, error
 		if !ok || c.Service != svc || c.Deploy != dep {
 			continue // the inspect says it is not what the list said: leave it alone
 		}
-		items = append(items, &rcItem{listed: e, c: c, svc: svc, deploy: dep, attempt: att})
+		items = append(items, &rcItem{listed: e, c: c, svc: svc, deploy: dep, attempt: att, volumes: st.Volumes})
 	}
 	return items, nil
 }
@@ -181,6 +185,10 @@ func (rc *Reconciler) fullResync(ctx context.Context, first bool, onApplied func
 		rc.cfg.SweepLogs(ctx) // files only, no Docker call, no timer
 	}
 	p := &pass{rc: rc, ctx: ctx, first: first, items: items, svcs: svcs, skipped: map[int64]bool{}}
+	// Before any container is removed: its mounts may be all that tells of newer data.
+	if rc.cfg.Server == "" {
+		p.recordFound(items)
+	}
 	seen := map[int64]bool{}
 	var ids []int64
 	for id := range svcs {
@@ -244,6 +252,24 @@ func (rc *Reconciler) fullResync(ctx context.Context, first bool, onApplied func
 		}
 		p.finish(id)
 	}
+	// The volumes of restores and upgrades that failed (plan 0042).
+	// Not for an enrolled server: its agent does not say what a container mounts (B7).
+	if rc.cfg.Server == "" {
+		mounted := map[string]bool{}
+		for _, it := range items {
+			for _, v := range it.volumes {
+				mounted[v.Name] = true
+			}
+		}
+		clean := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return p.unrecorded[id] })
+		if err := CleanSpares(ctx, rc.cfg.DB, rc.cfg.Ops, rc.cfg.Instance, clean, mounted, rc.cfg.Log); err != nil {
+			rc.cfg.Log.Warn("the volumes of failed restores could not be cleaned up", "err", err.Error())
+		}
+		rc.reportMissedSwitch(ctx)
+		if rc.cfg.Hooks != nil && rc.cfg.Hooks.Resynced != nil {
+			rc.cfg.Hooks.Resynced(ctx)
+		}
+	}
 	rc.removeOrphanNetworks(ctx)
 	return true, nil
 }
@@ -300,6 +326,9 @@ func (rc *Reconciler) serviceResync(ctx context.Context, service int64) error {
 		return fmt.Errorf("reading the service: %w", err)
 	}
 	p := &pass{rc: rc, ctx: ctx, items: items, svcs: svcs, skipped: map[int64]bool{}}
+	if rc.cfg.Server == "" {
+		p.recordFound(items)
+	}
 	p.settleLocked(service)
 	cs := p.containers(service)
 	if rc.cfg.Proxy {
@@ -411,6 +440,9 @@ func (p *pass) finish(id int64) {
 
 func (p *pass) finishLocked(sv *rsvc) {
 	rc := p.rc
+	if p.unrecorded[sv.id] { // its containers may be all that tells where its data is
+		return
+	}
 	mine := p.itemsOf(sv.id)
 	busy, err := p.runningJob(sv.id)
 	if err != nil {
@@ -688,6 +720,19 @@ func (rc *Reconciler) routeAfterStart(ctx context.Context, c Container) {
 
 // start runs reconciler.finish_deploy for the service's active deploy.
 func (p *pass) start(sv *rsvc) bool {
+	// Nothing is started beside a database helper that may have the data open (plan 0042).
+	if err := p.rc.cfg.Hooks.helpersGone(p.ctx, sv.id); err != nil {
+		p.rc.cfg.Log.Warn("an upgrade's helper could not be stopped; the service is not started", "service", sv.id, "err", agent.CleanText(err.Error(), 160))
+		if err := p.rc.cfg.DB.WriteTx(p.ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(p.ctx, `UPDATE services SET needs_attention = ? WHERE id = ? AND (needs_attention IS NULL OR needs_attention = ?)`,
+				AttentionVersionsKept, sv.id, AttentionPreviousDown)
+			return err
+		}); err != nil {
+			p.rc.cfg.Log.Warn("the service's attention flag could not be written", "service", sv.id, "err", err.Error())
+		}
+		sv.attention = "" // the caller must not replace the flag just written
+		return false
+	}
 	raw, _ := json.Marshal(FinishDeployIn{Service: sv.id, Deploy: sv.active})
 	if _, err := p.rc.cfg.Act.Invoke(p.ctx, ActionFinishDeploy, raw, actions.Options{}); err != nil {
 		p.noteErr(sv.id, err)

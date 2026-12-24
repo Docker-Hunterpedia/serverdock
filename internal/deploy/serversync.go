@@ -54,7 +54,10 @@ type SyncConfig struct {
 	Locks    *ServiceLocks
 	// Audit receives the sync's container removals and starts (system actor, the server in
 	// the target). Nil writes none (tests).
-	Audit          audit.Appender
+	Audit audit.Appender
+	// Instance and Hooks are the Reconciler's (plan 0042).
+	Instance       string
+	Hooks          *DataHooks
 	ServiceSecrets ServiceSecretsFunc
 	// Domains turns the domain part on in each server's routes (nil: a server serves none). ACME
 	// is the install's certificate-authority settings (the contact e-mail is the only part sent).
@@ -504,7 +507,8 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 func (ss *ServerSync) reconciler(name string, ops *agentops.Client, b *serverBundle, proxy bool) *Reconciler {
 	acts := &serverActs{server: name, audit: ss.cfg.Audit, log: ss.cfg.Log}
 	rcc := ReconcilerConfig{Server: name, DB: ss.cfg.DB, Ops: ops, Routes: b.routes, Locks: ss.cfg.Locks, Act: acts,
-		Proxy: proxy, ServiceSecrets: ss.cfg.ServiceSecrets, Log: ss.cfg.Log, MaxQueued: 1}
+		Proxy: proxy, ServiceSecrets: ss.cfg.ServiceSecrets, Log: ss.cfg.Log, MaxQueued: 1,
+		Instance: ss.cfg.Instance, Hooks: ss.cfg.Hooks}
 	if ss.cfg.Logs != nil {
 		rcc.KeepLog = ss.cfg.Logs.Keep // the sync's context carries its lease: the tail is read from that server
 	}

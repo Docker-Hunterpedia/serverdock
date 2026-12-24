@@ -506,7 +506,7 @@ func TestServerRegistryHasNoAdminReset(t *testing.T) {
 }
 
 // The unattended-destructive check covers the admin-reset registry too: the action
-// must be listed in docs/security.md.
+// must be listed in docs/security-unattended.md.
 func TestAdminResetIsListedAsAnUnattendedDestructiveAction(t *testing.T) {
 	data := newData(t)
 	st, err := store.Open(context.Background(), data)
@@ -516,12 +516,12 @@ func TestAdminResetIsListedAsAnUnattendedDestructiveAction(t *testing.T) {
 	defer st.Close()
 	rr := actions.New(newAuditLog(t, st), quietLog())
 	auth.RegisterAdminReset(rr, auth.NewStore(st, nil, nil, auth.Options{}))
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security.md"))
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security-unattended.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if m := actions.UnlistedUnattendedDestructive(rr.List(), string(doc)); len(m) != 0 {
-		t.Errorf("not listed under \"Unattended destructive actions\" in docs/security.md: %v", m)
+		t.Errorf("not listed under \"Unattended destructive actions\" in docs/security-unattended.md: %v", m)
 	}
 	// The check has teeth: it does flag the action in a document that lacks it.
 	if m := actions.UnlistedUnattendedDestructive(rr.List(), "## Unattended destructive actions\n\nnone\n"); len(m) != 1 {

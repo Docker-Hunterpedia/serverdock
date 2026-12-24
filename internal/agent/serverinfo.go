@@ -36,6 +36,9 @@ const (
 	// CapGuard (plan 0040) is the capability of the guard ops and of guard and closed in
 	// proxy_apply. It needs proxy/1.
 	CapGuard = "guard/1"
+	// CapVolumeStream is the capability of volume_out and volume_in on an enrolled server
+	// (plan 0042 B7). No agent announces it yet.
+	CapVolumeStream = "volume_stream/1"
 	// MaxCaps and MaxCapLen bound the capability list. A hub refuses the whole answer of an
 	// agent that lists more, so the limit has to be raised a release before it is needed.
 	MaxCaps   = 32

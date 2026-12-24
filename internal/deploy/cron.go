@@ -211,6 +211,8 @@ func (c *Cron) fire(ctx context.Context, j cronJob, now time.Time) error {
 		state, reason = TaskMissed, "ServerDock was not running at that time"
 	} else if c.busy(j.id) {
 		state, reason = TaskSkipped, "the run before it had not ended"
+	} else if c.isHeld(j.service) {
+		state, reason = TaskSkipped, heldReason
 	}
 	mine := false
 	err := db.WriteTx(ctx, func(tx *sql.Tx) error {
@@ -239,10 +241,24 @@ func (c *Cron) fire(ctx context.Context, j cronJob, now time.Time) error {
 	if err != nil || !mine || state != "" {
 		return err
 	}
-	if !c.start(j, false) && c.busy(j.id) { // someone started it by hand in the same moment
-		c.note(j, TaskSkipped, "the run before it had not ended", j.next)
+	if !c.start(j, false) {
+		switch { // someone was faster in the same moment
+		case c.busy(j.id):
+			c.note(j, TaskSkipped, "the run before it had not ended", j.next)
+		case c.isHeld(j.service):
+			c.note(j, TaskSkipped, heldReason, j.next)
+		}
 	}
 	return nil
+}
+
+// heldReason is why a job did not run while Hold kept its service still.
+const heldReason = "the service's data was being switched, or the service deleted"
+
+func (c *Cron) isHeld(service int64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.held[service] > 0
 }
 
 func (c *Cron) busy(job int64) bool {
@@ -451,6 +467,9 @@ func (c *Cron) spec(ctx context.Context, j cronJob) (s taskSpec, srv Server, ski
 	}
 	for _, m := range rn.snap.Mounts {
 		me := policy.MountExpect{Type: m.Kind, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly}
+		if m.Part != "" {
+			me.Source += "." + m.Part // the Docker name's hidden part (plan 0042)
+		}
 		if m.Kind == policy.MountBind {
 			// The live version has this very bind: only that it is still allowed is checked again.
 			b := r.cfg.Binds

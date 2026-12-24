@@ -106,10 +106,8 @@ func (s *Store) EnqueueBuild(ctx context.Context, n NewBuild) (BuildEnqueued, er
 	var out BuildEnqueued
 	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
 		out = BuildEnqueued{}
-		if pending, err := deletePending(ctx, tx, lock); err != nil {
+		if err := refusePending(ctx, tx, KindBuild, lock); err != nil {
 			return err
-		} else if pending {
-			return ErrServiceDeleting
 		}
 		if n.InTx != nil {
 			if err := n.InTx(ctx, tx); err != nil {

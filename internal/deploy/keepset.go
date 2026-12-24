@@ -19,6 +19,8 @@ type KeepWhy struct {
 	InUse bool
 	// LiveFor are the services whose live version it is.
 	LiveFor []int64
+	// Volume: an app image that a kept volume's data was written by (plan 0042).
+	Volume bool
 	// Window are the services whose newest versions (their Versions kept setting) hold it.
 	Window []int64
 }
@@ -77,6 +79,12 @@ func keepSet(ctx context.Context, q keepQuerier) (KeepSet, error) {
 			SELECT image_id AS img, service_id FROM deploys WHERE status IN ('queued', 'running') AND image_id IS NOT NULL
 			UNION SELECT json_extract(snapshot_json, '$.image_id'), service_id FROM deploys WHERE status IN ('queued', 'running'))
 		WHERE img IS NOT NULL AND service_id IN `+localServicesSQL, func(id string, _ int64) { ks.at(id).InUse = true }); err != nil {
+		return nil, err
+	}
+	// The image that goes with a kept volume: the way back needs both.
+	if err := scanPairs(ctx, q, `SELECT w.from_image, w.service_id FROM volume_switches w
+			JOIN spare_volumes x ON x.service_id = w.service_id AND x.volume = w.volume AND x.part = w.from_part
+			WHERE w.from_image <> '' AND w.service_id IN `+localServicesSQL, func(id string, _ int64) { ks.at(id).Volume = true }); err != nil {
 		return nil, err
 	}
 	// Each service's window of newest versions.

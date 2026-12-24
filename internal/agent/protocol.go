@@ -88,6 +88,19 @@ const (
 	// hub issued for it. Neither carries a secret (the key never leaves the agent).
 	OpIdentityCSR     = "identity_csr"
 	OpIdentityInstall = "identity_install"
+	// Plan 0042, all local-only. volume_out and volume_in carry one volume's tar over the op's
+	// own stream in frames (internal/agentops); B7 makes these two EnrolledOK (capability
+	// volume_stream/1). The other seven are the server's own (internal/localops).
+	OpVolumeOut     = "volume_out"
+	OpVolumeIn      = "volume_in"
+	OpDBReady       = "db_ready"
+	OpDBSetPassword = "db_set_password"
+	OpDBScramSecret = "db_scram_secret"
+	OpConvertStart  = "convert_start"
+	OpConvertDump   = "convert_dump"
+	OpConvertLoad   = "convert_load"
+	OpConvertEnd    = "convert_end"
+	OpDBCheck       = "db_check" // signs in to a live database (plan 0042)
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -233,6 +246,18 @@ var opSpecs = []OpSpec{
 	{Name: OpDockerPrunePreview, MaxResult: 4 << 20, Timeout: 150 * time.Second},
 	// One object per call: its inspect and filtered list, and a volume removal of up to 5 min.
 	{Name: OpDockerRemove, Timeout: 6 * time.Minute},
+	// Plan 0042. A Stop copy runs at most 6 hours and a running one 6 hours; the dump and load
+	// of an upgrade are bounded like a backup.
+	{Name: OpVolumeOut, Timeout: volumeStreamOpTimeout},
+	{Name: OpVolumeIn, Timeout: volumeStreamOpTimeout},
+	{Name: OpDBReady, Timeout: shortOpTimeout},
+	{Name: OpDBSetPassword, Timeout: helperOpTimeout},
+	{Name: OpDBScramSecret, Timeout: shortOpTimeout},
+	{Name: OpConvertStart, Timeout: helperOpTimeout},
+	{Name: OpConvertDump, Timeout: BackupOpTimeout},
+	{Name: OpConvertLoad, Timeout: BackupOpTimeout},
+	{Name: OpConvertEnd, Timeout: 5 * time.Minute},
+	{Name: OpDBCheck, Timeout: shortOpTimeout},
 }
 
 const (
@@ -240,6 +265,10 @@ const (
 	// database over a slow link, with a margin. The job's own timeout is longer.
 	BackupOpTimeout      = 6 * time.Hour
 	restoreTestOpTimeout = 35 * time.Minute
+	// volumeStreamOpTimeout is above the longest copy (6 h) with the app's stop and start.
+	volumeStreamOpTimeout = 7 * time.Hour
+	// helperOpTimeout covers starting a database helper and waiting for it (plan 0042).
+	helperOpTimeout = 10 * time.Minute
 	// MaxTaskWait is the longest one task_wait blocks.
 	MaxTaskWait = 10 * time.Minute
 	// ProxyApplyTimeout bounds proxy_apply.

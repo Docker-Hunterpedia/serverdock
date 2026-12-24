@@ -97,7 +97,7 @@ type Def[In Validator, Out any] struct {
 	SessionOnly bool
 	// System, when non-empty, lets the SystemInvoker run a mutate or destructive
 	// action unattended; the text is the written reason. A destructive action
-	// with a System reason must be listed in docs/security.md "Unattended
+	// with a System reason must be listed in docs/security-unattended.md "Unattended
 	// destructive actions" (a test checks).
 	System string
 	// RemovesAccess marks an action that only takes access away (revoke a session or
@@ -375,6 +375,9 @@ func register(r *Registry, d *erased) {
 		mustf("a JobOnly action cannot have a System reason (a job runs as the actor that queued it, never as the system)")
 	case d.jobOnly && d.consoleOnly:
 		mustf("JobOnly and ConsoleOnly exclude each other")
+	}
+	if want, ok := pinnedReads[d.name]; ok && (d.risk != RiskRead || d.scope != want || d.sensitive) {
+		mustf("its risk and scope are pinned (pinned.go)")
 	}
 	switch d.risk {
 	case RiskRead:
