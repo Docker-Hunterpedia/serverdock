@@ -155,6 +155,7 @@ type DeploysGetOut struct {
 	Differs     []string         `json:"differs_from_live,omitempty" doc:"the settings this deploy ran with that the live version does not have (names, never values): image, commit, port, health_check, strategy, timings, environment, files, storage, memory, cpus, no_new_privileges, command, run_options, config_file, deploy_commands"`
 	Config      *DeployConfigOut `json:"config,omitempty" doc:"what the deploy's snapshot froze: env version number, mounts, limits (absent when it froze none)"`
 	FromFile    *FromFileOut     `json:"config_file,omitempty" doc:"what the deploy took from serverdock.toml: names of settings and numbers that were lowered"`
+	WaitsFor    []string         `json:"waits_for,omitempty" doc:"while queued: the apps (<project>/<service>) whose deploys have to succeed first"`
 	by          string           // the queuing actor's id, for Deploy.By
 }
 
@@ -367,6 +368,11 @@ func (d *deployReads) get(ctx context.Context, in DeploysGetIn) (DeploysGetOut, 
 			out.Progress = &PullProgressOut{Layers: p.Layers, LayersDone: p.LayersDone, Bytes: p.Bytes, BytesTotal: p.BytesTotal, Status: agent.CleanText(p.Status, 64)}
 		}
 	}
+	if r.item.Status == StatusQueued {
+		if out.WaitsFor, err = d.waitsFor(ctx, r.id); err != nil {
+			return DeploysGetOut{}, err
+		}
+	}
 	out.Cancellable = live && hasJob && !cancelAsked && CancellableStage(r.item.Stage)
 	var raw string
 	var active sql.NullString
@@ -467,4 +473,25 @@ func digestPullable(snapshot string, imageID, digest sql.NullString) bool {
 		return false
 	}
 	return true
+}
+
+// waitsFor names the apps whose jobs the queued deploy still waits for (jobs, job_waits).
+func (d *deployReads) waitsFor(ctx context.Context, deploy int64) ([]string, error) {
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT DISTINCT p.name || '/' || s.name FROM deploys d
+		JOIN job_waits w ON w.job_id = d.job_id JOIN jobs j ON j.id = w.after_job_id AND j.state <> 'succeeded'
+		JOIN services s ON j.lock_key = 'service:' || s.id JOIN projects p ON p.id = s.project_id
+		WHERE d.id = ? ORDER BY 1`, deploy)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		out = append(out, ref)
+	}
+	return out, rows.Err()
 }

@@ -7,6 +7,7 @@
 	import { tick, untrack } from 'svelte';
 	import { ApiError, runAction } from './api';
 	import Alerts from './Alerts.svelte';
+	import { focusStatus } from './focus';
 	import Field from './Field.svelte';
 	import { cpusText, mutationMessage, type DockerInfo, type ServiceChange, type SetResourcesInput } from './services';
 	import { parseCpus, parseMemory } from './mounts';
@@ -78,6 +79,8 @@
 			status = `Saved. The limits apply at the next deploy: ${parts.join(', ')}.`;
 			offer = true;
 			await ctx.load(false);
+			await tick();
+			alerts?.focusStatus();
 		} catch (err) {
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
@@ -95,7 +98,9 @@
 
 	async function deployNow() {
 		await ctx.deployNow();
-		if (!ctx.error) offer = false;
+		if (ctx.error) return;
+		offer = false;
+		await focusStatus();
 	}
 </script>
 

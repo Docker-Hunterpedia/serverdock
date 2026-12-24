@@ -2130,7 +2130,7 @@ func (rn *run) recordFinal(ctx context.Context, f *failure) {
 		if sw := rn.snap.Switch; sw != nil {
 			note, query, arg := store.NewDataNote, `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE job_id = ? AND state = 'ready' AND reason = 'upgrade')`, rn.job.ID
 			if sw.Reason != SwitchUpgrade {
-				note, query, arg = store.OtherDataNote, `SELECT EXISTS (SELECT 1 FROM deploy_stages WHERE deploy_id = ? AND stage = 'start' AND state IN ('running', 'ok', 'failed'))`, rn.deploy
+				note, query, arg = store.OtherDataNote, `SELECT EXISTS (SELECT 1 FROM deploy_stages WHERE deploy_id = ? AND stage IN ('before_deploy', 'start') AND state IN ('running', 'ok', 'failed'))`, rn.deploy
 			}
 			var ran bool
 			if err := tx.QueryRowContext(ctx, query, arg).Scan(&ran); err != nil {

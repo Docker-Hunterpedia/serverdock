@@ -87,6 +87,10 @@
 </section>
 
 <style>
+	/* The file's name is one long word at 200% text on a narrow screen. */
+	section {
+		overflow-wrap: anywhere;
+	}
 	pre {
 		overflow: auto;
 		max-height: 24rem;

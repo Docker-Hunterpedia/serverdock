@@ -30,8 +30,11 @@ test('a previous version that came back in part is a warning only while a web co
 test('a refresh says how far a restart is, how it ended, and nothing otherwise', () => {
 	const running = { restart: { container: 2, of: 4 } };
 	assert.equal(restartNews(undefined, running), ' Restart: container 2 of 4.');
-	assert.equal(restartNews(running, { instances: all }), ' The restart is over: all 3 containers run.');
-	assert.equal(restartNews(running, { instances: workerDown }), ' The restart is over: 2 of 3 containers run. Not running: worker.1.');
+	// Containers that run are not a restart that worked: without the server's record nothing is claimed.
+	assert.equal(restartNews(running, { instances: all }), ' The restart is no longer running. 3 of 3 containers run. This page does not know whether every one was restarted; see Recent activity.');
+	assert.equal(restartNews(running, { instances: all, last_restart: { state: 'succeeded' } }), ' The restart is over and succeeded. 3 of 3 containers run.');
+	assert.equal(restartNews(running, { instances: workerDown, last_restart: { state: 'failed', reason: 'not healthy.' } }), ' The restart failed: not healthy. 2 of 3 containers run. Not running: worker.1.');
+	assert.equal(restartNews(running, { last_restart: { state: 'cancelled' } }), ' The restart was cancelled.');
 	assert.equal(restartNews({}, { instances: workerDown }), '');
 });
 

@@ -19,7 +19,9 @@ type Var struct {
 // It never reads the process environment (plan 0002: interpolation reads only the
 // service's own variables). It records whether a secret variable was used.
 type interpolator struct {
-	vars map[string]Var
+	vars  map[string]Var
+	spent int // bytes read and written by every expansion, against maxText
+	depth int // ${ within ${, against maxNesting
 }
 
 func newInterpolator(vars []Var) *interpolator {
@@ -39,6 +41,12 @@ const maxExpanded = 64 << 10
 func (ip *interpolator) expand(s string) (string, bool, error) {
 	if !strings.Contains(s, "$") {
 		return s, false, nil
+	}
+	if ip.depth >= maxNesting {
+		return "", false, fmt.Errorf("${} references are nested more than %d deep", maxNesting)
+	}
+	if ip.spent += len(s); ip.spent > maxText {
+		return "", false, errTooMuch
 	}
 	var b strings.Builder
 	secret := false
@@ -63,7 +71,9 @@ func (ip *interpolator) expand(s string) (string, bool, error) {
 			if end < 0 {
 				return "", false, errors.New("a ${ reference is not closed")
 			}
+			ip.depth++
 			val, sec, err := ip.braced(s[i+2 : end])
+			ip.depth--
 			if err != nil {
 				return "", false, err
 			}
@@ -90,8 +100,13 @@ func (ip *interpolator) expand(s string) (string, bool, error) {
 			return "", false, errors.New("a value is too long after interpolation")
 		}
 	}
+	if ip.spent += b.Len(); ip.spent > maxText {
+		return "", false, errTooMuch
+	}
 	return b.String(), secret, nil
 }
+
+var errTooMuch = errors.New("interpolated, the file holds too much text")
 
 // matchBrace finds the "}" that closes a ${ opened before start, allowing nested ${}
 // in a default.

@@ -40,14 +40,16 @@ func (q *fakeQueue) EnqueueHostUpdate(_ context.Context, p json.RawMessage) (int
 }
 
 type fakeJobs struct {
-	active bool
-	others []jobs.RunningJob
+	adopting bool
+	active   bool
+	others   []jobs.RunningJob
 }
 
 func (f *fakeJobs) LatestHostUpdate(context.Context) (jobs.HostJob, bool, error) {
 	return jobs.HostJob{}, false, nil
 }
 func (f *fakeJobs) HostUpdateActive(context.Context) (bool, error) { return f.active, nil }
+func (f *fakeJobs) AdoptionUnderWay(context.Context) (bool, error) { return f.adopting, nil }
 func (f *fakeJobs) OtherRunning(context.Context, string, int64) ([]jobs.RunningJob, error) {
 	return f.others, nil
 }
@@ -499,6 +501,10 @@ func TestHostActionsRefusals(t *testing.T) {
 	check("paused", TextPaused, func(r *rig) { r.d.Paused = func() bool { return true } }, "check")
 	check("another update", TextAlreadyActive, func(r *rig) { r.jobs.active = true }, "check")
 	check("reboot while a job runs", TextOtherJobs, func(r *rig) { r.jobs.others = []jobs.RunningJob{{ID: 1, Kind: "deploy"}} }, "reboot")
+	for _, kind := range []string{"upgrade", "reboot"} {
+		check(kind+" during an adoption", TextAdopting, func(r *rig) { r.jobs.adopting = true }, kind)
+	}
+	check("an adoption does not stop a check", "", func(r *rig) { r.jobs.adopting = true }, "check")
 	check("a job running does not stop a check", "", func(r *rig) { r.jobs.others = []jobs.RunningJob{{ID: 1, Kind: "deploy"}} }, "check")
 	check("reboot too soon after boot", refusalText(checks.ReasonTooSoon), func(r *rig) { r.file("/proc/uptime", "100.0 1.0\n") }, "reboot")
 	check("3 reboots in 24 h", refusalText(checks.ReasonTooMany), func(r *rig) {

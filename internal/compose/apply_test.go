@@ -21,3 +21,26 @@ func TestApplyNeedsAKnownOrigin(t *testing.T) {
 		}
 	}
 }
+
+// Templates and adoption apply a file without the action compose.deploy: the project is
+// judged by the registry's guard all the same, before anything is read or saved.
+func TestApplyAsksTheGuardForTheProject(t *testing.T) {
+	g := newRig(t)
+	var asked string
+	no := errors.New("held")
+	g.reg.SetGuard(func(_ context.Context, name string, in any) error {
+		if s, ok := in.(StackIn); ok && name == "compose.deploy" {
+			asked = s.Project
+			return no
+		}
+		return nil
+	})
+	_, err := Apply(context.Background(), g.reg, actions.Call{Actor: admin()}, StackIn{Project: "shop", File: stackFile, Variables: []VarIn{{Name: "PW", Value: "sentinel-pw-0123456789", Secret: true}}}, Origin{Source: SourceFile})
+	if !errors.Is(err, no) || asked != "shop" {
+		t.Fatal(asked, err)
+	}
+	var n int
+	if err := g.st.R.QueryRow(`SELECT count(*) FROM projects`).Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+}

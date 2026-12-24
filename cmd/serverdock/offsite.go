@@ -432,7 +432,10 @@ func stripRemote(o *housekeeping.MaintenanceOut, who actions.Actor) {
 	}
 	o.Backup.KeyFP = ""
 	for i := range o.Attention {
-		if o.Attention[i].Code == "backup_root" { // its text names folders of the server
+		switch o.Attention[i].Code { // these texts name folders of the server
+		case "bind_root":
+			o.Attention[i].Text = "Some apps may be down and cannot be deployed, because a folder of the server could not be used when ServerDock started."
+		case "backup_root":
 			o.Attention[i].Text = "Backups to some folders do not work, because they could not be used when ServerDock started. See Settings › Backups."
 		}
 	}

@@ -6,6 +6,7 @@
 	import Alerts from './Alerts.svelte';
 	import CommandField from './CommandField.svelte';
 	import Field from './Field.svelte';
+	import { focusStatus } from './focus';
 	import { unlessLost } from './labels';
 	import { parseCpus, parseMemory } from './mounts';
 	import { liveWords, memoryWarning, shapeWords } from './processes';
@@ -79,6 +80,23 @@
 		alerts?.focus();
 	}
 
+	/** The result is at the top of the section and Save at its foot: the keyboard and the reading go to the result. */
+	async function say(text: string) {
+		status = text;
+		await tick();
+		alerts?.focusStatus();
+	}
+
+	/** A refusal that names a worker, at that worker's field and in the form's words. */
+	async function refused(msg: string, code: string) {
+		const words = msg.replace(/\bmemory_mb\b/g, 'the memory limit').replace(/\bcpus_milli\b/g, 'the CPU limit');
+		const [, name, what] = /^process (\S+): (.*)$/s.exec(words) ?? [];
+		const w = workers.find((x) => x.name.trim() === name);
+		if (!w) return fail(unlessLost(code, 'Nothing was saved: ', words), {});
+		const [field, label] = /memory/i.test(what) ? ['mem', 'memory limit'] : /CPU/i.test(what) ? ['cpu', 'CPU limit'] : /cop(y|ies)/i.test(what) ? ['copies', 'copies'] : /health|name/i.test(what) ? ['name', 'name'] : ['cmd', 'command'];
+		await fail('Nothing was saved. Fix the field below and try again.', { [id(w.key, field)]: what }, { [id(w.key, field)]: `Worker ${name}, ${label}` });
+	}
+
 	async function save(e: SubmitEvent) {
 		e.preventDefault();
 		if (busy || !ctx.idle()) return;
@@ -119,15 +137,15 @@
 			ctx.service = out.service;
 			const [done, warn] = (out.notice || 'Saved. Redeploy to use it.').split(' Warning: ');
 			said = warn ?? '';
-			status = ctx.live ? `${done} Saved for the next deploy: ${shapeWords(out.service)}.` : `Saved. The first deploy uses it: ${shapeWords(out.service)}.`;
 			offer = !!ctx.live;
 			await ctx.load(false);
+			await say(ctx.live ? `${done} Saved for the next deploy: ${shapeWords(out.service)}.` : `Saved. The first deploy uses it: ${shapeWords(out.service)}.`);
 		} catch (err) {
 			// The code was not given: what was typed stays.
-			if (err instanceof Cancelled) return void (status = 'Cancelled. Nothing was saved.');
+			if (err instanceof Cancelled) return say('Cancelled. Nothing was saved.');
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) return void (await ctx.fail(err));
-			await fail(unlessLost(err.code, 'Nothing was saved: ', mutationMessage(err).replace(/^[a-z_.]+:\s*/i, '')), {});
+			await refused(mutationMessage(err).replace(/^[a-z_.]+:\s*/i, ''), err.code);
 		} finally {
 			busy = false;
 		}
@@ -137,9 +155,8 @@
 		await ctx.deployNow();
 		if (ctx.error) return;
 		offer = false;
-		// The button is gone: focus goes to the section it was in.
-		await tick();
-		document.getElementById('h-processes')?.focus();
+		// The button is gone: focus goes to what the page says about the deploy.
+		await focusStatus();
 	}
 </script>
 

@@ -54,6 +54,11 @@ func (s *Store) HostUpdateActive(ctx context.Context) (bool, error) {
 	return n > 0, err
 }
 
+// AdoptionUnderWay reports whether an adoption is in a working state (held.go).
+func (s *Store) AdoptionUnderWay(ctx context.Context) (bool, error) {
+	return AdoptionUnderWay(ctx, s.st.R)
+}
+
 // RunningHostUpdates lists the host_update rows left running by an earlier boot, with their
 // payloads (the boot pass settles them, plan 0030 D8).
 func (s *Store) RunningHostUpdates(ctx context.Context, bootID string) ([]RunningPayload, error) {

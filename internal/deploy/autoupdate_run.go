@@ -616,6 +616,8 @@ func (h *Housekeeping) queueAutoUpdateDeploy(ctx context.Context, p *autoupdate.
 		return 0, fmt.Errorf("%w: %s", errAutoUpdateSkip, detailManual)
 	case errors.Is(err, jobs.ErrServiceDeleting):
 		return 0, fmt.Errorf("%w: the service is being deleted", errAutoUpdateSkip)
+	case errors.Is(err, jobs.ErrHeld):
+		return 0, fmt.Errorf("%w: the app belongs to an adoption", errAutoUpdateSkip)
 	case err != nil:
 		return 0, err
 	}
