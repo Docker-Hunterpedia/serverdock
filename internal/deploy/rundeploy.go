@@ -1400,6 +1400,9 @@ func (rn *run) start(ctx context.Context) *failure {
 	return rn.leave(ctx, StageStart, detail)
 }
 
+// deployKindRollback is deploys.kind of a rollback.
+const deployKindRollback = "rollback"
+
 // about marks f as being about container c: its log is the one kept, and with several
 // containers the message names it. A failure that is the job's own (a cancel, a shutdown)
 // is about no container.
@@ -1410,6 +1413,10 @@ func (rn *run) about(c *member, f *failure) *failure {
 	rn.failedOne = c
 	if len(rn.cands) > 1 {
 		f.msg = c.label() + ": " + f.msg
+	}
+	// A rollback runs today's processes on the old image.
+	if rn.svc.kind == deployKindRollback && c.process != "" {
+		f.msg += "; this version may not have the command of " + c.process + ": remove the process or set another command, then roll back again"
 	}
 	return f
 }

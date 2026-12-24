@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"sync"
@@ -547,5 +548,64 @@ func TestADeleteStopsContainersSideBySide(t *testing.T) {
 	}
 	if most < 2 {
 		t.Error("one at a time")
+	}
+}
+
+// A rollback runs today's copies and processes on the old image. When a process cannot run
+// there, the live version stays whole and the message says what to do.
+func TestARollbackRunsTodaysProcesses(t *testing.T) {
+	for name, workerFails := range map[string]bool{"it runs": false, "the worker cannot run": true} {
+		t.Run(name, func(t *testing.T) {
+			g := newRRig(t)
+			g.routes.px = &poolProxy{fakeProxy: g.px}
+			g.start(false)
+			g.services()
+			first, job := g.deploy(g.svc) // one container
+			if s := g.wait(job); s != jobs.StateSucceeded {
+				t.Fatal(s, g.row(first))
+			}
+			processes, err := json.Marshal([]Process{proc("worker")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustExec(t, g.st, `UPDATE services SET replicas = 3, processes_json = ? WHERE id = ?`, string(processes), g.svc)
+			live, job := g.deploy(g.svc, web3)
+			if s := g.wait(job); s != jobs.StateSucceeded {
+				t.Fatal(s, g.row(live))
+			}
+			var liveIDs []string
+			for _, c := range g.containersOf(live) {
+				liveIDs = append(liveIDs, c.id)
+			}
+			if workerFails {
+				g.ops.startFn = func(c *fcont) {
+					if strings.HasSuffix(c.name, "-i4") {
+						c.running, c.exit = false, 127
+					}
+				}
+			}
+			out, err := g.invoke(rigWrite, "services.rollback", m{"service": "p/web", "to": 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := out.(DeployOut)
+			state := g.wait(d.Job)
+			var id int64
+			if err := g.st.R.QueryRow(`SELECT id FROM deploys WHERE job_id = ?`, d.Job).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			if !workerFails {
+				if state != jobs.StateSucceeded || len(g.containersOf(id)) != 4 || len(g.containersOf(live)) != 0 {
+					t.Fatal(state, g.row(id), len(g.containersOf(id)), len(g.containersOf(live)))
+				}
+				return
+			}
+			if state != jobs.StateFailed || !g.stillRuns(liveIDs) || len(g.containersOf(id)) != 0 {
+				t.Fatal(state, g.row(id), len(g.containersOf(id)))
+			}
+			if r := g.row(id); !strings.Contains(r.reason, "may not have the command of worker") {
+				t.Error(r.reason)
+			}
+		})
 	}
 }
