@@ -48,9 +48,10 @@ type CreateInput struct {
 	// ProjectNetwork joins the project network (policy.ProjectNetworkName) with
 	// the service name as its one alias.
 	ProjectNetwork bool
-	// NoAlias joins the project network without the service's name: an extra process
-	// reaches the project but is not reached by name (plan 0043).
-	NoAlias bool
+	// Process is the extra process this container runs ("": the main one). It joins the
+	// project network without the service's name, so it reaches the project but is not
+	// reached by name (plan 0043).
+	Process string
 	// Command is the service's stored argv (plan 0008): its $(NAME) references are
 	// expanded here from Env, and the result is the body's Cmd. Empty: the image's own.
 	Command []string
@@ -119,6 +120,9 @@ func BuildCreate(in CreateInput) (agentops.CreateArgs, error) {
 	ex, err := in.applyM3b(&spec)
 	if err != nil {
 		return agentops.CreateArgs{}, err
+	}
+	if in.Process != "" {
+		spec.Labels[policy.LabelProcess], ex.Process = in.Process, in.Process
 	}
 	body, err := spec.Marshal()
 	if err != nil {
@@ -212,7 +216,7 @@ func (in CreateInput) applyM3b(spec *dockerapi.CreateSpec) (*policy.ExactCreate,
 		name := policy.ProjectNetworkName(in.Instance, in.ProjectID)
 		ep := dockerapi.EndpointConfig{Aliases: []string{in.ServiceName}}
 		ex.ProjectNetwork, ex.Alias = name, in.ServiceName
-		if in.NoAlias {
+		if in.Process != "" {
 			ep, ex.Alias = dockerapi.EndpointConfig{}, ""
 		}
 		spec.NetworkingConfig.EndpointsConfig[name] = ep

@@ -97,3 +97,27 @@ func TestAnAgentSaysItSharesRequests(t *testing.T) {
 		t.Fatal("instances/1 is off")
 	}
 }
+
+// An extra process carries its mark: the agent takes it, the ownership rule does not count
+// it, and a repeated create (a lost answer) still finds the container its own.
+func TestAProcessContainerIsMadeOnceAndStaysOurs(t *testing.T) {
+	r := newRig(t)
+	a := goodCreate()
+	a.Spec.Labels[LabelProcess] = "worker"
+	first, err := r.create(a)
+	if err != nil || first.Existed {
+		t.Fatal(first, err)
+	}
+	again, err := r.create(a)
+	if err != nil || !again.Existed || again.ID != first.ID {
+		t.Fatal(again, err)
+	}
+	st, err := r.cl.ContainerInspect(context.Background(), first.ID)
+	if err != nil || !st.Owned {
+		t.Fatal(st, err)
+	}
+	a.Spec.Labels["io.example.other"] = "1"
+	if _, err := r.create(a); !IsCode(err, agent.CodePolicy) {
+		t.Fatal(err)
+	}
+}

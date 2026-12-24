@@ -640,7 +640,7 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 		if k == LabelInstance {
 			return nil, opErr(agent.CodePolicy, "the caller may not set serverdock.instance")
 		}
-		if !contains(callerLabels, k) {
+		if k != LabelProcess && !contains(callerLabels, k) {
 			return nil, opErr(agent.CodePolicy, "label %q is not allowed", agent.CleanText(k, 64))
 		}
 	}
@@ -738,7 +738,7 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 	if err != nil {
 		return nil, h.fail(ctx, agent.OpContainerCreate, err)
 	}
-	if !ownedLabels(info.Labels, info.LabelsDropped, h.Instance) || !sameLabels(info.Labels, spec.Labels) {
+	if !ownedLabels(info.Labels, info.LabelsDropped, h.Instance) || !sameLabels(info.Labels, serverdockLabels(spec.Labels)) {
 		return nil, opErr(agent.CodeConflict, "a container ServerDock does not own uses this name")
 	}
 	if info.ImageID != a.ImageID {
@@ -757,6 +757,17 @@ func contains(s []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// serverdockLabels is what an inspect keeps of labels: the serverdock.* ones.
+func serverdockLabels(labels map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range labels {
+		if strings.HasPrefix(k, "serverdock.") {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func sameLabels(a, b map[string]string) bool {

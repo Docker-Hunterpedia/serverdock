@@ -1113,7 +1113,7 @@ func (rn *run) check(ctx context.Context) *failure {
 		if sl.process != "" {
 			// An extra process: its own command and limits, no port, no DNS name.
 			p := rn.process(sl.process)
-			in.Command, in.MemoryMB, in.CPUsMilli, in.ContainerPort, in.NoAlias = p.Command, p.MemoryMB, p.CPUsMilli, 0, true
+			in.Command, in.MemoryMB, in.CPUsMilli, in.ContainerPort, in.Process = p.Command, p.MemoryMB, p.CPUsMilli, 0, p.Name
 			health = SnapHealth{Kind: p.Health.Kind, TimeoutS: p.Health.TimeoutS, Passes: p.Health.Passes}
 		}
 		args, err := BuildCreate(in)
