@@ -122,7 +122,7 @@ func TestOpenSSH(t *testing.T) {
 		t.Fatal("full disk:", err)
 	}
 	up.Abort()
-	if out := docker(t, "exec", "sd-ta-sftp", "find", "/home/backup/small", "-type", "f"); out != "" {
+	if out := docker(t, "exec", "sd-ta-sftp", "find", "/home/backup/small", "-type", "f", "!", "-name", markerName); out != "" {
 		t.Error("left:", out)
 	}
 
@@ -144,7 +144,7 @@ func TestOpenSSH(t *testing.T) {
 		t.Fatal("stall:", err, time.Since(start))
 	}
 	up.Abort()
-	if out := docker(t, "exec", "sd-ta-sftp", "find", "/home/backup/upload", "-type", "f"); out != "" {
+	if out := docker(t, "exec", "sd-ta-sftp", "find", "/home/backup/upload", "-type", "f", "!", "-name", markerName); out != "" {
 		t.Error("left:", out)
 	}
 
@@ -154,6 +154,39 @@ func TestOpenSSH(t *testing.T) {
 	cfg.Port = port
 	if _, err := newSFTP(t, cfg).NewUpload(ctx, key); !errors.Is(err, ErrHostKey) {
 		t.Fatal("changed host key:", err)
+	}
+}
+
+// A disk that really fills up while a copy is written.
+func TestLocalReallyFull(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "sd-ta-full")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("mount", "-t", "tmpfs", "-o", "size=4m,mode=0700", "tmpfs", dir).CombinedOutput(); err != nil {
+		t.Skipf("cannot mount here: %s", out)
+	}
+	t.Cleanup(func() { _ = exec.Command("umount", dir).Run() })
+	marker, err := Mark(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := NewLocal(dir, marker, allowDir)
+	l.free = func(*os.File) (uint64, error) { return 1 << 40, nil } // past the check before
+	up, err := l.NewUpload(context.Background(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = up.Write(make([]byte, 8<<20))
+	if err == nil {
+		err = up.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatal(err)
+	}
+	up.Abort()
+	if f := walk(dir); f != nil {
+		t.Error("left:", f)
 	}
 }
 
@@ -196,5 +229,32 @@ func TestLocalOnItsOwnFileSystem(t *testing.T) {
 	}
 	if f := walk(dir); f != nil {
 		t.Error("on the disk underneath:", f)
+	}
+}
+
+// OpenSSH that asks only by keyboard-interactive (through PAM, so the Debian image, where
+// "backup" is a system account), over several connections.
+func TestOpenSSHInteractiveOnly(t *testing.T) {
+	const password = "sd-ta-kbd-canary"
+	name := "sd-ta-kbd"
+	_ = exec.Command("docker", "rm", "-f", name).Run()
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", name).Run() })
+	docker(t, "run", "-d", "--name", name, "-p", "127.0.0.1::22", "--entrypoint", "/bin/sh", "atmoz/sftp:latest", "-c",
+		"sed -i '1i PasswordAuthentication no\\nKbdInteractiveAuthentication yes\\nChallengeResponseAuthentication yes\\nUsePAM yes' /etc/ssh/sshd_config && exec /entrypoint sdta:"+password+":1001::upload")
+	_, port, _ := strings.Cut(docker(t, "port", name, "22/tcp"), ":")
+	port, _, _ = strings.Cut(port, "\n")
+	p, err := strconv.Atoi(port)
+	if err != nil {
+		t.Fatal(port)
+	}
+	key1 := probeWhenUp(t, p)
+	cfg := agentops.SFTPTarget{Host: "127.0.0.1", Port: p, User: "sdta", Folder: "upload", HostKey: HostKeyText(key1), Password: agentops.Hide(password)}
+	s := newSFTP(t, cfg)
+	for i := range 3 {
+		put(t, s, strings.Replace(key, "0011", strconv.Itoa(i), 1), []byte("copy"))
+		s.kill()
+	}
+	if out := docker(t, "logs", name); !strings.Contains(out, "keyboard-interactive/pam") || strings.Contains(out, "Accepted password") {
+		t.Error("signed in another way:", out)
 	}
 }

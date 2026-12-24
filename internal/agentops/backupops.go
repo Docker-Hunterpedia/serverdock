@@ -158,6 +158,63 @@ func (h *handlers) ownContainer(ctx context.Context, id string, service int64) (
 	return info, nil
 }
 
+// A transfer to or from a target that stays below minRate over paceWindow of waiting for it
+// is ended: a slow server must not hold the database's lock for hours. Variables for tests.
+var (
+	minRate    = 64 << 10
+	paceWindow = 10 * time.Minute
+)
+
+var errSlow error = &agent.OpError{Code: agent.CodeDocker, Msg: "the backup target moved less than 64 KB per second over 10 minutes, so the transfer was ended"}
+
+// pace counts the bytes and the time spent waiting for the target (not for the database).
+type pace struct {
+	n     int
+	spent time.Duration
+	slow  bool
+}
+
+func (p *pace) add(n int, start time.Time) error {
+	p.n += n
+	p.spent += time.Since(start)
+	if p.spent >= paceWindow {
+		p.slow = float64(p.n) < float64(minRate)*p.spent.Seconds()
+		p.n, p.spent = 0, 0
+	}
+	if p.slow {
+		return errSlow
+	}
+	return nil
+}
+
+type pacedWriter struct {
+	w io.Writer
+	p pace
+}
+
+func (w *pacedWriter) Write(b []byte) (int, error) {
+	start := time.Now()
+	n, err := w.w.Write(b)
+	if slow := w.p.add(n, start); err == nil {
+		err = slow
+	}
+	return n, err
+}
+
+type pacedReader struct {
+	r io.Reader
+	p pace
+}
+
+func (r *pacedReader) Read(b []byte) (int, error) {
+	start := time.Now()
+	n, err := r.r.Read(b)
+	if slow := r.p.add(n, start); err == nil {
+		err = slow
+	}
+	return n, err
+}
+
 // rawSizeTimeout bounds the one query for a database's size.
 const rawSizeTimeout = 30 * time.Second
 
@@ -279,7 +336,8 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 		}
 	}()
 	stored := &counter{}
-	enc, err := stream.NewWriter(io.MultiWriter(up, stored), key, wrapped)
+	out := &pacedWriter{w: up}
+	enc, err := stream.NewWriter(io.MultiWriter(out, stored), key, wrapped)
 	if err != nil {
 		return nil, opErr(agent.CodeInvalid, "%v", err)
 	}
@@ -288,6 +346,9 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 	rawCount := &counter{}
 	var stderr stderrTail
 	code, err := h.Docker.ExecStart(ctx, execID, io.MultiWriter(gz, rawCount), &stderr)
+	if out.p.slow {
+		return nil, errSlow
+	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "exec stream") {
 			return nil, uploadErr("the dump could not be read or uploaded", err)
@@ -340,7 +401,7 @@ func (h *handlers) open(ctx context.Context, a BackupArgs, key []byte) (io.Reade
 	}
 	closeAll := func() { body.Close(); s3.Close() }
 	stored := &counter{}
-	_, rest, digest, err := stream.ReadHeader(io.TeeReader(body, stored))
+	_, rest, digest, err := stream.ReadHeader(io.TeeReader(&pacedReader{r: body}, stored))
 	if err != nil {
 		closeAll()
 		return nil, nil, nil, nil, opErr(agent.CodeInvalid, "%v", err)
@@ -360,6 +421,9 @@ func (h *handlers) open(ctx context.Context, a BackupArgs, key []byte) (io.Reade
 }
 
 func verifyErr(err error) error {
+	if errors.Is(err, errSlow) {
+		return errSlow
+	}
 	switch {
 	case errors.Is(err, stream.ErrTampered), errors.Is(err, stream.ErrTruncated), errors.Is(err, stream.ErrFormat):
 		return opErr(agent.CodeInvalid, "%v", err)

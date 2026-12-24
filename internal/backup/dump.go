@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -65,7 +66,7 @@ type prepared struct {
 	rd        *redact.Redactor
 }
 
-func (r *Runner) prepare(ctx context.Context, service int64) (prepared, error) {
+func (r *Runner) prepare(ctx context.Context, service, backup int64) (prepared, error) {
 	d := r.d
 	var p prepared
 	info, err := databases.Lookup(ctx, d.DB.R, service)
@@ -73,9 +74,30 @@ func (r *Runner) prepare(ctx context.Context, service int64) (prepared, error) {
 		return p, errors.New("the database no longer exists")
 	}
 	p.info = info
-	t, err := d.targetFor(ctx, service)
+	// The target is the one the row already names: from then on it cannot be moved.
+	// (backup 0: a restore, which writes no copy and only needs to know there is one.)
+	var t target
+	var tid sql.NullInt64
+	if backup > 0 {
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT target_id FROM backups WHERE id = ?`, backup).Scan(&tid); err != nil {
+			return p, err
+		}
+	}
+	switch {
+	case tid.Valid:
+		t, err = d.targetByID(ctx, tid.Int64)
+	case backup == 0:
+		t, err = d.targetFor(ctx, service)
+	default:
+		if _, err = d.targetFor(ctx, service); err == nil {
+			err = errors.New("the backup target changed while the backup started: run it again")
+		}
+	}
 	if err != nil {
 		return p, err
+	}
+	if err := d.ensurePlaced(ctx, &t); err != nil {
+		return p, errors.New(d.clean(err, t.secret()))
 	}
 	if err := d.checkRoom(ctx, t, service); err != nil {
 		return p, err
@@ -176,16 +198,13 @@ func objectKey(p prepared, kind string, now time.Time) string {
 // with a cleaned, redacted reason, and deletes a partial object.
 func (r *Runner) backup(ctx context.Context, service int64, kind string, job int64) (int64, error) {
 	d := r.d
-	p, perr := r.prepare(ctx, service)
 	now := d.Now()
-	ref, engine := p.info.Ref, p.info.Engine
-	if ref == "" {
-		ref, engine = "unknown/unknown", "postgres"
-		if i, err := databases.Lookup(ctx, d.DB.R, service); err == nil {
-			ref, engine = i.Ref, i.Engine
-		}
+	ref, engine := "unknown/unknown", "postgres"
+	if i, err := databases.Lookup(ctx, d.DB.R, service); err == nil {
+		ref, engine = i.Ref, i.Engine
 	}
-	key := objectKey(p, kind, now)
+	// The key without the target's prefix, which is added once the target is known.
+	key := objectKey(prepared{info: databases.Info{Ref: ref}}, kind, now)
 	// Rows of failed and retention-deleted backups have no object; they are kept 90 days
 	// as history (a schedule that keeps failing must not grow the table without end).
 	// A row a restore points at is kept.
@@ -197,12 +216,11 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	if job > 0 {
 		jobID = job
 	}
-	var tid any // where the copy goes: restore, delete and the "gone" check use that one
-	if p.target.ID > 0 {
-		tid = p.target.ID
-	}
-	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at, target_id) VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?)`,
-		service, ref, engine, kind, key, jobID, now.UTC().Format(timeLayout), tid)
+	// The row comes first and names its target in the same statement, so that a target
+	// that is removed or moved now sees this copy.
+	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at, target_id) VALUES (?, ?, ?, ?, 'running', ?, ?, ?,
+		COALESCE((SELECT target_id FROM databases WHERE service_id = ?), (SELECT id FROM backup_targets WHERE is_default = 1)))`,
+		service, ref, engine, kind, key, jobID, now.UTC().Format(timeLayout), service)
 	if err != nil {
 		return 0, err
 	}
@@ -211,8 +229,15 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 		_, _ = d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE backups SET state = 'failed', error = ?, finished_at = ? WHERE id = ?`, agent.CleanText(msg, 500), d.Now().UTC().Format(timeLayout), id)
 		return id, errors.New(msg)
 	}
+	p, perr := r.prepare(ctx, service, id)
 	if perr != nil {
 		return fail(perr.Error())
+	}
+	if p.target.Prefix != "" {
+		key = p.target.Prefix + key
+		if _, err := d.DB.W.ExecContext(ctx, `UPDATE backups SET object_key = ? WHERE id = ?`, key, id); err != nil {
+			return fail("the backup could not be recorded")
+		}
 	}
 	spec, err := dumpSpec(p, false)
 	if err != nil {

@@ -148,6 +148,8 @@ As built (track A): the form says "up to 160 GB per copy". The estimate of a dat
 - **Because it can reach any address the dialer allows, the probe has the rule of `target_set`**: fresh code, tokens denied. Host, port and `allow_private` go to the audit log, and it is rate-limited like `domains.check`.
 - **Address rule:** the S3 dialer's. An address of this server itself (its own IPs, a Docker bridge) gets the local-copy warning and does not count as off-site.
 - Without the `fsync` and `posix-rename` extensions it still works; the read-back is what makes a copy verified. There is no resume.
+- **As built, after the track A reviews:** an SFTP folder gets the same marker as a local one, written at the target's first test or backup and required from then on. Saving the upload (fsync, rename) may take 15 minutes. Only modern SSH methods are offered. A transfer that moves less than 64 KB/s over 10 minutes of waiting for the target is ended. The database's lock is held until the upload and the read-back end, so a deploy, restore, restore test or the next backup of that database waits that long (at most the op's 6 hours).
+- **Retention counts per target:** `keep` applies to the copies at each target that is not removed; copies at a removed target count for nothing. A database moved to another target keeps up to `keep` copies at the old one.
 
 ### What a hostile SFTP server can do
 

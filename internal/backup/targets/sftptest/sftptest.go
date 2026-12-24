@@ -6,11 +6,13 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
@@ -24,6 +26,12 @@ type Server struct {
 	Authorized ssh.PublicKey
 	// Handle, if set, serves the sftp subsystem instead of a real SFTP server.
 	Handle func(ch io.ReadWriteCloser)
+	// Interactive offers only keyboard-interactive for the password.
+	Interactive bool
+	// Config, if set, changes the SSH server's settings.
+	Config func(*ssh.ServerConfig)
+	// Delay holds back a request of this SFTP packet type (200: an extension, as fsync).
+	Delay map[byte]time.Duration
 
 	Host string
 	Port int
@@ -62,6 +70,19 @@ func Start(s *Server) (*Server, error) {
 			}
 			return nil, errors.New("no")
 		},
+	}
+	if s.Interactive {
+		cfg.PasswordCallback = nil
+		cfg.KeyboardInteractiveCallback = func(c ssh.ConnMetadata, ask ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			a, err := ask("", "", []string{"Password: "}, []bool{false})
+			if err != nil || len(a) != 1 || c.User() != "backup" || a[0] != s.Password {
+				return nil, errors.New("no")
+			}
+			return nil, nil
+		}
+	}
+	if s.Config != nil {
+		s.Config(cfg)
 	}
 	cfg.AddHostKey(signer)
 	s.ln, err = net.Listen("tcp", "127.0.0.1:0")
@@ -113,7 +134,11 @@ func (s *Server) serve(c net.Conn, cfg *ssh.ServerConfig) {
 					s.Handle(ch)
 					return
 				}
-				srv, err := sftp.NewServer(ch, sftp.WithServerWorkingDirectory(s.Dir))
+				var rw io.ReadWriteCloser = ch
+				if s.Delay != nil {
+					rw = &delayed{ReadWriteCloser: ch, delay: s.Delay}
+				}
+				srv, err := sftp.NewServer(rw, sftp.WithServerWorkingDirectory(s.Dir))
 				if err == nil {
 					_ = srv.Serve()
 				}
@@ -137,4 +162,31 @@ func (s *Server) Cut() {
 func (s *Server) Close() {
 	_ = s.ln.Close()
 	s.Cut()
+}
+
+// delayed hands the SFTP server one request at a time, the chosen types late.
+type delayed struct {
+	io.ReadWriteCloser
+	delay map[byte]time.Duration
+	rest  []byte
+}
+
+func (d *delayed) Read(p []byte) (int, error) {
+	if len(d.rest) == 0 {
+		var n [4]byte
+		if _, err := io.ReadFull(d.ReadWriteCloser, n[:]); err != nil {
+			return 0, err
+		}
+		body := make([]byte, min(binary.BigEndian.Uint32(n[:]), 1<<20))
+		if _, err := io.ReadFull(d.ReadWriteCloser, body); err != nil {
+			return 0, err
+		}
+		if len(body) > 0 {
+			time.Sleep(d.delay[body[0]])
+		}
+		d.rest = append(n[:], body...)
+	}
+	n := copy(p, d.rest)
+	d.rest = d.rest[n:]
+	return n, nil
 }

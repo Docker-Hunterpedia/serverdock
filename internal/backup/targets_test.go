@@ -275,7 +275,7 @@ func TestProbeAndTest(t *testing.T) {
 	if err != nil || !res.(TestOut).OK {
 		t.Fatal(res, err)
 	}
-	if left, _ := filepath.Glob(filepath.Join(srv.Dir, "*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(srv.Dir, "*")); len(left) != 1 || filepath.Base(left[0]) != ".serverdock-target" {
 		t.Errorf("left: %q", left)
 	}
 	// The password is in no answer and not in the audit log.

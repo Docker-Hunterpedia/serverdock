@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -94,6 +95,11 @@ func sftpServer(t testing.TB, mod func(*sftptest.Server)) (*sftptest.Server, age
 
 func newSFTP(t testing.TB, cfg agentops.SFTPTarget) *SFTP {
 	t.Helper()
+	if cfg.Marker == "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cfg.Marker, _ = MarkSFTP(ctx, cfg, plainDial(false)) // a refused sign-in is the test's to see
+	}
 	s, err := NewSFTP(cfg, plainDial(false))
 	if err != nil {
 		t.Fatal(err)
@@ -162,7 +168,7 @@ func TestTargets(t *testing.T) {
 			s := make_(t)
 			data := make([]byte, 3<<20+17)
 			_, _ = rand.Read(data)
-			if found, err := s.t.HeadObject(ctx, key); name != "sftp" && (found || err != nil) {
+			if found, err := s.t.HeadObject(ctx, key); found || err != nil {
 				t.Fatalf("missing: %v %v", found, err)
 			}
 			if _, _, err := s.t.GetObject(ctx, key); err == nil {

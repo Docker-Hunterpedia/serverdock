@@ -8,6 +8,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 )
 
 // How the runs use the backup target: whether one is saved, what is left behind by an
@@ -50,6 +51,19 @@ func (d *Deps) SettleInterrupted(ctx context.Context, since time.Time) {
 	}
 }
 
+// mayDeleteCut says whether the object of a backup that a restart cut off may go. It may be
+// whole (the restart came during the read-back). It stays when the database has no verified
+// copy it can reach, and when its row came with a state archive that was put back: the
+// install it came from may have finished and verified that very object.
+func (d *Deps) mayDeleteCut(ctx context.Context, backup int64) bool {
+	var ok bool
+	err := d.DB.R.QueryRowContext(ctx, `SELECT b.started_at > COALESCE((SELECT value FROM meta WHERE key = ?), '')
+		AND EXISTS (SELECT 1 FROM backups v LEFT JOIN backup_targets t ON t.id = v.target_id
+			WHERE v.service_id = b.service_id AND v.state = 'verified' AND t.removed_at IS NULL)
+		FROM backups b WHERE b.id = ?`, statebackup.VolumesRestoredKey, backup).Scan(&ok)
+	return err == nil && ok
+}
+
 // dropUpload removes what an interrupted upload of a backup left at its target.
 func (d *Deps) dropUpload(ctx context.Context, backup int64, key string) {
 	t, err := d.targetOf(ctx, backup)
@@ -67,6 +81,11 @@ func (d *Deps) dropUpload(ctx context.Context, backup int64, key string) {
 		d.Log.Warn("the incomplete upload of an interrupted backup could not be aborted", "backup", backup, "err", d.clean(err, t.secret()))
 	} else if n > 0 {
 		d.Log.Info("the incomplete upload of an interrupted backup was aborted", "backup", backup, "uploads", n)
+	}
+	if d.mayDeleteCut(ctx, backup) {
+		if err := s.DeleteObject(actx, key); err != nil {
+			d.Log.Warn("the object of an interrupted backup could not be deleted", "backup", backup, "err", d.clean(err, t.secret()))
+		}
 	}
 }
 
@@ -100,6 +119,23 @@ var headPassLimit = 60 * time.Second
 
 // MissingNotice is what a restore says about a copy that is no longer in the bucket.
 const MissingNotice = "This backup is no longer in the backup target (removed outside ServerDock, or the target changed)."
+
+// ensurePlaced sets up the folder of an SFTP target at its first use. Once that is done the
+// folder's marker is required and never written again.
+func (d *Deps) ensurePlaced(ctx context.Context, t *target) error {
+	if t.Args.SFTP == nil || t.Args.SFTP.Marker != "" {
+		return nil
+	}
+	marker, err := targets.MarkSFTP(ctx, *t.Args.SFTP, d.S3Dial(t.Args.SFTP.AllowPrivate))
+	if err != nil {
+		return err
+	}
+	if _, err := d.DB.W.ExecContext(ctx, `UPDATE backup_targets SET marker = ?, settings_json = json_set(settings_json, '$.marked', json('true')) WHERE id = ?`, marker, t.ID); err != nil {
+		return err
+	}
+	t.Args.SFTP.Marker = marker
+	return nil
+}
 
 // openTarget opens a target as a place backups are kept.
 func (d *Deps) openTarget(t target) (stream.Target, error) {

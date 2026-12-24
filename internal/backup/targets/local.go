@@ -12,7 +12,9 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -26,7 +28,94 @@ const (
 	markerName = ".serverdock-target"
 	// spaceEvery is how often a running upload looks at the free space again.
 	spaceEvery = 64 << 20
+	// maxStuck is how many reads that were given up on may still hang: a hung disk must
+	// not collect goroutines without end.
+	maxStuck = 4
 )
+
+// stuck counts them.
+var stuck atomic.Int32
+
+var errHung = errors.New("the disk of the backup folder does not answer")
+
+// bounded waits for fn up to limit or until ctx ends. A read of a hung disk cannot be
+// interrupted: it is left behind, and drop releases what it returns after all.
+func bounded[T any](ctx context.Context, limit time.Duration, fn func() (T, error), drop func(T)) (T, error) {
+	var zero T
+	if stuck.Load() >= maxStuck {
+		return zero, errHung
+	}
+	type result struct {
+		v   T
+		err error
+	}
+	done, gaveUp := make(chan result), make(chan struct{})
+	go func() {
+		v, err := fn()
+		select {
+		case done <- result{v, err}:
+		case <-gaveUp:
+			stuck.Add(-1)
+			if err == nil && drop != nil {
+				drop(v)
+			}
+		}
+	}()
+	t := time.NewTimer(limit)
+	defer t.Stop()
+	err := errHung
+	select {
+	case r := <-done:
+		return r.v, r.err
+	case <-ctx.Done():
+		err = ctx.Err()
+	case <-t.C:
+	}
+	stuck.Add(1)
+	close(gaveUp)
+	return zero, err
+}
+
+// localReader reads a copy with the bound, into a buffer of its own: a read that is left
+// behind must not write into the caller's.
+type localReader struct {
+	l    *Local
+	ctx  context.Context
+	f    *os.File
+	buf  []byte
+	dead error
+}
+
+func (r *localReader) Read(p []byte) (int, error) {
+	if r.dead != nil {
+		return 0, r.dead
+	}
+	if r.buf == nil {
+		r.buf = make([]byte, 128<<10)
+	}
+	buf := r.buf[:min(len(p), len(r.buf))]
+	type got struct {
+		n   int
+		err error
+	}
+	g, err := bounded(r.ctx, r.l.stall, func() (got, error) {
+		n, err := r.l.read(r.f, buf)
+		return got{n, err}, nil
+	}, nil)
+	if err != nil {
+		r.dead, r.buf = err, nil
+		return 0, err
+	}
+	return copy(p, buf[:g.n]), g.err
+}
+
+func (r *localReader) Close() error {
+	if r.dead != nil {
+		go r.f.Close() //nolint:errcheck // it may hang with the disk
+		return nil
+	}
+	return r.f.Close()
+}
 
 // ErrNoMarker is a folder that is not the one the target was made in.
 var ErrNoMarker = errors.New("the folder is there but the marker is not. Is the disk mounted?")
@@ -38,11 +127,13 @@ type Local struct {
 	dir, marker string
 	check       func(string) error
 	free        func(*os.File) (uint64, error) // tests replace it
+	read        func(*os.File, []byte) (int, error)
+	stall       time.Duration
 }
 
 // NewLocal returns the target in dir. check judges the folder before each use.
 func NewLocal(dir, marker string, check func(string) error) *Local {
-	return &Local{dir: dir, marker: marker, check: check, free: freeBytes}
+	return &Local{dir: dir, marker: marker, check: check, free: freeBytes, read: (*os.File).Read, stall: stall}
 }
 
 func freeBytes(f *os.File) (uint64, error) {
@@ -295,7 +386,22 @@ func regular(root *os.Root, key string) (fs.FileInfo, error) {
 }
 
 // GetObject opens a copy.
-func (l *Local) GetObject(_ context.Context, key string) (io.ReadCloser, int64, error) {
+func (l *Local) GetObject(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	type opened struct {
+		f    *os.File
+		size int64
+	}
+	o, err := bounded(ctx, l.stall, func() (opened, error) {
+		f, size, err := l.openCopy(key)
+		return opened{f, size}, err
+	}, func(o opened) { _ = o.f.Close() })
+	if err != nil {
+		return nil, 0, err
+	}
+	return &localReader{l: l, ctx: ctx, f: o.f}, o.size, nil
+}
+
+func (l *Local) openCopy(key string) (*os.File, int64, error) {
 	root, err := l.at(key)
 	if err != nil {
 		return nil, 0, err
@@ -313,7 +419,11 @@ func (l *Local) GetObject(_ context.Context, key string) (io.ReadCloser, int64, 
 }
 
 // HeadObject says whether a copy is there.
-func (l *Local) HeadObject(_ context.Context, key string) (bool, error) {
+func (l *Local) HeadObject(ctx context.Context, key string) (bool, error) {
+	return bounded(ctx, l.stall, func() (bool, error) { return l.head(key) }, nil)
+}
+
+func (l *Local) head(key string) (bool, error) {
 	root, err := l.at(key)
 	if err != nil {
 		return false, err
