@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -359,6 +361,60 @@ func TestSiteBehindTheRules(t *testing.T) {
 	if w := askSite(t, "https://r.example.com/x", nil); w.Code != 307 || w.Header().Get("Location") != "https://a.example.com/x" {
 		t.Errorf("domain redirect: %d %v", w.Code, w.Header())
 	}
+}
+
+// A maintenance switch, a delete (its route goes first, then its folder) and the requests
+// that come meanwhile: every answer is a whole file or a page that says the site is not there.
+func TestSiteDeleteAndMaintenanceWhileRequested(t *testing.T) {
+	dir := publishTest(t, siteRef, siteFiles())
+	ds := []Domain{{Host: "a.example.com", Site: &siteRef}}
+	a := siteTables(t, ds...)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	var ok, away atomic.Int64
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				switch w := askSite(t, "https://a.example.com/app.js", nil); {
+				case w.Code == 200 && w.Body.String() == "let a = 1":
+					ok.Add(1)
+				case w.Code == 503:
+					away.Add(1)
+				default:
+					t.Errorf("%d %q", w.Code, w.Body)
+					return
+				}
+			}
+		}()
+	}
+	wait := func(n *atomic.Int64) {
+		for from := n.Load(); n.Load() < from+20 && !t.Failed(); {
+			runtime.Gosched()
+		}
+	}
+	wait(&ok)
+	a.storeHosts(newHostTable([]Domain{{Host: "a.example.com", Site: &siteRef, Rules: &proxyspec.SiteRules{Maintenance: true}}}, "", false))
+	wait(&away)
+	a.storeHosts(newHostTable(ds, "", false))
+	wait(&ok)
+	a.storeHosts(newHostTable([]Domain{{Host: "a.example.com"}}, "", false))
+	wait(&away)
+	a.storeHosts(newHostTable(ds, "", false))
+	wait(&ok)
+	// The folder goes while requests are under way, whatever the table says.
+	if err := os.Rename(dir, dir+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	wait(&away)
+	close(stop)
+	wg.Wait()
 }
 
 func TestSiteBehindTheGuardAndInTheLog(t *testing.T) {
