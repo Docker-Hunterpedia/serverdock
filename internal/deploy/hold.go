@@ -136,6 +136,45 @@ func (r *Runner) liveContainers(ctx context.Context, service, deploy int64) (ids
 	return ids, ip, nil
 }
 
+// answers is one look at whether the container runs and passes its health check.
+func (r *Runner) answers(ctx context.Context, id, target string, snap Snapshot) bool {
+	h := snap.Health
+	st, err := r.cfg.Ops.ContainerInspect(ctx, id)
+	if err != nil || !st.Running || st.Restarting {
+		return false
+	}
+	if h.Kind == "running" {
+		return true
+	}
+	kind := agentops.KindTCP
+	if h.Kind == "http" {
+		kind = agentops.KindHTTP
+	}
+	res, err := r.cfg.Ops.HealthCheck(ctx, agentops.HealthArgs{Target: target, Kind: kind, Path: h.Path, TimeoutMS: agentops.MaxHealthMS})
+	return err == nil && res.OK
+}
+
+// AppAnswers is one look at whether the service's live version runs and passes its health
+// check: false for anything that cannot be seen.
+func (r *Runner) AppAnswers(ctx context.Context, service int64) bool {
+	ctx, cancel := context.WithTimeout(ctx, appAnswersBound)
+	defer cancel()
+	var active int64
+	var raw string
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT d.id, d.snapshot_json FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, service).Scan(&active, &raw); err != nil {
+		return false
+	}
+	snap, err := ParseSnapshot(raw)
+	if err != nil {
+		return false
+	}
+	ids, ip, err := r.liveContainers(ctx, service, active)
+	return err == nil && len(ids) == 1 && r.answers(ctx, ids[0], net.JoinHostPort(ip, strconv.Itoa(snap.ContainerPort)), snap)
+}
+
+// appAnswersBound is how long a list waits for that look.
+const appAnswersBound = 3 * time.Second
+
 // awaitHealthy waits until the started app answers its health check.
 func (r *Runner) awaitHealthy(ctx context.Context, id, ip string, snap Snapshot) error {
 	h := snap.Health
@@ -143,20 +182,7 @@ func (r *Runner) awaitHealthy(ctx context.Context, id, ip string, snap Snapshot)
 	defer cancel()
 	target := net.JoinHostPort(ip, strconv.Itoa(snap.ContainerPort))
 	for passes := 0; ; {
-		ok := false
-		if st, err := r.cfg.Ops.ContainerInspect(hctx, id); err == nil && st.Running && !st.Restarting {
-			if h.Kind == "running" {
-				ok = true
-			} else {
-				kind := agentops.KindTCP
-				if h.Kind == "http" {
-					kind = agentops.KindHTTP
-				}
-				res, err := r.cfg.Ops.HealthCheck(hctx, agentops.HealthArgs{Target: target, Kind: kind, Path: h.Path, TimeoutMS: agentops.MaxHealthMS})
-				ok = err == nil && res.OK
-			}
-		}
-		if ok {
+		if r.answers(hctx, id, target, snap) {
 			if passes++; passes >= max(h.Passes, 1) {
 				return nil
 			}

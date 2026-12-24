@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -104,10 +105,11 @@ func (d *Deps) runJob(ctx context.Context, job int64, kind string) (runOut, erro
 		_ = d.Jobs.DropScheduledVolumeBackup(context.WithoutCancel(ctx), p.Service, p.Volume)
 		msg += ". The schedule is paused"
 	}
-	if down != "" {
-		msg += "; and " + down
+	problem := msg
+	if down != "" { // two things to tell: two sentences; the copy's row has them apart
+		problem += ". " + sentence(down)
 	}
-	d.alert(p, msg)
+	d.alert(p, problem)
 	return runOut{Backup: id, State: "failed"}, actions.Conflict("%s", msg)
 }
 
@@ -142,6 +144,14 @@ func (d *Deps) fail(ctx context.Context, id int64, msg, down string) {
 		errorColumn(msg, down), d.Now().UTC().Format(timeLayout), id); err != nil {
 		d.Log.Error("a failed volume copy could not be recorded", "backup", id, "err", err.Error())
 	}
+}
+
+// sentence starts a message of ServerDock's with a capital letter.
+func sentence(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // errorColumn is a copy's error and, apart from it, that the app did not come back.

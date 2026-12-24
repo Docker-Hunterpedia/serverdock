@@ -15395,7 +15395,7 @@ export interface components {
             service: string;
         };
         VolumesAcceptCopyOutput: {
-            /** @description set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error */
+            /** @description set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error */
             app_down?: string;
             /** @description how many files changed, or could not be read, while a live copy read them */
             changed_files?: number;
@@ -15447,7 +15447,7 @@ export interface components {
         };
         VolumesBackupsOutput: {
             backups: {
-                /** @description set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error */
+                /** @description set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error */
                 app_down?: string;
                 /** @description how many files changed, or could not be read, while a live copy read them */
                 changed_files?: number;
@@ -15492,7 +15492,7 @@ export interface components {
             database?: string;
             keep?: number;
             last_backup?: {
-                /** @description set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error */
+                /** @description set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error */
                 app_down?: string;
                 /** @description how many files changed, or could not be read, while a live copy read them */
                 changed_files?: number;
@@ -15565,7 +15565,7 @@ export interface components {
                 database?: string;
                 keep?: number;
                 last_backup?: {
-                    /** @description set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error */
+                    /** @description set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error */
                     app_down?: string;
                     /** @description how many files changed, or could not be read, while a live copy read them */
                     changed_files?: number;
@@ -15669,7 +15669,7 @@ export interface components {
             database?: string;
             keep?: number;
             last_backup?: {
-                /** @description set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error */
+                /** @description set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error */
                 app_down?: string;
                 /** @description how many files changed, or could not be read, while a live copy read them */
                 changed_files?: number;

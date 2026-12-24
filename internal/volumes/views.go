@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,7 +35,7 @@ type BackupOut struct {
 	ChangedFiles int64    `json:"changed_files,omitempty" doc:"how many files changed, or could not be read, while a live copy read them"`
 	ChangedNames []string `json:"changed_names,omitempty" doc:"up to five of those files; only for a signed-in administrator"`
 	Error        string   `json:"error,omitempty"`
-	AppDown      string   `json:"app_down,omitempty" doc:"set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error"`
+	AppDown      string   `json:"app_down,omitempty" doc:"set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error"`
 	RawBytes     int64    `json:"raw_bytes,omitempty"`
 	StoredBytes  int64    `json:"stored_bytes,omitempty"`
 	Entries      int64    `json:"entries,omitempty"`
@@ -202,6 +203,24 @@ func (d *Deps) volumeOut(ctx context.Context, service int64, name string) (Volum
 	return out, rows.Err()
 }
 
+// cameBack ends app_down once the app is seen to answer again: looked at when the copies are
+// read, and only while one of them says that it is down.
+func (d *Deps) cameBack(ctx context.Context, service int64, copies ...*BackupOut) {
+	down := slices.ContainsFunc(copies, func(b *BackupOut) bool { return b != nil && b.AppDown != "" })
+	if !down || d.Answers == nil || !d.Answers(ctx, service) {
+		return
+	}
+	if _, err := d.DB.W.ExecContext(ctx, `UPDATE volume_backups SET error = NULLIF(substr(error, 1, instr(error, ?1) - 1), '') WHERE service_id = ?2 AND instr(error, ?1) > 0`, appDownMark, service); err != nil {
+		d.Log.Warn("that an app answers again could not be recorded", "service", service, "err", err.Error())
+		return
+	}
+	for _, b := range copies {
+		if b != nil {
+			b.AppDown = ""
+		}
+	}
+}
+
 // sizeWarning says before the start that a copy the size of the last one may not fit.
 func (d *Deps) sizeWarning(ctx context.Context, service int64, volume string, target int64) (string, error) {
 	var raw int64
@@ -242,6 +261,11 @@ func (d *Deps) list(ctx context.Context, in ServiceIn) (ListOut, error) {
 		}
 		out.Volumes = append(out.Volumes, v)
 	}
+	var last []*BackupOut
+	for _, v := range out.Volumes {
+		last = append(last, v.LastBackup)
+	}
+	d.cameBack(ctx, id, last...)
 	return out, nil
 }
 
@@ -263,7 +287,15 @@ func (d *Deps) backups(ctx context.Context, in VolumeIn) (BackupsOut, error) {
 		}
 		out.Backups = append(out.Backups, b)
 	}
-	return out, rows.Err()
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return out, err
+	}
+	copies := make([]*BackupOut, len(out.Backups))
+	for i := range out.Backups {
+		copies[i] = &out.Backups[i]
+	}
+	d.cameBack(ctx, id, copies...)
+	return out, nil
 }
 
 func (d *Deps) scheduleSet(ctx context.Context, in ScheduleIn) (VolumeOut, error) {

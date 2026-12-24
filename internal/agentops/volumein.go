@@ -129,7 +129,7 @@ func (h *handlers) sumVolume(ctx context.Context, helper, target string) (TreeSu
 		if err != nil {
 			return TreeSum{}, err
 		}
-		defer body.Close()
+		defer func() { _ = body.Close() }()
 		return SumTree(NewVolumeTar(&aliveReader{body, quiet}, TarOptions{SkipDevices: true}))
 	}()
 	if err != nil && errors.Is(context.Cause(rctx), errReadStalled) {

@@ -33954,7 +33954,7 @@
         "additionalProperties": false,
         "properties": {
           "app_down": {
-            "description": "set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error",
+            "description": "set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error",
             "type": "string"
           },
           "changed_files": {
@@ -34103,7 +34103,7 @@
               "additionalProperties": false,
               "properties": {
                 "app_down": {
-                  "description": "set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error",
+                  "description": "set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error",
                   "type": "string"
                 },
                 "changed_files": {
@@ -34231,7 +34231,7 @@
             "additionalProperties": false,
             "properties": {
               "app_down": {
-                "description": "set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error",
+                "description": "set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error",
                 "type": "string"
               },
               "changed_files": {
@@ -34434,7 +34434,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "app_down": {
-                      "description": "set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error",
+                      "description": "set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error",
                       "type": "string"
                     },
                     "changed_files": {
@@ -34735,7 +34735,7 @@
             "additionalProperties": false,
             "properties": {
               "app_down": {
-                "description": "set when the app did not answer after this copy stopped it, as it was when the copy ended; the copy's own outcome is state and error",
+                "description": "set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error",
                 "type": "string"
               },
               "changed_files": {

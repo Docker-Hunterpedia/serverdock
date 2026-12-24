@@ -125,7 +125,23 @@ func TestAppDownIsItsOwnField(t *testing.T) {
 	if _, err := g.d.DB.W.Exec(`UPDATE volume_backups SET state = 'failed', error = ?`, errorColumn("no progress", "the app did not answer")); err != nil {
 		t.Fatal(err)
 	}
-	if b := g.copies()[0]; b.Error != "no progress" || b.AppDown != "the app did not answer" {
+	last := func() *BackupOut {
+		return g.must(admin(), "volumes.list", map[string]any{"service": svc}).(ListOut).Volumes[0].LastBackup
+	}
+	up := false
+	g.d.Answers = func(context.Context, int64) bool { return up }
+	for _, b := range []BackupOut{g.copies()[0], *last()} {
+		if b.Error != "no progress" || b.AppDown != "the app did not answer" {
+			t.Fatalf("%+v", b)
+		}
+	}
+	// It is kept until the app answers again, and then gone for good.
+	up = true
+	if b := g.copies()[0]; b.Error != "no progress" || b.AppDown != "" {
+		t.Fatalf("%+v", b)
+	}
+	up = false
+	if b := last(); b.AppDown != "" || b.Error != "no progress" {
 		t.Fatalf("%+v", b)
 	}
 }

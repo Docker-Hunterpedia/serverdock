@@ -76,6 +76,9 @@ type Deps struct {
 	// command that runs (deploy.Runner.RunningCommand).
 	Hold    func(ctx context.Context, service int64) (*deploy.AppHold, error)
 	Running func(ctx context.Context, service int64) (string, error)
+	// Answers reports whether the app runs and passes its health check now
+	// (deploy.Runner.AppAnswers).
+	Answers func(ctx context.Context, service int64) bool
 	Lock    func(ctx context.Context, service int64) (unlock func(), err error)
 	Refresh deploy.ActorRefresher
 	// Alert hears how a volume's copy went: problem is "" when it went well, else ServerDock's
