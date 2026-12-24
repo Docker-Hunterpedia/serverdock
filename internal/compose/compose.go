@@ -8,6 +8,7 @@ package compose
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -35,6 +36,9 @@ type Note struct {
 
 // Service is one Compose service as ServerDock will run it.
 type Service struct {
+	// Unset names, by setting of the comparison, the variables without a value that went
+	// into it.
+	Unset         map[string][]string
 	Name          string
 	Image         string
 	Command       []string // nil: the image's own
@@ -121,9 +125,19 @@ func Load(src Source, project string, vars []Var) (*Stack, error) {
 	}
 	l := &loader{src: src, ip: newInterpolator(vars)}
 	st := l.top(doc.Content[0], project)
+	var missing []string
+	if len(l.ip.missing) > 0 {
+		missing = slices.Compact(slices.Sorted(slices.Values(l.ip.missing)))
+	}
 	if len(l.problems) > 0 {
+		for _, name := range missing {
+			l.bad("variables."+clip(name, 60), "no value was given")
+		}
 		sort.SliceStable(l.problems, func(i, j int) bool { return l.problems[i].Path < l.problems[j].Path })
 		return nil, &Error{Problems: l.problems}
+	}
+	for _, name := range missing {
+		l.note("variables."+clip(name, 60), "no value was given: it is empty where the file uses it")
 	}
 	sort.SliceStable(l.notes, func(i, j int) bool { return l.notes[i].Path < l.notes[j].Path })
 	st.Notes = l.notes
@@ -145,6 +159,8 @@ type loader struct {
 	volumes  map[string]string // top-level volumes: the name in the file -> ServerDock's
 	volUser  map[string]string // volume -> the service that mounts it
 	anon     map[string]bool   // names given to volumes the file does not name
+	// unset collects, for the service being read, the settings a missing variable went into.
+	unset map[string][]string
 }
 
 func (l *loader) bad(path, format string, a ...any) {

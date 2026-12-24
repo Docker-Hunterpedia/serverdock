@@ -38,7 +38,7 @@ const (
 
 type suiteCase struct {
 	key, name string
-	kind      string // works, noted or refused
+	kind      string // works, suggested, noted or refused
 	problems  []string
 }
 
@@ -111,9 +111,15 @@ func effect(t *testing.T, file []byte, key string) bool {
 		t.Fatal(err)
 	}
 	bare, err := without(t, file, key)
-	with.Notes = nil // words about a key are not its effect
+	// Words about a key are not its effect, and neither is a port that is only suggested.
+	with.Notes, with.Suggestions = nil, nil
 	if bare != nil {
-		bare.Notes = nil
+		bare.Notes, bare.Suggestions = nil, nil
+		for _, st := range []*Stack{with, bare} {
+			for i := range st.Services {
+				st.Services[i].Ports = nil // the list the web port and the suggestions come from
+			}
+		}
 	}
 	return err != nil || !reflect.DeepEqual(with, bare)
 }
@@ -141,16 +147,21 @@ func TestConformanceCases(t *testing.T) {
 				got = append(got, p.Path+": "+p.Reason)
 			}
 			said(t, dir, c, got)
-		case c.kind != "works" && c.kind != "noted":
+		case c.kind != "works" && c.kind != "noted" && c.kind != "suggested":
 			t.Errorf("%s/%s: unknown result %q", c.key, c.name, c.kind)
 		case refusal != nil:
 			t.Errorf("%s/%s: %v", c.key, c.name, err)
-		case effect(t, file, c.key) != (c.kind == "works"):
+		case (len(st.Suggestions) > 0) != (c.kind == "suggested"):
+			t.Errorf("%s/%s: called %q, with %d ports that are only suggested", c.key, c.name, c.kind, len(st.Suggestions))
+		case c.kind != "suggested" && effect(t, file, c.key) != (c.kind == "works"):
 			t.Errorf("%s/%s: called %q, but taking the key out says otherwise", c.key, c.name, c.kind)
 		default:
 			var got []string
 			for _, n := range st.Notes {
 				got = append(got, n.Path+": "+n.Text)
+			}
+			for _, p := range st.Suggestions {
+				got = append(got, fmt.Sprintf("services.%s.ports: not opened: %s %d to container port %d: %s", p.Service, strings.ToUpper(p.Protocol), p.Published, p.ContainerPort, p.Why))
 			}
 			if c.kind == "noted" && len(got) == 0 {
 				t.Errorf("%s/%s: accepted without effect and without a word", c.key, c.name)
@@ -279,7 +290,7 @@ func TestConformanceSupportPage(t *testing.T) {
 		"<!-- Made from internal/compose/conformance/testdata by `go test ./internal/compose -run Conformance -update`. Do not edit. -->\n\n" +
 		"ServerDock reads an allowlist of the [Compose specification](https://github.com/compose-spec/compose-spec). " +
 		"A file with a key that is refused is not deployed, and the message names the place.\n\n" +
-		"- **works**: it does what the file says; words, where there are some, say how.\n- **noted**: accepted, without effect; the check says so in these words.\n- **refused**: not deployed, with these words.\n\n" +
+		"- **works**: it does what the file says; words, where there are some, say how.\n- **suggested**: accepted, and a port of it is not opened by itself: a person opens it on the Ports card, or does not.\n- **noted**: accepted, without effect; the check says so in these words.\n- **refused**: not deployed, with these words.\n\n" +
 		"A key below a refused one is not listed.\n\n" +
 		"| Key | Case | Result | Words |\n|---|---|---|---|\n")
 	for _, c := range readCases(t) {

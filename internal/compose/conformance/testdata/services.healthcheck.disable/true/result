@@ -1,2 +1,2 @@
 works
-services.web.healthcheck.disable: no effect: a deploy waits for a health check only when the file gives one
+services.web.healthcheck.disable: the check is turned off: a deploy does not wait for it

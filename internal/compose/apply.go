@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -200,10 +201,11 @@ func (sp *stackPlan) sum(project string) (string, error) {
 		F, P    state
 		Last    *applied
 		EnvBase int
+		Unset   map[string][]string
 	}
 	list := make([]one, len(sp.services))
 	for i, s := range sp.services {
-		list[i] = one{s.svc.Name, s.exists, s.built, s.f, s.p, s.last, s.envBase}
+		list[i] = one{s.svc.Name, s.exists, s.built, s.f, s.p, s.last, s.envBase, s.svc.Unset}
 	}
 	b, err := json.Marshal(struct {
 		Project string
@@ -313,6 +315,7 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 		one.p = appState(so, env.Vars, values)
 		one.built = r.git || so.ImageRef == ""
 		one.changes = compare(one.f, one.p, one.last)
+		keepUnset(one.changes, one.p, svc.Unset)
 		if one.built && len(one.changes) > 0 {
 			c := Change{Setting: "source", Kind: KindConflict, Options: []string{UseKeep},
 				Note: "this service is built from Git or an upload: a file cannot replace it, so nothing of it is changed"}
@@ -328,11 +331,20 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 		}
 	}
 	slices.Sort(sp.kept)
-	taken, err := takenPorts(ctx, d, project, listed)
+	owners, err := takenPorts(ctx, d)
 	if err != nil {
 		return nil, err
 	}
+	taken := map[string]bool{}
+	for port, owner := range owners {
+		if of, name, _ := strings.Cut(owner, "/"); of != project || !listed[name] {
+			taken[port] = true
+		}
+	}
 	st.Suggestions = suggest(st.Services, taken)
+	if problems := sp.problems(project, owners); len(problems) > 0 {
+		return nil, &Error{Problems: problems}
+	}
 	sp.digest, err = sp.sum(project)
 	return sp, err
 }
@@ -376,11 +388,12 @@ func (sp *stackPlan) questions(choices []Choice) (map[string]string, error) {
 	asked := 0
 	for _, s := range sp.services {
 		for _, c := range s.changes {
-			if c.Kind != KindConflict {
+			if len(c.Options) == 0 {
 				continue
 			}
 			use, ok := answer[s.svc.Name+"\x00"+c.Setting]
 			switch {
+			case !ok && c.Kind != KindConflict: // the app's stays without a word
 			case !ok:
 				open = append(open, s.svc.Name+" "+c.Setting)
 			case !slices.Contains(c.Options, use):
@@ -408,6 +421,10 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
 	sp, err := comparePlan(ctx, d, c, in.Project, st, in.WebPorts)
+	var refused *Error
+	if errors.As(err, &refused) {
+		return DeployOut{}, actions.InvalidInput("%v", refused)
+	}
 	if err != nil {
 		return DeployOut{}, err
 	}
@@ -458,11 +475,19 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 			err = save(name, applied{Complete: true, Vals: one.f})
 		default:
 			err = applyService(s, in.Project, one, use, &ds)
+			kept := toRecord(one.f, one.p, one.last, one.svc.Unset, use)
 			if err == nil {
-				err = save(name, applied{Complete: true, Vals: one.f})
+				err = save(name, kept)
 				deploys = append(deploys, len(out.Services))
 			} else if len(s.saved) > 0 {
-				if serr := save(name, record(one.last, one.f, s.saved)); serr != nil {
+				part := record(one.last, kept.Vals, s.saved)
+				for _, k := range kept.Unknown {
+					if !slices.Contains(part.Unknown, k) {
+						delete(part.Vals, k)
+						part.Unknown = append(part.Unknown, k)
+					}
+				}
+				if serr := save(name, part); serr != nil {
 					err = errors.Join(err, serr)
 				}
 			}
@@ -545,10 +570,21 @@ func partial(err error, out DeployOut, at string, cur DeployedService) error {
 	if len(cur.Changes) > 0 {
 		done = append(done, at+" ("+strings.Join(cur.Changes, ", ")+")")
 	}
+	var queued []string
+	for _, d := range out.Services {
+		if d.Job != 0 {
+			queued = append(queued, d.Service)
+		}
+	}
 	msg := fmt.Sprintf("%s: %v", at, userText(err))
 	if len(done) > 0 {
 		msg += ". Already saved: " + strings.Join(done, "; ")
-	} else {
+	}
+	if len(queued) > 0 {
+		msg += ". Already queued to deploy: " + strings.Join(queued, ", ")
+	}
+	nothing := len(done) == 0 && len(queued) == 0
+	if nothing {
 		msg += ". Nothing was changed"
 	}
 	kind := actions.ErrConflict
@@ -560,7 +596,7 @@ func partial(err error, out DeployOut, at string, cur DeployedService) error {
 	}
 	if kind == actions.ErrDenied {
 		var de *actions.DeniedError
-		if errors.As(err, &de) && len(done) == 0 {
+		if errors.As(err, &de) && nothing {
 			return err // nothing done: the refusal as it is (mfa_required and the like)
 		}
 		kind = actions.ErrConflict
@@ -671,16 +707,20 @@ func applyService(s *stepper, project string, one *servicePlan, use func(string)
 		upd["stop_grace_s"], updated = num(t[sGrace]), append(updated, sGrace)
 	}
 	// The wait of the deploy follows the check, so a changed check sets it too.
-	if differ(t, p, sHealth) || t[sHealth] == deploy.HealthContainer && differ(t, p, sCheck) {
+	if differ(t, p, sHealth, sTimeout) || t[sHealth] == deploy.HealthContainer && differ(t, p, sCheck) {
 		h := map[string]any{"kind": t[sHealth]}
 		if t[sHealth] == "" {
 			h["kind"] = defaultHealth(t[sPort] != "")
 		}
 		if check := valueCheck(t[sCheck]); check != nil && t[sHealth] == deploy.HealthContainer {
-			// The deploy waits for as long as the check may take to say "healthy".
+			// The deploy waits for as long as the check may take to say "healthy", or for as
+			// long as was chosen on the service page and kept.
 			h["timeout_s"] = gateS(*check)
+			if t[sTimeout] != "" {
+				h["timeout_s"] = num(t[sTimeout])
+			}
 		}
-		upd["health"], updated = h, append(updated, sHealth)
+		upd["health"], updated = h, append(updated, sHealth, sTimeout)
 	}
 	if len(updated) > 0 {
 		if err := s.change("services.update", upd, updated...); err != nil {
@@ -767,32 +807,80 @@ func pickWeb(svc *Service, last *applied, web []WebPort) error {
 	return nil
 }
 
-// takenPorts are the server's ports that are not this file's to have: ServerDock's own, every
-// forwarded one, and the public port of every service the file does not list. What other
-// programs on the server use is not known.
-func takenPorts(ctx context.Context, d Deps, project string, listed map[string]bool) (map[string]bool, error) {
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT 'tcp', s.public_port, p.name, s.name FROM services s JOIN projects p ON p.id = s.project_id
+// takenPorts are the server's ports that are in use, as "tcp/80", each with the service
+// that has it, or "" for ServerDock's own and forwarded ones. What other programs on the
+// server use is not known.
+func takenPorts(ctx context.Context, d Deps) (map[string]string, error) {
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT 'tcp', s.public_port, p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id
 		WHERE s.public_port IS NOT NULL
-		UNION ALL SELECT f.proto, f.public_port, '', '' FROM port_forwards f`)
+		UNION ALL SELECT f.proto, f.public_port, '' FROM port_forwards f`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]bool{}
+	out := map[string]string{}
 	for _, port := range d.ReservedPorts {
-		out[fmt.Sprintf("tcp/%d", port)], out[fmt.Sprintf("udp/%d", port)] = true, true
+		out[fmt.Sprintf("tcp/%d", port)], out[fmt.Sprintf("udp/%d", port)] = "", ""
 	}
 	for rows.Next() {
-		var proto, of, name string
+		var proto, owner string
 		var port int
-		if err := rows.Scan(&proto, &port, &of, &name); err != nil {
+		if err := rows.Scan(&proto, &port, &owner); err != nil {
 			return nil, err
 		}
-		if of != project || !listed[name] {
-			out[fmt.Sprintf("%s/%d", proto, port)] = true
-		}
+		out[fmt.Sprintf("%s/%d", proto, port)] = owner
 	}
 	return out, rows.Err()
+}
+
+// secretName is what the web's environment import takes for a secret by its name.
+var secretName = regexp.MustCompile(`(?i)PASS|SECRET|TOKEN|KEY|CREDENTIAL|PRIVATE|DSN|DATABASE_URL|REDIS_URL`)
+
+// problems are what would stop an apply or leave an app without a secret it needs: said
+// by the check, before anything is saved. A web port that is taken is one; where the person
+// chooses between the app and the file, the file is then not offered.
+func (sp *stackPlan) problems(project string, owners map[string]string) []Problem {
+	var out []Problem
+	claimed := map[string]string{}
+	for _, s := range sp.services {
+		name := s.svc.Name
+		if s.leftOut() || s.built {
+			continue
+		}
+		for _, k := range slices.Sorted(maps.Keys(s.svc.Unset)) {
+			env, ok := strings.CutPrefix(k, sEnv)
+			if !ok || s.p[k] != "" {
+				continue
+			}
+			for _, v := range slices.Compact(slices.Sorted(slices.Values(s.svc.Unset[k]))) {
+				if secretName.MatchString(v) || secretName.MatchString(env) {
+					out = append(out, Problem{Path: "variables." + clip(v, 60), Reason: fmt.Sprintf("no value was given, and %s of %s looks like a secret: give it a value", clip(env, 60), name)})
+				}
+			}
+		}
+		port := s.f[sPublic]
+		if port == "" {
+			continue
+		}
+		ref := project + "/" + name
+		owner, used := owners["tcp/"+port]
+		if other, ok := claimed[port]; ok {
+			owner, used = other, true
+		}
+		claimed[port] = ref
+		if !used || owner == ref {
+			continue
+		}
+		why := fmt.Sprintf("port %s is in use on this server", port)
+		i := slices.IndexFunc(s.changes, func(c Change) bool { return c.Setting == sPublic })
+		switch {
+		case !s.exists || i >= 0 && s.changes[i].Kind == KindChange:
+			out = append(out, Problem{Path: "services." + name + ".ports", Reason: why + ": choose another"})
+		case i >= 0 && s.changes[i].Kind == KindConflict:
+			s.changes[i].Options, s.changes[i].Note = []string{UseKeep}, why
+		}
+	}
+	return out
 }
 
 // gateS is the wait of a deploy for a check: the time it may take to give up, at least one

@@ -1,1 +1,2 @@
-works
+suggested
+services.web.ports: not opened: TCP 8081 to container port 80: a port bound to one address is not opened by itself

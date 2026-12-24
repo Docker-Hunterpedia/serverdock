@@ -1,1 +1,2 @@
-works
+suggested
+services.web.ports: not opened: UDP 53 to container port 53: ports below 1024 cannot be opened for an app

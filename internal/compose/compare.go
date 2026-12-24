@@ -45,6 +45,8 @@ const (
 	// sHealth is what a deploy waits for: "container", a kind chosen on the service page,
 	// or "" for the default.
 	sHealth = "health"
+	// sTimeout is how long a deploy waits for the check: the file's follows from its check.
+	sTimeout = "health_timeout_s"
 	// sService is not a setting: it asks about a service that was applied and is gone.
 	sService = "service"
 )
@@ -57,12 +59,15 @@ const defaultGraceS = 10
 type applied struct {
 	Complete bool  `json:"complete,omitempty"`
 	Vals     state `json:"vals,omitempty"`
+	// Unknown are settings a missing variable went into: what the file said of them was
+	// never seen.
+	Unknown []string `json:"unknown,omitempty"`
 	// LeftOut: the person chose not to create the deleted service again.
 	LeftOut bool `json:"left_out,omitempty"`
 }
 
 func (a *applied) lookup(key string) (string, bool) {
-	if a == nil {
+	if a == nil || slices.Contains(a.Unknown, key) {
 		return "", false
 	}
 	v, ok := a.Vals[key]
@@ -186,7 +191,7 @@ func fileState(s Service) state {
 	setRun(f, s.Entrypoint, s.User, s.WorkingDir, s.Init, s.ShmMB, s.Healthcheck)
 	f[sReplicas] = copies(s.Replicas)
 	if s.Healthcheck != nil {
-		f[sHealth] = deploy.HealthContainer
+		f[sHealth], f[sTimeout] = deploy.HealthContainer, itoa(gateS(*s.Healthcheck))
 	}
 	return f
 }
@@ -224,6 +229,9 @@ func appState(so deploy.ServiceOut, vars []deploy.EnvVarOut, values map[string]s
 	if so.Health.Kind != defaultHealth(so.ContainerPort != nil) {
 		p[sHealth] = so.Health.Kind
 	}
+	if so.Health.Kind == deploy.HealthContainer {
+		p[sTimeout] = itoa(so.Health.TimeoutS)
+	}
 	return p
 }
 
@@ -256,8 +264,41 @@ type Change struct {
 	App     string   `json:"app" doc:"the value the app has now; empty: not set"`
 	File    string   `json:"file" doc:"the file's value; empty: not set"`
 	Secret  bool     `json:"secret,omitempty" doc:"the values differ and are not shown"`
-	Options []string `json:"options,omitempty" doc:"of a conflict: keep, file (of \"service\": keep leaves it out, file creates it again, empty)"`
+	Options []string `json:"options,omitempty" doc:"keep, file: a conflict needs one of them; a kept setting that has them keeps the app's unless file is chosen (of \"service\": keep leaves it out, file creates it again, empty)"`
 	Note    string   `json:"note,omitempty"`
+}
+
+const noValue = "no value was given; the app keeps its own"
+
+// keepUnset makes every change that only comes from a variable without a value keep what the
+// app has; emptying it is a choice.
+func keepUnset(changes []Change, p state, unset map[string][]string) {
+	for i, c := range changes {
+		if _, lacks := unset[c.Setting]; lacks && p[c.Setting] != "" && !(c.Kind == KindKeep && c.Options == nil && c.Setting != sPort) {
+			changes[i].Kind, changes[i].Options, changes[i].Note = KindKeep, []string{UseKeep, UseFile}, noValue
+		}
+	}
+}
+
+// toRecord is what the last applied record gets for a service: the file's values, but for a
+// setting a missing variable went into and the app kept, what the record had, or nothing
+// known.
+func toRecord(f, p state, last *applied, unset map[string][]string, choice func(string) string) applied {
+	out := applied{Complete: true, Vals: maps.Clone(f)}
+	for _, k := range slices.Sorted(maps.Keys(unset)) {
+		if p[k] == "" || choice(k) == UseFile {
+			continue
+		}
+		if v, ok := last.lookup(k); !ok {
+			out.Unknown = append(out.Unknown, k)
+			delete(out.Vals, k)
+		} else if v == "" {
+			delete(out.Vals, k)
+		} else {
+			out.Vals[k] = v
+		}
+	}
+	return out
 }
 
 func shown(key, v string) string { return clip(words(key, v), maxShown) }
@@ -312,8 +353,6 @@ func words(key, v string) string {
 			line = strings.Join(h.Command, " ")
 		}
 		return fmt.Sprintf("%s (every %ds, timeout %ds, %d retries, start period %ds)", line, h.IntervalS, h.TimeoutS, h.Retries, h.StartPeriodS)
-	case key == sCommand || key == sEntrypoint:
-		return strings.Join(valueArgv(v), " ")
 	}
 	return v
 }
@@ -329,6 +368,12 @@ func change(key, kind, p, f string, secret bool) Change {
 	}
 	if secret {
 		c.Secret, c.Note = true, "the value differs"
+		switch {
+		case p == "":
+			c.Note = "not set on the app"
+		case f == "":
+			c.Note = "not set in the file"
+		}
 	} else {
 		c.App, c.File = apart(key, p, f)
 	}
@@ -353,6 +398,9 @@ func compare(f, p state, l *applied) []Change {
 		if fv == pv || k == sHealth && fv == "" && pv != deploy.HealthContainer {
 			continue // a check chosen on the service page is not the file's to take away
 		}
+		if k == sTimeout && (fv == "" || pv == "") {
+			continue // without a check on both sides there is one wait to compare: none
+		}
 		lv, known := l.lookup(k)
 		kind := KindConflict
 		switch {
@@ -376,7 +424,9 @@ func compare(f, p state, l *applied) []Change {
 		if k == sPort && fv == "" && kind != KindKeep {
 			c.Kind, c.Options, c.Note = KindKeep, nil, "a Compose file cannot take a port away: it stays"
 		}
-		if k == sReplicas && atLeastOne(fv) > atLeastOne(pv) {
+		// The copies of an app that exists are never raised, but for those no apply has set
+		// yet: a first apply that failed before them.
+		if k == sReplicas && atLeastOne(fv) > atLeastOne(pv) && known {
 			c.Kind, c.Options, c.Note = KindKeep, nil, "a file never raises the copies of an app that exists: change them on the service page"
 		}
 		if strings.HasPrefix(k, sVolume) && pv != "" && c.Kind != KindKeep {
@@ -409,7 +459,7 @@ func newer(a, b string) bool {
 func target(f, p state, changes []Change, choice func(setting string) string) state {
 	t := maps.Clone(p)
 	for _, c := range changes {
-		if c.Kind == KindChange || c.Kind == KindConflict && choice(c.Setting) == UseFile {
+		if c.Kind == KindChange || len(c.Options) > 0 && choice(c.Setting) == UseFile {
 			if v := f[c.Setting]; v != "" {
 				t[c.Setting] = v
 			} else {
@@ -442,6 +492,13 @@ func differ(a, b state, settings ...string) bool {
 // them. Without all settings saved, a setting that is not recorded stays unknown.
 func record(old *applied, f state, saved []string) applied {
 	out := applied{Vals: state{}}
+	if old != nil {
+		for _, k := range old.Unknown {
+			if !differ(state{k: "x"}, state{}, saved...) {
+				out.Unknown = append(out.Unknown, k)
+			}
+		}
+	}
 	if old != nil {
 		out.Complete, out.Vals = old.Complete, maps.Clone(old.Vals)
 		if out.Vals == nil {

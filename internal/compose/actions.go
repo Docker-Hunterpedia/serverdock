@@ -242,6 +242,11 @@ func Check(ctx context.Context, d Deps, c actions.Call, in StackIn) (CheckOut, e
 		return out, nil
 	}
 	sp, err := comparePlan(ctx, d, c, in.Project, st, in.WebPorts)
+	var refused *Error
+	if errors.As(err, &refused) {
+		out.Problems = refused.Problems
+		return out, nil
+	}
 	if err != nil {
 		return out, err
 	}

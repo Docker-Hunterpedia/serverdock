@@ -67,11 +67,13 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 		return svc, false
 	}
 	before := len(l.problems)
+	l.unset = map[string][]string{}
 	var expose []int
 	var health *yaml.Node
 	for _, p := range ps {
 		key, path := p[0].Value, base+"."+p[0].Value
 		v := p[1]
+		used := len(l.ip.missing)
 		switch key {
 		case "image":
 			if s, ok := l.plain(path, v); ok {
@@ -192,6 +194,9 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 				l.bad(path, "not supported by ServerDock")
 			}
 		}
+		if key != "environment" { // it says which variable went into which entry itself
+			l.lacks(l.ip.missing[used:], keySettings[key]...)
+		}
 	}
 	if svc.Image == "" {
 		if !slices.ContainsFunc(ps, func(p [2]*yaml.Node) bool { return p[0].Value == "build" }) {
@@ -226,7 +231,19 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 		}
 	}
 	if health != nil {
+		used := len(l.ip.missing)
 		svc.Healthcheck = l.healthcheck(base+".healthcheck", health)
+		l.lacks(l.ip.missing[used:], sCheck)
+	}
+	// Every mount of the service: which of them a volumes entry names is not kept apart.
+	if names, ok := l.unset[sVolume]; ok {
+		delete(l.unset, sVolume)
+		for _, v := range svc.Volumes {
+			l.unset[sVolume+v.Target] = names
+		}
+	}
+	if len(l.unset) > 0 {
+		svc.Unset = l.unset
 	}
 	if len(svc.Env) > policy.MaxEnvVars {
 		l.bad(base+".environment", "at most %d variables", policy.MaxEnvVars)
@@ -258,6 +275,24 @@ func (l *loader) restart(path, s string) {
 		l.note(path, "ServerDock starts it again when it ends, also after a success and with no limit: %s", oneTime)
 	default:
 		l.bad(path, "not a restart rule: use no, always, on-failure or unless-stopped")
+	}
+}
+
+// keySettings are the settings of the comparison a service key decides.
+var keySettings = map[string][]string{
+	"image": {sImage}, "command": {sCommand}, "entrypoint": {sEntrypoint}, "user": {sUser}, "working_dir": {sWorkdir},
+	"init": {sInit}, "shm_size": {sShm}, "ports": {sPort, sPublic}, "expose": {sPort}, "volumes": {sVolume},
+	"mem_limit": {sMemory}, "cpus": {sCPUs}, "deploy": {sMemory, sCPUs, sReplicas}, "stop_grace_period": {sGrace},
+	"security_opt": {sNNP},
+}
+
+// lacks notes that the variables names, which have no value, went into these settings.
+func (l *loader) lacks(names []string, settings ...string) {
+	if len(names) == 0 {
+		return
+	}
+	for _, s := range settings {
+		l.unset[s] = append(l.unset[s], names...)
 	}
 }
 
@@ -341,6 +376,8 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 			// it from the shell; ServerDock never reads its own environment).
 			v, ok := l.ip.vars[name]
 			if !ok {
+				l.ip.missing = append(l.ip.missing, name)
+				l.lacks([]string{name}, sEnv+name)
 				return
 			}
 			value, secret = v.Value, v.Secret
@@ -358,7 +395,9 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 			return nil
 		}
 		for _, p := range ps {
+			used := len(l.ip.missing)
 			v, sec, ok := l.scalar(path+"."+p[0].Value, p[1])
+			l.lacks(l.ip.missing[used:], sEnv+p[0].Value)
 			if !ok {
 				continue
 			}
@@ -368,7 +407,9 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 	case yaml.SequenceNode:
 		for i, c := range n.Content {
 			p := fmt.Sprintf("%s[%d]", path, i)
+			used := len(l.ip.missing)
 			s, sec, ok := l.scalar(p, c)
+			lacking := l.ip.missing[used:]
 			if !ok {
 				continue
 			}
@@ -378,6 +419,7 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 				continue
 			}
 			name, value, has := strings.Cut(s, "=")
+			l.lacks(lacking, sEnv+name)
 			add(p, name, value, sec, has)
 		}
 	default:
@@ -989,14 +1031,13 @@ func (l *loader) healthcheck(path string, n *yaml.Node) *policy.HealthCheck {
 	}
 	const unused = "no effect: a deploy waits for a health check only when the file gives one"
 	var h policy.HealthCheck
-	off, hasTest := false, false
+	off, hasTest, disabled := false, false, ""
 	for _, p := range ps {
 		kp, v := path+"."+p[0].Value, p[1]
 		switch p[0].Value {
 		case "disable":
 			if l.boolean(kp, v) {
-				off = true
-				l.note(kp, unused)
+				off, disabled = true, kp
 			} else {
 				l.note(kp, "false is what a check is without it")
 			}
@@ -1050,6 +1091,12 @@ func (l *loader) healthcheck(path string, n *yaml.Node) *policy.HealthCheck {
 		default:
 			l.bad(kp, "not supported by ServerDock")
 		}
+	}
+	switch {
+	case disabled != "" && hasTest:
+		l.note(disabled, "the check is turned off: a deploy does not wait for it")
+	case disabled != "":
+		l.note(disabled, unused)
 	}
 	if off {
 		return nil

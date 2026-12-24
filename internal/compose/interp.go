@@ -22,6 +22,8 @@ type interpolator struct {
 	vars  map[string]Var
 	spent int // bytes read and written by every expansion, against maxText
 	depth int // ${ within ${, against maxNesting
+	// missing are the names used with no value and no default, once per use.
+	missing []string
 }
 
 func newInterpolator(vars []Var) *interpolator {
@@ -89,6 +91,8 @@ func (ip *interpolator) expand(s string) (string, bool, error) {
 			if ok {
 				b.WriteString(v.Value)
 				secret = secret || v.Secret
+			} else {
+				ip.missing = append(ip.missing, s[i+1:j])
 			}
 			i = j
 		default:
@@ -152,6 +156,7 @@ func (ip *interpolator) braced(expr string) (string, bool, error) {
 	switch op {
 	case "":
 		if !set {
+			ip.missing = append(ip.missing, name)
 			return "", false, nil
 		}
 		return v.Value, v.Secret, nil

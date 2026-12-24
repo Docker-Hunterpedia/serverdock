@@ -5,6 +5,7 @@
 ServerDock reads an allowlist of the [Compose specification](https://github.com/compose-spec/compose-spec). A file with a key that is refused is not deployed, and the message names the place.
 
 - **works**: it does what the file says; words, where there are some, say how.
+- **suggested**: accepted, and a port of it is not opened by itself: a person opens it on the Ports card, or does not.
 - **noted**: accepted, without effect; the check says so in these words.
 - **refused**: not deployed, with these words.
 
@@ -100,7 +101,7 @@ A key below a refused one is not listed.
 | `services.healthcheck` | none | noted | services.web.healthcheck.test: no effect: a deploy waits for a health check only when the file gives one |
 | `services.healthcheck` | shell | works |  |
 | `services.healthcheck` | too-slow | noted | services.web.healthcheck: not set, and the deploy does not wait for it: its interval and timeout need 635s, and a deploy waits at most 600s |
-| `services.healthcheck.disable` | true | works | services.web.healthcheck.disable: no effect: a deploy waits for a health check only when the file gives one |
+| `services.healthcheck.disable` | true | works | services.web.healthcheck.disable: the check is turned off: a deploy does not wait for it |
 | `services.healthcheck.interval` | ok | works |  |
 | `services.healthcheck.interval` | short | works | services.web.healthcheck.interval: raised to 10s: a check runs no more often |
 | `services.healthcheck.retries` | ok | works |  |
@@ -146,21 +147,21 @@ A key below a refused one is not listed.
 | `services.pid` | refused | refused | services.web.pid: a service cannot share the host's or another container's process namespace |
 | `services.pids_limit` | refused | refused | services.web.pids_limit: not supported by ServerDock |
 | `services.platform` | refused | refused | services.web.platform: not supported by ServerDock |
-| `services.ports` | host-address | works |  |
-| `services.ports` | privileged | works |  |
+| `services.ports` | host-address | suggested | services.web.ports: not opened: TCP 8081 to container port 80: a port bound to one address is not opened by itself |
+| `services.ports` | privileged | suggested | services.web.ports: not opened: TCP 22 to container port 22: ports below 1024 cannot be opened for an app; the web address still serves it through a domain |
 | `services.ports` | published | works |  |
 | `services.ports` | range | refused | services.web.ports[0]: port ranges are not supported |
-| `services.ports` | two | works |  |
-| `services.ports` | udp | works |  |
+| `services.ports` | two | suggested | services.web.ports: not opened: TCP 8443 to container port 443: a service has one web port: this one is opened by a person |
+| `services.ports` | udp | suggested | services.web.ports: not opened: UDP 53 to container port 53: ports below 1024 cannot be opened for an app |
 | `services.ports.app_protocol` | ok | noted | services.web.ports[0].app_protocol: no effect: a label for people |
-| `services.ports.host_ip` | ok | works |  |
+| `services.ports.host_ip` | ok | suggested | services.web.ports: not opened: TCP 8081 to container port 80: a port bound to one address is not opened by itself |
 | `services.ports.mode` | host | noted | services.web.ports[0].mode: no effect: this server has no cluster |
 | `services.ports.mode` | ingress | noted | services.web.ports[0].mode: no effect: this server has no cluster |
 | `services.ports.mode` | other | refused | services.web.ports[0].mode: not supported |
 | `services.ports.name` | ok | noted | services.web.ports[0].name: no effect: a label for people |
 | `services.ports.protocol` | sctp | refused | services.web.ports[0].protocol: only TCP and UDP ports are supported |
 | `services.ports.protocol` | tcp | noted | services.web.ports[0].protocol: TCP is what a port is without it |
-| `services.ports.protocol` | udp | works |  |
+| `services.ports.protocol` | udp | suggested | services.web.ports: not opened: UDP 8053 to container port 53: a UDP port is opened by a person |
 | `services.ports.published` | ok | works |  |
 | `services.ports.target` | ok | works |  |
 | `services.post_start` | refused | refused | services.web.post_start: not supported by ServerDock |
