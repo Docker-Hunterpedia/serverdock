@@ -2,6 +2,7 @@ package templates
 
 import (
 	"io/fs"
+	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -23,7 +24,7 @@ func TestTheCatalogLoads(t *testing.T) {
 			}
 		}
 	}
-	if strings.Join(ids, " ") != "umami uptime-kuma vaultwarden" {
+	if strings.Join(ids, " ") != "actual listmonk uptime-kuma vaultwarden wordpress" {
 		t.Errorf("templates: %v", ids)
 	}
 }
@@ -31,7 +32,7 @@ func TestTheCatalogLoads(t *testing.T) {
 // Each mistake a contribution can make is refused.
 func TestAWrongTemplateIsRefused(t *testing.T) {
 	read := func(name string) string {
-		b, err := fs.ReadFile(catalogfiles.FS, name)
+		b, err := fs.ReadFile(folders(t), name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -64,5 +65,47 @@ func TestAWrongTemplateIsRefused(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// folders is every template of the repository, the ones that are not in the binary too: a
+// digest that is not known yet stands as zeros.
+func folders(t *testing.T) fstest.MapFS {
+	t.Helper()
+	disk, out := os.DirFS("../../templates"), fstest.MapFS{}
+	if err := fs.WalkDir(disk, ".", func(path string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() || path == "embed.go" || path == "LICENSE" {
+			return err
+		}
+		data, err := fs.ReadFile(disk, path)
+		out[path] = &fstest.MapFile{Data: data}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lock := string(out["images.lock"].Data)
+	for _, image := range []string{"binwiederhier/ntfy:v2.39.0", "binwiederhier/ntfy:v2.38.0",
+		"docker.gitea.com/gitea:1.27.1-rootless", "docker.gitea.com/gitea:1.27.0-rootless"} {
+		if strings.Contains(lock, image) {
+			t.Fatalf("%s is locked now: put its template into the binary", image)
+		}
+		lock += `"` + image + `" = "sha256:` + strings.Repeat("0", 64) + `"` + "\n"
+	}
+	out["images.lock"] = &fstest.MapFile{Data: []byte(lock)}
+	return out
+}
+
+// All eight templates read as the installer reads them, ready or not.
+func TestEveryTemplateOfTheRepositoryReads(t *testing.T) {
+	all, err := Catalog(folders(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, tmpl := range all {
+		ids = append(ids, tmpl.ID)
+	}
+	if got := strings.Join(ids, " "); got != "actual gitea listmonk ntfy umami uptime-kuma vaultwarden wordpress" {
+		t.Errorf("templates: %s", got)
 	}
 }

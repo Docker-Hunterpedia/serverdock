@@ -1,0 +1,35 @@
+name     = "listmonk"
+version  = "1"
+summary  = "Newsletters and mailing lists"
+homepage = "https://listmonk.app"
+source   = "https://github.com/knadh/listmonk"
+licence  = "AGPL-3.0"
+docs = [
+  "https://github.com/knadh/listmonk/blob/v6.2.0/README.md",
+  "https://github.com/knadh/listmonk/blob/v6.2.0/docker-compose.yml",
+  "https://github.com/knadh/listmonk/blob/v6.2.0/LICENSE",
+]
+web = { service = "listmonk", port = 9000 }
+
+[first_account]
+kind = "generated"
+note = "Sign in as admin. The password is the secret variable LISTMONK_ADMIN_PASSWORD of the listmonk service. Set the media folder to /listmonk/uploads in the settings."
+
+[[database]]
+service = "db"
+engine  = "postgres"
+
+[[variable]]
+name     = "DB_PASSWORD"
+generate = 24
+
+[[variable]]
+name     = "ADMIN_PASSWORD"
+generate = 16
+
+[check]
+path   = "/health"
+status = 200
+
+[test]
+from = { listmonk = "v6.1.0" }

@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
@@ -68,8 +69,11 @@ func (in InstallIn) Validate() error {
 	if err := policy.ValidateName(in.Project); err != nil {
 		return fmt.Errorf("project: %w", err)
 	}
-	if len(in.Domain) > 253 {
-		return errors.New("domain: too long")
+	// Before anything is made: a name that domains.add refuses would leave half an install.
+	if in.Domain != "" {
+		if _, err := domains.ParseDomainName(in.Domain); err != nil {
+			return errors.New("domain: the domain name isn't valid")
+		}
 	}
 	if (in.LoginUser == "") != (in.LoginPassword == "") {
 		return errors.New("login_user and login_password: give both or neither")

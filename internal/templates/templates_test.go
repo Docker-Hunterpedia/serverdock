@@ -24,7 +24,6 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
-	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
 )
 
 type nopProxy struct{}
@@ -62,7 +61,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	g := &rig{files: &swapFS{catalogfiles.FS}, t: t, st: st, log: &bytes.Buffer{}}
+	g := &rig{files: &swapFS{folders(t)}, t: t, st: st, log: &bytes.Buffer{}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	al, err := audit.New(st, log)
 	if err != nil {
@@ -187,6 +186,7 @@ func TestInstallWithADomainPutsALoginInFront(t *testing.T) {
 	g.refused("templates.install", m{"template": "vaultwarden", "project": "vw"}, "needs HTTPS")
 	g.refused("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com"}, "site login")
 	g.refused("templates.install", m{"template": "nothing", "project": "vw"}, "no template")
+	g.refused("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.test", "login_user": "owner", "login_password": login}, "domain name isn't valid")
 	var n int
 	if err := g.st.R.QueryRow(`SELECT COUNT(*) FROM projects`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("a refused install made something: %d %v", n, err)
@@ -259,7 +259,7 @@ func TestInstallDeploysTheTestedImages(t *testing.T) {
 	if len(out.Services) != 2 || out.Services[0].Job == 0 || out.Services[1].Job == 0 || out.Account != "unclaimed" {
 		t.Fatalf("%+v", out)
 	}
-	tmpl, err := Deps{Files: catalogfiles.FS}.find("umami")
+	tmpl, err := Deps{Files: folders(t)}.find("umami")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,17 +294,7 @@ func TestClaimedWaitsForTheDeploy(t *testing.T) {
 // edited is the catalog with some of its files changed.
 func edited(t *testing.T, changes ...[3]string) fstest.MapFS {
 	t.Helper()
-	out := fstest.MapFS{}
-	if err := fs.WalkDir(catalogfiles.FS, ".", func(path string, e fs.DirEntry, err error) error {
-		if err != nil || e.IsDir() {
-			return err
-		}
-		data, err := fs.ReadFile(catalogfiles.FS, path)
-		out[path] = &fstest.MapFile{Data: data}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	out := folders(t)
 	for _, c := range changes {
 		text := string(out[c[0]].Data)
 		if !strings.Contains(text, c[1]) {
@@ -337,7 +327,7 @@ func TestUpdateKeepsThePasswordsAndTakesTheTestedImage(t *testing.T) {
 		[3]string{"umami/template.toml", `umami = "3.4.1"`, `umami = "3.5.1"`})
 	g.must("templates.install", m{"template": "umami", "project": "stats"})
 	before := g.secrets("stats/umami")
-	g.files.FS = catalogfiles.FS
+	g.files.FS = folders(t)
 	g.refused("templates.update_check", m{"project": "stats"}, "claim it")
 	g.must("templates.claimed", m{"project": "stats"})
 
@@ -405,5 +395,38 @@ func TestUpdateRefusesANewDatabaseMajorVersion(t *testing.T) {
 	var image string
 	if err := g.st.R.QueryRow(`SELECT image_ref FROM services WHERE name = 'db'`).Scan(&image); err != nil || image != "postgres:17.6-alpine" {
 		t.Fatal(image, err)
+	}
+}
+
+// Every template installs, deploys and has its databases recorded.
+func TestEveryTemplateInstalls(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	all, err := Catalog(g.files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tmpl := range all {
+		in := m{"template": tmpl.ID, "project": tmpl.ID, "deploy": true}
+		if tmpl.Needs.HTTPS {
+			in["domain"] = tmpl.ID + ".example.com"
+			if tmpl.FirstAccount.Kind != AccountGenerated {
+				in["login_user"], in["login_password"] = "owner", login
+			}
+		}
+		res, err := g.call("templates.install", in)
+		if err != nil {
+			t.Errorf("%s: %v", tmpl.ID, err)
+			continue
+		}
+		for _, s := range res.(InstallOut).Services {
+			if s.Job == 0 {
+				t.Errorf("%s: %s was not deployed: %s", tmpl.ID, s.Service, s.Note)
+			}
+		}
+		var n int
+		if err := g.st.R.QueryRow(`SELECT COUNT(*) FROM databases x JOIN services s ON s.id = x.service_id JOIN projects p ON p.id = s.project_id WHERE p.name = ?`, tmpl.ID).Scan(&n); err != nil || n != len(tmpl.Databases) {
+			t.Errorf("%s: %d databases recorded, %v", tmpl.ID, n, err)
+		}
 	}
 }
