@@ -109,7 +109,7 @@ They are checked when saved, when queued and at the `check` stage. An install ab
 
 ### Names and addresses
 
-- Container 1 keeps today's name; container *k* ≥ 2 ends in `-i<k>`. An older agent refuses that name (`agentops/handlers.go`), hence `instances/1`. There is no new label.
+- Container 1 keeps today's name; container *k* ≥ 2 ends in `-i<k>`. An older agent refuses that name (`agentops/handlers.go`), hence `instances/1`. A container of an extra process carries one label more, `io.serverdock.process` with the process's name; images may not set it.
 - `deploys.ip` stays container 1's address, so its readers work. All addresses are in `deploy_instances`.
 
 ### Load balancing

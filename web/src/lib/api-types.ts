@@ -4613,7 +4613,7 @@ export interface components {
                 count?: number;
                 /** @description deploy only: deploy, redeploy or rollback */
                 deploy_kind?: string;
-                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed */
+                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed */
                 kind: string;
                 /** @description deploy only: the deploy's number */
                 number?: number;
@@ -9300,6 +9300,8 @@ export interface components {
             services: number;
         };
         LogsLiveInput: {
+            /** @description the container of an app that has several, like web.2 or worker.1; default: web.1 */
+            instance?: string;
             /** @description <project>/<service> */
             service: string;
         };
@@ -9310,6 +9312,8 @@ export interface components {
             service: string;
         };
         LogsSearchInput: {
+            /** @description the container to search, like web.2 or worker.1, of exactly one service; default: web.1 */
+            instance?: string;
             /** @description match the query as plain text, not a regular expression */
             literal?: boolean;
             /** @description case-sensitive; the default ignores case */
@@ -12406,8 +12410,12 @@ export interface components {
             service: string;
         };
         ServicesRuntimeOutput: {
-            /** @description the service's containers: at most three, live first */
+            /** @description the service's containers: live first, at most 40 */
             containers: {
+                /** @description web.2, worker.1; set for a version of several containers */
+                instance?: string;
+                /** @description how a container that is not running ended last; left out while it runs and when not read */
+                last_exit_code?: number | null;
                 /** @description the Docker container name; left out when it could not be confirmed */
                 name?: string;
                 /** @description restarts since this container was created; left out when not read */
@@ -46350,6 +46358,8 @@ export interface operations {
         parameters: {
             query?: {
                 tail?: number;
+                /** @description the container of an app that has several, like web.2 or worker.1; default: web.1 */
+                instance?: string;
             };
             header?: never;
             path: {
