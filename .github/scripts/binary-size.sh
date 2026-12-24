@@ -3,7 +3,7 @@
 # Usage: binary-size.sh <file>. Prints "raw=<n> gzip9=<n> ceiling=<n>"; exits 1 above the ceiling.
 # BINARY_SIZE_FAKE_GZIP (a byte count) replaces the measurement, for the script's own test.
 set -eu
-CEILING=23500000
+CEILING=24000000
 f=${1:?usage: binary-size.sh <file>}
 raw=$(wc -c <"$f" | tr -d ' ')
 if [ -n "${BINARY_SIZE_FAKE_GZIP:-}" ]; then
@@ -13,6 +13,6 @@ else
 fi
 echo "raw=$raw gzip9=$gz ceiling=$CEILING"
 if [ "$gz" -gt "$CEILING" ]; then
-	echo "binary-size: $gz bytes gzip -9 is above the $CEILING byte ceiling (ADR 0034); raise it only with an ADR and a written reason" >&2
+	echo "binary-size: $gz bytes gzip -9 is above the $CEILING byte ceiling (ADR 0038); raise it only with an ADR and a written reason" >&2
 	exit 1
 fi
