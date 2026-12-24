@@ -48,6 +48,7 @@ type fakeContainer struct {
 	Ports           []map[string]any
 	OOM             bool
 	Health          string // Docker's health check status; "": no health check
+	HealthEvery     int64  // its interval in ns, as Docker shows it; 0: the default
 	// Plan 0038: who the container runs as, its mounts, and whether it ever ran.
 	User    string
 	Mounts  []map[string]any
@@ -446,7 +447,7 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(map[string]any{
 				"Id": c.ID, "Name": "/" + c.Name, "Image": c.Image, "RestartCount": 0,
 				"State":      withHealth(map[string]any{"Status": c.State, "Running": running, "StartedAt": c.Started, "OOMKilled": c.OOM}, c.Health),
-				"Config":     map[string]any{"Labels": c.Labels, "User": c.User},
+				"Config":     map[string]any{"Labels": c.Labels, "User": c.User, "Healthcheck": map[string]any{"Interval": c.HealthEvery}},
 				"Mounts":     c.Mounts,
 				"HostConfig": map[string]string{"NetworkMode": testNet},
 				"NetworkSettings": map[string]any{"Networks": map[string]any{testNet: map[string]any{

@@ -63,6 +63,16 @@ func (h HealthCheck) Test() []string {
 	return append([]string{"CMD"}, h.Command...)
 }
 
+// healthGateSlackS is what a gate waits beyond one interval and one run of a check.
+const healthGateSlackS = 5
+
+// GateS is the least time a gate that waits for this check lasts: without a start period
+// Docker runs the first check one interval after the start.
+func (h HealthCheck) GateS() int {
+	f := h.Filled()
+	return f.IntervalS + f.TimeoutS + healthGateSlackS
+}
+
 // Validate checks a stored or requested check.
 func (h HealthCheck) Validate() error {
 	switch {

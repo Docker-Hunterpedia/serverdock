@@ -1168,15 +1168,18 @@ func (h *handlers) dockerHealth(ctx context.Context, a HealthArgs) (any, error) 
 	if !ownedLabels(info.Labels, info.LabelsDropped, h.Instance) {
 		return nil, opErr(agent.CodeRefusedUnowned, "this container is not owned by this ServerDock install")
 	}
+	// Named because a gate shorter than it can never pass, and an image's own is not known
+	// before it runs.
+	every := fmt.Sprintf("; it runs every %d s", int(info.HealthInterval/time.Second))
 	switch info.State.Health {
 	case "healthy":
 		return HealthResult{OK: true}, nil
 	case "":
 		return HealthResult{Err: NoHealthCheck}, nil
 	case "starting":
-		return HealthResult{Err: "Docker's health check has not passed yet"}, nil
+		return HealthResult{Err: "Docker's health check has not passed yet" + every}, nil
 	}
-	return HealthResult{Err: "Docker's health check says unhealthy"}, nil
+	return HealthResult{Err: "Docker's health check says unhealthy" + every}, nil
 }
 
 func (h *handlers) health(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {

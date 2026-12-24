@@ -26,7 +26,7 @@ type RunOptions struct {
 	WorkingDir  string              `json:"working_dir,omitempty" doc:"absolute path inside the container"`
 	Init        bool                `json:"init,omitempty" doc:"run an init process as PID 1"`
 	ShmMB       int                 `json:"shm_mb,omitempty" doc:"size of /dev/shm in MB"`
-	Healthcheck *policy.HealthCheck `json:"healthcheck,omitempty" doc:"Docker's own health check; health.kind container waits for it"`
+	Healthcheck *policy.HealthCheck `json:"healthcheck,omitempty" doc:"Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long"`
 }
 
 func (o *RunOptions) empty() bool {
@@ -194,6 +194,10 @@ func (d *svcDeps) setRunOptions(ctx context.Context, c actions.Call, in SetRunOp
 			}
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE services SET run_json = ?, updated_at = ? WHERE id = ?`, val, d.stamp(), cur.id)
+		if err != nil {
+			return err
+		}
+		err = checkSavedGate(ctx, tx, cur.id)
 		return err
 	})
 	if err != nil {
@@ -216,4 +220,22 @@ func (s Snapshot) needsRunCap() bool {
 		return true
 	}
 	return slices.ContainsFunc(s.Processes, func(p Process) bool { return p.Health.Kind == HealthContainer })
+}
+
+// checkSavedGate refuses a saved health check that no gate could pass: what tx holds now
+// waits for the service's own check, and that check needs longer than the longest gate.
+func checkSavedGate(ctx context.Context, tx *sql.Tx, service int64) error {
+	var kind string
+	var run sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT health_kind, run_json FROM services WHERE id = ?`, service).Scan(&kind, &run); err != nil {
+		return err
+	}
+	o, err := parseRunOptions(run)
+	if err != nil || kind != HealthContainer || o == nil || o.Healthcheck == nil {
+		return err
+	}
+	if g := o.Healthcheck.GateS(); g > policy.MaxHealthTimeoutS {
+		return actions.InvalidInput("the health check needs a gate of %d seconds (interval_s + timeout_s + 5) and the longest is %d: shorten the interval or the timeout", g, policy.MaxHealthTimeoutS)
+	}
+	return nil
 }
