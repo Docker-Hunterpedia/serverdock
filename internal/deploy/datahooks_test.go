@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -629,5 +630,30 @@ func TestUpgradeKeepsTheVolumeTheNewVersionRanOn(t *testing.T) {
 		if started != (state == "ready") || started != strings.Contains(reason, "in its kept volume") {
 			t.Errorf("started %v: %q %q", started, state, reason)
 		}
+	}
+}
+
+// A volume the records do not explain gets the version its files say, asked with the image of
+// the container that uses it, and is asked once.
+func TestAFoundVolumeRecordsItsVersion(t *testing.T) {
+	s := newDataRig(t)
+	calls := 0
+	rc := &Reconciler{cfg: ReconcilerConfig{DB: s.st, Instance: strings.Repeat("e", 32), Log: slog.New(slog.DiscardHandler),
+		Hooks: &DataHooks{VolumeVersion: func(_ context.Context, _ int64, volume, image string) (string, error) {
+			calls++
+			if !strings.HasSuffix(volume, ".cafecafe") || image != "sha256:used" {
+				t.Error(volume, image)
+			}
+			return "18", nil
+		}}}}
+	it := &rcItem{svc: s.svc, listed: agentops.ListedContainer{ImageID: "sha256:used"}}
+	for range 2 {
+		if err := rc.insertFound(context.Background(), it, "data", "cafecafe", "/data"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var version string
+	if err := s.st.R.QueryRow(`SELECT engine_version FROM spare_volumes WHERE part = 'cafecafe' AND state = 'found'`).Scan(&version); err != nil || version != "18" || calls != 1 {
+		t.Fatal(version, calls, err)
 	}
 }

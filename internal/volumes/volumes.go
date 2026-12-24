@@ -77,6 +77,9 @@ type Deps struct {
 	// command that runs (deploy.Runner.RunningCommand).
 	Hold    func(ctx context.Context, service int64) (*deploy.AppHold, error)
 	Running func(ctx context.Context, service int64) (string, error)
+	// Version is the version of the data in a database's volume, "" when it cannot be told
+	// (backup.Deps.VolumeVersion).
+	Version func(ctx context.Context, service int64, volume, containerImage string) (string, error)
 	// Answers reports whether the app runs and passes its health check now
 	// (deploy.Runner.AppAnswers).
 	Answers func(ctx context.Context, service int64) bool

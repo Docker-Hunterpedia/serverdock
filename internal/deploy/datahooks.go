@@ -69,8 +69,9 @@ type DataHooks struct {
 	CheckClone func(ctx context.Context, project int64) error
 	// Resynced runs after a resync of this server.
 	Resynced func(ctx context.Context)
-	// EngineVersion is databases.ImageVersion (package databases imports this one).
-	EngineVersion func(engine, image string) (string, bool)
+	// VolumeVersion is the version of the data in a database's volume, "" when it cannot be
+	// told (backup.Deps.VolumeVersion). containerImage is that of the container using it.
+	VolumeVersion func(ctx context.Context, service int64, volume, containerImage string) (string, error)
 }
 
 func (h *DataHooks) helpersGone(ctx context.Context, service int64) error {
@@ -333,35 +334,49 @@ func (p *pass) recordFound(items []*rcItem) {
 // exactly it. A container of a deploy the records do not know (a database put back from an older
 // time) may hold the newest data, whatever a spare row of the volume says.
 func (rc *Reconciler) insertFound(ctx context.Context, it *rcItem, short, part, target string) error {
-	return rc.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		var current, recorded bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM service_volumes WHERE service_id = ?1 AND kind = 'volume' AND name = ?2 AND part = ?3),
+	// unexplained is whether the records do not explain the mount and no found row is there.
+	unexplained := func(q rowReader) (bool, error) {
+		var current, recorded, found bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM service_volumes WHERE service_id = ?1 AND kind = 'volume' AND name = ?2 AND part = ?3),
 			EXISTS (SELECT 1 FROM deploys d, json_each(CASE WHEN json_valid(d.snapshot_json) THEN d.snapshot_json ELSE '{}' END, '$.mounts') m
-				WHERE d.id = ?4 AND d.service_id = ?1 AND json_extract(m.value, '$.source') = ?2 AND COALESCE(json_extract(m.value, '$.part'), '') = ?3)`,
-			it.svc, short, part, it.deploy).Scan(&current, &recorded); err != nil || current {
-			return err
+				WHERE d.id = ?4 AND d.service_id = ?1 AND json_extract(m.value, '$.source') = ?2 AND COALESCE(json_extract(m.value, '$.part'), '') = ?3),
+			EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND volume = ?2 AND part = ?3 AND state = 'found')`,
+			it.svc, short, part, it.deploy).Scan(&current, &recorded, &found); err != nil || current || found {
+			return false, err
 		}
 		if recorded {
 			// An older version's container: nothing to say when the volume has its row, or the
 			// service no longer has a volume of that name to differ from.
 			var known bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND volume = ?2 AND part = ?3)
+			if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND volume = ?2 AND part = ?3)
 				OR NOT EXISTS (SELECT 1 FROM service_volumes WHERE service_id = ?1 AND kind = 'volume' AND name = ?2)`,
 				it.svc, short, part).Scan(&known); err != nil || known {
-				return err
+				return false, err
 			}
 		}
-		var version any
-		if rc.cfg.Hooks != nil && rc.cfg.Hooks.EngineVersion != nil {
-			var engine, image string
-			err := tx.QueryRowContext(ctx, `SELECT x.engine, COALESCE(json_extract(d.snapshot_json, '$.image_ref'), '') FROM databases x
-				JOIN deploys d ON d.service_id = x.service_id WHERE x.service_id = ? AND d.id = ?`, it.svc, it.deploy).Scan(&engine, &image)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			if ver, ok := rc.cfg.Hooks.EngineVersion(engine, image); ok {
-				version = ver
-			}
+		return true, nil
+	}
+	if need, err := unexplained(rc.cfg.DB.R); err != nil || !need {
+		return err
+	}
+	// Asked outside the transaction: it is Docker's work. An unknown version is read again
+	// before a switch.
+	var version any
+	if rc.cfg.Hooks != nil && rc.cfg.Hooks.VolumeVersion != nil {
+		name, err := DockerVolumeName(rc.cfg.Instance, it.svc, short, part)
+		if err != nil {
+			return err
+		}
+		v, err := rc.cfg.Hooks.VolumeVersion(ctx, it.svc, name, it.listed.ImageID)
+		if err != nil {
+			rc.cfg.Log.Warn("the version of a found volume could not be read", "service", it.svc, "volume", short, "err", agent.CleanText(err.Error(), 160))
+		} else if v != "" {
+			version = v
+		}
+	}
+	return rc.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if need, err := unexplained(tx); err != nil || !need {
+			return err
 		}
 		now := jobs.FormatTime(time.Now())
 		res, err := tx.ExecContext(ctx, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, engine_version, created_at, since)

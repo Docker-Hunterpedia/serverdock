@@ -50,6 +50,7 @@ func Handlers(d Deps) map[string]agent.Handler {
 	}
 	if d.Helpers != nil {
 		ops[agent.OpDBSetPassword] = h.setPassword
+		ops[agent.OpVolumeVersion] = h.volumeVersion
 		ops[agent.OpConvertStart] = h.convertStart
 		ops[agent.OpConvertDump] = h.convertDump
 		ops[agent.OpConvertLoad] = h.convertLoad

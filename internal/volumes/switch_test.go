@@ -148,3 +148,48 @@ func TestRemoveKeptAndKeepCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A found volume runs with the image of the version its files say, one whose version cannot be
+// told is refused, and so is one that was being filled when the state was saved.
+func TestSwitchToAFoundDatabaseVolume(t *testing.T) {
+	g := newRig(t)
+	g.live()
+	for _, q := range []string{
+		`INSERT INTO databases(service_id, engine, db_name, db_user, engine_version, created_at) VALUES (1, 'postgres', 'app', 'app', '17', 'x')`,
+		`UPDATE service_volumes SET target = '/var/lib/postgresql/data'`,
+	} {
+		if _, err := g.d.DB.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	says := ""
+	g.d.Version = func(context.Context, int64, string, string) (string, error) { return says, nil }
+	id := g.spare("found", "found", "1a1b2c3d")
+	in := map[string]any{"service": svc, "volume": "data", "to": id}
+	if _, err := g.confirm("volumes.switch", in); err == nil || !strings.Contains(err.Error(), "cannot tell which version") {
+		t.Fatal(err)
+	}
+	if _, err := g.d.DB.W.Exec(`UPDATE spare_volumes SET error = 'was being filled' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	says = "18"
+	if _, err := g.confirm("volumes.switch", in); err == nil || !strings.Contains(err.Error(), "still being filled") {
+		t.Fatal(err)
+	}
+	if _, err := g.d.DB.W.Exec(`UPDATE spare_volumes SET error = NULL WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.confirm("volumes.switch", in); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := deploy.ParseSnapshot(g.rows(`SELECT snapshot_json AS x FROM deploys ORDER BY id DESC LIMIT 1`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sw := snap.Switch; sw == nil || sw.ToVersion != "18" || sw.FromVersion != "17" || snap.ImageRef != "postgres:18.7-alpine" || snap.Mounts[0].Target != "/var/lib/postgresql" {
+		t.Fatalf("%+v %+v", snap, snap.Switch)
+	}
+	if got := g.rows(`SELECT engine_version AS x FROM spare_volumes`); got != "18" {
+		t.Fatal(got)
+	}
+}

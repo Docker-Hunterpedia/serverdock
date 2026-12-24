@@ -635,8 +635,9 @@ func KeepVolumesTx(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	if ok, err := hasTable(ctx, tx, "spare_volumes"); err != nil || !ok {
 		return err // an archive from before spare volumes
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE spare_volumes SET state = 'found', reason = 'found', error = NULL, job_id = NULL, since = ?
-		WHERE state IN ('filling', 'ready', 'failed')`, at)
+	// One that was being filled, or whose filling failed, may hold half the data: marked.
+	_, err := tx.ExecContext(ctx, `UPDATE spare_volumes SET error = CASE WHEN state IN ('filling', 'failed') OR error = ? THEN ? END,
+		state = 'found', reason = 'found', job_id = NULL, since = ? WHERE state IN ('filling', 'ready', 'failed')`, store.VolumeWasFilling, store.VolumeWasFilling, at)
 	return err
 }
 

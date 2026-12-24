@@ -179,6 +179,22 @@ func TestIntegrationConvertHelpers(t *testing.T) {
 				t.Fatalf("new %+v, old %+v", got, old.Compare)
 			}
 			end()
+			// Each volume says which version it holds.
+			// Redis has not rewritten its file yet, so the new one still says the old version.
+			toSays := c.to
+			if c.engine == "redis" {
+				toSays = c.from
+			}
+			for part, want := range map[string]string{"old": c.from, "new": toSays} {
+				out, err := r.call(agent.OpVolumeVersion, map[string]any{"service": 7, "volume": r.volume(part), "engine": c.engine, "version": c.from,
+					"image": docker(t, "image", "inspect", "-f", "{{.Id}}", c.newImage)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := out.(agentops.VolumeVersionResult).Version; got != want && !strings.HasPrefix(got, want+".") {
+					t.Errorf("the %s volume says %q, want %s", part, got, want)
+				}
+			}
 		})
 	}
 }

@@ -51,9 +51,9 @@ type UpgradeCheckOut struct {
 	To      string `json:"to"`
 	Image   string `json:"image" doc:"the image of the new version"`
 	// Problems stop the upgrade; an empty list means it can be tried.
-	Problems []string `json:"problems"`
-	Losses   []string `json:"losses" doc:"what would not come along; databases.upgrade needs every line in acknowledged"`
-	TriedAt  string   `json:"tried_at,omitempty" doc:"when a try of this version last passed, within the last 7 days"`
+	Problems []string        `json:"problems"`
+	Losses   []string        `json:"losses" doc:"what would not come along; databases.upgrade needs every line in acknowledged"`
+	TriedAt  string          `json:"tried_at,omitempty" doc:"when a try of this version last passed, within the last 7 days"`
 	Try      *RestoreTestOut `json:"try,omitempty" doc:"the newest try of this version, whatever its state; absent: never tried"`
 }
 

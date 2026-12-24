@@ -26,6 +26,7 @@ import (
 var dataOps = []string{
 	agent.OpVolumeOut, agent.OpVolumeIn, agent.OpDBReady, agent.OpDBSetPassword, agent.OpDBScramSecret,
 	agent.OpConvertStart, agent.OpConvertDump, agent.OpConvertLoad, agent.OpConvertEnd, agent.OpDBCheck,
+	agent.OpVolumeVersion,
 }
 
 // Bounds of the ops' fields.
@@ -662,4 +663,37 @@ func (c *Client) ConvertEnd(ctx context.Context, a ConvertEndArgs) (ConvertEndRe
 	}
 	err := c.call(ctx, agent.OpConvertEnd, a, &r, nil)
 	return r, err
+}
+
+// VolumeVersionArgs reads which version of its engine a database volume holds, from the files in
+// it. Image makes the container that is read through, which is never started.
+type VolumeVersionArgs struct {
+	Service int64  `json:"service"`
+	Volume  string `json:"volume"`
+	Image   string `json:"image"`
+	Engine  string `json:"engine"`
+	Version string `json:"version"` // the recorded one, for the mount path
+}
+
+// Check validates the request.
+func (a VolumeVersionArgs) Check() error {
+	return errors.Join(checkDataVolume(a.Service, a.Volume), checkImage(a.Image), checkEngine(a.Engine), checkDataDir(a.Engine, a.Version))
+}
+
+// VolumeVersionResult is the version as the files say it ("17", "8.4.6"), "" when they do not.
+type VolumeVersionResult struct {
+	Version string `json:"version"`
+}
+
+// VolumeVersion runs volume_version.
+func (c *Client) VolumeVersion(ctx context.Context, a VolumeVersionArgs) (VolumeVersionResult, error) {
+	var r VolumeVersionResult
+	if err := a.Check(); err != nil {
+		return r, err
+	}
+	if err := c.call(ctx, agent.OpVolumeVersion, a, &r, nil); err != nil {
+		return VolumeVersionResult{}, err
+	}
+	r.Version = agent.CleanText(r.Version, 32)
+	return r, nil
 }

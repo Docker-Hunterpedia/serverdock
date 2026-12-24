@@ -100,7 +100,8 @@ const (
 	OpConvertDump   = "convert_dump"
 	OpConvertLoad   = "convert_load"
 	OpConvertEnd    = "convert_end"
-	OpDBCheck       = "db_check" // signs in to a live database (plan 0042)
+	OpDBCheck       = "db_check"       // signs in to a live database (plan 0042)
+	OpVolumeVersion = "volume_version" // reads which database version a volume holds
 	// Plan 0043, all local-only: static sites, public ports and the database CA.
 	OpSitePut    = "site_put"
 	OpSiteRemove = "site_remove"
@@ -269,6 +270,7 @@ var opSpecs = []OpSpec{
 	{Name: OpConvertLoad, Timeout: BackupOpTimeout},
 	{Name: OpConvertEnd, Timeout: 5 * time.Minute},
 	{Name: OpDBCheck, Timeout: shortOpTimeout},
+	{Name: OpVolumeVersion, Timeout: shortOpTimeout},
 	// Plan 0043. site_put reads up to 1 GiB out of an image; ports_apply runs under the
 	// route lock, like proxy_apply.
 	{Name: OpSitePut, Timeout: helperOpTimeout},

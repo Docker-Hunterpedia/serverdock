@@ -29,6 +29,7 @@ type HelperDocker interface {
 	ContainerList(ctx context.Context, opt dockerapi.ListOptions) ([]dockerapi.ContainerSummary, error)
 	ContainerCreate(ctx context.Context, name string, spec dockerapi.CreateSpec, verify func(body []byte) error) (string, error)
 	ContainerStart(ctx context.Context, id string) error
+	ArchiveGet(ctx context.Context, id, path string) (io.ReadCloser, error)
 	Stop(ctx context.Context, id string, graceSeconds int) error
 	ContainerRemove(ctx context.Context, id string) error
 	ImageInspect(ctx context.Context, ref string) (dockerapi.ImageInfo, error)
@@ -83,6 +84,29 @@ type helperSpec struct {
 // startHelper starts a database server on the volume, without network, and waits until it
 // answers. A helper that does not get ready is removed.
 func (h *handlers) startHelper(ctx context.Context, a helperSpec) (string, error) {
+	// Two servers on one volume can destroy it.
+	if err := h.unused(ctx, a.volume); err != nil {
+		return "", err
+	}
+	id, err := h.createHelper(ctx, a)
+	if err != nil {
+		return "", err
+	}
+	err = h.Helpers.Docker.ContainerStart(ctx, id)
+	if err != nil {
+		err = dockerErr(ctx, err)
+	} else {
+		err = h.waitHelper(ctx, id, a.engine)
+	}
+	if err != nil {
+		h.drop(ctx, id)
+		return "", err
+	}
+	return id, nil
+}
+
+// createHelper makes, and does not start, a helper container on a volume of this service.
+func (h *handlers) createHelper(ctx context.Context, a helperSpec) (string, error) {
 	d := h.Helpers.Docker
 	v, err := d.VolumeInspect(ctx, a.volume)
 	if err != nil {
@@ -101,14 +125,10 @@ func (h *handlers) startHelper(ctx context.Context, a helperSpec) (string, error
 	if img.ID != a.image || img.HasReservedLabel {
 		return "", opErr(agent.CodePolicy, "the image is not the expected one, or carries serverdock.* labels")
 	}
-	// Two servers on one volume can destroy it.
 	if others, err := h.helpers(ctx, a.service); err != nil {
 		return "", err
 	} else if len(others) > 0 {
 		return "", opErr(agent.CodeConflict, "another database helper of this service exists")
-	}
-	if err := h.unused(ctx, a.volume); err != nil {
-		return "", err
 	}
 
 	dir, _ := agentops.DataDir(a.engine, a.version)
@@ -133,16 +153,6 @@ func (h *handlers) startHelper(ctx context.Context, a helperSpec) (string, error
 	})
 	if err != nil {
 		return "", dockerErr(ctx, err)
-	}
-	err = d.ContainerStart(ctx, id)
-	if err != nil {
-		err = dockerErr(ctx, err)
-	} else {
-		err = h.waitHelper(ctx, id, a.engine)
-	}
-	if err != nil {
-		h.drop(ctx, id)
-		return "", err
 	}
 	return id, nil
 }

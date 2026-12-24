@@ -203,7 +203,7 @@ func TestDatabaseVariables(t *testing.T) {
 		"clickhouse": {"CLICKHOUSE_PASSWORD": pw, "CLICKHOUSE_USER": "app"},
 	}
 	with := func(engine, name, value string) error {
-		env := map[string]string{"TZ": "UTC", "PGDATA": "/var/lib/postgresql/data/x"}
+		env := map[string]string{"TZ": "UTC"}
 		maps.Copy(env, full[engine])
 		env[name] = value
 		return CheckDatabaseEnv(engine, env)

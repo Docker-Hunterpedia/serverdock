@@ -10,8 +10,10 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // Putting another volume in use, and the volumes kept beside (plan 0042). The switch itself is
@@ -70,9 +72,9 @@ func (d *Deps) queueSwitch(ctx context.Context, c actions.Call, in SwitchIn) (Sw
 		return SwitchOut{}, err
 	}
 	var part, state, reason string
-	var version sql.NullString
-	err = d.DB.R.QueryRowContext(ctx, `SELECT part, state, reason, engine_version FROM spare_volumes WHERE id = ? AND service_id = ? AND volume = ? AND state IN ('ready', 'kept', 'found')`, in.To, id, in.Volume).
-		Scan(&part, &state, &reason, &version)
+	var version, mark sql.NullString
+	err = d.DB.R.QueryRowContext(ctx, `SELECT part, state, reason, engine_version, error FROM spare_volumes WHERE id = ? AND service_id = ? AND volume = ? AND state IN ('ready', 'kept', 'found')`, in.To, id, in.Volume).
+		Scan(&part, &state, &reason, &version, &mark)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SwitchOut{}, actions.NotFound("the volume has no ready, kept or found copy with that id")
 	}
@@ -84,9 +86,12 @@ func (d *Deps) queueSwitch(ctx context.Context, c actions.Call, in SwitchIn) (Sw
 	} else if name != "" {
 		return SwitchOut{}, actions.Conflict("%s is running: wait for its end, or stop it", name)
 	}
-	// Another version is reached by databases.upgrade_undo, which starts its image.
-	if v.engine != "" && version.String != "" && v.version != "" && version.String != v.version {
-		return SwitchOut{}, actions.Conflict("that volume holds version %s and the database runs version %s: use databases.upgrade_undo", version.String, v.version)
+	if mark.String == store.VolumeWasFilling {
+		return SwitchOut{}, actions.Conflict("that volume was still being filled when the state of ServerDock was saved, so it may hold only part of the data: it is not put in use")
+	}
+	other, err := d.otherVersion(ctx, id, v, in.To, part, state, reason, version.String)
+	if err != nil {
+		return SwitchOut{}, err
 	}
 	why := deploy.SwitchUndo
 	if state == "ready" && reason == deploy.SwitchRestore {
@@ -95,6 +100,15 @@ func (d *Deps) queueSwitch(ctx context.Context, c actions.Call, in SwitchIn) (Sw
 	raw, live, err := deploy.SwitchSnapshot(ctx, d.DB.R, id, deploy.DataSwitch{Reason: why, Volume: in.Volume, FromPart: v.part, ToPart: part})
 	if err != nil {
 		return SwitchOut{}, err
+	}
+	if other.Version != "" { // its own version's image runs it
+		sw := deploy.DataSwitch{Reason: deploy.SwitchUndo, Volume: in.Volume, FromPart: v.part, ToPart: part, FromVersion: v.version, ToVersion: other.Version}
+		if raw, live, err = deploy.SwitchSnapshot(ctx, d.DB.R, id, sw); err != nil {
+			return SwitchOut{}, err
+		}
+		if raw, err = deploy.Retarget(raw, other.Image, "", "", other.DataDir); err != nil {
+			return SwitchOut{}, err
+		}
 	}
 	q, err := d.Jobs.EnqueueDataDeploy(ctx, jobs.NewDataDeploy{ServiceID: id, Snapshot: raw, Actor: jobs.ActorOf(c.Actor), Confirm: in.Service,
 		InTx: func(ctx context.Context, tx *sql.Tx) error {
@@ -120,6 +134,48 @@ func (d *Deps) queueSwitch(ctx context.Context, c actions.Call, in SwitchIn) (Sw
 		out.Note = deploy.PasswordNote
 	}
 	return out, nil
+}
+
+// otherVersion is the version to run a database's volume with when it is not the present one,
+// and the zero value when it is. A volume of a version that cannot be told is refused: the
+// wrong version converts the files for good, or does not start.
+func (d *Deps) otherVersion(ctx context.Context, service int64, v volume, spare int64, part, state, reason, recorded string) (databases.EngineVersion, error) {
+	var none databases.EngineVersion
+	if v.engine == "" || v.version == "" {
+		return none, nil
+	}
+	name, err := deploy.DockerVolumeName(d.Instance, service, v.name, part)
+	if err != nil {
+		return none, err
+	}
+	if recorded == "" {
+		if d.Version == nil {
+			return none, actions.Unavailable("the local agent is not available")
+		}
+		if recorded, err = d.Version(ctx, service, name, ""); err != nil {
+			return none, actions.Unavailable("Docker could not read which version that volume holds: try again")
+		}
+		if recorded == "" {
+			return none, actions.Conflict("ServerDock cannot tell which version of %s that volume holds, so it does not start it. Keep the volume in use (volumes.keep_current) and copy what you need out of the Docker volume %s by hand", v.engine, name)
+		}
+		if _, err := d.DB.W.ExecContext(ctx, `UPDATE spare_volumes SET engine_version = ? WHERE id = ?`, recorded, spare); err != nil {
+			return none, err
+		}
+	}
+	if recorded == v.version {
+		return none, nil
+	}
+	// A kept volume of an upgrade is reached by databases.upgrade_undo. A found one has no
+	// record of an upgrade, and neither has one an upgrade did not commit.
+	if state != "found" && !(state == "ready" && reason == deploy.SwitchUpgrade) {
+		return none, actions.Conflict("that volume holds version %s and the database runs version %s: use databases.upgrade_undo", recorded, v.version)
+	}
+	for _, o := range databases.Versions(v.engine) {
+		if o.Version == recorded {
+			return o, nil
+		}
+	}
+	return none, actions.Conflict("that volume holds version %s, which ServerDock does not run", recorded)
 }
 
 // CommitSwitch records a switch in the deploy's commit transaction: the service mounts the new

@@ -314,3 +314,8 @@ func (s *Store) Close() error {
 	}
 	return rerr
 }
+
+// VolumeWasFilling marks the spare row (its error column) of a volume that was being filled
+// when the state it is in was saved (plan 0042): it may hold half the data, and no switch goes
+// to it.
+const VolumeWasFilling = "was being filled"
