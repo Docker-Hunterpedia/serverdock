@@ -11,7 +11,6 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
-	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
@@ -162,30 +161,17 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 	rn := &run{r: r, job: j, jobCtx: ctx, snap: snap, attempt: j.Attempt,
 		svc: svcInfo{id: p.Service, project: project, name: name, hasActive: true, activeDeploy: active}}
 
-	// The live version's container(s): a fresh list, each inspected and trusted only
-	// when it is ours and carries this service and its live deploy.
-	ids, _, lerr := rn.oldContainers(ctx, active)
+	// The live version's containers: a fresh list, each inspected and trusted only when it
+	// is ours and carries this service and its live deploy. The web copies come first.
+	live, lerr := r.liveVersion(ctx, p.Service, active)
+	rn.op(ctx, lerr)
 	if lerr != nil {
 		return out, errors.New("Docker could not look for the container: " + rn.opText(lerr, "no answer"))
 	}
-	extraAt, err := rn.extraAddresses(ctx, active)
-	if err != nil {
-		return out, errors.New("the service could not be read, so nothing was restarted")
-	}
 	o := &oldVersion{ip: ip.String, port: snap.ContainerPort, health: snap.Health, addr: map[string]string{}, extra: map[string]bool{}}
-	for _, id := range ids {
-		st, err := r.cfg.Ops.ContainerInspect(ctx, id)
-		rn.op(ctx, err)
-		if err != nil {
-			if agentops.IsCode(err, agent.CodeNotFound) {
-				continue
-			}
-			return out, errors.New("Docker could not inspect the container: " + rn.opText(err, "no answer"))
-		}
-		if rn.oldOurs(st, id) {
-			o.ids = append(o.ids, id)
-			o.addr[id], o.extra[id] = st.ConfiguredIP, extraAt[st.ConfiguredIP]
-		}
+	for _, c := range live {
+		o.ids = append(o.ids, c.ID)
+		o.addr[c.ID], o.extra[c.ID] = c.IP, c.Process != ""
 	}
 	if len(o.ids) == 0 {
 		return out, errors.New("the live version's container is missing; use Redeploy to create it again")

@@ -301,3 +301,22 @@ func TestRestartCheckLooksAtEveryContainer(t *testing.T) {
 		t.Fatal(r, first)
 	}
 }
+
+// Every container of the live version, stopped ones too, the web copies first (volume
+// backups' hold is to use this at the merge of plan 0042).
+func TestLiveVersionListsEveryContainer(t *testing.T) {
+	g := newRRig(t)
+	d, ids := g.liveFour(g.svc)
+	g.ops.mu.Lock()
+	g.ops.cs[ids[1]].running = false
+	g.ops.mu.Unlock()
+	got, err := g.runner.liveVersion(context.Background(), g.svc, d)
+	if err != nil || len(got) != 4 {
+		t.Fatal(got, err)
+	}
+	for i, c := range got {
+		if c.ID != ids[i] || c.IP != "10.250.0."+strconv.Itoa(2+i) || c.Running == (i == 1) || (c.Process == "worker") != (i == 3) {
+			t.Errorf("%d: %+v", i, c)
+		}
+	}
+}

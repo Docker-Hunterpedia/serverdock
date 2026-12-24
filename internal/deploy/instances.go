@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 )
 
@@ -181,4 +184,79 @@ func containerLimits(ctx context.Context, q queryer, service int64, n int) error
 		return actions.Conflict("the server would have %d containers, more than %d: lower the copies of a service", server, MaxContainersPerServer)
 	}
 	return nil
+}
+
+// liveContainer is one container of a service's live version.
+type liveContainer struct {
+	ID, IP  string
+	Process string // "" is the main process (web)
+	Grace   int    // the version's stop grace
+	Running bool   // running or restarting
+}
+
+// liveVersion is every container of the service's live deploy, running or not: the web
+// copies and the extra processes, the web ones first, each kind in the order of its copies.
+// The list is Docker's (only containers that are ours and carry this service and deploy);
+// one that is missing is not in it. An error means Docker or the database did not answer.
+func (r *Runner) liveVersion(ctx context.Context, service, deploy int64) ([]liveContainer, error) {
+	lctx, cancel := context.WithTimeout(ctx, RemoveBound)
+	defer cancel()
+	var grace int
+	var raw string
+	if err := r.cfg.DB.R.QueryRowContext(lctx, `SELECT snapshot_json FROM deploys WHERE id = ?`, deploy).Scan(&raw); err != nil {
+		return nil, err
+	}
+	if snap, err := ParseSnapshot(raw); err == nil {
+		grace = snap.StopGraceS
+	}
+	type at struct {
+		process string
+		k       int
+	}
+	where := map[string]at{}
+	rows, err := r.cfg.DB.R.QueryContext(lctx, `SELECT ip, process, k FROM deploy_instances WHERE deploy_id = ?`, deploy)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ip string
+		var a at
+		if err := rows.Scan(&ip, &a.process, &a.k); err != nil {
+			return nil, err
+		}
+		where[ip] = a
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	list, err := r.cfg.Ops.ContainerList(lctx)
+	if err != nil {
+		return nil, err
+	}
+	svc, dep := strconv.FormatInt(service, 10), strconv.FormatInt(deploy, 10)
+	var out []liveContainer
+	for _, c := range list.Containers {
+		if c.Unowned || c.Labels.Service != svc || c.Labels.Deploy != dep {
+			continue
+		}
+		st, err := r.cfg.Ops.ContainerInspect(lctx, c.ID)
+		if agentops.IsCode(err, agent.CodeNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !st.Owned || st.ID != c.ID || st.Labels[agentops.LabelService] != svc || st.Labels[agentops.LabelDeploy] != dep {
+			continue
+		}
+		out = append(out, liveContainer{ID: c.ID, IP: st.ConfiguredIP, Process: where[st.ConfiguredIP].process, Grace: grace,
+			Running: st.Running || st.Restarting})
+	}
+	slices.SortFunc(out, func(a, b liveContainer) int {
+		x, y := where[a.IP], where[b.IP]
+		return cmp.Or(cmp.Compare(x.k, y.k), strings.Compare(a.ID, b.ID))
+	})
+	return out, nil
 }
