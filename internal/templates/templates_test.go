@@ -3,6 +3,7 @@ package templates
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -80,8 +81,25 @@ func newRig(t *testing.T) *rig {
 	return g
 }
 
+// session writes the user and the session row an enqueue asks for.
+func (g *rig) session() {
+	g.t.Helper()
+	for _, q := range []string{
+		`INSERT INTO users(id, username, scope, created_at) VALUES (1, 'admin', 'admin', 1)`,
+		`INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
+			VALUES (x'01', 'sess', 1, 1, 1, 9999999999, 9999999999, 9999999999, 'ip', 'ua')`,
+	} {
+		if err := g.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
+			_, err := tx.Exec(q)
+			return err
+		}); err != nil {
+			g.t.Fatal(err)
+		}
+	}
+}
+
 func admin() actions.Actor {
-	return actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
+	return actions.UserSessionActor("1", "sess", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 }
 
 func (g *rig) call(name string, in any) (any, error) {
@@ -122,7 +140,7 @@ const login = "a-login-password-0044"
 func TestInstallMakesPasswordsAndOpensNothing(t *testing.T) {
 	g := newRig(t)
 	out := g.must("templates.install", m{"template": "umami", "project": "stats"}).(InstallOut)
-	if strings.Join(out.Services, " ") != "stats/db stats/umami" || out.Account != "unclaimed" || g.account("stats") != "unclaimed" {
+	if names(out.Services) != "stats/db stats/umami" || out.Account != "unclaimed" || g.account("stats") != "unclaimed" {
 		t.Fatalf("%+v", out)
 	}
 	env := g.must("services.env_get", m{"service": "stats/umami"}).(deploy.EnvGetOut)
@@ -204,4 +222,53 @@ func TestClaimedClosesSignUp(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 	g.refused("templates.claimed", m{"project": "none"}, "not installed from a template")
+}
+
+func names(s []compose.DeployedService) string {
+	out := make([]string, len(s))
+	for i, one := range s {
+		out[i] = one.Service
+	}
+	return strings.Join(out, " ")
+}
+
+// A deploy of an install takes the tested digest, the app's may move to a new major
+// version and the database's may not.
+func TestInstallDeploysTheTestedImages(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	out := g.must("templates.install", m{"template": "umami", "project": "stats", "deploy": true}).(InstallOut)
+	if len(out.Services) != 2 || out.Services[0].Job == 0 || out.Services[1].Job == 0 || out.Account != "unclaimed" {
+		t.Fatalf("%+v", out)
+	}
+	tmpl, err := Deps{Files: catalogfiles.FS}.find("umami")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, img := range tmpl.Images {
+		var raw string
+		if err := g.st.R.QueryRow(`SELECT snapshot_json FROM deploys WHERE job_id = ?`, out.Services[i].Job).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := deploy.ParseSnapshot(raw)
+		if err != nil || snap.PinDigest != img.Digest || snap.MajorOK != (img.Service == "umami") {
+			t.Errorf("%s: %v %+v", img.Service, err, snap)
+		}
+	}
+	var after int
+	if err := g.st.R.QueryRow(`SELECT COUNT(*) FROM job_waits WHERE job_id = ? AND after_job_id = ?`, out.Services[1].Job, out.Services[0].Job).Scan(&after); err != nil || after != 1 {
+		t.Errorf("the app does not wait for its database: %d %v", after, err)
+	}
+}
+
+// The deploy an install queued froze the settings from before the claim, so the account is
+// claimed only once it is over.
+func TestClaimedWaitsForTheDeploy(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com", "login_user": "owner", "login_password": login, "deploy": true})
+	g.refused("templates.claimed", m{"project": "vw"}, "is being deployed")
+	if got := g.account("vw"); got != "unclaimed" {
+		t.Fatal(got)
+	}
 }

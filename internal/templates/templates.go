@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
@@ -56,6 +57,7 @@ type InstallIn struct {
 	// yet or has a known password.
 	LoginUser     string `json:"login_user,omitempty" doc:"with a domain, for a template whose first account is setup or default: the name of the login in front of the app"`
 	LoginPassword string `json:"login_password,omitempty" sd:"secret" doc:"its password, 8 to 256 characters"`
+	Deploy        bool   `json:"deploy,omitempty" doc:"queue the deploys, with the images that were tested for this template"`
 }
 
 // Validate implements actions.Validator. It never echoes a value.
@@ -85,10 +87,10 @@ func (in InstallIn) Validate() error {
 
 // InstallOut is the output of templates.install.
 type InstallOut struct {
-	Project  string   `json:"project"`
-	Services []string `json:"services"`
-	Account  string   `json:"account" doc:"generated, or unclaimed: confirm with templates.claimed once the first account is yours"`
-	Notice   string   `json:"notice"`
+	Project  string                    `json:"project"`
+	Services []compose.DeployedService `json:"services" doc:"with the job of each queued deploy, or why there is none"`
+	Account  string                    `json:"account" doc:"generated, or unclaimed: confirm with templates.claimed once the first account is yours"`
+	Notice   string                    `json:"notice"`
 }
 
 // ProjectIn is the input of templates.claimed.
@@ -210,15 +212,15 @@ func (d Deps) install(ctx context.Context, c actions.Call, in InstallIn) (Instal
 	if err != nil {
 		return out, err
 	}
-	res, err := compose.Apply(ctx, d.Deps, c, compose.StackIn{Project: in.Project, File: t.file, Variables: vars},
+	// Deploys may be queued before the mark and the login: the install opens no port, and
+	// nothing reaches the app until it has a domain, which comes last.
+	res, err := compose.Apply(deploy.WithPins(ctx, t.pins(in.Project)...), d.Deps, c,
+		compose.StackIn{Project: in.Project, File: t.file, Variables: vars, Deploy: in.Deploy},
 		compose.Origin{Source: compose.SourceTemplate, Template: t.ID, Version: t.Version})
 	if err != nil {
 		return out, err
 	}
-	out = InstallOut{Project: in.Project, Account: "generated", Services: []string{}}
-	for _, s := range res.Services {
-		out.Services = append(out.Services, s.Service)
-	}
+	out = InstallOut{Project: in.Project, Account: "generated", Services: res.Services}
 	// The mark comes before anything that opens the app.
 	if closed {
 		out.Account = "unclaimed"
@@ -240,8 +242,19 @@ func (d Deps) install(ctx context.Context, c actions.Call, in InstallIn) (Instal
 			return partly("the domain", err)
 		}
 	}
-	out.Notice = "Saved, not deployed yet."
+	out.Notice = res.Notice
 	return out, nil
+}
+
+// pins are the tested digests of the template's images, for the deploys of one call.
+func (t *Template) pins(project string) []deploy.Pin {
+	out := make([]deploy.Pin, len(t.Images))
+	for i, img := range t.Images {
+		database := slices.ContainsFunc(t.Databases, func(d Database) bool { return d.Service == img.Service })
+		// The app's own image may move to a new major version; a database's never.
+		out[i] = deploy.Pin{Service: project + "/" + img.Service, Image: img.Image, Digest: img.Digest, Database: database, MajorOK: !database}
+	}
+	return out
 }
 
 func (d Deps) setAccount(ctx context.Context, project, from, to string) error {
@@ -270,6 +283,18 @@ func (d Deps) claimed(ctx context.Context, c actions.Call, in ProjectIn) (Claime
 	t, err := d.find(id)
 	if err != nil {
 		return out, err
+	}
+	// A deploy that is under way froze the old settings: it would go live with them after
+	// the account is marked as claimed.
+	for _, s := range t.FirstAccount.Then {
+		var busy bool
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploys d JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id
+			WHERE p.name = ? AND s.name = ? AND d.status IN ('queued', 'running'))`, in.Project, s.Service).Scan(&busy); err != nil {
+			return out, err
+		}
+		if busy {
+			return out, actions.Conflict("%s/%s is being deployed: try again when that has finished", in.Project, s.Service)
+		}
 	}
 	// The settings first: the mark stays when they cannot be saved, and pressing again
 	// finishes.
@@ -302,7 +327,7 @@ func (d Deps) claimed(ctx context.Context, c actions.Call, in ProjectIn) (Claime
 			return out, err
 		}
 		if live {
-			if _, err := d.call(ctx, c, "services.deploy", map[string]any{"service": ref}); err != nil {
+			if _, err := d.call(ctx, c, "services.redeploy", map[string]any{"service": ref}); err != nil {
 				return out, err
 			}
 			out.Changed = append(out.Changed, ref)
@@ -313,7 +338,7 @@ func (d Deps) claimed(ctx context.Context, c actions.Call, in ProjectIn) (Claime
 	}
 	out.Notice = "The project is an ordinary one now. The site login stays until you remove it."
 	if len(out.Changed) > 0 {
-		out.Notice += " The changed settings apply once the queued deploys are done."
+		out.Notice += " The changed settings apply once the queued deploys have succeeded: wait for that before you remove it."
 	}
 	return out, nil
 }
