@@ -2,9 +2,12 @@ package deploy
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
@@ -39,5 +42,29 @@ func TestBootSendsAWorkingAdoptionBack(t *testing.T) {
 	}
 	if got != "returning:adopt_return returning:adopt_return adopted: attention: returned:" {
 		t.Fatal(got)
+	}
+}
+
+// A caller inside ServerDock can make a deploy wait for another; no input of an action can.
+func TestADeployQueuedAfterAnother(t *testing.T) {
+	c := newCfgRig(t)
+	first := c.deployVia(rigWrite)
+	other := c.service("web2")
+	mustExec(t, c.st, `UPDATE services SET container_port = 8080 WHERE id = ?`, other)
+	raw, err := json.Marshal(m{"service": "p/web2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.svcRig().reg.Invoke(WithAfter(context.Background(), first.Job), adminTok, "services.deploy", raw, actions.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var after int64
+	if err := c.st.R.QueryRow(`SELECT after_job_id FROM job_waits WHERE job_id = ?`, res.Out.(DeployOut).Job).Scan(&after); err != nil || after != first.Job {
+		t.Fatal(after, err)
+	}
+	mustExec(t, c.st, `UPDATE jobs SET state = 'failed' WHERE id = ?`, first.Job)
+	if _, err := c.svcRig().reg.Invoke(WithAfter(context.Background(), first.Job), adminTok, "services.deploy", raw, actions.Options{}); err == nil || !strings.Contains(err.Error(), "not started: p/web did not succeed") {
+		t.Fatal(err)
 	}
 }

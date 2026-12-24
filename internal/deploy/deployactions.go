@@ -217,9 +217,12 @@ func (d *svcDeps) queueDeploy(ctx context.Context, c actions.Call, r svcRow, ima
 	seam("enqueue")
 	out, err := d.Jobs.EnqueueDeploy(ctx, jobs.NewDeploy{
 		ServiceID: r.id, Kind: "deploy", Snapshot: raw, Settings: snap.Settings(),
-		Actor: jobs.ActorOf(c.Actor), InTx: setImage,
+		Actor: jobs.ActorOf(c.Actor), InTx: setImage, After: afterOf(ctx),
 	})
+	var waits *jobs.NotStarted
 	switch {
+	case errors.As(err, &waits):
+		return DeployOut{}, actions.Conflict("%s", waits.Error())
 	case errors.Is(err, jobs.ErrServiceDeleting):
 		return DeployOut{}, actions.Conflict("the service is being deleted")
 	case errors.Is(err, jobs.ErrDataSwitching):
@@ -261,6 +264,21 @@ func (d *svcDeps) deploy(ctx context.Context, c actions.Call, in ServiceDeployIn
 		image = pull
 	}
 	return d.queueDeploy(ctx, c, cur, image)
+}
+
+// afterKey carries the jobs a deploy waits for.
+type afterKey struct{}
+
+// WithAfter makes a services.deploy invoked with ctx start only after the jobs after have
+// succeeded (depends_on of an applied Compose file, plan 0044). It is in the input of no
+// action: only code of this process can set it.
+func WithAfter(ctx context.Context, after ...int64) context.Context {
+	return context.WithValue(ctx, afterKey{}, after)
+}
+
+func afterOf(ctx context.Context) []int64 {
+	after, _ := ctx.Value(afterKey{}).([]int64)
+	return after
 }
 
 // RollbackIn is the input of services.rollback.
