@@ -21,7 +21,6 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
-	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -184,11 +183,6 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 	defer stor.Close()
 	if err := res.RaiseNewIDs(ctx, stor.W); err != nil {
 		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the id counters of new tables could not be raised; run the restore again before you start the server:", err)
-		return 1
-	}
-	// Plan 0042: from here on a person decides about volumes the records and Docker may see differently.
-	if err := deploy.MarkStateRestored(ctx, stor, time.Now()); err != nil {
-		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but it could not be marked as restored; run the restore again before you start the server:", err)
 		return 1
 	}
 	if err := printPeople(ctx, stor.R, stdout); err != nil {

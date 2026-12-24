@@ -593,6 +593,9 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 		return ended, nil, fmt.Errorf("holding the Cloudflare changes: %w", err)
 	}
 	ended.CloudflareHold = held
+	if err := KeepVolumesTx(ctx, tx, now); err != nil {
+		return ended, nil, fmt.Errorf("keeping the volumes: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return ended, nil, err
 	}
@@ -605,22 +608,46 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 	return ended, raised, nil
 }
 
+func hasTable(ctx context.Context, tx *sql.Tx, table string) (there bool, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`, table).Scan(&there)
+	return there, err
+}
+
+// VolumesRestoredKey is the meta row that says when a state archive was last put back.
+// ServerDock removes no spare volume from before it by itself (plan 0042). Nothing deletes it.
+const VolumesRestoredKey = "volumes_restored_at"
+
+// KeepVolumesTx changes the copy so that no volume is removed because of old records (plan
+// 0042). They are from another time than Docker's volumes: one they call filling, ready or
+// failed may since have become the one the app runs on. Each such row becomes found, so that a
+// person decides.
+func KeepVolumesTx(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	if ok, err := hasTable(ctx, tx, "meta"); err != nil || !ok {
+		return err
+	}
+	at := jobs.FormatTime(now)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, VolumesRestoredKey, at); err != nil {
+		return err
+	}
+	if ok, err := hasTable(ctx, tx, "spare_volumes"); err != nil || !ok {
+		return err // an archive from before spare volumes
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE spare_volumes SET state = 'found', reason = 'found', error = NULL, job_id = NULL, since = ?
+		WHERE state IN ('filling', 'ready', 'failed')`, at)
+	return err
+}
+
 // holdCloudflare sets the hold of plan 0041 in the copy, before it is put in place: a restore
 // that stops at any point leaves either the old database or a held one. A copy passes every
 // ownership check of the live install, so it must not change that install's records. An
 // archive with no zone and no tunnel has nothing to change and gets no hold (a hold it carried
 // is dropped). used says whether the hold is set, for the console and the audit row.
 func holdCloudflare(ctx context.Context, tx *sql.Tx, now time.Time) (used bool, err error) {
-	has := func(table string) (bool, error) {
-		var there bool
-		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`, table).Scan(&there)
-		return there, err
-	}
-	if ok, err := has("meta"); err != nil || !ok {
+	if ok, err := hasTable(ctx, tx, "meta"); err != nil || !ok {
 		return false, err
 	}
 	for _, table := range []string{"dns_zones", "tunnels"} {
-		ok, err := has(table)
+		ok, err := hasTable(ctx, tx, table)
 		if err != nil {
 			return false, err
 		}
