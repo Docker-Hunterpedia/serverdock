@@ -501,3 +501,16 @@ func TestPortsListShowsADatabaseWithoutItsPassword(t *testing.T) {
 		t.Fatal(a.rows(), a.target())
 	}
 }
+
+// The strings are the ones the engines' own clients take (checked against the real images).
+func TestDatabaseURLs(t *testing.T) {
+	for engine, want := range map[string]string{
+		"redis":      "rediss://default:<password>@db.example.com:6000",
+		"mongodb":    "mongodb://app:<password>@db.example.com:6000/?tls=true&tlsCAFile=serverdock-ca.pem&authSource=admin",
+		"clickhouse": "clickhouse://app:<password>@db.example.com:6000/app?secure",
+	} {
+		if got := DatabaseURL(engine, "app", "app", "db.example.com:6000"); got != want {
+			t.Error(engine, got)
+		}
+	}
+}

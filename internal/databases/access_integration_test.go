@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/portca"
 )
 
@@ -132,6 +133,12 @@ func TestIntegrationRefusalsAndTLSClients(t *testing.T) {
 		t.Helper()
 		return docker(t, append([]string{"run", "--rm", "--name", "sd-43d3-client", "--network", "host", "-v", dir + ":/sd:ro", "-e", env, "--entrypoint", cmd[0], image}, cmd[1:]...)...)
 	}
+	// shown is the connection string the panel shows, as ports.list builds it, with the
+	// password and the CA file put in.
+	shown := func(engine, port string) string {
+		u := deploy.DatabaseURL(engine, "app", "app", "127.0.0.1:"+port)
+		return strings.NewReplacer("<password>", pw, "serverdock-ca.pem", "/sd/ca.pem").Replace(u)
+	}
 	names := []string{"127.0.0.1", "localhost"}
 	pgTLS, err := ca.Postgres(names)
 	if err != nil {
@@ -221,6 +228,9 @@ func TestIntegrationRefusalsAndTLSClients(t *testing.T) {
 				t.Error(params, out, err)
 			}
 		}
+		if out, err := client(pgImage, "X=", "psql", shown("postgres", port), "-Atc", "select 1"); err != nil || out != "1" {
+			t.Error("the shown string:", out, err)
+		}
 		if out, err := psql("sslmode=disable"); err == nil {
 			t.Error("plain text reached the database:", out)
 		}
@@ -254,6 +264,9 @@ func TestIntegrationRefusalsAndTLSClients(t *testing.T) {
 		if out, err := client(redisImage, "REDISCLI_AUTH="+pw, "redis-cli", "--tls", "--cacert", "/sd/ca.pem", "-p", port, "ping"); err != nil || out != "PONG" {
 			t.Error(out, err)
 		}
+		if out, err := client(redisImage, "X=", "redis-cli", "-u", shown("redis", port), "--cacert", "/sd/ca.pem", "ping"); err != nil || !strings.HasSuffix(out, "PONG") {
+			t.Error("the shown string:", out, err)
+		}
 		if out, _ := client(redisImage, "REDISCLI_AUTH="+pw, "timeout", "10", "redis-cli", "-p", port, "ping"); strings.Contains(out, "PONG") {
 			t.Error("plain text reached the database:", out)
 		}
@@ -284,6 +297,9 @@ func TestIntegrationRefusalsAndTLSClients(t *testing.T) {
 		}
 		if out, err := mongosh(url + "&tls=true&tlsCAFile=/sd/ca.pem"); err != nil || !strings.HasSuffix(out, "1") {
 			t.Error(out, err)
+		}
+		if out, err := mongosh(shown("mongodb", port) + "&directConnection=true"); err != nil || !strings.HasSuffix(out, "1") {
+			t.Error("the shown string:", out, err)
 		}
 		if out, err := mongosh(url); err == nil {
 			t.Error("plain text reached the database:", out)
@@ -333,6 +349,9 @@ func TestIntegrationRefusalsAndTLSClients(t *testing.T) {
 		}
 		if out, err := ch("--secure", "--config-file", "/sd/client.xml"); err != nil || !strings.HasSuffix(out, "1") {
 			t.Error(out, err)
+		}
+		if out, err := client(chImage, "X=", "clickhouse-client", shown("clickhouse", port), "--config-file", "/sd/client.xml", "--query", "select 1"); err != nil || !strings.HasSuffix(out, "1") {
+			t.Error("the shown string:", out, err)
 		}
 		if out, err := ch("--connect_timeout", "5", "--receive_timeout", "5"); err == nil {
 			t.Error("plain text reached the database:", out)

@@ -715,15 +715,21 @@ func (d *svcDeps) portDatabase(ctx context.Context, service int64, names string,
 }
 
 // databaseURL is the connection string a client uses, with the password left out.
+// DatabaseURL is the connection string shown for an opened database; the password is never
+// in it.
+func DatabaseURL(engine, userName, dbName, at string) string {
+	return databaseURL(dbCreds{engine: engine, user: userName, dbName: dbName}, at)
+}
+
 func databaseURL(c dbCreds, at string) string {
 	user := url.PathEscape(c.user)
 	switch c.engine {
 	case "postgres":
 		return "postgres://" + user + ":<password>@" + at + "/" + url.PathEscape(c.dbName) + "?sslmode=verify-full&sslrootcert=serverdock-ca.pem&require_auth=scram-sha-256"
 	case "redis":
-		return "rediss://:<password>@" + at
+		return "rediss://default:<password>@" + at
 	case "mongodb":
 		return "mongodb://" + user + ":<password>@" + at + "/?tls=true&tlsCAFile=serverdock-ca.pem&authSource=admin"
 	}
-	return "clickhouse://" + user + ":<password>@" + at + "/" + url.PathEscape(c.dbName) + "?secure=true"
+	return "clickhouse://" + user + ":<password>@" + at + "/" + url.PathEscape(c.dbName) + "?secure"
 }
