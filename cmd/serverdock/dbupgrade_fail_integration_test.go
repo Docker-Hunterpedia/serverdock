@@ -42,7 +42,27 @@ func (g *upRig) arm(points ...string) {
 
 func (g *upRig) paused(point string) {
 	g.t.Helper()
-	g.wait("the pause at "+point, 4*time.Minute, func() bool { _, err := os.Stat(g.hookFile("paused", point)); return err == nil })
+	g.wait("the pause at "+point, 4*time.Minute, func() bool {
+		if _, err := os.Stat(g.hookFile("paused", point)); err == nil {
+			return true
+		}
+		g.ended("the pause at " + point)
+		return false
+	})
+}
+
+// ended fails the test at once, with the last deploy's own reason (a pull that failed, for
+// one), when no job is left that could still bring what is waited for.
+func (g *upRig) ended(what string) {
+	g.t.Helper()
+	var n int
+	g.scan(`SELECT COUNT(*) FROM jobs WHERE state IN ('queued', 'running') AND kind <> 'housekeeping'`, &n)
+	if n != 0 {
+		return
+	}
+	var last string
+	g.scan(`SELECT ifnull((SELECT status || ' ' || ifnull(reason_code, '') || ' ' || ifnull(reason, '') FROM deploys ORDER BY id DESC LIMIT 1), 'no deploy')`, &last)
+	g.t.Fatalf("waiting for %s: every job has ended; the last deploy: %s\n%s", what, last, g.proc.Logs())
 }
 
 func (g *upRig) release(point string) {
@@ -76,11 +96,15 @@ func (d *upDB) holdDuringLoad() {
 	d.holdAt("upgrade", "convert_backup:after")
 	held := d.g.s3.arm("GET", false)
 	d.g.release("convert_backup:after")
-	select {
-	case <-held:
-	case <-time.After(3 * time.Minute):
-		d.g.t.Fatal("the load did not fetch the dump")
-	}
+	d.g.wait("the load to fetch the dump", 3*time.Minute, func() bool {
+		select {
+		case <-held:
+			return true
+		default:
+			d.g.ended("the load to fetch the dump")
+			return false
+		}
+	})
 }
 
 // ---- what must be true afterwards ----
@@ -213,11 +237,15 @@ func TestIntegrationUpgradeKillNine(t *testing.T) {
 		g.use(t)
 		held := g.s3.arm("PUT", false)
 		d.queue("upgrade")
-		select {
-		case <-held:
-		case <-time.After(3 * time.Minute):
-			t.Fatal("no upload")
-		}
+		g.wait("the upload", 3*time.Minute, func() bool {
+			select {
+			case <-held:
+				return true
+			default:
+				g.ended("the upload")
+				return false
+			}
+		})
 		g.kill()
 		g.s3.disarm()
 		undone(t)
