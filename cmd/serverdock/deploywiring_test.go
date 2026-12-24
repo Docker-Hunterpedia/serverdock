@@ -380,6 +380,9 @@ func TestServerBootCreatesTheAppNetworkThenOpensTheRouteGate(t *testing.T) {
 		}
 	}()
 	waitFor(t, "the route gate", func() bool { return addrs.routes.Ready() })
+	// The gate does not wait for the network (see below), and the Booter notes its state once
+	// Docker's answer is back.
+	waitFor(t, "the network to be noted as ok", func() bool { return addrs.booter.NetworkStatus().State == deploy.NetOK })
 	id, _ := readMeta(t, data, "install_id")
 	name := agentops.NetworkName(id)
 	paths := fe.sawPaths()
@@ -396,9 +399,6 @@ func TestServerBootCreatesTheAppNetworkThenOpensTheRouteGate(t *testing.T) {
 	if !strings.Contains(body, `"Subnet":"10.77.0.0/24"`) || !strings.Contains(body, `"com.docker.network.bridge.enable_icc":"false"`) ||
 		!strings.Contains(body, `"serverdock.instance":"`+id+`"`) {
 		t.Errorf("the network was created as %s", body)
-	}
-	if st := addrs.booter.NetworkStatus(); st.State != deploy.NetOK {
-		t.Errorf("network status %+v", st)
 	}
 }
 
