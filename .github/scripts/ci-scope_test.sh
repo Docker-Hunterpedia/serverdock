@@ -16,6 +16,7 @@ git config commit.gpgsign false
 mkdir -p docs/api cmd web/src site .github/workflows
 echo base >docs/a.md
 echo base >docs/security.md
+echo base >docs/security-unattended.md
 echo '{}' >docs/api/openapi.json
 echo 'package main' >cmd/main.go
 echo base >web/src/a.ts
@@ -56,6 +57,7 @@ check "web only" false true web/src/a.ts
 check "web markdown" false false web/README.md
 check "openapi" true true docs/api/openapi.json
 check "security doc read by Go tests" true true docs/security.md
+check "unattended list read by Go tests" true true docs/security-unattended.md
 check "go file" true true cmd/main.go
 check "go file under site" true true site/x.go
 check "go file under docs" true true docs/x.go

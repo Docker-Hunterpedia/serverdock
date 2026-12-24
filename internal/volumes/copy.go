@@ -85,7 +85,7 @@ func (d *Deps) watch(ctx context.Context, cancel context.CancelCauseFunc, progre
 const uploadExtra = 10 * time.Minute
 
 // copyOut streams the volume to the target under key. On any error nothing is left there.
-func (d *Deps) copyOut(parent context.Context, key string, args agentops.VolumeOutArgs) (got copied, err error) {
+func (d *Deps) copyOut(parent context.Context, key string, target, estimate int64, args agentops.VolumeOutArgs) (got copied, err error) {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	ctx, stop := context.WithTimeout(ctx, time.Duration(args.MaxS)*time.Second+uploadExtra)
@@ -113,8 +113,8 @@ func (d *Deps) copyOut(parent context.Context, key string, args agentops.VolumeO
 		d.Log.Warn("a volume copy could not be stored", "err", place.Scrub(err))
 		return &said{msg: "the copy could not be stored in the backup target"}
 	}
-	place, ok, err := d.Open(ctx, func(n int) { progress.Add(int64(n)) })
-	if err != nil || !ok {
+	place, err = d.Open(ctx, target, estimate, func(n int) { progress.Add(int64(n)) })
+	if err != nil {
 		return got, failf("the backup target could not be opened")
 	}
 	defer place.Close()
@@ -169,9 +169,9 @@ func (d *Deps) copyOut(parent context.Context, key string, args agentops.VolumeO
 }
 
 // verify reads the object back, decrypts it and reads the tar to its end mark.
-func (d *Deps) verify(ctx context.Context, key string, want copied) error {
-	place, ok, err := d.Open(ctx, func(int) {})
-	if err != nil || !ok {
+func (d *Deps) verify(ctx context.Context, key string, target int64, want copied) error {
+	place, err := d.Open(ctx, target, 0, func(int) {})
+	if err != nil {
 		return failf("the copy could not be read back: the backup target could not be opened")
 	}
 	defer place.Close()

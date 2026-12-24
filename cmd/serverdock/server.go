@@ -118,6 +118,9 @@ type serverConfig struct {
 	// mounts may come from (plan 0005, Policy: Bind mounts). None (the default)
 	// means bind mounts are off.
 	BindRoots []string
+	// BackupRoots are the --backup-root directories: the only places, besides the default
+	// one, a local backup target may be.
+	BackupRoots []string
 	// ProjectPool is --project-pool: where a project's network range (a /25) is chosen
 	// for projects that have none yet. Empty means the first free /25 of 10.250.0.0/16.
 	ProjectPool string
@@ -198,7 +201,7 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.SetOutput(stderr)
 	fs.StringVar(&c.Data, "data", "/var/lib/serverdock", "data directory")
 	fs.StringVar(&c.Listen, "listen", ":80", "public listen address (served by the embedded proxy)")
-	var hosts, bindRoots stringList
+	var hosts, bindRoots, backupRoots stringList
 	fs.StringVar(&c.HTTPSListen, "https-listen", ":443", "panel HTTPS listen address (served by the embedded proxy). --listen only redirects to it, using this port as seen inside the process: behind Docker port mapping (for example -p 8443:443) the redirect points at 443")
 	fs.Var(&hosts, "panel-host", "extra DNS name or IP address of the panel, added to its certificate; repeatable")
 	fs.StringVar(&c.ControlSocket, "control-socket", "", "control-plane unix socket (default DATA/run/cp.sock; 0600 inside a 0700 directory)")
@@ -211,6 +214,7 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.StringVar(&c.AppSubnet, "app-subnet", "", "subnet of the app network, /24 to /20 (default: the first free /24 in 10.250.0.0/16). Used at first start only; it is never changed afterwards")
 	fs.BoolVar(&c.AllowLoopbackRegistry, "allow-loopback-registry", false, "allow image references that name a registry on localhost, 127.0.0.0/8 or ::1 (off by default; link-local and cloud metadata addresses are always refused)")
 	fs.Var(&bindRoots, "bind-root", "a host directory that services may bind-mount from; repeatable (off by default: with no --bind-root there are no bind mounts). It must be an existing directory that only root and ServerDock's user can reach (chmod o-rwx) on a nosuid,nodev mount, and not inside ServerDock's data directory or Docker's; see docs/architecture.md, Bind mounts")
+	fs.Var(&backupRoots, "backup-root", "a host directory local backup targets may be in; repeatable. The rules of --bind-root apply, and the two may not contain each other. Under systemd it also needs ReadWritePaths=")
 	fs.StringVar(&c.ProjectPool, "project-pool", "", "range the per-project networks (a /25 each) are chosen from, /16 to /25 in private space (default: the first free /25 of 10.250.0.0/16). Only projects that have no range yet are affected; it is never changed afterwards")
 	fs.StringVar(&c.ACME.Directory, "acme-directory", "", acmeDirectoryHelp)
 	fs.StringVar(&c.ACME.CARootFile, "acme-ca-root", "", acmeCARootHelp)
@@ -236,6 +240,12 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 		}
 	}
 	c.BindRoots = bindRoots
+	for _, r := range backupRoots {
+		if r == "" || r[0] != '/' {
+			return c, fmt.Errorf("--backup-root %q must be an absolute path", r)
+		}
+	}
+	c.BackupRoots = backupRoots
 	c.AgentSANs = sans
 	c.PanelHosts = hosts
 	if err := c.withDefaults(); err != nil {
@@ -747,6 +757,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	tr := newTracks()               // plan 0042; wired below, before the scheduler runs
 	// The S3 dialer of the backups (plan 0008): the outbound-URL rule on every dial.
 	s3Dial := s3Dialer(st, docker)
+	dirs, err := backupDirs(cfg, docker, binds)
+	if err != nil {
+		return err
+	}
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		switch j.Kind {
 		case jobs.KindHousekeeping:
@@ -955,7 +969,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
 	// Database backups (plan 0008): the actions, and the runner of the backup jobs. Locks is
 	// the deploy runner's, set below once it exists.
-	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Refresh: authStore, Log: log, OnFinished: alertEngine.BackupFinished,
+	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Dirs: dirs, Refresh: authStore, Log: log, OnFinished: alertEngine.BackupFinished,
 		OnTested: alertEngine.RestoreTestFinished, MemAvailable: memAvailable, MemTotal: memTotal,
 		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) }}
 	backupRunner = backup.Register(reg, backupDeps)
@@ -1201,7 +1215,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			defer guard.Close()
 		}
 	}
-	ops, err := localOps(docker, installID, cfg.Data, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, guard, log)
+	ops, err := localOps(docker, installID, cfg.Data, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, dirs, guard, log)
 	if err != nil {
 		return err
 	}

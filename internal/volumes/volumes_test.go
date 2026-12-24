@@ -156,12 +156,12 @@ func newRig(t *testing.T) *rig {
 	backup.Register(g.reg, bd)
 	locks := &deploy.ServiceLocks{}
 	g.d = &Deps{DB: st, Box: box, Ops: g.agent, Jobs: g.sched, Refresh: refresher{}, Instance: "0123456789abcdef", Log: log, Now: clock,
-		Open: func(ctx context.Context, _ func(int)) (Place, bool, error) {
-			o, ok, err := bd.OpenOffsite(ctx)
-			if err != nil || !ok {
-				return Place{}, ok, err
+		Open: func(ctx context.Context, id, estimate int64, _ func(int)) (Place, error) {
+			o, tid, err := bd.OpenTarget(ctx, id, estimate)
+			if err != nil {
+				return Place{}, err
 			}
-			return Place{Target: o.Target, Prefix: o.Info.Prefix, Scrub: o.Scrub}, true, nil
+			return Place{Target: o.Target, ID: tid, Prefix: o.Info.Prefix, Scrub: o.Scrub}, nil
 		},
 		Hold: func(context.Context, int64) (*deploy.AppHold, error) {
 			if g.running != "" {
@@ -266,6 +266,15 @@ func TestCopyIsStoredReadBackAndListed(t *testing.T) {
 	if a.Volume != "sd-01234567-s1-data" || a.Hold == "" || a.Grace != 7 || a.MaxS != 30*60 || a.Live {
 		t.Fatalf("%+v", a)
 	}
+	if b.TargetID != 1 {
+		t.Fatalf("the copy does not say where it lies: %+v", b)
+	}
+	if _, err := g.call(admin(), "volumes.schedule_set", map[string]any{"service": svc, "volume": "data", "mode": "stop", "schedule": "", "target": 99}); err == nil {
+		t.Fatal("a target that does not exist was saved")
+	}
+	if v := g.schedule(map[string]any{"schedule": "", "target": 1}); v.TargetID != 1 {
+		t.Fatalf("%+v", v)
+	}
 	if o := g.bucket.Object(g.bucket.Keys()[0]); bytes.Contains(o, []byte("hello")) {
 		t.Fatal("the object is not encrypted")
 	}
@@ -326,6 +335,26 @@ func TestShrunkVolumeKeepsOldCopiesUntilAccepted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := g.states(); strings.Join(got[:2], " ") != "verified verified" {
+		t.Fatal(got)
+	}
+}
+
+// Keep counts for each target by itself; copies at a removed target count for nothing.
+func TestRetentionCountsEachTargetByItself(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	g.schedule(map[string]any{"schedule": "", "keep": 1})
+	for range 2 {
+		if err := g.copyNow("stop"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := g.d.DB.W.Exec(`INSERT INTO volume_backups(service_id, service_ref, volume, kind, mode, state, object_key, entries, raw_bytes, started_at)
+		VALUES (1, 'shop/web', 'data', 'manual', 'live', 'verified', 'elsewhere', 1, 1, 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	g.d.prune(context.Background(), 1, "data", 1)
+	if got := strings.Join(g.states(), " "); got != "verified verified deleted" {
 		t.Fatal(got)
 	}
 }

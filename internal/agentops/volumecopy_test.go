@@ -47,6 +47,9 @@ type volDocker struct {
 	put      []byte // the body of the last PUT of an archive
 }
 
+// sent is the last PUT's body: a handler of a cut upload may still be running.
+func (f *volDocker) sent() []byte { f.mu.Lock(); defer f.mu.Unlock(); return f.put }
+
 func (f *volDocker) log(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
 
 func (f *volDocker) seen() []string { f.mu.Lock(); defer f.mu.Unlock(); return slices.Clone(f.calls) }
@@ -440,7 +443,7 @@ func TestVolumeInSendsOnlyACheckedPlainTar(t *testing.T) {
 	if !slices.Contains(f.seen(), "put /") || !slices.Contains(f.seen(), "remove "+vcHelper) && !slices.ContainsFunc(f.seen(), func(c string) bool { return strings.HasPrefix(c, "remove") }) {
 		t.Fatal(f.seen())
 	}
-	r := tar.NewReader(bytes.NewReader(f.put))
+	r := tar.NewReader(bytes.NewReader(f.sent()))
 	for {
 		h, err := r.Next()
 		if errors.Is(err, io.EOF) {
@@ -457,7 +460,7 @@ func TestVolumeInSendsOnlyACheckedPlainTar(t *testing.T) {
 
 	// Nothing is written into a volume that holds something.
 	f = &volDocker{archive: good}
-	if _, err := send(f, good); err == nil || !strings.Contains(err.Error(), "not empty") || f.put != nil {
+	if _, err := send(f, good); err == nil || !strings.Contains(err.Error(), "not empty") || f.sent() != nil {
 		t.Fatal(err)
 	}
 
@@ -483,7 +486,7 @@ func TestVolumeInSendsOnlyACheckedPlainTar(t *testing.T) {
 		if _, err := send(f, data); err == nil {
 			t.Error(name, "was accepted")
 		}
-		if bytes.Contains(f.put, []byte("etc/shadow")) || bytes.Contains(f.put, []byte("../x")) || bytes.HasPrefix(f.put, []byte{0x1f, 0x8b}) {
+		if bytes.Contains(f.sent(), []byte("etc/shadow")) || bytes.Contains(f.sent(), []byte("../x")) || bytes.HasPrefix(f.sent(), []byte{0x1f, 0x8b}) {
 			t.Error(name, "reached Docker")
 		}
 	}

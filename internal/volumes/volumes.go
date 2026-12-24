@@ -55,6 +55,7 @@ type Queue interface {
 // Place is the open target of a copy.
 type Place struct {
 	stream.Target
+	ID     int64
 	Prefix string
 	Scrub  func(error) string // an error's text without the target's keys
 }
@@ -67,9 +68,10 @@ type Deps struct {
 	OpenWrapped func(aad string, wrapped []byte) ([]byte, error)
 	Ops         Ops
 	Jobs        Queue
-	// Open opens the backup target; false: none is saved. sent hears of bytes the connection
-	// accepted: that is the copy's progress.
-	Open func(ctx context.Context, sent func(int)) (Place, bool, error)
+	// Open opens a backup target (id 0: the default one). estimate is the size the next
+	// upload is expected to have, 0 when nothing is written. sent hears of bytes the
+	// connection accepted: that is the copy's progress.
+	Open func(ctx context.Context, id, estimate int64, sent func(int)) (Place, error)
 	// Hold readies the app for a copy with Stop (deploy.Runner.HoldApp) and Running names a
 	// command that runs (deploy.Runner.RunningCommand).
 	Hold    func(ctx context.Context, service int64) (*deploy.AppHold, error)
@@ -91,7 +93,9 @@ type Deps struct {
 
 func (d *Deps) defaults() {
 	if d.Open == nil { // no target can be opened, so none is saved as far as this package knows
-		d.Open = func(context.Context, func(int)) (Place, bool, error) { return Place{}, false, nil }
+		d.Open = func(context.Context, int64, int64, func(int)) (Place, error) {
+			return Place{}, actions.Conflict("no backup target is saved: set one in Settings › Backups first")
+		}
 	}
 	if d.Now == nil {
 		d.Now = time.Now
@@ -180,18 +184,12 @@ func checkMode(v volume, mode string) error {
 	return nil
 }
 
-func (d *Deps) needTarget(ctx context.Context) error {
-	p, ok, err := d.Open(ctx, func(int) {})
-	if ok && err == nil {
+func (d *Deps) needTarget(ctx context.Context, target int64) error {
+	p, err := d.Open(ctx, target, 0, func(int) {})
+	if err == nil {
 		p.Close()
 	}
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return actions.Conflict("no backup target is saved: set one in Settings › Backups first")
-	}
-	return nil
+	return err
 }
 
 // ---- actions ----
@@ -247,6 +245,7 @@ type ScheduleIn struct {
 	Keep       int    `json:"keep,omitempty" doc:"how many copies to keep, 1 to 90 (default 7)"`
 	Mode       string `json:"mode" doc:"stop or live; there is no default"`
 	MaxMinutes int    `json:"max_minutes,omitempty" doc:"the longest the app may be down for a copy with stop, 1 to 360 (default 30)"`
+	Target     int64  `json:"target,omitempty" doc:"the backup target of this volume's copies, from backups.targets; 0: follow the default"`
 }
 
 // Validate implements actions.Validator.
@@ -256,6 +255,8 @@ func (in ScheduleIn) Validate() error {
 		return errors.New(`mode must be "stop" or "live"`)
 	case in.Keep < 0 || in.Keep > 90:
 		return errors.New("keep must be 1 to 90")
+	case in.Target < 0:
+		return errors.New("target must be a backup target's id, or 0")
 	case in.MaxMinutes < 0 || in.MaxMinutes > 360:
 		return errors.New("max_minutes must be 1 to 360")
 	}

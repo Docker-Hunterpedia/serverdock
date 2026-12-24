@@ -40,7 +40,7 @@ func (in RestoreIn) Validate() error {
 
 // storedCopy is a verified copy as a restore needs it.
 type storedCopy struct {
-	id, service                  int64
+	id, service, target          int64
 	volume, key, dumpSHA, tree   string
 	dumpBytes, rawBytes, entries int64
 	engineVersion                sql.NullString
@@ -51,8 +51,8 @@ func (d *Deps) copyToRestore(ctx context.Context, service, backup int64) (stored
 	c := storedCopy{id: backup, service: service}
 	var state string
 	var missing sql.NullString
-	err := d.DB.R.QueryRowContext(ctx, `SELECT volume, state, object_key, COALESCE(dump_sha256, ''), COALESCE(tree_sha256, ''), COALESCE(dump_bytes, 0), COALESCE(raw_bytes, 0), COALESCE(entries, 0), engine_version, missing_at
-		FROM volume_backups WHERE id = ? AND service_id = ?`, backup, service).Scan(&c.volume, &state, &c.key, &c.dumpSHA, &c.tree, &c.dumpBytes, &c.rawBytes, &c.entries, &c.engineVersion, &missing)
+	err := d.DB.R.QueryRowContext(ctx, `SELECT volume, state, object_key, COALESCE(dump_sha256, ''), COALESCE(tree_sha256, ''), COALESCE(dump_bytes, 0), COALESCE(raw_bytes, 0), COALESCE(entries, 0), engine_version, missing_at, COALESCE(target_id, 0)
+		FROM volume_backups WHERE id = ? AND service_id = ?`, backup, service).Scan(&c.volume, &state, &c.key, &c.dumpSHA, &c.tree, &c.dumpBytes, &c.rawBytes, &c.entries, &c.engineVersion, &missing, &c.target)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return c, actions.NotFound("the service has no copy with that id")
@@ -95,7 +95,7 @@ func (d *Deps) queueRestore(ctx context.Context, a actions.Call, in RestoreIn) (
 	if err != nil {
 		return QueuedOut{}, err
 	}
-	if err := d.needTarget(ctx); err != nil {
+	if err := d.needTarget(ctx, c.target); err != nil {
 		return QueuedOut{}, err
 	}
 	var waiting int
@@ -226,8 +226,8 @@ func (d *Deps) fill(parent context.Context, c storedCopy, name string) error {
 	var armed atomic.Bool
 	go d.watch(ctx, cancel, &progress, &armed)
 
-	place, ok, err := d.Open(ctx, func(int) {})
-	if err != nil || !ok {
+	place, err := d.Open(ctx, c.target, 0, func(int) {})
+	if err != nil {
 		return failf("the backup target could not be opened")
 	}
 	defer place.Close()

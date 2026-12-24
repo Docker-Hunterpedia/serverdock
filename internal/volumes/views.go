@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/cron"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
@@ -23,6 +24,7 @@ const (
 // BackupOut is one copy.
 type BackupOut struct {
 	ID          int64  `json:"id"`
+	TargetID    int64  `json:"target_id,omitempty" doc:"where the copy lies"`
 	Kind        string `json:"kind" doc:"scheduled or manual"`
 	Mode        string `json:"mode" doc:"stop or live"`
 	State       string `json:"state" doc:"running, verified, failed or deleted"`
@@ -51,18 +53,21 @@ type SpareOut struct {
 
 // VolumeOut is one volume of a service.
 type VolumeOut struct {
-	Name       string     `json:"name"`
-	MountPath  string     `json:"mount_path"`
-	Database   string     `json:"database,omitempty" doc:"set for the data volume of a database: it is copied with stop only"`
-	Schedule   string     `json:"schedule,omitempty"`
-	Timezone   string     `json:"timezone,omitempty"`
-	Keep       int        `json:"keep,omitempty"`
-	Mode       string     `json:"mode,omitempty" doc:"empty: never set"`
-	MaxMinutes int        `json:"max_minutes,omitempty"`
-	NextRun    string     `json:"next_run,omitempty"`
-	Paused     string     `json:"paused,omitempty" doc:"why the schedule is paused; saving it again ends the pause"`
-	LastBackup *BackupOut `json:"last_backup,omitempty"`
-	Spares     []SpareOut `json:"spares,omitempty"`
+	Name       string `json:"name"`
+	MountPath  string `json:"mount_path"`
+	Database   string `json:"database,omitempty" doc:"set for the data volume of a database: it is copied with stop only"`
+	Schedule   string `json:"schedule,omitempty"`
+	Timezone   string `json:"timezone,omitempty"`
+	Keep       int    `json:"keep,omitempty"`
+	Mode       string `json:"mode,omitempty" doc:"empty: never set"`
+	MaxMinutes int    `json:"max_minutes,omitempty"`
+	NextRun    string `json:"next_run,omitempty"`
+	Paused     string `json:"paused,omitempty" doc:"why the schedule is paused; saving it again ends the pause"`
+	TargetID   int64  `json:"target_id,omitempty" doc:"the target this volume names; 0: it follows the default"`
+	// SizeWarning is set when the next copy may be too large for its target.
+	SizeWarning string     `json:"size_warning,omitempty"`
+	LastBackup  *BackupOut `json:"last_backup,omitempty"`
+	Spares      []SpareOut `json:"spares,omitempty"`
 }
 
 // ListOut is the output of volumes.list.
@@ -79,12 +84,12 @@ type BackupsOut struct {
 	Backups []BackupOut `json:"backups"`
 }
 
-const backupColumns = `id, kind, mode, state, COALESCE(warning, ''), COALESCE(changed, ''), COALESCE(error, ''), COALESCE(raw_bytes, 0), COALESCE(stored_bytes, 0),
+const backupColumns = `COALESCE(target_id, 0), id, kind, mode, state, COALESCE(warning, ''), COALESCE(changed, ''), COALESCE(error, ''), COALESCE(raw_bytes, 0), COALESCE(stored_bytes, 0),
 	COALESCE(entries, 0), COALESCE(skipped, 0), COALESCE(hold_ms, 0), COALESCE(copy_ms, 0), started_at, COALESCE(finished_at, '')`
 
 func scanBackup(row interface{ Scan(...any) error }) (BackupOut, error) {
 	var b BackupOut
-	err := row.Scan(&b.ID, &b.Kind, &b.Mode, &b.State, &b.Warning, &b.Changed, &b.Error, &b.RawBytes, &b.StoredBytes, &b.Entries, &b.Skipped, &b.HoldMS, &b.CopyMS, &b.StartedAt, &b.FinishedAt)
+	err := row.Scan(&b.TargetID, &b.ID, &b.Kind, &b.Mode, &b.State, &b.Warning, &b.Changed, &b.Error, &b.RawBytes, &b.StoredBytes, &b.Entries, &b.Skipped, &b.HoldMS, &b.CopyMS, &b.StartedAt, &b.FinishedAt)
 	if b.State == "verified" {
 		b.Label = labelStop
 		if b.Mode == ModeLive {
@@ -99,13 +104,14 @@ type settings struct {
 	found            bool
 	cron, tz, mode   string
 	keep, maxHoldMin int
+	target           int64 // 0: the default
 	paused           string
 }
 
 func (d *Deps) settings(ctx context.Context, q queryer, service int64, volume string) (settings, error) {
 	s := settings{tz: "UTC", keep: 7, maxHoldMin: 30}
-	err := q.QueryRowContext(ctx, `SELECT COALESCE(schedule_cron, ''), schedule_tz, keep, mode, max_hold_min, COALESCE(paused_reason, '') FROM volume_schedules WHERE service_id = ? AND volume = ?`, service, volume).
-		Scan(&s.cron, &s.tz, &s.keep, &s.mode, &s.maxHoldMin, &s.paused)
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(schedule_cron, ''), schedule_tz, keep, mode, max_hold_min, COALESCE(target_id, 0), COALESCE(paused_reason, '') FROM volume_schedules WHERE service_id = ? AND volume = ?`, service, volume).
+		Scan(&s.cron, &s.tz, &s.keep, &s.mode, &s.maxHoldMin, &s.target, &s.paused)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, nil
 	}
@@ -124,7 +130,7 @@ func (d *Deps) volumeOut(ctx context.Context, service int64, name string) (Volum
 	}
 	out := VolumeOut{Name: name, MountPath: v.target, Database: v.engine}
 	if s.found {
-		out.Schedule, out.Timezone, out.Keep, out.Mode, out.MaxMinutes, out.Paused = s.cron, s.tz, s.keep, s.mode, s.maxHoldMin, s.paused
+		out.Schedule, out.Timezone, out.Keep, out.Mode, out.MaxMinutes, out.Paused, out.TargetID = s.cron, s.tz, s.keep, s.mode, s.maxHoldMin, s.paused, s.target
 		if t, ok, err := d.Jobs.Store().QueuedScheduledVolumeBackup(ctx, service, name); err != nil {
 			return out, err
 		} else if ok {
@@ -136,6 +142,9 @@ func (d *Deps) volumeOut(ctx context.Context, service int64, name string) (Volum
 	case err == nil:
 		out.LastBackup = &last
 	case !errors.Is(err, sql.ErrNoRows):
+		return out, err
+	}
+	if out.SizeWarning, err = d.sizeWarning(ctx, service, name, s.target); err != nil {
 		return out, err
 	}
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, state, reason, COALESCE(volume_backup_id, 0), since FROM spare_volumes WHERE service_id = ? AND volume = ? ORDER BY id DESC LIMIT 50`, service, name)
@@ -153,12 +162,23 @@ func (d *Deps) volumeOut(ctx context.Context, service int64, name string) (Volum
 	return out, rows.Err()
 }
 
+// sizeWarning says before the start that a copy the size of the last one may not fit.
+func (d *Deps) sizeWarning(ctx context.Context, service int64, volume string, target int64) (string, error) {
+	var raw int64
+	err := d.DB.R.QueryRowContext(ctx, `SELECT COALESCE((SELECT raw_bytes FROM volume_backups WHERE service_id = ? AND volume = ? AND state = 'verified' ORDER BY id DESC LIMIT 1), 0)
+		FROM backup_targets WHERE kind = 's3' AND removed_at IS NULL AND (id = ? OR (? = 0 AND is_default = 1))`, service, volume, target, target).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return stream.SizeWarning(raw), err
+}
+
 func (d *Deps) list(ctx context.Context, in ServiceIn) (ListOut, error) {
 	id, err := d.serviceID(ctx, in.Service)
 	if err != nil {
 		return ListOut{}, err
 	}
-	out := ListOut{Service: in.Service, Volumes: []VolumeOut{}, Target: d.needTarget(ctx) == nil}
+	out := ListOut{Service: in.Service, Volumes: []VolumeOut{}, Target: d.needTarget(ctx, 0) == nil}
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT name FROM service_volumes WHERE service_id = ? AND kind = 'volume' AND detached_at IS NULL ORDER BY name`, id)
 	if err != nil {
 		return out, err
@@ -231,7 +251,7 @@ func (d *Deps) scheduleSet(ctx context.Context, in ScheduleIn) (VolumeOut, error
 	var expr sql.NullString
 	var sched *cron.Schedule
 	if in.Schedule != "" {
-		if err := d.needTarget(ctx); err != nil {
+		if err := d.needTarget(ctx, in.Target); err != nil {
 			return VolumeOut{}, err
 		}
 		if sched, err = cron.Parse(in.Schedule, tz); err != nil {
@@ -239,10 +259,17 @@ func (d *Deps) scheduleSet(ctx context.Context, in ScheduleIn) (VolumeOut, error
 		}
 		expr = sql.NullString{String: sched.String(), Valid: true}
 	}
-	if _, err := d.DB.W.ExecContext(ctx, `INSERT INTO volume_schedules(service_id, volume, schedule_cron, schedule_tz, keep, mode, max_hold_min, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	var target any
+	if in.Target > 0 {
+		if err := d.needTarget(ctx, in.Target); err != nil {
+			return VolumeOut{}, err
+		}
+		target = in.Target
+	}
+	if _, err := d.DB.W.ExecContext(ctx, `INSERT INTO volume_schedules(service_id, volume, schedule_cron, schedule_tz, keep, mode, max_hold_min, target_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(service_id, volume) DO UPDATE SET schedule_cron = excluded.schedule_cron, schedule_tz = excluded.schedule_tz, keep = excluded.keep,
-			mode = excluded.mode, max_hold_min = excluded.max_hold_min, paused_reason = NULL`,
-		id, in.Volume, expr, tz, keep, in.Mode, maxMin, d.Now().UTC().Format(timeLayout)); err != nil {
+			mode = excluded.mode, max_hold_min = excluded.max_hold_min, target_id = excluded.target_id, paused_reason = NULL`,
+		id, in.Volume, expr, tz, keep, in.Mode, maxMin, target, d.Now().UTC().Format(timeLayout)); err != nil {
 		return VolumeOut{}, err
 	}
 	if sched == nil {
@@ -290,7 +317,11 @@ func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in BackupIn) (Qu
 			}
 		}
 	}
-	if err := d.needTarget(ctx); err != nil {
+	s, err := d.settings(ctx, d.DB.R, id, in.Volume)
+	if err != nil {
+		return QueuedOut{}, err
+	}
+	if err := d.needTarget(ctx, s.target); err != nil {
 		return QueuedOut{}, err
 	}
 	if in.Mode == ModeStop {

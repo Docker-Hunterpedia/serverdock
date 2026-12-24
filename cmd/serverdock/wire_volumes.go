@@ -53,10 +53,10 @@ func wireVolumes(t *tracks, d trackDeps) {
 	t.VolumeStart, t.VolumeSettle = v.EnsureSchedules, v.SettleInterrupted
 }
 
-// openVolumeTarget opens the saved backup target with a dialer that counts what the connection
+// openVolumeTarget opens a saved backup target with a dialer that counts what the connection
 // accepted: that is a copy's progress (one part of an upload can take minutes).
-func openVolumeTarget(d trackDeps) func(context.Context, func(int)) (volumes.Place, bool, error) {
-	return func(ctx context.Context, sent func(int)) (volumes.Place, bool, error) {
+func openVolumeTarget(d trackDeps) func(context.Context, int64, int64, func(int)) (volumes.Place, error) {
+	return func(ctx context.Context, id, estimate int64, sent func(int)) (volumes.Place, error) {
 		bd := &backup.Deps{DB: d.DB, Box: d.Box, Log: d.Log}
 		if d.S3Dial != nil {
 			bd.S3Dial = func(private bool) stream.DialFunc {
@@ -70,11 +70,11 @@ func openVolumeTarget(d trackDeps) func(context.Context, func(int)) (volumes.Pla
 				}
 			}
 		}
-		o, ok, err := bd.OpenOffsite(ctx)
-		if err != nil || !ok {
-			return volumes.Place{}, ok, err
+		o, tid, err := bd.OpenTarget(ctx, id, estimate)
+		if err != nil {
+			return volumes.Place{}, err
 		}
-		return volumes.Place{Target: o.Target, Prefix: o.Info.Prefix, Scrub: o.Scrub}, true, nil
+		return volumes.Place{Target: o.Target, ID: tid, Prefix: o.Info.Prefix, Scrub: o.Scrub}, nil
 	}
 }
 

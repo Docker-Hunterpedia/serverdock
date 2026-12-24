@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 )
 
@@ -29,11 +30,15 @@ func (r *Runner) prune(ctx context.Context, service int64) {
 		return
 	}
 	cutoff := d.Now().Add(-PreRestoreKeep).UTC().Format(timeLayout)
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, object_key FROM backups WHERE service_id = ? AND state = 'verified' AND (
-		(kind IN ('scheduled', 'manual') AND id NOT IN (SELECT id FROM backups WHERE service_id = ? AND state = 'verified' AND kind IN ('scheduled', 'manual') ORDER BY id DESC LIMIT ?))
+	// `keep` counts for each target by itself, and copies at a removed target count for
+	// nothing: copies that cannot be reached never push out copies that can.
+	const reachable = `service_id = ? AND state = 'verified' AND (target_id IS NULL OR target_id NOT IN (SELECT id FROM backup_targets WHERE removed_at IS NOT NULL))`
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, object_key FROM backups WHERE `+reachable+` AND (
+		(kind IN ('scheduled', 'manual') AND id NOT IN (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY target_id ORDER BY id DESC) AS n
+			FROM backups WHERE `+reachable+` AND kind IN ('scheduled', 'manual')) WHERE n <= ?))
 		OR (kind = 'pre_restore' AND started_at < ?)
-		OR (kind = 'pre_update' AND started_at < ? AND id NOT IN (SELECT max(id) FROM backups WHERE service_id = ? AND state = 'verified' AND kind = 'pre_update'))
-		OR (kind = 'pre_upgrade' AND started_at < ? AND NOT (id IN (SELECT max(id) FROM backups WHERE service_id = ? AND state = 'verified' AND kind = 'pre_upgrade')
+		OR (kind = 'pre_update' AND started_at < ? AND id NOT IN (SELECT max(id) FROM backups WHERE `+reachable+` AND kind = 'pre_update' GROUP BY target_id))
+		OR (kind = 'pre_upgrade' AND started_at < ? AND NOT (id IN (SELECT max(id) FROM backups WHERE `+reachable+` AND kind = 'pre_upgrade')
 			AND EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ? AND reason IN ('upgrade', 'undo')))))
 		AND id NOT IN (SELECT backup_id FROM restores WHERE state = 'running')
 		AND id NOT IN (SELECT backup_id FROM restore_tests WHERE state = 'running' AND backup_id IS NOT NULL)`, service, service, info.Keep, cutoff, cutoff, service, cutoff, service, service)
@@ -52,24 +57,30 @@ func (r *Runner) prune(ctx context.Context, service int64) {
 		}
 	}
 	rows.Close()
-	if len(list) == 0 || d.S3Dial == nil {
-		return
-	}
-	t, ok, err := d.loadTarget(ctx)
-	if err != nil || !ok {
-		return
-	}
-	s, err := d.openTarget(t)
-	if err != nil {
-		return
-	}
-	defer s.Close()
+	open := map[int64]stream.Target{}
+	defer func() {
+		for _, s := range open {
+			s.Close()
+		}
+	}()
 	for _, o := range list {
+		// Each copy is deleted where it was put; a removed target's stay.
+		t, err := d.targetOf(ctx, o.id)
+		if err != nil {
+			continue
+		}
+		s := open[t.ID]
+		if s == nil {
+			if s, err = d.openTarget(t); err != nil {
+				continue
+			}
+			open[t.ID] = s
+		}
 		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := s.DeleteObject(dctx, o.key)
+		err = s.DeleteObject(dctx, o.key)
 		cancel()
 		if err != nil {
-			d.Log.Warn("an old backup could not be deleted; retention tries again after the next backup", "backup", o.id, "err", d.clean(err, t.SecretKey))
+			d.Log.Warn("an old backup could not be deleted; retention tries again after the next backup", "backup", o.id, "err", d.clean(err, t.secret()))
 			continue
 		}
 		_, _ = d.DB.W.ExecContext(ctx, `UPDATE backups SET state = 'deleted' WHERE id = ?`, o.id)

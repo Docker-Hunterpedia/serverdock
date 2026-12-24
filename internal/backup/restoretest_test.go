@@ -183,7 +183,9 @@ func TestRestoreTestFailures(t *testing.T) {
 		}, "ran out of memory", 1, "not_run"},
 		"no live version": {func(g *rig) { g.st.W.Exec(`UPDATE deploys SET image_id = NULL`) }, "deploy it first", 0, "not_run"},
 		"backup gone":     {func(g *rig) { g.st.W.Exec(`UPDATE backups SET state = 'deleted'`) }, "backup 1 is deleted: only a verified backup can be tested", 0, "failed"},
-		"no target":       {func(g *rig) { g.st.W.Exec(`DELETE FROM backup_target`) }, "no S3 target is saved", 0, "not_run"},
+		"no target": {func(g *rig) {
+			g.st.W.Exec(`UPDATE backup_targets SET removed_at = 'x', secret = NULL, is_default = 0, state_archives = 0`)
+		}, "was removed", 0, "not_run"},
 		"another key": {func(g *rig) {
 			g.run.openKeyFn = func(context.Context, target, string) ([]byte, error) { return nil, errWrongKey }
 		}, "cannot be opened with this master key", 0, "failed"},
@@ -336,7 +338,7 @@ func TestQueueRestoreTestRefusals(t *testing.T) {
 		_, err := g.call(admin(), "backups.test_restore", in)
 		return err
 	}
-	if err := ask(map[string]any{}); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "S3 target") {
+	if err := ask(map[string]any{}); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "backup target") {
 		t.Fatalf("no target: %v", err)
 	}
 	g.target()

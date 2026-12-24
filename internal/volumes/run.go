@@ -105,15 +105,19 @@ func (d *Deps) alert(p jobPayload, problem string) {
 }
 
 // insert writes the running row of a copy.
-func (d *Deps) insert(ctx context.Context, job int64, kind, mode, key string, v volume) (int64, error) {
+func (d *Deps) insert(ctx context.Context, job int64, kind, mode, key string, target int64, v volume) (int64, error) {
 	null := func(s string) any {
 		if s == "" {
 			return nil
 		}
 		return s
 	}
-	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO volume_backups(service_id, service_ref, volume, part, engine, engine_version, kind, mode, state, object_key, job_id, started_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)`, v.service, v.ref, v.name, v.part, null(v.engine), null(v.version), kind, mode, key, job, d.Now().UTC().Format(timeLayout))
+	var tid any
+	if target > 0 {
+		tid = target
+	}
+	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO volume_backups(service_id, service_ref, volume, part, engine, engine_version, kind, mode, state, object_key, target_id, job_id, started_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)`, v.service, v.ref, v.name, v.part, null(v.engine), null(v.version), kind, mode, key, tid, job, d.Now().UTC().Format(timeLayout))
 	if err != nil {
 		return 0, err
 	}
@@ -161,12 +165,17 @@ func (d *Deps) backup(ctx context.Context, job int64, kind string, p jobPayload,
 	if _, err := rand.Read(b[:]); err != nil {
 		return 0, "", err
 	}
-	place, ok, operr := d.Open(ctx, func(int) {})
-	if ok && operr == nil {
+	// What the last copy took is what this one is expected to take.
+	var estimate int64
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT COALESCE((SELECT raw_bytes FROM volume_backups WHERE service_id = ? AND volume = ? AND state IN ('verified', 'deleted') ORDER BY id DESC LIMIT 1), 0)`, p.Service, p.Volume).Scan(&estimate); err != nil {
+		return 0, "", err
+	}
+	place, operr := d.Open(ctx, set.target, estimate, func(int) {})
+	if operr == nil {
 		place.Close()
 	}
 	key := place.Prefix + "volumes/" + v.ref + "/" + v.name + "/" + d.Now().UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(b[:]) + ".tar.gz.enc"
-	if id, err = d.insert(ctx, job, kind, p.Mode, key, v); err != nil {
+	if id, err = d.insert(ctx, job, kind, p.Mode, key, place.ID, v); err != nil {
 		return 0, "", err
 	}
 	defer func() {
@@ -188,9 +197,12 @@ func (d *Deps) backup(ctx context.Context, job int64, kind string, p jobPayload,
 	case verr != nil:
 		return id, "", failf("the service no longer has a volume of this name")
 	case operr != nil:
+		var ue *actions.UserError
+		if errors.As(operr, &ue) {
+			return id, "", failf("%s", ue.Msg)
+		}
+		d.Log.Warn("the backup target of a volume copy could not be opened", "backup", id, "err", agent.CleanText(operr.Error(), 300))
 		return id, "", failf("the backup target could not be opened")
-	case !ok:
-		return id, "", failf("no backup target is saved")
 	}
 	if err := checkMode(v, p.Mode); err != nil {
 		return id, "", failf("%s", err.Error())
@@ -225,7 +237,7 @@ func (d *Deps) backup(ctx context.Context, job int64, kind string, p jobPayload,
 		args.Hold, args.Grace = hold.Container, hold.Grace
 	}
 	start := d.Now()
-	got, cerr := d.copyOut(ctx, key, args)
+	got, cerr := d.copyOut(ctx, key, place.ID, estimate, args)
 	copyMS := d.Now().Sub(start).Milliseconds()
 	var down error
 	if hold != nil {
@@ -234,8 +246,8 @@ func (d *Deps) backup(ctx context.Context, job int64, kind string, p jobPayload,
 	if cerr != nil {
 		return id, "", cerr
 	}
-	if err := d.verify(ctx, key, got); err != nil {
-		d.deleteObject(ctx, key)
+	if err := d.verify(ctx, key, place.ID, got); err != nil {
+		d.deleteObject(ctx, key, place.ID)
 		return id, "", err
 	}
 	warning, err := d.shrunk(ctx, p.Service, p.Volume, got)
@@ -327,18 +339,19 @@ func (d *Deps) EnsureSchedules(ctx context.Context) error {
 // SettleInterrupted follows up the copies the boot pass ended "interrupted by restart": their
 // unfinished uploads are aborted, and a scheduled one raises its alert. It runs once.
 func (d *Deps) SettleInterrupted(ctx context.Context, since time.Time) {
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT COALESCE(service_id, 0), volume, kind, object_key FROM volume_backups WHERE state = 'failed' AND error = 'interrupted by restart' AND finished_at >= ?`, since.UTC().Format(timeLayout))
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT COALESCE(service_id, 0), volume, kind, object_key, COALESCE(target_id, 0) FROM volume_backups WHERE state = 'failed' AND error = 'interrupted by restart' AND finished_at >= ?`, since.UTC().Format(timeLayout))
 	if err != nil {
 		return
 	}
 	type cut struct {
 		p         jobPayload
 		kind, key string
+		target    int64
 	}
 	var list []cut
 	for rows.Next() {
 		var c cut
-		if rows.Scan(&c.p.Service, &c.p.Volume, &c.kind, &c.key) == nil {
+		if rows.Scan(&c.p.Service, &c.p.Volume, &c.kind, &c.key, &c.target) == nil {
 			list = append(list, c)
 		}
 	}
@@ -347,9 +360,12 @@ func (d *Deps) SettleInterrupted(ctx context.Context, since time.Time) {
 		if c.kind == "scheduled" && c.p.Service > 0 {
 			d.alert(c.p, "ServerDock restarted during the copy")
 		}
-		place, ok, err := d.Open(ctx, func(int) {})
-		if err != nil || !ok {
-			return
+		if c.target == 0 { // refused before it had a place
+			continue
+		}
+		place, err := d.Open(ctx, c.target, 0, func(int) {})
+		if err != nil {
+			continue
 		}
 		actx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		if _, err := place.AbortIncomplete(actx, c.key); err != nil {

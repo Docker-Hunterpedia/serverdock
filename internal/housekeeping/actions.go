@@ -103,7 +103,7 @@ type ArchiveOut struct {
 type BackupStatusOut struct {
 	PassphraseSet bool           `json:"passphrase_set"`
 	DailyOn       bool           `json:"daily_on"`
-	LocalOnly     bool           `json:"local_only" doc:"no verified copy in the S3 target: archives are stored only on this server"`
+	LocalOnly     bool           `json:"local_only" doc:"no verified copy off this server: the archives are stored only here"`
 	Directory     string         `json:"directory"`
 	Archives      []ArchiveOut   `json:"archives"`
 	Newest        *time.Time     `json:"newest,omitempty"`
@@ -112,7 +112,7 @@ type BackupStatusOut struct {
 	NextRun       *time.Time     `json:"next_run,omitempty"`
 	// KeyFP names the current backup key (admin or session only; see RemoteOut).
 	KeyFP  string     `json:"key_fp,omitempty" doc:"the first 16 hex characters of the SHA-256 of the stored backup public key; admin-scope tokens and signed-in sessions only"`
-	Remote *RemoteOut `json:"remote,omitempty" doc:"the copies of state archives in the S3 target"`
+	Remote *RemoteOut `json:"remote,omitempty" doc:"the copies of state archives in the backup target chosen for them"`
 }
 
 // RemoteCopyOut is one copy of a state archive in the S3 target.
@@ -135,7 +135,7 @@ type RemoteOut struct {
 	Copies           int             `json:"copies" doc:"verified copies in the current target"`
 	Newest           *time.Time      `json:"newest,omitempty"`
 	KeptByBucket     int             `json:"kept_by_bucket_count"`
-	Location         string          `json:"location,omitempty" doc:"s3://bucket/prefix of the copies; admin-scope tokens and signed-in sessions only"`
+	Location         string          `json:"location,omitempty" doc:"where the copies are (s3://bucket/prefix, or sftp://user@host:port/folder); admin-scope tokens and signed-in sessions only"`
 	LastError        string          `json:"last_error,omitempty" doc:"why the newest copy failed; admin-scope tokens and signed-in sessions only"`
 	Items            []RemoteCopyOut `json:"items,omitempty" doc:"the copies, newest first"`
 }

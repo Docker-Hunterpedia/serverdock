@@ -9,9 +9,9 @@ import (
 
 // Retention counts per service and volume, across switches.
 
-func (d *Deps) deleteObject(ctx context.Context, key string) bool {
-	place, ok, err := d.Open(ctx, func(int) {})
-	if err != nil || !ok {
+func (d *Deps) deleteObject(ctx context.Context, key string, target int64) bool {
+	place, err := d.Open(ctx, target, 0, func(int) {})
+	if err != nil {
 		return false
 	}
 	defer place.Close()
@@ -25,7 +25,8 @@ func (d *Deps) deleteObject(ctx context.Context, key string) bool {
 }
 
 // prune keeps the newest keep verified copies and, beside them, the newest verified copy with
-// Stop. Nothing is deleted while the newest copy carries a warning: compared with the one
+// Stop, both for each target by itself; copies at a removed target count for nothing, so that
+// copies that cannot be reached never push out copies that can. Nothing is deleted while the newest copy carries a warning: compared with the one
 // before only, the second small copy would look normal and remove the last full one.
 func (d *Deps) prune(ctx context.Context, service int64, volume string, keep int) {
 	var warning sql.NullString
@@ -36,27 +37,29 @@ func (d *Deps) prune(ctx context.Context, service int64, volume string, keep int
 		}
 		return
 	}
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, object_key FROM volume_backups WHERE service_id = ?1 AND volume = ?2 AND state = 'verified'
-		AND id NOT IN (SELECT id FROM volume_backups WHERE service_id = ?1 AND volume = ?2 AND state = 'verified' ORDER BY id DESC LIMIT ?3)
-		AND id NOT IN (SELECT id FROM volume_backups WHERE service_id = ?1 AND volume = ?2 AND state = 'verified' AND mode = 'stop' ORDER BY id DESC LIMIT 1)
+	const reachable = `service_id = ?1 AND volume = ?2 AND state = 'verified' AND (target_id IS NULL OR target_id NOT IN (SELECT id FROM backup_targets WHERE removed_at IS NOT NULL))`
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, object_key, COALESCE(target_id, 0) FROM volume_backups WHERE `+reachable+`
+		AND id NOT IN (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY target_id ORDER BY id DESC) AS n FROM volume_backups WHERE `+reachable+`) WHERE n <= ?3)
+		AND id NOT IN (SELECT max(id) FROM volume_backups WHERE `+reachable+` AND mode = 'stop' GROUP BY target_id)
 		AND id NOT IN (SELECT volume_backup_id FROM spare_volumes WHERE state = 'filling' AND volume_backup_id IS NOT NULL)`, service, volume, keep)
 	if err != nil {
 		return
 	}
 	type old struct {
-		id  int64
-		key string
+		id     int64
+		key    string
+		target int64
 	}
 	var list []old
 	for rows.Next() {
 		var o old
-		if rows.Scan(&o.id, &o.key) == nil {
+		if rows.Scan(&o.id, &o.key, &o.target) == nil {
 			list = append(list, o)
 		}
 	}
 	rows.Close()
 	for _, o := range list {
-		if d.deleteObject(ctx, o.key) {
+		if d.deleteObject(ctx, o.key, o.target) {
 			_, _ = d.DB.W.ExecContext(ctx, `UPDATE volume_backups SET state = 'deleted' WHERE id = ?`, o.id)
 		}
 	}

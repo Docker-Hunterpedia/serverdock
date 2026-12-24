@@ -751,7 +751,7 @@ func TestBackoffOnlyWhileDown(t *testing.T) {
 // system actor is the only one that can run them.
 func TestReconcilerActionsAreSystemOnlyAndListed(t *testing.T) {
 	g := newRecRig(t, nil)
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security.md"))
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security-unattended.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
