@@ -143,6 +143,22 @@ func TestDailyCheckOfEveryServer(t *testing.T) {
 		return s
 	}
 	run()
+	// The certificate check asked already: the task takes its answer, silence too, once.
+	calls := 0
+	hk.SiteCerts = func(ctx context.Context, server string, hosts []string) ([]agentops.HostCertStatus, error) {
+		calls++
+		return g.ss.CertStatus(ctx, server, hosts)
+	}
+	if _, err := hk.DailyCertStatus(ctx, "web1", []string{"app.example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	if run(); calls != 1 {
+		t.Fatalf("asked %d times", calls)
+	}
+	if run(); calls != 2 {
+		t.Fatalf("the next run asks again: %d", calls)
+	}
+	hk.SiteCerts = g.ss.CertStatus
 	silent = true
 	now = now.Add(6 * 24 * time.Hour)
 	if s := run(); len(raised) != 0 || !strings.Contains(s, "No answer from web1") {

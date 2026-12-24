@@ -46,7 +46,8 @@ func TestDNSQueueOffersUntilAnswered(t *testing.T) {
 	}
 	res := askRecord(ctx, "_acme-challenge.a.example.com")
 	first, err := ap.DNS01Next(ctx, 5*time.Second, nil)
-	if err != nil || first.Op != proxyspec.DNS01Present || first.ID == 0 {
+	// Not 1, 2, 3: a restarted agent must not be matched by an answer for the one before.
+	if err != nil || first.Op != proxyspec.DNS01Present || first.ID < 1e12 {
 		t.Fatal(first, err)
 	}
 	// The hub restarts, or the reply is lost: the next question gets it again.

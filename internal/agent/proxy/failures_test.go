@@ -102,3 +102,16 @@ func TestEventsOnEveryServer(t *testing.T) {
 		}
 	}
 }
+
+// "x" and "*.x" are proved by one record: when their orders fail together, both are told
+// what it did.
+func TestOneRecordExplainsBothNames(t *testing.T) {
+	resetFailures(t)
+	notePresent("_acme-challenge.example.com", &domains.CheckError{Code: domains.CodeDNSToken, Err: errors.New("x")})
+	for _, name := range []string{"*.example.com", "example.com"} {
+		noteOrder(&CertEvent{Kind: EventFailed, Identifier: name, At: time.Now()}, true)
+		if got, _ := lastFailure(name); got != domains.CodeDNSToken {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}

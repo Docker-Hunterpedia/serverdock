@@ -277,7 +277,9 @@ func (ss *ServerSync) askDNS01(ctx context.Context, server string, l *dns01Loop)
 			done = &proxyspec.DNS01Done{ID: req.ID, OK: code == "", Code: code}
 		}
 		if done != nil && done.Code == domains.CodeDNSLimit {
-			slower() // not a refusal: the loop goes on, ever more slowly
+			// Not a refusal: the loop goes on. The wait does not double, since the records'
+			// removals, which make room, are queued behind.
+			delay = dns01Delay
 			continue
 		}
 		if !refused {

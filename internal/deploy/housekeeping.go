@@ -121,6 +121,30 @@ type Housekeeping struct {
 	mu    sync.Mutex
 	parts []string // the summary of the daily run under way
 	ok    bool
+	// asked is how each server answered the certificate check of this run, so that
+	// SiteCertsTask does not ask it again.
+	asked map[string]error
+}
+
+// DailyCertStatus is SiteCerts for the daily certificate check, noting how the server answered.
+func (h *Housekeeping) DailyCertStatus(ctx context.Context, server string, hosts []string) ([]agentops.HostCertStatus, error) {
+	sts, err := h.SiteCerts(ctx, server, hosts)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.asked == nil {
+		h.asked = map[string]error{}
+	}
+	h.asked[server] = err
+	return sts, err
+}
+
+// takeAsked is what DailyCertStatus noted for server, once.
+func (h *Housekeeping) takeAsked(server string) (error, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	err, ok := h.asked[server]
+	delete(h.asked, server)
+	return err, ok
 }
 
 func (h *Housekeeping) now() time.Time {
@@ -210,7 +234,7 @@ func plural(n int, one, many string) string {
 // old alert rows (Daily). It is the first M8 task of the housekeeping job.
 func (h *Housekeeping) CertificatesTask(ctx context.Context) (string, error) {
 	h.mu.Lock()
-	h.parts, h.ok = nil, true
+	h.parts, h.ok, h.asked = nil, true, nil
 	h.mu.Unlock()
 	if h.Daily != nil {
 		h.Daily(ctx)
@@ -1302,10 +1326,12 @@ func (h *Housekeeping) SiteCertsTask(ctx context.Context) (string, error) {
 	late := map[string]bool{} // alert keys that stay open
 	var silent []string
 	for server, hosts := range names {
-		var askErr error
-		if h.SiteCerts == nil {
+		askErr, asked := h.takeAsked(server)
+		switch {
+		case asked:
+		case h.SiteCerts == nil:
 			askErr = ErrAgentTooOld
-		} else {
+		default:
 			cctx, cancel := context.WithTimeout(ctx, certAskTimeout)
 			_, askErr = h.SiteCerts(cctx, server, hosts)
 			cancel()

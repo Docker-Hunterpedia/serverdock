@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -570,5 +571,50 @@ func TestServedByAStoredWildcardOnly(t *testing.T) {
 		if got := d.servedBy(context.Background(), "a.example.com", by); got != want {
 			t.Errorf("%q: %t", by, got)
 		}
+	}
+}
+
+// 20 names at once on one server, more than the 8 records it may have open: those over the
+// limit are told "not now", nothing stops, and with certmagic's retries all 20 get theirs.
+func TestTwentyNamesAtOnce(t *testing.T) {
+	quick(t)
+	g := newAskRig(t)
+	g.agentQueue(nil)
+	g.start(t, "web1")
+	if err := g.add("shop/api", "*.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	var limited atomic.Int32
+	for i := range 20 {
+		wg.Go(func() {
+			v := fmt.Sprintf("%043d", i)
+			for {
+				err := proxy.HubDNS().PresentTXT(ctx, askName, v)
+				if err == nil {
+					break
+				}
+				var ce *domains.CheckError
+				if !errors.As(err, &ce) || ce.Code != domains.CodeDNSLimit {
+					t.Errorf("name %d: %v", i, err)
+					return
+				}
+				limited.Add(1)
+				time.Sleep(300 * time.Millisecond)
+			}
+			time.Sleep(100 * time.Millisecond) // the order's validation
+			if err := proxy.HubDNS().CleanUpTXT(ctx, askName, v); err != nil {
+				t.Errorf("cleanup %d: %v", i, err)
+			}
+		})
+	}
+	wg.Wait()
+	if got := g.txt(); len(got) != 0 || limited.Load() == 0 {
+		t.Errorf("left %v; %d answers at the limit", got, limited.Load())
+	}
+	if slices.Contains(g.alertKinds(), alerts.KindDNS01Refused) {
+		t.Error("an alert for a limit")
 	}
 }

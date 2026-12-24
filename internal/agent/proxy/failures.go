@@ -18,6 +18,7 @@ const maxFailures = 200
 type failure struct {
 	code string // "" for a DNS record that was made
 	at   time.Time
+	used string // the name whose order it has explained: "x" and "*.x" share a record
 }
 
 var failures struct {
@@ -68,8 +69,14 @@ func noteOrder(e *CertEvent, byDNS bool) {
 	name := strings.ToLower(e.Identifier)
 	record := "_acme-challenge." + strings.TrimPrefix(name, "*.")
 	check, asked := failures.checks[record]
-	if byDNS {
-		delete(failures.checks, record) // it belonged to this order
+	asked = asked && check.used != name // this name's earlier order had it
+	if byDNS && asked {
+		if check.used == "" {
+			check.used = name
+			failures.checks[record] = check
+		} else {
+			delete(failures.checks, record) // both names have had it
+		}
 	}
 	if e.Kind == EventObtained {
 		delete(failures.names, name)

@@ -6,7 +6,6 @@ import "testing"
 // proxied while an "only these" rule needs visitors' addresses to be proved. The browser
 // check does not need that, and taking the mark away is never in the way.
 func TestProxiedMarkAndProtection(t *testing.T) {
-	dns01On(t)
 	x := newRecordRig(t)
 	x.addWith(name1, DNSAddIn{Create: true})
 	only := func() {

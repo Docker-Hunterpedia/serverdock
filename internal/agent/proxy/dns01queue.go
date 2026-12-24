@@ -66,6 +66,9 @@ func askHub(ctx context.Context, op, name, value string) error {
 		q.mu.Unlock()
 		return dnsErr(domains.CodeDNSAPIDown, "too many DNS records wait for the ServerDock server")
 	}
+	if q.last == 0 { // from the clock: an answer meant for the process before matches nothing
+		q.last = time.Now().UnixMicro()
+	}
 	q.last++
 	a := &dnsAsked{req: proxyspec.DNS01Request{ID: q.last, Op: op, Name: name, Value: value}, answer: make(chan proxyspec.DNS01Done, 1)}
 	q.asked = append(q.asked, a)
