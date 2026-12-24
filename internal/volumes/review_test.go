@@ -198,8 +198,8 @@ func TestAnOverdueStopCopyWaitsForItsNextTime(t *testing.T) {
 	}
 }
 
-// Seven copies from a token must not delete the older ones: one in 6 hours, and they are
-// counted by themselves.
+// Copies from a token never delete the others: they are counted by themselves. Without Stop
+// there is no other limit: a job may copy before every deploy.
 func TestATokensCopiesNeverPushOutOthers(t *testing.T) {
 	g := newRig(t)
 	g.target()
@@ -215,10 +215,6 @@ func TestATokensCopiesNeverPushOutOthers(t *testing.T) {
 		if err := g.run(g.must(token, "volumes.backup", in).(QueuedOut).Job); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := g.call(token, "volumes.backup", in); err == nil || !strings.Contains(err.Error(), "once in 6 hours") {
-			t.Fatal("a second copy by a token was taken: ", err)
-		}
-		g.now = g.now.Add(7 * time.Hour)
 	}
 	verified := map[string]int{}
 	for _, b := range g.copies() {
@@ -310,5 +306,62 @@ func TestRemoveKeptNeverWaitsForTheLock(t *testing.T) {
 		t.Error("remove_kept waited for the lock")
 		unlock()
 		<-done
+	}
+}
+
+// atOnce sends n calls together and counts the accepted ones.
+func atOnce(n int, call func() error) (accepted int) {
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	start := make(chan struct{})
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if call() == nil {
+				mu.Lock()
+				accepted++
+				mu.Unlock()
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	return accepted
+}
+
+func TestCallsSentAtOnceQueueOneCopy(t *testing.T) {
+	for _, mode := range []string{"stop", "live"} {
+		g := newRig(t)
+		g.target()
+		g.schedule(map[string]any{"mode": mode})
+		token := actions.TokenActor("9", actions.RoleAdmin, actions.ScopeAdmin)
+		n := atOnce(24, func() error {
+			_, err := g.call(token, "volumes.backup", map[string]any{"service": svc, "volume": "data", "mode": mode})
+			return err
+		})
+		if n != 1 {
+			t.Error(mode, n, "copies were accepted")
+		}
+	}
+}
+
+// Every attempt of a token with Stop counts, a failed one too; a person's copy does not.
+func TestATokensStopCopyIsOneAttemptInSixHours(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	g.schedule(nil)
+	if err := g.copyNow("stop"); err != nil {
+		t.Fatal(err)
+	}
+	token := actions.TokenActor("9", actions.RoleAdmin, actions.ScopeAdmin)
+	in := map[string]any{"service": svc, "volume": "data", "mode": "stop"}
+	g.agent.err = errors.New("no")
+	if err := g.run(g.must(token, "volumes.backup", in).(QueuedOut).Job); err == nil {
+		t.Fatal("the copy did not fail")
+	}
+	if _, err := g.call(token, "volumes.backup", in); err == nil || !strings.Contains(err.Error(), "once in 6 hours") {
+		t.Fatal(err)
 	}
 }

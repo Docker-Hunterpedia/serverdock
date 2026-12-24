@@ -105,7 +105,7 @@ type Out struct {
 	URL        string `json:"url" doc:"the connection string with the password left as <password>"`
 	Schedule   string `json:"schedule,omitempty" doc:"the backup schedule (5-field cron), empty when none"`
 	Timezone   string `json:"timezone"`
-	Keep       int    `json:"keep" doc:"how many scheduled and manual backups are kept"`
+	Keep       int    `json:"keep" doc:"how many scheduled and manual backups are kept; the backups of API tokens are counted by themselves, the same number"`
 	CreatedAt  string `json:"created_at"`
 	// LastBackupAt is the newest verified backup's finish time; left out when the database has never been backed up.
 	LastBackupAt string `json:"last_backup_at,omitempty" doc:"when the newest verified backup finished (RFC 3339); left out when there is none"`

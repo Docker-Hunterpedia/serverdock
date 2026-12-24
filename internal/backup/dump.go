@@ -26,6 +26,9 @@ func (r *Runner) runBackup(ctx context.Context, job int64, kind string) (runOut,
 	if err != nil {
 		return runOut{}, err
 	}
+	if kind == "manual" && p.Token {
+		kind = "token"
+	}
 	unlock, err := r.lock(ctx, p.Service)
 	if err != nil {
 		return runOut{}, err

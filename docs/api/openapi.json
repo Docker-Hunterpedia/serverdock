@@ -1211,7 +1211,7 @@
                   "type": "integer"
                 },
                 "kind": {
-                  "description": "scheduled, manual, pre_restore or pre_update (taken before an automatic app update)",
+                  "description": "scheduled, manual (by a signed-in person), token (by an API token; retention counts these on their own), pre_restore, pre_update (taken before an automatic app update) or pre_upgrade",
                   "type": "string"
                 },
                 "sha256": {
@@ -5452,7 +5452,7 @@
                 "type": "string"
               },
               "keep": {
-                "description": "how many scheduled and manual backups are kept",
+                "description": "how many scheduled and manual backups are kept; the backups of API tokens are counted by themselves, the same number",
                 "type": "integer"
               },
               "last_backup_at": {
@@ -5542,7 +5542,7 @@
                   "type": "string"
                 },
                 "keep": {
-                  "description": "how many scheduled and manual backups are kept",
+                  "description": "how many scheduled and manual backups are kept; the backups of API tokens are counted by themselves, the same number",
                   "type": "integer"
                 },
                 "last_backup_at": {
@@ -39966,7 +39966,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Queue a backup of a database now (an API token: at most once in 6 hours). It runs when the database has no other job; poll backups.list.",
+        "summary": "Queue a backup of a database now. It runs when the database has no other job; poll backups.list.",
         "tags": [
           "backups"
         ],
@@ -77117,7 +77117,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and at most once in 6 hours.",
+        "summary": "Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and with stop at most once in 6 hours.",
         "tags": [
           "volumes"
         ],

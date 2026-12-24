@@ -355,8 +355,8 @@ func (d *Deps) scheduleSet(ctx context.Context, in ScheduleIn) (VolumeOut, error
 	return d.volumeOut(ctx, id, in.Volume)
 }
 
-// tokenEvery is how often an API token may copy a volume.
-const tokenEvery = 6 * time.Hour
+// tokenStopEvery is how often an API token may stop an app for a copy.
+const tokenStopEvery = 6 * time.Hour
 
 func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in BackupIn) (QueuedOut, error) {
 	id, err := d.serviceID(ctx, in.Service)
@@ -371,6 +371,9 @@ func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in BackupIn) (Qu
 		return QueuedOut{}, err
 	}
 	token := c.Actor.Kind() == actions.KindToken
+	// The looks below and the queuing are one step: calls sent at once would all pass them.
+	d.queueMu.Lock()
+	defer d.queueMu.Unlock()
 	if token {
 		s, err := d.settings(ctx, d.DB.R, id, in.Volume)
 		if err != nil {
@@ -379,16 +382,16 @@ func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in BackupIn) (Qu
 		if s.cron == "" || s.mode != in.Mode {
 			return QueuedOut{}, actions.Conflict("an API token may only copy a volume that has a schedule, in the schedule's mode")
 		}
-		// Once in 6 hours in either mode, so that copies cannot push each other out of the
-		// retention; with stop, any copy with stop counts, whoever made it.
-		var recent int
-		since := d.Now().Add(-tokenEvery).UTC().Format(timeLayout)
-		if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM volume_backups WHERE service_id = ?1 AND volume = ?2 AND started_at > ?3 AND (kind = 'token' OR (?4 = 'stop' AND mode = 'stop'))`,
-			id, in.Volume, since, in.Mode).Scan(&recent); err != nil {
-			return QueuedOut{}, err
-		}
-		if recent > 0 {
-			return QueuedOut{}, actions.Conflict("an API token may copy a volume once in 6 hours")
+		if in.Mode == ModeStop {
+			// Every attempt counts, a failed one too: each stops the app.
+			var recent int
+			since := d.Now().Add(-tokenStopEvery).UTC().Format(timeLayout)
+			if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM volume_backups WHERE service_id = ? AND volume = ? AND kind = 'token' AND mode = 'stop' AND started_at > ?`, id, in.Volume, since).Scan(&recent); err != nil {
+				return QueuedOut{}, err
+			}
+			if recent > 0 {
+				return QueuedOut{}, actions.Conflict("an API token may stop the app for a copy once in 6 hours")
+			}
 		}
 	}
 	s, err := d.settings(ctx, d.DB.R, id, in.Volume)
