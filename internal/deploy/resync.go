@@ -701,12 +701,15 @@ func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
 	down := slices.ContainsFunc(act, func(it *rcItem) bool { return !it.gone && !isUp(it) })
 	if len(running()) > 0 {
 		p.rc.cfg.Routes.State().ClearUnknown(sv.id)
-		if up() && !down {
-			if flagged && all() {
-				p.setAttention(sv, "") // it is up and nothing else runs: the flag is stale
-			}
-			return
+	}
+	if !down { // nothing to start, so no action and no audit row
+		switch {
+		case flagged && all():
+			p.setAttention(sv, "") // it is up and nothing else runs: the flag is stale
+		case !up() && sv.attention == AttentionVersionsKept:
+			p.setAttention(sv, AttentionPreviousDown)
 		}
+		return
 	}
 	// A failed start may still have started some (one that cannot does not stop the others),
 	// so the containers are looked at again either way.

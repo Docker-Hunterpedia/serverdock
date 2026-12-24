@@ -320,3 +320,26 @@ func TestLiveVersionListsEveryContainer(t *testing.T) {
 		}
 	}
 }
+
+// With every copy of web gone and the worker running there is nothing to start: the resync
+// runs no action, so it writes no audit row.
+func TestAResyncWithNothingToStartRunsNoAction(t *testing.T) {
+	g := newShapeRig(t)
+	d, ids := g.half([]bool{true, true, true, true})
+	mustExec(t, g.st, `UPDATE deploys SET status = 'succeeded' WHERE id = ?`, d)
+	mustExec(t, g.st, `UPDATE jobs SET state = 'succeeded'`)
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, d, g.svc)
+	g.ops.mu.Lock()
+	for _, id := range ids[:3] {
+		delete(g.ops.cs, id)
+	}
+	g.ops.mu.Unlock()
+	g.resync(true)
+	rows := g.auditRows()
+	for range 5 {
+		g.resync(true)
+	}
+	if got := g.auditRows(); got != rows || g.ops.count("start") != 0 {
+		t.Errorf("%d audit rows after %d, %d starts", got, rows, g.ops.count("start"))
+	}
+}
