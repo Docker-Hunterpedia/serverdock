@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 )
 
@@ -105,7 +106,7 @@ func (r *Runner) HoldApp(ctx context.Context, service int64) (*AppHold, error) {
 	}
 	h.release = func(ctx context.Context) error {
 		defer commands()
-		err := r.awaitHealthy(ctx, active.Int64, held, snap)
+		err := r.awaitHealthy(ctx, service, active.Int64, held, snap)
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBound)
 		defer cancel()
 		if cerr := r.cfg.Routes.ClearOverride(cctx, service); cerr != nil && !errors.Is(cerr, ErrRoutesNotReady) {
@@ -186,34 +187,24 @@ func (r *Runner) answersAs(ctx context.Context, c liveContainer, snap Snapshot) 
 // appAnswersBound is how long a list waits for that look.
 const appAnswersBound = 3 * time.Second
 
-// awaitHealthy waits until every container that was stopped is back: the web copies answer
-// their health check, the others run.
-func (r *Runner) awaitHealthy(ctx context.Context, deploy int64, held []liveContainer, snap Snapshot) error {
-	h := snap.Health
-	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(h.TimeoutS)*time.Second)
-	defer cancel()
-	ok := make([]bool, len(held))
-	for passes := 0; ; {
-		inParallel(len(held), func(i int) { ok[i] = r.answersAs(hctx, held[i], snap) })
-		if !slices.Contains(ok, false) {
-			if passes++; passes >= max(h.Passes, 1) {
-				return nil
-			}
-		} else {
-			passes = 0
-		}
-		select {
-		case <-hctx.Done():
-			return r.didNotAnswer(ctx, deploy, held, ok)
-		case <-time.After(r.cfg.HealthInterval):
-		}
+// awaitHealthy waits until the containers that were stopped are back, with the rule of the
+// previous version's gate: every web copy that runs answers, the other processes run, and one
+// that does not run counts at once, so that it keeps the page up only when no web copy is
+// left. The error names the ones that did not come back.
+func (r *Runner) awaitHealthy(ctx context.Context, service, deploy int64, held []liveContainer, snap Snapshot) error {
+	ctx = context.WithoutCancel(ctx)
+	o := &oldVersion{port: snap.ContainerPort, health: snap.Health, addr: map[string]string{}, extra: map[string]bool{}, down: map[string]string{}}
+	for _, c := range held {
+		o.ids = append(o.ids, c.ID)
+		o.addr[c.ID], o.extra[c.ID] = c.IP, c.Process != ""
 	}
-}
-
-// didNotAnswer says that the app did not come back and, with several containers, which did not.
-func (r *Runner) didNotAnswer(ctx context.Context, deploy int64, held []liveContainer, ok []bool) error {
+	rn := &run{r: r, jobCtx: ctx, snap: snap, old: o, svc: svcInfo{id: service}}
+	reason, unverified := rn.gateOld(ctx)
+	if reason == "" && !unverified && len(o.down) == 0 {
+		return nil
+	}
 	msg := "the app did not answer after it was started again"
-	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBound)
+	lctx, cancel := context.WithTimeout(ctx, recordBound)
 	defer cancel()
 	wanted, err := versionInstances(lctx, r.cfg.DB.R, deploy)
 	if err != nil || len(wanted) < 2 {
@@ -221,14 +212,17 @@ func (r *Runner) didNotAnswer(ctx context.Context, deploy int64, held []liveCont
 	}
 	var down []string
 	for _, w := range wanted {
-		for i, c := range held {
-			if c.IP == w.ip && !ok[i] {
-				down = append(down, w.label())
+		for _, c := range held {
+			if why, ok := o.down[c.ID]; ok && c.IP == w.ip {
+				down = append(down, w.label()+": "+agent.CleanText(why, 160))
 			}
 		}
 	}
-	if len(down) > 0 {
-		msg += " (" + strings.Join(down, ", ") + ")"
+	if len(down) == 0 {
+		return errors.New(msg)
 	}
-	return errors.New(msg)
+	if reason == "" { // a web copy answers: the app is up, without these
+		msg = "not every container came back after it was started again"
+	}
+	return errors.New(msg + " (" + strings.Join(down, "; ") + ")")
 }

@@ -65,7 +65,7 @@ func TestHoldApp(t *testing.T) {
 	ops := &holdOps{healthy: true}
 	held := 0
 	routes := NewRoutes(st, &fakeProxy{}, nil)
-	r := &Runner{cfg: RunnerConfig{DB: st, Ops: ops, Routes: routes, HealthInterval: time.Millisecond,
+	r := &Runner{cfg: RunnerConfig{DB: st, Ops: ops, Routes: routes, Tracker: routes, HealthInterval: time.Millisecond,
 		Log:       slog.New(slog.DiscardHandler),
 		HoldTasks: func(context.Context, int64) func() { held++; return func() { held-- } }}}
 
@@ -147,7 +147,7 @@ func TestHoldAppWithSeveralContainers(t *testing.T) {
 	}
 	ops.stopped[ids[3]] = true // "other" was stopped by a person
 	routes := NewRoutes(st, &fakeProxy{}, nil)
-	r := &Runner{cfg: RunnerConfig{DB: st, Ops: ops, Routes: routes, HealthInterval: time.Millisecond, Log: slog.New(slog.DiscardHandler)}}
+	r := &Runner{cfg: RunnerConfig{DB: st, Ops: ops, Routes: routes, Tracker: routes, HealthInterval: time.Millisecond, Log: slog.New(slog.DiscardHandler)}}
 	h, err := r.HoldApp(ctx, svc)
 	if err != nil || !slices.Equal(h.Containers, ids[:3]) {
 		t.Fatalf("%+v %v", h, err)
@@ -172,5 +172,48 @@ func TestHoldAppWithSeveralContainers(t *testing.T) {
 	}
 	if err := h.Release(ctx); err == nil || !strings.Contains(err.Error(), "web.2") || strings.Contains(err.Error(), "web.1") {
 		t.Error("the copy that did not answer is named:", err)
+	}
+}
+
+// One of the copies that does not run after the copy does not keep the page up: the others
+// answer. The error names it.
+func TestHoldAppTakesThePageDownWhenTheOtherCopiesAnswer(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	svc := addService(t, st, "web")
+	raw, err := Snapshot{ImageRef: "nginx:1", ContainerPort: 80, Health: SnapHealth{Kind: "tcp", TimeoutS: 600, Passes: 1}, Strategy: "stop_first", DrainS: 10, Replicas: 2}.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := st.W.Exec(`INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (?, 1, 'deploy', ?, 'succeeded', 'user', '1', 'x')`, svc, string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, _ := res.LastInsertId()
+	mustExec(t, st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, dep, svc)
+	ops := &holdOps{healthy: true, ips: map[string]string{}, stopped: map[string]bool{}, sick: map[string]bool{}}
+	var ids []string
+	for i := range 2 {
+		id := strings.Repeat(string(rune('a'+i)), 64)
+		ip := "10.250.0." + strconv.Itoa(2+i)
+		mustExec(t, st, `INSERT INTO deploy_instances(deploy_id, k, process, replica, ip, live) VALUES (?, ?, '', ?, ?, 0)`, dep, i+1, i+1, ip)
+		ops.list = append(ops.list, agentops.ListedContainer{ID: id, Labels: agentops.ListedLabels{Service: strconv.FormatInt(svc, 10), Deploy: strconv.FormatInt(dep, 10)}})
+		ops.ips[id] = ip
+		ids = append(ids, id)
+	}
+	routes := NewRoutes(st, &fakeProxy{}, nil)
+	r := &Runner{cfg: RunnerConfig{DB: st, Ops: ops, Routes: routes, Tracker: routes, HealthInterval: time.Millisecond, Log: slog.New(slog.DiscardHandler)}}
+	h, err := r.HoldApp(ctx, svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops.stopped[ids[1]] = true // it did not start again
+	start := time.Now()
+	err = h.Release(ctx)
+	if err == nil || !strings.Contains(err.Error(), "not every container came back") || !strings.Contains(err.Error(), "web.2: it exited") || time.Since(start) > 30*time.Second {
+		t.Fatal(time.Since(start), err)
+	}
+	if _, ok := routes.overrideOf(svc); ok {
+		t.Error("the page stayed up")
 	}
 }

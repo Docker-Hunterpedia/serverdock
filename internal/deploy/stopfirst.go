@@ -587,6 +587,11 @@ func (rn *run) gateOld(ctx context.Context) (reason string, unverified bool) {
 				}
 			}
 			if o.down == nil || !web {
+				if o.down != nil { // which ones, for a caller that names them
+					for _, id := range late {
+						o.down[id] = msg
+					}
+				}
 				return msg, false
 			}
 			for _, id := range late {
