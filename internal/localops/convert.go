@@ -53,6 +53,8 @@ const (
 	helperReady = 15 * time.Minute
 	// helperStopS is how long a helper gets to write its data out before it is killed.
 	helperStopS = 300
+	// discardStopS is the grace of a helper whose volume is discarded.
+	discardStopS = 10
 )
 
 // upgradable are the engines an upgrade starts helpers of.
@@ -232,10 +234,13 @@ func (h *handlers) waitHelper(ctx context.Context, id, engine string) error {
 
 // drop removes a helper whose op failed, also when the op was cancelled. What stays is
 // removed by convert_end, and nothing starts until that has confirmed it.
-func (h *handlers) drop(ctx context.Context, id string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), (helperStopS+60)*time.Second)
+func (h *handlers) drop(ctx context.Context, id string) { h.dropAfter(ctx, id, helperStopS) }
+
+// dropAfter is drop with the grace given to the server to stop.
+func (h *handlers) dropAfter(ctx context.Context, id string, graceS int) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(graceS+60)*time.Second)
 	defer cancel()
-	_ = h.Helpers.Docker.Stop(ctx, id, helperStopS)
+	_ = h.Helpers.Docker.Stop(ctx, id, graceS)
 	_ = h.Helpers.Docker.ContainerRemove(ctx, id)
 }
 
@@ -445,7 +450,10 @@ func (h *handlers) convertLoad(ctx context.Context, raw json.RawMessage, _ *agen
 		if info, ierr := h.Docker.ContainerInspect(ctx, id); ctx.Err() == nil && ierr == nil && info.State.OOMKilled {
 			err = opErr(agent.CodeOutOfMemory, "the new database ran out of memory under the service's memory limit: raise the limit and upgrade again")
 		}
-		h.drop(ctx, id) // a restore command goes on inside the container without its input
+		// A restore command goes on inside the container without its input. The new volume is
+		// thrown away, so its server is not waited for: one on a full disk does not stop by
+		// itself, and the old version starts only after it.
+		h.dropAfter(ctx, id, discardStopS)
 		return nil, err
 	}
 	var res agentops.ConvertLoadResult

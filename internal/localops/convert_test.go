@@ -24,6 +24,7 @@ type helperFake struct {
 	info    map[string]dockerapi.ContainerInfo
 	created int
 	removed []string
+	graces  []int
 }
 
 func (f *helperFake) VolumeInspect(context.Context, string) (dockerapi.VolumeInfo, error) {
@@ -58,7 +59,10 @@ func (f *helperFake) ContainerCreate(context.Context, string, dockerapi.CreateSp
 	f.created++
 	return "", dockerapi.ErrNotFound
 }
-func (f *helperFake) Stop(context.Context, string, int) error { return nil }
+func (f *helperFake) Stop(_ context.Context, _ string, graceS int) error {
+	f.graces = append(f.graces, graceS)
+	return nil
+}
 func (f *helperFake) ContainerRemove(_ context.Context, id string) error {
 	f.removed = append(f.removed, id)
 	return nil
@@ -175,6 +179,10 @@ func TestConvertLoadSaysWhenTheNewDatabaseRanOutOfMemory(t *testing.T) {
 	_, err := Handlers(Deps{Docker: f, Instance: convInst, Helpers: &Helpers{Docker: f, Dumps: failingDumps{}}})[agent.OpConvertLoad](context.Background(), raw, nil)
 	if !agentops.IsCode(err, agent.CodeOutOfMemory) {
 		t.Fatal(err)
+	}
+	// Its volume is thrown away: the old version does not wait five minutes for it.
+	if len(f.graces) != 1 || f.graces[0] != discardStopS || len(f.removed) != 1 {
+		t.Fatal(f.graces, f.removed)
 	}
 }
 
