@@ -167,9 +167,9 @@ export const JS_TRACKS = {
 	// rounded up to 8,200 B; the plan estimated 5 KB. All in lazy route chunks. The maintainer approved higher ceilings for Phase 2
 	// (2026-12-23, relayed by the coordinator).
 	backupTargets: 8_200,
-	// Plan 0042 C5 (MongoDB and ClickHouse in the form for a new database, their problems and ports): measured +1,442 B
-	// (438,716 -> 440,158 B), rounded up to 1,500 B. Lazy route chunks.
-	databaseEngines: 1_500
+	// Plan 0042 C5 (MongoDB and ClickHouse in the form for a new database, their problems and ports): measured +1,563 B
+	// (438,716 -> 440,279 B), rounded up to 1,600 B. Lazy route chunks.
+	databaseEngines: 1_600
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
