@@ -28,7 +28,7 @@
 			{/if}
 		</Card>
 		{#if m.backup.remote?.items?.length}
-			<Card id="remote" title="Copies in the S3 bucket">
+			<Card id="remote" title="Copies off this server">
 				<ul class="rows act" role="list" data-testid="remote-copies">
 					{#each m.backup.remote.items as c (c.name)}<li><code>{c.name}</code> <small>{absolute(c.uploaded_at)}, {sizeText(c.size)}{#if c.key_fp}{', needs the passphrase of key '}<code>{c.key_fp}</code>{/if}{#if c.kept_by_bucket}{', kept by the bucket'}{/if}</small></li>{/each}
 				</ul>

@@ -138,7 +138,7 @@ func (d *txtServer) PresentTXT(_ context.Context, name, value string) error {
 	}
 	d.present = append(d.present, name)
 	d.left[name+" "+value] = 1
-	d.p.mgmt("/set-txt", map[string]any{"host": name + ".", "value": value})
+	d.p.mgmt("set-txt", map[string]any{"host": name + ".", "value": value})
 	return nil
 }
 
@@ -146,7 +146,7 @@ func (d *txtServer) CleanUpTXT(_ context.Context, name, value string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.left, name+" "+value)
-	d.p.mgmt("/clear-txt", map[string]any{"host": name + "."})
+	d.p.mgmt("clear-txt", map[string]any{"host": name + "."})
 	return nil
 }
 

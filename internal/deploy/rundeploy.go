@@ -131,6 +131,8 @@ type RunnerOps interface {
 	// that asked for it (never forced; a volume in use is a conflict).
 	VolumeEnsure(ctx context.Context, name string, service int64) (agentops.VolumeResult, error)
 	VolumeRemove(ctx context.Context, name string, service int64) error
+	// VolumeMustExist is for a volume with a part (plan 0042): it is never created here.
+	VolumeMustExist(ctx context.Context, name string, service int64) error
 	// TaskOps are the commands around a deploy and the scheduled jobs (plan 0037).
 	TaskOps
 }
@@ -484,6 +486,13 @@ func (rn *run) execute(ctx context.Context) *failure {
 func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
 	sctx, cancelS := context.WithTimeoutCause(pctx, bound, errPreSwitch)
 	defer cancelS()
+	if rn.snap.Switch != nil {
+		release, f := rn.holdCommands(sctx)
+		if f != nil {
+			return f
+		}
+		defer release() // on every way out; a kill ends the hold with the process
+	}
 	if rn.stopFirst {
 		if len(rn.input.Files) > 0 {
 			// Whether a file can be written depends on the image (a symlink in its path, its
@@ -504,6 +513,21 @@ func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
 			return f
 		}
 		pausePoint("stop_old_first:after")
+	}
+	if rn.snap.Switch != nil {
+		cancelS()
+		if f := rn.helpersFailure(pctx); f != nil {
+			return f
+		}
+		if rn.snap.Switch.Reason == SwitchUpgrade {
+			// A dump and a load take as long as the data needs: the job's limit holds, not
+			// the one of the steps before a switch.
+			if f := rn.convert(pctx); f != nil {
+				return f
+			}
+		}
+		sctx, cancelS = context.WithTimeoutCause(pctx, bound, errPreSwitch)
+		defer cancelS()
 	}
 	pausePoint("start:before")
 	if f := rn.start(sctx); f != nil {
@@ -1016,6 +1040,10 @@ func (rn *run) check(ctx context.Context) *failure {
 
 	files, f := rn.loadFiles(ctx) // read again now: its first read was before the pull
 	if f != nil {
+		return f
+	}
+
+	if f := rn.checkData(ctx); f != nil { // before any volume is looked at or made
 		return f
 	}
 

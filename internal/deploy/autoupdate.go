@@ -61,7 +61,7 @@ func loadAutoFacts(ctx context.Context, q queryer) (autoFacts, error) {
 		}
 	}
 	var n int
-	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM backup_target`).Scan(&n); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM backup_target) + (SELECT count(*) FROM backup_targets WHERE removed_at IS NULL)`).Scan(&n); err != nil {
 		return f, err
 	}
 	f.target = n > 0

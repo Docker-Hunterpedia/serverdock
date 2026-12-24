@@ -1,0 +1,143 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+// Plan 0042: the bundle looks for a backup target's password and key in the journal.
+func TestBundleLooksForBackupTargetSecrets(t *testing.T) {
+	a := seedAdmin(t)
+	key, err := os.ReadFile(secretbox.KeyPath(a.data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := secretbox.New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(context.Background(), a.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, doc := range map[string]string{
+		"3": `{"kind":"sftp","password":"target-password-sentinel"}`,
+		"4": `{"kind":"sftp","private_key":"-----BEGIN KEY-----\ntargetkeysentinel0123456789\n-----END KEY-----\n"}`,
+		"5": `{"kind":"s3","secret_key":"target-s3-sentinel"}`,
+	} {
+		sealed, err := box.Seal("backup_targets/"+id+"/secret", []byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.W.Exec(`INSERT INTO backup_targets(id, name, kind, settings_json, secret, marker, place_since, created_at, updated_at)
+			VALUES (?, ?, 'sftp', '{}', ?, '', 'x', 'x', 'x')`, id, "t"+id, sealed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	vals, err := appSecretValues(a.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"target-password-sentinel", "targetkeysentinel0123456789", "target-s3-sentinel"} {
+		if !slices.Contains(vals, want) {
+			t.Errorf("%s is not looked for: %q", want, vals)
+		}
+	}
+}
+
+// Every sealed column has a decoder, so a new one cannot be forgotten. No exceptions: a column
+// that must not be looked for needs its reason written in bundleDecoders.
+func TestEverySealedColumnIsKnownToTheBundle(t *testing.T) {
+	d := bundleDecoders()
+	for _, c := range secretbox.SealedValues() {
+		if d[c.Table+"."+c.Column] == nil {
+			t.Errorf("%s.%s is sealed but the support bundle does not look for it", c.Table, c.Column)
+		}
+		delete(d, c.Table+"."+c.Column)
+	}
+	for name := range d {
+		t.Errorf("%s has a decoder but is not a sealed column", name)
+	}
+}
+
+// The columns that the bundle did not look for before, each through the real database; and a
+// value that cannot be opened leaves the whole check, and so the journal, out.
+func TestBundleLooksForEverySealedValue(t *testing.T) {
+	a := seedAdmin(t)
+	seedAppSecrets(t, a.data)
+	key, err := os.ReadFile(secretbox.KeyPath(a.data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := secretbox.New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(context.Background(), a.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal := func(aad, v string) []byte {
+		ct, err := box.Seal(aad, []byte(v))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ct
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := st.W.Exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`DELETE FROM git_credentials`)
+	exec(`DELETE FROM webhooks`)
+	exec(`DELETE FROM github_app`)
+	exec(`DELETE FROM backup_target`)
+	exec(`DELETE FROM notify_channels`)
+	exec(`INSERT INTO git_credentials(id, name, host, username, token, created_at, updated_at) VALUES (4, 'g', 'h', 'u', ?, 'x', 'x')`,
+		seal("git_credentials/4/token", "git-token-sentinel"))
+	exec(`INSERT INTO webhooks(public_id, service_id, secret, created_at) VALUES ('abc', 1, ?, 'x')`, seal("webhooks/abc/secret", "webhook-sentinel"))
+	exec(`INSERT INTO github_app(id, app_id, slug, html_url, client_id, private_key, webhook_secret, client_secret, created_at) VALUES (1, 77, 's', 'u', 'c', ?, ?, ?, 'x')`,
+		seal("github_app/77/private_key", "-----BEGIN KEY-----\nappkeysentinel0123456789\n-----END KEY-----\n"),
+		seal("github_app/77/webhook_secret", "app-hook-sentinel"), seal("github_app/77/client_secret", "app-client-sentinel"))
+	exec(`INSERT INTO backup_target(id, endpoint, region, bucket, access_key, secret, updated_at) VALUES (1, 'e', 'r', 'b', 'a', ?, 'x')`,
+		seal("backup_target/secret", "old-s3-sentinel"))
+	exec(`INSERT INTO notify_channels(name, kind, config_json, secret, created_at, updated_at) VALUES ('ops', 'webhook', '{}', ?, 1, 1)`,
+		seal("notify_channels/ops", `{"url":"https://h.example/notify-url-sentinel","signing_key":"notify-key-sentinel"}`))
+	exec(`INSERT OR REPLACE INTO meta(key, value) VALUES ('state_backup_mac', ?)`,
+		base64.StdEncoding.EncodeToString(seal("meta/state_backup_mac", "mac-key-sentinel")))
+	var user int64
+	if err := st.R.QueryRow(`SELECT id FROM users LIMIT 1`).Scan(&user); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE users SET totp_pending_seed = ? WHERE id = ?`, seal(fmt.Sprintf("users/%d/totp_pending_seed", user), "totp-seed-sentinel"), user)
+
+	vals, err := appSecretValues(a.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"git-token-sentinel", "webhook-sentinel", "appkeysentinel0123456789", "app-hook-sentinel", "app-client-sentinel",
+		"old-s3-sentinel", "https://h.example/notify-url-sentinel", "notify-key-sentinel",
+		base64.StdEncoding.EncodeToString([]byte("mac-key-sentinel")), auth.TOTPSecret([]byte("totp-seed-sentinel"))} {
+		if !slices.Contains(vals, want) {
+			t.Errorf("%s is not looked for", want)
+		}
+	}
+
+	exec(`UPDATE webhooks SET secret = x'00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff'`)
+	if _, err := appSecretValues(a.data); err == nil || !strings.Contains(err.Error(), "webhooks.secret") {
+		t.Fatalf("a value that cannot be opened: %v", err)
+	}
+	st.Close()
+}

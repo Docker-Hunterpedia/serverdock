@@ -116,6 +116,8 @@ The SDBK format, encryption, read-back and retention sit above it and do not cha
 | Unfinished upload | multipart, aborted | `.partial`, fsync, rename | `.partial`, fsync, rename |
 | Size limit | 80 GB; above a 70 GB estimate 16 MiB parts, so 160 GB | free space | free space |
 
+As built (track A): the form says "up to 160 GB per copy". The estimate of a database is its newest verified copy, and without one its raw size, asked for with one query at the start of the backup (PostgreSQL `pg_database_size`, MySQL `information_schema`, Redis `used_memory`); if that fails the size is unknown, which is logged, and the parts stay 8 MiB (80 GB). The part size is chosen before the upload, because some services need equal parts. A volume op passes its raw size to `stream.Expect` and shows `stream.SizeWarning` before the start. S3 is tested against the in-process fake only: no MinIO image could be fetched here.
+
 ### Several targets
 
 - Up to 8 named targets; one is the default. Each database and volume schedule names one or follows the default. **State archives have their own choice**, so making a local target the default does not silently stop them.
@@ -146,6 +148,8 @@ The SDBK format, encryption, read-back and retention sit above it and do not cha
 - **Because it can reach any address the dialer allows, the probe has the rule of `target_set`**: fresh code, tokens denied. Host, port and `allow_private` go to the audit log, and it is rate-limited like `domains.check`.
 - **Address rule:** the S3 dialer's. An address of this server itself (its own IPs, a Docker bridge) gets the local-copy warning and does not count as off-site.
 - Without the `fsync` and `posix-rename` extensions it still works; the read-back is what makes a copy verified. There is no resume.
+- **As built, after the track A reviews:** an SFTP folder gets the same marker as a local one, written at the target's first test or backup and required from then on. Saving the upload (fsync, rename) may take 15 minutes. Only modern SSH methods are offered. A transfer that moves less than 64 KB/s over 10 minutes of waiting for the target is ended. The database's lock is held until the upload and the read-back end, so a deploy, restore, restore test or the next backup of that database waits that long. The upload and the read-back are two ops with 6 hours each, so at most 12 hours: one limit for both would ask a user with 160 GB for 15 MB/s held in both directions, where two ask 7.5 MB/s, and only that database waits.
+- **Retention counts per target:** `keep` applies to the copies at each target that is not removed; copies at a removed target count for nothing. A database moved to another target keeps up to `keep` copies at the old one.
 
 ### What a hostile SFTP server can do
 
@@ -423,6 +427,7 @@ Postgres, MySQL and MongoDB read their password variables only when the folder i
 - **Every host entry of `app` and `root` is reset.** The MySQL image creates `root@localhost` and `root@'%'`; resetting only the first would leave the old password valid on the project network.
 - Values travel in the exec environment or on stdin and are quoted as SQL literals. MySQL's init file never lies in the volume.
 - **The new password is tried over TCP before the switch**, inside the helper. If anything fails, the switch stops and says which password is valid.
+- **Where a password is really checked** (tried with postgres 17.6-alpine, mysql 8.4.6, mongo 8.0.40 and redis 7.4.5-alpine). The postgres image trusts its socket and loopback, so any password passes there. `db_check` signs in to the container's own address on its network, never to the socket or loopback. The password helper has no network: its Postgres starts with a `hba_file` of its own (`local all all trust`, `host all all all scram-sha-256`), written in the container and never in the volume. MySQL checks on 127.0.0.1, MongoDB refuses a wrong password even without `--auth`, and `redis-cli` exits 0 when it is refused, so only `PONG` counts. MariaDB is not an engine of ServerDock. Conditions of tracks B, D and E: each op has a test against the real image that a wrong password fails, and a track that adds an engine (ClickHouse, B) proves the same for it.
 - **Other users in the old volume keep their old passwords.** Undo and switch say so before they start.
 
 The variables page says for those three: "Changing this does not change the password inside the database."
@@ -468,7 +473,7 @@ Until B7 is merged, the pages and Needs attention say **"Not backed up"** for vo
 ## What ships in the slim agent
 
 - **Only `agentops/volumecopy.go`**, which B7 needs, and the few lines of the agent's guard in `handlers.go`.
-- `internal/localops` (`db_ready`, `db_set_password`, `db_scram_secret`, `convert_start`, `convert_dump`, `convert_load`, `convert_end`) and `internal/backup/targets` (local, SFTP) are registered by the server alone through `agent.Config.Ops`. The database backup ops open their target through an injected function that the slim agent does not have.
+- `internal/localops` (`db_ready`, `db_set_password`, `db_scram_secret`, `convert_start`, `convert_dump`, `convert_load`, `convert_end`, `db_check`) and `internal/backup/targets` (local, SFTP) are registered by the server alone through `agent.Config.Ops`. The database backup ops open their target through an injected function that the slim agent does not have.
 - `TestSlimAgentDeps` refuses `internal/localops`, `internal/backup/targets`, `github.com/pkg/sftp` and `golang.org/x/crypto/ssh`.
 
 ## Data model
@@ -686,11 +691,11 @@ CREATE TABLE db_poolers (
 
 None of these is offered to members (`member.go`), to an MCP client or as a change request. The scheduled backup with Stop, its clean-up, and an agent starting a held app are added to "Unattended destructive actions" in `security.md`.
 
-**New ops:** `volume_out` and `volume_in` (streams; from B7 also for enrolled servers), and the seven of `internal/localops`, which are local only. Each accepts only containers with its own label or of the named service. `volume_ensure` gets `must_exist` and `must_be_new`, sent only when true, so an older agent is asked nothing it does not know.
+**New ops:** `volume_out` and `volume_in` (streams; from B7 also for enrolled servers), and the eight of `internal/localops`, which are local only; one of them, `db_check`, signs in to the live database for the upgrade check and "Update pooler". Each accepts only containers with its own label or of the named service. `volume_ensure` gets `must_exist` and `must_be_new`, sent only when true, so an older agent is asked nothing it does not know.
 
 ## Screens
 
-- **Settings › Backups › Storage:** the targets, a form per kind, the fingerprint step, the warnings, which one takes the state archives.
+- **Settings › Backups › Storage:** the targets, a form per kind, the fingerprint step, the warnings, which one takes the state archives. After a database is moved to another target, the page shows what `backups.target_use` answers in `left`: how many copies stay, and where. They can be restored; nothing removes them by itself, and there is no delete action for them yet.
 - **Service › Settings › Storage:** per volume its size (asked on demand), schedule, copies, restore, switch and kept volumes. Bind mounts, and volumes on enrolled servers before B7, say "Not backed up".
 - **New database:** the two engines with licence, memory and CPU lines. An engine that cannot run here is shown with the reason, not hidden.
 - **Database page:** an Upgrade card (check, try, upgrade, undo) and a Connection pooler card.
@@ -739,6 +744,7 @@ None of these is offered to members (`member.go`), to an MCP client or as a chan
 - `0026` runs at the first start, after the usual backup. Schedules and the S3 target keep working without a visit to the panel. Existing databases keep their image; their next deploy gets the readiness check.
 - An older binary refuses the newer schema. Going back means putting the pre-migration backup back, and then the records name the old volumes. **The release notes say: going back below this version after a volume switch or a database upgrade is not supported.** An undo before it is no way out either: it leaves everything written since the switch in the kept volume.
 - **After a restore of ServerDock's state from an older archive,** the live data can be in a volume the records do not know. The resync looks for volumes with our labels but without a row, **before** it removes any container, and records them as `found`, with the mount path and image version of the container that used them.
+  - **What the records say is not trusted then.** A volume mounted by a container of a deploy the records do not know becomes `found` whatever row it had; `serverdock state restore` turns every `filling`, `ready` and `failed` row into `found`; and after it ServerDock removes no spare volume by itself.
   - **While a `found` volume exists for a name, ordinary deploys of that service are refused**: "ServerDock found newer data of this app that its records do not know. Choose which to use." Otherwise the next deploy would silently start on the old data.
   - The person chooses `volumes.switch` to it, or `volumes.keep_current`, which makes it an ordinary kept volume. For a database whose found volume is of another offered version, the switch also takes that version's image, as an undo does.
   - Nothing found is ever deleted by itself. For enrolled servers this comes with B7.
@@ -784,16 +790,37 @@ None of these is offered to members (`member.go`), to an MCP client or as a chan
 |---|---|
 | 0 | `0026_*.sql` and store tests; additions to `secretbox/registry.go`, `internal/jobs`, `agent/{protocol,serverinfo}.go`, `agentops/{types,client,handlers,volnet,serverinfo}.go`, `agentcmd/agentcmd.go`; `internal/actions` and `changes/plan.go` (one line each); the split of `backup/backup.go` into `targetuse.go`, `schedule.go`, `retention.go`, `dump.go`, `restore.go`; the hooks below; `deploy/datahooks.go`; `policy/{objnames,create_m3b}.go`; **all of this plan's lines in `deploy/clone.go`** (the new engines' passwords, a hook for the pooler) and in `cmd/serverdock/{server,deploywiring}.go` |
 | A | `internal/backup/targets/`, `backup/{target,targetuse,offsite}.go`, `backup/stream/`, `cmd/serverdock/{offsite,backupwiring}.go`, `auth/adminreset.go`, `deploy/autoupdate.go` (one line each); the Storage settings page |
-| B | `internal/volumes/`, `backup/{schedule,retention}.go`, `agentops/volumecopy.go`, `dockerapi/archive.go`, `policy/volumecopy.go`, `deploy/{volumeswitch,hold}.go`; the volumes card. B7: `hub/hub.go`, `agent/session.go`, and its lines in `agent/serverinfo.go`, `agentops/serverinfo.go` and `agentcmd/agentcmd.go`, which announce `volume_stream/1` |
-| C | `internal/databases/databases.go`, `backup/{dump,restore,restoretest}.go`, `agentops/{backupops,restoretest}.go`, `internal/localops/ready.go`, `checks/{cpu,parse}.go`, one line each in `hostupdate/actions.go` and `internal/alerts` (the MongoDB kernel texts); the new database page |
+| B | `internal/volumes/`, `backup/{schedule,retention}.go`, `agentops/volumecopy.go`, `dockerapi/archive.go`, `policy/volumecopy.go`, `deploy/{volumeswitch,hold}.go`; the volumes card. B2: streaming in `hub/hub.go`, `agent/session.go`, `agentops/{client,handlers}.go`. B7: the enrolled side in `hub/hub.go` and `agent/session.go`, and its lines in `agent/serverinfo.go`, `agentops/serverinfo.go` and `agentcmd/agentcmd.go`, which announce `volume_stream/1` |
+| C | `internal/databases/{databases,versions}.go`, `backup/{dump,restore,restoretest}.go`, `agentops/{backupops,restoretest}.go`, `internal/localops/ready.go`, `checks/{cpu,parse}.go`, one line each in `hostupdate/actions.go` and `internal/alerts` (the MongoDB kernel texts); the new database page |
 | D | `deploy/convert.go`, `internal/localops/{convert,password}.go`, `policy/convert.go`, `backup/upgrade.go`, `databases/upgrade.go`; the Upgrade card, the deploy page's stage |
-| E | `databases/pooler.go`, `internal/localops/scram.go`; the Pooler card |
+| E | `databases/pooler.go`, `internal/localops/{scram,check}.go` (`db_scram_secret` and `db_check`; E runs before D, which only calls it); the Pooler card |
 
-- **Hooks:** step 0b adds one-line calls in `deploy/{stages,restart,webhooks,builds,rundeploy,stopfirst,resync,runner,interrupted,switch,snapshot,snapfreeze,mounts,cron,delete,deployactions,buildrun,autoupdate_record,keepset,volumes,clone}.go`. They call functions of one struct, `deploy.DataHooks` in `datahooks.go`, which `server.go` fills. A missing function does nothing. Each track sets its functions from its own files, so no track touches these files or `datahooks.go` again.
-- **Fixed in step 0, changed by nobody alone:** `stream.Target`; `agentops.TargetArgs` (a tagged union whose secrets `%v` hides); the frames of `volume_out` and `volume_in`; `databases.EngineVersion` and `databases.Versions(engine)`; `deploy.DataHooks`; `Snapshot.Switch`, absent in every ordinary deploy.
+- **Hooks:** step 0b adds one-line calls in `deploy/{stages,restart,webhooks,builds,rundeploy,stopfirst,resync,runner,interrupted,switch,snapshot,snapfreeze,mounts,cron,delete,deployactions,buildrun,autoupdate_record,keepset,volumes,clone}.go`. They call functions of one struct, `deploy.DataHooks` in `datahooks.go`. A missing function does nothing, except that a data deploy is refused without `CommitSwitch`, and an upgrade without `Convert`, `CommitUpgrade` and `HelpersGone`. A data deploy holds the service's scheduled jobs and ends its commands itself, from before the old version stops; a backup with Stop holds them in its own job. `volumes.switch` and the upgrade action still refuse while one is running, naming it. `Committed` is called again by every resync until it returns nil. Each track sets its functions from its own file in `cmd/serverdock`, so no track touches these files, `datahooks.go` or `server.go` again: B `wire_volumes.go` (`CommitSwitch`, `Committed`, `Resynced`, `tracks.VolumeJobs`), D `wire_upgrade.go` (`CheckQueue`, `CheckRun`, `Convert`, `CommitUpgrade`, `HelpersGone`), E `wire_pooler.go` (`BeforeDelete`, `Cloned`). `EngineVersion` is set already.
+- **Fixed in step 0, changed by nobody alone:** `stream.Target`; `agentops.TargetArgs` (a tagged union whose secrets `%v` and `json.Marshal` hide), `agentops.Hidden` and `agentops.TargetSecret` (what `backup_targets.secret` holds); the frames of `volume_out` and `volume_in`; `databases.EngineVersion` and `databases.Versions(engine)`; `deploy.DataHooks`; `Snapshot.Switch`, absent in every ordinary deploy.
 - **Order with the other plans:** step 0a lands after 40-S, because both edit `agent/protocol.go`, `secretbox/registry.go` and `internal/jobs`. **Steps 0b and 0c wait for 0039's tracks B and C, and for 41-A and 41-B** (`delete.go`, `deployactions.go`, `adminreset.go`, `server.go`, `internal/alerts`). All tracks of this plan follow them.
 - **A, B, C and E run side by side after step 0** and share no file. D starts after B5 and C4. B7 is last.
 - Generated files (`openapi.json`, `api-types.ts`, `size-limits.mjs`) are made again at the merge, never resolved by hand.
+
+## Later tracks must hold to
+
+Conditions from the security and systems reviews of step 0a.
+
+| Track | Condition |
+|---|---|
+| 0b, B5, D3 | Redeploy, rollback and automatic updates clear `Snapshot.Switch` when they copy a snapshot |
+| 0b, D3 | `data_deploy` is queued and repeated by its own job action, not `jobs.run_deploy`: a member may **not** repeat or cancel a switch |
+| 0b, D2 | The boot pass settles both tables (`volume_backups`, `spare_volumes`); step 0a does it by `job_id`, and whatever a track adds that stays `running` or `filling` joins it |
+| A | Seals `agentops.TargetSecret`; unwraps `Hidden` values only where they are used |
+| B | `volume_in` proves the volume is empty: `must_be_new` can lose a create race |
+| B | Bound the time and the bytes read after the tar's end mark; drain the remaining frames |
+| B | Buffer the tar writer: `FrameWriter` sends one frame per write |
+| C, D, E | Passwords reach a container by exec environment or stdin, never argv |
+| C, D, E | A handler answers `db_scram_secret` with `SCRAMSecret.Reply()` |
+| A | A sealed target secret is written with `TargetSecret.Plaintext()`; `json.Marshal` writes no value |
+| B, D, E | A wrong password fails against the real image for every op that checks one (see "Where a password is really checked"); `db_check` uses the container's own address |
+| D, E | The helper's Postgres starts with its own `hba_file` |
+| B, D, E | Args carry the engine version, never a mount path (`agentops.DataDir`) |
+| B, D | A `spare_volumes` row turned `failed` is removed with its Docker volume by `deploy.CleanSpares` (at every resync of the panel's server; B also calls it before a restore). It never removes a volume a container of the pass mounts, never on an enrolled server before B7, and never a row from before the last `serverdock state restore` (`meta.volumes_restored_at`, written into the extracted copy before it goes into service, and kept for good), which turns `filling`, `ready` and `failed` rows into `found`. So when Docker answers that a new volume's name already existed, the job deletes its row instead of failing it: a `failed` row always means a volume the job made |
 
 ## Steps
 

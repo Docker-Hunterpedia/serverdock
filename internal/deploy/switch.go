@@ -356,6 +356,21 @@ func (rn *run) commitTx(ctx context.Context) error {
 		if n, _ := res.RowsAffected(); n != 1 {
 			return errors.New("the service changed while this deploy was running")
 		}
+		if rn.snap.Switch != nil { // checkData refused a data deploy without this hook
+			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+				metaSwitchUnreported, strconv.FormatInt(rn.deploy, 10)); err != nil {
+				return err
+			}
+			h := rn.r.cfg.Hooks
+			if err := h.CommitSwitch(ctx, tx, rn.dataDeploy()); err != nil {
+				return err
+			}
+			if rn.snap.Switch.Reason == SwitchUpgrade {
+				if err := h.CommitUpgrade(ctx, tx, rn.dataDeploy()); err != nil {
+					return err
+				}
+			}
+		}
 		if rn.snap.PinDigest != "" {
 			// An automatic update changes the service's desired image only now, and only
 			// while it is still the one the update was queued from (a person's
@@ -402,6 +417,9 @@ func (rn *run) commitTx(ctx context.Context) error {
 		rn.committed = true
 		rn.trace("commit")
 	}
+	if err == nil && rn.snap.Switch != nil {
+		reportSwitch(ctx, rn.r.cfg.DB, rn.r.cfg.Hooks, rn.dataDeploy(), rn.r.cfg.Log)
+	}
 	return err
 }
 
@@ -438,6 +456,9 @@ func (rn *run) commit(ctx context.Context) *failure {
 	case committedYes:
 		rn.committed = true
 		rn.warn("the database reported an error for the commit, but the commit is recorded")
+		if rn.snap.Switch != nil {
+			reportSwitch(context.WithoutCancel(rn.jobCtx), rn.r.cfg.DB, rn.r.cfg.Hooks, rn.dataDeploy(), rn.r.cfg.Log)
+		}
 		if cerr := rn.clearOverride(); cerr != nil { // the commit's own step that clears it did not run
 			rn.r.cfg.Log.Warn("the override could not be cleared after a commit that was recorded", "deploy", rn.deploy, "err", cerr.Error())
 		}

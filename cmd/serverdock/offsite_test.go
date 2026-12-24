@@ -168,7 +168,7 @@ func TestOffsiteUploadVerifyAndKeyLayout(t *testing.T) {
 	g.setStrength(strengthStrong)
 	name := g.archive(3 << 20)
 	msg, err := g.up(name)
-	if err != nil || !strings.Contains(msg, "Uploaded to S3 and verified; 1 copy kept there.") {
+	if err != nil || !strings.Contains(msg, "Uploaded off-site and verified; 1 copy kept there.") {
 		t.Fatalf("%q %v", msg, err)
 	}
 	key := "srv1/serverdock-state/" + name
@@ -351,7 +351,7 @@ func TestOffsiteListIsCappedAndTargetChangeForgetsWithoutDeleting(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(msg, fmt.Sprintf("The S3 target changed: %d copies at the old target were left there and no longer tracked.", oldCount)) {
+	if !strings.Contains(msg, fmt.Sprintf("The target changed: %d copies at the old target were left there and no longer tracked.", oldCount)) {
 		t.Fatalf("%q", msg)
 	}
 	if len(g.fake.Deleted) != before {
@@ -403,7 +403,7 @@ func TestOffsiteFailureIsFailedWithTheHonestMessage(t *testing.T) {
 		msg := fmt.Sprintf("Archive %s written and verified on this server.", name)
 		_, uerr := g.up(name)
 		if uerr != nil {
-			return msg + " Upload to S3 failed; see Settings › Backups.", uerr
+			return msg + " Off-site upload failed; see Settings › Backups.", uerr
 		}
 		return msg, nil
 	}
@@ -412,7 +412,7 @@ func TestOffsiteFailureIsFailedWithTheHonestMessage(t *testing.T) {
 		t.Fatal("the job did not fail")
 	}
 	r, ok, _ := housekeeping.Last(context.Background(), g.m.st.R, housekeeping.TaskStateBackup)
-	want := "Archive " + name + " written and verified on this server. Upload to S3 failed; see Settings › Backups."
+	want := "Archive " + name + " written and verified on this server. Off-site upload failed; see Settings › Backups."
 	if !ok || r.Outcome != housekeeping.Failed || r.Message != want {
 		t.Fatalf("%+v", r)
 	}
@@ -423,7 +423,7 @@ func TestOffsiteFailureIsFailedWithTheHonestMessage(t *testing.T) {
 
 type slowS3 struct{ offsiteS3 }
 
-func (s slowS3) NewUpload(ctx context.Context, key string) (*stream.Upload, error) {
+func (s slowS3) NewUpload(ctx context.Context, key string) (stream.ObjectWriter, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
@@ -614,8 +614,8 @@ func TestOffsiteTaskMessageIsGenericForReadersAndTheReasonStaysAdminOnly(t *test
 		t.Fatal("no upload error")
 	}
 	for _, stored := range []string{
-		"Archive x written and verified on this server. Upload to S3 failed; see Settings › Backups.",
-		"Archive x written and verified on this server. Upload to S3 failed: dial tcp 10.9.8.7:9000: connection refused",
+		"Archive x written and verified on this server. Off-site upload failed; see Settings › Backups.",
+		"Archive x written and verified on this server. Off-site upload failed: dial tcp 10.9.8.7:9000: connection refused",
 	} {
 		task := func(ctx context.Context) (string, error) { return stored, uerr }
 		_ = housekeeping.Run(context.Background(), housekeeping.DB{R: g.m.st.R, W: g.m.st.W}, []housekeeping.Task{{Name: housekeeping.TaskStateBackup, Run: task}}, g.m.now, nil)
@@ -624,7 +624,7 @@ func TestOffsiteTaskMessageIsGenericForReadersAndTheReasonStaysAdminOnly(t *test
 			if bytes.Contains(raw, []byte("10.9.8.7")) || bytes.Contains(raw, []byte("connection refused")) {
 				t.Fatalf("%s sees the reason: %s", who.Kind(), raw)
 			}
-			if !bytes.Contains(raw, []byte("Upload to S3 failed; see Settings")) {
+			if !bytes.Contains(raw, []byte("Off-site upload failed; see Settings")) {
 				t.Fatalf("%s: no generic line: %s", who.Kind(), raw)
 			}
 		}

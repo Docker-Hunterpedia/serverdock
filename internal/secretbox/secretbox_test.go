@@ -332,7 +332,7 @@ func TestCheckKeyStatesAndLostKeyMessages(t *testing.T) {
 	}
 	// AppColumns are part of Columns, and Columns still has the admin ones. The uploaded
 	// certificate keys (plan 0006) are an app column: the start and `admin reset` refusal counts them.
-	if len(Columns()) != len(AdminColumns())+len(AppColumns()) || len(AppColumns()) != 15 { // M5 adds five build columns (plan 0007), M6 the backup target secret (plan 0008), M8 notify_channels.secret (plan 0011), stored certificates (plan 0027), config files (plan 0038), zone tokens and tunnel secrets (plan 0041), lookup tokens (plan 0040)
+	if len(Columns()) != len(AdminColumns())+len(AppColumns()) || len(AppColumns()) != 16 { // M5 adds five build columns (plan 0007), M6 the backup target secret (plan 0008), M8 notify_channels.secret (plan 0011), stored certificates (plan 0027), config files (plan 0038), zone tokens and tunnel secrets (plan 0041), lookup tokens (plan 0040), backup targets (plan 0042)
 		t.Errorf("%v", Columns())
 	}
 	hasCertKey, hasLegacy := false, false
@@ -375,6 +375,7 @@ func TestRegisteredAADFormats(t *testing.T) {
 		"github_app.private_key":           {"github_app/12/private_key", "12"},
 		"notify_channels.secret":           {"notify_channels/ops", "ops"},
 		"backup_target.secret":             {"backup_target/secret"},
+		"backup_targets.secret":            {"backup_targets/2/secret", "2"},
 		"users.totp_seed":                  {"users/4/totp_seed", "4"},
 	}
 	for _, c := range SealedValues() {

@@ -252,7 +252,7 @@ func (m *maintenance) taskStateBackup(ctx context.Context) (string, error) {
 		// The honest result: the local archive is fine, the copy is not. The error makes
 		// the task "failed"; the message says both.
 		// The reason (it can name the S3 host) stays in metaRemoteErr, which only admin or session readers see.
-		return msg + " Upload to S3 failed; see Settings › Backups.", uerr
+		return msg + " Off-site upload failed; see Settings › Backups.", uerr
 	}
 	return msg + " " + more, nil
 }
@@ -661,7 +661,7 @@ func offsiteAttention(b housekeeping.BackupStatusOut, now time.Time) []housekeep
 	switch {
 	case r == nil || !r.TargetConfigured:
 		return []housekeeping.AttentionOut{{Code: "state_backup_local_only", Severity: "info", Link: link, DismissKey: "state_backup_local_only",
-			Text: "State backups are stored only on this server. Save an S3 target to keep copies off it."}}
+			Text: "State backups are stored only on this server. Save a backup target elsewhere (S3 or SFTP) to keep copies off it."}}
 	case !r.Enabled:
 		return []housekeeping.AttentionOut{{Code: "state_backup_remote_off", Severity: "info", Link: link, DismissKey: "state_backup_remote_off",
 			Text: "Off-site copies of state backups are switched off."}}

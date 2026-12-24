@@ -136,6 +136,8 @@ type RunnerConfig struct {
 	// HoldTasks, if set, stops the scheduled jobs of a service that is being deleted and
 	// keeps new ones from starting until release is called (*Cron.Hold).
 	HoldTasks func(ctx context.Context, service int64) (release func())
+	// Hooks are plan 0042's data hooks (nil: none).
+	Hooks *DataHooks
 	// TaskRetry is the first pause after a failed look at a running command: 2 s.
 	TaskRetry time.Duration
 }
@@ -379,6 +381,8 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 	switch j.Kind {
 	case jobs.KindDeploy:
 		action = "jobs.run_deploy"
+	case jobs.KindDataDeploy:
+		action = "jobs.run_data_deploy"
 	case jobs.KindRestart:
 		action = "jobs.run_restart"
 	case jobs.KindServiceDelete:
@@ -467,6 +471,16 @@ func RegisterJobActions(reg *actions.Registry, r *Runner) {
 		Target: func(in RunDeployIn) string { return fmt.Sprintf("job:%d", in.Job) },
 		Execute: func(ctx context.Context, c actions.Call, in RunDeployIn) (RunDeployOut, error) {
 			return r.runAutoUpdate(ctx, c, in.Job)
+		},
+	})
+	// The data deploy of plan 0042 has an action of its own: it is not one a member or a
+	// webhook may run.
+	actions.Register(reg, actions.Def[RunDeployIn, RunDeployOut]{
+		Name: "jobs.run_data_deploy", Summary: "Run a queued data deploy (only the job runner can invoke this, as the actor that queued it).",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, JobOnly: true,
+		Target: func(in RunDeployIn) string { return fmt.Sprintf("job:%d", in.Job) },
+		Execute: func(ctx context.Context, c actions.Call, in RunDeployIn) (RunDeployOut, error) {
+			return r.exec(ctx, c, in.Job)
 		},
 	})
 	actions.Register(reg, actions.Def[RunDeployIn, RunDeployOut]{

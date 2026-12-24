@@ -11,15 +11,20 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
-// Plan 0041: a restored database is never in service without the hold on Cloudflare changes,
-// wherever the restore stops.
-func TestARestoreThatStopsAnywhereNeverLeavesARestoredDatabaseWithoutTheHold(t *testing.T) {
+// Plans 0041 and 0042: a restored database is never in service without the hold on Cloudflare
+// changes and the mark that keeps its volumes, wherever the restore stops.
+func TestARestoreThatStopsAnywhereNeverLeavesARestoredDatabaseWithoutItsHolds(t *testing.T) {
 	points := []string{stepPrepared, stepKeysMoved, stepKeysPlaced, stepBeforeDatabase, stepDone, ""}
 	for _, stop := range points {
 		t.Run("stop at "+stop, func(t *testing.T) {
 			ctx := context.Background()
 			dir, st := liveData(t)
 			if _, err := st.W.Exec(`INSERT INTO dns_zones(name, cf_zone_id, cf_account_id, state, created_at, updated_at) VALUES ('example.com', 'z', 'a', 'refused', 'x', 'x')`); err != nil {
+				t.Fatal(err)
+			}
+			// Plan 0042: a spare volume whose restore was running then may be the live one now.
+			svc := addApp(t, st.W, "spare")
+			if _, err := st.W.Exec(`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (?, 'data', 'eeeeeeee', 'failed', 'restore', '/data', 'x', 'x')`, svc); err != nil {
 				t.Fatal(err)
 			}
 			c, err := create(t, dir, st, testKey(t), time.Now(), nil)
@@ -61,6 +66,14 @@ func TestARestoreThatStopsAnywhereNeverLeavesARestoredDatabaseWithoutTheHold(t *
 			since, held, err := domainstore.Hold(ctx, after.R)
 			if err != nil {
 				t.Fatal(err)
+			}
+			var spare string
+			var kept bool
+			if err := after.R.QueryRow(`SELECT state, EXISTS (SELECT 1 FROM meta WHERE key = ?) FROM spare_volumes`, VolumesRestoredKey).Scan(&spare, &kept); err != nil {
+				t.Fatal(err)
+			}
+			if restored := marker == "live"; kept != restored || (spare == "found") != restored {
+				t.Errorf("restored %v: spare volume %s, mark %v", restored, spare, kept)
 			}
 			switch restored := marker == "live"; {
 			case restored != (stop == stepDone || stop == ""):

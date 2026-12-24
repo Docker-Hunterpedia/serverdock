@@ -55,7 +55,7 @@ func (n NewJob) validate() error {
 		if n.LockKey != RestoreTestLockKey {
 			return invalid("the lock key of a restore test must be " + RestoreTestLockKey)
 		}
-	case KindDeploy, KindRestart, KindServiceDelete, KindBuild, KindBackup, KindRestore:
+	case KindDeploy, KindRestart, KindServiceDelete, KindBuild, KindBackup, KindRestore, KindVolumeBackup, KindVolumeRestore:
 		if !lockKeyRe().MatchString(n.LockKey) {
 			return invalid("lock key must be service:<id>")
 		}
@@ -196,12 +196,8 @@ func (s *Store) Enqueue(ctx context.Context, n NewJob) (int64, error) {
 	var id int64
 	now := s.now()
 	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		if n.Kind != KindServiceDelete {
-			if pending, err := deletePending(ctx, tx, n.LockKey); err != nil {
-				return err
-			} else if pending {
-				return ErrServiceDeleting
-			}
+		if err := refusePending(ctx, tx, n.Kind, n.LockKey); err != nil {
+			return err
 		}
 		if err := pruneFinished(ctx, tx, now); err != nil {
 			return err
@@ -272,10 +268,8 @@ func (s *Store) EnqueueDeploy(ctx context.Context, n NewDeploy) (Enqueued, error
 	var out Enqueued
 	err = s.st.WriteTx(ctx, func(tx *sql.Tx) error {
 		out = Enqueued{}
-		if pending, err := deletePending(ctx, tx, lock); err != nil {
+		if err := refusePending(ctx, tx, KindDeploy, lock); err != nil {
 			return err
-		} else if pending {
-			return ErrServiceDeleting
 		}
 		if n.InTx != nil {
 			if err := n.InTx(ctx, tx); err != nil {
@@ -482,10 +476,9 @@ func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob i
 	return nil
 }
 
-// longKindsSQL are the kinds that can run for many minutes (a build, a backup, a
-// restore, a restore test, the daily housekeeping): at most one of them runs at a time, so of the two
-// workers one is always free for a deploy, a restart or a delete (LongKinds).
-const longKindsSQL = "('build', 'backup', 'backup_scheduled', 'restore', 'restore_test', 'restore_test_scheduled', 'housekeeping', 'autoupdate')"
+// longKindsSQL is LongKinds as SQL: at most one of them runs at a time, so of the two
+// workers one is always free for a deploy, a restart or a delete.
+func longKindsSQL() string { return "('" + strings.Join(LongKinds, "', '") + "')" }
 
 // restoreTestKindsSQL are the long kinds nobody waits for: they start only when no other due
 // job is waiting, and one that runs gives way to a restore or a build (yieldTests).
@@ -506,7 +499,7 @@ func (s *Store) Pick(ctx context.Context, bootID string) (Job, bool, error) {
 		row := tx.QueryRowContext(ctx, `UPDATE jobs SET state = 'running', boot_id = ?, started_at = ?, request_id = 'job-' || id || '-a' || attempt
 			WHERE id = (SELECT id FROM jobs WHERE state = 'queued' AND run_after <= ?
 				AND lock_key NOT IN (SELECT lock_key FROM jobs WHERE state = 'running')
-				AND (kind NOT IN `+longKindsSQL+` OR NOT EXISTS (SELECT 1 FROM jobs WHERE state = 'running' AND kind IN `+longKindsSQL+`))
+				AND (kind NOT IN `+longKindsSQL()+` OR NOT EXISTS (SELECT 1 FROM jobs WHERE state = 'running' AND kind IN `+longKindsSQL()+`))
 				ORDER BY kind IN `+restoreTestKindsSQL+`, run_after, id LIMIT 1)
 			RETURNING `+jobCols, bootID, FormatTime(now), FormatTime(now))
 		var err error

@@ -113,9 +113,15 @@ func TestDNSQueueWithoutAHub(t *testing.T) {
 		t.Error("not withdrawn", req)
 	}
 	cctx, cancel = context.WithCancel(ctx)
-	defer cancel()
+	var asked []chan error
+	defer func() { // they read dnsHubAway, which the clean-up sets back
+		cancel()
+		for _, res := range asked {
+			<-res
+		}
+	}()
 	for range maxDNSAsked {
-		askRecord(cctx, "_acme-challenge.d.example.com")
+		asked = append(asked, askRecord(cctx, "_acme-challenge.d.example.com"))
 	}
 	waitUntil(t, 5*time.Second, "a full queue", func() bool {
 		dnsQueue.mu.Lock()

@@ -118,6 +118,9 @@ type serverConfig struct {
 	// mounts may come from (plan 0005, Policy: Bind mounts). None (the default)
 	// means bind mounts are off.
 	BindRoots []string
+	// BackupRoots are the --backup-root directories: the only places, besides the default
+	// one, a local backup target may be.
+	BackupRoots []string
 	// ProjectPool is --project-pool: where a project's network range (a /25) is chosen
 	// for projects that have none yet. Empty means the first free /25 of 10.250.0.0/16.
 	ProjectPool string
@@ -198,7 +201,7 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.SetOutput(stderr)
 	fs.StringVar(&c.Data, "data", "/var/lib/serverdock", "data directory")
 	fs.StringVar(&c.Listen, "listen", ":80", "public listen address (served by the embedded proxy)")
-	var hosts, bindRoots stringList
+	var hosts, bindRoots, backupRoots stringList
 	fs.StringVar(&c.HTTPSListen, "https-listen", ":443", "panel HTTPS listen address (served by the embedded proxy). --listen only redirects to it, using this port as seen inside the process: behind Docker port mapping (for example -p 8443:443) the redirect points at 443")
 	fs.Var(&hosts, "panel-host", "extra DNS name or IP address of the panel, added to its certificate; repeatable")
 	fs.StringVar(&c.ControlSocket, "control-socket", "", "control-plane unix socket (default DATA/run/cp.sock; 0600 inside a 0700 directory)")
@@ -211,6 +214,7 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.StringVar(&c.AppSubnet, "app-subnet", "", "subnet of the app network, /24 to /20 (default: the first free /24 in 10.250.0.0/16). Used at first start only; it is never changed afterwards")
 	fs.BoolVar(&c.AllowLoopbackRegistry, "allow-loopback-registry", false, "allow image references that name a registry on localhost, 127.0.0.0/8 or ::1 (off by default; link-local and cloud metadata addresses are always refused)")
 	fs.Var(&bindRoots, "bind-root", "a host directory that services may bind-mount from; repeatable (off by default: with no --bind-root there are no bind mounts). It must be an existing directory that only root and ServerDock's user can reach (chmod o-rwx) on a nosuid,nodev mount, and not inside ServerDock's data directory or Docker's; see docs/architecture.md, Bind mounts")
+	fs.Var(&backupRoots, "backup-root", "a host directory local backup targets may be in; repeatable. The rules of --bind-root apply, and the two may not contain each other. Under systemd it also needs ReadWritePaths=")
 	fs.StringVar(&c.ProjectPool, "project-pool", "", "range the per-project networks (a /25 each) are chosen from, /16 to /25 in private space (default: the first free /25 of 10.250.0.0/16). Only projects that have no range yet are affected; it is never changed afterwards")
 	fs.StringVar(&c.ACME.Directory, "acme-directory", "", acmeDirectoryHelp)
 	fs.StringVar(&c.ACME.CARootFile, "acme-ca-root", "", acmeCARootHelp)
@@ -236,6 +240,12 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 		}
 	}
 	c.BindRoots = bindRoots
+	for _, r := range backupRoots {
+		if r == "" || r[0] != '/' {
+			return c, fmt.Errorf("--backup-root %q must be an absolute path", r)
+		}
+	}
+	c.BackupRoots = backupRoots
 	c.AgentSANs = sans
 	c.PanelHosts = hosts
 	if err := c.withDefaults(); err != nil {
@@ -744,8 +754,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Builds (plan 0007): the builder, the GitHub App and the webhook verifier.
 	builds := newBuildWiring(st, box, docker, installID, log)
 	var backupRunner *backup.Runner // set below, before the scheduler runs (plan 0008)
+	tr := newTracks()               // plan 0042; wired below, before the scheduler runs
 	// The S3 dialer of the backups (plan 0008): the outbound-URL rule on every dial.
 	s3Dial := s3Dialer(st, docker)
+	dirs, err := backupDirs(cfg, docker, binds)
+	if err != nil {
+		return err
+	}
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		switch j.Kind {
 		case jobs.KindHousekeeping:
@@ -767,6 +782,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return builds.engine.Run(ctx, j)
 		case jobs.KindBackup, jobs.KindRestore, jobs.KindBackupScheduled, jobs.KindRestoreTest, jobs.KindRestoreTestScheduled:
 			return backupRunner.Run(ctx, j)
+		case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore:
+			return tr.VolumeJobs(ctx, j)
 		}
 		return runner.Run(ctx, j)
 	},
@@ -936,8 +953,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if err := dnsSide.AtStart(ctx); err != nil {
 		log.Warn("the Cloudflare hold could not be checked", "err", err.Error())
 	}
+	tr.wire(trackDeps{DB: st, Box: box, Ops: opsClient, Jobs: sched, Reg: reg, Instance: installID, Log: log})
 	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
-	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
@@ -947,7 +965,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
 	// Database backups (plan 0008): the actions, and the runner of the backup jobs. Locks is
 	// the deploy runner's, set below once it exists.
-	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Refresh: authStore, Log: log, OnFinished: alertEngine.BackupFinished,
+	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Dirs: dirs, Refresh: authStore, Log: log, OnFinished: alertEngine.BackupFinished,
 		OnTested: alertEngine.RestoreTestFinished, MemAvailable: memAvailable, MemTotal: memTotal,
 		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) }}
 	backupRunner = backup.Register(reg, backupDeps)
@@ -1035,14 +1053,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	rec = deploy.NewReconciler(deploy.ReconcilerConfig{DB: st, Ops: opsClient, Routes: routes, Locks: locks, Act: inv, Proxy: cfg.Proxy,
 		OpenGate: sync.OnceFunc(func() { sched.OpenGate(); close(gateOpen) }), PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep,
 		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine,
-		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log})
+		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log, Instance: installID, Hooks: tr.Hooks})
 	deploy.RegisterReconcilerActions(reg, rec)
 	var caPEM func() []byte
 	if mgr != nil {
 		caPEM = mgr.CAPEM
 	}
 	ss := deploy.NewServerSync(deploy.SyncConfig{DNS: dnsSide, DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
-		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService,
+		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService, Instance: installID, Hooks: tr.Hooks,
 		Domains: domStore, DNS01: dnsSide, ACME: domainACME(st, cfg), PanelHosts: func() []string { return cfg.PanelHosts }, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
 		Renew: serverReg, Disconnect: h.CloseSession, CAPEM: caPEM,
 		QueueOffline: func(ctx context.Context, server string) error {
@@ -1063,7 +1081,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Instance: installID, Policy: cfg.policyOptions(),
 		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box,
 		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: alertEngine.DeployFinished,
-		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold})
+		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold, Hooks: tr.Hooks})
 	cronJobs.SetRunner(runner)
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs})
@@ -1082,7 +1100,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	dailyCerts := func(ctx context.Context, server string, hosts []string) ([]agentops.HostCertStatus, error) {
 		return dailyHK.DailyCertStatus(ctx, server, hosts)
 	}
-	dailyHK = &deploy.Housekeeping{DNS: dnsSide, DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
+	dailyHK = &deploy.Housekeeping{Hooks: tr.Hooks, DNS: dnsSide, DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
 		Tags: &registry.Client{Creds: registries, AllowLoopback: cfg.AllowLoopbackRegistry}, AutoUpdate: autoHub, Backups: backupRunner, Sched: sched, Queue: sched,
 		Daily: dailyWithRestartCheck(dailyWithDNS(dailyHook(alertEngine, routes, st, domStore, dailyCerts, log), dnsSide, log), shieldDeps), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
 	dailyHK.ServerCerts = ss.DailyServerCerts
@@ -1188,7 +1206,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			defer guard.Close()
 		}
 	}
-	ops, err := localOps(docker, installID, cfg.Data, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, guard, log)
+	ops, err := localOps(docker, installID, cfg.Data, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, dirs, guard, log)
 	if err != nil {
 		return err
 	}

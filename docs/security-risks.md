@@ -1,6 +1,6 @@
 # ServerDock — Gaps, accepted risks and open items
 
-This page holds the known gaps, the risks we know about and carry, and the open items from the Phase 0 review. They were part of the [threat model](security.md); they moved here to keep that page within its size cap. The tests that pin each control are on the [security evidence page](security-evidence.md).
+This page holds the known gaps, the risks we know about and carry, the open items from the Phase 0 review and the lessons from competitors. They were part of the [threat model](security.md); they moved here to keep that page within its size cap. The tests that pin each control are on the [security evidence page](security-evidence.md).
 
 ## Gaps
 
@@ -125,3 +125,10 @@ These were found in the systems/security review of plan 0001 (2026-11-20). The s
 - **B1: a blue-green candidate answers its service name before its health gate passes (R3, accepted by the maintainer 2026-11-28).** The candidate joins the project network at create, with its service alias, so an app that connects to its database at start passes its gate; the price is that **from the moment the new version starts until the old one stops, the name resolves to both versions** (Docker's DNS returns both, in varying order), so a peer may reach an unhealthy candidate. Stop-first never overlaps, and an unhealthy candidate is removed within `health_timeout_s`.
 - **OOM reports can be missed or hidden.** They come from Docker's event stream, so a kill during a gap in the stream is missed; the per-minute coalescing hides a second OOM inside the minute (a candidate OOM right after a live-version OOM can be hidden for up to a minute). Likewise, if the first-run write of the engine-version baseline fails, a version change at that same connection is absorbed as the baseline (the write is retried at the next connection; only that one notice is lost).
 - **Volumes are not backed up until M6, and an interrupted stop-first candidate has at most 10 s to stop.** A stateful app that needs longer to stop after an interrupted stop-first deploy is killed, so plan a migration accordingly.
+
+## Lessons from competitors (see [research](research/))
+
+- **Coolify and Dokploy, 2026 CVEs:** command injection through backups, build params, Traefik config, logs/terminal WebSockets, registry credentials and file mounts; unauthenticated RCE from public-repo PRs; a cross-org authz bypass. Coolify #7394: a 58 GB sessions table (G7).
+- **Portainer:** privileged plugin ops; file read through git symlinks; unauthenticated init through restore; first-admin creation by whoever reaches a fresh instance first (setup token, M2).
+- **1Panel:** RCE through agent certificate verification (CVE-2025-54424; our pinned-CA check and role SAN); an X-Forwarded-For allow-list bypass (CVE-2025-66508; G2); a CSRF series; XSS (CVE-2026-23525).
+- **CapRover:** a well-known default password (we have none; console setup token).

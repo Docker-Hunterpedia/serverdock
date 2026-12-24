@@ -43,8 +43,8 @@ func (rn *run) buildMounts(ctx context.Context) ([]policy.MountExpect, *failure)
 			out = append(out, policy.MountExpect{Type: policy.MountBind, Source: real[next], Target: m.Target, ReadOnly: m.ReadOnly})
 			next++
 		case policy.MountVolume:
-			name := policy.VolumeDockerName(rn.r.cfg.Instance, rn.svc.id, m.Source)
-			if f := rn.ensureVolume(ctx, m.Source, name); f != nil {
+			name := volumeName(rn.r.cfg.Instance, rn.svc.id, m.Source, m.Part)
+			if f := rn.ensureVolume(ctx, m.Source, m.Part, name); f != nil {
 				return nil, f
 			}
 			out = append(out, policy.MountExpect{Type: policy.MountVolume, Source: name, Target: m.Target, ReadOnly: m.ReadOnly})
@@ -107,8 +107,15 @@ func unlabelledVolumeHelp(short, docker string) string {
 // ensureVolume makes sure the named volume exists and is this service's. A volume
 // that is not ours is a policy failure with the recovery text; Docker not answering
 // is a transient failure.
-func (rn *run) ensureVolume(ctx context.Context, short, docker string) *failure {
-	_, err := rn.r.cfg.Ops.VolumeEnsure(ctx, docker, rn.svc.id)
+func (rn *run) ensureVolume(ctx context.Context, short, part, docker string) *failure {
+	var err error
+	if part == "" {
+		_, err = rn.r.cfg.Ops.VolumeEnsure(ctx, docker, rn.svc.id)
+	} else {
+		// A volume with a part holds the data a restore or an upgrade put there: an empty one
+		// made in its place would look like the database lost everything.
+		err = rn.r.cfg.Ops.VolumeMustExist(ctx, docker, rn.svc.id)
+	}
 	rn.op(ctx, err)
 	if err == nil {
 		return nil
@@ -119,6 +126,8 @@ func (rn *run) ensureVolume(ctx context.Context, short, docker string) *failure 
 	var oe *agent.OpError
 	if errors.As(err, &oe) {
 		switch oe.Code {
+		case agent.CodeNotFound:
+			return &failure{code: CodePolicy, msg: "the volume " + short + " that holds this service's data is gone (" + docker + ")"}
 		case agent.CodeRefusedUnowned:
 			return &failure{code: CodePolicy, msg: unlabelledVolumeHelp(short, docker)}
 		case agent.CodePolicy, agent.CodeInvalid:

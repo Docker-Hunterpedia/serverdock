@@ -130,18 +130,23 @@ export const test = base.extend<Fixtures>({
 			});
 			const cancelledByNavigation = (msg: string) =>
 				Date.now() - lastNav < 3000 && (msg === 'TypeError: Load failed' || msg === 'Load failed' || / due to access control checks\.$/.test(msg));
+			// The same for an app file it was still loading ahead. WebKit can say so before the request itself is reported,
+			// so it is judged at the end: a problem once any app file failed for another reason or was answered with an error.
+			const cancelledFile = (msg: string) => Date.now() - lastNav < 3000 && /^((Type)?Error: )?(Unable to preload CSS for |Importing a module script failed\.$)/.test(msg);
+			const fileErrors: string[] = [];
 			page.on('pageerror', (e) => {
 				if (stopping.value || cancelledByNavigation(e.message)) return;
-				problems.push('pageerror: ' + e.message);
+				(cancelledFile(e.message) ? fileErrors : problems).push('pageerror: ' + e.message);
 			});
 			page.on('console', (m) => {
 				if (m.type() !== 'error' || stopping.value) return;
 				// The browser itself logs every 4xx/5xx answer of an API call; tests that
 				// provoke one on purpose assert the screen, not this line.
 				if (m.text().startsWith('Failed to load resource') && m.location().url.includes('/api/v1/')) return;
-				problems.push('console: ' + m.text() + (m.location().url ? ` (at ${m.location().url})` : ''));
+				(cancelledFile(m.text()) ? fileErrors : problems).push('console: ' + m.text() + (m.location().url ? ` (at ${m.location().url})` : ''));
 			});
 			await use(problems);
+			if (assetTrouble.some((a) => !a.endsWith('failed: Load request cancelled'))) problems.push(...fileErrors);
 			if (problems.length && assetTrouble.length) problems.push('app files that failed or answered non-2xx: ' + assetTrouble.join('; '));
 			if (allowed.value) problems.splice(0, problems.length, ...problems.filter((p) => !p.startsWith('API 5')));
 			expect(problems, 'CSP violations, page errors or console errors').toEqual([]);

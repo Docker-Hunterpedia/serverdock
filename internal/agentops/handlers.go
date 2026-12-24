@@ -69,6 +69,9 @@ type Deps struct {
 	// netpolicy-checked, with private addresses only when allowPrivate. Nil means
 	// backups are off on this agent: the backup ops are refused.
 	S3Dial func(allowPrivate bool) stream.DialFunc
+	// OpenTarget opens any backup target (plan 0042): the server gives it, the slim agent
+	// has none.
+	OpenTarget func(TargetArgs) (stream.Target, error)
 	// Log receives internal errors that are not sent to the control plane.
 	Log *slog.Logger
 	// Remote turns on the remote-only rules (plan 0031 D2, D3): the agent serves an
@@ -369,6 +372,23 @@ func (h *handlers) owned(ctx context.Context, op, id string) (dockerapi.Containe
 		return dockerapi.ContainerInfo{}, opErr(agent.CodeRefusedUnowned, "this container is not owned by this ServerDock install")
 	}
 	return info, nil
+}
+
+// noHelper refuses to start a service's container while a database helper of that service
+// exists (plan 0042): the helper may have the same data open, and two servers on one volume
+// can destroy it. It is the last of three guards, for every path that starts a container.
+func (h *handlers) noHelper(ctx context.Context, op string, info dockerapi.ContainerInfo) error {
+	service := info.Labels[LabelService]
+	all, err := h.Docker.ContainerList(ctx, dockerapi.ListOptions{All: true, Labels: []string{h.labels[0], LabelConvertService + "=" + service}})
+	if err != nil {
+		return h.fail(ctx, op, err)
+	}
+	for _, c := range all {
+		if c.Labels[LabelInstance] == h.Instance && c.Labels[LabelConvertService] == service { // the filter is Docker's; check anyway
+			return opErr(agent.CodeConflict, "a database helper of this service exists; it is not started until the helper is gone")
+		}
+	}
+	return nil
 }
 
 // ---- images ----
@@ -729,6 +749,9 @@ func (h *handlers) start(ctx context.Context, raw json.RawMessage, _ *agent.Out)
 	if err != nil {
 		return nil, err
 	}
+	if err := h.noHelper(ctx, agent.OpContainerStart, info); err != nil {
+		return nil, err
+	}
 	// Already running (304) is the state the caller wanted.
 	if err := h.Docker.ContainerStart(ctx, info.ID); err != nil && !errors.Is(err, dockerapi.ErrNotModified) {
 		return nil, h.fail(ctx, agent.OpContainerStart, err)
@@ -753,6 +776,9 @@ func (h *handlers) restart(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 	}
 	info, err := h.owned(ctx, agent.OpContainerRestart, a.ID)
 	if err != nil {
+		return nil, err
+	}
+	if err := h.noHelper(ctx, agent.OpContainerRestart, info); err != nil {
 		return nil, err
 	}
 	if err := h.Docker.ContainerRestart(ctx, info.ID, a.Grace); err != nil {
@@ -826,6 +852,13 @@ func (h *handlers) inspect(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 	}
 	if !info.State.StartedAt.IsZero() {
 		r.StartedAt = info.State.StartedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if !h.Remote && r.Owned {
+		for _, m := range info.Mounts {
+			if m.Name != "" && !m.Anonymous && len(m.Name) <= 128 && len(m.Target) <= 1024 && len(r.Volumes) < 32 {
+				r.Volumes = append(r.Volumes, StateVolume{Name: m.Name, Target: m.Target})
+			}
+		}
 	}
 	return r, nil
 }

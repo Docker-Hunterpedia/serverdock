@@ -403,7 +403,7 @@ export type SetupStep = { id: string; title: string; done: boolean; why: string;
 const STEPS: Record<string, { title: string; todo: string; done: string; link: { href: string; text: string; sr: string } }> = {
 	first_service: { title: 'Deploy your first app', todo: 'Run an image and ServerDock keeps it healthy.', done: '', link: { href: '/services/new', text: 'Deploy a service', sr: '' } },
 	panel_domain: { title: 'Add a domain', todo: 'Give the panel a name: a trusted certificate, and sign-in with a passkey.', done: '', link: { href: '/settings/panel', text: 'Set a domain', sr: ' for the panel' } },
-	s3_target: { title: 'Set up backups: save an S3 target', todo: 'Database and ServerDock backups leave this server.', done: 'Saved', link: { href: '/settings/backups/storage', text: 'Set a target', sr: ' for backups' } },
+	s3_target: { title: 'Set up backups: add a target', todo: 'Database and ServerDock backups leave this server.', done: 'Saved', link: { href: '/settings/backups/storage', text: 'Set a target', sr: ' for backups' } },
 	notification_channel: { title: 'Add a notification channel', todo: 'Hear about failed deploys and alerts.', done: '', link: { href: '/settings/notifications', text: 'Add a channel', sr: '' } },
 	backup_passphrase: { title: 'Set up backups: set the passphrase', todo: 'ServerDock can then back up its own data.', done: 'ServerDock backs up its own data daily.', link: { href: '/settings/backups', text: 'Set a passphrase', sr: ' for state backups' } }
 };

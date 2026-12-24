@@ -45,6 +45,8 @@ type ReconcileOps interface {
 	ContainerStart(ctx context.Context, id string) error
 	ContainerStop(ctx context.Context, id string, grace int) error
 	ContainerRemove(ctx context.Context, id string) error
+	// VolumeRemove removes the volume of a restore or an upgrade that failed (plan 0042).
+	VolumeRemove(ctx context.Context, name string, service int64) error
 	HealthCheck(ctx context.Context, a agentops.HealthArgs) (agentops.HealthResult, error)
 	Events(ctx context.Context, onReady func(), fn func(agentops.Event) error) error
 }
@@ -117,6 +119,10 @@ type ReconcilerConfig struct {
 	// connection and adds no goroutine or timer.
 	OnConnected func(ctx context.Context, first, dockerEnded bool)
 	Log         *slog.Logger
+	// Instance is the install id: the names of the volumes (plan 0042).
+	Instance string
+	// Hooks are plan 0042's (the Runner's too).
+	Hooks *DataHooks
 
 	// Tunables (zero means the default; tests shorten them).
 	BackoffMin time.Duration // 1 s

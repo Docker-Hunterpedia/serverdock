@@ -104,6 +104,8 @@ func AppColumns() []Column {
 		{Table: "github_app", Column: "webhook_secret", Class: "github_app", Key: []string{"app_id"}, AAD: gh("webhook_secret"), Match: shape("github_app", "/webhook_secret")},
 		{Table: "github_app", Column: "client_secret", Class: "github_app", Key: []string{"app_id"}, AAD: gh("client_secret"), Match: shape("github_app", "/client_secret")},
 		{Table: "backup_target", Column: "secret", Class: "backup_target", AAD: func([]string) string { return "backup_target/secret" }, Match: exact("backup_target/secret")},
+		// Plan 0042: one per backup target; NULL once the target is removed or its secret forgotten.
+		{Table: "backup_targets", Column: "secret", Class: "backup_targets", Key: []string{"id"}, AAD: joinAAD("backup_targets/", "/secret"), Match: shape("backup_targets", "/secret")},
 		{Table: "notify_channels", Column: "secret", Class: "notify_channels", Key: []string{"name"}, AAD: joinAAD("notify_channels/", ""), Match: shape("notify_channels", "")}, // plan 0011 (M8): webhook URL and key, bot token, SMTP password
 		// Plan 0041: a Cloudflare zone's token and a tunnel's own secret.
 		{Table: "dns_zones", Column: "token", Class: "dns_zones", Key: []string{"id"}, AAD: joinAAD("dns_zones/", "/token"), Match: shape("dns_zones", "/token")},

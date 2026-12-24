@@ -26,7 +26,7 @@ import (
 // now, so it cannot loop.
 
 // AutoUpdateReason is the written reason autoupdate.run may run unattended
-// (docs/security.md, "Unattended destructive actions").
+// (docs/security-unattended.md, "Unattended destructive actions").
 const AutoUpdateReason = "auto-update: back up and queue the update a human-approved policy allows for one service (never a major version)"
 
 // MaxProjectBackups is how many databases of an app's project are backed up before its
@@ -573,7 +573,7 @@ func (h *Housekeeping) queueAutoUpdateDeploy(ctx context.Context, p *autoupdate.
 	out, err := h.Queue.EnqueueAutoUpdateDeploy(ctx, jobs.NewAutoUpdateDeploy{
 		ServiceID: cur.id, Snapshot: raw, Settings: snap.Settings(),
 		InTx: func(ctx context.Context, tx *sql.Tx) error {
-			if err := keptCheck(ctx, tx, cur.id, snap.Strategy); err != nil {
+			if err := queueCheck(ctx, tx, h.Hooks, cur.id, snap); err != nil {
 				return err
 			}
 			if _, err := checkFrozen(ctx, tx, cur.id, f, true); err != nil {

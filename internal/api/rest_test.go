@@ -444,6 +444,14 @@ func validInput(name string) string {
 		return `{"service":"p/x","name":"n"}`
 	case "backups.target_set":
 		return `{"endpoint":"https://s3.example.com","region":"us-east-1","bucket":"bkt","access_key":"AKID","secret_key":"12345678"}`
+	case "backups.target_default":
+		return `{"id":1}`
+	case "backups.target_use":
+		return `{"service":"p/x","id":0}`
+	case "backups.target_probe_host":
+		return `{"host":"example.com"}`
+	case "backups.target_remove":
+		return `{"id":1,"name":"n"}`
 	case "backups.schedule_set":
 		return `{"service":"p/x","schedule":"@daily"}`
 	case "backups.list", "backups.run", "backups.test_restore":

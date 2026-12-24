@@ -47,7 +47,7 @@ test.describe('Databases', () => {
 		await expect(page.getByRole('heading', { name: 'shop/db', level: 1 })).toBeVisible();
 		await expect(page.getByRole('status')).not.toContainText('created'); // shown once
 		await expect(page.getByText('postgres://app:<password>@db:5432/app')).toBeVisible();
-		await expect(page.getByText('No S3 target is saved, so backups cannot run.')).toBeVisible();
+		await expect(page.getByText('No backup target is saved, so backups cannot run.')).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Back up now' })).toHaveAttribute('aria-disabled', 'true');
 		await expectNoAxeViolations(page, 'database detail, no target');
 		await noHorizontalScroll(page);
@@ -70,7 +70,7 @@ test.describe('Databases', () => {
 		await expect(page.getByText('A restore did not finish')).toBeVisible();
 		const backups = page.getByRole('region', { name: 'Backups' });
 		await expect(backups.getByText('Failed').filter({ visible: true }).first()).toBeVisible();
-		await expect(backups.getByText('Gone from the bucket').filter({ visible: true }).first()).toBeVisible();
+		await expect(backups.getByText('Gone from the target').filter({ visible: true }).first()).toBeVisible();
 		await expect(backups.getByText('Verified').filter({ visible: true }).first()).toBeVisible();
 		await expect(backups.getByText('unknown').filter({ visible: true }).first()).toBeVisible(); // the failed one has no size: never 0
 		await expect(backups.getByText('2.4 MB').filter({ visible: true }).first()).toBeVisible();
@@ -134,29 +134,12 @@ test.describe('Backup schedule presets, plan 0020 D5', () => {
 });
 
 test.describe('Settings › Backups', () => {
-	test('a target is saved, its secret is never shown again, and errors are listed; axe', async ({ page, server, admin }) => {
+	test('Storage is a page of Backups; the targets are in storage.spec; axe', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/backups/storage`);
 		await expect(page.getByRole('navigation', { name: 'Backups pages' }).getByRole('link', { name: /Storage/ })).toHaveAttribute('aria-current', 'page');
 		await expect(page.getByRole('heading', { level: 1 })).toContainText('Storage');
 		await expectNoAxeViolations(page, 'settings backups, empty');
-		await page.getByLabel('Endpoint').fill('http://minio.lan:9000');
-		await page.getByRole('button', { name: 'Save' }).click();
-		await expect(page.getByRole('alert').filter({ hasText: /problems?\. Nothing was saved\./ })).toBeFocused();
-		await expect(page.getByLabel('Endpoint')).toHaveAccessibleDescription(/Use https, or tick Allow plain http/);
-		await expectNoAxeViolations(page, 'settings backups, errors');
-
-		await page.getByLabel('Endpoint').fill('https://s3.eu-central-1.amazonaws.com');
-		await page.getByLabel('Region').fill('eu-central-1');
-		await page.getByLabel('Bucket').fill('backups-web1');
-		await page.getByLabel('Access key').fill('AKIDEXAMPLE');
-		await page.getByLabel('Secret key').fill('e2e-secret-key-sentinel');
-		await page.getByRole('button', { name: 'Save' }).click();
-		await expect(page.getByRole('status')).toContainText('Saved.');
-		await page.reload();
-		await expect(page.getByLabel('Secret key')).toHaveValue('');
-		await expect(page.getByLabel('Secret key')).toHaveAccessibleDescription(/A secret key is saved and never shown/);
-		expect(await page.content()).not.toContain('e2e-secret-key-sentinel');
 		await noHorizontalScroll(page);
 	});
 });

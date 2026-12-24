@@ -98,8 +98,7 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 			body: method === 'GET' ? undefined : JSON.stringify(opts.body ?? {})
 		});
 	} catch (e) {
-		if (e instanceof DOMException && e.name === 'AbortError') throw e;
-		throw new ApiError(0, 'network', NETWORK_MESSAGE);
+		throw lostAnswer(e, opts.signal);
 	}
 	if (!res.ok) {
 		let code = 'error';
@@ -122,7 +121,20 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 		const ra = Number(res.headers.get('Retry-After'));
 		throw new ApiError(res.status, code, message, Number.isFinite(ra) && ra > 0 ? ra : undefined, triesLeft, failuresLeft, signInUrl, names);
 	}
-	return (await res.json()) as T;
+	try {
+		return (await res.json()) as T;
+	} catch (e) {
+		throw e instanceof SyntaxError ? e : lostAnswer(e, opts.signal);
+	}
+}
+
+/**
+ * What a request that got no answer throws: the caller's own cancel as it is, anything else as a network error.
+ * Safari rejects with a plain AbortError whatever the reason, so giveUpAfter's end is read from the signal.
+ */
+function lostAnswer(e: unknown, signal?: AbortSignal) {
+	if (e instanceof DOMException && e.name === 'AbortError' && signal?.reason?.name !== 'TimeoutError') return e;
+	return new ApiError(0, 'network', NETWORK_MESSAGE);
 }
 
 /** The signed-in session; also learns the CSRF token. Throws ApiError (401 = signed out). */

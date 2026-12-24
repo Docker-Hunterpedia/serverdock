@@ -50,6 +50,9 @@ type AppSecretsReport struct {
 	Certificates []string
 	// BackupTarget: the S3 backup target holds a secret key sealed under the master key (plan 0008).
 	BackupTarget bool
+	// Targets are the backup targets whose credentials are sealed under the master key
+	// (plan 0042).
+	Targets []string
 	// Channels are the notification channels whose secret (webhook URL and key, bot
 	// token, SMTP password) the master key protects (plan 0011).
 	Channels []string
@@ -129,6 +132,9 @@ func (s *Store) AppSecrets(ctx context.Context) (AppSecretsReport, error) {
 		return rep, err
 	}
 	rep.BackupTarget = targets > 0
+	if rep.Targets, err = textColumn(ctx, s.st.R, `SELECT name FROM backup_targets WHERE secret IS NOT NULL ORDER BY name`); err != nil {
+		return rep, err
+	}
 	nr, err := s.st.R.QueryContext(ctx, `SELECT name FROM notify_channels WHERE secret IS NOT NULL ORDER BY name`)
 	if err != nil {
 		return rep, err
@@ -235,6 +241,9 @@ type ResetResult struct {
 	GitHubAppDeleted int64 `json:"github_app_deleted,omitempty"`
 	// Backups (plan 0008): the S3 target deleted (its secret key is sealed); it is set again in Settings.
 	BackupTargetDeleted int64 `json:"backup_target_deleted,omitempty"`
+	// Plan 0042: targets whose sealed credentials were cleared. The row stays, so that a copy
+	// still says where it is; the credentials are entered again.
+	BackupTargetsCleared int64 `json:"backup_targets_cleared,omitempty"`
 	// Notification channels (plan 0011) whose sealed secret was cleared; they are disabled.
 	ChannelsCleared int64 `json:"channels_cleared,omitempty"`
 	// Cloudflare (plan 0041): zone tokens cleared, and the tunnels whose secret is gone, by
@@ -410,6 +419,10 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				return err
 			}
 			res.BackupTargetDeleted, _ = r.RowsAffected()
+			if r, err = tx.ExecContext(ctx, `UPDATE backup_targets SET secret = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE secret IS NOT NULL`); err != nil {
+				return err
+			}
+			res.BackupTargetsCleared, _ = r.RowsAffected()
 			// Notification channels: the secret goes and the channel is disabled until saved again.
 			if r, err = tx.ExecContext(ctx, `UPDATE notify_channels SET secret = NULL, enabled = 0 WHERE secret IS NOT NULL`); err != nil {
 				return err

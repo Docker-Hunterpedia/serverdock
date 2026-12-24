@@ -1016,20 +1016,21 @@ func TestStaleListedEntryIsPutAgain(t *testing.T) {
 // (plan 0006 Revision 12, S3). The generic listing check only covers destructive actions.
 func TestM4aSystemOnlyActionsAreConsoleOnlyAndListed(t *testing.T) {
 	g := newDomRig(t)
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security.md"))
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security-unattended.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	i := strings.Index(string(doc), "## Unattended destructive actions")
 	j := -1
 	if i >= 0 {
-		// The section ends at the next "## " heading.
+		// The section ends at the next "## " heading, or with the page.
+		j = len(doc)
 		if k := strings.Index(string(doc)[i+3:], "\n## "); k >= 0 {
 			j = i + 3 + k
 		}
 	}
 	if i < 0 || j < i {
-		t.Fatal("the unattended section was not found in docs/security.md")
+		t.Fatal("the unattended section was not found in docs/security-unattended.md")
 	}
 	section := string(doc)[i:j]
 	want := []string{"domains.pause_acme", "domains.resume_acme", "domains.record_cert_event", "panel.record_keep_ip_flag"}
@@ -1044,7 +1045,7 @@ func TestM4aSystemOnlyActionsAreConsoleOnlyAndListed(t *testing.T) {
 				t.Errorf("%s: console-only=%v system=%q job-only=%v", w, a.ConsoleOnly, a.System, a.JobOnly)
 			}
 			if !strings.Contains(section, "`"+w+"`") {
-				t.Errorf("%s is not named in the unattended section of docs/security.md", w)
+				t.Errorf("%s is not named in the unattended section of docs/security-unattended.md", w)
 			}
 		}
 	}

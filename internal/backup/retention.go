@@ -1,0 +1,84 @@
+package backup
+
+import (
+	"context"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
+)
+
+// Retention: which old copies are deleted after a successful backup.
+
+// Retention.
+const (
+	DefaultKeep    = 7
+	PreRestoreKeep = 7 * 24 * time.Hour
+)
+
+// prune applies retention after a successful backup (plan 0008 D18): the newest
+// `keep` verified scheduled or manual backups stay; pre-restore and pre-update backups
+// stay 7 days, except the newest pre-update backup of the database, which always stays
+// (plan 0021 D6).
+// An object that cannot be deleted keeps its row as it is, to be tried next time.
+func (r *Runner) prune(ctx context.Context, service int64) {
+	d := r.d
+	info, err := databases.Lookup(ctx, d.DB.R, service)
+	if err != nil {
+		return
+	}
+	cutoff := d.Now().Add(-PreRestoreKeep).UTC().Format(timeLayout)
+	// `keep` counts for each target by itself, and copies at a removed target count for
+	// nothing: copies that cannot be reached never push out copies that can.
+	const reachable = `service_id = ? AND state = 'verified' AND (target_id IS NULL OR target_id NOT IN (SELECT id FROM backup_targets WHERE removed_at IS NOT NULL))`
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, object_key FROM backups WHERE `+reachable+` AND (
+		(kind IN ('scheduled', 'manual') AND id NOT IN (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY target_id ORDER BY id DESC) AS n
+			FROM backups WHERE `+reachable+` AND kind IN ('scheduled', 'manual')) WHERE n <= ?))
+		OR (kind = 'pre_restore' AND started_at < ?)
+		OR (kind = 'pre_update' AND started_at < ? AND id NOT IN (SELECT max(id) FROM backups WHERE `+reachable+` AND kind = 'pre_update' GROUP BY target_id)))
+		AND id NOT IN (SELECT backup_id FROM restores WHERE state = 'running')
+		AND id NOT IN (SELECT backup_id FROM restore_tests WHERE state = 'running' AND backup_id IS NOT NULL)`, service, service, info.Keep, cutoff, cutoff, service)
+	if err != nil {
+		return
+	}
+	type old struct {
+		id  int64
+		key string
+	}
+	var list []old
+	for rows.Next() {
+		var o old
+		if rows.Scan(&o.id, &o.key) == nil {
+			list = append(list, o)
+		}
+	}
+	rows.Close()
+	open := map[int64]stream.Target{}
+	defer func() {
+		for _, s := range open {
+			s.Close()
+		}
+	}()
+	for _, o := range list {
+		// Each copy is deleted where it was put; a removed target's stay.
+		t, err := d.targetOf(ctx, o.id)
+		if err != nil {
+			continue
+		}
+		s := open[t.ID]
+		if s == nil {
+			if s, err = d.openTarget(t); err != nil {
+				continue
+			}
+			open[t.ID] = s
+		}
+		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err = s.DeleteObject(dctx, o.key)
+		cancel()
+		if err != nil {
+			d.Log.Warn("an old backup could not be deleted; retention tries again after the next backup", "backup", o.id, "err", d.clean(err, t.secret()))
+			continue
+		}
+		_, _ = d.DB.W.ExecContext(ctx, `UPDATE backups SET state = 'deleted' WHERE id = ?`, o.id)
+	}
+}

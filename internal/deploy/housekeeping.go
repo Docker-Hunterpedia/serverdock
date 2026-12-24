@@ -51,7 +51,7 @@ const (
 )
 
 // CleanupReason is the written reason the daily run may remove images unattended
-// (docs/security.md, "Unattended destructive actions").
+// (docs/security-unattended.md, "Unattended destructive actions").
 const CleanupReason = "daily housekeeping: remove images that only ServerDock pulled, that no live, queued, running or kept rollback version (each service's Versions kept setting) uses (never forced)"
 
 // UpdateCheckReason is the reason the daily run may ask registries for digests.
@@ -74,6 +74,8 @@ type Housekeeping struct {
 	Now        func() time.Time
 	// Run invokes an action as the system actor (the daily run): *actions.SystemInvoker.
 	Run ActionRunner
+	// Hooks are plan 0042's (the automatic updates queue deploys).
+	Hooks *DataHooks
 	// Daily, if set, is called by each daily run before the cleanup and the update check
 	// (the certificate check and the alert pruning, wired by the server).
 	Daily func(ctx context.Context)

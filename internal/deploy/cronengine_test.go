@@ -273,6 +273,10 @@ func TestCronHoldStopsAndBlocks(t *testing.T) {
 	if _, err := r.invoke(adminTok, "cron.run", in); err == nil {
 		t.Error("a held service started a run")
 	}
+	// A time that comes due meanwhile is said, not lost.
+	was := r.states()
+	r.due(time.Second)
+	r.untilStates(strings.TrimSpace(was + " " + TaskSkipped))
 	release()
 	must2[CronOut](t, r.rrig, "cron.run", in)
 }
