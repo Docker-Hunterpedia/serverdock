@@ -637,6 +637,19 @@ func applyService(s *stepper, project string, one *servicePlan, use func(string)
 			return err
 		}
 	}
+	// Before the health kind: the save of the kind judges the check that is stored.
+	if differ(t, p, runSettings...) {
+		run := map[string]any{"init": t[sInit] == "true", "user": t[sUser], "working_dir": t[sWorkdir], "shm_mb": num(t[sShm])}
+		if t[sEntrypoint] != "" {
+			run["entrypoint"] = valueArgv(t[sEntrypoint])
+		}
+		if check := valueCheck(t[sCheck]); check != nil {
+			run["healthcheck"] = check
+		}
+		if err := s.change("services.set_run_options", map[string]any{"service": ref, "run": run}, runSettings...); err != nil {
+			return err
+		}
+	}
 	upd := map[string]any{"service": ref}
 	var updated []string
 	if differ(t, p, sImage) {
@@ -685,18 +698,6 @@ func applyService(s *stepper, project string, one *servicePlan, use func(string)
 	}
 	if differ(t, p, sCommand) {
 		if err := s.change("services.set_command", map[string]any{"service": ref, "command": valueArgv(t[sCommand])}, sCommand); err != nil {
-			return err
-		}
-	}
-	if differ(t, p, runSettings...) {
-		run := map[string]any{"init": t[sInit] == "true", "user": t[sUser], "working_dir": t[sWorkdir], "shm_mb": num(t[sShm])}
-		if t[sEntrypoint] != "" {
-			run["entrypoint"] = valueArgv(t[sEntrypoint])
-		}
-		if check := valueCheck(t[sCheck]); check != nil {
-			run["healthcheck"] = check
-		}
-		if err := s.change("services.set_run_options", map[string]any{"service": ref, "run": run}, runSettings...); err != nil {
 			return err
 		}
 	}
@@ -787,5 +788,5 @@ func takenPorts(ctx context.Context, d Deps, project string) (map[string]bool, e
 // whole check, at least the default, at most the limit.
 func gateS(h policy.HealthCheck) int {
 	f := h.Filled()
-	return min(policy.MaxHealthTimeoutS, max(60, healthGateS(h), f.StartPeriodS+f.IntervalS*(f.Retries+1)))
+	return min(policy.MaxHealthTimeoutS, max(60, h.GateS(), f.StartPeriodS+f.IntervalS*(f.Retries+1)))
 }

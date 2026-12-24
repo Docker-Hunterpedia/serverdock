@@ -201,7 +201,7 @@ func TestIntegrationComposeSameReading(t *testing.T) {
 			h := d.Healthcheck
 			// ServerDock leaves out a check that is turned off or that no deploy could wait for.
 			left := h == nil || h.Disable || len(h.Test) == 1 && h.Test[0] == "NONE" ||
-				seconds(h.Interval, policy.MinHealthIntervalS)+max(seconds(h.Timeout, 1), 0)+healthMarginS > policy.MaxHealthTimeoutS
+				(policy.HealthCheck{IntervalS: seconds(h.Interval, policy.MinHealthIntervalS), TimeoutS: seconds(h.Timeout, 1)}).GateS() > policy.MaxHealthTimeoutS
 			if left || s.Healthcheck == nil {
 				same("healthcheck left out", s.Healthcheck == nil, left)
 				continue

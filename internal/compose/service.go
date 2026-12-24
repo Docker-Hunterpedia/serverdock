@@ -982,7 +982,7 @@ func (l *loader) healthcheck(path string, n *yaml.Node) *policy.HealthCheck {
 	// A deploy waits at least for one whole check (the first one runs after an interval) and
 	// no longer than 600 s. A check that does not fit is left out, said here and not by a
 	// deploy that can never pass.
-	if need := healthGateS(h); need > policy.MaxHealthTimeoutS {
+	if need := h.GateS(); need > policy.MaxHealthTimeoutS {
 		l.note(path, "not set, and the deploy does not wait for it: its interval and timeout need %ds, and a deploy waits at most %ds", need, policy.MaxHealthTimeoutS)
 		return nil
 	}
@@ -1005,11 +1005,3 @@ func (l *loader) seconds(path string, n *yaml.Node) (int, bool) {
 	}
 	return int((d + time.Second - 1) / time.Second), true
 }
-
-// healthGateS is how long a deploy has to wait for the first answer of a check.
-func healthGateS(h policy.HealthCheck) int {
-	f := h.Filled()
-	return f.IntervalS + f.TimeoutS + healthMarginS
-}
-
-const healthMarginS = 5

@@ -151,7 +151,8 @@ func (g *rig) waits() []string {
 	g.t.Helper()
 	rows, err := g.st.R.Query(`SELECT a.name || '<' || b.name FROM job_waits w
 		JOIN jobs j ON j.id = w.job_id JOIN jobs p ON p.id = w.after_job_id
-		JOIN services a ON j.lock_key = 'service:' || a.id JOIN services b ON p.lock_key = 'service:' || b.id ORDER BY 1`)
+		JOIN services a ON j.lock_key = 'service:' || a.id JOIN services b ON p.lock_key = 'service:' || b.id
+		WHERE j.state = 'queued' ORDER BY 1`)
 	if err != nil {
 		g.t.Fatal(err)
 	}
@@ -200,5 +201,35 @@ func TestNotStartedAfterAFailedDependency(t *testing.T) {
 	}
 	if !strings.Contains(out.Notice, "Not every service") {
 		t.Fatal(out.Notice)
+	}
+}
+
+// A changed file turns a dependency round while the first deploys still wait: the newer file
+// wins and nothing waits for itself.
+func TestTurnedRoundDependencyHasNoCircle(t *testing.T) {
+	g := newRig(t)
+	in := stack("services:\n  web:\n    image: nginx:1.27\n    depends_on: [db]\n  db:\n    image: nginx:1.27\n")
+	in["deploy"] = true
+	g.must("compose.deploy", in)
+	equal(t, g.waits(), "web<db")
+	next := stack("services:\n  web:\n    image: nginx:1.27\n  db:\n    image: nginx:1.27\n    depends_on: [web]\n")
+	next["deploy"] = true
+	g.must("compose.deploy", next)
+	equal(t, g.waits(), "db<web")
+}
+
+// A check chosen on the service page that no deploy could wait for is not in the way of the
+// file's own check.
+func TestFileCheckReplacesAStoredOneThatCannotBeWaitedFor(t *testing.T) {
+	g := newRig(t)
+	const file = "services:\n  app:\n    image: nginx:1.27\n"
+	g.must("compose.deploy", stack(file))
+	g.must("services.set_run_options", map[string]any{"service": "shop/app", "run": map[string]any{"healthcheck": map[string]any{"command": []string{"x"}, "interval_s": 3600}}})
+	g.sql(`UPDATE compose_stacks SET applied = NULL`)
+	if _, err := g.apply(stack(file+"    healthcheck: {test: [CMD, x]}\n"), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	if so := g.get("shop/app"); so.Health.Kind != "container" || so.Run.Healthcheck.IntervalS != 30 {
+		t.Fatalf("%+v %+v", so.Health, so.Run)
 	}
 }
