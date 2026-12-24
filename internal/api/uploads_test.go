@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -200,7 +201,7 @@ func TestTheRESTLayerCarriesTheOneAppLimit(t *testing.T) {
 
 // The real server caps request bodies at 1 MiB, but not an upload's.
 func TestAnUploadIsNotCutAtTheServersBodyCap(t *testing.T) {
-	h := capBodies(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n, err := io.Copy(io.Discard, r.Body)
 		if err != nil {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
@@ -208,8 +209,20 @@ func TestAnUploadIsNotCutAtTheServersBodyCap(t *testing.T) {
 		}
 		fmt.Fprint(w, n)
 	}))
-	srv := httptest.NewServer(h)
-	defer srv.Close()
+	// Through Serve, as the server runs it.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- Serve(ctx, ln, h, time.Second) }()
+	defer func() {
+		stop()
+		if err := <-served; err != nil {
+			t.Error(err)
+		}
+	}()
 	for _, c := range []struct {
 		method, path string
 		want         int
@@ -219,8 +232,8 @@ func TestAnUploadIsNotCutAtTheServersBodyCap(t *testing.T) {
 		{"POST", "/api/v1/actions/services.list", 413},
 		{"PUT", "/api/v1/actions/services.list", 413},
 	} {
-		req, _ := http.NewRequest(c.method, srv.URL+c.path, bytes.NewReader(make([]byte, MaxBodyBytes+1)))
-		res, err := srv.Client().Do(req)
+		req, _ := http.NewRequest(c.method, "http://"+ln.Addr().String()+c.path, bytes.NewReader(make([]byte, MaxBodyBytes+1)))
+		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
