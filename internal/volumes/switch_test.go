@@ -131,7 +131,7 @@ func TestRemoveKeptAndKeepCurrent(t *testing.T) {
 		t.Fatal(g.agent.removed)
 	}
 
-	// The data of a database waits for the password handling.
+	// Another version of a database is reached by its undo only.
 	for _, q := range []string{
 		`INSERT INTO databases(service_id, engine, db_name, db_user, engine_version, created_at) VALUES (1, 'postgres', 'app', 'app', '17', 'x')`,
 		`UPDATE service_volumes SET target = '/var/lib/postgresql/data'`,
@@ -141,7 +141,10 @@ func TestRemoveKeptAndKeepCurrent(t *testing.T) {
 		}
 	}
 	id := g.spare("ready", "restore", "1a1b2c3d")
-	if _, err := g.confirm("volumes.switch", map[string]any{"service": svc, "volume": "data", "to": id}); err == nil || !strings.Contains(err.Error(), "database") {
+	if _, err := g.d.DB.W.Exec(`UPDATE spare_volumes SET engine_version = '18' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.confirm("volumes.switch", map[string]any{"service": svc, "volume": "data", "to": id}); err == nil || !strings.Contains(err.Error(), "upgrade_undo") {
 		t.Fatal(err)
 	}
 }

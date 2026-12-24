@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // A volume copy with "Stop the app" (plan 0042). The control plane keeps the app's commands
@@ -44,8 +45,13 @@ func (e *CommandRunningError) Error() string {
 
 // RunningCommand names a command of the service that runs now, "" when none does.
 func (r *Runner) RunningCommand(ctx context.Context, service int64) (string, error) {
+	return RunningCommand(ctx, r.cfg.DB, service)
+}
+
+// RunningCommand is Runner.RunningCommand for a caller without the runner.
+func RunningCommand(ctx context.Context, db *store.Store, service int64) (string, error) {
 	var name string
-	err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT CASE t.kind WHEN 'cron' THEN 'the scheduled job ' || COALESCE(c.name, '') WHEN 'run' THEN 'a one-off command' ELSE 'a deploy command' END
+	err := db.R.QueryRowContext(ctx, `SELECT CASE t.kind WHEN 'cron' THEN 'the scheduled job ' || COALESCE(c.name, '') WHEN 'run' THEN 'a one-off command' ELSE 'a deploy command' END
 		FROM task_runs t LEFT JOIN cron_jobs c ON c.id = t.cron_id WHERE t.service_id = ? AND t.state = 'running' LIMIT 1`, service).Scan(&name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil

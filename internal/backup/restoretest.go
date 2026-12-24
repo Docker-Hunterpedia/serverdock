@@ -167,7 +167,7 @@ func (r *Runner) queueDueTest(ctx context.Context, service, backup int64) {
 		return
 	}
 	var last sql.NullString
-	if err := d.DB.R.QueryRowContext(ctx, `SELECT max(started_at) FROM restore_tests WHERE service_id = ? AND state <> 'not_run'`, service).Scan(&last); err != nil {
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT max(started_at) FROM restore_tests WHERE service_id = ? AND state <> 'not_run' AND engine_version IS NULL`, service).Scan(&last); err != nil {
 		d.Log.Warn("the last restore test could not be read", "service", service, "err", err.Error())
 		return
 	}
@@ -201,8 +201,8 @@ func (r *Runner) runTest(ctx context.Context, job int64) (testOut, error) {
 	}
 	_, _ = d.DB.W.ExecContext(ctx, `DELETE FROM restore_tests WHERE service_id = ? AND state <> 'running'
 		AND id NOT IN (SELECT id FROM restore_tests WHERE service_id = ? ORDER BY id DESC LIMIT ?)`, p.Service, p.Service, keepRestoreTests-1)
-	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO restore_tests(service_id, backup_id, state, job_id, started_at)
-		VALUES (?, (SELECT id FROM backups WHERE id = ?), 'running', ?, ?)`, p.Service, p.Backup, job, d.Now().UTC().Format(timeLayout))
+	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO restore_tests(service_id, backup_id, state, job_id, started_at, engine_version)
+		VALUES (?, (SELECT id FROM backups WHERE id = ?), 'running', ?, ?, NULLIF(?, ''))`, p.Service, p.Backup, job, d.Now().UTC().Format(timeLayout), p.Version)
 	if err != nil {
 		return testOut{}, err
 	}
@@ -240,7 +240,7 @@ func (r *Runner) runTest(ctx context.Context, job int64) (testOut, error) {
 			return testOut{Test: id}, werr
 		}
 	}
-	if d.OnTested != nil && ctx.Err() == nil { // a cancelled test says nothing about the backup
+	if d.OnTested != nil && ctx.Err() == nil && p.Version == "" { // a try of an upgrade says nothing about the backups // a cancelled test says nothing about the backup
 		d.OnTested(p.Service, state, detail)
 	}
 	return testOut{Test: id, State: state}, err
@@ -300,6 +300,13 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 	}
 	if image.String == "" {
 		return "", notRunf("the database has no live version: deploy it first")
+	}
+	if p.Version != "" { // the try of an upgrade runs the new version's image
+		id, ref, err := d.tryImage(ctx, info.Engine, p.Version)
+		if err != nil {
+			return "", err
+		}
+		image.String, imageRef.String = id, ref
 	}
 	if info.Engine == databases.MongoDB {
 		if err := databases.CheckImage(info.Engine, imageRef.String); err != nil {
@@ -468,7 +475,7 @@ func (d *Deps) settleTests(ctx context.Context, since time.Time) {
 func (d *Deps) lastTest(ctx context.Context, service int64) (*RestoreTestOut, error) {
 	var t RestoreTestOut
 	err := d.DB.R.QueryRowContext(ctx, `SELECT id, COALESCE(backup_id, 0), state, COALESCE(detail, ''), started_at, COALESCE(finished_at, '')
-		FROM restore_tests WHERE service_id = ? ORDER BY id DESC LIMIT 1`, service).Scan(&t.ID, &t.Backup, &t.State, &t.Detail, &t.StartedAt, &t.FinishedAt)
+		FROM restore_tests WHERE service_id = ? AND engine_version IS NULL ORDER BY id DESC LIMIT 1`, service).Scan(&t.ID, &t.Backup, &t.State, &t.Detail, &t.StartedAt, &t.FinishedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

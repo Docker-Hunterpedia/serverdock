@@ -50,6 +50,9 @@ type DataHooks struct {
 	// CommitUpgrade records, in the same transaction, what an upgrade changes of the database
 	// (image, command, mount path, engine_version). An upgrade is refused without it.
 	CommitUpgrade func(ctx context.Context, tx *sql.Tx, d DataDeploy) error
+	// BeforeStart prepares the data of a switch that is no upgrade, after the old version
+	// stopped and before the volume is started (a database's passwords).
+	BeforeStart func(ctx context.Context, d DataDeploy) error
 	// Committed runs after that commit (queue a state backup). It must not block. Until it has
 	// returned nil, every resync of this server calls it again: a kill just after the commit
 	// loses no state backup.
@@ -57,8 +60,9 @@ type DataHooks struct {
 	// HelpersGone removes the database helpers of a service and returns nil only when none is
 	// left. Nothing is started while it fails.
 	HelpersGone func(ctx context.Context, service int64) error
-	// BeforeDelete runs before a service is deleted (the pooler of a database goes first).
-	BeforeDelete func(ctx context.Context, service int64) error
+	// DeleteFirst names the services that go before this one, in the same delete job (the
+	// pooler of a database). A job that waited for another job could wait for ever.
+	DeleteFirst func(ctx context.Context, service int64) ([]int64, error)
 	// Cloned runs in the clone's transaction for every cloned service.
 	Cloned func(ctx context.Context, tx *sql.Tx, source, clone int64, note func(string, ...any)) error
 	// CheckClone refuses a clone of a project whose databases this server cannot take again.
@@ -174,7 +178,7 @@ func (rn *run) checkData(ctx context.Context) *failure {
 	}
 	h := rn.r.cfg.Hooks
 	if sw := rn.snap.Switch; sw != nil {
-		if h == nil || h.CommitSwitch == nil || (sw.Reason == SwitchUpgrade && (h.Convert == nil || h.CommitUpgrade == nil || h.HelpersGone == nil)) {
+		if h == nil || h.CommitSwitch == nil || (sw.Reason == SwitchUpgrade && (h.Convert == nil || h.HelpersGone == nil)) || (sw.ToVersion != "" && h.CommitUpgrade == nil) {
 			return &failure{code: CodePolicy, msg: "this ServerDock cannot switch the data of a service"}
 		}
 	} else {
@@ -386,6 +390,14 @@ func CleanSpares(ctx context.Context, db *store.Store, ops interface {
 		return err
 	}
 	for _, service := range services {
+		// A filling row whose job has ended is a restore or an upgrade that did not finish.
+		if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE spare_volumes SET state = 'failed', error = 'it did not finish', since = ? WHERE service_id = ? AND state = 'filling'
+				AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = spare_volumes.job_id AND j.state IN ('queued', 'running'))`, time.Now().UTC().Format(timeLayout), service)
+			return err
+		}); err != nil {
+			return err
+		}
 		type spare struct {
 			id          int64
 			short, part string

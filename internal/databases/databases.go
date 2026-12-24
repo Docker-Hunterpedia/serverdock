@@ -17,6 +17,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -138,6 +139,11 @@ type Out struct {
 	CreatedAt  string `json:"created_at"`
 	// LastBackupAt is the newest verified backup's finish time; left out when the database has never been backed up.
 	LastBackupAt string `json:"last_backup_at,omitempty" doc:"when the newest verified backup finished (RFC 3339); left out when there is none"`
+	// Version and what can be done about it (plan 0042, D).
+	Version   string `json:"version,omitempty" doc:"the major version of the data; left out when it is not known"`
+	UpgradeTo string `json:"upgrade_to,omitempty" doc:"the version databases.upgrade would move it to; left out when there is none"`
+	UndoTo    string `json:"undo_to,omitempty" doc:"the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back"`
+	UndoSince string `json:"undo_since,omitempty" doc:"when the version last changed: what was written since is not in the volume of undo_to"`
 }
 
 // ListOut is the output of databases.list.
@@ -341,7 +347,12 @@ func (d Deps) list(ctx context.Context) (ListOut, error) {
 	if err != nil {
 		return ListOut{}, err
 	}
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT x.service_id, p.name, s.name, s.image_ref, x.engine, x.db_name, x.db_user, COALESCE(x.schedule_cron, ''), x.schedule_tz, x.keep, x.created_at
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT x.service_id, p.name, s.name, s.image_ref, x.engine, x.db_name, x.db_user, COALESCE(x.schedule_cron, ''), x.schedule_tz, x.keep, x.created_at,
+		COALESCE(x.engine_version, ''), p.server_name IS NULL,
+		COALESCE((SELECT v.from_version || ' ' || v.created_at FROM volume_switches v WHERE v.id = (SELECT max(w.id) FROM volume_switches w
+				WHERE w.service_id = x.service_id AND w.reason IN ('upgrade', 'undo') AND w.from_version IS NOT NULL)
+			AND v.to_version = x.engine_version AND EXISTS (SELECT 1 FROM spare_volumes k WHERE k.service_id = x.service_id AND k.volume = v.volume
+				AND k.part = v.from_part AND k.state IN ('ready', 'kept'))), '')
 		FROM databases x JOIN services s ON s.id = x.service_id JOIN projects p ON p.id = s.project_id ORDER BY p.name, s.name`)
 	if err != nil {
 		return ListOut{}, err
@@ -353,8 +364,16 @@ func (d Deps) list(ctx context.Context) (ListOut, error) {
 		var project, name string
 		var id int64
 		var o Out
-		if err := rows.Scan(&id, &project, &name, &o.Image, &o.Engine, &o.DBName, &o.User, &o.Schedule, &o.Timezone, &o.Keep, &o.CreatedAt); err != nil {
+		var local bool
+		var undo string
+		if err := rows.Scan(&id, &project, &name, &o.Image, &o.Engine, &o.DBName, &o.User, &o.Schedule, &o.Timezone, &o.Keep, &o.CreatedAt, &o.Version, &local, &undo); err != nil {
 			return ListOut{}, err
+		}
+		if local {
+			if _, to, err := UpgradeOf(o.Engine, o.Version); err == nil {
+				o.UpgradeTo = to.Version
+			}
+			o.UndoTo, o.UndoSince, _ = strings.Cut(undo, " ")
 		}
 		o.LastBackupAt = last[id]
 		t := templates[o.Engine]

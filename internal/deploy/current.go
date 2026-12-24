@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -40,4 +41,27 @@ func Current(ctx context.Context, db *store.Store, box *secretbox.Box, service i
 		}
 	}
 	return env, files, nil
+}
+
+// LiveFiles reads the config files the live deploy of a service runs with, by path; none when
+// no version is live. They hold secrets, as Current's.
+func LiveFiles(ctx context.Context, db *store.Store, box *secretbox.Box, service int64) (map[string]string, error) {
+	var version int64
+	err := db.R.QueryRowContext(ctx, `SELECT ifnull(json_extract(d.snapshot_json, '$.file_version_id'), 0) FROM services s
+		JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, service).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && version == 0) {
+		return map[string]string{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	_, doc, err := openFileVersion(ctx, db.R, box, service, version)
+	if err != nil {
+		return nil, err
+	}
+	files := map[string]string{}
+	for _, f := range doc {
+		files[f.Path] = f.Content
+	}
+	return files, nil
 }

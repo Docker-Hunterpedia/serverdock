@@ -1220,7 +1220,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A Postgres database's connection pooler: its settings, both connection strings (never a password), whether it has the current password, and which services hold the direct address. */
+        /** A Postgres database's connection pooler: its settings, both connection strings (never a password), whether it has the current password, and which services hold the direct or the pooled address. Each read asks the database: do not poll it. After the password is changed inside the database, the old one still signs in through the pooler until it is updated. */
         post: operations["databases.pooler_get"];
         delete?: never;
         options?: never;
@@ -1256,6 +1256,74 @@ export interface paths {
         put?: never;
         /** Add a PgBouncer connection pooler to a Postgres database, change its settings, or update it (after a new password, an upgrade or a ServerDock release). It signs in to the database with the current password first. Needs fresh two-factor confirmation; API tokens are always denied. */
         post: operations["databases.pooler_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/databases.upgrade": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move a database to its next major version. It is down from the start to the end: its data is copied into a new volume of the new version, and the old volume is kept. A failure leaves the old version running. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
+        post: operations["databases.upgrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/databases.upgrade_check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check whether a database can be upgraded to the next major version ServerDock offers: it signs in to the live database with the stored password and lists what would not come along, and looks at the backup target and the free disk space. Changes nothing. */
+        post: operations["databases.upgrade_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/databases.upgrade_try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Try an upgrade without downtime: the newest backup is restored into a throwaway container of the new version, which has no network, read back and removed. Poll backups.list. */
+        post: operations["databases.upgrade_try"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/databases.upgrade_undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Go back to the version before the last upgrade, on the volume kept from then; the same again goes forward. No backup is made first. What was written since stays in the other volume. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
+        post: operations["databases.upgrade_undo"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6225,9 +6293,17 @@ export interface components {
                 /** @description <project>/<service> */
                 service: string;
                 timezone: string;
+                /** @description when the version last changed: what was written since is not in the volume of undo_to */
+                undo_since?: string;
+                /** @description the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back */
+                undo_to?: string;
+                /** @description the version databases.upgrade would move it to; left out when there is none */
+                upgrade_to?: string;
                 /** @description the connection string with the password left as <password> */
                 url: string;
                 user?: string;
+                /** @description the major version of the data; left out when it is not known */
+                version?: string;
             };
             /** @description the first deploy's job (with deploy: true) */
             job?: number;
@@ -6258,9 +6334,17 @@ export interface components {
                 /** @description <project>/<service> */
                 service: string;
                 timezone: string;
+                /** @description when the version last changed: what was written since is not in the volume of undo_to */
+                undo_since?: string;
+                /** @description the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back */
+                undo_to?: string;
+                /** @description the version databases.upgrade would move it to; left out when there is none */
+                upgrade_to?: string;
                 /** @description the connection string with the password left as <password> */
                 url: string;
                 user?: string;
+                /** @description the major version of the data; left out when it is not known */
+                version?: string;
             }[];
             /** @description MongoDB and ClickHouse as this server can have them, with the reason where it cannot */
             engines: {
@@ -6289,9 +6373,11 @@ export interface components {
             direct_url: string;
             max_clients?: number;
             mode?: string;
-            /** @description current, old (the pooler still has the old password), missing, or unchecked (the database could not be asked) */
+            /** @description of the running pooler: current, old (it still has the old password; until Update pooler the old password still signs in through it), missing (no pooler with a password runs), or unchecked (the database could not be asked) */
             password_state?: string;
             pool_size?: number;
+            /** @description services of the project whose variables hold the pooled address: they stop working if the pooler is removed */
+            pooled_holders: string[];
             /** @description the connection string through the pooler: only the host differs */
             pooled_url?: string;
             /** @description <project>/<service> of the pooler */
@@ -6309,6 +6395,8 @@ export interface components {
         DatabasesPoolerRemoveOutput: {
             /** @description the delete of the pooler's service */
             job: number;
+            /** @description services whose variables hold the pooled address, which no longer answers */
+            pooled_holders: string[];
             pooler: string;
         };
         DatabasesPoolerSetInput: {
@@ -6316,7 +6404,7 @@ export interface components {
             max_clients?: number;
             /** @description transaction (default; LISTEN, session SET, session advisory locks and temporary tables do not work, prepared statements do) or session */
             mode?: string;
-            /** @description 1 to 50 connections to Postgres (default 10), at most half of its max_connections */
+            /** @description 1 to 50 connections to Postgres (default 10), at most a third of its max_connections */
             pool_size?: number;
             /** @description <project>/<service> of the Postgres database */
             service: string;
@@ -6334,9 +6422,11 @@ export interface components {
                 direct_url: string;
                 max_clients?: number;
                 mode?: string;
-                /** @description current, old (the pooler still has the old password), missing, or unchecked (the database could not be asked) */
+                /** @description of the running pooler: current, old (it still has the old password; until Update pooler the old password still signs in through it), missing (no pooler with a password runs), or unchecked (the database could not be asked) */
                 password_state?: string;
                 pool_size?: number;
+                /** @description services of the project whose variables hold the pooled address: they stop working if the pooler is removed */
+                pooled_holders: string[];
                 /** @description the connection string through the pooler: only the host differs */
                 pooled_url?: string;
                 /** @description <project>/<service> of the pooler */
@@ -6347,6 +6437,68 @@ export interface components {
                 /** @description the pooler's image or files differ from what Update pooler would write */
                 update_available: boolean;
             };
+        };
+        DatabasesUpgradeCheckInput: {
+            /** @description <project>/<service> of a database */
+            service: string;
+        };
+        DatabasesUpgradeCheckOutput: {
+            from: string;
+            /** @description the image of the new version */
+            image: string;
+            /** @description what would not come along; databases.upgrade needs every line in acknowledged */
+            losses: string[];
+            problems: string[];
+            service: string;
+            to: string;
+            /** @description when a try of this version last passed, within the last 7 days */
+            tried_at?: string;
+        };
+        DatabasesUpgradeInput: {
+            /** @description every line of upgrade_check's losses, which will not come along */
+            accept?: string[];
+            /** @description <project>/<service> of a database */
+            service: string;
+            /** @description upgrade without a try of this version having passed in the last 7 days */
+            skip_try?: boolean;
+        };
+        DatabasesUpgradeOutput: {
+            /** @description the deploy's number: follow it like any deploy */
+            deploy: number;
+            from: string;
+            job: number;
+            note: string;
+            service: string;
+            /** @description queued */
+            status: string;
+            to: string;
+        };
+        DatabasesUpgradeTryInput: {
+            /** @description <project>/<service> of a database */
+            service: string;
+        };
+        DatabasesUpgradeTryOutput: {
+            job: number;
+            /** @description restore: what to know before it runs, such as a backup of unknown version */
+            note?: string;
+            service: string;
+            /** @description queued: poll backups.list */
+            status: string;
+        };
+        DatabasesUpgradeUndoInput: {
+            /** @description <project>/<service> of a database */
+            service: string;
+        };
+        DatabasesUpgradeUndoOutput: {
+            /** @description the deploy's number: follow it like any deploy */
+            deploy: number;
+            from: string;
+            job: number;
+            note: string;
+            service: string;
+            /** @description queued */
+            status: string;
+            to: string;
         };
         DeploysCancelInput: {
             /** @description the deploy's number */
@@ -15890,6 +16042,8 @@ export interface components {
             /** @description the deploy's number: follow it like any deploy */
             deploy: number;
             job: number;
+            /** @description for a database: what happens to the passwords in the volume */
+            note?: string;
             service: string;
             /** @description queued */
             status: string;
@@ -24526,6 +24680,478 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["DatabasesPoolerSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "databases.upgrade": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabasesUpgradeInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DatabasesUpgradeOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "databases.upgrade_check": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabasesUpgradeCheckInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DatabasesUpgradeCheckOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "databases.upgrade_try": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabasesUpgradeTryInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DatabasesUpgradeTryOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "databases.upgrade_undo": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabasesUpgradeUndoInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DatabasesUpgradeUndoOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

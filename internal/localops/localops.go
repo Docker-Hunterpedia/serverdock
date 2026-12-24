@@ -31,6 +31,8 @@ type Deps struct {
 	Instance string
 	// Dial opens a connection from the agent to a container; nil is the system's dialer.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Helpers serves the database helpers of upgrades; nil leaves their ops out.
+	Helpers *Helpers
 }
 
 type handlers struct{ Deps }
@@ -41,11 +43,19 @@ func Handlers(d Deps) map[string]agent.Handler {
 		d.Dial = (&net.Dialer{}).DialContext
 	}
 	h := &handlers{d}
-	return map[string]agent.Handler{
+	ops := map[string]agent.Handler{
 		agent.OpDBReady:       h.ready,
 		agent.OpDBCheck:       h.check,
 		agent.OpDBScramSecret: h.scramSecret,
 	}
+	if d.Helpers != nil {
+		ops[agent.OpDBSetPassword] = h.setPassword
+		ops[agent.OpConvertStart] = h.convertStart
+		ops[agent.OpConvertDump] = h.convertDump
+		ops[agent.OpConvertLoad] = h.convertLoad
+		ops[agent.OpConvertEnd] = h.convertEnd
+	}
+	return ops
 }
 
 func opErr(code, format string, a ...any) *agent.OpError {

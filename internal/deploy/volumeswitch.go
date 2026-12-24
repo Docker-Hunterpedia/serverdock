@@ -56,3 +56,22 @@ func SwitchSnapshot(ctx context.Context, q interface {
 	raw, err = snap.Marshal()
 	return raw, deploy, err
 }
+
+// Retarget changes what a switch starts: the image (by reference, or the recorded id of one the
+// server has) and where the switched volume is mounted. An upgrade and its undo change both.
+func Retarget(raw []byte, imageRef, imageID, digest, target string) ([]byte, error) {
+	snap, err := ParseSnapshot(string(raw))
+	if err != nil || snap.Switch == nil {
+		return nil, errors.New("deploy: not a data deploy's snapshot")
+	}
+	snap.ImageRef, snap.ImageID, snap.RepoDigest = imageRef, imageID, digest
+	for i := range snap.Mounts {
+		if m := &snap.Mounts[i]; m.Kind == policy.MountVolume && m.Source == snap.Switch.Volume {
+			m.Target = target
+		}
+	}
+	if err := snap.Validate(); err != nil {
+		return nil, actions.InvalidInput("%v", err)
+	}
+	return snap.Marshal()
+}

@@ -360,6 +360,20 @@ func TestIntegrationPooler(t *testing.T) {
 		t.Error("the original's password works through the copy's pooler")
 	}
 
+	// The pooler's process has no capability and can gain none; only the card changes it.
+	poolC = r.containers("te", "db-pool")[0]
+	status := r.docker("exec", poolC, "cat", "/proc/1/status")
+	for _, want := range []string{"CapEff:\t0000000000000000", "NoNewPrivs:\t1"} {
+		if !strings.Contains(status, want) {
+			t.Errorf("the pooler's process lacks %q", want)
+		}
+	}
+	r.fresh()
+	if code, out := r.admin.action("services.set_command", map[string]any{"service": "te/db-pool", "command": []string{"sleep", "1"}}); code != 409 ||
+		!strings.Contains(fmt.Sprint(out["error_message"]), "Connection pooler card") {
+		t.Errorf("set_command on the pooler: %d %v", code, out["error_message"])
+	}
+
 	// No password in the pooler's inspect output, its logs or the server's log.
 	poolC = r.containers("te", "db-pool")[0]
 	for what, text := range map[string]string{"inspect": r.docker("inspect", poolC), "pooler log": r.docker("logs", poolC), "server log": r.proc.Logs()} {
@@ -398,12 +412,10 @@ func TestIntegrationPooler(t *testing.T) {
 	if !gone(two) || !gone(twoPool) {
 		t.Fatalf("after the delete: database gone=%v pooler gone=%v", gone(two), gone(twoPool))
 	}
-	var ended, order int64
-	r.scan(`SELECT finished_at IS NOT NULL AND state = 'succeeded' FROM jobs WHERE kind = 'service_delete' AND lock_key = ?`, &ended, "service:"+strconv.FormatInt(twoPool, 10))
-	r.scan(`SELECT COUNT(*) FROM jobs a JOIN jobs b ON a.finished_at <= b.finished_at WHERE a.lock_key = ? AND b.lock_key = ?`, &order,
-		"service:"+strconv.FormatInt(twoPool, 10), "service:"+strconv.FormatInt(two, 10))
-	if ended != 1 || order == 0 {
-		t.Errorf("the pooler's delete did not end before the database's (%d, %d)", ended, order)
+	var own int
+	r.scan(`SELECT COUNT(*) FROM jobs WHERE kind = 'service_delete' AND lock_key = ?`, &own, "service:"+strconv.FormatInt(twoPool, 10))
+	if own != 0 {
+		t.Error("the pooler was deleted by a job of its own")
 	}
 
 	// The same when ServerDock is killed right after it was asked.

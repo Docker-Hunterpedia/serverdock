@@ -528,6 +528,13 @@ func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
 			if f := rn.convert(pctx); f != nil {
 				return f
 			}
+		} else if h := rn.r.cfg.Hooks; h.BeforeStart != nil {
+			if err := h.BeforeStart(pctx, rn.dataDeploy()); err != nil {
+				if pctx.Err() != nil {
+					return rn.ctxFailure(pctx)
+				}
+				return &failure{code: CodeDocker, msg: "the data could not be prepared: " + rn.opText(err, "no answer")}
+			}
 		}
 		sctx, cancelS = context.WithTimeoutCause(pctx, bound, errPreSwitch)
 		defer cancelS()
