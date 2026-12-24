@@ -312,6 +312,8 @@ type ContainerMount struct {
 	Name string
 	// Anonymous: a volume Docker made for this container alone, from the image's VOLUME.
 	Anonymous bool
+	// Writable: the container can write to it.
+	Writable bool
 }
 
 // ContainerInspect inspects a container by full id or by name (a 409 on create
@@ -344,7 +346,10 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 			Labels map[string]string
 			User   string
 		}
-		Mounts     []struct{ Type, Name, Destination string }
+		Mounts []struct {
+			Type, Name, Destination string
+			RW                      bool
+		}
 		HostConfig struct {
 			NetworkMode string
 			CapDrop     []string
@@ -373,7 +378,7 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 		CapDrop:  r.HostConfig.CapDrop,
 	}
 	for _, m := range r.Mounts {
-		cm := ContainerMount{Target: m.Destination, Anonymous: m.Type == "volume" && isHex64(m.Name)}
+		cm := ContainerMount{Target: m.Destination, Anonymous: m.Type == "volume" && isHex64(m.Name), Writable: m.RW}
 		if m.Type == "volume" {
 			cm.Name = m.Name
 		}

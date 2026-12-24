@@ -107,6 +107,30 @@ func (h *handlers) holdTarget(ctx context.Context, op, id string, service int64,
 	return &info, nil
 }
 
+// noOtherWriter refuses a copy of a stopped app while another container can write to the
+// volume: the copy would pass as a whole one. Every running container counts, whoever made it.
+func (h *handlers) noOtherWriter(ctx context.Context, volume string, holds []dockerapi.ContainerInfo) error {
+	running, err := h.Docker.ContainerList(ctx, dockerapi.ListOptions{})
+	if err != nil {
+		return h.fail(ctx, agent.OpVolumeOut, err)
+	}
+	for _, c := range running {
+		if slices.ContainsFunc(holds, func(i dockerapi.ContainerInfo) bool { return i.ID == c.ID }) {
+			continue
+		}
+		other, err := h.Docker.ContainerInspect(ctx, c.ID)
+		if errors.Is(err, dockerapi.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return h.fail(ctx, agent.OpVolumeOut, err)
+		}
+		if (other.State.Running || other.State.Restarting) && slices.ContainsFunc(other.Mounts, func(m dockerapi.ContainerMount) bool { return m.Name == volume && m.Writable }) {
+			return opErr(agent.CodeConflict, "another running container can write to this volume, so the copy could not be trusted: stop that container, or copy while the app runs")
+		}
+	}
+	return nil
+}
+
 // startHeld starts the container that was stopped for a copy.
 func (h *handlers) startHeld(ctx context.Context, info dockerapi.ContainerInfo) error {
 	if err := h.noHelper(ctx, agent.OpVolumeOut, info); err != nil {
@@ -175,6 +199,11 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 			if info != nil {
 				holds = append(holds, *info)
 			}
+		}
+	}
+	if !a.Live {
+		if err := h.noOtherWriter(ctx, a.Volume, holds); err != nil {
+			return nil, err
 		}
 	}
 	held := heldNone

@@ -58,6 +58,9 @@ type volDocker struct {
 	saysCode int
 	// more is further containers of the same app, by id: whether each runs.
 	more map[string]bool
+	// stranger is a running container that is not the app's and mounts its volume.
+	stranger       string
+	strangerWrites bool
 }
 
 // sent is the last PUT's body: a handler of a cut upload may still be running.
@@ -78,6 +81,9 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case f.stranger != "" && p == "containers/"+f.stranger+"/json":
+		reply(map[string]any{"Id": f.stranger, "Name": "/theirs", "State": map[string]any{"Status": "running", "Running": true}, "Config": map[string]any{},
+			"Mounts": []any{map[string]any{"Type": "volume", "Name": vcVolume, "Destination": "/d", "RW": f.strangerWrites}}})
 	case p == "info":
 		reply(map[string]any{"DockerRootDir": "/var/lib/docker"})
 	case p == "volumes/"+vcVolume:
@@ -100,7 +106,11 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Query().Get("filters"), policy.LabelVolumeCopy) {
 			reply(f.left)
 		} else {
-			reply(f.running2())
+			list := f.running2()
+			if f.stranger != "" {
+				list = append(list, map[string]any{"Id": f.stranger, "State": "running"})
+			}
+			reply(list)
 		}
 	case p == "containers/"+vcApp+"/stop":
 		f.log("stop")
@@ -870,3 +880,31 @@ func (s *syncBuffer) Write(p []byte) (int, error) {
 	return s.b.Write(p)
 }
 func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// A copy with Stop is refused, before anything is stopped, while a container that is not
+// stopped for it can write to the volume, whoever made it. A read-only mount, and a copy
+// beside the running app, are fine.
+func TestVolumeOutRefusesAnotherWriter(t *testing.T) {
+	other := strings.Repeat("9", 64)
+	for _, c := range []struct {
+		writable, live, refused bool
+	}{{true, false, true}, {false, false, false}, {true, true, false}} {
+		f := &volDocker{running: true, archive: volumeTarBytes(t, 1), stranger: other, strangerWrites: c.writable}
+		a := agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, Hold: vcApp, Grace: 1, MaxS: 60, Live: c.live}
+		if c.live {
+			a.Hold, a.Grace = "", 0
+		}
+		var names []string
+		_, err := volumeRig(t, f).VolumeOut(context.Background(), a, readAll(&names))
+		if c.refused {
+			if !agentops.IsCode(err, agent.CodeConflict) || !strings.Contains(err.Error(), "can write to this volume") || strings.Contains(err.Error(), "999") {
+				t.Errorf("%+v: %v", c, err)
+			}
+			if got := f.seen(); len(got) != 0 {
+				t.Errorf("%+v: %q", c, got)
+			}
+		} else if err != nil {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}
