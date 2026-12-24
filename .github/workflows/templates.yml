@@ -1,4 +1,6 @@
-# Plan 0044, E: the templates of the catalog with their real images. amd64; arm64 is E5.
+# Plan 0044, E: the templates of the catalog with their real images, with docker compose and
+# through ServerDock. A pull request runs on amd64; every night and each release branch on
+# arm64 too.
 name: templates
 
 on:
@@ -7,7 +9,8 @@ on:
       - "templates/**"
       - "internal/templates/**"
       - "internal/compose/**"
-      - ".github/scripts/templates-check.py"
+      - "internal/databases/register.go"
+      - ".github/scripts/templates-*.py"
       - ".github/workflows/templates.yml"
   schedule:
     - cron: "41 2 * * *"
@@ -23,8 +26,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  templates:
-    runs-on: ubuntu-latest
+  compose:
+    name: docker compose (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","ubuntu-24.04-arm"]') }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,3 +40,28 @@ jobs:
           persist-credentials: false
       - name: the lock, and each template with its images
         run: python3 -I .github/scripts/templates-check.py run
+
+  serverdock:
+    name: through ServerDock (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","ubuntu-24.04-arm"]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: build ServerDock with the older catalog and with this one
+        run: |
+          set -eu
+          cp -r . "$RUNNER_TEMP/older"
+          python3 -I .github/scripts/templates-serverdock.py older "$RUNNER_TEMP/older/templates"
+          (cd "$RUNNER_TEMP/older" && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/serverdock-older" ./cmd/serverdock)
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/serverdock" ./cmd/serverdock
+      - name: install, claim and update each template
+        run: python3 -I .github/scripts/templates-serverdock.py "$RUNNER_TEMP/serverdock-older" "$RUNNER_TEMP/serverdock"

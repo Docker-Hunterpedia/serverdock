@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Check the catalog of templates against the real registries and images (plan 0044, E).
 
-  templates-check.py lock   every tag of images.lock still has its digest
-  templates-check.py run    lock, then each template with `docker compose`: the current
-                            version and the older one of [test] answer their [check]
+  templates-check.py lock      every tag of images.lock still has its digest
+  templates-check.py digests   prints the images.lock lines of tags that have none
+  templates-check.py run       lock and digests, then each template with `docker compose`:
+                               the current version and the older one of [test] answer
+                               their [check]
 
-Standard library only. Nothing here touches a ServerDock server: installing and updating
-through ServerDock are not part of this check yet.
+A template whose images are not locked is not in the binary; here it is tried with the
+digests its tags have now. templates-serverdock.py tries the ones in the binary through
+ServerDock itself. Standard library only.
 """
 import hashlib, json, os, pathlib, secrets, subprocess, sys, time, tomllib, urllib.error, urllib.request
 
@@ -17,12 +20,38 @@ def run(*args, env=None):
     return subprocess.run(args, check=True, capture_output=True, text=True, env=env).stdout
 
 
+def digest_of(image):
+    # The digest of a manifest is the hash of its bytes: nothing but the manifest is read.
+    raw = subprocess.run(["docker", "buildx", "imagetools", "inspect", "--raw", image], check=True, capture_output=True).stdout
+    return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+def named():
+    """Every image a template names: the ones of its compose file and of [test] from."""
+    out = set()
+    for folder in (p for p in ROOT.iterdir() if p.is_dir()):
+        meta = tomllib.loads((folder / "template.toml").read_text())
+        images = [line.split("image:", 1)[1].strip() for line in (folder / "compose.yaml").read_text().splitlines() if line.strip().startswith("image:")]
+        for tag in meta.get("test", {}).get("from", {}).values():
+            repo = next(i for i in images if not i.startswith(("postgres:", "mysql:", "redis:"))).rsplit(":", 1)[0]
+            out.add(repo + ":" + tag)
+        out.update(images)
+    return out
+
+
+def unlocked(images):
+    """The digests of the tags that have none yet, printed as lines of images.lock."""
+    found = {}
+    for image in sorted(named() - set(images)):
+        found[image] = digest_of(image)
+        print(f'add to templates/images.lock: "{image}" = "{found[image]}"')
+    return found
+
+
 def check_lock(images):
     bad = 0
     for image, digest in images.items():
-        # The digest of a manifest is the hash of its bytes: nothing but the manifest is read.
-        raw = subprocess.run(["docker", "buildx", "imagetools", "inspect", "--raw", image], check=True, capture_output=True).stdout
-        got = "sha256:" + hashlib.sha256(raw).hexdigest()
+        got = digest_of(image)
         ok = got == digest
         bad += not ok
         print(f"{'ok' if ok else 'MOVED'} {image} {digest if ok else 'is ' + got + ', locked ' + digest}")
@@ -95,8 +124,10 @@ def try_version(folder, meta, images, older):
 
 def main(mode):
     images = tomllib.loads((ROOT / "images.lock").read_text())["images"]
-    if not check_lock(images):
+    if mode != "digests" and not check_lock(images):
         return 1
+    if mode != "lock":
+        images = {**images, **unlocked(images)}
     if mode == "run":
         for folder in sorted(p for p in ROOT.iterdir() if p.is_dir()):
             meta = tomllib.loads((folder / "template.toml").read_text())
@@ -106,6 +137,6 @@ def main(mode):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in ("lock", "run"):
+    if len(sys.argv) != 2 or sys.argv[1] not in ("lock", "digests", "run"):
         sys.exit(__doc__)
     sys.exit(main(sys.argv[1]))
