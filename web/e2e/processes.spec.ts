@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, signIn, test } from './fixtures';
-import { deployFixture, mockAction, mockActivity, mockServiceDetail, mockServices, seedService, serviceFixture } from './seed';
+import { callAction, expect, expectNoAxeViolations, nextCode, signIn, test } from './fixtures';
+import { deployFixture, mockAction, mockActionError, mockActivity, mockServiceDetail, mockServices, seedService, serviceFixture } from './seed';
 import type { TestServer } from './server';
 
 // Plan 0043 track F: the screens for copies and workers. The containers are faked (no Docker here); what is saved
@@ -217,6 +217,31 @@ test('Recent activity names a change of copies and workers', async ({ page, serv
 	await mockActivity(page, [{ kind: 'processes_changed', at: AT, subject: 'shop/api' }]);
 	await page.goto(`${server.baseURL}/`);
 	await expect(page.locator('main')).toContainText('processes changed');
+});
+
+test('A command that needs a fresh code: asked with the reason, what was typed stays, and it is sent again', async ({ page, server, admin }) => {
+	seeded(server, 'shop');
+	await signIn(page, server, admin);
+	await open(page, server, '/settings');
+	const card = page.getByRole('region', { name: 'Copies and workers' });
+	await card.getByRole('button', { name: 'Add a worker' }).click();
+	await card.getByLabel('Name', { exact: true }).fill('worker');
+	await card.getByLabel('Command', { exact: true }).fill('run jobs');
+	// The server asks only for an app with a folder of the server; here its answer is faked, twice.
+	await mockActionError(page, 'services.set_processes', 403, 'mfa_required', 'fresh two-factor confirmation required', 2);
+	const save = card.getByRole('button', { name: 'Save copies and workers' });
+	await save.click();
+	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
+	await expect(step).toContainText("to change a worker's command: shop/api uses a folder of the server");
+	await step.getByRole('button', { name: 'Cancel' }).click();
+	await expect(card.getByRole('status')).toHaveText('Cancelled. Nothing was saved.');
+	await expect(card.getByLabel('Command', { exact: true })).toHaveValue('run jobs');
+	expect(server.query('SELECT processes_json FROM services')).toEqual([{ processes_json: null }]);
+	await save.click();
+	await step.getByRole('textbox').fill(nextCode(admin));
+	await step.getByRole('button', { name: 'Confirm' }).click();
+	await expect(card.getByRole('status')).toContainText('Saved.');
+	expect(server.query('SELECT processes_json FROM services')).toEqual([{ processes_json: expect.stringContaining('"run jobs"') }]);
 });
 
 test('A member sees the containers and the saved set, and is offered no change', async ({ page, server, admin }) => {

@@ -544,7 +544,7 @@
 
 	<ResourcesForm {ctx} {docker} />
 
-	{#if !ctx.service?.database}<ProcessesForm {ctx} {docker} />{/if}
+	{#if !ctx.service?.database}<ProcessesForm {ctx} {docker} reason={(why) => (stepUpFor = why)} />{/if}
 
 	<StorageForm {ctx} {docker} reason={(why) => (stepUpFor = why)} />
 

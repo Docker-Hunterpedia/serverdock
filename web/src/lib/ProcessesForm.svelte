@@ -2,7 +2,7 @@
 	// Service > Settings > Copies and workers (plan 0043 A): the copies of the app and the extra processes beside it.
 	// Saved now, used by the next deploy (services.set_processes takes the complete list).
 	import { tick, untrack } from 'svelte';
-	import { ApiError, runAction } from './api';
+	import { ApiError, Cancelled, runAction, withStepUp } from './api';
 	import Alerts from './Alerts.svelte';
 	import CommandField from './CommandField.svelte';
 	import Field from './Field.svelte';
@@ -13,7 +13,9 @@
 	import { cpusText, mutationMessage, type DockerInfo, type ServiceChange } from './services';
 	import { argvOf, lineOf, type CommandLine } from './tasks';
 
-	let { ctx, docker }: { ctx: ServiceCtx; docker: DockerInfo | undefined } = $props();
+	/** `reason` sets the words of the page's code dialog: the server asks for a fresh code for a new or changed command
+	 *  of an app with a folder of the server, as for its start command. */
+	let { ctx, docker, reason }: { ctx: ServiceCtx; docker: DockerInfo | undefined; reason: (why: string) => void } = $props();
 	const first = untrack(() => ctx.service!);
 
 	type Worker = { key: number; name: string; line: CommandLine; copies: string; mem: string; cpu: string; health: { kind: string; timeout_s: number; passes: number } };
@@ -112,7 +114,8 @@
 		summary = null;
 		links = [];
 		try {
-			const out = await runAction<ServiceChange & { notice?: string }>('services.set_processes', { service: ctx.ref, replicas: web, processes });
+			reason(`to change a worker's command: ${ctx.ref} uses a folder of the server, which that command can read and write`);
+			const out = await withStepUp(() => runAction<ServiceChange & { notice?: string }>('services.set_processes', { service: ctx.ref, replicas: web, processes }));
 			ctx.service = out.service;
 			const [done, warn] = (out.notice || 'Saved. Redeploy to use it.').split(' Warning: ');
 			said = warn ?? '';
@@ -120,6 +123,8 @@
 			offer = !!ctx.live;
 			await ctx.load(false);
 		} catch (err) {
+			// The code was not given: what was typed stays.
+			if (err instanceof Cancelled) return void (status = 'Cancelled. Nothing was saved.');
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) return void (await ctx.fail(err));
 			await fail(unlessLost(err.code, 'Nothing was saved: ', mutationMessage(err).replace(/^[a-z_.]+:\s*/i, '')), {});
