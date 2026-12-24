@@ -12,7 +12,7 @@
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
-	import { ApiError, Cancelled, NETWORK_MESSAGE, UNREACHABLE, giveUpAfter, runAction, unknownOutcome, setAuditHandler, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { ApiError, Cancelled, NETWORK_MESSAGE, UNREACHABLE, giveUpAfter, runAction, unknownOutcome, setAuditHandler, setStepUpHandler, signedOutReason, withStepUp, actionCall, type ActionInput, type ActionName } from '../../../../lib/api';
 	import type { components } from '../../../../lib/api-types';
 	import { copyText } from '../../../../lib/copy';
 	import { me } from '../../../../lib/me.svelte';
@@ -105,7 +105,7 @@
 	}
 
 	/** One change to a person or an invitation, then the list again. */
-	async function change(why: string, verb: string, action: string, input: object, done: string, confirm?: string) {
+	async function change<N extends ActionName>(why: string, verb: string, action: N, input: ActionInput<N>, done: string, confirm?: string) {
 		if (busy) return;
 		busy = true;
 		error = null;
@@ -114,7 +114,7 @@
 		stepWhy = why;
 		stepVerb = verb;
 		try {
-			await withStepUp(() => runAction(action, input, undefined, confirm));
+			await withStepUp(() => runAction(...actionCall(action, input, undefined, confirm)));
 			const read = await load(true);
 			await said(read ? done : `${done} The list could not be read again.`);
 		} catch (e) {
@@ -244,9 +244,11 @@
 					return;
 				}
 				dlgError = err.code === 'network' ? unknownOutcome('close this, and if the name is under Open invitations, cancel it and invite again') : err.message;
-				if (err.code === 'network') await load(true);
+				// the message says to close: that works from now on, not only once the list is read
+				busy = false;
 				await tick();
 				dlgAlerts?.focus();
+				if (err.code === 'network') void load(true);
 			} else {
 				dlg?.close();
 				await fail(err);

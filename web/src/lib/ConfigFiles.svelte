@@ -2,7 +2,7 @@
 	// Service > Environment, the config files (plan 0038 E). Read once with the page; every save sends the whole list and the version it
 	// was made from. A secret file's text is in the page only while its dialog is open, and only after a fresh code or while it is typed.
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, withStepUp } from './api';
+	import { ApiError, Cancelled, runAction, withStepUp, type ActionInput } from './api';
 	import { can } from './me.svelte';
 	const may = can('services.files_set');
 	import type { components } from './api-types';
@@ -77,7 +77,7 @@
 		document.getElementById(`file-${field || 'error'}`)?.focus();
 	}
 	/** Saves the list with `next` in the place of `gone`. The error stays in the dialog when it is open. */
-	async function put(gone: string | undefined, next: object | undefined, done: string) {
+	async function put(gone: string | undefined, next: ActionInput<'services.files_set'>['files'][number] | undefined, done: string) {
 		const end = ctx.begin('Saving…');
 		if (!end) return false;
 		const files = data!.files.filter((f) => f.path !== gone).map((f) => ({ path: f.path, mode: f.mode, secret: f.secret, ...(f.secret ? { keep: true } : { content: f.content ?? '' }) }));

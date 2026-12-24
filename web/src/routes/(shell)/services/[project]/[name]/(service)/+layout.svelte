@@ -109,6 +109,8 @@
 		['environment', 'Environment'],
 		['domains', 'Domains'],
 		['jobs', 'Jobs'],
+		['protection', 'Protection'],
+		['requests', 'Requests'],
 		['builds', 'Builds'],
 		['settings', 'Settings']
 	];
