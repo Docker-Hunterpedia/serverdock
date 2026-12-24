@@ -21,6 +21,10 @@ func (f *fakeForwards) Apply(list []PortForward, refuse, targets []netip.Prefix,
 	f.got, f.refuse, f.targets = slices.Clone(list), refuse, targets
 	out := []PortStatus{}
 	for _, x := range list {
+		// As the real forwarder does.
+		if x.Mode != "" && x.Target != "" && x.Verify == nil {
+			return nil, errors.New("a database port has no way to check its target")
+		}
 		s := PortStatus{Proto: x.Proto, Port: x.Port, State: PortWaiting}
 		if x.Target != "" {
 			s.State = PortOpen

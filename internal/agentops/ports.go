@@ -271,7 +271,8 @@ func closures(last, next []PortForward) (out []PortForward, changed bool) {
 		case f.Service != old.Service:
 			f.Target = ""
 		case f.Target != "":
-			f.Target = old.Target
+			// The start that was checked for this target goes with it.
+			f.Target, f.Container, f.StartedAt, f.Verify = old.Target, old.Container, old.StartedAt, old.Verify
 		}
 		changed = changed || f.Target != old.Target || f.Service != old.Service || f.Public != old.Public || !slices.Equal(f.Allow, old.Allow)
 		out = append(out, f)
