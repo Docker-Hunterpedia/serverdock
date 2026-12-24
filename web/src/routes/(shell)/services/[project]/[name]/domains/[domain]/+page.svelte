@@ -20,6 +20,7 @@
 	import { isAdmin } from '../../../../../../../lib/me.svelte';
 	import { DomainWatch } from '../../../../../../../lib/domainwatch.svelte';
 	import {
+		listDomains,
 		absoluteUTC,
 		checkDomain,
 		checkFailure,
@@ -34,7 +35,7 @@
 		type Domain,
 		type DomainChange
 	} from '../../../../../../../lib/domains';
-	import { DEEP_NAME, deepName, FIXABLE, listZones, proxyWarnings, enrolled, removalLines, type RecordResultOut, type Schemas, type Zone } from '../../../../../../../lib/dns';
+	import { acceptingNames, DNS_CHECK_STAYS, namesQuestion, wildcardBase, DEEP_NAME, deepName, FIXABLE, listZones, proxyWarnings, enrolled, removalLines, type RecordResultOut, type Schemas, type Zone } from '../../../../../../../lib/dns';
 	import { domainNotice, takeDomainNotice, takeRecordResult } from '../../../../../../../lib/domainflow.svelte';
 	import { getService, notDone, servicePath, type Service } from '../../../../../../../lib/services';
 
@@ -255,7 +256,10 @@
 		stepWhy = `to change the proxy setting of ${name}`;
 		stepVerb = 'Confirm';
 		try {
-			const out = await withStepUp(() => runAction<Schemas['DomainsDnsSetOutput']>('domains.dns_set', { name, proxied: on, ...(deep ? { accept_deep_name: true } : {}) }, giveUpAfter(60_000)));
+			const out = await acceptingNames(
+				(accept) => withStepUp(() => runAction<Schemas['DomainsDnsSetOutput']>('domains.dns_set', { name, proxied: on, ...(deep ? { accept_deep_name: true } : {}), ...accept }, giveUpAfter(60_000))),
+				async (names) => !!(await confirm?.ask(namesQuestion(names, `Accept and ${verb.toLowerCase()}`)))
+			);
 			result = out.record_result ?? undefined;
 			warnings = [...(out.warnings ?? []), ...(!out.applied && out.notice ? [out.notice] : [])];
 			await watch.changed();
@@ -294,9 +298,21 @@
 		if (!d || busy) return;
 		const name = d.name;
 		const stored = d.source === 'upload' ? d.certificate_name : undefined;
+		// An exact name below a wildcard does not stop being served: its visitors go to the wildcard's app.
+		let wild: Domain | undefined;
+		if (!wildcardBase(name)) {
+			busy = true;
+			const parent = `*.${name.slice(name.indexOf('.') + 1)}`;
+			wild = await listDomains().then(
+				(l) => l.domains.find((x) => x.name === parent),
+				() => undefined
+			);
+			busy = false;
+		}
+		const server = enrolled(svc?.server);
 		const ok = await confirm?.ask({
 			title: `Remove ${name}?`,
-			lines: [`Visitors can no longer reach ${svcName} at ${name}. ${d.source === 'upload' ? (stored ? `The stored certificate ${stored} stays in Settings › Certificates.` : 'No certificate was chosen, so none is kept.') : 'ServerDock keeps the stored certificate, so adding the domain again reuses it.'} The proxy loads the new configuration once.`],
+			lines: [...(wild ? [`After that, visitors of ${name}, their cookies included, reach ${wild.service} through ${wild.name}.`] : []), ...(d.challenge === 'dns' && server ? [DNS_CHECK_STAYS(server)] : []), `Visitors can no longer reach ${svcName} at ${name}. ${d.source === 'upload' ? (stored ? `The stored certificate ${stored} stays in Settings › Certificates.` : 'No certificate was chosen, so none is kept.') : 'ServerDock keeps the stored certificate, so adding the domain again reuses it.'} The proxy loads the new configuration once.`],
 			confirm: `Remove ${name}`,
 			danger: true,
 			...(d.records?.length
@@ -384,6 +400,7 @@
 		d
 			? ([
 					['Source', d.source === 'upload' ? (d.certificate_name ? `Stored certificate ${d.certificate_name}` : 'A stored certificate (none chosen yet)') : d.state === 'test' ? "Automatic (Let's Encrypt staging, test)" : "Automatic (Let's Encrypt)"],
+					['Certificate check', d.challenge === 'dns' ? 'By a DNS check at Cloudflare' : d.challenge === 'http' ? 'Over HTTP' : ''],
 					['Issuer', d.issuer ?? ''],
 					['Valid from', d.not_before ? absoluteUTC(d.not_before) : ''],
 					['Expires', d.not_after ? absoluteUTC(d.not_after) : ''],
@@ -443,6 +460,7 @@
 		<div class="row">
 			<Card id="https" title="HTTPS" subpage>
 				{#if d.message}<DomainMessage message={d.message} />{/if}
+				{#if wildcardBase(d.name)}<p class="hint">Serves every name one level below {wildcardBase(d.name)} that has no domain of its own here.</p>{/if}
 				{#if d.detail}<p class="hint">From the certificate authority: {d.detail}</p>{/if}
 				<dl class="kv">
 					<dt>State</dt><dd><DomainState domain={d} /></dd>
@@ -561,6 +579,11 @@
 {/if}
 
 <style>
+	/* A long name, such as a wildcard's, has to break in the heading at twice the text size on a phone. */
+	.head > div {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
 	.sw {
 		margin-top: 0.5rem;
 	}

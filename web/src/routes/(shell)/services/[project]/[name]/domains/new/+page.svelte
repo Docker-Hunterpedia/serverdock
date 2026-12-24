@@ -14,7 +14,7 @@
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, giveUpAfter, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../lib/api';
 	import { checkDomain, checkFailure, dnsAnnouncement, domainPath, DNS_NOT_READY, domainsPath, listDomains, recordsHint, rememberAddrs, splitHeading, type DnsCheck, type Domain, type DomainChange } from '../../../../../../../lib/domains';
-	import { DEEP_NAME, deepName, listZones, proxyWarnings, enrolled, zoneFor, type Zone } from '../../../../../../../lib/dns';
+	import { acceptingNames, DEEP_NAME, deepName, listZones, namesQuestion, proxyWarnings, enrolled, wildcardBase, zoneFor, type Zone } from '../../../../../../../lib/dns';
 	import { domainNotice } from '../../../../../../../lib/domainflow.svelte';
 	import { getService, notDone, servicePath } from '../../../../../../../lib/services';
 	import { absolute } from '../../../../../../../lib/time';
@@ -70,10 +70,12 @@
 	beforeNavigate(() => confirm?.close());
 
 	const typed = $derived(name.trim().toLowerCase());
-	const wildcard = $derived(typed.startsWith('*.'));
-	const zone = $derived(wildcard ? undefined : zoneFor(typed, zones));
+	const base = $derived(wildcardBase(typed));
+	const wildcard = $derived(!!base);
+	const zone = $derived(zoneFor(base || typed, zones));
 	const behindCloudflare = $derived(result?.name === typed && result.code === 'dns_cloudflare');
-	const canProxy = $derived(!!zone || behindCloudflare);
+	// A wildcard gets no proxy choice here, as its page has none.
+	const canProxy = $derived(!wildcard && (!!zone || behindCloudflare));
 	const create = $derived(createRecord && !!zone);
 	const mark = $derived(proxied && canProxy);
 	const deep = $derived(mark && !!zone && deepName(typed, zone.zone));
@@ -160,7 +162,7 @@
 						`ServerDock will add ${typed} to the service ${svcName} and start getting a free certificate from Let's Encrypt for it.${test ? ' It uses the test service, so browsers will warn.' : ` Visitors who open ${typed} will reach ${svcName}.`}`,
 						'This takes a few minutes. The proxy loads the new configuration once; your other apps keep serving.'
 					],
-			warnings: [...notes(), ...(deep ? [DEEP_NAME] : [])],
+			warnings: [...notes(), ...(deep ? [DEEP_NAME] : []), ...(wildcard ? ['A wildcard needs a fresh code from your authenticator app.'] : [])],
 			confirm: `Add ${typed}`
 		});
 		if (!ok) return;
@@ -169,7 +171,11 @@
 		status = `Adding ${typed}…`;
 		try {
 			const input = { service: ref, name: typed, source, ...(source === 'automatic' && test ? { test_certs: true } : {}), ...dns };
-			const out = await withStepUp(() => runAction<DomainChange>('domains.add', input, 'dns' in dns ? giveUpAfter(90_000) : undefined), `to add ${typed} behind Cloudflare's proxy`, 'Add domain');
+			const why = mark ? `to add ${typed} behind Cloudflare's proxy` : `to add ${typed}`;
+			const out = await acceptingNames(
+				(accept) => withStepUp(() => runAction<DomainChange>('domains.add', { ...input, ...accept }, 'dns' in dns ? giveUpAfter(90_000) : undefined), why, 'Add domain'),
+				async (names) => !!(await confirm?.ask(namesQuestion(names, `Accept and add ${typed}`)))
+			);
 			const added = out.domain.name;
 			status = '';
 			// What happened to the record and what Cloudflare's side still needs is said on the next page, and the records stay in view there.
@@ -194,8 +200,8 @@
 			}
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(err.code)}`));
-			// With DNS choices a refusal is mostly about the zone, the address or the proxy, not about the name.
-			if ((err.status === 400 || err.status === 409) && !('dns' in dns)) {
+			// A wildcard's refusals are about what it needs; with DNS choices a refusal is mostly about the zone, the address or the proxy, not about the name.
+			if ((err.status === 400 || err.status === 409) && !('dns' in dns) && !wildcard) {
 				// The server's words go to the field once; the summary says where to look.
 				nameError = err.message.replace(/^[a-z_.]+:\s*/i, '');
 				await fail('The domain was not added.', [{ id: 'f-name', text: `Domain name: ${nameError}` }]);
@@ -229,6 +235,22 @@
 <form novalidate onsubmit={submit} class="narrow" aria-busy={busy}>
 	<Card id="add" title="Add domain to {svcName}" landmark={false}>
 	<Field id="f-name" label="Domain name" bind:value={name} autocomplete="off" error={nameError} {hint} />
+
+	{#if wildcard}
+		<div class="wild" data-testid="wildcard-note">
+			<p>{typed} serves every name one level below {base}, such as a.{base}. It does not serve a.b.{base} or {base} itself, nor a name that has its own domain here or its own DNS record at Cloudflare.</p>
+			{#if source === 'upload'}
+				<p>The certificate you upload must be for exactly {typed}.</p>
+			{:else if zone}
+				<p>Its certificate comes by a DNS check in the Cloudflare zone {zone.zone}.</p>
+			{:else}
+				<p>An automatic certificate needs a stored Cloudflare zone for {base} (<a href="/settings/dns">Settings › DNS</a>). Without one, upload your own certificate.</p>
+			{/if}
+			{#if server && source === 'automatic'}
+				<p>With that check {server} can get certificates for {base} and every name below it. It keeps them when the domain is removed or the server is revoked, and for up to 30 days it can get new ones. A level of its own, such as *.apps.{base}, keeps this smaller. The certificate renews only while this panel can be reached.</p>
+			{/if}
+		</div>
+	{/if}
 
 	<fieldset aria-describedby="cert-hint">
 		<legend>Certificate</legend>
@@ -290,6 +312,9 @@
 	/* A fieldset is otherwise as wide as its longest line: at twice the text size on a phone that is wider than the page. */
 	fieldset {
 		min-inline-size: 0;
+		overflow-wrap: anywhere;
+	}
+	.wild {
 		overflow-wrap: anywhere;
 	}
 	.indent {

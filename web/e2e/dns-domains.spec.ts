@@ -173,3 +173,79 @@ test("The panel's record: created on request, always DNS only, and named when th
 	await page.getByRole('button', { name: 'Clear panel domain' }).click();
 	await expect(dialog).toContainText('also deletes its DNS records at Cloudflare: A panel.example.com');
 });
+
+test('Add a wildcard: it says what it serves and needs, and the server’s refusals stay whole', async ({ page, server, admin }) => {
+	await open(page, server, admin, '/services/shop/api/domains/new');
+	const name = page.getByLabel('Domain name');
+	await name.fill('*.other.org');
+	const note = page.getByTestId('wildcard-note');
+	await expect(note).toContainText('every name one level below other.org, such as a.other.org');
+	await expect(note).toContainText('needs a stored Cloudflare zone for other.org');
+	await page.getByLabel(/upload my own/).check();
+	await expect(note).toContainText('must be for exactly *.other.org');
+	await page.getByLabel(/^Automatic/).check();
+	await name.fill('*.example.com');
+	await expect(note).toContainText('a DNS check in the Cloudflare zone example.com');
+	await expect(page.getByLabel('Create the DNS record for me')).toBeVisible();
+	await expect(page.getByLabel("Behind Cloudflare's proxy")).toHaveCount(0);
+	await expect(page.locator('main')).not.toContainText(/this server only/i);
+	await sound(page, 'Add a wildcard');
+	await atDoubleText(page, 'Add a wildcard');
+
+	const why = 'a wildcard domain for an app on web1 is not available yet';
+	await mockAction(page, 'domains.add', refusal('conflict', why), 409);
+	await page.getByRole('button', { name: 'Add domain' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('A wildcard needs a fresh code');
+	await dialog.getByRole('button', { name: 'Add *.example.com' }).click();
+	await expect(alert(page)).toContainText(why);
+	await expect(name).not.toHaveAttribute('aria-invalid', 'true');
+});
+
+test('Names that a DNS check would also cover are listed, and exactly that list is sent back', async ({ page, server, admin }) => {
+	await open(page, server, admin, '/services/shop/api/domains/new');
+	const sent: { accept_names?: string[] }[] = [];
+	await page.route('**/api/v1/actions/domains.add', (r) => {
+		const body = r.request().postDataJSON();
+		sent.push(body);
+		return body.accept_names
+			? r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify(refusal('conflict', 'another reason')) })
+			: r.fulfill({
+					status: 409,
+					contentType: 'application/json',
+					body: JSON.stringify(refusal('names_covered', 'a DNS check lets its server get certificates for every name below it, also for these names of apps on other servers: a.example.com, b.example.com. Confirm by sending exactly this list in accept_names'))
+				});
+	});
+	await page.getByLabel('Domain name').fill('*.example.com');
+	await page.getByRole('button', { name: 'Add domain' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Add *.example.com' }).click();
+	const ask = page.getByRole('dialog', { name: 'Also cover these names?' });
+	await expect(ask).toContainText('a.example.com, b.example.com');
+	await sound(page, 'names covered');
+	await ask.getByRole('button', { name: 'Cancel' }).click();
+	await expect(status(page)).toContainText('The domain was not added.');
+	expect(sent).toHaveLength(1);
+
+	await page.getByRole('button', { name: 'Add domain' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Add *.example.com' }).click();
+	await ask.getByRole('button', { name: 'Accept and add *.example.com' }).click();
+	await expect(alert(page)).toContainText('another reason');
+	expect(sent.at(-1)?.accept_names).toEqual(['a.example.com', 'b.example.com']);
+});
+
+test('A wildcard’s page: the certificate check, and a CNAME in its way with what to do', async ({ page, server, admin }) => {
+	const cname = msg('dns_cname', '▲ The check’s name is a CNAME', '_acme-challenge of example.com is a CNAME record that points elsewhere.', 'Remove that CNAME record at Cloudflare.');
+	await open(page, server, admin, '/services/shop/api/domains/*.example.com', [{ name: '*.example.com', state: 'needs_action', code: 'dns_cname', challenge: 'dns', message: cname }]);
+	await expect(page.locator('main')).toContainText('Serves every name one level below example.com');
+	await expect(page.locator('main')).toContainText('By a DNS check at Cloudflare');
+	await expect(page.locator('main')).toContainText('Remove that CNAME record at Cloudflare.');
+	await sound(page, 'wildcard page');
+	await atDoubleText(page, 'wildcard page');
+});
+
+test('Remove a name below a wildcard: it says where its visitors go then', async ({ page, server, admin }) => {
+	await open(page, server, admin, DETAIL, [{ name: NAME, state: 'secure', challenge: 'http' }, { name: '*.example.com', state: 'secure', service: 'shop/wild' }]);
+	await expect(page.locator('main')).toContainText('Over HTTP');
+	await page.getByRole('button', { name: `Remove ${NAME}` }).click();
+	await expect(page.getByRole('dialog')).toContainText(`visitors of ${NAME}, their cookies included, reach shop/wild through *.example.com.`);
+});

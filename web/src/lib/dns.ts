@@ -1,5 +1,5 @@
 // Cloudflare DNS (plan 0041): the types of the dns.* actions and the words the pages use for them.
-import { ApiError, runAction } from './api';
+import { Cancelled, ApiError, runAction } from './api';
 import type { components } from './api-types';
 
 export type Schemas = components['schemas'];
@@ -91,3 +91,42 @@ export async function deletionRecords(services: string[]): Promise<{ lines: stri
 		return { lines: ['ServerDock could not read the DNS records of these domains. The ones it made are deleted with them, unless you keep them.'], option: KEEP_OPTION };
 	}
 }
+
+/** The name a wildcard stands below ("example.com" for "*.example.com"); empty for any other name. */
+export const wildcardBase = (name: string) => (name.startsWith('*.') ? name.slice(2) : '');
+
+/** What a server's DNS check lets it do, which removing a name or revoking the server does not take back. */
+export const DNS_CHECK_STAYS = (server: string) =>
+	`${server} keeps the certificates and keys it has, and for up to 30 days it can get new ones for names it proved by a DNS check. If you no longer trust it, revoke the certificates at Let's Encrypt, or add a CAA record.`;
+
+/**
+ * The names a `names_covered` refusal lists: apps on other servers that a DNS check covers (plan 0041, 41-C4). The list
+ * is only in the refusal's words.
+ */
+export function namesCovered(e: unknown): string[] | undefined {
+	if (!(e instanceof ApiError) || e.code !== 'names_covered') return;
+	const list = /on other servers: (.*)\. Confirm by sending/s.exec(e.message)?.[1];
+	return list ? list.split(', ') : [];
+}
+
+/** Sends, and when the server lists names that the DNS check would also cover, asks and sends exactly that list back. */
+export async function acceptingNames<T>(send: (accept: { accept_names?: string[] }) => Promise<T>, ask: (names: string[]) => Promise<boolean>): Promise<T> {
+	let accept: { accept_names?: string[] } = {};
+	for (let asked = 0; ; asked++) {
+		try {
+			return await send(accept);
+		} catch (e) {
+			const names = namesCovered(e);
+			// Twice at most: a list that changes again is shown as the server's refusal.
+			if (!names || asked === 2) throw e;
+			if (names.length && !(await ask(names))) throw new Cancelled();
+			accept = names.length ? { accept_names: names } : {};
+		}
+	}
+}
+
+export const namesQuestion = (names: string[], confirm: string) => ({
+	title: 'Also cover these names?',
+	lines: [`A DNS check lets its server get certificates for every name below it, also for these names of apps on other servers: ${names.join(', ')}.`],
+	confirm
+});
