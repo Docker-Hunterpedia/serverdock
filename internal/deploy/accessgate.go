@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // accessGateMessage is why a change is refused while a database is open from outside.
@@ -14,13 +15,22 @@ const accessGateMessage = "database access from outside is open for this databas
 
 // accessClosingNote is added where the access is removed already and only the
 // confirmation is missing.
-const accessClosingNote = ". The access was removed, but the server has not confirmed yet that the port is closed; with the proxy off it cannot, so turn it on"
+const accessClosingNote = ". The access was removed, but the server has not confirmed yet that the port is closed; it is tried again by itself, and a restart of ServerDock closes it"
 
 // closingPrefix marks in meta a database whose access was removed while the server may
 // still hold its port open.
 const closingPrefix = "database_port_open:"
 
 func closingKey(service int64) string { return closingPrefix + strconv.FormatInt(service, 10) }
+
+// ForgetClosingMarks removes every mark at the start of ServerDock: a new process holds
+// no port, so none is still closing.
+func ForgetClosingMarks(ctx context.Context, db *store.Store) error {
+	return db.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key LIKE ?`, closingPrefix+"%")
+		return err
+	})
+}
 
 // The mark's value is the public port that was removed, so that it can still be listed.
 func markClosing(ctx context.Context, tx *sql.Tx, service int64, port int) error {

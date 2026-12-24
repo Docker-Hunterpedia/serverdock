@@ -378,6 +378,12 @@ func (d *svcDeps) closingDatabases(ctx context.Context, service string, list []P
 		if err := rows.Scan(&id, &x.Service, &x.PublicPort); err != nil {
 			return nil, err
 		}
+		// Another app may have the number already: its entry says so, in every list.
+		for i := range list {
+			if p := &list[i]; p.Proto == x.Proto && p.PublicPort == x.PublicPort && p.Service != x.Service {
+				p.Reason = strings.TrimPrefix(p.Reason+"; the last owner's close is not confirmed", "; ")
+			}
+		}
 		if service == "" || x.Service == service {
 			ids, marks = append(ids, id), append(marks, x)
 		}

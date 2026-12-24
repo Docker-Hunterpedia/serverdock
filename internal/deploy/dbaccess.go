@@ -264,10 +264,12 @@ func (r *Routes) clearClosing() {
 	// A mark that stays only refuses more; the next send tries again.
 	_ = rows.Close()
 	for _, key := range gone {
-		_ = r.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		if err := r.db.WriteTx(ctx, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, key)
 			return err
-		})
+		}); err != nil {
+			r.log.Warn("a closed database port is still noted as closing", "err", err.Error())
+		}
 	}
 }
 

@@ -639,8 +639,8 @@ func TestEveryoneIsNotAList(t *testing.T) {
 }
 
 // A database's removed port stays listed as the database's until its close is confirmed:
-// while the server still holds it, when it does not answer, and after a restart of
-// ServerDock.
+// while the server still holds it and when it does not answer. A restart of ServerDock
+// ends it: the new process holds no port.
 func TestAnUnconfirmedCloseOfADatabaseStaysListed(t *testing.T) {
 	a := newAccessRig(t)
 	a.open()
@@ -669,24 +669,38 @@ func TestAnUnconfirmedCloseOfADatabaseStaysListed(t *testing.T) {
 	entry("open", true)
 	a.fw.failWith(errGone)
 	entry("unknown", false)
-	// ServerDock starts again: it remembers no list and its forwarder holds nothing.
-	fw := &fakeForwarder{sendFails: true}
-	restart := func() {
-		a.r.StopPorts()
-		a.r.ports.sent = nil
-		a.r.enablePorts(fw)
+	// ServerDock starts again, also where nothing can be sent: the mark is gone, and with it
+	// the entry and what it refused.
+	a.r.StopPorts()
+	a.r.ports.sent = nil
+	if err := ForgetClosingMarks(t.Context(), a.st); err != nil {
+		t.Fatal(err)
 	}
-	restart()
-	entry("unknown", true)
-	fw.failWith(errGone)
-	entry("unknown", false)
-	// Confirmed: nothing is left.
-	fw.mu.Lock()
-	fw.sendFails, fw.fail = false, nil
-	fw.mu.Unlock()
-	a.apply()
+	a.r.enablePorts(&fakeForwarder{sendFails: true})
 	if out := list(); len(out.Ports) != 0 || !out.Answered {
 		t.Fatalf("%+v", out)
+	}
+	if open, err := DatabaseAccessOpen(t.Context(), a.st.R); err != nil || open {
+		t.Fatal("still counted as open:", err)
+	}
+}
+
+// Another app that takes the number before the close is confirmed is told of it.
+func TestAPortTakenDuringAnUnconfirmedCloseSaysSo(t *testing.T) {
+	a := newAccessRig(t)
+	a.open()
+	a.apply()
+	a.fw.mu.Lock()
+	a.fw.sendFails = true
+	a.fw.mu.Unlock()
+	must[DatabaseClosedOut](a.svcRig, "databases.close_access", m{"service": "p/db"})
+	a.create("p", "other", m{"container_port": 8080})
+	must[PortChangeOut](a.svcRig, "ports.set", m{"service": "p/other", "proto": "tcp", "public_port": 6000, "container_port": 9000, "public": true})
+	for _, service := range []string{"", "p/other"} {
+		out := must[PortsOut](a.svcRig, "ports.list", m{"service": service})
+		if len(out.Ports) != 1 || out.Ports[0].Service != "p/other" || !strings.Contains(out.Ports[0].Reason, "the last owner's close is not confirmed") {
+			t.Fatalf("%q: %+v", service, out)
+		}
 	}
 }
 
