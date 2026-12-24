@@ -29,6 +29,8 @@ export function totp(secret: string, at = Date.now()): string {
 }
 
 const given = new Set<number>();
+const LANES = 16;
+const LANE = Number(process.env.TEST_PARALLEL_INDEX ?? LANES - 1) % LANES;
 /** A free port, never the same twice: the system may hand out again the one it just got back. */
 export async function freePort(): Promise<number> {
 	const port = await new Promise<number>((res, rej) => {
@@ -39,7 +41,9 @@ export async function freePort(): Promise<number> {
 			s.close(() => res(port));
 		});
 	});
-	if (given.has(port)) return freePort();
+	// Two servers of ServerDock can listen on one port at once (Caddy sets SO_REUSEPORT), and each then gets some of the
+	// requests. So a worker takes only the ports of its own lane. Halved, since Linux hands out odd ports here.
+	if (given.has(port) || (port >> 1) % LANES !== LANE) return freePort();
 	given.add(port);
 	return port;
 }
@@ -235,9 +239,9 @@ function removeDockerLeftovers(dbPath: string, socket: string) {
 	}
 	if (!/^[0-9a-f]{32}$/.test(id)) return;
 	const docker = (...args: string[]) => spawnSync('docker', ['-H', `unix://${socket}`, ...args], { encoding: 'utf8' });
-	for (const c of docker('ps', '-aq', '--filter', `label=serverdock.instance=${id}`).stdout.split(/\s+/).filter(Boolean)) docker('rm', '-f', '-v', c);
+	for (const c of (docker('ps', '-aq', '--filter', `label=serverdock.instance=${id}`).stdout ?? '').split(/\s+/).filter(Boolean)) docker('rm', '-f', '-v', c);
 	// Its networks (one of its own, one per project) and volumes too: what stays takes a subnet from later runs.
-	for (const kind of ['network', 'volume']) for (const x of docker(kind, 'ls', '-q', '--filter', `label=serverdock.instance=${id}`).stdout.split(/\s+/).filter(Boolean)) docker(kind, 'rm', x);
+	for (const kind of ['network', 'volume']) for (const x of (docker(kind, 'ls', '-q', '--filter', `label=serverdock.instance=${id}`).stdout ?? '').split(/\s+/).filter(Boolean)) docker(kind, 'rm', x);
 }
 
 /**
