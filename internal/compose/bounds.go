@@ -25,9 +25,7 @@ func bounded(doc *yaml.Node) error {
 	open := map[*yaml.Node]bool{}
 	var walk func(n *yaml.Node, above int) (size, error)
 	walk = func(n *yaml.Node, above int) (size, error) {
-		for n.Kind == yaml.AliasNode && n.Alias != nil {
-			n = n.Alias
-		}
+		n = written(n)
 		if open[n] {
 			return size{}, errors.New("an alias contains itself")
 		}
@@ -39,7 +37,7 @@ func bounded(doc *yaml.Node) error {
 			s = size{nodes: 1, text: len(n.Value)}
 			open[n] = true
 			for i, c := range n.Content {
-				if n.Kind == yaml.MappingNode && i%2 == 0 && len(c.Value) > maxKey {
+				if n.Kind == yaml.MappingNode && i%2 == 0 && len(written(c).Value) > maxKey {
 					return s, fmt.Errorf("a key is longer than %d bytes", maxKey)
 				}
 				sub, err := walk(c, above+1)
@@ -65,4 +63,12 @@ func bounded(doc *yaml.Node) error {
 	}
 	_, err := walk(doc, 0)
 	return err
+}
+
+// written is the node an alias stands for; its own Value is only the anchor's name.
+func written(n *yaml.Node) *yaml.Node {
+	for n.Kind == yaml.AliasNode && n.Alias != nil {
+		n = n.Alias
+	}
+	return n
 }
