@@ -374,6 +374,11 @@ func (d *svcDeps) filesSet(ctx context.Context, c actions.Call, in FilesSetIn) (
 		if err := d.bindGate(ctx, tx, c, st.id); err != nil { // a file can change what the program does with the host's files
 			return err
 		}
+		if len(in.Files) > 0 { // files are written into a container, and a static site has none
+			if err := refuseStatic(ctx, tx, st.id); err != nil {
+				return err
+			}
+		}
 		// Plan 0042: a database's settings files hold who may sign in and what it sends out.
 		files := in.Files
 		if engine, err := databaseEngine(ctx, tx, st.id); err != nil {

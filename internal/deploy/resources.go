@@ -60,6 +60,17 @@ func (in SetResourcesIn) Validate() error {
 }
 
 func (d *svcDeps) setResources(ctx context.Context, in SetResourcesIn) (ServiceChangeOut, error) {
+	// A limit or the switch is a setting of a container: a static site has none, so nothing
+	// that would do nothing is saved. Asked first: it does not depend on the host.
+	if in.MemoryMB != nil || in.CPUsMilli != nil || *in.NoNewPrivileges {
+		cur, err := d.load(ctx, d.DB.R, in.Service)
+		if err != nil {
+			return ServiceChangeOut{}, err
+		}
+		if err := refuseStatic(ctx, d.DB.R, cur.id); err != nil {
+			return ServiceChangeOut{}, err
+		}
+	}
 	// The host's totals, checked with the same helpers the check stage calls. Without a
 	// limit there is nothing to compare, so Docker is not asked.
 	if in.MemoryMB != nil || in.CPUsMilli != nil {

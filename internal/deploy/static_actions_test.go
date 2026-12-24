@@ -167,3 +167,53 @@ func TestStaticSiteHasNoOneOffOrScheduledCommands(t *testing.T) {
 		}
 	}
 }
+
+// Config files and limits belong to a container: none is saved for a static site. An empty
+// set, which takes such a setting away, is accepted.
+func TestStaticSiteTakesNoFilesOrLimits(t *testing.T) {
+	g := newBuildRig(t)
+	must[ServiceChangeOut](g.svcRig, "services.create", m{"project": "p", "name": "site", "image_ref": "nginx:1", "static": m{"dir": "/srv"}})
+	admin := seedSession(t, g.svcRig, "sess-f")
+	for name, in := range map[string]m{
+		"files":  {"service": "p/site", "base_version": 0, "files": []m{{"path": "/etc/a.conf", "content": "x"}}},
+		"memory": {"service": "p/site", "memory_mb": 128, "no_new_privileges": false},
+		"cpus":   {"service": "p/site", "cpus_milli": 500, "no_new_privileges": false},
+		"nnp":    {"service": "p/site", "no_new_privileges": true},
+	} {
+		action := "services.set_resources"
+		if name == "files" {
+			action = "services.files_set"
+		}
+		if _, err := callAs[any](g.svcRig, admin, action, in); err == nil || !strings.Contains(err.Error(), StaticMessage) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for action, in := range map[string]m{
+		"services.files_set":     {"service": "p/site", "base_version": 0, "files": []m{}},
+		"services.set_resources": {"service": "p/site", "no_new_privileges": false},
+	} {
+		if _, err := callAs[any](g.svcRig, admin, action, in); err != nil {
+			t.Errorf("%s with nothing set: %v", action, err)
+		}
+	}
+	var n int
+	if err := g.st.R.QueryRow(`SELECT COUNT(*) FROM services WHERE name = 'site' AND (memory_mb IS NOT NULL OR cpus_milli IS NOT NULL OR no_new_privileges = 1 OR file_version_id IS NOT NULL)`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("saved: %d %v", n, err)
+	}
+}
+
+// A public port goes to a container: ports.set refuses a static site and saves nothing.
+func TestStaticSiteHasNoPublicPort(t *testing.T) {
+	g, _ := portsRig(t)
+	t.Cleanup(g.r.StopPorts)
+	must[ServiceChangeOut](g, "services.create", m{"project": "p", "name": "site", "image_ref": "nginx:1", "static": m{"dir": "/srv"}})
+	for _, proto := range []string{"tcp", "udp"} {
+		_, err := callAs[PortChangeOut](g, adminActor(), "ports.set", m{"service": "p/site", "proto": proto, "public_port": 5100, "container_port": 9000, "public": true})
+		if err == nil || !strings.Contains(err.Error(), "a static site has no port to open") {
+			t.Errorf("%s: %v", proto, err)
+		}
+	}
+	if n := g.num(`SELECT COUNT(*) FROM port_forwards p JOIN services s ON s.id = p.service_id WHERE s.name = 'site'`); n != 0 {
+		t.Fatalf("%d ports saved", n)
+	}
+}

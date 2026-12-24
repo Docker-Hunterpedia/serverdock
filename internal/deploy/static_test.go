@@ -664,3 +664,59 @@ func TestStaticRemoveFirst(t *testing.T) {
 		t.Fatalf("folders left: %v", g.ops.folders)
 	}
 }
+
+// Automatic updates of an image-based static site: the queued update is a static deploy
+// pinned to the digest that was checked, and running it publishes the new image's folder.
+func TestStaticSiteAutoUpdate(t *testing.T) {
+	r := newAURun(t, func(g *hkRig) {
+		mustExec(t, g.st, `UPDATE services SET static_json = '{"dir":"/public","spa":true}', container_port = NULL, public_port = NULL, health_kind = 'running' WHERE id = 1`)
+	})
+	out := r.run()
+	if len(out.Services) != 1 || out.Services[0].Outcome != "running" {
+		t.Fatalf("%+v", out.Services)
+	}
+	var raw string
+	if err := r.st.R.QueryRow(`SELECT snapshot_json FROM deploys WHERE kind = 'auto_update'`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	queued, err := ParseSnapshot(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queued.Static == nil || queued.Static.Dir != "/public" || queued.ContainerPort != 0 || queued.ImageRef != "acme/api:1.2.4" || queued.PinDigest != dg("e") {
+		t.Fatalf("%+v", queued)
+	}
+
+	// That snapshot, run by the runner over a live version of the site.
+	g := newRRig(t)
+	svc := g.site("site")
+	mustExec(t, g.st, `UPDATE services SET image_ref = 'acme/api:1.2.3' WHERE id = ?`, svc)
+	g.start(false)
+	first := g.publishOK(svc, func(s *Snapshot) { s.ImageRef = "acme/api:1.2.3" })
+	newImage := "sha256:" + strings.Repeat("c", 64)
+	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
+		return agentops.PullResult{ImageID: newImage, RepoDigest: "acme/api@" + queued.PinDigest}, nil
+	}
+	d := g.publishOK(svc, func(s *Snapshot) {
+		s.ImageRef, s.PinDigest, s.FromRef = queued.ImageRef, queued.PinDigest, queued.FromRef
+	})
+	g.serves(svc, d)
+	if d == first || g.ops.puts[len(g.ops.puts)-1].ImageID != newImage || !g.noContainers() {
+		t.Fatalf("the new image was not published: %+v", g.ops.puts)
+	}
+	// A new version whose folder has no page is the health gate failing: the old one serves.
+	g.ops.noIndex = true
+	d2, job := g.deploy(svc, staticSnap, func(s *Snapshot) {
+		s.ImageRef, s.PinDigest, s.FromRef = queued.ImageRef, queued.PinDigest, queued.FromRef
+	})
+	if s := g.wait(job); s != jobs.StateFailed || g.row(d2).code != CodeSiteIndex || g.row(d2).appSafe != AppSafeYes {
+		t.Fatalf("job %s: %+v", s, g.row(d2))
+	}
+	g.serves(svc, d)
+	// Which the policy records as a failure that pauses it.
+	rn := &run{deploy: r.last().LastDeploy, svc: svcInfo{id: 1, project: "shop", name: "api", deployNumber: 2, hasActive: true}, snap: queued}
+	newAURunner(r).recordAutoUpdate(context.Background(), rn, StatusFailed, CodeSiteIndex, AppSafeYes, true)
+	if p := r.last(); !p.Paused() || p.LastOutcome != "failed" {
+		t.Fatalf("%+v", p)
+	}
+}
