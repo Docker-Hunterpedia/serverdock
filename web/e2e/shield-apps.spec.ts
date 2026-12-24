@@ -191,3 +191,21 @@ test('the last page of bans takes its button with it: focus goes to what was sai
 	await expect(status(page)).toContainText('2 bans shown.');
 	await expect(status(page)).toBeFocused();
 });
+
+test('a result at the top of a long ShieldDock page is on screen', async ({ page, server, admin }) => {
+	const bans = Array.from({ length: 40 }, (_, i) => ({ ...BAN, address: `198.51.100.${i}` }));
+	await page.route('**/api/v1/actions/guard.bans', (r) => {
+		const more = !!r.request().postDataJSON().cursor;
+		return r.fulfill({ json: { audit: 'not_audited', data: { bans: more ? bans.map((b) => ({ ...b, service: 'shop/web' })) : bans, ranges: [], next: more ? '' : 'n1' } } });
+	});
+	await open(page, server, admin, '/shield/bans');
+	await page.getByRole('button', { name: 'Show more bans' }).click();
+	await expect(status(page)).toContainText('80 bans shown.');
+	await expect(status(page)).toBeFocused();
+	await expect(status(page)).toBeInViewport({ ratio: 1 });
+	await page.goto(`${server.baseURL}/shield/apps`);
+	await page.getByRole('button', { name: 'Save log settings' }).click();
+	await expect(status(page)).toContainText('Saved the request log settings.');
+	await expect(status(page)).toBeFocused();
+	await expect(status(page)).toBeInViewport({ ratio: 1 });
+});

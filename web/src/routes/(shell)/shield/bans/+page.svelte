@@ -1,6 +1,7 @@
 <script lang="ts">
 	// ShieldDock > Bans (plan 0040, C and G): the active bans and slowed addresses of one server, with
 	// Unban, View requests and the suggestion to block a range. Read when opened and by Refresh.
+	import { visible } from '../../../../lib/labels';
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { runAction, giveUpAfter } from '../../../../lib/api';
@@ -60,7 +61,7 @@
 	const scope = (b: Ban) => (!b.domain ? 'The whole app' : b.domain.startsWith(':') ? `Port ${b.domain.slice(1)}` : b.domain);
 
 	async function unban(b: Ban) {
-		const ok = await confirmDialog?.ask({ title: `Unban ${b.address}?`, lines: [`${b.service}, ${scope(b)}. ${banReason(b.reason)}, until ${absolute(b.until)}.`, 'It can be banned again for new strikes.'], confirm: 'Unban' });
+		const ok = await confirmDialog?.ask({ title: `Unban ${visible(b.address)}?`, lines: [`${b.service}, ${scope(b)}. ${banReason(b.reason)}, until ${absolute(b.until)}.`, 'It can be banned again for new strikes.'], confirm: 'Unban' });
 		if (!ok) return;
 		try {
 			await guardChange('guard.unban', { service: b.service, domain: b.domain, address: b.address }, `to unban ${b.address}`, 'Unban');
@@ -120,8 +121,8 @@
 				{#if out.full}<p><strong>The ban table is full.</strong></p>{/if}
 				<ResponsiveTable caption="Active bans" hideCaption cardsWhenTight {columns} rows={bans} rowKey={(b: Ban) => `${b.service} ${b.domain ?? ''} ${b.address}`} rowLabel={(b: Ban) => b.address} empty="No address is banned or slowed.">
 					{#snippet cell(b: Ban, key: string)}
-						{#if key === 'address'}<bdi class="long">{b.address}</bdi>
-						{:else if key === 'app'}<span class="long">{b.service}, {scope(b)}</span>
+						{#if key === 'address'}<bdi class="long">{visible(b.address)}</bdi>
+						{:else if key === 'app'}<span class="long">{b.service}, {visible(scope(b))}</span>
 						{:else if key === 'why'}{banReason(b.reason)}, {b.strikes} strikes{b.per_min ? `. Slowed to ${b.per_min} a minute` : ''}
 						{:else if key === 'since'}{absolute(b.since)} to {absolute(b.until)}
 						{:else if key === 'still'}{b.hits ? `${b.hits} requests` : 'No'}
@@ -138,7 +139,7 @@
 				<ul class="rows" role="list">
 					{#each out.ranges as r (`${r.service} ${r.range}`)}
 						<li>
-							<span><bdi>{r.range}</bdi>: {r.bans} bans in {r.service}{r.search_engine ? '. A search engine is among them.' : ''}</span>
+							<span><bdi>{visible(r.range)}</bdi>: {r.bans} bans in {r.service}{r.search_engine ? '. A search engine is among them.' : ''}</span>
 							<button type="button" onclick={() => block(r.service, r.range)}>Block…<span class="sr"> {r.range}</span></button>
 						</li>
 					{/each}

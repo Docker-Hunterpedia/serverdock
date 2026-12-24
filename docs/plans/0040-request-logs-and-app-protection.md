@@ -556,7 +556,7 @@ The 56 and 88 MB lines enter `docs/architecture.md` only after they are measured
   That needs sorted ranges, a pooled HMAC and a pooled response wrapper. Writing the log line is on top, at most 4 µs. If a gate cannot be met, the new ADR changes it with the measured reason; the test is not loosened quietly.
 - **Background work:** nothing parked, no timer, no container. Two rows for `docs/architecture.md`: `guard_read` every 10 minutes per connected server with a guarded app, on the collector's tick; `netdata_refresh`, a queued row on the scheduler while a switch is on or a server lacks the file.
 - **Disk:** 200 MB of logs per server by default; country data about 7 MB, at most 16 MiB, twice that while a new file is being checked.
-- **Binary: about +0.38 MB gzip** on 21.7 MB (code 0.23, ranges under 0.01), no new module. **Panel JS:** estimated about +18 KB in lazy route chunks; measured +36.6 KB (393.7 to 430.3 KB) for the screens with their review fixes, in the route chunks and one shared chunk of their own that only their pages load. The binary figure is an estimate; the reason is the four roadmap lines.
+- **Binary: about +0.38 MB gzip** on 21.7 MB (code 0.23, ranges under 0.01), no new module. **Panel JS:** estimated about +18 KB in lazy route chunks; measured +36.9 KB (393.7 to 430.6 KB) for the screens with their review fixes, in the route chunks and one shared chunk of their own that only their pages load. The binary figure is an estimate; the reason is the four roadmap lines.
 
 ## Tracks, files and order
 

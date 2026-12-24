@@ -288,10 +288,56 @@ test('removing a rule that others need asks and then removes it, loading once', 
 	expireStepUp(server);
 	await page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }).click();
 	await page.getByRole('dialog', { name: 'Remove the rule office?' }).getByRole('button', { name: 'Remove rule' }).click();
-	await page.getByRole('dialog', { name: 'Remove anyway?' }).getByRole('button', { name: 'Remove anyway' }).click();
+	const anyway = page.getByRole('dialog', { name: 'Remove anyway?' });
+	await anyway.getByRole('button', { name: 'Cancel' }).click();
+	await expect(status(page)).toContainText('Nothing was removed.');
+	await expect(status(page)).not.toContainText('Saved the rule');
+	await mockActionError(page, 'guard.rules_set', 409, 'needs_ack', 'the others would refuse you', 1);
+	await page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }).click();
+	await page.getByRole('dialog', { name: 'Remove the rule office?' }).getByRole('button', { name: 'Remove rule' }).click();
+	// the code is asked again only once the answer is not needs_ack
+	await anyway.getByRole('button', { name: 'Remove anyway' }).click();
 	const code = page.getByRole('dialog', { name: /Confirm/ });
 	await code.getByRole('textbox').fill(nextCode(admin));
 	await code.getByRole('button', { name: 'Save the rules' }).click();
 	await expect(status(page)).toContainText('Removed the rule office.');
 	expect(writes.at(-1)).toMatchObject({ ack_lockout: true, rules: [] });
+});
+
+test('the result of a change is on screen where the focus goes', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	const onScreen = async (words: string) => {
+		await expect(status(page)).toContainText(words);
+		await expect(status(page)).toBeFocused();
+		await expect(status(page)).toBeInViewport({ ratio: 1 });
+	};
+	await page.getByRole('button', { name: 'Save protection' }).click();
+	await onScreen('Saved.');
+	// again, from far down, with the message already there once
+	await page.getByRole('button', { name: 'Save protection' }).click();
+	await onScreen('Saved.');
+	await page.getByRole('button', { name: 'Add a rule' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Add a rule' });
+	await dialog.getByLabel('Name').fill('office');
+	await dialog.getByLabel('Addresses or ranges').fill('198.51.100.7');
+	await dialog.getByRole('button', { name: 'Save rule' }).click();
+	await onScreen('Saved the rule office.');
+	await page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Remove rule' }).click();
+	await onScreen('Removed the rule office.');
+});
+
+test('the status is scrolled to, also when focusing it does not scroll', async ({ page, server, admin }) => {
+	// Stands for a page that grows after the focus: the browser does not scroll a second time.
+	await page.addInitScript(() => {
+		const focus = HTMLElement.prototype.focus;
+		HTMLElement.prototype.focus = function (o) {
+			focus.call(this, this.getAttribute('role') === 'status' ? { ...o, preventScroll: true } : o);
+		};
+	});
+	await open(page, server, admin);
+	await page.getByRole('button', { name: 'Save protection' }).click();
+	await expect(status(page)).toContainText('Saved.');
+	await expect(status(page)).toBeFocused();
+	await expect(status(page)).toBeInViewport({ ratio: 1 });
 });

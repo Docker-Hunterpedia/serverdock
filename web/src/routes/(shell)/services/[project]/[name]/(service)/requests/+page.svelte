@@ -2,6 +2,7 @@
 	// Service > Requests (plan 0040, B and G): the request log of the app, searched on demand, one
 	// request with its trace, and the settings of the log and the request ID. The lines come from
 	// strangers: they are shown as text only.
+	import { visible } from '../../../../../../../lib/labels';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { ApiError, UNREACHABLE, giveUpAfter, runAction, setStepUpHandler, signedOutReason, type ActionInput } from '../../../../../../../lib/api';
@@ -231,21 +232,21 @@
 
 		{#if result}
 			<div data-testid="search-info">
-				{#if result.note}<p>{result.note}</p>{/if}
+				{#if result.note}<p>{visible(result.note)}</p>{/if}
 				<p class="small">
 					{#if result.oldest}The log goes back to {absolute(result.oldest)}. {/if}
 					{#if result.limited_lines || result.disk_lines}Not written since the server started: {result.limited_lines} lines over the limit a second, {result.disk_lines} because the disk was slow or full. {/if}
 					{#if !result.addresses}Visitor addresses are not shown to you.{/if}
 				</p>
 			</div>
-			<ResponsiveTable caption="Requests, newest first" hideCaption cardsWhenTight {columns} rows={lines} rowKey={(l: Line) => l.row!} rowLabel={(l: Line) => `${l.method} ${l.path}`} empty="No requests match.">
+			<ResponsiveTable caption="Requests, newest first" hideCaption cardsWhenTight {columns} rows={lines} rowKey={(l: Line) => l.row!} rowLabel={(l: Line) => visible(`${l.method} ${l.path}`)} empty="No requests match.">
 				{#snippet cell(l: Line, key: string)}
 					{#if key === 'time'}{absolute(l.time)}
-					{:else if key === 'request'}{l.method} <Cut text={l.path} max={60} what="path" />
+					{:else if key === 'request'}{visible(l.method)} <Cut text={l.path} max={60} what="path" />
 					{:else if key === 'status'}{status(l)}
-					{:else if key === 'visitor'}<bdi class="long">{l.address ?? 'not shown'}</bdi>{l.country ? ` ${l.country}` : ''} <span class="small">{l.via}</span>
+					{:else if key === 'visitor'}<bdi class="long">{visible(l.address ?? 'not shown')}</bdi>{l.country ? ` ${visible(l.country)}` : ''} <span class="small">{l.via}</span>
 					{:else if key === 'decision'}{l.decision ? reasonWord(l.decision) : '—'}
-					{:else}<button type="button" class="word" onclick={() => open(l, l.id)}>Details<span class="sr"> of {l.method} at {absolute(l.time)}</span></button>{/if}
+					{:else}<button type="button" class="word" onclick={() => open(l, l.id)}>Details<span class="sr"> of {visible(l.method)} at {absolute(l.time)}</span></button>{/if}
 				{/snippet}
 			</ResponsiveTable>
 			{#if result.cursor && !result.done}<p class="actions"><button type="button" onclick={() => search(result!.cursor)} aria-disabled={searching ? 'true' : undefined}>Read older lines</button></p>{/if}
@@ -316,15 +317,15 @@
 		<dl class="kv wide" data-testid="request-detail">
 			<dt>Time</dt><dd>{absolute(line.time)}</dd>
 			<dt>Request ID</dt><dd><code>{line.id}</code></dd>
-			<dt>Request</dt><dd>{line.method} <Cut text={line.path} max={200} what="path" /></dd>
-			<dt>Domain</dt><dd>{line.domain || (line.port ? `port ${line.port}` : 'none')}</dd>
+			<dt>Request</dt><dd>{visible(line.method)} <Cut text={line.path} max={200} what="path" /></dd>
+			<dt>Domain</dt><dd>{visible(line.domain ?? '') || (line.port ? `port ${line.port}` : 'none')}</dd>
 			<dt>Status</dt><dd>{status(line)}</dd>
 			<dt>Took</dt><dd>{line.duration_ms} ms, {line.bytes} bytes</dd>
-			<dt>Visitor</dt><dd><bdi>{line.address ?? 'not shown'}</bdi> ({line.via})</dd>
+			<dt>Visitor</dt><dd><bdi>{visible(line.address ?? 'not shown')}</bdi> ({line.via})</dd>
 			{#if line.country}<dt>Country</dt><dd>{line.country} (<a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP.com</a>, opens db-ip.com)</dd>{/if}
-			{#if line.country_from_cloudflare}<dt>Country, from Cloudflare</dt><dd>{line.country_from_cloudflare}</dd>{/if}
+			{#if line.country_from_cloudflare}<dt>Country, from Cloudflare</dt><dd>{visible(line.country_from_cloudflare)}</dd>{/if}
 			{#if line.ray}<dt>Ray ID</dt><dd><code>{line.ray}</code></dd>{/if}
-			<dt>Protection</dt><dd>{line.decision ? `${reasonWord(line.decision)}${line.rule ? ` (rule ${line.rule})` : ''}` : 'Let through'}</dd>
+			<dt>Protection</dt><dd>{line.decision ? visible(`${reasonWord(line.decision)}${line.rule ? ` (rule ${line.rule})` : ''}`) : 'Let through'}</dd>
 			{#if line.user_agent}<dt>User agent</dt><dd><Cut text={line.user_agent} max={100} what="user agent" /></dd>{/if}
 		</dl>
 		<div class="actions">
@@ -340,9 +341,9 @@
 		{#if trace}
 			<h3>Trace of {trace.id}</h3>
 			<p>Came in at {absolute(trace.at)}.</p>
-			{#each trace.notes as n, i (i)}<p class="long">{n}</p>{/each}
+			{#each trace.notes as n, i (i)}<p class="long">{visible(n)}</p>{/each}
 			{#if trace.output.length}
-				<ul class="out" role="list">{#each trace.output as o, i (i)}<li><strong>{o.service}</strong>{o.source ? ` (${o.source})` : ''}: <Cut text={o.line} max={300} what="line" /></li>{/each}</ul>
+				<ul class="out" role="list">{#each trace.output as o, i (i)}<li><strong>{o.service}</strong>{o.source ? ` (${visible(o.source)})` : ''}: <Cut text={o.line} max={300} what="line" /></li>{/each}</ul>
 			{/if}
 		{/if}
 	</div>

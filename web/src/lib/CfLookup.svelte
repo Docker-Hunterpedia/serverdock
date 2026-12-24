@@ -1,6 +1,7 @@
 <script lang="ts">
 	// One question to Cloudflare about its security events (plan 0040, F). Only when a person presses
 	// the button; the answer is sampled and always a list.
+	import { visible } from './labels';
 	import { tick } from 'svelte';
 	import { ApiError, UNREACHABLE, giveUpAfter, runAction } from './api';
 	import type { components } from './api-types';
@@ -61,9 +62,9 @@
 		<ul class="events" role="list">
 			{#each out.events as ev, i (i)}
 				<li>
-					{absolute(ev.time)}: <strong>{ev.action}</strong> by {ev.source}{ev.rule_id ? ` (rule ${ev.rule_id})` : ''}<br />
-					{ev.method ?? ''} <bdi>{ev.host}</bdi> <Cut text={ev.path} what="path" /><br />
-					<bdi>{ev.address}</bdi> {ev.country} {ev.asn}{ev.ray ? `, Ray ID ${ev.ray}` : ''}<br />
+					{absolute(ev.time)}: <strong>{visible(ev.action ?? '')}</strong> by {visible(ev.source ?? '')}{ev.rule_id ? ` (rule ${ev.rule_id})` : ''}<br />
+					{visible(ev.method ?? '')} <bdi>{visible(ev.host ?? '')}</bdi> <Cut text={ev.path} what="path" /><br />
+					<bdi>{visible(ev.address ?? '')}</bdi> {ev.country} {ev.asn}{ev.ray ? `, Ray ID ${ev.ray}` : ''}<br />
 					<Cut text={ev.user_agent} what="user agent" />
 				</li>
 			{/each}

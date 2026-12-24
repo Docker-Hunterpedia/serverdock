@@ -63,6 +63,10 @@ test('search, a request, its trace, Block from the row and Look up at Cloudflare
 
 	const opener = page.getByRole('button', { name: /^Details of GET/ }).filter({ visible: true }).first();
 	await expect(opener).toHaveCSS('white-space', 'nowrap');
+	// A bidi override in a path reorders nothing: it is shown as what it is.
+	const results = page.getByTestId('requests-card');
+	await expect(results).toContainText('/a\\u202E<img');
+	expect(await results.textContent()).not.toContain('\u202E');
 	await opener.click();
 	const dialog = page.getByRole('dialog', { name: 'Request' });
 	// The dialog is read from its top: the heading has focus and the request is in view.
@@ -148,4 +152,22 @@ test('how long addresses are kept is not guessed when it could not be loaded', a
 	await open(page, server, admin);
 	await expect(page.locator('main')).toContainText('How long they are kept could not be loaded.');
 	await expect(page.locator('main')).not.toContainText('at most');
+});
+
+test('after the last older lines and after saving the log settings, the result is on screen', async ({ page, server, admin }) => {
+	const many = Array.from({ length: 40 }, (_, i) => ({ ...LINE, path: `/p/${i}` }));
+	await page.route('**/api/v1/actions/requests.search', (r) => {
+		const more = !!r.request().postDataJSON().cursor;
+		return r.fulfill({ json: { audit: 'not_audited', data: { ...FOUND, lines: many, done: more, cursor: more ? '' : 'c1' } } });
+	});
+	await open(page, server, admin);
+	await page.getByRole('button', { name: 'Search requests' }).click();
+	await page.getByRole('button', { name: 'Read older lines' }).click();
+	await expect(status(page)).toContainText('80 requests shown.');
+	await expect(status(page)).toBeFocused();
+	await expect(status(page)).toBeInViewport({ ratio: 1 });
+	await page.getByRole('button', { name: 'Save log settings' }).click();
+	await expect(status(page)).toContainText('Saved.');
+	await expect(status(page)).toBeFocused();
+	await expect(status(page)).toBeInViewport({ ratio: 1 });
 });

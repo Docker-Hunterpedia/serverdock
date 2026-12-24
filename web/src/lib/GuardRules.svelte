@@ -2,6 +2,7 @@
 	// The rules of one app, or (service '') of all apps (plan 0040, C). The list is saved whole, with
 	// the version it was read at. A rule that would refuse the person saving it wants a tick; a
 	// change made meanwhile by somebody else is shown and the typed rule is kept.
+	import { visible } from './labels';
 	import { tick } from 'svelte';
 	import { ApiError, Cancelled, unknownOutcome } from './api';
 	import Alerts from './Alerts.svelte';
@@ -69,7 +70,7 @@
 			per_min: r.per_min ? String(r.per_min) : '',
 			until: r.until ? utc(new Date(r.until)) : ''
 		};
-		begin(`Edit rule ${r.name}`);
+		begin(`Edit rule ${visible(r.name)}`);
 	}
 	function begin(t: string) {
 		title = t;
@@ -143,7 +144,7 @@
 			const out = await save(list, version, needsAck && ack);
 			dialog?.close();
 			// onsaved loads again: once
-			await onsaved(said(`Saved the rule ${rule.name}.`, out));
+			await onsaved(said(`Saved the rule ${visible(rule.name)}.`, out));
 			await focusStatus();
 		} catch (err) {
 			if (err instanceof Cancelled) await refuse('Cancelled. Nothing was changed.');
@@ -188,14 +189,14 @@
 	async function remove(r: Rule) {
 		const v = guard.version;
 		const rules = guard.rules.filter((x) => x.id !== r.id);
-		const ok = await confirmDialog?.ask({ title: `Remove the rule ${r.name}?`, lines: [ruleSummary(r), 'It stops applying to new requests once the server has the change.'], confirm: 'Remove rule', danger: true });
+		const ok = await confirmDialog?.ask({ title: `Remove the rule ${visible(r.name)}?`, lines: [visible(ruleSummary(r)), 'It stops applying to new requests once the server has the change.'], confirm: 'Remove rule', danger: true });
 		if (!ok) return;
 		await removeAs(r, rules, v, false);
 	}
 	async function removeAs(r: Rule, rules: Rule[], v: number, ackLockout: boolean): Promise<void> {
 		try {
 			const out = await save(rules, v, ackLockout);
-			await onsaved(said(`Removed the rule ${r.name}.`, out));
+			await onsaved(said(`Removed the rule ${visible(r.name)}.`, out));
 			await focusStatus();
 		} catch (err) {
 			if (err instanceof Cancelled) await onsaved('Cancelled. Nothing was changed.');
@@ -203,6 +204,7 @@
 			else if (err.code === 'needs_ack' && !ackLockout) {
 				const ok = await confirmDialog?.ask({ title: 'Remove anyway?', lines: ['Without this rule the others would refuse the address you are using. Nothing was removed yet.'], confirm: 'Remove anyway', danger: true });
 				if (ok) await removeAs(r, rules, v, true);
+				else await onsaved('Nothing was removed.');
 			} else {
 				await again();
 				onfail(lost(err) ? unknownOutcome('look at the list before trying again') : err.code === 'guard_changed' ? 'The rules were changed meanwhile. Nothing was removed: the list now shows what is saved.' : err.message);
@@ -235,11 +237,11 @@
 	{#if guard.addresses_hidden}<p class="small">The addresses of the rules are not shown to you.</p>{/if}
 	<ResponsiveTable caption={service ? `Rules of ${service}` : 'Rules for all apps'} hideCaption {columns} rows={guard.rules} rowKey={(r: Rule) => r.id ?? r.name} rowLabel={(r: Rule) => r.name} empty="No rules.">
 		{#snippet cell(r: Rule, key: string)}
-			{#if key === 'name'}<span class="long">{r.name}</span>
-			{:else if key === 'what'}<span class="long">{ruleSummary(r, guard.addresses_hidden)}</span>
+			{#if key === 'name'}<span class="long">{visible(r.name)}</span>
+			{:else if key === 'what'}<span class="long">{visible(ruleSummary(r, guard.addresses_hidden))}</span>
 			{:else if key === 'state'}{r.state === 'off' ? 'Off' : r.state === 'watch' ? 'Watch (only counts)' : 'On'}
 			{:else if key === 'ends'}{r.until ? absolute(r.until) : 'No end'}
-			{:else}<span class="acts"><button type="button" onclick={() => edit(r)}>Edit<span class="sr"> rule {r.name}</span></button><button type="button" onclick={() => remove(r)}>Remove<span class="sr"> rule {r.name}</span></button></span>{/if}
+			{:else}<span class="acts"><button type="button" onclick={() => edit(r)}>Edit<span class="sr"> rule {visible(r.name)}</span></button><button type="button" onclick={() => remove(r)}>Remove<span class="sr"> rule {visible(r.name)}</span></button></span>{/if}
 		{/snippet}
 	</ResponsiveTable>
 	{#if guard.rules.some((r) => r.match.countries?.length)}<p class="small">Country data by <a href={DBIP_URL} target="_blank" rel="noopener noreferrer">DB-IP.com</a> (opens db-ip.com).</p>{/if}
@@ -255,7 +257,7 @@
 		{#if changes.length}
 			<div class="unknown-note" data-testid="rule-changes">
 				<p>Changed by somebody else:</p>
-				<ul>{#each changes as c, i (i)}<li class="long">{c}</li>{/each}</ul>
+				<ul>{#each changes as c, i (i)}<li class="long">{visible(c)}</li>{/each}</ul>
 			</div>
 		{/if}
 		<div class="field"><label for="rule-name">Name</label><input id="rule-name" bind:value={f.name} maxlength="64" autocomplete="off" {...wrong('rule-name')} />{@render why('rule-name')}</div>
