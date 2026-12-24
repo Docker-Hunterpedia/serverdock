@@ -206,6 +206,10 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 		o.ids = append(o.ids, c.ID)
 		o.addr[c.ID], o.extra[c.ID] = c.IP, c.Process != ""
 	}
+	exposed, err := hasVisitors(ctx, r.cfg.DB.R, p.Service)
+	if err != nil {
+		return out, errors.New("the service could not be read, so nothing was restarted")
+	}
 	wanted, err := versionInstances(ctx, r.cfg.DB.R, active)
 	if err != nil {
 		return out, errors.New("the service could not be read, so nothing was restarted")
@@ -266,7 +270,9 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 			}
 		}
 		r.cfg.Routes.RestartProgress(p.Service, i+1, len(o.ids), want)
-		if want != "" {
+		// The drain is for visitors' requests through the proxy: none go to a copy that was not
+		// running, and an app with no domain and no public port has none.
+		if want != "" && exposed && live[i].Running {
 			// Nothing has been touched yet, so a cancel ends the wait at once.
 			switch shutdown, deleted := rn.drain(true); {
 			case deleted:
@@ -329,4 +335,11 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 	})
 	out.Status = "restarted"
 	return out, nil
+}
+
+// hasVisitors reports whether the proxy sends the service requests: it has a public port or a
+// domain.
+func hasVisitors(ctx context.Context, q rowQuerier, service int64) (has bool, err error) {
+	err = q.QueryRowContext(ctx, `SELECT public_port IS NOT NULL OR EXISTS (SELECT 1 FROM domains WHERE service_id = s.id) FROM services s WHERE id = ?`, service).Scan(&has)
+	return has, err
 }

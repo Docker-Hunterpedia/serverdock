@@ -62,3 +62,14 @@ func TestARestartStartsTheCopyThatIsDownFirst(t *testing.T) {
 		t.Error("web.2 was not first:", order)
 	}
 }
+
+// Without a domain or a public port there are no visitors' requests to wait for.
+func TestARestartOfAnAppWithoutVisitorsDoesNotDrain(t *testing.T) {
+	g := newRRig(t, func(c *RunnerConfig) { c.DrainUnit = time.Second }) // a drain would be ten seconds
+	g.deployedFour()
+	start := time.Now()
+	job := g.restartJob()
+	if s := g.wait(job); s != jobs.StateSucceeded || time.Since(start) > 5*time.Second {
+		t.Fatal(s, time.Since(start), g.jobError(job))
+	}
+}
