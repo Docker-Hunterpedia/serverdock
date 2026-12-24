@@ -139,6 +139,7 @@ type RunnerOps interface {
 	VolumeMustExist(ctx context.Context, name string, service int64) error
 	// TaskOps are the commands around a deploy and the scheduled jobs (plan 0037).
 	TaskOps
+	SiteOps // static sites (static.go)
 }
 
 // StateTracker records the candidate in the control plane's state map without
@@ -381,6 +382,9 @@ func (rn *run) activeServing() bool {
 	if !rn.svc.hasActive {
 		return false
 	}
+	if rn.snap.Static != nil {
+		return rn.r.sitePresent(rn.jobCtx, rn.svc.id, rn.svc.activeDeploy)
+	}
 	running := map[string]bool{}
 	for _, c := range rn.r.cfg.Tracker.State().snapshot() {
 		if c.Service == rn.svc.id && c.Deploy == rn.svc.activeDeploy && (c.State == StateRunning || c.State == StateRestarting) {
@@ -474,10 +478,6 @@ func (rn *run) execute(ctx context.Context) *failure {
 		if m.Kind == policy.MountBind && (rn.r.cfg.Binds == nil || !rn.r.cfg.Binds.On()) {
 			return &failure{code: CodePolicy, msg: BindsOffMessage}
 		}
-	}
-	// A shape that nothing serves yet fails here, with the old version untouched.
-	if err := unservedStatic(rn.snap.Static); err != nil {
-		return &failure{code: CodePolicy, msg: err.Error()}
 	}
 	pausePoint("pull:before")
 	if f := rn.pull(sctx); f != nil {

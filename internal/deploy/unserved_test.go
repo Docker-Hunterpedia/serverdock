@@ -1,44 +1,6 @@
 package deploy
 
-import (
-	"strings"
-	"testing"
-
-	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
-)
-
-// A queued snapshot with a shape nothing serves yet fails before the pull: nothing is
-// created, stopped or removed, and the old version stays.
-func TestAShapeNothingServesFailsBeforeAnyChange(t *testing.T) {
-	for name, c := range map[string]struct {
-		mod  snapMod
-		want string
-	}{
-		"static": {func(s *Snapshot) { s.Static, s.Health.Kind = &StaticSpec{Dir: "/site"}, HealthRunning }, staticUnavailable},
-	} {
-		t.Run(name, func(t *testing.T) {
-			g := newRRig(t)
-			old := g.live(g.svc, 1, "10.250.0.2")
-			oldID := g.containerOf(old).id
-			g.start(false)
-			d, job := g.deploy(g.svc, c.mod)
-			if s := g.wait(job); s != jobs.StateFailed {
-				t.Fatalf("job %s", s)
-			}
-			if r := g.row(d); r.status != StatusFailed || r.code != CodePolicy || !strings.Contains(r.reason, c.want) {
-				t.Errorf("%+v", r)
-			}
-			for _, op := range []string{"pull", "create", "start", "stop", "remove"} {
-				if n := g.ops.count(op); n != 0 {
-					t.Errorf("%s ran %d times", op, n)
-				}
-			}
-			if f := g.ops.find(oldID); f == nil || !f.running {
-				t.Error("the old version does not run")
-			}
-		})
-	}
-}
+import "testing"
 
 // A held forward is never one to open, and an unreadable table is an error, not "none".
 func TestForwardsToOpenFailsClosed(t *testing.T) {

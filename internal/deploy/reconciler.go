@@ -167,6 +167,7 @@ type Reconciler struct {
 	svcWant map[int64]struct{} // services whose per-service resync is requested
 	svcWake chan struct{}      // capacity 1
 	late    lateLooks
+	sites   sitePublisher // missing folders of static sites (static.go)
 }
 
 // NewReconciler returns a Reconciler; it panics on a missing dependency (a wiring bug).

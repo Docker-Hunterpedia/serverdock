@@ -364,15 +364,17 @@ type gitRow struct {
 	autoDeploy                                    bool
 	statusProvider, statusName, statusHost        sql.NullString
 	statusLost                                    bool
+	folder                                        string // a static site's folder of the repository, built without a Dockerfile
 }
 
 func loadGit(ctx context.Context, q rowQuerier, service int64) (gitRow, bool, error) {
 	var g gitRow
 	err := q.QueryRowContext(ctx, `SELECT g.kind, g.repo_url, g.branch, g.dockerfile, g.context_dir, g.credential_id, c.name, c.id IS NOT NULL AND c.token IS NULL,
-		g.github_installation, g.github_repo, g.auto_deploy, g.status_provider, sc.name, sc.host, sc.id IS NOT NULL AND sc.token IS NULL
+		g.github_installation, g.github_repo, g.auto_deploy, g.status_provider, sc.name, sc.host, sc.id IS NOT NULL AND sc.token IS NULL,
+		CASE WHEN g.static_folder THEN COALESCE((SELECT json_extract(static_json, '$.dir') FROM services WHERE id = g.service_id), '') ELSE '' END
 		FROM git_sources g LEFT JOIN git_credentials c ON c.id = g.credential_id LEFT JOIN git_credentials sc ON sc.id = g.status_credential_id WHERE g.service_id = ?`, service).
 		Scan(&g.kind, &g.repoURL, &g.branch, &g.dockerfile, &g.contextDir, &g.credentialID, &g.credentialName, &g.tokenLost, &g.installation, &g.githubRepo, &g.autoDeploy,
-			&g.statusProvider, &g.statusName, &g.statusHost, &g.statusLost)
+			&g.statusProvider, &g.statusName, &g.statusHost, &g.statusLost, &g.folder)
 	if errors.Is(err, sql.ErrNoRows) {
 		return gitRow{}, false, nil
 	}
@@ -472,7 +474,10 @@ func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g 
 			github_repo = excluded.github_repo, auto_deploy = excluded.auto_deploy, status_provider = excluded.status_provider,
 			status_credential_id = excluded.status_credential_id, updated_at = excluded.updated_at`,
 		service, kind, repo.URL, g.Branch, g.Dockerfile, g.ContextDir, cred, inst, ghRepo, auto, statusProvider, statusCred, now, now)
-	return err
+	if err != nil {
+		return err
+	}
+	return markStaticFolder(ctx, tx, service)
 }
 
 // separateTokens keeps the fetch tokens and the status tokens apart, over every

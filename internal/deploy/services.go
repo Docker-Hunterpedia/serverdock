@@ -216,7 +216,9 @@ type ServiceOut struct {
 	// State is what the control plane sees now: not_deployed, running, restarting,
 	// exited, missing, or unknown (the events stream is down, or the first resync
 	// has not finished).
-	State          string         `json:"state" doc:"not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)"`
+	State string `json:"state" doc:"not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone"`
+	// Static is set for a static site: it has no container.
+	Static         *StaticSpec    `json:"static,omitempty" doc:"set for a static site: the folder it publishes and whether unknown paths get index.html"`
 	ActiveDeploy   *int           `json:"active_deploy" doc:"the number of the live deploy, if any"`
 	LastDeploy     *LastDeployOut `json:"last_deploy" doc:"the newest deploy of any kind and result; null when the service was never deployed"`
 	NeedsAttention string         `json:"needs_attention,omitempty"`
@@ -1056,6 +1058,7 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 		o.Replicas = f.replicas
 	}
 	o.Processes = f.processes
+	o.Static = f.static
 	o.Command = f.command
 	o.Maintenance, o.Protected = r.maintenance, r.logins > 0
 	o.BeforeDeploy, o.AfterDeploy = f.before, f.after
@@ -1230,6 +1233,15 @@ func (d *svcDeps) remoteState(ctx context.Context, r svcRow) (state, last string
 func stateFromMap(routes *Routes, r svcRow) string {
 	if !routes.Ready() || routes.State().Unknown(r.id) {
 		return ServiceUnknown
+	}
+	if r.static.Valid { // no container: the files are there, or the resync said they are not
+		switch {
+		case !r.activeDeploy.Valid:
+			return ServiceMissing
+		case r.attention.String == AttentionSiteMissing:
+			return ServiceMissing
+		}
+		return ServicePublished
 	}
 	if wanted := parseInstances(r.instances.String); len(wanted) > 1 {
 		return overallState(instanceStatuses(routes.State().snapshot(), r.id, r.activeDeploy.Int64, wanted))
@@ -1625,6 +1637,11 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 			return err
 		}
 		id = cur.id
+		if in.ContainerPort != nil || in.Health != nil || in.Strategy != nil {
+			if err := refuseStatic(ctx, tx, cur.id); err != nil {
+				return err
+			}
+		}
 		image := cur.imageRef
 		if in.ImageRef != nil {
 			if git, err := hasGit(ctx, tx, cur.id); err != nil {
@@ -1748,6 +1765,15 @@ func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourc
 		id = cur.id
 		if err := checkDatabaseRef(ctx, tx, cur.id, pull); err != nil {
 			return err
+		}
+		if cur.static.Valid {
+			var spec StaticSpec
+			if err := json.Unmarshal([]byte(cur.static.String), &spec); err != nil {
+				return errors.New("the stored static setting cannot be read")
+			}
+			if folderSite(spec) {
+				return actions.Conflict("%s", staticSourceMessage)
+			}
 		}
 		// Setting an image ends building from git (plan 0007): the git source and the
 		// webhook go with it, in the same transaction.

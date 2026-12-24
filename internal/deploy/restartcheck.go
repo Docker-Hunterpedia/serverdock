@@ -80,7 +80,7 @@ type liveService struct {
 func (rw *RestartWatch) liveServices(ctx context.Context) ([]liveService, error) {
 	rows, err := rw.d.DB.R.QueryContext(ctx, `SELECT s.id, p.name, s.name, d.id, COALESCE(d.ip, ''), d.snapshot_json
 		FROM services s JOIN projects p ON p.id = s.project_id JOIN deploys d ON d.id = s.active_deploy_id
-		WHERE s.active_deploy_id IS NOT NULL AND p.server_name IS NULL ORDER BY s.id`)
+		WHERE s.active_deploy_id IS NOT NULL AND p.server_name IS NULL AND s.static_json IS NULL ORDER BY s.id`) // a static site has no container
 	if err != nil {
 		return nil, err
 	}

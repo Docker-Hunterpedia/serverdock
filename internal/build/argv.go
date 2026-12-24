@@ -36,6 +36,9 @@ type Request struct {
 	Dockerfile string
 	ContextDir string
 	Tag        string
+	// Folder, when set, is a folder of the repository that is built without a
+	// Dockerfile (static.go); Dockerfile and ContextDir are then not used.
+	Folder string
 	// Username and Token are the git credential (both or neither). Token is a secret:
 	// it reaches buildctl only through the exec environment, never argv.
 	Username, Token string
@@ -54,11 +57,17 @@ func (r Request) Validate() error {
 			return err
 		}
 	}
-	if err := ValidPath(r.Dockerfile, false); err != nil {
-		return err
-	}
-	if err := ValidPath(r.ContextDir, true); err != nil {
-		return err
+	if r.Folder != "" {
+		if err := ValidPath(r.Folder, false); err != nil {
+			return err
+		}
+	} else {
+		if err := ValidPath(r.Dockerfile, false); err != nil {
+			return err
+		}
+		if err := ValidPath(r.ContextDir, true); err != nil {
+			return err
+		}
 	}
 	if !strings.HasPrefix(r.Tag, ImageHost+"/s") {
 		return errors.New("build: bad image tag")
@@ -77,7 +86,11 @@ func (r Request) gitContext() string {
 		ref = r.Commit
 	}
 	s := r.Repo.FetchURL() + "#" + ref
-	if d := strings.TrimSuffix(r.ContextDir, "/"); d != "" {
+	dir := r.ContextDir
+	if r.Folder != "" {
+		dir = r.Folder
+	}
+	if d := strings.TrimSuffix(dir, "/"); d != "" {
 		s += ":" + d
 	}
 	return s
@@ -95,10 +108,13 @@ func (r Request) Argv() ([]string, error) {
 		"buildctl", "--addr", buildkitSocket, "build",
 		"--progress", "plain",
 		"--frontend", "dockerfile.v0",
-		"--opt", "context=" + r.gitContext(),
-		"--opt", "filename=" + r.Dockerfile,
-		"--output", "type=docker,name=" + r.Tag,
 	}
+	if r.Folder != "" {
+		argv = append(argv, "--local", "dockerfile="+staticSrcDir, "--local", "context="+staticSrcDir, "--opt", "context:src="+r.gitContext())
+	} else {
+		argv = append(argv, "--opt", "context="+r.gitContext(), "--opt", "filename="+r.Dockerfile)
+	}
+	argv = append(argv, "--output", "type=docker,name="+r.Tag)
 	if r.Token != "" {
 		argv = append(argv, "--secret", "id=GIT_AUTH_HEADER."+r.Repo.authority()+",env="+authEnv)
 	}

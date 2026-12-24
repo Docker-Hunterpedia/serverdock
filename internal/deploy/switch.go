@@ -411,7 +411,7 @@ func (rn *run) commitTx(ctx context.Context) error {
 			if rn.snap.After != nil {
 				next = StageAfter
 			}
-		case rn.stopFirst:
+		case rn.stopFirst || rn.snap.Static != nil: // a static site has nothing to drain
 			next = StageStopOld // the previous container is already stopped: no drain stage
 		}
 		res, err = tx.ExecContext(ctx, `UPDATE deploys SET committed_at = ?, stage = ? WHERE id = ? AND status = 'running'`, now, next, rn.deploy)

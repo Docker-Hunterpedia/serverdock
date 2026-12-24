@@ -55,6 +55,7 @@ type fakeOps struct {
 	dbRefused  bool
 	dbNotReady int // how many times db_ready says no first
 	fakeTasks
+	fakeSites
 	mu          sync.Mutex
 	calls       []string
 	ctxErrs     map[string][]error         // ctx.Err() seen by an op, by op name (a fresh context has none)
