@@ -136,7 +136,7 @@ func hang(t *testing.T, kind string) (release func()) {
 	t.Helper()
 	gate := make(chan struct{})
 	var once atomic.Bool
-	diskCall = func(k string) {
+	DiskCall = func(k string) {
 		if k == kind && once.CompareAndSwap(false, true) {
 			<-gate
 		}
@@ -149,7 +149,7 @@ func hang(t *testing.T, kind string) (release func()) {
 			n := jobHangs.total + lookHangs.total
 			stuckMu.Unlock()
 			if n == 0 {
-				diskCall = func(string) {}
+				DiskCall = func(string) {}
 				return
 			}
 			time.Sleep(10 * time.Millisecond)

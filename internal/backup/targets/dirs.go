@@ -67,7 +67,7 @@ func (d Dirs) Check(dir string) error {
 // Prepare makes the folder of a new target, never outside a backup root, and checks it.
 func (d Dirs) Prepare(ctx context.Context, dir string) error {
 	_, err := onDisk(ctx, dir, looking, lookLimit, func(*atomic.Bool) (struct{}, error) {
-		diskCall("mkdir")
+		DiskCall("mkdir")
 		return struct{}{}, d.prepare(dir)
 	}, nil)
 	return err

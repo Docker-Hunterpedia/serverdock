@@ -48,9 +48,10 @@ var (
 	stuckMu   sync.Mutex
 	jobHangs  = hangs{at: map[string]int{}}
 	lookHangs = hangs{at: map[string]int{}}
-	lookLimit = stall                // bounds a call outside an upload or a read
-	diskCall  = func(kind string) {} // told each kind of call; tests block one
-	errHung   = errors.New("the disk of the backup folder does not answer")
+	lookLimit = stall // bounds a call outside an upload or a read
+	// DiskCall is told each kind of call before it is made; tests block or slow one.
+	DiskCall = func(kind string) {}
+	errHung  = errors.New("the disk of the backup folder does not answer")
 )
 
 type class int
@@ -151,7 +152,7 @@ func (r *localReader) Read(p []byte) (int, error) {
 		err error
 	}
 	g, err := onDisk(r.ctx, r.l.dir, running, r.l.stall, func(*atomic.Bool) (got, error) {
-		diskCall("read")
+		DiskCall("read")
 		n, err := r.f.Read(buf)
 		return got{n, err}, nil
 	}, nil)
@@ -165,7 +166,7 @@ func (r *localReader) Read(p []byte) (int, error) {
 // Close releases the file without waiting: a close can hang with the disk too.
 func (r *localReader) Close() error {
 	_, err := onDisk(context.WithoutCancel(r.ctx), r.l.dir, running, r.l.stall, func(*atomic.Bool) (struct{}, error) {
-		diskCall("close")
+		DiskCall("close")
 		return struct{}{}, r.f.Close()
 	}, nil)
 	if errors.Is(err, errHung) {
@@ -205,7 +206,7 @@ func freeBytes(f *os.File) (uint64, error) {
 // FreeBytes is the space free for ServerDock in dir.
 func FreeBytes(ctx context.Context, dir string) (uint64, error) {
 	return onDisk(ctx, dir, starting, lookLimit, func(*atomic.Bool) (uint64, error) {
-		diskCall("statfs")
+		DiskCall("statfs")
 		f, err := os.Open(dir)
 		if err != nil {
 			return 0, err
@@ -219,7 +220,7 @@ func FreeBytes(ctx context.Context, dir string) (uint64, error) {
 // check finds wrong with it. A page waits for it, so its bound is short.
 func Look(ctx context.Context, dir, data string, check func(string) error) (otherDisk bool, err error) {
 	return onDisk(ctx, dir, looking, min(lookLimit, 5*time.Second), func(*atomic.Bool) (bool, error) {
-		diskCall("look")
+		DiskCall("look")
 		var x, y syscall.Stat_t
 		other := syscall.Stat(dir, &x) == nil && syscall.Stat(data, &y) == nil && x.Dev != y.Dev
 		return other, check(dir)
@@ -234,7 +235,7 @@ func Mark(ctx context.Context, dir string) (string, error) {
 }
 
 func mark(dir string) (string, error) {
-	diskCall("mark")
+	DiskCall("mark")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", errors.New("the folder cannot be made (under systemd it also needs ReadWritePaths=)")
 	}
@@ -383,7 +384,7 @@ func (l *Local) NewUpload(ctx context.Context, key string) (stream.ObjectWriter,
 }
 
 func (l *Local) create(ctx context.Context, key string, gaveUp *atomic.Bool) (*localUpload, error) {
-	diskCall("create")
+	DiskCall("create")
 	root, err := l.at(key)
 	if err != nil {
 		return nil, err
@@ -464,12 +465,12 @@ func (u *localUpload) Write(p []byte) (int, error) {
 		chunk := u.buf[:n]
 		u.err = u.step(u.l.stall, func(*atomic.Bool) error {
 			if look {
-				diskCall("space")
+				DiskCall("space")
 				if err := u.l.room(u.root); err != nil {
 					return err
 				}
 			}
-			diskCall("write")
+			DiskCall("write")
 			if _, err := u.f.Write(chunk); err != nil {
 				return errors.New("the copy could not be written: is the disk full?")
 			}
@@ -495,18 +496,18 @@ func (u *localUpload) Close() error {
 			return ErrNoMarker
 		}
 		saved := errors.New("the copy could not be saved")
-		diskCall("sync")
+		DiskCall("sync")
 		if err := errors.Join(u.f.Sync(), u.f.Close()); err != nil {
 			return saved
 		}
 		if gaveUp.Load() {
 			return errHung // the copy was reported as failed: it must not appear
 		}
-		diskCall("rename")
+		DiskCall("rename")
 		if err := u.root.Rename(u.key+".partial", u.key); err != nil {
 			return saved
 		}
-		diskCall("dirsync")
+		DiskCall("dirsync")
 		if err := syncDir(u.root, path.Dir(u.key)); err != nil {
 			return saved
 		}
@@ -525,7 +526,7 @@ func (u *localUpload) Abort() {
 	}
 	u.done = true
 	_, _ = onDisk(context.WithoutCancel(u.ctx), u.l.dir, running, u.l.stall, func(*atomic.Bool) (struct{}, error) {
-		diskCall("abort")
+		DiskCall("abort")
 		u.remove(u.key + ".partial")
 		_ = u.f.Close()
 		return struct{}{}, u.root.Close()
@@ -551,7 +552,7 @@ func (l *Local) GetObject(ctx context.Context, key string) (io.ReadCloser, int64
 		size int64
 	}
 	o, err := onDisk(ctx, l.dir, starting, l.stall, func(*atomic.Bool) (opened, error) {
-		diskCall("open")
+		DiskCall("open")
 		f, size, err := l.openCopy(key)
 		return opened{f, size}, err
 	}, func(o opened, err error) {
@@ -585,7 +586,7 @@ func (l *Local) openCopy(key string) (*os.File, int64, error) {
 // HeadObject says whether a copy is there.
 func (l *Local) HeadObject(ctx context.Context, key string) (bool, error) {
 	return onDisk(ctx, l.dir, starting, l.stall, func(*atomic.Bool) (bool, error) {
-		diskCall("stat")
+		DiskCall("stat")
 		return l.head(key)
 	}, nil)
 }
@@ -643,7 +644,7 @@ func (l *Local) AbortIncomplete(ctx context.Context, key string) (int, error) {
 
 func (l *Local) removing(ctx context.Context, key, name string) (bool, error) {
 	return onDisk(ctx, l.dir, starting, l.stall, func(*atomic.Bool) (bool, error) {
-		diskCall("remove")
+		DiskCall("remove")
 		return l.remove(key, name)
 	}, nil)
 }

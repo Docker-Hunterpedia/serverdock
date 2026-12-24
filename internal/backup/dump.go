@@ -37,6 +37,8 @@ func (r *Runner) runBackup(ctx context.Context, job int64, kind string) (runOut,
 	}
 	r.checkMissing(ctx, p.Service, id) // before retention, so it keeps N copies that really exist
 	r.prune(ctx, p.Service)
+	// Last: a disk that is slow to answer it must not cost the backup.
+	r.sweepPartials(ctx, p.Service)
 	if kind == "scheduled" {
 		r.queueDueTest(ctx, p.Service, id)
 	}
@@ -205,7 +207,6 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	}
 	// The key without the target's prefix, which is added once the target is known.
 	key := objectKey(prepared{info: databases.Info{Ref: ref}}, kind, now)
-	r.sweepPartials(ctx, service)
 	// Rows of failed and retention-deleted backups have no object; they are kept 90 days
 	// as history (a schedule that keeps failing must not grow the table without end).
 	// A row a restore points at is kept.
