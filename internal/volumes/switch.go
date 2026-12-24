@@ -52,7 +52,11 @@ type SwitchOut struct {
 	Deploy  int    `json:"deploy" doc:"the deploy's number: follow it like any deploy"`
 	Job     int64  `json:"job"`
 	Status  string `json:"status" doc:"queued"`
+	Note    string `json:"note,omitempty" doc:"for a database: what happens to the passwords in the volume"`
 }
+
+// PasswordNote is what a person is told before an old volume of a database is put in use.
+const PasswordNote = "The password of the app's user (and MySQL's root) in that volume is set to the stored one before it starts. Other users in it keep the passwords they had then."
 
 // OKOut is the output of volumes.remove_kept.
 type OKOut struct {
@@ -68,12 +72,10 @@ func (d *Deps) queueSwitch(ctx context.Context, c actions.Call, in SwitchIn) (Sw
 	if err != nil {
 		return SwitchOut{}, err
 	}
-	if v.engine != "" {
-		return SwitchOut{}, actions.Conflict("switching the data of a database is not possible yet")
-	}
 	var part, state, reason string
-	err = d.DB.R.QueryRowContext(ctx, `SELECT part, state, reason FROM spare_volumes WHERE id = ? AND service_id = ? AND volume = ? AND state IN ('ready', 'kept', 'found')`, in.To, id, in.Volume).
-		Scan(&part, &state, &reason)
+	var version sql.NullString
+	err = d.DB.R.QueryRowContext(ctx, `SELECT part, state, reason, engine_version FROM spare_volumes WHERE id = ? AND service_id = ? AND volume = ? AND state IN ('ready', 'kept', 'found')`, in.To, id, in.Volume).
+		Scan(&part, &state, &reason, &version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SwitchOut{}, actions.NotFound("the volume has no ready, kept or found copy with that id")
 	}
@@ -84,6 +86,10 @@ func (d *Deps) queueSwitch(ctx context.Context, c actions.Call, in SwitchIn) (Sw
 		return SwitchOut{}, err
 	} else if name != "" {
 		return SwitchOut{}, actions.Conflict("%s is running: wait for its end, or stop it", name)
+	}
+	// Another version is reached by databases.upgrade_undo, which starts its image.
+	if v.engine != "" && version.String != "" && v.version != "" && version.String != v.version {
+		return SwitchOut{}, actions.Conflict("that volume holds version %s and the database runs version %s: use databases.upgrade_undo", version.String, v.version)
 	}
 	why := deploy.SwitchUndo
 	if state == "ready" && reason == deploy.SwitchRestore {
@@ -112,7 +118,11 @@ func (d *Deps) queueSwitch(ctx context.Context, c actions.Call, in SwitchIn) (Sw
 	if err != nil {
 		return SwitchOut{}, err
 	}
-	return SwitchOut{Service: in.Service, Deploy: q.Number, Job: q.JobID, Status: "queued"}, nil
+	out := SwitchOut{Service: in.Service, Deploy: q.Number, Job: q.JobID, Status: "queued"}
+	if v.engine != "" {
+		out.Note = PasswordNote
+	}
+	return out, nil
 }
 
 // CommitSwitch records a switch in the deploy's commit transaction: the service mounts the new
@@ -133,9 +143,10 @@ func (d *Deps) CommitSwitch(ctx context.Context, tx *sql.Tx, dd deploy.DataDeplo
 	}{
 		{`UPDATE service_volumes SET part = ? WHERE service_id = ? AND kind = 'volume' AND name = ?`, []any{sw.ToPart, dd.Service, sw.Volume}},
 		{`DELETE FROM spare_volumes WHERE service_id = ? AND volume = ? AND part = ?`, []any{dd.Service, sw.Volume, sw.ToPart}},
-		{`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (?, ?, ?, 'kept', ?, ?, ?, ?)
-			ON CONFLICT(service_id, volume, part) DO UPDATE SET state = 'kept', reason = excluded.reason, error = NULL, job_id = NULL, since = excluded.since`,
-			[]any{dd.Service, sw.Volume, sw.FromPart, sw.Reason, target, now, now}},
+		{`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, engine_version, created_at, since)
+			VALUES (?, ?, ?, 'kept', ?, ?, (SELECT engine_version FROM databases WHERE service_id = ?), ?, ?)
+			ON CONFLICT(service_id, volume, part) DO UPDATE SET state = 'kept', reason = excluded.reason, engine_version = excluded.engine_version, error = NULL, job_id = NULL, since = excluded.since`,
+			[]any{dd.Service, sw.Volume, sw.FromPart, sw.Reason, target, dd.Service, now, now}},
 		{`INSERT INTO volume_switches(service_id, volume, reason, from_part, to_part, from_target, to_target, from_image, to_image, deploy_id, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			[]any{dd.Service, sw.Volume, sw.Reason, sw.FromPart, sw.ToPart, target, target, dd.Snapshot.ImageRef, dd.Snapshot.ImageRef, dd.Deploy, now}},

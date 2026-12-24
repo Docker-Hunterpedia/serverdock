@@ -365,7 +365,7 @@ func (rn *run) commitTx(ctx context.Context) error {
 			if err := h.CommitSwitch(ctx, tx, rn.dataDeploy()); err != nil {
 				return err
 			}
-			if rn.snap.Switch.Reason == SwitchUpgrade {
+			if rn.snap.Switch.ToVersion != "" { // an upgrade, or its undo
 				if err := h.CommitUpgrade(ctx, tx, rn.dataDeploy()); err != nil {
 					return err
 				}

@@ -50,6 +50,9 @@ type DataHooks struct {
 	// CommitUpgrade records, in the same transaction, what an upgrade changes of the database
 	// (image, command, mount path, engine_version). An upgrade is refused without it.
 	CommitUpgrade func(ctx context.Context, tx *sql.Tx, d DataDeploy) error
+	// BeforeStart prepares the data of a switch that is no upgrade, after the old version
+	// stopped and before the volume is started (a database's passwords).
+	BeforeStart func(ctx context.Context, d DataDeploy) error
 	// Committed runs after that commit (queue a state backup). It must not block. Until it has
 	// returned nil, every resync of this server calls it again: a kill just after the commit
 	// loses no state backup.
@@ -175,7 +178,7 @@ func (rn *run) checkData(ctx context.Context) *failure {
 	}
 	h := rn.r.cfg.Hooks
 	if sw := rn.snap.Switch; sw != nil {
-		if h == nil || h.CommitSwitch == nil || (sw.Reason == SwitchUpgrade && (h.Convert == nil || h.CommitUpgrade == nil || h.HelpersGone == nil)) {
+		if h == nil || h.CommitSwitch == nil || (sw.Reason == SwitchUpgrade && (h.Convert == nil || h.HelpersGone == nil)) || (sw.ToVersion != "" && h.CommitUpgrade == nil) {
 			return &failure{code: CodePolicy, msg: "this ServerDock cannot switch the data of a service"}
 		}
 	} else {

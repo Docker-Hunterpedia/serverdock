@@ -184,3 +184,66 @@ func TestIntegrationConvertHelpers(t *testing.T) {
 }
 
 func agentIs(err error, code string) bool { return agentops.IsCode(err, code) }
+
+// A volume with an old password gets today's: from another container the old one is refused
+// for every host entry and the new one accepted.
+func TestIntegrationSetPassword(t *testing.T) {
+	const old, now = "Sd42d-Old-Pw-0123456789", `Sd42d-New 'Pw'\n"0123456789`
+	mysqlEnv := func(pw string) []string {
+		return []string{"MYSQL_ROOT_PASSWORD=" + pw, "MYSQL_USER=app", "MYSQL_PASSWORD=" + pw, "MYSQL_DATABASE=app"}
+	}
+	for _, c := range []struct {
+		engine, version, image, dir, ready, seed, try string
+		env                                           func(string) []string
+		users                                         []string
+	}{
+		{engine: "postgres", version: "17", image: "postgres:17.6-alpine", dir: "/var/lib/postgresql/data", ready: `pg_isready -q -h 127.0.0.1`, seed: `true`,
+			env: func(pw string) []string {
+				return []string{"POSTGRES_USER=app", "POSTGRES_PASSWORD=" + pw, "POSTGRES_DB=app"}
+			},
+			try: `PGPASSWORD="$PW" psql -h "$HOST" -U "$U" -d app -tAc 'select 1'`, users: []string{"app"}},
+		{engine: "mysql", version: "8.4", image: "mysql:8.4.6", dir: "/var/lib/mysql",
+			ready: `MYSQL_PWD="$MYSQL_PASSWORD" mysqladmin -h127.0.0.1 --protocol=tcp -uapp ping`,
+			seed:  `MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE USER 'root'@'172.%' IDENTIFIED BY '` + old + `'; GRANT ALL ON *.* TO 'root'@'172.%'"`,
+			env:   mysqlEnv,
+			try:   `MYSQL_PWD="$PW" mysql -h "$HOST" -u "$U" -e 'select 1'`, users: []string{"app", "root"}},
+		{engine: "mongodb", version: "8.0", image: "mongo:8.0.40", dir: "/data/db",
+			ready: `mongosh --quiet --eval 'db.adminCommand({ping:1})'`, seed: `sleep 5`,
+			env: func(pw string) []string {
+				return []string{"MONGO_INITDB_ROOT_USERNAME=app", "MONGO_INITDB_ROOT_PASSWORD=" + pw}
+			},
+			try: `mongosh --quiet "mongodb://$HOST:27017/admin" --eval 'if (!db.auth(process.env.U, process.env.PW)) quit(1)'`, users: []string{"app"}},
+	} {
+		t.Run(c.engine, func(t *testing.T) {
+			r := newHelperRig(t)
+			r.createVolume("old")
+			r.seed(c.image, c.dir, c.env(old), nil, c.ready, c.seed)
+			image := docker(t, "image", "inspect", "-f", "{{.Id}}", c.image)
+			if _, err := r.call(agent.OpDBSetPassword, map[string]any{"deploy": 3, "service": 7, "volume": r.volume("old"), "image": image,
+				"version": c.version, "engine": c.engine, "memory_mb": 1024, "env": c.env(now)}); err != nil {
+				t.Fatal(err)
+			}
+			net, name := "sd-42d-net-"+r.inst[:8], "sd-42d-pw-"+r.inst[:8]
+			docker(t, "network", "create", net)
+			t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", net).Run() })
+			docker(t, "run", "-d", "--name", name, "--network", net, "--label", "serverdock.instance="+r.inst, "-v", r.volume("old")+":"+c.dir, c.image)
+			t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", name).Run() })
+			try := func(user, pw string) error {
+				return exec.Command("docker", "run", "--rm", "--network", net, "-e", "HOST="+name, "-e", "U="+user, "-e", "PW="+pw, "--entrypoint", "sh", c.image, "-c", c.try).Run()
+			}
+			for deadline := time.Now().Add(3 * time.Minute); try(c.users[0], now) != nil; time.Sleep(2 * time.Second) {
+				if time.Now().After(deadline) {
+					t.Fatal("the new password is not accepted")
+				}
+			}
+			for _, u := range c.users {
+				if try(u, old) == nil {
+					t.Error(u, "still takes the old password")
+				}
+				if err := try(u, now); err != nil {
+					t.Error(u, "does not take the new one", err)
+				}
+			}
+		})
+	}
+}

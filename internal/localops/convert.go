@@ -62,71 +62,88 @@ func (h *handlers) convertStart(ctx context.Context, raw json.RawMessage, _ *age
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
-	d := h.Helpers.Docker
 	if !slices.Contains(upgradable, a.Engine) {
 		return nil, opErr(agent.CodeInvalid, "this engine is not upgraded with helpers")
 	}
-	v, err := d.VolumeInspect(ctx, a.Volume)
+	id, err := h.startHelper(ctx, helperSpec{deploy: a.Deploy, service: a.Service, volume: a.Volume, image: a.Image,
+		version: a.Version, engine: a.Engine, memoryMB: a.MemoryMB, env: a.Env.Get(), cmd: a.Command.Get()})
 	if err != nil {
-		return nil, dockerErr(ctx, err)
-	}
-	if err := agentops.CheckOwnVolume(v, h.Instance, a.Service); err != nil {
 		return nil, err
 	}
-	img, err := d.ImageInspect(ctx, a.Image)
+	return agentops.ConvertStartResult{Container: id}, nil
+}
+
+type helperSpec struct {
+	deploy, service                int64
+	volume, image, version, engine string
+	memoryMB                       int
+	env, cmd                       []string
+}
+
+// startHelper starts a database server on the volume, without network, and waits until it
+// answers. A helper that does not get ready is removed.
+func (h *handlers) startHelper(ctx context.Context, a helperSpec) (string, error) {
+	d := h.Helpers.Docker
+	v, err := d.VolumeInspect(ctx, a.volume)
+	if err != nil {
+		return "", dockerErr(ctx, err)
+	}
+	if err := agentops.CheckOwnVolume(v, h.Instance, a.service); err != nil {
+		return "", err
+	}
+	img, err := d.ImageInspect(ctx, a.image)
 	if errors.Is(err, dockerapi.ErrNotFound) {
-		return nil, opErr(agent.CodeNotFound, "the database's image is not on this server")
+		return "", opErr(agent.CodeNotFound, "the database's image is not on this server")
 	}
 	if err != nil {
-		return nil, dockerErr(ctx, err)
+		return "", dockerErr(ctx, err)
 	}
-	if img.ID != a.Image || img.HasReservedLabel {
-		return nil, opErr(agent.CodePolicy, "the image is not the expected one, or carries serverdock.* labels")
+	if img.ID != a.image || img.HasReservedLabel {
+		return "", opErr(agent.CodePolicy, "the image is not the expected one, or carries serverdock.* labels")
 	}
 	// Two servers on one volume can destroy it.
-	if others, err := h.helpers(ctx, a.Service); err != nil {
-		return nil, err
+	if others, err := h.helpers(ctx, a.service); err != nil {
+		return "", err
 	} else if len(others) > 0 {
-		return nil, opErr(agent.CodeConflict, "another database helper of this service exists")
+		return "", opErr(agent.CodeConflict, "another database helper of this service exists")
 	}
-	if err := h.unused(ctx, a.Volume); err != nil {
-		return nil, err
+	if err := h.unused(ctx, a.volume); err != nil {
+		return "", err
 	}
 
-	dir, _ := agentops.DataDir(a.Engine, a.Version)
-	mem := int64(a.MemoryMB) << 20
-	deploy, service := strconv.FormatInt(a.Deploy, 10), strconv.FormatInt(a.Service, 10)
-	env, cmd := a.Env.Get(), a.Command.Get()
+	dir, _ := agentops.DataDir(a.engine, a.version)
+	mem := int64(a.memoryMB) << 20
+	deploy, service := strconv.FormatInt(a.deploy, 10), strconv.FormatInt(a.service, 10)
 	spec := dockerapi.CreateSpec{
-		Image: a.Image, Env: env, Cmd: cmd,
+		Image: a.image, Env: a.env, Cmd: a.cmd,
 		Labels: map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: h.Instance, agentops.LabelConvert: deploy, agentops.LabelConvertService: service},
 		HostConfig: dockerapi.HostConfig{
 			RestartPolicy: dockerapi.RestartPolicy{Name: "no"},
 			LogConfig:     dockerapi.LogConfig{Type: "none", Config: map[string]string{}},
 			NetworkMode:   "none", PidsLimit: policy.PidsLimit, Memory: mem, MemorySwap: mem,
-			Mounts:      []dockerapi.Mount{{Type: "volume", Source: a.Volume, Target: dir}},
+			Mounts:      []dockerapi.Mount{{Type: "volume", Source: a.volume, Target: dir}},
 			SecurityOpt: []string{"no-new-privileges:true"},
 		},
 		NetworkingConfig: dockerapi.NetworkingConfig{EndpointsConfig: map[string]dockerapi.EndpointConfig{}},
 	}
-	exp := policy.ConvertExpect{Instance: h.Instance, Deploy: deploy, Service: service, ImageID: a.Image, Volume: a.Volume, Target: dir, MemoryBytes: mem, Env: env, Cmd: cmd}
+	exp := policy.ConvertExpect{Instance: h.Instance, Deploy: deploy, Service: service, ImageID: a.image, Volume: a.volume, Target: dir, MemoryBytes: mem, Env: a.env, Cmd: a.cmd}
 	id, err := d.ContainerCreate(ctx, "sd-"+h.Instance[:8]+"-convert-s"+service+"-d"+deploy, spec, func(body []byte) error {
 		return policy.CheckConvert(body, exp)
 	})
 	if err != nil {
-		return nil, dockerErr(ctx, err)
+		return "", dockerErr(ctx, err)
 	}
 	err = d.ContainerStart(ctx, id)
 	if err != nil {
 		err = dockerErr(ctx, err)
 	} else {
-		err = h.waitHelper(ctx, id, a.Engine)
+		err = h.waitHelper(ctx, id, a.engine)
 	}
 	if err != nil {
 		h.drop(ctx, id)
-		return nil, err
+		return "", err
 	}
-	return agentops.ConvertStartResult{Container: id}, nil
+	return id, nil
 }
 
 // helpers are this install's helpers of the service, in any state.
@@ -168,6 +185,8 @@ func (h *handlers) unused(ctx context.Context, volume string) error {
 func (h *handlers) waitHelper(ctx context.Context, id, engine string) error {
 	argv, want := []string{"pg_isready", "-q", "-h", "127.0.0.1"}, ""
 	switch engine {
+	case "mongodb": // the password helper's, which listens on its own port
+		argv = []string{"mongosh", "--quiet", "--nodb", "--eval", `connect("mongodb://127.0.0.1:27018/admin").runCommand({ping: 1})`}
 	case "mysql":
 		argv = []string{"mysqladmin", "-h127.0.0.1", "--protocol=tcp", "--silent", "-uroot", "ping"}
 	case "redis":
@@ -354,6 +373,26 @@ func (h *handlers) convertLoad(ctx context.Context, raw json.RawMessage, _ *agen
 	return res, nil
 }
 
+// finish stops a helper, waits for it to write its data out and removes it. unclean: it was
+// killed or ended with an error.
+func (h *handlers) finish(ctx context.Context, id string) (removed, unclean bool, err error) {
+	d := h.Helpers.Docker
+	if err := d.Stop(ctx, id, helperStopS); err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
+		return false, false, dockerErr(ctx, err)
+	}
+	info, err := h.Docker.ContainerInspect(ctx, id)
+	if errors.Is(err, dockerapi.ErrNotFound) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, dockerErr(ctx, err)
+	}
+	if err := d.ContainerRemove(ctx, id); err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
+		return false, false, dockerErr(ctx, err)
+	}
+	return true, info.State.ExitCode != 0, nil
+}
+
 func (h *handlers) convertEnd(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
 	var a agentops.ConvertEndArgs
 	if err := decode(raw, &a); err != nil {
@@ -363,26 +402,19 @@ func (h *handlers) convertEnd(ctx context.Context, raw json.RawMessage, _ *agent
 	if err != nil {
 		return nil, err
 	}
-	d, res, unclean := h.Helpers.Docker, agentops.ConvertEndResult{}, false
+	res, unclean := agentops.ConvertEndResult{}, false
 	for _, c := range all {
 		if a.Deploy != 0 && c.Labels[agentops.LabelConvert] != strconv.FormatInt(a.Deploy, 10) {
 			continue
 		}
-		if err := d.Stop(ctx, c.ID, helperStopS); err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
-			return nil, dockerErr(ctx, err)
-		}
-		info, err := h.Docker.ContainerInspect(ctx, c.ID)
-		if errors.Is(err, dockerapi.ErrNotFound) {
-			continue
-		}
+		removed, dirty, err := h.finish(ctx, c.ID)
 		if err != nil {
-			return nil, dockerErr(ctx, err)
+			return nil, err
 		}
-		unclean = unclean || info.State.ExitCode != 0
-		if err := d.ContainerRemove(ctx, c.ID); err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
-			return nil, dockerErr(ctx, err)
+		if removed {
+			res.Removed++
 		}
-		res.Removed++
+		unclean = unclean || dirty
 	}
 	// A reply means none is left. The end of one deploy's helper also says it stopped cleanly.
 	if a.Deploy != 0 && unclean {
