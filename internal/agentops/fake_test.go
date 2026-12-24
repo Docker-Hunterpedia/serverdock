@@ -51,6 +51,7 @@ type fakeContainer struct {
 	User    string
 	Mounts  []map[string]any
 	Started string
+	CapDrop []string
 }
 
 // fakeDocker is a small stateful dockerd on a unix socket.
@@ -447,7 +448,7 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"State":      map[string]any{"Status": c.State, "Running": running, "StartedAt": c.Started, "OOMKilled": c.OOM},
 				"Config":     map[string]any{"Labels": c.Labels, "User": c.User},
 				"Mounts":     c.Mounts,
-				"HostConfig": map[string]string{"NetworkMode": testNet},
+				"HostConfig": map[string]any{"NetworkMode": testNet, "CapDrop": c.CapDrop},
 				"NetworkSettings": map[string]any{"Networks": map[string]any{testNet: map[string]any{
 					"IPAddress": c.IP, "IPAMConfig": map[string]string{"IPv4Address": c.Configured}}}},
 			})

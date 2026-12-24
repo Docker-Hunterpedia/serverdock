@@ -11,6 +11,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/forward"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/portca"
 )
 
 // Options configure a Server.
@@ -21,10 +22,13 @@ type Options struct {
 	// OnOpen is told when the first port opens and when the last one closes: the
 	// forwarder's memory is used only in between.
 	OnOpen func(open bool)
+	// CA is this install's database CA, made at the first use; nil: no database ports.
+	CA func() (*portca.CA, error)
 }
 
 // Server is the public ports of this server.
 type Server struct {
+	ca     func() (*portca.CA, error)
 	onOpen func(bool)
 	m      *forward.Manager
 
@@ -40,7 +44,7 @@ func New(o Options) *Server {
 	if o.OnBurst != nil {
 		burst = func(p forward.Proto, n uint16) { o.OnBurst(string(p), int(n)) }
 	}
-	return &Server{onOpen: o.OnOpen, m: forward.New(forward.Options{Log: o.Log, OnBurst: burst})}
+	return &Server{ca: o.CA, onOpen: o.OnOpen, m: forward.New(forward.Options{Log: o.Log, OnBurst: burst})}
 }
 
 // Apply makes the public ports what forwards says.
@@ -61,6 +65,16 @@ func (s *Server) Apply(forwards []agentops.PortForward, refuse, targets []netip.
 				return nil, errors.New("an allowed range is not a range")
 			}
 			x.Allow = append(x.Allow, p.Masked())
+		}
+		if f.Mode != "" {
+			h, err := s.handshake(f)
+			if err != nil {
+				return nil, err
+			}
+			x.Database, x.Handshake, x.Verify = true, h, f.Verify
+			if x.Target.IsValid() && x.Verify == nil {
+				return nil, errors.New("a database port has no way to check its target")
+			}
 		}
 		cfg.Forwards = append(cfg.Forwards, x)
 	}
@@ -90,6 +104,20 @@ func (s *Server) Apply(forwards []agentops.PortForward, refuse, targets []netip.
 	}
 	s.open = open
 	return append([]agentops.PortStatus(nil), out...), nil
+}
+
+func (s *Server) handshake(f agentops.PortForward) (portca.Handshake, error) {
+	if s.ca == nil {
+		return nil, errors.New("database access is not available on this server")
+	}
+	ca, err := s.ca()
+	if err != nil {
+		return nil, err
+	}
+	if f.Mode == agentops.PortModePostgres {
+		return ca.Postgres(f.Names)
+	}
+	return ca.TLS(f.Names)
 }
 
 // Read is the state and activity of every port of the last list.

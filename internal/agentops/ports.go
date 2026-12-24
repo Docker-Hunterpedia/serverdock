@@ -25,6 +25,9 @@ import (
 const (
 	MaxPortForwards = 50
 	MaxPortRanges   = 200 // in all forwards together
+	// A database port takes fewer ranges and has a certificate for its names.
+	MaxDatabaseRanges = 50
+	MaxDatabaseNames  = 10
 )
 
 // The states of a forwarded port.
@@ -45,7 +48,22 @@ type PortForward struct {
 	Target string   `json:"target,omitempty"`
 	Allow  []string `json:"allow,omitempty"` // ranges that may connect
 	Public bool     `json:"public,omitempty"`
+	// Mode is set for database access from outside: how the agent ends TLS. Names are the
+	// names of its certificate. Container and StartedAt are the start of the container that
+	// was checked: no connection goes to another one.
+	Mode      string   `json:"mode,omitempty"` // "", postgres or tls
+	Names     []string `json:"names,omitempty"`
+	Container string   `json:"container,omitempty"`
+	StartedAt string   `json:"started_at,omitempty"`
+	// Verify is set by the agent for a database port.
+	Verify func(context.Context) error `json:"-"`
 }
+
+// The modes of a database port.
+const (
+	PortModePostgres = "postgres" // the SSLRequest is answered
+	PortModeTLS      = "tls"      // TLS from the first byte
+)
 
 // PortsApplyArgs is the complete list: what it does not name is closed. Retry also binds
 // the failed ports again.
@@ -60,6 +78,9 @@ type PortStatus struct {
 	Port  int    `json:"port"`
 	State string `json:"state"`
 	Error string `json:"error,omitempty"`
+	// RawServices are the services whose containers keep a database port closed: they
+	// were made with raw sockets. 0 is a container that is no service's.
+	RawServices []int64 `json:"raw_services,omitempty"`
 }
 
 // PortsApplyResult answers ports_apply.
@@ -142,6 +163,7 @@ func (h *handlers) portsApply(ctx context.Context, raw json.RawMessage, _ *agent
 		}
 	}
 	refuse, targets, refused := h.forwarded.refuse, h.forwarded.targets, map[portName]bool{}
+	rawFound := map[portName][]int64{}
 	if slices.ContainsFunc(list, func(f PortForward) bool { return f.Target != "" }) {
 		subnet, err := h.recordedSubnet(ctx)
 		if err != nil {
@@ -159,6 +181,12 @@ func (h *handlers) portsApply(ctx context.Context, raw json.RawMessage, _ *agent
 		if err != nil {
 			return nil, err
 		}
+		var raw []int64
+		if slices.ContainsFunc(list, func(f PortForward) bool { return f.Mode != "" && f.Target != "" }) {
+			if raw, err = h.withRawSockets(ctx); err != nil {
+				return nil, err
+			}
+		}
 		for i, f := range list {
 			if f.Target == "" {
 				continue
@@ -166,6 +194,18 @@ func (h *handlers) portsApply(ctx context.Context, raw json.RawMessage, _ *agent
 			to := netip.MustParseAddrPort(f.Target) // checkForwards parsed it
 			// The hub names the target; this server checks that it is that service's.
 			if !app.Contains(to.Addr()) || !own[f.Service][to.Addr()] {
+				list[i].Target, refused[portName{f.Proto, f.Port}] = "", true
+				continue
+			}
+			if f.Mode == "" {
+				continue
+			}
+			if len(raw) > 0 {
+				list[i].Target, rawFound[portName{f.Proto, f.Port}] = "", raw
+				continue
+			}
+			list[i].Verify = h.sameStart(f, to.Addr())
+			if err := list[i].Verify(ctx); err != nil {
 				list[i].Target, refused[portName{f.Proto, f.Port}] = "", true
 			}
 		}
@@ -184,6 +224,8 @@ func (h *handlers) portsApply(ctx context.Context, raw json.RawMessage, _ *agent
 		switch {
 		case bad[i] != "":
 			out[i] = PortStatus{Proto: f.Proto, Port: f.Port, State: PortRefused, Error: bad[i]}
+		case rawFound[name] != nil:
+			out[i] = PortStatus{Proto: f.Proto, Port: f.Port, State: PortRefused, Error: "containers made with raw sockets are there: deploy those apps again", RawServices: rawFound[name]}
 		case refused[name]:
 			out[i] = PortStatus{Proto: f.Proto, Port: f.Port, State: PortRefused, Error: "the address is not a running container of the app"}
 		default:
@@ -259,6 +301,10 @@ func (h *handlers) checkForwards(list []PortForward) (good []PortForward, bad ma
 				why = "an allowed range is not a range"
 			}
 		}
+		if why == "" && f.Mode != "" {
+			why = checkDatabaseForward(f)
+		}
+		f.Verify = nil
 		if to, err := netip.ParseAddrPort(f.Target); why == "" && f.Target != "" && (err != nil || !to.Addr().Is4() || to.Port() == 0) {
 			why = "the target is not an address and a port"
 		}
@@ -275,6 +321,82 @@ func (h *handlers) checkForwards(list []PortForward) (good []PortForward, bad ma
 // refusedPeers are the app subnet, the whole range project networks are made from (also
 // those made later), the subnets of every Docker network (no container may use a public
 // port), this server's own addresses and neverAPeer.
+// checkDatabaseForward is why a database port's entry cannot be taken, "" when it can.
+func checkDatabaseForward(f PortForward) string {
+	switch {
+	case f.Mode != PortModePostgres && f.Mode != PortModeTLS:
+		return "the kind of database port is not known"
+	case f.Proto != "tcp" || f.Public:
+		return "a database port is TCP and has a list of addresses"
+	case len(f.Allow) > MaxDatabaseRanges:
+		return fmt.Sprintf("at most %d address ranges for a database", MaxDatabaseRanges)
+	case len(f.Names) == 0 || len(f.Names) > MaxDatabaseNames:
+		return "a database port has 1 to 10 names"
+	case f.Target != "" && (f.Container == "" || f.StartedAt == ""):
+		return "a database port names the container that was checked"
+	}
+	for _, a := range f.Allow {
+		if p, err := netip.ParsePrefix(a); err != nil || p.Addr().Is4() && p.Bits() < 16 || !p.Addr().Is4() && p.Bits() < 32 {
+			return "an allowed range is wider than a database takes"
+		}
+	}
+	return ""
+}
+
+// sameStart reports that the container is the service's, runs since startedAt and has the
+// address of the target.
+func (h *handlers) sameStart(f PortForward, to netip.Addr) func(context.Context) error {
+	return func(ctx context.Context) error {
+		info, err := h.Docker.ContainerInspect(ctx, f.Container)
+		if err != nil {
+			return err
+		}
+		n, on := info.Networks[h.network]
+		if info.Labels[LabelInstance] != h.Instance || info.Labels[LabelService] != strconv.FormatInt(f.Service, 10) ||
+			!info.State.Running || info.State.Restarting || info.State.StartedAt.IsZero() ||
+			info.State.StartedAt.UTC().Format(time.RFC3339Nano) != f.StartedAt ||
+			!on || n.IPAddress != to.String() && n.ConfiguredIPv4 != to.String() {
+			return errors.New("the container is not the one that was checked")
+		}
+		return nil
+	}
+}
+
+// withRawSockets lists the services that have a container, in any state, which was not
+// made without raw sockets: it could pose as a database towards the forwarder.
+func (h *handlers) withRawSockets(ctx context.Context) ([]int64, error) {
+	all, err := h.Docker.ContainerList(ctx, dockerapi.ListOptions{All: true})
+	if err != nil {
+		return nil, h.fail(ctx, agent.OpPortsApply, err)
+	}
+	var out []int64
+	for _, c := range all {
+		ours := c.Labels[LabelInstance] == h.Instance
+		if _, on := c.Networks[h.network]; !ours && !on {
+			continue
+		}
+		info, err := h.Docker.ContainerInspect(ctx, c.ID)
+		if errors.Is(err, dockerapi.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, h.fail(ctx, agent.OpPortsApply, err)
+		}
+		if slices.ContainsFunc(info.CapDrop, func(c string) bool { return strings.HasSuffix(c, policy.NetRaw) || c == "ALL" }) {
+			continue
+		}
+		svc, _ := strconv.ParseInt(c.Labels[LabelService], 10, 64)
+		if !ours {
+			svc = 0
+		}
+		if !slices.Contains(out, svc) {
+			out = append(out, svc)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 func (h *handlers) refusedPeers(ctx context.Context, app netip.Prefix) ([]netip.Prefix, error) {
 	nets, err := h.Docker.NetworkSubnetsAllFamilies(ctx)
 	if err != nil {
@@ -368,9 +490,39 @@ func (h *handlers) portsMayStart(ctx context.Context, info dockerapi.ContainerIn
 	return nil
 }
 
-// portOps are ports_apply, ports_read and db_ca_read (database access, not built yet).
+// dbCARead returns the certificate of the database CA, which holds no key.
+func (h *handlers) dbCARead(context.Context, json.RawMessage, *agent.Out) (any, error) {
+	if h.DatabaseCA == nil {
+		return nil, opErr(agent.CodeConflict, "database access is not available on this server")
+	}
+	pem, err := h.DatabaseCA()
+	switch {
+	case err != nil:
+		return nil, opErr(agent.CodeConflict, "the database CA cannot be read")
+	case len(pem) == 0:
+		return nil, opErr(agent.CodeNotFound, "no database was opened yet")
+	}
+	return DBCaResult{PEM: string(pem)}, nil
+}
+
+// DBCaResult answers db_ca_read.
+type DBCaResult struct {
+	PEM string `json:"pem"`
+}
+
+// portOps are ports_apply, ports_read and db_ca_read.
 func (h *handlers) portOps() map[string]agent.Handler {
-	out := notBuilt("database access from outside is not available yet", agent.OpDBCaRead)
-	out[agent.OpPortsApply], out[agent.OpPortsRead] = h.portsApply, h.portsRead
-	return out
+	return map[string]agent.Handler{agent.OpPortsApply: h.portsApply, agent.OpPortsRead: h.portsRead, agent.OpDBCaRead: h.dbCARead}
+}
+
+// DBCaRead returns the certificate of the database CA.
+func (c *Client) DBCaRead(ctx context.Context) (string, error) {
+	var r DBCaResult
+	if err := c.call(ctx, agent.OpDBCaRead, struct{}{}, &r, nil); err != nil {
+		return "", err
+	}
+	if len(r.PEM) > 16<<10 || !strings.HasPrefix(r.PEM, "-----BEGIN CERTIFICATE-----") || strings.Contains(r.PEM, "PRIVATE") {
+		return "", bad(agent.OpDBCaRead, "pem")
+	}
+	return r.PEM, nil
 }

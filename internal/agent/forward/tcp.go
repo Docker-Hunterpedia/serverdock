@@ -245,6 +245,17 @@ func (m *Manager) serve(ctx context.Context, p *port, c *conn, f Forward) {
 		m.refuseLater(p, c, failedDial)
 		return
 	}
+	// Asked after the dial: a target started again since then drops this connection.
+	if f.Verify != nil {
+		vctx, done := context.WithTimeout(ctx, m.t.dial)
+		err := f.Verify(vctx)
+		done()
+		if err != nil {
+			closeQuietly(up)
+			m.refuseLater(p, c, failedDial)
+			return
+		}
+	}
 	tcp, ok := up.(*net.TCPConn)
 	if !ok || !m.dialled(c, tcp) { // not one byte goes to the old target
 		closeQuietly(up)
