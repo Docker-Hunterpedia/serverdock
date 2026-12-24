@@ -276,6 +276,12 @@ func (d *svcDeps) runCommand(ctx context.Context, c actions.Call, in RunCommandI
 		if err := d.commandGate(ctx, tx, c, r.id); err != nil { // the command reads the bind mounts too
 			return err
 		}
+		if err := accessGate(ctx, tx, c, r.id, now); err != nil {
+			return err
+		}
+		if err := refuseStatic(ctx, tx, r.id); err != nil {
+			return err
+		}
 		if err := jobs.RefuseSwitching(ctx, tx, r.id); errors.Is(err, jobs.ErrDataSwitching) {
 			return actions.Conflict("%s", dataSwitchingMessage)
 		} else if err != nil {

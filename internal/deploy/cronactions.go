@@ -354,6 +354,12 @@ func (d *svcDeps) cronCreate(ctx context.Context, c actions.Call, in CronCreateI
 		if err := d.commandGate(ctx, tx, c, r.id); err != nil { // the command reads the bind mounts too
 			return err
 		}
+		if err := accessGate(ctx, tx, c, r.id, d.Now()); err != nil {
+			return err
+		}
+		if err := refuseStatic(ctx, tx, r.id); err != nil {
+			return err
+		}
 		var n int
 		var taken bool
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), ifnull(MAX(name = ?), 0) FROM cron_jobs WHERE service_id = ?`, in.Name, r.id).Scan(&n, &taken); err != nil {
@@ -415,6 +421,9 @@ func (d *svcDeps) cronUpdate(ctx context.Context, c actions.Call, in CronUpdateI
 		if err := d.commandGate(ctx, tx, c, r.id); err != nil {
 			return err
 		}
+		if err := accessGate(ctx, tx, c, r.id, d.Now()); err != nil {
+			return err
+		}
 		if name != in.Name {
 			if _, err := cronID(ctx, tx, r.id, name); err == nil {
 				return actions.Conflict("%s already has a job named %q", in.Service, name)
@@ -468,7 +477,7 @@ func (d *svcDeps) cronRemove(ctx context.Context, in CronRefIn) (CronRemoveOut, 
 	return CronRemoveOut{Removed: true}, nil
 }
 
-func (d *svcDeps) cronRun(ctx context.Context, in CronRefIn) (CronOut, error) {
+func (d *svcDeps) cronRun(ctx context.Context, c actions.Call, in CronRefIn) (CronOut, error) {
 	r, err := d.load(ctx, d.DB.R, in.Service)
 	if err != nil {
 		return CronOut{}, err
@@ -483,6 +492,9 @@ func (d *svcDeps) cronRun(ctx context.Context, in CronRefIn) (CronOut, error) {
 		return CronOut{}, actions.Conflict("%s has no live version to run it in; deploy it first", in.Service)
 	}
 	if err := d.tasksGate(ctx, r.id); err != nil {
+		return CronOut{}, err
+	}
+	if err := accessGate(ctx, d.DB.R, c, r.id, d.Now()); err != nil {
 		return CronOut{}, err
 	}
 	j, err := scanCronJob(d.DB.R.QueryRowContext(ctx, `SELECT `+cronJobCols+` FROM cron_jobs c WHERE c.service_id = ? AND c.name = ?`, r.id, in.Name))
@@ -580,7 +592,7 @@ func registerCronActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[CronRefIn, CronOut]{
 		Name: "cron.run", Summary: "Run a scheduled job now, beside its schedule. Refused while it is running.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: CronRefIn.target,
-		Execute: func(ctx context.Context, _ actions.Call, in CronRefIn) (CronOut, error) { return d.cronRun(ctx, in) },
+		Execute: func(ctx context.Context, c actions.Call, in CronRefIn) (CronOut, error) { return d.cronRun(ctx, c, in) },
 	})
 	actions.Register(r, actions.Def[CronRefIn, CronOut]{
 		Name: "cron.stop", Summary: "Stop the run of a scheduled job that is going now. Its schedule stays.",

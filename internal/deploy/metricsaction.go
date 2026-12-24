@@ -114,6 +114,9 @@ func RegisterMetricsActions(r *actions.Registry, d MetricsDeps) {
 				// "no samples" must never read as zero (plan 0031 D6).
 				return MetricsOut{}, actions.Conflict("metrics are not available for servers other than this one yet (%s runs on %s)", project+"/"+name, server.String)
 			}
+			if err := refuseStatic(ctx, d.DB.R, id); err != nil {
+				return MetricsOut{}, err
+			}
 			rng := in.Range
 			if rng == "" {
 				rng = "1h"

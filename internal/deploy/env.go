@@ -418,6 +418,9 @@ func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvS
 			out.Version, out.Applied, out.Notice = st.curNumber, st.applied(), "No changes."
 			return nil
 		}
+		if err := accessGate(ctx, tx, c, st.id, e.Now()); err != nil {
+			return err
+		}
 		// Rule 2: it equals the live deploy's version (or the live deploy has no
 		// variables and the set is empty): point back at it, write no version.
 		if st.hasActive && st.liveID != st.curID {

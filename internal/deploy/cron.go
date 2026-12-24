@@ -512,6 +512,7 @@ func (c *Cron) startOn(ctx context.Context, srv Server, id int64, s *taskSpec) (
 		return failed("Docker did not answer")
 	}
 	s.In.Subnet, s.In.Instance = subnet.String(), rr.cfg.Instance
+	s.In.NoRaw = rr.dropsNetRaw()
 	s.In.Network, s.In.ProjectNetwork = policy.AppNetworkName(rr.cfg.Instance), rr.cfg.Projects != nil
 	for i, m := range s.In.Mounts {
 		if m.Type == policy.MountVolume {

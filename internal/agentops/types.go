@@ -316,6 +316,11 @@ type Route struct {
 	Port     int    `json:"port"`
 	Upstream string `json:"upstream,omitempty"`
 	Page     string `json:"page,omitempty"`
+	// Site, Pool and ApplyArgs.Pools are plan 0043's. Pool is the index in Pools of the
+	// addresses to share requests between (Upstream stays the first); nil: only Upstream.
+	// An agent without instances/1 gets neither Pools nor Pool.
+	Site *proxyspec.SiteRef `json:"site,omitempty"`
+	Pool *int               `json:"pool,omitempty"`
 	// Rules is the 1-based place of the app's site rules in ApplyArgs.Rules; 0: none.
 	Rules int `json:"rules,omitempty"`
 	// Guard is the service whose protection applies (plan 0040); 0: none. Closed: that policy
@@ -328,6 +333,8 @@ type Route struct {
 // ApplyArgs is the proxy_apply request: the complete route list.
 type ApplyArgs struct {
 	Routes []Route `json:"routes"`
+	// Pools are the address lists that a route or a domain names (plan 0043).
+	Pools [][]string `json:"pools,omitempty"`
 	// RetryFailed asks the agent to try again the ports it could not bind. Without
 	// it a route change that keeps the same set of ports (plus the failed ones)
 	// swaps the agent's route table and loads nothing (plan 0004 step 6b). Additive:
@@ -369,6 +376,9 @@ type DomainSpec struct {
 	Page     string `json:"page,omitempty"`
 	Test     bool   `json:"test,omitempty"`
 	Paused   bool   `json:"paused,omitempty"`
+	// As in Route.
+	Site *proxyspec.SiteRef `json:"site,omitempty"`
+	Pool *int               `json:"pool,omitempty"`
 	// Rules is as in Route. Redirect sends the whole name to another one instead.
 	Rules    int                     `json:"rules,omitempty"`
 	Redirect *proxyspec.HostRedirect `json:"redirect,omitempty"`
