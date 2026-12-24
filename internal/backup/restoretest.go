@@ -47,6 +47,8 @@ const (
 // restoreTestLimit is RestoreTestLimit (a variable so a test can shorten it).
 var restoreTestLimit = RestoreTestLimit
 
+const tryLimit = agent.BackupOpTimeout
+
 // RestoreTestOut is one restore test.
 type RestoreTestOut struct {
 	ID         int64  `json:"id"`
@@ -207,7 +209,11 @@ func (r *Runner) runTest(ctx context.Context, job int64) (testOut, error) {
 		return testOut{}, err
 	}
 	id, _ := res.LastInsertId()
-	tctx, cancel := context.WithTimeout(ctx, restoreTestLimit)
+	limit, shown := restoreTestLimit, RestoreTestLimit
+	if p.Version != "" { // a try of an upgrade must be able to pass for any database that can be upgraded
+		limit, shown = tryLimit, tryLimit
+	}
+	tctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	detail, err := r.testRestore(tctx, id, p, info)
 	switch {
@@ -220,7 +226,7 @@ func (r *Runner) runTest(ctx context.Context, job int64) (testOut, error) {
 			detail = cc.Reason
 		}
 	case tctx.Err() != nil:
-		detail = fmt.Sprintf("it took longer than %d minutes", int(RestoreTestLimit.Minutes()))
+		detail = fmt.Sprintf("it took longer than %d minutes", int(shown.Minutes()))
 		err = errors.New(detail)
 	default:
 		detail = err.Error()
@@ -322,13 +328,21 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 		// A raised limit is what its data was loaded under.
 		mem = max(mem, int(limitMB.Int64)+256)
 	}
+	if p.Version != "" && limitMB.Int64 > 0 {
+		// The upgrade loads under the service's own limit: a try must not have more.
+		mem = min(mem, int(limitMB.Int64))
+	}
 	if d.MemAvailable == nil {
 		return "", memUnknown()
 	}
 	if free, ok := d.MemAvailable(); !ok {
 		return "", memUnknown()
 	} else if need := uint64(mem) + restoreTestMemReserveMB; free>>20 < need {
-		return "", notRunf("not enough free memory: the test needs %d MB (%d MB of them stay free for everything else) and %d MB are free", need, restoreTestMemReserveMB, free>>20)
+		hint := ""
+		if p.Version != "" && info.Engine == databases.MySQL {
+			hint = ". On a 1 GB server a MySQL try beside the running database usually cannot start: upgrade with skip_try"
+		}
+		return "", notRunf("not enough free memory: the test needs %d MB (%d MB of them stay free for everything else) and %d MB are free%s", need, restoreTestMemReserveMB, free>>20, hint)
 	}
 	t, err := d.targetOf(ctx, p.Backup)
 	if err != nil {
@@ -471,11 +485,16 @@ func (d *Deps) settleTests(ctx context.Context, since time.Time) {
 	}
 }
 
-// lastTest is the newest restore test of a database, nil when there was none.
+// lastTest is the newest restore test of a database, nil when there was none. A try of an
+// upgrade is not one: upgrade_check reports it.
 func (d *Deps) lastTest(ctx context.Context, service int64) (*RestoreTestOut, error) {
+	return d.newestTest(ctx, `engine_version IS NULL`, service)
+}
+
+func (d *Deps) newestTest(ctx context.Context, where string, service int64, args ...any) (*RestoreTestOut, error) {
 	var t RestoreTestOut
 	err := d.DB.R.QueryRowContext(ctx, `SELECT id, COALESCE(backup_id, 0), state, COALESCE(detail, ''), started_at, COALESCE(finished_at, '')
-		FROM restore_tests WHERE service_id = ? AND engine_version IS NULL ORDER BY id DESC LIMIT 1`, service).Scan(&t.ID, &t.Backup, &t.State, &t.Detail, &t.StartedAt, &t.FinishedAt)
+		FROM restore_tests WHERE service_id = ? AND `+where+` ORDER BY id DESC LIMIT 1`, append([]any{service}, args...)...).Scan(&t.ID, &t.Backup, &t.State, &t.Detail, &t.StartedAt, &t.FinishedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

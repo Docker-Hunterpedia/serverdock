@@ -9,6 +9,8 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream/s3test"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
@@ -24,6 +26,9 @@ type convertOps struct {
 	loads   []agentops.ConvertLoadArgs
 
 	passwords []agentops.DBSetPasswordArgs
+	dumps     []agentops.ConvertDumpArgs
+	onDump    func(key string) // what a copy leaves at the target
+	bucket    *s3test.Fake
 }
 
 func (f *convertOps) do(name string) error {
@@ -55,6 +60,10 @@ func (f *convertOps) ConvertDump(_ context.Context, a agentops.ConvertDumpArgs) 
 	if err := a.Check(); err != nil {
 		return agentops.ConvertDumpResult{}, err
 	}
+	f.dumps = append(f.dumps, a)
+	if f.onDump != nil {
+		f.onDump(a.Key)
+	}
 	return agentops.ConvertDumpResult{Compare: oldCompare, Backup: agentops.BackupResult{DumpBytes: 10, DumpSHA256: strings.Repeat("2", 64), RawBytes: 20, StoredBytes: 30}}, f.do("dump")
 }
 
@@ -84,8 +93,8 @@ func (f *convertOps) ConvertEnd(_ context.Context, a agentops.ConvertEndArgs) (a
 func convertRig(t *testing.T) (*rig, *convertOps, deploy.DataDeploy) {
 	t.Helper()
 	g, up, _ := upgradeRig(t)
-	g.bucketTarget()
-	ops := &convertOps{upgradeOps: up, compare: oldCompare}
+	bucket := g.bucketTarget()
+	ops := &convertOps{upgradeOps: up, compare: oldCompare, bucket: bucket}
 	g.deps.Ops = ops
 	for _, q := range []string{
 		`UPDATE deploys SET image_id = 'sha256:` + strings.Repeat("a", 64) + `' WHERE id = 7 AND image_id IS NULL`,
@@ -171,6 +180,9 @@ func TestConvertRefusesAChangedDatabase(t *testing.T) {
 		"another version": func(dd *deploy.DataDeploy) { dd.Snapshot.Switch.FromVersion = "16" },
 		"another image":   func(dd *deploy.DataDeploy) { dd.Snapshot.ImageRef = "postgres:18-alpine" },
 		"not an upgrade":  func(dd *deploy.DataDeploy) { dd.Snapshot.Switch.Reason = deploy.SwitchUndo },
+		"PGDATA": func(dd *deploy.DataDeploy) {
+			dd.Input.Env = append(dd.Input.Env, policy.EnvVar{Name: "PGDATA", Value: "/var/lib/postgresql/data"})
+		},
 	} {
 		g, ops, dd := convertRig(t)
 		change(&dd)
@@ -200,5 +212,31 @@ func TestCleanSparesTakesAFillingRowWithoutAJob(t *testing.T) {
 	}
 	if got := g.column(`SELECT group_concat(part, ' ') FROM (SELECT part FROM spare_volumes ORDER BY part)`); got != "bbbbbbbb cccccccc dddddddd" {
 		t.Error(got)
+	}
+}
+
+// A copy that failed its check is not left at the target, and the upload was sized from the
+// last copy, or for the largest there is.
+func TestConvertDeletesACopyThatFailed(t *testing.T) {
+	for _, earlier := range []bool{true, false} {
+		g, ops, dd := convertRig(t)
+		bucket := ops.bucket
+		if !earlier {
+			g.st.W.Exec(`UPDATE backups SET state = 'failed'`)
+		}
+		ops.fail = "dump"
+		ops.onDump = func(key string) { bucket.Lock(); bucket.Objects[key] = []byte("x"); bucket.Unlock() }
+		if (&Runner{d: g.deps}).Convert(context.Background(), dd) == nil {
+			t.Fatal("no error")
+		}
+		bucket.Lock()
+		_, there := bucket.Objects[ops.dumps[0].Key]
+		bucket.Unlock()
+		if there {
+			t.Error("the object is left")
+		}
+		if e := ops.dumps[0].Estimate; e <= 0 || (e == stream.MaxCopy) == earlier {
+			t.Error("the estimate", earlier, e)
+		}
 	}
 }

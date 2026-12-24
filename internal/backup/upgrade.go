@@ -46,14 +46,17 @@ func (in UpgradeCheckIn) Validate() error {
 
 // UpgradeCheckOut is the output of databases.upgrade_check.
 type UpgradeCheckOut struct {
-	Service string `json:"service"`
-	From    string `json:"from"`
-	To      string `json:"to"`
-	Image   string `json:"image" doc:"the image of the new version"`
+	Service string   `json:"service"`
+	From    string   `json:"from"`
+	To      string   `json:"to"`
+	Image   string   `json:"image" doc:"the image of the new version"`
+	Facts   []string `json:"facts" doc:"what holds for every upgrade: downtime, the kept volume, what a failed one does"`
 	// Problems stop the upgrade; an empty list means it can be tried.
-	Problems []string `json:"problems"`
-	Losses   []string `json:"losses" doc:"what would not come along; databases.upgrade needs every line in acknowledged"`
-	TriedAt  string   `json:"tried_at,omitempty" doc:"when a try of this version last passed, within the last 7 days"`
+	Problems []string        `json:"problems"`
+	Losses   []string        `json:"losses" doc:"what would not come along; databases.upgrade needs every line in acknowledged"`
+	Notes    []string        `json:"notes,omitempty" doc:"what the check could not find out; nothing here stops the upgrade"`
+	TriedAt  string          `json:"tried_at,omitempty" doc:"when a try of this version last passed, within the last 7 days"`
+	Try      *RestoreTestOut `json:"try,omitempty" doc:"the newest try of this version, whatever its state; absent: never tried"`
 }
 
 func (d *Deps) upgradeOps() (UpgradeOps, error) {
@@ -135,7 +138,7 @@ func (d *Deps) upgradeCheck(ctx context.Context, in UpgradeCheckIn) (UpgradeChec
 	if err != nil {
 		return out, err
 	}
-	out = UpgradeCheckOut{Service: in.Service, From: from.Version, To: to.Version, Image: to.Image, Problems: []string{}, Losses: []string{}}
+	out = UpgradeCheckOut{Service: in.Service, From: from.Version, To: to.Version, Image: to.Image, Problems: []string{}, Losses: []string{}, Facts: deploy.UpgradeFacts(from.Version)}
 	problem := func(format string, a ...any) {
 		out.Problems = append(out.Problems, agent.CleanText(fmt.Sprintf(format, a...), 300))
 	}
@@ -151,6 +154,8 @@ func (d *Deps) upgradeCheck(ctx context.Context, in UpgradeCheckIn) (UpgradeChec
 		problem("the database has no live version: deploy it first")
 	case err != nil:
 		return out, actions.Conflict("the database's variables cannot be read")
+	case deploy.CheckPGData(info.Engine, live.Env) != nil:
+		problem("%s", deploy.CheckPGData(info.Engine, live.Env))
 	case imageRef.String != from.Image:
 		problem("it runs %s: only ServerDock's own image of version %s (%s) can be upgraded", imageRef.String, from.Version, from.Image)
 	default:
@@ -167,6 +172,9 @@ func (d *Deps) upgradeCheck(ctx context.Context, in UpgradeCheckIn) (UpgradeChec
 			problem("the stored password does not work: %s", res.Detail)
 		default:
 			out.Losses = databases.Losses(res)
+			for _, b := range res.Blockers {
+				problem("the function %s belongs to another role than the database's user: loading the data would run its code with all rights. Read it, then change its owner (ALTER FUNCTION ... OWNER TO) or drop it", b)
+			}
 		}
 	}
 
@@ -177,13 +185,19 @@ func (d *Deps) upgradeCheck(ctx context.Context, in UpgradeCheckIn) (UpgradeChec
 	if p := d.targetAnswers(ctx, info.ServiceID); p != "" {
 		problem("%s", p)
 	}
+	if size == 0 {
+		out.Notes = append(out.Notes, "the size of the data is not known, as there is no verified backup: whether the disk is large enough shows only during the upgrade")
+	}
 	// The dump is loaded into a second copy of the data, beside the old one.
 	if si, _, err := ops.ServerInfo(ctx); err != nil || si.DockerRootFreeBytes == agent.FreeUnknown {
 		problem("the free disk space of Docker cannot be read")
-	} else if need := size*agentops.RestoreTestDiskFactor + agentops.MinFreeBytes; si.DockerRootFreeBytes < need {
+	} else if need := size*agentops.DiskFactor(info.Engine) + agentops.MinFreeBytes; si.DockerRootFreeBytes < need {
 		problem("not enough disk space: about %d MB are needed for the new copy of the data and %d MB are free", need>>20, si.DockerRootFreeBytes>>20)
 	}
 	if out.TriedAt, err = d.triedAt(ctx, info.ServiceID, to.Version); err != nil {
+		return out, err
+	}
+	if out.Try, err = d.newestTest(ctx, `engine_version = ?`, info.ServiceID, to.Version); err != nil {
 		return out, err
 	}
 	return out, nil
@@ -263,7 +277,7 @@ func (d *Deps) queueTry(ctx context.Context, c actions.Call, in UpgradeCheckIn) 
 	}
 	payload, _ := json.Marshal(jobs.RestoreTestPayload{Service: info.ServiceID, Backup: backup, Version: to.Version})
 	job, err := d.Jobs.Enqueue(ctx, jobs.NewJob{Kind: jobs.KindRestoreTest, LockKey: jobs.RestoreTestLockKey, Actor: jobs.ActorOf(c.Actor),
-		Payload: payload, TimeoutS: jobs.RestoreTestJobTimeoutS})
+		Payload: payload, TimeoutS: jobs.BackupJobTimeoutS})
 	if err != nil {
 		return QueuedOut{}, err
 	}

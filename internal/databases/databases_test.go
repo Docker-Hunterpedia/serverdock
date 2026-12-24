@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -229,5 +230,78 @@ func TestDeployKnowsThePasswordVariables(t *testing.T) {
 		if strings.Join(got, ",") != strings.Join(want, ",") {
 			t.Errorf("%s: deploy.DatabasePasswords = %v, the template has %v", engine, got, want)
 		}
+	}
+}
+
+// The way back comes with what a person reads before taking it.
+func TestListSaysWhatAnUndoBringsBack(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.call(admin(), "databases.create", map[string]any{"project": "shop", "name": "pg", "engine": Postgres, "deploy": true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`UPDATE databases SET engine_version = '18'`,
+		`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, engine_version, created_at, since) SELECT service_id, 'data', '', 'kept', 'upgrade', '/x', '17', 'x', 'x' FROM databases`,
+		`INSERT INTO volume_switches(service_id, volume, reason, from_part, to_part, from_target, to_target, from_image, to_image, from_version, to_version, deploy_id, created_at)
+			SELECT service_id, 'data', 'upgrade', '', '0a1b2c3d', '/x', '/y', 'a', 'b', '17', '18', (SELECT max(id) FROM deploys), '2026-01-03T10:00:00.000Z' FROM databases`,
+	} {
+		if _, err := g.st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := g.call(admin(), "databases.list", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := out.(ListOut).Databases[0]
+	if d.UndoTo != "17" || !slices.Equal(d.UndoNotes, deploy.SwitchNotes(Postgres, d.UndoSince, "18", "17")) || !strings.Contains(d.UndoNotes[0], "since 2026-01-03") {
+		t.Fatalf("%+v", d)
+	}
+}
+
+// After a reload the list still says that an upgrade goes on and which deploy it is, offers
+// nothing else meanwhile, and says when the last try of the next version did not pass.
+func TestListShowsARunningUpgradeAndAFailedTry(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.call(admin(), "databases.create", map[string]any{"project": "shop", "name": "pg", "engine": Postgres, "deploy": true}); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := g.st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func() Out {
+		t.Helper()
+		out, err := g.call(admin(), "databases.list", map[string]any{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(ListOut).Databases[0]
+	}
+	exec(`UPDATE databases SET engine_version = '17'`)
+	exec(`INSERT INTO restore_tests(service_id, state, started_at, finished_at, detail, engine_version) SELECT service_id, 'failed', 'x', 'y', 'it did not load', '18' FROM databases`)
+	if d := list(); d.UpgradeTo != "18" || d.Upgrade != nil || d.TryFailed == nil || *d.TryFailed != (FailedTry{Version: "18", State: "failed", Detail: "it did not load", FinishedAt: "y"}) {
+		t.Fatalf("%+v %+v", d, d.TryFailed)
+	}
+	exec(`UPDATE restore_tests SET state = 'passed'`)
+	if d := list(); d.TryFailed != nil {
+		t.Fatalf("%+v", d.TryFailed)
+	}
+	exec(`INSERT INTO jobs(id, kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
+		VALUES (500, 'data_deploy', 'service:x', 'queued', 'user', '1', '{}', 'x', '{}', 'x', 60, 'x')`)
+	exec(`INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, job_id)
+		SELECT service_id, 9, kind, json_set(snapshot_json, '$.switch', json('{"reason":"upgrade","volume":"data","from_version":"17","to_version":"18"}')), 'queued', actor_kind, actor_id, created_at, 500
+		FROM deploys ORDER BY id DESC LIMIT 1`)
+	for state, want := range map[string]string{"queued": "waiting", "running": "running"} {
+		exec(`UPDATE jobs SET state = '` + state + `' WHERE id = 500`)
+		if d := list(); d.UpgradeTo != "" || d.Upgrade == nil || *d.Upgrade != (RunningUpgrade{Kind: "upgrade", State: want, Version: "18", Deploy: 9}) {
+			t.Fatalf("%+v %+v", d, d.Upgrade)
+		}
+	}
+	exec(`UPDATE jobs SET state = 'succeeded' WHERE id = 500`)
+	if d := list(); d.Upgrade != nil {
+		t.Fatalf("%+v", d.Upgrade)
 	}
 }

@@ -82,8 +82,11 @@ func keepSet(ctx context.Context, q keepQuerier) (KeepSet, error) {
 		return nil, err
 	}
 	// The image that goes with a kept volume: the way back needs both.
-	if err := scanPairs(ctx, q, `SELECT w.from_image, w.service_id FROM volume_switches w
+	// from_image is a reference: the id is that of the newest live version that had it.
+	if err := scanPairs(ctx, q, `SELECT d.image_id, w.service_id FROM volume_switches w
 			JOIN spare_volumes x ON x.service_id = w.service_id AND x.volume = w.volume AND x.part = w.from_part
+			JOIN deploys d ON d.id = (SELECT id FROM deploys WHERE service_id = w.service_id AND committed_at IS NOT NULL AND image_id IS NOT NULL
+				AND json_extract(snapshot_json, '$.image_ref') = w.from_image ORDER BY id DESC LIMIT 1)
 			WHERE w.from_image <> '' AND w.service_id IN `+localServicesSQL, func(id string, _ int64) { ks.at(id).Volume = true }); err != nil {
 		return nil, err
 	}

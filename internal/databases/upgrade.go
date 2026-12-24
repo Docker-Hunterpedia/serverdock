@@ -40,7 +40,7 @@ func Losses(r agentops.DBCheckResult) []string {
 	for _, l := range []struct {
 		what  string
 		names []string
-	}{{"database", r.Databases}, {"user or role", r.Roles}, {"grant", r.Grants}, {"server setting", r.Settings}, {"definer other than the service's user", r.Definers}} {
+	}{{"database", r.Databases}, {"user or role", r.Roles}, {"grant", r.Grants}, {"server setting", r.Settings}, {"definer other than the service's user", r.Definers}, {"SECURITY DEFINER function, which runs with all rights after the upgrade and which everyone may call", r.SecurityDefiners}} {
 		for _, n := range l.names {
 			out = append(out, l.what+": "+n)
 		}

@@ -109,7 +109,7 @@ func TestIntegrationConvertHelpers(t *testing.T) {
 		{engine: "postgres", from: "17", to: "17", oldImage: "postgres:17.6-alpine", newImage: "postgres:17.6-alpine", dir: "/var/lib/postgresql/data",
 			env: []string{"POSTGRES_USER=app", "POSTGRES_PASSWORD=" + convertPassword, "POSTGRES_DB=app"}, dumpEnv: []string{"PGPASSWORD=" + convertPassword},
 			ready:   `pg_isready -q -h 127.0.0.1`,
-			seed:    `psql -v ON_ERROR_STOP=1 -U app -d app -c 'CREATE TABLE "A|b"(x int); INSERT INTO "A|b" SELECT generate_series(1,100); CREATE SCHEMA s; CREATE TABLE s.p(k int) PARTITION BY LIST (k); CREATE TABLE s.p1 PARTITION OF s.p FOR VALUES IN (1); INSERT INTO s.p VALUES (1),(1)'`,
+			seed:    `psql -v ON_ERROR_STOP=1 -U app -d app -c 'CREATE TABLE "A|b"(x int); INSERT INTO "A|b" SELECT generate_series(1,100); CREATE SCHEMA s; CREATE TABLE s.p(k int) PARTITION BY LIST (k); CREATE TABLE s.p1 PARTITION OF s.p FOR VALUES IN (1); INSERT INTO s.p VALUES (1),(1)' -c "ALTER ROLE app SET statement_timeout = '1ms'"`,
 			dump:    []string{"pg_dump", "-Fc", "-U", "app", "-d", "app"},
 			restore: agentops.PostgresEmptyLoadCmd("app", "app"), items: 3, rows: 102},
 		{engine: "mysql", from: "8.4", to: "9.7", oldImage: "mysql:8.4.6", newImage: "mysql:9.7", dir: "/var/lib/mysql",
@@ -179,6 +179,22 @@ func TestIntegrationConvertHelpers(t *testing.T) {
 				t.Fatalf("new %+v, old %+v", got, old.Compare)
 			}
 			end()
+			// Each volume says which version it holds.
+			// Redis has not rewritten its file yet, so the new one still says the old version.
+			toSays := c.to
+			if c.engine == "redis" {
+				toSays = c.from
+			}
+			for part, want := range map[string]string{"old": c.from, "new": toSays} {
+				out, err := r.call(agent.OpVolumeVersion, map[string]any{"service": 7, "volume": r.volume(part), "engine": c.engine, "version": c.from,
+					"image": docker(t, "image", "inspect", "-f", "{{.Id}}", c.newImage)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := out.(agentops.VolumeVersionResult).Version; got != want && !strings.HasPrefix(got, want+".") {
+					t.Errorf("the %s volume says %q, want %s", part, got, want)
+				}
+			}
 		})
 	}
 }

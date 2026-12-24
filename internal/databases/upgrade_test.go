@@ -28,3 +28,11 @@ func TestLosses(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// A function that runs with its owner's rights gets a line that says what becomes of it.
+func TestLossesNameSecurityDefiners(t *testing.T) {
+	got := Losses(agentops.DBCheckResult{SecurityDefiners: []string{"adminonly()"}})
+	if len(got) != 1 || !strings.Contains(got[0], "runs with all rights") || !strings.HasSuffix(got[0], ": adminonly()") {
+		t.Fatal(got)
+	}
+}

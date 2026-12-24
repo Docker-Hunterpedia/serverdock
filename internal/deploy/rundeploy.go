@@ -134,6 +134,8 @@ type RunnerOps interface {
 	VolumeRemove(ctx context.Context, name string, service int64) error
 	// VolumeMustExist is for a volume with a part (plan 0042): it is never created here.
 	VolumeMustExist(ctx context.Context, name string, service int64) error
+	// DBCheck signs in to a database over the network (checkOpen).
+	DBCheck(ctx context.Context, a agentops.DBCheckArgs) (agentops.DBCheckResult, error)
 	// TaskOps are the commands around a deploy and the scheduled jobs (plan 0037).
 	TaskOps
 }
@@ -536,6 +538,11 @@ func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
 			// A dump and a load take as long as the data needs: the job's limit holds, not
 			// the one of the steps before a switch.
 			if f := rn.convert(pctx); f != nil {
+				return f
+			}
+			// Docker would make an empty volume for a container that names a missing one.
+			sw := rn.snap.Switch
+			if f := rn.ensureVolume(pctx, sw.Volume, sw.ToPart, volumeName(rn.r.cfg.Instance, rn.svc.id, sw.Volume, sw.ToPart)); f != nil {
 				return f
 			}
 		} else if h := rn.r.cfg.Hooks; h.BeforeStart != nil {
@@ -1063,7 +1070,7 @@ func (rn *run) check(ctx context.Context) *failure {
 		return f
 	}
 
-	if f := rn.checkData(ctx); f != nil { // before any volume is looked at or made
+	if f := rn.checkData(ctx, RunImage{ID: rn.imageID, Engines: info.Engines}); f != nil { // before any volume is looked at or made
 		return f
 	}
 
@@ -1295,6 +1302,9 @@ func (rn *run) start(ctx context.Context) *failure {
 		if f := rn.createWithFiles(ctx); f != nil {
 			return f
 		}
+	}
+	if f := rn.keepNewData(ctx); f != nil {
+		return f
 	}
 	if err := rn.r.cfg.Ops.ContainerStart(ctx, rn.cid); err != nil {
 		rn.op(ctx, err)
@@ -1838,6 +1848,15 @@ func (rn *run) recordFinal(ctx context.Context, f *failure) {
 		}
 		// Only a row that is still live: an end state the queue wrote (a cancel, a
 		// supersede of a queued deploy) is not rewritten.
+		if sw := rn.snap.Switch; sw != nil && sw.Reason == SwitchUpgrade {
+			var ran bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE job_id = ? AND state = 'ready' AND reason = 'upgrade')`, rn.job.ID).Scan(&ran); err != nil {
+				return err
+			}
+			if ran {
+				msg = newDataNote + "; " + msg
+			}
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE deploys SET status = ?, reason_code = ?, reason = ?, app_safe = ?, superseded_by = COALESCE(?, superseded_by),
 			finished_at = ? WHERE id = ? AND status IN ('queued', 'running')`, status, f.code, agent.CleanText(msg, agent.MaxReasonText), safe, by, rn.now(), rn.deploy)
 		if err != nil {

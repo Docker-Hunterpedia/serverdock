@@ -12,6 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // The upgrade of a database to its next major version and the way back (plan 0042, D). Both are
@@ -171,7 +172,7 @@ func (d *Deps) queueUpgrade(ctx context.Context, c actions.Call, in UpgradeIn) (
 		return UpgradeOut{}, err
 	}
 	out, err := d.queueSwitched(ctx, c, in.Service, info.ServiceID, live, raw, sw, nil)
-	out.Note = "The database is down until the deploy has ended. The volume of version " + from.Version + " is kept."
+	out.Note = strings.Join(deploy.UpgradeFacts(from.Version), " ")
 	return out, err
 }
 
@@ -187,6 +188,12 @@ func (d *Deps) queueUndo(ctx context.Context, c actions.Call, in UpgradeCheckIn)
 	defer unlock()
 	if err := d.idle(ctx, info.ServiceID); err != nil {
 		return UpgradeOut{}, err
+	}
+	// The password step and the way back look where the image puts the data.
+	if live, err := deploy.Live(ctx, d.DB, d.Box, info.ServiceID); err == nil {
+		if err := deploy.CheckPGData(info.Engine, live.Env); err != nil {
+			return UpgradeOut{}, actions.Conflict("%s", err)
+		}
 	}
 	var version sql.NullString
 	if err := d.DB.R.QueryRowContext(ctx, `SELECT engine_version FROM databases WHERE service_id = ?`, info.ServiceID).Scan(&version); err != nil {
@@ -211,8 +218,8 @@ func (d *Deps) queueUndo(ctx context.Context, c actions.Call, in UpgradeCheckIn)
 		QueryRowContext(context.Context, string, ...any) *sql.Row
 	}) error {
 		var n int
-		if err := q.QueryRowContext(ctx, `SELECT count(*) FROM spare_volumes WHERE service_id = ? AND volume = ? AND part = ? AND state IN ('ready', 'kept')`,
-			info.ServiceID, volume, otherPart).Scan(&n); err != nil {
+		if err := q.QueryRowContext(ctx, `SELECT count(*) FROM spare_volumes WHERE service_id = ? AND volume = ? AND part = ? AND state IN ('ready', 'kept') AND error IS NOT ? AND error IS NOT ?`,
+			info.ServiceID, volume, otherPart, store.VolumeBeingRemoved, store.VolumeWasFilling).Scan(&n); err != nil {
 			return err
 		}
 		if n != 1 || name != volume {
@@ -224,12 +231,10 @@ func (d *Deps) queueUndo(ctx context.Context, c actions.Call, in UpgradeCheckIn)
 		return UpgradeOut{}, err
 	}
 	var imageID, digest sql.NullString
-	err = d.DB.R.QueryRowContext(ctx, `SELECT image_id, repo_digest FROM deploys WHERE service_id = ? AND status = 'succeeded' AND image_id IS NOT NULL
+	err = d.DB.R.QueryRowContext(ctx, `SELECT image_id, repo_digest FROM deploys WHERE service_id = ? AND committed_at IS NOT NULL AND image_id IS NOT NULL
 		AND json_extract(snapshot_json, '$.image_ref') = ? ORDER BY id DESC LIMIT 1`, info.ServiceID, otherImage).Scan(&imageID, &digest)
-	if errors.Is(err, sql.ErrNoRows) {
-		return UpgradeOut{}, actions.Conflict("the image of version %s is not recorded any more", otherVersion)
-	}
-	if err != nil {
+	// With no such row left (old deploys are pruned) the exact tag is pulled, as an upgrade does.
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return UpgradeOut{}, err
 	}
 	sw := deploy.DataSwitch{Reason: deploy.SwitchUndo, Volume: volume, FromPart: part, ToPart: otherPart, FromVersion: version.String, ToVersion: otherVersion}
@@ -241,6 +246,6 @@ func (d *Deps) queueUndo(ctx context.Context, c actions.Call, in UpgradeCheckIn)
 		return UpgradeOut{}, err
 	}
 	out, err := d.queueSwitched(ctx, c, in.Service, info.ServiceID, live, raw, sw, func(ctx context.Context, tx *sql.Tx) error { return kept(ctx, tx) })
-	out.Note = "Everything written since " + at[:min(10, len(at))] + " is in the volume of version " + version.String + ", which is kept, not in that of version " + otherVersion + ". " + deploy.PasswordNote
+	out.Note = strings.Join(deploy.SwitchNotes(info.Engine, at, version.String, otherVersion), " ")
 	return out, err
 }

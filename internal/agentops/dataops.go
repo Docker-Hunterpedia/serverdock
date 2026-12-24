@@ -26,6 +26,7 @@ import (
 var dataOps = []string{
 	agent.OpVolumeOut, agent.OpVolumeIn, agent.OpDBReady, agent.OpDBSetPassword, agent.OpDBScramSecret,
 	agent.OpConvertStart, agent.OpConvertDump, agent.OpConvertLoad, agent.OpConvertEnd, agent.OpDBCheck,
+	agent.OpVolumeVersion,
 }
 
 // Bounds of the ops' fields.
@@ -374,7 +375,11 @@ type DBCheckResult struct {
 	Roles     []string `json:"roles,omitempty"`
 	Grants    []string `json:"grants,omitempty"`
 	Settings  []string `json:"settings,omitempty"` // changed by ALTER SYSTEM, ALTER DATABASE/ROLE or SET PERSIST
-	Definers  []string `json:"definers,omitempty"` // views, routines and events of another definer
+	Definers  []string `json:"definers,omitempty"` // views, routines, triggers and events of another definer
+	// Blockers is code of Postgres that another role owns: it stops an upgrade.
+	Blockers []string `json:"blockers,omitempty"`
+	// SecurityDefiners are the service user's own functions that run with their owner's rights.
+	SecurityDefiners []string `json:"security_definers,omitempty"`
 	// Truncated says a list had more than MaxCheckItems entries: what is shown is not all.
 	Truncated      bool `json:"truncated,omitempty"`
 	MaxConnections int  `json:"max_connections,omitempty"` // Postgres
@@ -383,7 +388,7 @@ type DBCheckResult struct {
 // clean cuts the lists to their bounds and cleans the names.
 func (r *DBCheckResult) clean() {
 	r.Detail = agent.CleanText(r.Detail, agent.MaxDetailText)
-	for _, l := range []*[]string{&r.Databases, &r.Roles, &r.Grants, &r.Settings, &r.Definers} {
+	for _, l := range []*[]string{&r.Databases, &r.Roles, &r.Grants, &r.Settings, &r.Definers, &r.Blockers, &r.SecurityDefiners} {
 		if len(*l) > MaxCheckItems {
 			*l, r.Truncated = (*l)[:MaxCheckItems], true
 		}
@@ -447,6 +452,8 @@ type ConvertDumpArgs struct {
 	DataKey Hidden[string]   `json:"data_key"`    // secret
 	Wrapped string           `json:"wrapped_key"` // the data key sealed by the master key
 	Dump    Hidden[DumpSpec] `json:"dump"`        // its environment is secret
+	// Estimate sizes the parts of an S3 upload.
+	Estimate int64 `json:"estimate,omitempty"`
 }
 
 func (a ConvertDumpArgs) wire() any {
@@ -461,7 +468,7 @@ func (a ConvertDumpArgs) wire() any {
 
 // Check validates the request.
 func (a ConvertDumpArgs) Check() error {
-	if !policy.ValidObjectID(a.Deploy) || a.Wrapped == "" || len(a.Wrapped) > 1024 {
+	if !policy.ValidObjectID(a.Deploy) || a.Wrapped == "" || len(a.Wrapped) > 1024 || a.Estimate < 0 {
 		return fmt.Errorf("%w: deploy or wrapped key", errArgs)
 	}
 	return errors.Join(checkService(a.Service), a.Target.Check(), checkObject(a.Key, a.DataKey.Get()), checkDump(a.Dump.Get()))
@@ -662,4 +669,37 @@ func (c *Client) ConvertEnd(ctx context.Context, a ConvertEndArgs) (ConvertEndRe
 	}
 	err := c.call(ctx, agent.OpConvertEnd, a, &r, nil)
 	return r, err
+}
+
+// VolumeVersionArgs reads which version of its engine a database volume holds, from the files in
+// it. Image makes the container that is read through, which is never started.
+type VolumeVersionArgs struct {
+	Service int64  `json:"service"`
+	Volume  string `json:"volume"`
+	Image   string `json:"image"`
+	Engine  string `json:"engine"`
+	Version string `json:"version"` // the recorded one, for the mount path
+}
+
+// Check validates the request.
+func (a VolumeVersionArgs) Check() error {
+	return errors.Join(checkDataVolume(a.Service, a.Volume), checkImage(a.Image), checkEngine(a.Engine), checkDataDir(a.Engine, a.Version))
+}
+
+// VolumeVersionResult is the version as the files say it ("17", "8.4.6"), "" when they do not.
+type VolumeVersionResult struct {
+	Version string `json:"version"`
+}
+
+// VolumeVersion runs volume_version.
+func (c *Client) VolumeVersion(ctx context.Context, a VolumeVersionArgs) (VolumeVersionResult, error) {
+	var r VolumeVersionResult
+	if err := a.Check(); err != nil {
+		return r, err
+	}
+	if err := c.call(ctx, agent.OpVolumeVersion, a, &r, nil); err != nil {
+		return VolumeVersionResult{}, err
+	}
+	r.Version = agent.CleanText(r.Version, 32)
+	return r, nil
 }

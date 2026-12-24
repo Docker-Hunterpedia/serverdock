@@ -71,7 +71,7 @@ func checkConvertHost(v any, exp ConvertExpect) error {
 	if !ok {
 		return errors.New("HostConfig must be an object")
 	}
-	keys := []string{"RestartPolicy", "LogConfig", "NetworkMode", "PidsLimit", "Mounts", "SecurityOpt"}
+	keys := []string{"RestartPolicy", "LogConfig", "NetworkMode", "PidsLimit", "Mounts", "SecurityOpt", "CapDrop"}
 	if exp.MemoryBytes > 0 {
 		keys = append(keys, "Memory", "MemorySwap")
 	}
@@ -107,6 +107,9 @@ func checkConvertHost(v any, exp ConvertExpect) error {
 	}
 	if so, ok := hc["SecurityOpt"].([]any); !ok || !slices.EqualFunc(so, []string{noNewPrivileges}, func(a any, b string) bool { return a == b }) {
 		return errors.New("HostConfig.SecurityOpt must be [no-new-privileges:true]")
+	}
+	if cd, ok := hc["CapDrop"].([]any); !ok || len(cd) != 1 || cd[0] != NetRaw {
+		return errors.New("HostConfig.CapDrop must be [NET_RAW]")
 	}
 	return nil
 }

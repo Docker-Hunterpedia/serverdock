@@ -91,6 +91,8 @@ func TestUpgradeCommitAndUndo(t *testing.T) {
 		}
 	}
 	dd.Snapshot.Mounts = []deploy.SnapMount{{Kind: "volume", Source: "data", Target: "/var/lib/postgresql", Part: "0123abcd"}}
+	// An image that was saved and never deployed is not the one that ran.
+	g.exec(`UPDATE services SET image_ref = 'postgres:17.99-saved-only' WHERE id = 1`)
 	commit(dd)
 	g.exec(`UPDATE services SET active_deploy_id = 9`)
 	state := func() string {
@@ -109,7 +111,8 @@ func TestUpgradeCommitAndUndo(t *testing.T) {
 	}
 	snap := g.queued()
 	if snap.Switch.Reason != deploy.SwitchUndo || snap.Switch.ToVersion != "17" || snap.Switch.ToPart != "" || snap.ImageRef != old || snap.ImageID == "" ||
-		snap.Mounts[0].Target != "/var/lib/postgresql/data" || !strings.Contains(out.Note, "since 2026-01-03") {
+		snap.Mounts[0].Target != "/var/lib/postgresql/data" || !strings.Contains(out.Note, "since 2026-01-03") ||
+		out.Note != strings.Join(deploy.SwitchNotes("postgres", "2026-01-03", "18", "17"), " ") {
 		t.Fatalf("%+v %+v %q", snap, snap.Switch, out.Note)
 	}
 	// The hook before the start sets the password in the old volume, with its version.
@@ -124,8 +127,25 @@ func TestUpgradeCommitAndUndo(t *testing.T) {
 	if err := g.deps.BeforeStart(context.Background(), dd); err == nil || ops.calls[len(ops.calls)-1] != "gone" {
 		t.Fatal(err, ops.calls)
 	}
-	g.exec(`UPDATE jobs SET state = 'failed' WHERE kind = 'data_deploy'`)
-	g.exec(`UPDATE deploys SET status = 'failed' WHERE status = 'queued'`)
+	reset := func() {
+		g.exec(`UPDATE jobs SET state = 'failed' WHERE kind = 'data_deploy'`)
+		g.exec(`UPDATE deploys SET status = 'failed' WHERE status = 'queued'`)
+	}
+	reset()
+	// Old deploys are pruned: the exact tag is pulled then, as an upgrade does.
+	g.exec(`DELETE FROM deploys WHERE id = 7`)
+	if _, err := undo(); err != nil {
+		t.Fatal(err)
+	}
+	if snap := g.queued(); snap.ImageRef != old || snap.ImageID != "" {
+		t.Fatalf("%+v", snap)
+	}
+	reset()
+	// A volume that is being removed is no way back.
+	g.exec(`UPDATE spare_volumes SET error = 'being removed'`)
+	if _, err := undo(); err == nil || !strings.Contains(err.Error(), "no way back") {
+		t.Fatal(err)
+	}
 	g.exec(`DELETE FROM spare_volumes`)
 	if _, err := undo(); err == nil || !strings.Contains(err.Error(), "no way back") {
 		t.Fatal(err)

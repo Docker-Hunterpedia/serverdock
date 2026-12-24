@@ -3,6 +3,8 @@ package backup
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
 // upgradeOps adds what an upgrade asks of the agent to the fake.
@@ -61,7 +64,7 @@ func TestUpgradeCheck(t *testing.T) {
 	g.bucketTarget()
 	ops.check.Roles = []string{"boss"}
 	out := g.upgradeCheck()
-	if out.From != "17" || out.To != "18" || out.Image != "postgres:18.7-alpine" || len(out.Problems) != 0 || out.TriedAt != "" ||
+	if out.From != "17" || out.To != "18" || out.Image != "postgres:18.7-alpine" || len(out.Facts) != 3 || !strings.Contains(out.Facts[1], "version 17 is kept") || len(out.Problems) != 0 || out.TriedAt != "" ||
 		len(out.Losses) != 1 || out.Losses[0] != "user or role: boss" {
 		t.Fatalf("%+v", out)
 	}
@@ -84,8 +87,16 @@ func TestUpgradeCheckProblems(t *testing.T) {
 		want   string
 	}{
 		"wrong password": {func(_ *rig, o *upgradeOps) { o.check = agentops.DBCheckResult{Detail: "refused"} }, "stored password does not work"},
+		"code of another role": {func(_ *rig, o *upgradeOps) {
+			o.check = agentops.DBCheckResult{OK: true, Blockers: []string{"chk(integer) (owner low)"}}
+		}, "with all rights"},
 		"disk too small": {func(_ *rig, o *upgradeOps) { o.diskFree = 1 << 20 }, "not enough disk space"},
-		"disk unknown":   {func(_ *rig, o *upgradeOps) { o.diskFree = agent.FreeUnknown }, "cannot be read"},
+		// Postgres needs eight times the dump, which three times would have let through.
+		"disk too small for the load": {func(g *rig, o *upgradeOps) {
+			g.st.W.Exec(`UPDATE backups SET raw_bytes = 1073741824 WHERE state = 'verified'`)
+			o.diskFree = 5 << 30
+		}, "not enough disk space"},
+		"disk unknown": {func(_ *rig, o *upgradeOps) { o.diskFree = agent.FreeUnknown }, "cannot be read"},
 		"not our image": {func(g *rig, _ *upgradeOps) {
 			// A later deploy of another image (a snapshot itself cannot be changed).
 			if _, err := g.st.W.Exec(`INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, committed_at)
@@ -110,6 +121,16 @@ func TestUpgradeCheckProblems(t *testing.T) {
 	}
 }
 
+// With no backup the size is unknown: the check says so and does not refuse for it.
+func TestUpgradeCheckSaysWhenTheSizeIsUnknown(t *testing.T) {
+	g, _, _ := upgradeRig(t)
+	g.bucketTarget()
+	g.st.W.Exec(`UPDATE backups SET state = 'failed'`)
+	if out := g.upgradeCheck(); len(out.Problems) != 0 || len(out.Notes) != 1 || !strings.Contains(out.Notes[0], "not known") {
+		t.Fatalf("%+v", out)
+	}
+}
+
 func TestUpgradeTry(t *testing.T) {
 	g, ops, heard := upgradeRig(t)
 	try := func() (QueuedOut, error) {
@@ -126,6 +147,11 @@ func TestUpgradeTry(t *testing.T) {
 	if _, err := try(); err == nil || !strings.Contains(err.Error(), "already queued") {
 		t.Fatal(err)
 	}
+	// A try of an upgrade has the limits of a backup and the service's memory limit.
+	if got := g.column(fmt.Sprintf(`SELECT timeout_s FROM jobs WHERE id = %d`, q.Job)); got != strconv.Itoa(jobs.BackupJobTimeoutS) {
+		t.Error("the try's job limit is", got)
+	}
+	g.st.W.Exec(`UPDATE services SET memory_mb = 128`)
 	ops.count = 3
 	if err := g.runJob(q.Job); err != nil {
 		t.Fatal(err)
@@ -134,6 +160,9 @@ func TestUpgradeTry(t *testing.T) {
 	if len(ops.pulled) != 1 || ops.pulled[0] != "postgres:18.7-alpine" || ops.starts[len(ops.starts)-1].ImageID != newImage {
 		t.Fatal(ops.pulled, ops.starts)
 	}
+	if got := ops.starts[len(ops.starts)-1].MemoryMB; got != 128 {
+		t.Error("the try's memory limit is", got)
+	}
 	// It is the upgrade's try: not the database's restore test, and no alert.
 	if l := g.lastTest(); l.State != "" || len(*heard) != 0 {
 		t.Fatal(l, *heard)
@@ -141,6 +170,19 @@ func TestUpgradeTry(t *testing.T) {
 	g.bucketTarget()
 	if at := g.upgradeCheck().TriedAt; at == "" {
 		t.Fatal("the passed try is not shown")
+	}
+	if try := g.upgradeCheck().Try; try == nil || try.State != "passed" {
+		t.Fatal("the try's result is not shown:", try)
+	}
+	// A try that did not pass is shown too, with its reason.
+	if _, err := g.st.W.Exec(`UPDATE restore_tests SET state = 'failed', detail = 'it did not load'`); err != nil {
+		t.Fatal(err)
+	}
+	if out := g.upgradeCheck(); out.Try == nil || out.Try.State != "failed" || out.Try.Detail != "it did not load" || out.TriedAt != "" {
+		t.Fatalf("%+v", out)
+	}
+	if _, err := g.st.W.Exec(`UPDATE restore_tests SET state = 'passed'`); err != nil {
+		t.Fatal(err)
 	}
 	g.now = g.now.Add(TryValid + time.Minute)
 	if at := g.upgradeCheck().TriedAt; at != "" {

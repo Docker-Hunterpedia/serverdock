@@ -57,11 +57,7 @@ func (d Dumps) Load(ctx context.Context, a BackupArgs) error {
 	if err != nil {
 		return err
 	}
-	factor := int64(RestoreTestDiskFactor)
-	if a.Dump.Engine == "postgres" {
-		factor = RestoreTestDiskFactorPostgres
-	}
-	if err := d.h.checkRestoreDisk(ctx, a.RawBytes*factor, 0); err != nil {
+	if err := d.h.checkRestoreDisk(ctx, a.RawBytes*DiskFactor(a.Dump.Engine), 0); err != nil {
 		return err
 	}
 	// When the disk gets low the load is cancelled; the caller removes the container, inside

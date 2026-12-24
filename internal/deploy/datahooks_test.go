@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -188,7 +189,16 @@ func TestUpgradeConvertsBetweenStopAndStart(t *testing.T) {
 func TestUpgradeWhoseNewVersionDoesNotStart(t *testing.T) {
 	s := newDataRig(t)
 	upgrades := 0
-	s.runner.cfg.Hooks.Convert = func(context.Context, DataDeploy) error {
+	s.ops.unmade = true // as with Docker: the new volume is there once convert made it
+	s.runner.cfg.Hooks.Convert = func(_ context.Context, dd DataDeploy) error {
+		sw := dd.Snapshot.Switch
+		name, err := DockerVolumeName(dd.Input.Instance, dd.Service, sw.Volume, sw.ToPart)
+		s.ops.mu.Lock()
+		s.ops.made = name
+		s.ops.mu.Unlock()
+		if err != nil {
+			return err
+		}
 		s.ops.startErrFn = func(string) error {
 			s.ops.startErrFn = nil // the new version only
 			return opErr(agent.CodeDocker, "it does not start")
@@ -201,6 +211,28 @@ func TestUpgradeWhoseNewVersionDoesNotStart(t *testing.T) {
 	out := s.queueSwitch(SwitchUpgrade)
 	s.wait(out.JobID)
 	if r := s.row(out.DeployID); r.status != StatusFailed || r.appSafe != AppSafeYes || s.part() != "" || upgrades != 0 || countPrefix(s.ops.names(), "start:") != starts+2 {
+		t.Fatalf("%+v %v", r, s.ops.names())
+	}
+}
+
+// The volume the upgrade reads is looked for before the old version stops.
+func TestUpgradeWithoutItsVolumeStopsNothing(t *testing.T) {
+	s := newDataRig(t)
+	s.runner.cfg.Hooks.Convert = func(context.Context, DataDeploy) error { t.Error("converted"); return nil }
+	s.runner.cfg.Hooks.CommitUpgrade = func(context.Context, *sql.Tx, DataDeploy) error { return nil }
+	s.runner.cfg.Hooks.HelpersGone = func(context.Context, int64) error { return nil }
+	stops := countPrefix(s.ops.names(), "stop:")
+	s.ops.mu.Lock()
+	s.ops.gone = map[string]bool{}
+	for _, call := range s.ops.calls { // the first deploy's volume
+		if name, ok := strings.CutPrefix(call, "volume_ensure:"); ok {
+			s.ops.gone[name] = true
+		}
+	}
+	s.ops.mu.Unlock()
+	out := s.queueSwitch(SwitchUpgrade)
+	s.wait(out.JobID)
+	if r := s.row(out.DeployID); r.status != StatusFailed || countPrefix(s.ops.names(), "stop:") != stops {
 		t.Fatalf("%+v %v", r, s.ops.names())
 	}
 }
@@ -356,7 +388,9 @@ func TestKeepSetHoldsTheImageOfAKeptVolume(t *testing.T) {
 		VALUES (1, 1, 's', 'i', 'tcp', 60, 3, 'stop_first', 10, 10, 'x', 'x')`)
 	mustExec(t, st, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (1, 'data', '', 'kept', 'upgrade', '/data', 'x', 'x')`)
 	mustExec(t, st, `INSERT INTO volume_switches(service_id, volume, reason, from_part, to_part, from_target, to_target, from_image, to_image, created_at)
-		VALUES (1, 'data', 'upgrade', '', 'aaaaaaaa', '/data', '/data', ?, 'sha256:new', 'x')`, testImageID)
+		VALUES (1, 'data', 'upgrade', '', 'aaaaaaaa', '/data', '/data', 'postgres:17.6-alpine', 'postgres:18.7-alpine', 'x')`)
+	mustExec(t, st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, image_id, actor_kind, actor_id, created_at, committed_at)
+		VALUES (1, 1, 1, 'deploy', '{"image_ref":"postgres:17.6-alpine"}', 'succeeded', ?, 'user', '1', 'x', 'x')`, testImageID)
 	ks, err := keepSet(context.Background(), st.R)
 	if err != nil || !ks.Kept(testImageID) || ks.Kept("sha256:new") {
 		t.Fatal(ks, err)
@@ -539,5 +573,133 @@ func TestASwitchToAMissingFirstVolumeCreatesNothing(t *testing.T) {
 	}
 	if calls := s.ops.names()[before:]; indexOf(calls, "volume_ensure:"+s.dockerName("")) >= 0 {
 		t.Fatal(calls)
+	}
+}
+
+// The run-time check is told what the pulled image says it is, and refuses before the version
+// that runs is stopped.
+func TestCheckRunSeesTheImageBeforeTheStop(t *testing.T) {
+	s := newDataRig(t)
+	var seen RunImage
+	s.runner.cfg.Hooks.CheckRun = func(_ context.Context, _ int64, _ Snapshot, img RunImage) error {
+		seen = img
+		return errors.New("another version")
+	}
+	stops := countPrefix(s.ops.names(), "stop:")
+	_, job := s.deploy(s.svc, withData(""))
+	if state := s.wait(job); state != jobs.StateFailed || countPrefix(s.ops.names(), "stop:") != stops || seen.ID != testImageID || seen.Engines["mysql"] != "9.7.4" {
+		t.Fatal(state, seen, s.ops.names())
+	}
+}
+
+// Once the new version of an upgrade is started an app may write to it: its volume is then one
+// that nothing removes by itself, and the failure says where what was written is.
+func TestUpgradeKeepsTheVolumeTheNewVersionRanOn(t *testing.T) {
+	for _, started := range []bool{false, true} {
+		s := newDataRig(t)
+		s.ops.unmade = true
+		s.runner.cfg.Hooks.Convert = func(_ context.Context, dd DataDeploy) error {
+			sw := dd.Snapshot.Switch
+			name, err := DockerVolumeName(dd.Input.Instance, dd.Service, sw.Volume, sw.ToPart)
+			if err != nil {
+				return err
+			}
+			s.ops.mu.Lock()
+			s.ops.made = name
+			s.ops.mu.Unlock()
+			if _, err := s.st.W.Exec(`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, job_id, created_at, since)
+				VALUES (?, ?, ?, 'filling', 'upgrade', '/data', ?, 'x', 'x')
+				ON CONFLICT(service_id, volume, part) DO UPDATE SET state = 'filling', reason = 'upgrade', job_id = excluded.job_id`, dd.Service, sw.Volume, sw.ToPart, dd.Job); err != nil {
+				return err
+			}
+			if !started {
+				return errors.New("it did not load")
+			}
+			s.ops.startErrFn = func(string) error {
+				s.ops.startErrFn = nil // the new version only
+				return opErr(agent.CodeDocker, "it does not start")
+			}
+			return nil
+		}
+		s.runner.cfg.Hooks.CommitUpgrade = func(context.Context, *sql.Tx, DataDeploy) error { return nil }
+		s.runner.cfg.Hooks.HelpersGone = func(context.Context, int64) error { return nil }
+		out := s.queueSwitch(SwitchUpgrade)
+		s.wait(out.JobID)
+		var state, reason string
+		if err := s.st.R.QueryRow(`SELECT COALESCE((SELECT state FROM spare_volumes WHERE job_id = ?), ''), reason FROM deploys WHERE id = ?`, out.JobID, out.DeployID).Scan(&state, &reason); err != nil {
+			t.Fatal(err)
+		}
+		if started != (state == "ready") || started != strings.Contains(reason, "in its kept volume") {
+			t.Errorf("started %v: %q %q", started, state, reason)
+		}
+	}
+}
+
+// A volume the records do not explain gets the version its files say, asked with the image of
+// the container that uses it, and is asked once.
+func TestAFoundVolumeRecordsItsVersion(t *testing.T) {
+	s := newDataRig(t)
+	calls := 0
+	rc := &Reconciler{cfg: ReconcilerConfig{DB: s.st, Instance: strings.Repeat("e", 32), Log: slog.New(slog.DiscardHandler),
+		Hooks: &DataHooks{VolumeVersion: func(_ context.Context, _ int64, volume, image string) (string, error) {
+			calls++
+			if !strings.HasSuffix(volume, ".cafecafe") || image != "sha256:used" {
+				t.Error(volume, image)
+			}
+			return "18", nil
+		}}}}
+	it := &rcItem{svc: s.svc, listed: agentops.ListedContainer{ImageID: "sha256:used"}}
+	for range 2 {
+		if err := rc.insertFound(context.Background(), it, "data", "cafecafe", "/data"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var version string
+	if err := s.st.R.QueryRow(`SELECT engine_version FROM spare_volumes WHERE part = 'cafecafe' AND state = 'found'`).Scan(&version); err != nil || version != "18" || calls != 1 {
+		t.Fatal(version, calls, err)
+	}
+}
+
+// After a switch of a database a wrong password is tried over the network: accepted, the service
+// is flagged; refused later, the flag goes.
+func TestCheckOpenFlagsADatabaseThatTakesAnyPassword(t *testing.T) {
+	s := newDataRig(t)
+	rn := &run{r: s.runner, svc: svcInfo{id: s.svc}, cid: "c", gate: dbGate{engine: "postgres"}, jobCtx: context.Background(),
+		snap:  Snapshot{Switch: &DataSwitch{Reason: SwitchUndo}},
+		input: CreateInput{Env: []policy.EnvVar{{Name: "POSTGRES_USER", Value: "app"}, {Name: "POSTGRES_PASSWORD", Value: "right", Secret: true}, {Name: "OTHER", Value: "x"}}}}
+	attention := func() (v string) {
+		if err := s.st.R.QueryRow(`SELECT COALESCE(needs_attention, '') FROM services WHERE id = ?`, s.svc).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	s.ops.dbOpen = true
+	rn.checkOpen(context.Background())
+	if env := s.ops.dbChecked[0].Env.Get(); attention() != AttentionDatabaseOpen || !slices.Equal(env, []string{"POSTGRES_USER=app", "POSTGRES_PASSWORD=not-right"}) {
+		t.Fatal(attention(), len(env))
+	}
+	// A flagged database is looked at by any deploy.
+	s.ops.dbOpen, rn.snap.Switch = false, nil
+	rn.checkOpen(context.Background())
+	if attention() != "" {
+		t.Fatal(attention())
+	}
+	rn.checkOpen(context.Background())
+	if len(s.ops.dbChecked) != 2 {
+		t.Fatal("an ordinary deploy of an unflagged database asked")
+	}
+}
+
+// What CheckRun refuses is in the deploy's reason.
+func TestCheckRunRefusalSaysWhy(t *testing.T) {
+	s := newDataRig(t)
+	s.runner.cfg.Hooks.CheckRun = func(context.Context, int64, Snapshot, RunImage) error {
+		return actions.Conflict("the data is of another version")
+	}
+	out := s.queueSwitch(SwitchRestore)
+	s.wait(out.JobID)
+	var reason string
+	if err := s.st.R.QueryRow(`SELECT COALESCE(reason, '') FROM deploys WHERE id = ?`, out.DeployID).Scan(&reason); err != nil || !strings.Contains(reason, "another version") {
+		t.Fatal(reason, err)
 	}
 }

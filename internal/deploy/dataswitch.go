@@ -14,8 +14,38 @@ const (
 	SwitchUndo    = "undo"
 )
 
-// PasswordNote is what a person is told before an old volume of a database is put in use.
-const PasswordNote = "The password of the app's user (and MySQL's root) in that volume is set to the stored one before it starts. Other users in it keep the passwords they had then."
+// SwitchNotes are the lines a person reads before another volume of a database is put in use:
+// databases.list, volumes.list and the answer of the action all say these. since is when the
+// version last changed, present and other the versions of the volume in use and of that one;
+// all three are "" for a switch between volumes of one version.
+func SwitchNotes(engine, since, present, other string) []string {
+	written := "What was written since stays in the present volume, which is kept, and is not in the one that is started."
+	if since != "" {
+		written = "Everything written since " + since[:min(10, len(since))] + " is in the volume of version " + present + ", which is kept, not in that of version " + other + "."
+	}
+	notes := []string{written}
+	settings := "its own server settings"
+	switch engine {
+	case "postgres":
+		settings = "its own access rules and server settings (pg_hba.conf, ALTER SYSTEM)"
+	case "mysql":
+		settings = "its own server settings (SET PERSIST)"
+	}
+	switch engine {
+	case "postgres", "mysql", "mongodb":
+		notes = append(notes, "The password of the app's user (and MySQL's root) in that volume is set to the stored one before it starts.")
+	}
+	return append(notes, "Everything else in it is as it was then: users removed since come back with the passwords they had, rights taken away since come back, and "+settings+" apply again.")
+}
+
+// UpgradeFacts is what holds for every upgrade of a database from version from.
+func UpgradeFacts(from string) []string {
+	return []string{
+		"The database is down from the start of the upgrade to its end. A new backup is made first, so it takes longer than the try.",
+		"The volume of version " + from + " is kept: going back to it is possible until it is removed.",
+		"If the upgrade fails, version " + from + " starts again on its unchanged volume.",
+	}
+}
 
 // DataSwitch is what a deploy that changes a service's data does to one volume (plan 0042). The
 // snapshot's own image, command and mounts are those of the new side; the old side is what the

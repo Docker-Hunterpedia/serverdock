@@ -5497,6 +5497,40 @@
               "timezone": {
                 "type": "string"
               },
+              "try_failed": {
+                "additionalProperties": false,
+                "description": "the newest try of upgrade_to, when it did not pass",
+                "properties": {
+                  "detail": {
+                    "type": "string"
+                  },
+                  "finished_at": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "failed or not_run",
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "version",
+                  "state"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "undo_notes": {
+                "description": "with undo_to: what to read before databases.upgrade_undo",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "undo_since": {
                 "description": "when the version last changed: what was written since is not in the volume of undo_to",
                 "type": "string"
@@ -5504,6 +5538,37 @@
               "undo_to": {
                 "description": "the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back",
                 "type": "string"
+              },
+              "upgrade": {
+                "additionalProperties": false,
+                "properties": {
+                  "deploy": {
+                    "description": "the number of its deploy",
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "description": "upgrade or undo",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "waiting or running",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "the version it goes to",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "state",
+                  "version",
+                  "deploy"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "upgrade_to": {
                 "description": "the version databases.upgrade would move it to; left out when there is none",
@@ -5614,6 +5679,40 @@
                 "timezone": {
                   "type": "string"
                 },
+                "try_failed": {
+                  "additionalProperties": false,
+                  "description": "the newest try of upgrade_to, when it did not pass",
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    },
+                    "finished_at": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "failed or not_run",
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "state"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "undo_notes": {
+                  "description": "with undo_to: what to read before databases.upgrade_undo",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "undo_since": {
                   "description": "when the version last changed: what was written since is not in the volume of undo_to",
                   "type": "string"
@@ -5621,6 +5720,37 @@
                 "undo_to": {
                   "description": "the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back",
                   "type": "string"
+                },
+                "upgrade": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "deploy": {
+                      "description": "the number of its deploy",
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "description": "upgrade or undo",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "waiting or running",
+                      "type": "string"
+                    },
+                    "version": {
+                      "description": "the version it goes to",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "state",
+                    "version",
+                    "deploy"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "upgrade_to": {
                   "description": "the version databases.upgrade would move it to; left out when there is none",
@@ -5952,6 +6082,13 @@
       "DatabasesUpgradeCheckOutput": {
         "additionalProperties": false,
         "properties": {
+          "facts": {
+            "description": "what holds for every upgrade: downtime, the kept volume, what a failed one does",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "from": {
             "type": "string"
           },
@@ -5961,6 +6098,13 @@
           },
           "losses": {
             "description": "what would not come along; databases.upgrade needs every line in acknowledged",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "notes": {
+            "description": "what the check could not find out; nothing here stops the upgrade",
             "items": {
               "type": "string"
             },
@@ -5981,6 +6125,42 @@
           "tried_at": {
             "description": "when a try of this version last passed, within the last 7 days",
             "type": "string"
+          },
+          "try": {
+            "additionalProperties": false,
+            "description": "the newest try of this version, whatever its state; absent: never tried",
+            "properties": {
+              "backup": {
+                "description": "the backup that was tested; absent when its record is gone",
+                "type": "integer"
+              },
+              "detail": {
+                "description": "what was read back, such as 42 tables, or why the test failed. Never what the database printed",
+                "type": "string"
+              },
+              "finished_at": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "state": {
+                "description": "running, passed, failed or not_run (it could not start or was cut off, so it says nothing about the backup)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "started_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -5988,6 +6168,7 @@
           "from",
           "to",
           "image",
+          "facts",
           "problems",
           "losses"
         ],
@@ -34959,6 +35140,13 @@
                 "state": {
                   "description": "filling, ready, kept, failed or found",
                   "type": "string"
+                },
+                "switch_notes": {
+                  "description": "for a database's volume that can be switched to: what to read before volumes.switch",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -35204,6 +35392,13 @@
                       "state": {
                         "description": "filling, ready, kept, failed or found",
                         "type": "string"
+                      },
+                      "switch_notes": {
+                        "description": "for a database's volume that can be switched to: what to read before volumes.switch",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
                       }
                     },
                     "required": [
@@ -35547,6 +35742,13 @@
                 "state": {
                   "description": "filling, ready, kept, failed or found",
                   "type": "string"
+                },
+                "switch_notes": {
+                  "description": "for a database's volume that can be switched to: what to read before volumes.switch",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -35606,7 +35808,7 @@
             "type": "integer"
           },
           "note": {
-            "description": "for a database: what happens to the passwords in the volume",
+            "description": "for a database: the lines of switch_notes, as one text",
             "type": "string"
           },
           "service": {

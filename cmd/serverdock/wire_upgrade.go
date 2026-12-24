@@ -7,4 +7,5 @@ import "github.com/Docker-Hunterpedia/serverdock/internal/backup"
 func wireUpgrade(t *tracks, d trackDeps) {
 	deps := &backup.Deps{DB: d.DB, Box: d.Box, Ops: d.Ops, S3Dial: d.S3Dial, Log: d.Log}
 	backup.UpgradeHooks(deps, t.Hooks)
+	t.Hooks.VolumeVersion = deps.VolumeVersion
 }

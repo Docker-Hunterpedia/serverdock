@@ -13,6 +13,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/cron"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
@@ -57,6 +58,8 @@ type SpareOut struct {
 	// The size is what a copy measured, never a walk over the files.
 	SizeBytes int64  `json:"size_bytes,omitempty" doc:"what its files took when last measured (what removing it frees, about); absent: unknown"`
 	SizeAt    string `json:"size_at,omitempty" doc:"when it was measured"`
+	// SwitchNotes is what to read before volumes.switch to this volume of a database.
+	SwitchNotes []string `json:"switch_notes,omitempty" doc:"for a database's volume that can be switched to: what to read before volumes.switch"`
 }
 
 // RestoreOut is how the newest restore of a volume went, read from its job.
@@ -221,6 +224,9 @@ func (d *Deps) volumeOut(ctx context.Context, service int64, name string) (Volum
 		var sp SpareOut
 		if err := rows.Scan(&sp.ID, &sp.State, &sp.Reason, &sp.Backup, &sp.Since, &sp.SizeBytes, &sp.SizeAt); err != nil {
 			return out, err
+		}
+		if v.engine != "" && (sp.State == "ready" || sp.State == "kept" || sp.State == "found") {
+			sp.SwitchNotes = deploy.SwitchNotes(v.engine, "", "", "")
 		}
 		out.Spares = append(out.Spares, sp)
 	}

@@ -112,6 +112,8 @@ type ImageInfo struct {
 	// bytes): the one label value that leaves the agent, for the auto-update
 	// major-version check.
 	Version string `json:"version,omitempty"`
+	// Engines is what a database image says it runs, by engine (dockerapi.ImageInfo).
+	Engines map[string]string `json:"engines,omitempty"`
 }
 
 // CreateArgs is the container_create request: the typed spec (Labels carry the

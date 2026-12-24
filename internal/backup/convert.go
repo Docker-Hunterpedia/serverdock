@@ -10,6 +10,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
@@ -50,8 +51,8 @@ func UpgradeHooks(d *Deps, h *deploy.DataHooks) {
 	h.CheckQueue = func(ctx context.Context, tx *sql.Tx, service int64, snap deploy.Snapshot) error {
 		return databases.CheckVersion(ctx, tx, service, snap)
 	}
-	h.CheckRun = func(ctx context.Context, service int64, snap deploy.Snapshot) error {
-		return databases.CheckVersion(ctx, d.DB.R, service, snap)
+	h.CheckRun = func(ctx context.Context, service int64, snap deploy.Snapshot, img deploy.RunImage) error {
+		return databases.CheckStartImage(ctx, d.DB.R, service, snap, img)
 	}
 }
 
@@ -97,6 +98,8 @@ func (d *Deps) BeforeStart(ctx context.Context, dd deploy.DataDeploy) (err error
 	if err := d.HelpersGone(ctx, dd.Service); err != nil {
 		return err
 	}
+	deploy.PausePoint("password:before")
+	defer deploy.PausePoint("password:after")
 	err = ops.DBSetPassword(ctx, agentops.DBSetPasswordArgs{Deploy: dd.Deploy, Service: dd.Service, Volume: name, Image: dd.ImageID,
 		Version: version, Engine: info.Engine, MemoryMB: dd.Input.MemoryMB, Env: agentops.Hide(checkEnv(info, env))})
 	if err != nil {
@@ -131,8 +134,11 @@ func (d *Deps) CommitUpgrade(ctx context.Context, tx *sql.Tx, dd deploy.DataDepl
 			target = m.Target
 		}
 	}
+	// The image the version before this one ran, not the one last saved on the service, which
+	// may never have been deployed.
 	var oldImage string
-	if err := tx.QueryRowContext(ctx, `SELECT image_ref FROM services WHERE id = ?`, dd.Service).Scan(&oldImage); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT json_extract(snapshot_json, '$.image_ref') FROM deploys WHERE service_id = ? AND id <> ? AND committed_at IS NOT NULL
+		ORDER BY committed_at DESC, id DESC LIMIT 1`, dd.Service, dd.Deploy).Scan(&oldImage); err != nil {
 		return err
 	}
 	for _, q := range []struct {
@@ -183,6 +189,13 @@ func (r *Runner) Convert(ctx context.Context, dd deploy.DataDeploy) (err error) 
 	if err != nil {
 		return errors.New("the database no longer exists")
 	}
+	newEnv := map[string]string{}
+	for _, v := range dd.Input.Env {
+		newEnv[v.Name] = v.Value
+	}
+	if err := deploy.CheckPGData(info.Engine, newEnv); err != nil {
+		return err
+	}
 	version, err := d.engineVersion(ctx, dd.Service)
 	if err != nil {
 		return err
@@ -212,10 +225,6 @@ func (r *Runner) Convert(ctx context.Context, dd deploy.DataDeploy) (err error) 
 	if err != nil {
 		return err
 	}
-	newEnv := map[string]string{}
-	for _, v := range dd.Input.Env {
-		newEnv[v.Name] = v.Value
-	}
 	oldSpec, err := dumpSpec(p, false)
 	if err != nil {
 		return err
@@ -229,6 +238,15 @@ func (r *Runner) Convert(ctx context.Context, dd deploy.DataDeploy) (err error) 
 	}
 	if info.Engine == databases.Postgres {
 		newSpec.Cmd = agentops.PostgresEmptyLoadCmd(info.User, info.DBName)
+	}
+	if info.Engine == databases.MySQL {
+		// The load is not replicated and is not written a second time, into the binary log.
+		newSpec.Cmd = []string{"mysql", "--init-command=SET SESSION sql_log_bin=0", "-uroot", info.DBName}
+	}
+	// With no earlier copy to tell the size, the parts are the largest there are.
+	estimate := d.lastSize(ctx, dd.Service)
+	if estimate == 0 {
+		estimate = stream.MaxCopy
 	}
 
 	// Nothing else may have either volume open.
@@ -290,7 +308,9 @@ func (r *Runner) Convert(ctx context.Context, dd deploy.DataDeploy) (err error) 
 			MemoryMB: dd.Input.MemoryMB, Env: agentops.Hide(checkEnv(info, env)), New: fresh}
 		switch info.Engine {
 		case databases.MySQL: // an event would change rows while they are counted
-			a.Command = agentops.Hide([]string{"mysqld", "--event-scheduler=OFF"})
+			// What a person persisted is not loaded: a persisted event_scheduler=ON or
+			// max_execution_time would change or end the count.
+			a.Command = agentops.Hide([]string{"mysqld", "--persisted-globals-load=OFF", "--event-scheduler=OFF", "--general-log=OFF", "--slow-query-log=OFF"})
 		case databases.Redis: // --save "": nothing rewrites the file that is compared
 			a.Command = agentops.Hide([]string{"redis-server", "--requirepass", env["REDIS_PASSWORD"], "--appendonly", "no", "--save", ""})
 		}
@@ -310,26 +330,33 @@ func (r *Runner) Convert(ctx context.Context, dd deploy.DataDeploy) (err error) 
 		_, err = fail("the old version did not start: " + r.clean(p, err))
 		return err
 	}
+	deploy.PausePoint("convert_dump:before")
 	old, err := ops.ConvertDump(ctx, agentops.ConvertDumpArgs{Deploy: dd.Deploy, Service: dd.Service, Target: p.target.Args, Key: key,
-		DataKey: agentops.Hide(dataKey), Wrapped: wrapped, Dump: agentops.Hide(oldSpec)})
+		DataKey: agentops.Hide(dataKey), Wrapped: wrapped, Dump: agentops.Hide(oldSpec), Estimate: estimate})
 	if err != nil {
+		// The object may be at the target without having passed its check.
+		r.deleteObject(context.WithoutCancel(ctx), p.target, key)
 		_, err = fail("the copy before the upgrade failed: " + r.clean(p, err))
 		return err
 	}
+	deploy.PausePoint("convert_dump:after")
 	if err := d.verifiedBackup(ctx, backup, old.Backup); err != nil {
 		return err
 	}
+	deploy.PausePoint("convert_backup:after")
 	if err := end(); err != nil {
 		return err
 	}
 	if err := start(newName, dd.ImageID, to.Version, newEnv, true); err != nil {
 		return fmt.Errorf("the new version did not start: %s", r.clean(newP, err))
 	}
+	deploy.PausePoint("convert_load:before")
 	loaded, err := ops.ConvertLoad(ctx, agentops.ConvertLoadArgs{Deploy: dd.Deploy, Service: dd.Service, Target: p.target.Args, Key: key,
 		DataKey: agentops.Hide(dataKey), DumpBytes: old.Backup.DumpBytes, DumpSHA256: old.Backup.DumpSHA256, RawBytes: old.Backup.RawBytes, Dump: agentops.Hide(newSpec)})
 	if err != nil {
 		return fmt.Errorf("the data did not load into version %s: %s", to.Version, r.clean(newP, err))
 	}
+	deploy.PausePoint("convert_load:after")
 	if loaded.Compare != old.Compare {
 		if info.Engine == databases.Redis {
 			return errors.New("the file in the new volume is not the one the old version wrote")
@@ -337,6 +364,7 @@ func (r *Runner) Convert(ctx context.Context, dd deploy.DataDeploy) (err error) 
 		return fmt.Errorf("version %s does not hold what version %s holds: %d tables with %d rows before, %d with %d after",
 			to.Version, from.Version, old.Compare.Items, old.Compare.Rows, loaded.Compare.Items, loaded.Compare.Rows)
 	}
+	deploy.PausePoint("convert_compare:after")
 	return end()
 }
 
