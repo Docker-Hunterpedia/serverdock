@@ -582,6 +582,10 @@
 	/* A long name, such as a wildcard's, has to break in the heading at twice the text size on a phone. */
 	.head > div {
 		min-width: 0;
+	}
+	.head :global(h1),
+	.stack button {
+		min-width: 0;
 		overflow-wrap: anywhere;
 	}
 	.sw {
