@@ -47,12 +47,12 @@
 		const was = port?.state;
 		try {
 			const out = await runAction<{ ports: Port[] }>('ports.list', { service: ref });
-			// An entry without `database` is one that was removed and is not confirmed closed: it must not read as "Off".
+			// An entry that was removed and is not confirmed closed has no connection string: it must not read as "Off".
 			port = out.ports.find((p) => p.database) ?? out.ports[0] ?? null;
 			failed = false;
 			if (port?.state === 'checking') {
 				if (document.visibilityState !== 'hidden') timer = setTimeout(load, 3000);
-			} else if (was === 'checking') onstatus(port?.database ? changeWords({ port, applied: true }) : 'Access from outside was not opened.');
+			} else if (was === 'checking') onstatus(port?.database?.url ? changeWords({ port, applied: true }) : 'Access from outside was not opened.');
 		} catch {
 			failed = true;
 			// The check was being waited for: its end must not go unsaid.
@@ -60,7 +60,9 @@
 		}
 	}
 	const seen = () => document.visibilityState !== 'hidden' && port?.state === 'checking' && void load();
-	const detail = $derived(port?.database);
+	/** Removed, and the server has not confirmed that the port is closed. */
+	const closing = $derived(!!port && !port.database?.url);
+	const detail = $derived(closing ? undefined : port?.database);
 	onMount(async () => {
 		await load();
 		if (location.hash !== '#access') return;
@@ -202,7 +204,7 @@
 	{:else}
 		{#if !port}
 			<p>Off: nothing outside this server can reach the database.</p>
-		{:else if !port.database}
+		{:else if closing}
 			<p>Port {port.public_port}. <PortState state={port.state} reason={port.reason} /></p>
 			<p>The access was removed, but the server has not confirmed that the port is closed. It is tried again by itself; until then the database may still be reachable. Choose Refresh to see how it stands.</p>
 		{:else}
@@ -225,7 +227,7 @@
 		{/if}
 		{#if !port && !editing}
 			<div class="actions"><button type="button" id="access-setup" onclick={edit}>Set up access</button></div>
-		{:else if editing && (!port || port.database)}
+		{:else if editing && !closing}
 			<form novalidate onsubmit={check} oninput={() => (steps = undefined)}>
 				<Field id="access-port" label="Port on this server" bind:value={outside} inputmode="numeric" error={errors['access-port']} hint="1024 to 65535. 20 connections at once, 10 from one address." />
 				{#each [{ id: 'access-ranges', label: 'Addresses that may connect', hint: 'One per line, none wider than /16 (IPv6: /32). At most 50.' }, { id: 'access-names', label: 'Names your program connects to', hint: `Host names or IP addresses of this server, one per line. ${own ? 'The first one goes into the connection string.' : 'The certificate is made for them.'}` }] as f (f.id)}

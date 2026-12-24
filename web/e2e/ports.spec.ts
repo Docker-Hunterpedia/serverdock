@@ -204,7 +204,7 @@ test('an open database shows the string without a password and the CA, and is cl
 	await expect(card.getByRole('heading', { name: 'Access from outside' })).toBeFocused();
 });
 
-// After a close that the server has not confirmed, the list holds an entry without `database`. It is never "Off".
+// After a close that the server has not confirmed, the list holds an entry with no connection string. It is never "Off".
 for (const [state, reason] of [
 	['open', 'being closed: removed, but the server has not confirmed it; open to 203.0.113.7/32'],
 	['unknown', 'being closed: removed, and the server could not be asked']
@@ -213,8 +213,8 @@ for (const [state, reason] of [
 		const card = await database(page, server, admin, [opened]);
 		await mockAction(page, 'databases.close_access', { applied: false, notice: 'removed, but the server has not confirmed that the port is closed' });
 		await card.getByRole('button', { name: 'Close access' }).click();
-		const { database: _gone, ...rest } = opened;
-		await mockAction(page, 'ports.list', { ports: [{ ...rest, state, reason }], answered: state === 'open' });
+		const removed = { ...opened, allow: [], state, reason, database: { ...opened.database, names: [], url: '' } };
+		await mockAction(page, 'ports.list', { ports: [removed], answered: state === 'open' });
 		await page.getByRole('dialog', { name: 'Close access to shop/db?' }).getByRole('button', { name: 'Close access' }).click();
 		await expect(page.locator('main .alerts [role="status"]').first()).toHaveText('removed, but the server has not confirmed that the port is closed');
 		for (const when of ['at once', 'after a reload']) {
