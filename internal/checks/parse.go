@@ -2,6 +2,7 @@ package checks
 
 import (
 	"bytes"
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -192,6 +193,69 @@ func ParseKernel(s string) (major, minor int, ok bool) {
 		return 0, 0, false
 	}
 	return x, y, true
+}
+
+// Whether MongoDB 8 starts on a kernel.
+type MongoKernel int
+
+const (
+	MongoKernelOK MongoKernel = iota
+	// MongoKernelBroken: Linux 6.19 to 7.0.13, on which MongoDB 8 does not run.
+	MongoKernelBroken
+	// MongoKernelUnsure: a distribution's 7.0.0, which does not show whether the fix is in.
+	MongoKernelUnsure
+)
+
+// ParseKernelRelease reads the three numbers of a kernel release and what follows them
+// ("7.0.0-28-generic" gives 7, 0, 0, "-28-generic"). A missing third number is 0.
+func ParseKernelRelease(s string) (major, minor, patch int, suffix string, ok bool) {
+	s = strings.TrimSpace(s)
+	major, minor, ok = ParseKernel(s)
+	if !ok {
+		return 0, 0, 0, "", false
+	}
+	_, rest, _ := strings.Cut(s, ".")
+	digits := func(s string) int {
+		i := 0
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		return i
+	}
+	rest = rest[digits(rest):]
+	if tail, dotted := strings.CutPrefix(rest, "."); dotted {
+		if n := digits(tail); n > 0 {
+			p, err := strconv.Atoi(tail[:n])
+			if err != nil || p > 999999 {
+				return 0, 0, 0, "", false
+			}
+			return major, minor, p, tail[n:], true
+		}
+	}
+	return major, minor, 0, rest, true
+}
+
+// MongoDBKernel says whether MongoDB 8 starts on the release of /proc/sys/kernel/osrelease.
+// A release that cannot be read is taken as fine: MongoDB then decides by itself.
+func MongoDBKernel(release string) MongoKernel {
+	ma, mi, patch, suffix, ok := ParseKernelRelease(release)
+	switch {
+	case !ok:
+		return MongoKernelOK
+	case ma == 6 && mi >= 19:
+		return MongoKernelBroken
+	case ma != 7 || mi != 0 || patch >= 14:
+		return MongoKernelOK
+	case patch == 0 && len(suffix) > 1 && suffix[0] == '-' && suffix[1] >= '0' && suffix[1] <= '9':
+		return MongoKernelUnsure
+	}
+	return MongoKernelBroken
+}
+
+// MongoDBKernelText names the cause for a MongoDB 8 on such a kernel.
+func MongoDBKernelText(release string) string {
+	ma, mi, patch, _, _ := ParseKernelRelease(release)
+	return fmt.Sprintf("MongoDB 8 does not start on Linux %d.%d.%d. Install 7.0.14 or later, or start the previous kernel.", ma, mi, patch)
 }
 
 // ParseShow reads `systemctl show` output ("Name=value" lines). The first line for a

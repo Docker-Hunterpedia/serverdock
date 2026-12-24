@@ -614,21 +614,21 @@
 	.alist > li {
 		grid-template-columns: 1.375rem minmax(0, 1fr);
 	}
-	/* Four usage bars from 900 px; below, two columns while each card keeps 10 rem, else one (plan 0017 D6). */
+	/* Four usage bars from 900 px, two below (plan 0017 D6), while each card keeps 10 rem: with large text they wrap. */
 	.usage {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(max(10rem, calc(50% - 0.375rem)), 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, max(10rem, calc(50% - 0.375rem))), 1fr));
 		gap: 0.75rem;
 		margin: 0 0 1.125rem;
 	}
 	@media (min-width: 56.25rem) {
 		.usage {
-			grid-template-columns: repeat(4, minmax(0, 1fr));
+			grid-template-columns: repeat(auto-fit, minmax(max(10rem, calc(25% - 0.5625rem)), 1fr));
 		}
 	}
 	.facts {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
 		gap: 0.75rem;
 		margin: 0 0 0.75rem;
 	}

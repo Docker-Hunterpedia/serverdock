@@ -60,9 +60,9 @@ var copyTables = map[string]string{
 	"app_guard": reset, "guard_rules": reset,
 	"port_forwards": noted, // plan 0043
 	// Plan 0042. The copies, spare volumes and switches belong to the original's data. Still to
-	// come in clone.go: the note "backups are off in a copy" for volume_schedules (step 0b), and
-	// the copy of db_poolers (track E).
-	"volume_schedules": reset, "volume_backups": reset, "spare_volumes": reset, "volume_switches": reset, "db_poolers": reset,
+	// come in clone.go: the note "backups are off in a copy" for volume_schedules (step 0b).
+	// db_poolers is copied by the pooler's clone hook (databases.Pooler.Cloned).
+	"volume_schedules": reset, "volume_backups": reset, "spare_volumes": reset, "volume_switches": reset, "db_poolers": copied,
 }
 
 func TestEveryColumnAndTableIsDecidedByACopy(t *testing.T) {

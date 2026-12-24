@@ -36,6 +36,8 @@ type DeployOut struct {
 	Status  string `json:"status" doc:"queued: the deploy runs when the scheduler picks it; poll deploys.get"`
 	// Superseded is how many queued deploys of this service this one replaced.
 	Superseded int `json:"superseded,omitempty"`
+	// Warning is what a rollback does not undo.
+	Warning string `json:"warning,omitempty" doc:"of a rollback: later deploys ran a command that may have changed the database"`
 }
 
 // ServiceDeployIn is the input of services.deploy.
@@ -337,6 +339,9 @@ func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind 
 	if err := d.serverGate(ctx, r.id); err != nil {
 		return DeployOut{}, err
 	}
+	if r.database { // plan 0042: an old version's health limit is not repeated
+		snap.Health.TimeoutS = max(snap.Health.TimeoutS, databaseHealthTimeoutS)
+	}
 	raw, err := snap.Marshal()
 	if err != nil {
 		return DeployOut{}, err
@@ -549,7 +554,11 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 	if err := kept(ctx, d.DB.R); err != nil {
 		return DeployOut{}, err
 	}
-	return d.queueFrom(ctx, c, r, "rollback", src.id, snap, f, false, func(ctx context.Context, tx *sql.Tx, cur frozen) error {
+	behind, err := releasesAfter(ctx, d.DB.R, r.id, in.To)
+	if err != nil {
+		return DeployOut{}, err
+	}
+	out, err := d.queueFrom(ctx, c, r, "rollback", src.id, snap, f, false, func(ctx context.Context, tx *sql.Tx, cur frozen) error {
 		var committed sql.NullString
 		if err := tx.QueryRowContext(ctx, `SELECT committed_at FROM deploys WHERE id = ? AND service_id = ?`, src.id, r.id).Scan(&committed); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -588,6 +597,10 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		}
 		return swapGate(tx, imageRef)
 	})
+	if err == nil {
+		out.Warning = rollbackWarning(behind, in.To)
+	}
+	return out, err
 }
 
 // cancel ends a queued deploy at once and flags a running one. A deploy that is

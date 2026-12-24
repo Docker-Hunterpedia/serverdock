@@ -9,12 +9,15 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
@@ -44,13 +47,17 @@ func (d *Deps) queueRestore(ctx context.Context, c actions.Call, in RestoreIn) (
 	if state != "verified" {
 		return QueuedOut{}, actions.Conflict("backup %d is %s: only a verified backup can be restored", in.Backup, state)
 	}
+	note, err := d.checkRestoreVersion(ctx, info.ServiceID, in.Backup)
+	if err != nil {
+		return QueuedOut{}, err
+	}
 	payload, _ := json.Marshal(jobPayload{Service: info.ServiceID, Backup: in.Backup})
 	id, err := d.Jobs.Enqueue(ctx, jobs.NewJob{Kind: jobs.KindRestore, LockKey: jobs.LockKey(info.ServiceID), Actor: jobs.ActorOf(c.Actor),
 		Confirm: in.Service, Payload: payload, TimeoutS: jobs.BackupJobTimeoutS})
 	if err != nil {
 		return QueuedOut{}, err
 	}
-	return QueuedOut{Service: in.Service, Job: id, Status: "queued"}, nil
+	return QueuedOut{Service: in.Service, Job: id, Status: "queued", Note: note}, nil
 }
 
 func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
@@ -74,6 +81,10 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 	}
 	if b.state != "verified" {
 		return runOut{}, fmt.Errorf("backup %d is %s: only a verified backup can be restored", p.Backup, b.state)
+	}
+	// The database may have changed since the job was queued.
+	if _, err := d.checkRestoreVersion(ctx, p.Service, p.Backup); err != nil {
+		return runOut{}, err
 	}
 	now := d.Now().UTC().Format(timeLayout)
 	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO restores(service_id, backup_id, state, job_id, started_at) VALUES (?, ?, 'running', ?, ?)`, p.Service, p.Backup, job, now)
@@ -190,4 +201,69 @@ func (r *Runner) openKey(ctx context.Context, t target, key string) ([]byte, err
 		return nil, errWrongKey
 	}
 	return dk, nil
+}
+
+// Versions of a backup (plan 0042): a restore from a newer major version is refused, by the
+// action and again by the job.
+
+// unknownVersionNote is said when a restore goes ahead without knowing what the backup is of.
+const unknownVersionNote = "The version of this backup is not known."
+
+// engineVersion is the version of the database now: databases.engine_version, or, for one made
+// before that column, what the live deploy's image says. "" is unknown.
+func (d *Deps) engineVersion(ctx context.Context, service int64) (string, error) {
+	var engine string
+	var recorded, image sql.NullString
+	err := d.DB.R.QueryRowContext(ctx, `SELECT x.engine, x.engine_version, (SELECT json_extract(d.snapshot_json, '$.image_ref')
+		FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = x.service_id) FROM databases x WHERE x.service_id = ?`, service).
+		Scan(&engine, &recorded, &image)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil || recorded.String != "" {
+		return recorded.String, err
+	}
+	v, _ := databases.ImageVersion(engine, image.String)
+	return v, nil
+}
+
+// checkRestoreVersion refuses a backup of a newer major version than the database's. A backup
+// without a version has the one before the first upgrade, if it is older than that; with no
+// upgrade it is restored with a note; made after one it is refused, because an upgrade leaves a
+// known version.
+func (d *Deps) checkRestoreVersion(ctx context.Context, service, backup int64) (note string, err error) {
+	var version, started string
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT COALESCE(engine_version, ''), started_at FROM backups WHERE id = ? AND service_id = ?`, backup, service).
+		Scan(&version, &started); err != nil {
+		return "", err
+	}
+	if version == "" {
+		var from sql.NullString
+		var at string
+		err := d.DB.R.QueryRowContext(ctx, `SELECT from_version, created_at FROM volume_switches WHERE service_id = ? AND reason = 'upgrade' ORDER BY id LIMIT 1`, service).Scan(&from, &at)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return unknownVersionNote, nil
+		case err != nil:
+			return "", err
+		case started >= at || from.String == "":
+			return "", actions.Conflict("backup %d was made after an upgrade and its version is not known: it cannot be restored", backup)
+		}
+		version = from.String
+	}
+	current, err := d.engineVersion(ctx, service)
+	if err != nil || current == "" {
+		return "", err
+	}
+	if major(version) > major(current) {
+		return "", actions.Conflict("backup %d is of version %s and the database runs %s: a backup of a newer version cannot be restored into an older one", backup, version, current)
+	}
+	return "", nil
+}
+
+// major is the first number of a version ("8" of "8.4").
+func major(v string) int {
+	v, _, _ = strings.Cut(v, ".")
+	n, _ := strconv.Atoi(v)
+	return n
 }

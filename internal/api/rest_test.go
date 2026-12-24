@@ -197,6 +197,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	housekeeping.RegisterActions(reg, housekeeping.StubDeps())
 	compose.Register(reg, compose.Deps{Registry: reg})
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg, Now: now})
+	databases.RegisterPooler(reg, databases.PoolerDeps{DB: st, Box: box, Registry: reg, Now: now})
 	bq, err := jobs.NewScheduler(jobs.Config{Store: jobs.NewStore(st, nil), Run: func(context.Context, jobs.Job) error { return nil }})
 	if err != nil {
 		panic(err)
@@ -458,6 +459,8 @@ func validInput(name string) string {
 		return `{"service":"p/x"}`
 	case "backups.restore":
 		return `{"service":"p/x","backup":1}`
+	case "databases.pooler_get", "databases.pooler_set", "databases.pooler_remove":
+		return `{"service":"p/x"}`
 	case "databases.create":
 		return `{"project":"p","name":"db","engine":"postgres"}`
 	case "compose.check", "compose.deploy":

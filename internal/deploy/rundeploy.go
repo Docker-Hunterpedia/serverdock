@@ -125,6 +125,7 @@ type RunnerOps interface {
 	ContainerInspect(ctx context.Context, id string) (agentops.ContainerState, error)
 	ContainerList(ctx context.Context) (agentops.ListResult, error)
 	ContainerRestart(ctx context.Context, id string, grace int) error
+	DBReady(ctx context.Context, a agentops.DBReadyArgs) (agentops.DBReadyResult, error)
 	HealthCheck(ctx context.Context, a agentops.HealthArgs) (agentops.HealthResult, error)
 	// VolumeEnsure and VolumeRemove are the named volumes of a service (plan 0005
 	// step 8): ensured at the check stage under the service lock, removed by a delete
@@ -221,6 +222,8 @@ type run struct {
 
 	// unlockProject releases the shared project lock (nil: not held, or already released).
 	unlockProject func()
+
+	gate dbGate // plan 0042
 }
 
 // releaseProject lets go of the shared project lock; calling it again does nothing.
@@ -297,7 +300,7 @@ func (r *Runner) runDeploy(ctx context.Context, c actions.Call, jobID int64) (ou
 
 	f := rn.execute(ctx)
 	if f != nil && rn.releaseStarted() {
-		f.retry = false // the command may have changed the database: never run it again by itself
+		f.retry, f.msg = false, releaseNote(f.msg) // the command may have changed the database: never run it again by itself
 	}
 	status := rn.statusOf(f)
 	ferr := rn.finish(f)
@@ -1489,7 +1492,11 @@ func (rn *run) health(ctx context.Context) *failure {
 				return f
 			}
 		}
-		if ok {
+		answers := ok && rn.databaseAnswers(hctx, &lastErr)
+		if rn.gate.refused { // plan 0042: waiting does not change a password
+			return &failure{code: CodeHealthTimeout, msg: agent.CleanText(lastErr, 400)}
+		}
+		if answers {
 			passes++
 			if passes >= h.Passes {
 				return rn.leave(ctx, StageHealth, fmt.Sprintf("healthy: %d consecutive checks passed", passes))

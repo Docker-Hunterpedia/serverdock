@@ -46,6 +46,7 @@ func newTracks() *tracks {
 }
 
 func (t *tracks) wire(d trackDeps) {
+	t.Hooks.CheckClone = databases.CloneCheck(d.DB, nil)
 	wireVolumes(t, d)
 	wireUpgrade(t, d)
 	wirePooler(t, d)

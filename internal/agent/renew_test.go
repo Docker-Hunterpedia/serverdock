@@ -121,17 +121,19 @@ func TestInstallChecksPinNameKeyAndExpiry(t *testing.T) {
 	if LoadNext(g.data, os.Geteuid(), time.Now(), "other-name") != nil {
 		t.Fatal("the pair loaded for another name")
 	}
-	// A certificate that does not expire later than the current one (the current one itself).
-	g3 := newRenewRig(t, "web-1")
-	csr3, _ := g3.r.NewCSR()
-	g3.set(time.Now().Add(-30 * 24 * time.Hour))
-	blk, _ := pem.Decode([]byte(csr3))
-	old, err := g3.mgr.SignAgent(blk.Bytes, "web-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := g3.r.Install(string(pki.PEMCert(old.DER)), string(g3.mgr.CAPEM())); err == nil || !strings.Contains(err.Error(), "later") {
-		t.Fatalf("an older certificate: %v", err)
+	// A certificate that does not expire later than the current one: the same expiry, and an older one.
+	for what, earlier := range map[string]time.Duration{"the same expiry": 0, "an older certificate": 24 * time.Hour} {
+		g3 := newRenewRig(t, "web-1")
+		csr3, _ := g3.r.NewCSR()
+		g3.set(g3.clock().Add(-earlier)) // from the rig's clock: time.Now() may be a second further by now
+		blk, _ := pem.Decode([]byte(csr3))
+		old, err := g3.mgr.SignAgent(blk.Bytes, "web-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := g3.r.Install(string(pki.PEMCert(old.DER)), string(g3.mgr.CAPEM())); err == nil || !strings.Contains(err.Error(), "later") {
+			t.Fatalf("%s: %v", what, err)
+		}
 	}
 }
 
