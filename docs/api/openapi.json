@@ -43576,7 +43576,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Restore a database from one of its verified backups. A verified pre-restore backup is taken first; if that fails nothing is restored. Destructive: needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens and MCP are always denied.",
+        "summary": "Restore a database from one of its verified backups. A verified pre-restore backup is taken first; if that fails nothing is restored. A Postgres backup is loaded as the database's superuser: code in it, written by any of its roles, runs with all rights. Destructive: needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens and MCP are always denied.",
         "tags": [
           "backups"
         ],

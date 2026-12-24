@@ -438,7 +438,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Restore a database from one of its verified backups. A verified pre-restore backup is taken first; if that fails nothing is restored. Destructive: needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens and MCP are always denied. */
+        /** Restore a database from one of its verified backups. A verified pre-restore backup is taken first; if that fails nothing is restored. A Postgres backup is loaded as the database's superuser: code in it, written by any of its roles, runs with all rights. Destructive: needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens and MCP are always denied. */
         post: operations["backups.restore"];
         delete?: never;
         options?: never;
