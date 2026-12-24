@@ -37,6 +37,8 @@ type ipv6State struct {
 	subnet string
 	// reason is why there is no IPv6, or the warning about a network that has it.
 	reason string
+	// held is set when the record of Docker's filter could not be used.
+	held error
 
 	// shown is what was last told, under its own lock: a status never waits for Docker.
 	shownMu sync.Mutex
@@ -64,16 +66,24 @@ func (osFiles) ReadFile(name string, limit int) ([]byte, error) {
 	return b, err
 }
 
+// Changed is the later of the name's own change time and, for a link, its target's: a link
+// that was switched to an older file is a change.
 func (osFiles) Changed(name string) (time.Time, error) {
-	st, err := os.Stat(name)
-	if err != nil {
-		return time.Time{}, err
+	var last time.Time
+	for _, stat := range [...]func(string) (os.FileInfo, error){os.Lstat, os.Stat} {
+		st, err := stat(name)
+		if err != nil {
+			return time.Time{}, err
+		}
+		sys, ok := st.Sys().(*syscall.Stat_t)
+		if !ok {
+			return time.Time{}, fs.ErrInvalid
+		}
+		if t := time.Unix(int64(sys.Ctim.Sec), int64(sys.Ctim.Nsec)); t.After(last) {
+			last = t
+		}
 	}
-	sys, ok := st.Sys().(*syscall.Stat_t)
-	if !ok {
-		return time.Time{}, fs.ErrInvalid
-	}
-	return time.Unix(int64(sys.Ctim.Sec), int64(sys.Ctim.Nsec)), nil
+	return last, nil
 }
 
 func (osFiles) ReadDir(name string) ([]string, error) {
@@ -85,10 +95,18 @@ func (osFiles) ReadDir(name string) ([]string, error) {
 	return out, err
 }
 
-// initIPv6 decides at start, when IPv6 is asked for. If Docker does not answer yet, that
+// initIPv6 looks at every start, also with the option off, whether Docker's filter is turned
+// off, and decides when IPv6 is asked for. If Docker does not answer yet, that
 // happens when the app network is first asked for. With the option off, a network with IPv6 is
 // seen, and checked again, by whoever first asks for it (network_ensure, server_info).
 func (h *handlers) initIPv6() {
+	why := h.rememberFilter()
+	if errors.Is(why, errFilterRecord) {
+		h.ipv6.held = why
+	}
+	if why != nil && h.Data != "" { // only tests have no data folder
+		h.Log.Warn("IPv6 is refused for what was seen of Docker's settings", "reason", why)
+	}
 	if !h.AppIPv6 {
 		return
 	}
@@ -122,7 +140,7 @@ func (h *handlers) decideIPv6(ctx context.Context) error {
 		if ferr != nil {
 			return ferr
 		}
-		if why := checks.IPv6Host(hostFS, engine); why != nil {
+		if why := h.held(checks.IPv6Host(hostFS, engine)); why != nil {
 			h.ipv6.reason = sentence(why.Error())
 			h.Log.Warn("--app-ipv6=on is refused: the app network will use IPv4", "reason", h.ipv6.reason)
 		} else {
@@ -196,7 +214,7 @@ func (h *handlers) sawNetwork(ctx context.Context, n dockerapi.NetworkInfo) {
 		h.Log.Warn("IPv6: Docker did not say its version", "err", err)
 		err = errors.New("Docker did not answer")
 	} else {
-		err = checks.IPv6Firewall(hostFS, engine)
+		err = h.held(checks.IPv6Firewall(hostFS, engine))
 	}
 	if err == nil {
 		err = checks.BridgeFilter6(hostFS)
@@ -228,7 +246,7 @@ func (h *handlers) ensureAppNetwork(ctx context.Context, spec dockerapi.NetworkS
 		if err != nil {
 			return none, err
 		}
-		if why := checks.IPv6Firewall(hostFS, engine); why != nil {
+		if why := h.held(checks.IPv6Firewall(hostFS, engine)); why != nil {
 			// An existing network is not judged by the spec; a missing one is made IPv4.
 			refusal, spec.Subnet6 = sentence(why.Error()), ""
 		}

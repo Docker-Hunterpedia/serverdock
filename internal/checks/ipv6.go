@@ -102,7 +102,13 @@ func IPv6Firewall(fsys IPv6FS, engine Engine) error {
 	if v, ok := env["DOCKER_FIREWALL_BACKEND"]; ok && v != "" && v != "iptables" {
 		return errors.New("DOCKER_FIREWALL_BACKEND chooses a firewall other than iptables, such as nftables")
 	}
-	config := daemonJSON
+	if off := argsFilterOff(args); off != "" {
+		return fmt.Errorf("Docker's systemd unit turns %s off: change it, then restart the server", off)
+	}
+	config := configFile(args)
+	if !path.IsAbs(config) {
+		return errors.New("Docker's systemd unit names a configuration file that cannot be found")
+	}
 	for i, a := range args {
 		name, value, ok := strings.Cut(a, "=")
 		next := ""
@@ -110,18 +116,9 @@ func IPv6Firewall(fsys IPv6FS, engine Engine) error {
 			next = args[i+1]
 		}
 		switch name {
-		case "--iptables", "--ip6tables": // a switch: alone it is on, and takes no word after it
-			on, err := strconv.ParseBool(value)
-			if ok && (err != nil || !on) || !ok && next != "" && !strings.HasPrefix(next, "-") {
-				return fmt.Errorf("Docker's systemd unit turns %s off (after changing it, restart Docker)", strings.TrimPrefix(name, "--"))
-			}
 		case "--firewall-backend":
 			if value+next != "iptables" {
 				return errors.New("Docker's systemd unit chooses a firewall other than iptables, such as nftables")
-			}
-		case "--config-file":
-			if config = value + next; !path.IsAbs(config) {
-				return errors.New("Docker's systemd unit names a configuration file that cannot be found")
 			}
 		}
 	}
@@ -140,15 +137,98 @@ func IPv6Firewall(fsys IPv6FS, engine Engine) error {
 	if json.Unmarshal(b, &d) != nil {
 		return errors.New("Docker's daemon.json cannot be read")
 	}
+	if off := daemonFilterOff(d); off != "" {
+		return fmt.Errorf("Docker's daemon.json turns %s off (after changing it, restart Docker)", off)
+	}
 	for k, v := range d {
 		switch key := strings.ToLower(k); {
-		case (key == "iptables" || key == "ip6tables") && v != true:
-			return fmt.Errorf("Docker's daemon.json turns %s off (after changing it, restart Docker)", key)
 		case key == "firewall-backend" && v != "iptables" && v != "":
 			return errors.New("Docker's daemon.json chooses a firewall other than iptables, such as nftables")
 		}
 	}
 	return unchangedSinceStart(fsys, judged)
+}
+
+// FilterOff says whether Docker's filter may be turned off by the unit (with its drop-ins and
+// environment files) or by daemon.json: it is off, or what is there cannot be judged. No unit
+// file, no daemon.json and an empty one say nothing. A configuration file the unit names
+// counts for the unit.
+func FilterOff(fsys IPv6FS) (unit, daemon bool) {
+	config := daemonJSON
+	args, _, _, err := dockerdArgs(fsys)
+	switch {
+	case err == nil:
+		unit = argsFilterOff(args) != ""
+		config = configFile(args)
+	case unitExists(fsys):
+		unit = true
+	}
+	if !path.IsAbs(config) {
+		return true, false
+	}
+	bad := false
+	switch b, err := fsys.ReadFile(config, ipv6FileLimit); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		bad = true
+	case strings.TrimSpace(string(b)) != "":
+		var d map[string]any
+		bad = json.Unmarshal(b, &d) != nil || daemonFilterOff(d) != ""
+	}
+	if config != daemonJSON {
+		return unit || bad, false
+	}
+	return unit, bad
+}
+
+// unitExists says whether there is a docker.service, readable or not.
+func unitExists(fsys IPv6FS) bool {
+	return slices.ContainsFunc(dockerUnitDirs[:], func(dir string) bool {
+		_, err := fsys.ReadFile(dir+"/docker.service", ipv6FileLimit)
+		return !errors.Is(err, fs.ErrNotExist)
+	})
+}
+
+// argsFilterOff is the filter switch dockerd's command line turns off, or "". Each is a
+// switch: alone it is on, and takes no word after it.
+func argsFilterOff(args []string) string {
+	for i, a := range args {
+		name, value, ok := strings.Cut(a, "=")
+		if name != "--iptables" && name != "--ip6tables" {
+			continue
+		}
+		on, err := strconv.ParseBool(value)
+		if ok && (err != nil || !on) || !ok && i+1 < len(args) && args[i+1] != "" && !strings.HasPrefix(args[i+1], "-") {
+			return strings.TrimPrefix(name, "--")
+		}
+	}
+	return ""
+}
+
+// configFile is the configuration file dockerd's command line names.
+func configFile(args []string) string {
+	config := daemonJSON
+	for i, a := range args {
+		name, value, ok := strings.Cut(a, "=")
+		if name != "--config-file" {
+			continue
+		}
+		if !ok && i+1 < len(args) {
+			value = args[i+1]
+		}
+		config = value
+	}
+	return config
+}
+
+// daemonFilterOff is the filter key of daemon.json that is not true, or "".
+func daemonFilterOff(d map[string]any) string {
+	for k, v := range d {
+		if key := strings.ToLower(k); (key == "iptables" || key == "ip6tables") && v != true {
+			return key
+		}
+	}
+	return ""
 }
 
 // unchangedSinceStart refuses when one of the files or directories changed at or after the
@@ -243,9 +323,7 @@ func dockerdArgs(fsys IPv6FS) (args []string, env map[string]string, judged []st
 			if err != nil {
 				return nil, nil, nil, unreadable
 			}
-			if kind == "/docker.service.d" { // its change time tells of a removed drop-in
-				judged = append(judged, dir+kind)
-			}
+			judged = append(judged, dir+kind) // its change time tells of a removed drop-in
 			for _, n := range names {
 				if _, seen := dropIns[n]; !seen && strings.HasSuffix(n, ".conf") {
 					dropIns[n] = dir + kind + "/" + n
