@@ -306,6 +306,7 @@ type QueuedOut struct {
 	Service string `json:"service"`
 	Job     int64  `json:"job"`
 	Status  string `json:"status" doc:"queued: poll backups.list"`
+	Note    string `json:"note,omitempty" doc:"restore: what to know before it runs, such as a backup of unknown version"`
 }
 
 type jobIn struct {

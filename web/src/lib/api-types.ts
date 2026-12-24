@@ -1101,7 +1101,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a Postgres, MySQL or Redis database as a service of a project: a pinned image, generated credentials stored as secret variables, one named volume, stop-first, no public port. Other services of the project reach it by its name. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied. */
+        /** Create a Postgres, MySQL, Redis, MongoDB or ClickHouse database as a service of a project: a pinned image, generated credentials stored as secret variables, one named volume, stop-first, no public port. Other services of the project reach it by its name. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied. */
         post: operations["databases.create"];
         delete?: never;
         options?: never;
@@ -1900,7 +1900,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. Needs fresh two-factor sign-in and the server's name as the confirmation. */
+        /** Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. A MongoDB 8 database does not start on Linux 6.19 to 7.0.13. Needs fresh two-factor sign-in and the server's name as the confirmation. */
         post: operations["host.reboot"];
         delete?: never;
         options?: never;
@@ -4566,6 +4566,8 @@ export interface components {
         };
         BackupsRestoreOutput: {
             job: number;
+            /** @description restore: what to know before it runs, such as a backup of unknown version */
+            note?: string;
             service: string;
             /** @description queued: poll backups.list */
             status: string;
@@ -4576,6 +4578,8 @@ export interface components {
         };
         BackupsRunOutput: {
             job: number;
+            /** @description restore: what to know before it runs, such as a backup of unknown version */
+            note?: string;
             service: string;
             /** @description queued: poll backups.list */
             status: string;
@@ -4666,6 +4670,8 @@ export interface components {
         };
         BackupsTestRestoreOutput: {
             job: number;
+            /** @description restore: what to know before it runs, such as a backup of unknown version */
+            note?: string;
             service: string;
             /** @description queued: poll backups.list */
             status: string;
@@ -5638,15 +5644,17 @@ export interface components {
             notice?: string;
         };
         DatabasesCreateInput: {
-            /** @description postgres and mysql: the database to create (default: app); a lowercase letter, then lowercase letters, digits and _ (31 at most) */
+            /** @description postgres, mysql and mongodb: the database to create (default: app); a lowercase letter, then lowercase letters, digits and _ (31 at most) */
             db_name?: string;
             /** @description queue the first deploy right away */
             deploy?: boolean;
-            /** @description postgres, mysql or redis */
+            /** @description postgres, mysql, redis, mongodb or clickhouse */
             engine: string;
             /** @description the service name, which is also the host name other services of the project connect to */
             name: string;
             project: string;
+            /** @description empty for the version databases.list offers; 7.0 for mongodb where MongoDB 8 does not start */
+            version?: string;
         };
         DatabasesCreateOutput: {
             database: {
@@ -5663,6 +5671,8 @@ export interface components {
                 /** @description the secret variable of the database service that holds the password (reveal it with services.env_reveal) */
                 password_variable: string;
                 port: number;
+                /** @description why this database cannot start on this server, such as MongoDB 8 on a kernel it does not run on */
+                problem?: string;
                 /** @description the backup schedule (5-field cron), empty when none */
                 schedule?: string;
                 /** @description <project>/<service> */
@@ -5675,6 +5685,8 @@ export interface components {
             /** @description the first deploy's job (with deploy: true) */
             job?: number;
             notice: string;
+            /** @description what to know about this server, such as its memory */
+            warnings?: string[];
         };
         DatabasesListInput: Record<string, never>;
         DatabasesListOutput: {
@@ -5692,6 +5704,8 @@ export interface components {
                 /** @description the secret variable of the database service that holds the password (reveal it with services.env_reveal) */
                 password_variable: string;
                 port: number;
+                /** @description why this database cannot start on this server, such as MongoDB 8 on a kernel it does not run on */
+                problem?: string;
                 /** @description the backup schedule (5-field cron), empty when none */
                 schedule?: string;
                 /** @description <project>/<service> */
@@ -5700,6 +5714,19 @@ export interface components {
                 /** @description the connection string with the password left as <password> */
                 url: string;
                 user?: string;
+            }[];
+            /** @description MongoDB and ClickHouse as this server can have them, with the reason where it cannot */
+            engines: {
+                engine: string;
+                image: string;
+                licence: string;
+                /** @description the memory limit a new database gets */
+                memory_mb: number;
+                /** @description why it cannot be created on this server; empty: it can */
+                refused?: string;
+                /** @description what to send as version to databases.create */
+                version?: string;
+                warnings?: string[];
             }[];
         };
         DeploysCancelInput: {

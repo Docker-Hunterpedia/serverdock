@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -112,6 +113,7 @@ func (in CreateIn) Validate() error {
 
 // Out is one database.
 type Out struct {
+	Problem    string `json:"problem,omitempty" doc:"why this database cannot start on this server, such as MongoDB 8 on a kernel it does not run on"`
 	Service    string `json:"service" doc:"<project>/<service>"`
 	Engine     string `json:"engine"`
 	Image      string `json:"image"`
@@ -350,6 +352,7 @@ func (d Deps) list(ctx context.Context) (ListOut, error) {
 		return ListOut{}, err
 	}
 	defer rows.Close()
+	host := d.Host()
 	out := ListOut{Databases: []Out{}, Engines: d.engines()}
 	for rows.Next() {
 		var project, name string
@@ -360,6 +363,10 @@ func (d Deps) list(ctx context.Context) (ListOut, error) {
 		}
 		o.LastBackupAt = last[id]
 		t := templates[o.Engine]
+		// The image names the version: MongoDB 7.0 starts on every kernel.
+		if v, _ := ImageVersion(MongoDB, o.Image); o.Engine == MongoDB && v != mongo7Version && checks.MongoDBKernel(host.Kernel) == checks.MongoKernelBroken {
+			o.Problem = checks.MongoDBKernelText(host.Kernel)
+		}
 		o.Service, o.Host, o.Port, o.PasswordIn = project+"/"+name, name, t.Port, t.PassVar
 		switch o.Engine {
 		case Redis:

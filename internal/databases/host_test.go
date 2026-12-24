@@ -166,3 +166,25 @@ func TestCreateMongoDB7OnABrokenKernel(t *testing.T) {
 		t.Fatal(version)
 	}
 }
+
+func TestListNamesTheKernel(t *testing.T) {
+	host := server(8000, "6.18.0", newCPU)
+	g := newRig(t, func() Host { return host })
+	if _, err := g.call(admin(), "databases.create", map[string]any{"project": "p", "name": "mg", "engine": "mongodb"}); err != nil {
+		t.Fatal(err)
+	}
+	problem := func() string {
+		out, err := g.call(admin(), "databases.list", map[string]any{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(ListOut).Databases[0].Problem
+	}
+	if p := problem(); p != "" {
+		t.Fatal(p)
+	}
+	host.Kernel = "7.0.5"
+	if p := problem(); !strings.HasPrefix(p, "MongoDB 8 does not start on Linux 7.0.5.") {
+		t.Fatal(p)
+	}
+}

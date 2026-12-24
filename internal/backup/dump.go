@@ -249,8 +249,12 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	if job > 0 {
 		jobID = job
 	}
-	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?, ?)`,
-		service, ref, engine, kind, key, jobID, now.UTC().Format(timeLayout))
+	version, err := d.engineVersion(ctx, service)
+	if err != nil {
+		return 0, err
+	}
+	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at, engine_version) VALUES (?, ?, ?, ?, 'running', ?, ?, ?, NULLIF(?, ''))`,
+		service, ref, engine, kind, key, jobID, now.UTC().Format(timeLayout), version)
 	if err != nil {
 		return 0, err
 	}
