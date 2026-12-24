@@ -11,15 +11,9 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 )
 
-// Plan 0041 step 41-S: the one gate, what an agent without a capability is sent, and daily
+// Plan 0041 step 41-S: what an agent without a capability is sent, and daily
 // tasks that are skipped while nothing uses them.
-func TestNewNameGate(t *testing.T) {
-	if err := newNameGate("a.example.com", false); err != nil {
-		t.Error(err)
-	}
-	if newNameGate("a.example.com", true) == nil {
-		t.Error("a DNS check for an exact name was accepted")
-	}
+func TestServiceCreateRefusesAWildcard(t *testing.T) {
 	port := 80
 	err := ServiceCreateIn{Project: "shop", Name: "web", ImageRef: "nginx:1", ContainerPort: &port, Domain: "*.example.com"}.Validate()
 	if err == nil || !strings.Contains(err.Error(), "Domains page") {

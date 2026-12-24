@@ -348,7 +348,9 @@ func (d *svcDeps) setVia(ctx context.Context, c actions.Call, in DomainViaIn) (D
 		challenge := false
 		wildcard := domains.IsWildcard(name) && row.CertSource != domainstore.SourceUpload && way.Challenge != proxyspec.ChallengeDNS
 		if wildcard {
-			if !dns01Allowed(server) {
+			// This move would give another server a DNS check without the rules that adding
+			// the name asks (checkTrustTx): refused. There a wildcard has its check already.
+			if server != "" {
 				return out, actions.Conflict("a wildcard can only move with a certificate by DNS check, which is not available here")
 			}
 			challenge = true

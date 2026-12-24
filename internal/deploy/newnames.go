@@ -6,22 +6,11 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
-
-// newNameGate is the one place that refuses what plan 0041 has not built yet: a DNS-01
-// certificate chosen for an exact name (domains.dns_set) of an app on another server ("" is
-// this one). A wildcard has its own gate.
-func newNameGate(server string, dns01 bool) error {
-	if dns01 && server != "" {
-		return actions.InvalidInput("a certificate by DNS check is not available yet for apps on other servers")
-	}
-	return nil
-}
 
 // checkEdgeTx asks CheckEdgeChange about the app domain name when its row is behind a proxy
 // or a tunnel, as service's name, in the transaction that adds or moves it.
