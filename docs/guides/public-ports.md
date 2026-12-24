@@ -41,6 +41,11 @@ restore and after a data switch. Changes made inside a running database (new use
 `pg_hba.conf`, Redis ACL) stay unseen until the next of these checks. A database that lets
 such a sign-in in has its access removed, and you are told.
 
+The port reaches the database, not one user of it. Every account that may sign in from the
+server's own network can be used from the listed addresses: for MySQL `root@'%'` with all
+rights, and any account whose host part fits, such as `'x'@'172.%'`. A short password on such
+an account still passes the check, so give every account a long one, or remove it.
+
 A database port takes 20 connections in all, and 10 from one address: visitors behind one
 shared address share those 10.
 
@@ -65,7 +70,9 @@ clients need the new file.
 
 Download it on the database page (`serverdock-ca.pem`). Give it to the client only; do not
 install it into the system's trust store. Never switch certificate checking off
-(`sslmode=require`, `--insecure`, `tlsInsecure`, `verificationMode` none): then anyone on the
+(`sslmode=require`, `--insecure`, `tlsInsecure`, `verificationMode` none, and MySQL's
+`--ssl-mode=REQUIRED` or `PREFERRED`, which is what the `mysql` command does unless told
+otherwise): then anyone on the
 way can read the password.
 
 MySQL is the exception: ServerDock passes its connections through, so MySQL's own certificate

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -575,6 +576,11 @@ func TestOpeningMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	live(dbPass + "-root")
+	// The agent's own words reach the person.
+	ca.err = &agent.OpError{Code: agent.CodeConflict, Msg: "the database's certificate authority file is not a certificate"}
+	if _, err := callAs[DatabaseCAOut](a.svcRig, adminActor(), "databases.access_ca", m{"service": "p/db"}); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "is not a certificate") {
+		t.Fatal(err)
+	}
 	ca.err = errors.New("no file")
 	if _, err := callAs[PortChangeOut](a.svcRig, adminActor(), "databases.open_access", openIn); err == nil || a.rows() != 0 {
 		t.Fatal(err)
@@ -587,6 +593,22 @@ func TestOpeningMySQL(t *testing.T) {
 	if sent, _ := a.sent(); sent.Mode != agentops.PortModeMySQL {
 		t.Fatal(sent)
 	}
+	// The check is given what it signs in with, and the container's own authority.
+	var got []string
+	check := DatabaseCheck(a.st, testBox(t, 7), a.r.DatabaseAuthority, func(_ context.Context, engine, addr, user, dbName, password, root, authority string) error {
+		got = []string{engine, addr, user, dbName, password, root, authority}
+		return nil
+	})
+	ca.asked = nil
+	if err := check(t.Context(), a.db, dbIP+":5432"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"mysql", dbIP + ":5432", "app", "app", dbPass, dbPass + "-root", "-----BEGIN CERTIFICATE-----\n"}; !slices.Equal(got, want) || !slices.Equal(ca.asked, []string{cid(9)}) {
+		t.Fatal(got, ca.asked)
+	}
+	if err := check(t.Context(), a.db, "10.250.0.250:5432"); err == nil {
+		t.Error("the authority of no container was taken")
+	}
 	// Its authority is its container's; another engine's is this install's.
 	ca.asked = nil
 	must[DatabaseCAOut](a.svcRig, "databases.access_ca", m{"service": "p/db"})
@@ -595,6 +617,97 @@ func TestOpeningMySQL(t *testing.T) {
 	must[DatabaseCAOut](a.svcRig, "databases.access_ca", m{"service": "p/db"})
 	if !slices.Equal(ca.asked, []string{cid(9), "", ""}) {
 		t.Fatal(ca.asked)
+	}
+}
+
+// A range of everything is refused however it is written.
+func TestEveryoneIsNotAList(t *testing.T) {
+	for _, list := range [][]string{{"0.0.0.0/0"}, {"::/0"}, {"0.0.0.0/1", "128.0.0.0/1"}, {"8000::/1", "::/1"},
+		{"128.0.0.0/1", "0.0.0.0/2", "64.0.0.0/2", "192.0.2.1"}, {"10.0.0.0/8", "0.0.0.0/1", "128.0.0.0/1"}} {
+		if _, err := portRanges(list); !errors.Is(err, errEveryone) || !strings.Contains(err.Error(), "public: true") {
+			t.Error(list, err)
+		}
+		if _, err := databaseRanges(list); err == nil || !strings.Contains(err.Error(), "never opened to everyone") || strings.Contains(err.Error(), "public") {
+			t.Error("database", list, err)
+		}
+	}
+	for _, list := range [][]string{{"0.0.0.0/1"}, {"0.0.0.0/1", "128.0.0.0/2"}, {"128.0.0.0/1", "0.0.0.0/2"}, {"0.0.0.0/1", "8000::/1"}, {"255.255.255.255"}} {
+		if _, err := portRanges(list); err != nil {
+			t.Error(list, err)
+		}
+	}
+}
+
+// A database's removed port stays listed as the database's until its close is confirmed:
+// while the server still holds it, when it does not answer, and after a restart of
+// ServerDock.
+func TestAnUnconfirmedCloseOfADatabaseStaysListed(t *testing.T) {
+	a := newAccessRig(t)
+	a.open()
+	a.apply()
+	list := func() PortsOut {
+		t.Helper()
+		return must[PortsOut](a.svcRig, "ports.list", m{"service": "p/db"})
+	}
+	entry := func(state string, answered bool) {
+		t.Helper()
+		out := list()
+		if len(out.Ports) != 1 || out.Answered != answered {
+			t.Fatalf("%+v", out)
+		}
+		p := out.Ports[0]
+		if p.PublicPort != 6000 || p.State != state || !strings.Contains(p.Reason, "being closed") || p.Database == nil || p.Database.Engine != "postgres" {
+			t.Fatalf("%+v %+v", p, p.Database)
+		}
+	}
+	a.fw.mu.Lock()
+	a.fw.sendFails = true // it answers reads and takes no list
+	a.fw.mu.Unlock()
+	if out := must[DatabaseClosedOut](a.svcRig, "databases.close_access", m{"service": "p/db"}); out.Applied {
+		t.Fatal(out)
+	}
+	entry("open", true)
+	a.fw.failWith(errGone)
+	entry("unknown", false)
+	// ServerDock starts again: it remembers no list and its forwarder holds nothing.
+	fw := &fakeForwarder{sendFails: true}
+	restart := func() {
+		a.r.StopPorts()
+		a.r.ports.sent = nil
+		a.r.enablePorts(fw)
+	}
+	restart()
+	entry("unknown", true)
+	fw.failWith(errGone)
+	entry("unknown", false)
+	// Confirmed: nothing is left.
+	fw.mu.Lock()
+	fw.sendFails, fw.fail = false, nil
+	fw.mu.Unlock()
+	a.apply()
+	if out := list(); len(out.Ports) != 0 || !out.Answered {
+		t.Fatalf("%+v", out)
+	}
+}
+
+// The mark of an old port goes once the server takes the list, also when the database is
+// open again on another.
+func TestAReopenedDatabaseDropsTheOldPortsMark(t *testing.T) {
+	a := newAccessRig(t)
+	a.open()
+	a.apply()
+	a.fw.mu.Lock()
+	a.fw.sendFails = true
+	a.fw.mu.Unlock()
+	must[DatabaseClosedOut](a.svcRig, "databases.close_access", m{"service": "p/db"})
+	a.fw.mu.Lock()
+	a.fw.sendFails = false
+	a.fw.mu.Unlock()
+	must[PortChangeOut](a.svcRig, "databases.open_access", m{"service": "p/db", "public_port": 6001, "allow": []string{"192.0.2.0/24"}, "names": []string{"db.example.com"}})
+	a.apply()
+	out := must[PortsOut](a.svcRig, "ports.list", m{"service": "p/db"})
+	if len(out.Ports) != 1 || out.Ports[0].PublicPort != 6001 || a.num(`SELECT count(*) FROM meta WHERE key LIKE 'database_port_open:%'`) != 0 {
+		t.Fatalf("%+v", out)
 	}
 }
 
@@ -762,7 +875,7 @@ func TestAChangeDuringTheCheckIsNotOpenedOver(t *testing.T) {
 // A password that became short closes the port, whatever refused it before.
 func TestAShortPasswordKeepsTheDatabaseClosed(t *testing.T) {
 	a := newAccessRig(t)
-	a.r.DatabaseCheck = DatabaseCheck(a.st, testBox(t, 7), func(context.Context, string, string, string, string, string, string) error { return nil })
+	a.r.DatabaseCheck = DatabaseCheck(a.st, testBox(t, 7), a.r.DatabaseAuthority, func(context.Context, string, string, string, string, string, string, string) error { return nil })
 	a.open()
 	a.settle()
 	a.live("short-password")

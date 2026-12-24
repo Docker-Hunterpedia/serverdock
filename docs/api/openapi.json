@@ -18073,6 +18073,10 @@
       "PortsListOutput": {
         "additionalProperties": false,
         "properties": {
+          "answered": {
+            "description": "the server said what its ports do now; false: a port removed lately may still be open and not be listed",
+            "type": "boolean"
+          },
           "ports": {
             "items": {
               "additionalProperties": false,
@@ -18166,7 +18170,8 @@
           }
         },
         "required": [
-          "ports"
+          "ports",
+          "answered"
         ],
         "type": "object"
       },

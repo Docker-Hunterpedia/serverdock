@@ -43,6 +43,8 @@ type Access struct {
 	Password string `json:"-"`
 	// RootPassword is MySQL's, which alone may read its list of accounts; secret.
 	RootPassword string `json:"-"`
+	// Authority is MySQL's own certificate authority (PEM), read from its container.
+	Authority string
 }
 
 // The password is in the value: printing and logging it leave it out.

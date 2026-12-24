@@ -462,50 +462,69 @@ func TestTotalsAndTheTable(t *testing.T) {
 }
 
 func TestDatabasePort(t *testing.T) {
-	g := newTarget(t, echo)
-	m := rig(t, Options{})
-	m.t.handshake, m.t.firstByte = time.Second, 300*time.Millisecond
-	port := freePort(t)
-	// A handshake that reads one byte: 'y' is TLS done.
-	hs := func(_ context.Context, c net.Conn) (net.Conn, error) {
+	// A start that reads one byte: 'y' is TLS done, or asked for.
+	read := func(c net.Conn) error {
 		b := make([]byte, 1)
 		if _, err := io.ReadFull(c, b); err != nil || b[0] != 'y' {
-			return nil, errors.New("no TLS")
+			return errors.New("no TLS")
 		}
-		return c, nil
+		return nil
 	}
-	apply(t, m, Config{Forwards: []Forward{{Proto: TCP, Port: port, Target: g.addr, Database: true, Handshake: hs, Allow: []netip.Prefix{one32}}}})
-	if !closed(open(t, port)) { // says nothing
-		t.Fatal("no deadline for the handshake")
-	}
-	bad := open(t, port)
-	_, _ = bad.Write([]byte("n"))
-	if !closed(bad) || g.conns.Load() != 0 {
-		t.Fatal("dialled without TLS")
-	}
-	quiet := open(t, port)
-	_, _ = quiet.Write([]byte("y"))
-	if !closed(quiet) {
-		t.Fatal("a silent client stays")
-	}
-	good := open(t, port)
-	_, _ = good.Write([]byte("y"))
-	if !works(good) {
-		t.Fatal("not forwarded")
-	}
-	time.Sleep(500 * time.Millisecond)
-	if !works(good) {
-		t.Fatal("the first-byte deadline stayed")
-	}
-	// Two unfinished handshakes an address; the third is refused at once.
-	a, b := open(t, port), open(t, port)
-	if !closed(open(t, port)) || count(m, "limit") != 1 {
-		t.Fatal("a third unfinished handshake", m.Stats())
-	}
-	// A cut ends a handshake under way.
-	apply(t, m, Config{})
-	if !closed(a) || !closed(b) || !closed(good) {
-		t.Fatal("not cut")
+	for name, hooks := range map[string]struct {
+		hs    func(context.Context, net.Conn) (net.Conn, error)
+		greet func(context.Context, net.Conn, net.Conn) error
+	}{
+		"handshake": {hs: func(_ context.Context, c net.Conn) (net.Conn, error) { return c, read(c) }},
+		"greet":     {greet: func(_ context.Context, c, _ net.Conn) error { return read(c) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hs, greet := hooks.hs, hooks.greet
+			g := newTarget(t, echo)
+			m := rig(t, Options{})
+			m.t.handshake, m.t.firstByte = time.Second, 300*time.Millisecond
+			port := freePort(t)
+			apply(t, m, Config{Forwards: []Forward{{Proto: TCP, Port: port, Target: g.addr, Database: true, Handshake: hs, Greet: greet, Allow: []netip.Prefix{one32}}}})
+			if !closed(open(t, port)) { // says nothing
+				t.Fatal("no deadline for the handshake")
+			}
+			bad := open(t, port)
+			_, _ = bad.Write([]byte("n"))
+			if !closed(bad) || hs != nil && g.conns.Load() != 0 {
+				t.Fatal("dialled without TLS")
+			}
+			quiet := open(t, port)
+			_, _ = quiet.Write([]byte("y"))
+			if !closed(quiet) {
+				t.Fatal("a silent client stays")
+			}
+			good := open(t, port)
+			_, _ = good.Write([]byte("y"))
+			if !works(good) {
+				t.Fatal("not forwarded")
+			}
+			time.Sleep(1500 * time.Millisecond) // past both deadlines
+			if !works(good) {
+				t.Fatal("a deadline of the start stayed")
+			}
+			// A finished handshake gives its place back: more than two may work at once.
+			for range 3 {
+				c := open(t, port)
+				_, _ = c.Write([]byte("y"))
+				if !works(c) {
+					t.Fatal("a place among the unfinished handshakes was kept")
+				}
+			}
+			// Two unfinished handshakes an address; the third is refused at once.
+			a, b := open(t, port), open(t, port)
+			if !closed(open(t, port)) || count(m, "limit") != 1 {
+				t.Fatal("a third unfinished handshake", m.Stats())
+			}
+			// A cut ends a handshake under way.
+			apply(t, m, Config{})
+			if !closed(a) || !closed(b) || !closed(good) {
+				t.Fatal("not cut")
+			}
+		})
 	}
 }
 

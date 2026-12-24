@@ -913,6 +913,7 @@ jobs:
           busybox:1 sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
           postgres:18.7-alpine sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
           mysql:9.7 sha256:5f4a2cb7e07ec00c119d129fea05b4f6013017ff1967eec9754c33dbb076be96
+          mysql:9.7.4 sha256:5f4a2cb7e07ec00c119d129fea05b4f6013017ff1967eec9754c33dbb076be96
           redis:8.8.6-alpine sha256:4b830f6ad71812b89ad3b7763b41db50258020b466deed3be33cfd60b40a0180
           IMAGES
       - name: go test -race -tags integration, with the real images
@@ -920,7 +921,8 @@ jobs:
           set -euo pipefail
           go test -race -tags integration -count=1 -timeout 20m -v ./internal/localops ./internal/tunnel 2>&1 | grep -v '^{' | tee db.log
           go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationDumpScripts$' ./internal/backup 2>&1 | grep -v '^{' | tee -a db.log
-          mapfile -t names < <(grep -hoE '^func TestIntegration[A-Za-z0-9_]+' internal/localops/*_integration_test.go | awk '{print $2}')
+          go test -race -tags integration -count=1 -timeout 15m -v -run '^TestIntegration' ./internal/databases 2>&1 | grep -v '^{' | tee -a db.log
+          mapfile -t names < <(grep -hoE '^func TestIntegration[A-Za-z0-9_]+' internal/localops/*_integration_test.go internal/databases/*_integration_test.go | awk '{print $2}')
           .github/scripts/pass-check.sh db.log TestIntegrationDumpScripts "${names[@]}"
 
   # Major-version upgrades of databases, end to end: the built binary, both versions' real images, kill -9 at

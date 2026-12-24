@@ -1066,7 +1066,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	routes.ProjectPool = pool // plan 0040
 	// Plan 0043: ports that need a person, and no retry once the server stops.
 	portAlerts(ctx, routes, alertEngine, log)
-	routes.DatabaseCheck = deploy.DatabaseCheck(st, box, refusalChecks)
+	routes.DatabaseCheck = deploy.DatabaseCheck(st, box, routes.DatabaseAuthority, refusalChecks)
 	defer routes.StopPorts()
 	projects := deploy.NewProjectNets(deploy.ProjectNetsConfig{DB: st, Instance: installID, Ops: opsClient, Docker: docker, Pool: pool, Log: log, Made: routes.ResendPorts})
 	projectLocks := &deploy.ProjectLocks{}

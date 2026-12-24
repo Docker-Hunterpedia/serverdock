@@ -106,9 +106,21 @@ func TestAFloodDoesNotEndActiveSessions(t *testing.T) {
 			t.Fatal("no session", i)
 		}
 		up.Add(1)
+		// Sending never waits for an answer: a lost or late one would leave the client
+		// silent for a second, and then the rule no longer covers it.
 		clients.Go(func() {
 			up.Done()
-			last, changed := socket, false
+			for {
+				select {
+				case <-stop:
+					return
+				case <-time.After(200 * time.Millisecond):
+					_, _ = c.Write([]byte("c"))
+				}
+			}
+		})
+		clients.Go(func() {
+			b, changed := make([]byte, 64), false
 			for {
 				select {
 				case <-stop:
@@ -116,10 +128,11 @@ func TestAFloodDoesNotEndActiveSessions(t *testing.T) {
 						moved.Add(1)
 					}
 					return
-				case <-time.After(200 * time.Millisecond):
+				default:
 				}
-				if got := ask(c, []byte("c"), time.Second); got != nil && !bytes.Equal(got, last) {
-					last, changed = got, true
+				_ = c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+				if n, err := c.Read(b); err == nil && !bytes.Equal(b[:n], socket) {
+					changed = true
 				}
 			}
 		})
