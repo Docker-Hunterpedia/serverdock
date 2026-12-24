@@ -435,6 +435,9 @@ func (rn *run) commitTx(ctx context.Context) error {
 	if err == nil && rn.snap.Switch != nil {
 		reportSwitch(ctx, rn.r.cfg.DB, rn.r.cfg.Hooks, rn.dataDeploy(), rn.r.cfg.Log)
 	}
+	if err == nil {
+		rn.checkOpen(ctx)
+	}
 	return err
 }
 
@@ -474,6 +477,7 @@ func (rn *run) commit(ctx context.Context) *failure {
 		if rn.snap.Switch != nil {
 			reportSwitch(context.WithoutCancel(rn.jobCtx), rn.r.cfg.DB, rn.r.cfg.Hooks, rn.dataDeploy(), rn.r.cfg.Log)
 		}
+		rn.checkOpen(context.WithoutCancel(rn.jobCtx))
 		if cerr := rn.clearOverride(); cerr != nil { // the commit's own step that clears it did not run
 			rn.r.cfg.Log.Warn("the override could not be cleared after a commit that was recorded", "deploy", rn.deploy, "err", cerr.Error())
 		}

@@ -15,7 +15,7 @@ const (
 )
 
 // PasswordNote is what a person is told before an old volume of a database is put in use.
-const PasswordNote = "The password of the app's user (and MySQL's root) in that volume is set to the stored one before it starts. Other users in it keep the passwords they had then."
+const PasswordNote = "The password of the app's user (and MySQL's root) in that volume is set to the stored one before it starts. Everything else in it is as it was then: users removed since come back with the passwords they had, rights taken away since come back, and its own access rules and server settings (pg_hba.conf, ALTER SYSTEM, SET PERSIST) apply again."
 
 // DataSwitch is what a deploy that changes a service's data does to one volume (plan 0042). The
 // snapshot's own image, command and mounts are those of the new side; the old side is what the

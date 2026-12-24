@@ -19,7 +19,9 @@ var (
 	// Postgres trusts the socket only, through a file of rules of its own that is written in
 	// the container, never in the volume.
 	postgresPasswordServer = []string{"sh", "-c", `printf 'local all all trust\nhost all all all scram-sha-256\n' > /tmp/sd_hba.conf && chmod 644 /tmp/sd_hba.conf &&
-exec docker-entrypoint.sh postgres -c hba_file=/tmp/sd_hba.conf -c listen_addresses=127.0.0.1`}
+exec docker-entrypoint.sh postgres -c hba_file=/tmp/sd_hba.conf -c listen_addresses=127.0.0.1 ` +
+		// Whatever the volume says: the password must reach no log in it.
+		`-c shared_preload_libraries= -c logging_collector=off -c log_statement=none -c log_min_duration_statement=-1 -c log_min_duration_sample=-1 -c log_transaction_sample_rate=0 -c log_duration=off`}
 	// MySQL runs the file at its start, with every right. It names every host of both users.
 	mysqlPasswordServer = []string{"bash", "-c", `set -e
 q() { local v=${1//\\/\\\\}; printf '%s' "${v//\'/\\\'}"; }
@@ -31,7 +33,7 @@ printf "%s\n" "SELECT GROUP_CONCAT(CONCAT(QUOTE(user), '@', QUOTE(host), ' IDENT
 printf "SET @s=CONCAT('ALTER USER ', @u);\nPREPARE s FROM @s;\nEXECUTE s;\n"
 } > /tmp/sd-init.sql
 chown mysql:mysql /tmp/sd-init.sql
-exec docker-entrypoint.sh mysqld --event-scheduler=OFF --init-file=/tmp/sd-init.sql`}
+exec docker-entrypoint.sh mysqld --persisted-globals-load=OFF --general-log=OFF --slow-query-log=OFF --event-scheduler=OFF --init-file=/tmp/sd-init.sql`}
 	// MongoDB without --auth, on its own port: the image's temporary server uses the other.
 	mongoPasswordServer = []string{"mongod", "--port", "27018", "--bind_ip", "127.0.0.1", "--wiredTigerCacheSizeGB", "0.25"}
 )
@@ -41,6 +43,10 @@ const (
 \getenv u POSTGRES_USER
 \getenv p POSTGRES_PASSWORD
 SET log_statement = 'none';
+SET log_min_duration_statement = -1;
+SET log_min_duration_sample = -1;
+SET log_transaction_sample_rate = 0;
+SET log_duration = off;
 SET log_min_error_statement = 'panic';
 SET password_encryption = 'scram-sha-256';
 ALTER ROLE :"u" PASSWORD :'p';

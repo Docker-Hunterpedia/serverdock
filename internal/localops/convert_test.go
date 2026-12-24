@@ -141,3 +141,17 @@ func TestTally(t *testing.T) {
 		t.Error(got.items, got.rows)
 	}
 }
+
+// A load that made a user, or took one away, is told apart from one that did neither.
+func TestChangedServerState(t *testing.T) {
+	before := []string{"role|app|t", "pg_hba.conf|host all all all scram-sha-256"}
+	if got := changed(before, before); got != "" {
+		t.Fatal(got)
+	}
+	if got := changed(before, append([]string{"role|evil|t"}, before...)); got != "added or changed: role evil" {
+		t.Fatal(got)
+	}
+	if got := changed(before, before[:1]); !strings.HasPrefix(got, "removed: pg_hba.conf") {
+		t.Fatal(got)
+	}
+}

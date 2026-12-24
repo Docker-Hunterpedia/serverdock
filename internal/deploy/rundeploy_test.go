@@ -101,6 +101,8 @@ type fakeOps struct {
 	volInUse     map[string]bool
 	volEnsureFn  func(name string) error
 	gone         map[string]bool // volumes that do not exist
+	dbOpen       bool            // the database takes any password
+	dbChecked    []agentops.DBCheckArgs
 	unmade       bool            // a volume with a part does not exist until it is named made
 	made         string
 	volRemoveFn  func(name string) error
@@ -1877,6 +1879,14 @@ func TestPausePointsAtEveryStageBoundary(t *testing.T) {
 var _ = json.Marshal
 
 // DBReady answers as the test says (dbReady: by default at once).
+// DBCheck answers the wrong password of checkOpen: refused unless dbOpen.
+func (f *fakeOps) DBCheck(_ context.Context, a agentops.DBCheckArgs) (agentops.DBCheckResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dbChecked = append(f.dbChecked, a)
+	return agentops.DBCheckResult{OK: f.dbOpen}, nil
+}
+
 func (f *fakeOps) DBReady(ctx context.Context, a agentops.DBReadyArgs) (agentops.DBReadyResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -659,3 +659,33 @@ func TestAFoundVolumeRecordsItsVersion(t *testing.T) {
 		t.Fatal(version, calls, err)
 	}
 }
+
+// After a switch of a database a wrong password is tried over the network: accepted, the service
+// is flagged; refused later, the flag goes.
+func TestCheckOpenFlagsADatabaseThatTakesAnyPassword(t *testing.T) {
+	s := newDataRig(t)
+	rn := &run{r: s.runner, svc: svcInfo{id: s.svc}, cid: "c", gate: dbGate{engine: "postgres"}, jobCtx: context.Background(),
+		snap:  Snapshot{Switch: &DataSwitch{Reason: SwitchUndo}},
+		input: CreateInput{Env: []policy.EnvVar{{Name: "POSTGRES_USER", Value: "app"}, {Name: "POSTGRES_PASSWORD", Value: "right", Secret: true}, {Name: "OTHER", Value: "x"}}}}
+	attention := func() (v string) {
+		if err := s.st.R.QueryRow(`SELECT COALESCE(needs_attention, '') FROM services WHERE id = ?`, s.svc).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	s.ops.dbOpen = true
+	rn.checkOpen(context.Background())
+	if env := s.ops.dbChecked[0].Env.Get(); attention() != AttentionDatabaseOpen || !slices.Equal(env, []string{"POSTGRES_USER=app", "POSTGRES_PASSWORD=not-right"}) {
+		t.Fatal(attention(), len(env))
+	}
+	// A flagged database is looked at by any deploy.
+	s.ops.dbOpen, rn.snap.Switch = false, nil
+	rn.checkOpen(context.Background())
+	if attention() != "" {
+		t.Fatal(attention())
+	}
+	rn.checkOpen(context.Background())
+	if len(s.ops.dbChecked) != 2 {
+		t.Fatal("an ordinary deploy of an unflagged database asked")
+	}
+}

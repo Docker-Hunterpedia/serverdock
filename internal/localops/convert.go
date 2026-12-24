@@ -252,13 +252,53 @@ func (h *handlers) helper(ctx context.Context, service, deploy int64) (string, e
 }
 
 // The statements of a comparison. Table names go into SQL only, quoted by the database itself.
+// A line that starts with # is compared and not counted. The session's settings are its own:
+// one a person set for the role must not end or change the count.
 const (
+	postgresSession = `SET search_path = pg_catalog; SET statement_timeout = 0; SET lock_timeout = 0; SET row_security = off;`
+	postgresSchemas = `n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'`
+	postgresOwn     = ` AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = `
 	postgresCompare = `exec psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "${POSTGRES_DB:-$POSTGRES_USER}" <<'SDEOF'
+` + postgresSession + `
 SELECT format('SELECT %L, count(*) FROM ONLY %I.%I', n.nspname || '.' || c.relname, n.nspname, c.relname)
  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
- WHERE c.relkind IN ('r', 'p') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
- AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+ WHERE c.relkind IN ('r', 'p') AND ` + postgresSchemas + postgresOwn + `c.oid AND d.classid = 'pg_class'::regclass AND d.deptype = 'e')
  ORDER BY n.nspname COLLATE "C", c.relname COLLATE "C" \gexec
+SELECT format('SELECT %L, last_value, is_called FROM %I.%I', '#seq ' || n.nspname || '.' || c.relname, n.nspname, c.relname)
+ FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE c.relkind = 'S' AND ` + postgresSchemas + ` ORDER BY n.nspname COLLATE "C", c.relname COLLATE "C" \gexec
+SELECT '#relations', c.relkind, count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE ` + postgresSchemas + postgresOwn + `c.oid AND d.classid = 'pg_class'::regclass AND d.deptype = 'e') GROUP BY 2 ORDER BY 2;
+-- 'n' is left out: version 18 records NOT NULL there.
+SELECT '#constraints', c.contype, count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
+ WHERE c.contype <> 'n' AND ` + postgresSchemas + ` GROUP BY 2 ORDER BY 2;
+SELECT '#function', p.oid::regprocedure::text COLLATE "C", p.prosecdef, md5(p.prosrc) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+ WHERE ` + postgresSchemas + postgresOwn + `p.oid AND d.classid = 'pg_proc'::regclass AND d.deptype = 'e') ORDER BY 2;
+SELECT '#trigger', tgrelid::regclass::text COLLATE "C", tgname::text COLLATE "C", tgenabled FROM pg_trigger WHERE NOT tgisinternal ORDER BY 2, 3;
+SELECT '#policy', schemaname::text COLLATE "C", tablename::text COLLATE "C", policyname::text COLLATE "C" FROM pg_policies ORDER BY 2, 3, 4;
+SELECT '#extension', extname::text COLLATE "C" FROM pg_extension ORDER BY 2;
+SELECT '#large objects', count(DISTINCT m.oid), coalesce(sum(length(l.data)), 0) FROM pg_largeobject_metadata m LEFT JOIN pg_largeobject l ON l.loid = m.oid;
+SELECT '#database', pg_encoding_to_char(encoding), datcollate, datctype FROM pg_database WHERE datname = current_database();
+SDEOF`
+	// postgresState is everything a dump of one database has no business changing, so what a
+	// load changed of it was done by code in the dump.
+	postgresState = `set -e
+psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "${POSTGRES_DB:-$POSTGRES_USER}" <<'SDEOF'
+` + postgresSession + `
+SELECT 'role', rolname::text COLLATE "C", rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin, rolreplication, rolbypassrls, md5(coalesce(rolpassword, '')), rolvaliduntil FROM pg_authid WHERE rolname !~ '^pg_' ORDER BY 2;
+SELECT 'membership', roleid::regrole::text, member::regrole::text, admin_option FROM pg_auth_members ORDER BY 2, 3;
+SELECT 'database', datname::text COLLATE "C", datdba::regrole::text, datacl::text, datallowconn FROM pg_database ORDER BY 2;
+SELECT 'setting', setdatabase, setrole, setconfig::text FROM pg_db_role_setting ORDER BY 2, 3;
+SELECT 'server setting', name::text, setting FROM pg_file_settings WHERE sourcefile LIKE '%postgresql.auto.conf' ORDER BY 2, 3;
+SDEOF
+sed -n 's/^[^#]/pg_hba.conf|&/p' "$PGDATA/pg_hba.conf"`
+	mysqlState = `exec mysql -uroot -N <<'SDEOF'
+SELECT 'user', user, host, plugin, SHA2(authentication_string, 256), account_locked, Super_priv, Grant_priv FROM mysql.user ORDER BY 2, 3;
+SELECT 'global grant', grantee, privilege_type, is_grantable FROM information_schema.user_privileges ORDER BY 2, 3;
+SELECT 'schema grant', grantee, table_schema, privilege_type FROM information_schema.schema_privileges ORDER BY 2, 3, 4;
+SELECT 'role', from_user, from_host, to_user, to_host FROM mysql.role_edges ORDER BY 2, 3, 4, 5;
+SELECT 'database', schema_name FROM information_schema.schemata ORDER BY 2;
+SELECT 'server setting', variable_name, variable_value FROM performance_schema.persisted_variables ORDER BY 2;
 SDEOF`
 	mysqlCompare = `set -e -o pipefail
 mysql -uroot -N -r "$MYSQL_DATABASE" <<'SDEOF' | mysql -uroot -N "$MYSQL_DATABASE"
@@ -266,7 +306,8 @@ SELECT CONCAT('SELECT ', QUOTE(table_name), ', COUNT(*) FROM ` + "`" + `', REPLA
  FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY BINARY table_name;
 SDEOF
 mysql -uroot -N "$MYSQL_DATABASE" <<'SDEOF'
-SELECT '#routines', COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE()
+SELECT '#views', COUNT(*) FROM information_schema.views WHERE table_schema = DATABASE()
+ UNION ALL SELECT '#routines', COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE()
  UNION ALL SELECT '#triggers', COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE()
  UNION ALL SELECT '#events', COUNT(*) FROM information_schema.events WHERE event_schema = DATABASE();
 SDEOF`
@@ -297,6 +338,39 @@ func (t *tally) Write(p []byte) (int, error) {
 		t.line = t.line[:0]
 	}
 	return len(p), nil
+}
+
+// serverState reads the users, settings and access rules of a helper's server.
+func (h *handlers) serverState(ctx context.Context, id, engine string, env []string) ([]string, error) {
+	argv := []string{"sh", "-c", postgresState}
+	if engine == "mysql" {
+		argv = []string{"bash", "-c", mysqlState}
+	}
+	out, _, code, err := h.run(ctx, id, argv, env)
+	if err != nil {
+		return nil, err
+	}
+	if code != 0 || out == "" || len(out) >= maxOutput {
+		return nil, opErr(agent.CodeDocker, "the new server's users and settings could not be read (exit %d)", code)
+	}
+	return strings.Split(out, "\n"), nil
+}
+
+// changed says what differs between two states, "" when nothing does: the kind and the name of
+// the first line that is new, or gone. The names are the database's: cleaned.
+func changed(before, after []string) string {
+	for _, c := range []struct {
+		what       string
+		have, want []string
+	}{{"added or changed", after, before}, {"removed", before, after}} {
+		for _, line := range c.have {
+			if !slices.Contains(c.want, line) {
+				f := strings.FieldsFunc(line, func(r rune) bool { return r == '|' || r == '\t' })
+				return c.what + ": " + agent.CleanText(strings.Join(f[:min(2, len(f))], " "), 80)
+			}
+		}
+	}
+	return ""
 }
 
 // compare reads what must be equal on both sides of a Postgres or MySQL upgrade.
@@ -357,6 +431,14 @@ func (h *handlers) convertLoad(ctx context.Context, raw json.RawMessage, _ *agen
 	if err != nil {
 		return nil, err
 	}
+	// The dump is loaded with all rights: code in it must not have made users or opened the
+	// server.
+	var before []string
+	if dump.Engine != "redis" {
+		if before, err = h.serverState(ctx, id, dump.Engine, dump.Env); err != nil {
+			return nil, err
+		}
+	}
 	err = h.Helpers.Dumps.Load(ctx, agentops.BackupArgs{Container: id, Service: a.Service, Target: a.Target, Key: a.Key,
 		DataKey: a.DataKey.Get(), DumpBytes: a.DumpBytes, DumpSHA256: a.DumpSHA256, RawBytes: a.RawBytes, Dump: dump})
 	if err != nil {
@@ -365,6 +447,13 @@ func (h *handlers) convertLoad(ctx context.Context, raw json.RawMessage, _ *agen
 	}
 	var res agentops.ConvertLoadResult
 	if dump.Engine != "redis" {
+		after, err := h.serverState(ctx, id, dump.Engine, dump.Env)
+		if err != nil {
+			return nil, err
+		}
+		if what := changed(before, after); what != "" {
+			return nil, opErr(agent.CodePolicy, "loading the data changed the new server's users or settings, which no database dump should (%s): code in the database did that", what)
+		}
 		res.Compare, err = h.compare(ctx, id, dump.Engine, dump.Env)
 		return res, err
 	}

@@ -296,7 +296,9 @@ func (r *Runner) Convert(ctx context.Context, dd deploy.DataDeploy) (err error) 
 			MemoryMB: dd.Input.MemoryMB, Env: agentops.Hide(checkEnv(info, env)), New: fresh}
 		switch info.Engine {
 		case databases.MySQL: // an event would change rows while they are counted
-			a.Command = agentops.Hide([]string{"mysqld", "--event-scheduler=OFF"})
+			// What a person persisted is not loaded: a persisted event_scheduler=ON or
+			// max_execution_time would change or end the count.
+			a.Command = agentops.Hide([]string{"mysqld", "--persisted-globals-load=OFF", "--event-scheduler=OFF", "--general-log=OFF", "--slow-query-log=OFF"})
 		case databases.Redis: // --save "": nothing rewrites the file that is compared
 			a.Command = agentops.Hide([]string{"redis-server", "--requirepass", env["REDIS_PASSWORD"], "--appendonly", "no", "--save", ""})
 		}
