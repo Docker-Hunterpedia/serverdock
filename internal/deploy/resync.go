@@ -569,8 +569,8 @@ func (p *pass) orphans(sv *rsvc, mine []*rcItem, running *runningJob) bool {
 		return false
 	}
 	startPending := p.startPending(sv, mine)
-	clean := true
-	for _, it := range out {
+	graces := make([]int, len(out))
+	for i, it := range out {
 		grace := sv.graceS
 		if !sv.exists {
 			grace = 10
@@ -578,11 +578,12 @@ func (p *pass) orphans(sv *rsvc, mine []*rcItem, running *runningJob) bool {
 		if startPending && p.uncommitted(it.deploy) {
 			grace = min(grace, orphanGraceCap)
 		}
-		if !p.remove(it, grace) {
-			clean = false
-		}
+		graces[i] = grace
 	}
-	return clean
+	// A few at a time: containers that ignore SIGTERM must not hold up the other services.
+	removed := make([]bool, len(out))
+	inParallel(len(out), func(i int) { removed[i] = p.remove(out[i], graces[i]) })
+	return !slices.Contains(removed, false)
 }
 
 // orphanGraceCap is the longest stop grace of a container of an uncommitted deploy that

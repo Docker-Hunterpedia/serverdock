@@ -520,3 +520,32 @@ func TestACrashWhileTheOthersStartIsSeen(t *testing.T) {
 		t.Fatal(s, g.row(d))
 	}
 }
+
+// A delete stops the containers a few at a time: twenty that ignore SIGTERM must not take
+// twenty grace times.
+func TestADeleteStopsContainersSideBySide(t *testing.T) {
+	g := newRRig(t)
+	g.deployedFour()
+	var mu sync.Mutex
+	now, most := 0, 0
+	g.ops.stopGraceFn = func(int) {
+		mu.Lock()
+		now++
+		most = max(most, now)
+		mu.Unlock()
+		time.Sleep(100 * time.Millisecond)
+		mu.Lock()
+		now--
+		mu.Unlock()
+	}
+	out, err := g.deleteAs(adminActor(), "p/web", "p/web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := g.wait(out.Job); s != jobs.StateSucceeded {
+		t.Fatal(s, g.jobError(out.Job))
+	}
+	if most < 2 {
+		t.Error("one at a time")
+	}
+}
