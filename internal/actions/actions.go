@@ -259,6 +259,15 @@ func (r *Registry) SetGuard(g Guard) {
 	r.guard.Store(&g)
 }
 
+// Guarded asks the guards what they are asked before the action name runs with in: for a way
+// in that runs another action's steps without that action.
+func (r *Registry) Guarded(ctx context.Context, name string, in any) error {
+	if g := r.guard.Load(); g != nil {
+		return (*g)(ctx, name, in)
+	}
+	return nil
+}
+
 // ErrWritesClosed is the message of an action refused while writes are closed.
 const ErrWritesClosed = "ServerDock is updating itself, so changes are refused until it has restarted. Try again in a minute."
 

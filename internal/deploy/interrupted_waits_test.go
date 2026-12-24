@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +63,12 @@ func TestADeployQueuedAfterAnother(t *testing.T) {
 	var after int64
 	if err := c.st.R.QueryRow(`SELECT after_job_id FROM job_waits WHERE job_id = ?`, res.Out.(DeployOut).Job).Scan(&after); err != nil || after != first.Job {
 		t.Fatal(after, err)
+	}
+	// The queued deploy says what it waits for.
+	reads := &deployReads{DeployReadDeps{DB: c.st}}
+	got, err := reads.get(context.Background(), DeploysGetIn{Service: "p/web2", Number: res.Out.(DeployOut).Deploy})
+	if err != nil || !slices.Equal(got.WaitsFor, []string{"p/web"}) {
+		t.Fatal(got.WaitsFor, err)
 	}
 	mustExec(t, c.st, `UPDATE jobs SET state = 'failed' WHERE id = ?`, first.Job)
 	if _, err := c.svcRig().reg.Invoke(WithAfter(context.Background(), first.Job), adminTok, "services.deploy", raw, actions.Options{}); err == nil || !strings.Contains(err.Error(), "not started: p/web did not succeed") {

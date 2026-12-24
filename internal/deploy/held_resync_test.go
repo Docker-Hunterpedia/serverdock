@@ -147,3 +147,32 @@ func TestAReturnedAppCanBeDeleted(t *testing.T) {
 		})
 	}
 }
+
+// heldQueue answers as the job queue does when an adoption took the app between a request's
+// checks and its enqueue.
+type heldQueue struct{ DeployQueue }
+
+var takenMeanwhile = &jobs.HeldError{Adoption: 1, State: jobs.AdoptionStarting, Source: "shop"}
+
+func (heldQueue) EnqueueDeploy(context.Context, jobs.NewDeploy) (jobs.Enqueued, error) {
+	return jobs.Enqueued{}, takenMeanwhile
+}
+
+func (heldQueue) EnqueueAutoUpdateDeploy(context.Context, jobs.NewAutoUpdateDeploy) (jobs.Enqueued, error) {
+	return jobs.Enqueued{}, takenMeanwhile
+}
+
+func TestAHeldAppAtTheEnqueueIsAPlainRefusal(t *testing.T) {
+	g := newSvcRig(t, withJobs, func(d *ServiceDeps) { d.Box, d.Jobs = testBox(t, 7), heldQueue{d.Jobs} })
+	open(t, g.r)
+	g.create("shop", "web", nil)
+	_, err := g.reg.Invoke(context.Background(), adminActor(), "services.deploy", []byte(`{"service":"shop/web"}`), actions.Options{})
+	refusedWith(t, "deploy", err, "adoption of shop")
+
+	r := newAURun(t)
+	r.hk.Queue = heldQueue{}
+	out := r.run()
+	if len(out.Services) != 1 || out.Services[0].Outcome != "skipped" || !strings.Contains(out.Services[0].Detail, "adoption") {
+		t.Fatalf("%+v", out.Services)
+	}
+}

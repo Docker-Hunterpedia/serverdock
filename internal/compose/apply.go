@@ -53,6 +53,11 @@ func Apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 	if err := in.Validate(); err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
+	// The project as a whole, as compose.deploy is judged: a step refused half way would leave
+	// part of the file saved.
+	if err := d.Registry.Guarded(ctx, "compose.deploy", in); err != nil {
+		return DeployOut{}, err
+	}
 	return apply(ctx, d, c, in, from)
 }
 
