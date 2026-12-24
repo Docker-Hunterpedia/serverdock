@@ -51,7 +51,7 @@ jobs:
           test "$LINT" = success && test "$GO_TEST" = success
 
   # The Go tests under -race, in parts that run at the same time. The first two packages take
-  # longest; "rest" is every other package, so a new one is never forgotten.
+  # longest, "heavy" is the next four; "rest" is every other package, so a new one is never forgotten.
   go-test:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -60,14 +60,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [deploy, cmd, rest, testhooks]
+        part: [deploy, cmd, heavy, rest, testhooks]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # internal/deploy has over 1200 tests and came to 1000 to 1200 s under -race in one process, so
-      # split-tests.sh runs it in parts at the same time and checks that every test gave a result.
+      # internal/deploy and cmd/serverdock came to 1000 to 1200 s under -race in one process each, so
+      # split-tests.sh runs them in parts at the same time and checks that every test gave a result.
       # testhooks: the tag build with the lock-order checker, which only internal/testbin and this part use. The
       # whole package, so the checker sees every runner, resync, watcher and delete test: any lock taken out of
       # order fails the run (TestMain).
@@ -78,10 +78,12 @@ jobs:
           set -euo pipefail
           case "$PART" in
           deploy) .github/scripts/split-tests.sh ./internal/deploy 4 ;;
-          cmd) go test -race -timeout 20m ./cmd/serverdock ;;
+          cmd) .github/scripts/split-tests.sh ./cmd/serverdock 4 ;;
+          # Together with rest these came to the job's 35 minutes.
+          heavy) go test -race -timeout 20m ./internal/api ./internal/auth ./internal/backup ./internal/jobs ;;
           rest)
             all=$(go list ./...)
-            mapfile -t pkgs < <(grep -vE '^[^/]+/[^/]+/[^/]+/(internal/deploy|cmd/serverdock)$' <<<"$all")
+            mapfile -t pkgs < <(grep -vE '^[^/]+/[^/]+/[^/]+/(internal/(deploy|api|auth|backup|jobs)|cmd/serverdock)$' <<<"$all")
             go test -race -timeout 20m "${pkgs[@]}"
             ;;
           testhooks)
@@ -693,7 +695,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 50 # the integration go test has its own 20 min limit per package or part
+    timeout-minutes: 65 # it took 38 before the volume, worker and backup tests; each go test has its own limit
     permissions:
       contents: read
     env:
@@ -734,7 +736,9 @@ jobs:
         # internal/deploy: its Docker tests run first, alone and in order; the others in parts after them.
         run: |
           go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/siteops
-          .github/scripts/split-tests.sh ./internal/deploy 4 integration
+      - name: go test -race -tags integration, internal/deploy
+        if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
+        run: .github/scripts/split-tests.sh ./internal/deploy 4 integration
       - name: app network isolation over IPv6, checked to have run (plan 0043)
         # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.
         if: ${{ !cancelled() }}
@@ -767,11 +771,13 @@ jobs:
           .github/scripts/pass-check.sh ipv6-27.log TestIntegrationAppNetworkIPv6Isolation
           docker rm -f -v sd-dind27 >/dev/null
       - name: go test -race -tags integration, the kill -9 suite (plan 0004 step 10)
+        if: ${{ !cancelled() }}
         # The real binary (built with the test hooks by internal/testbin) is killed with
         # SIGKILL at every blue-green and stop-first stage and started again; -v prints
         # the OUTAGE lines (SIGKILL to the first 2xx).
         run: go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock
       - name: start a TLS registry on the Docker bridge for the remote-agent tests
+        if: ${{ !cancelled() }}
         # A remote agent refuses a loopback registry, so the M10b tests pull from a second registry:2 on the bridge
         # gateway, with TLS from a throwaway CA. The CA key is deleted right after signing, only ca.crt is installed
         # for Docker, and nothing from the key directory is printed or uploaded (plan 0036 D10).
@@ -797,6 +803,7 @@ jobs:
           docker push "$gw:5443/sd-testapp:1" >/dev/null
           echo "SD_TEST_REMOTE_APP_IMAGE=$gw:5443/sd-testapp:1" >>"$GITHUB_ENV"
       - name: Pebble for the remote-agent tests (the pinned images; certificates and binaries taken out of them)
+        if: ${{ !cancelled() }}
         run: |
           docker pull "$PEBBLE_IMAGE"
           docker pull "$CHALLTESTSRV_IMAGE"
@@ -815,6 +822,7 @@ jobs:
           echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
           echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
       - name: the M10b remote integration tests (plan 0036)
+        if: ${{ !cancelled() }}
         # -v prints the PASS lines the next step checks. No test-hook variable is set here: the tests pass
         # each hook only to the child that needs it (plan 0036 D1).
         env:
@@ -839,6 +847,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: the certificate renewal and re-key tests (plan 0046)
+        if: ${{ !cancelled() }}
         # The same prerequisites as the M10b tests, and the same rule: a test that is skipped fails the job.
         env:
           SD_M10B_REQUIRED: "1"
@@ -861,6 +870,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: go test -race -tags integration, Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)
+        if: ${{ !cancelled() }}
         # Last, and alone: it restarts the daemon (and so stops the registry).
         env:
           SD_TEST_DOCKER_RESTART: "1"
@@ -952,10 +962,15 @@ jobs:
           set -euo pipefail
           mapfile -t names < <(grep -hoE '^func TestIntegrationUpgrade[A-Za-z0-9_]+' cmd/serverdock/*_integration_test.go | awk '{print $2}')
           # One process per test, so a failure shows early. They take 1 to 5 minutes each,
-          # about 17 minutes together.
+          # about 17 minutes together. As root, because one mounts a small disk. The sudo of
+          # ubuntu-26.04 ignores -E, so what the tests need is passed by name; they build the
+          # program themselves, as root in a checkout of another user, so without VCS stamping.
           failed=0
+          root="sudo env PATH=$PATH SD_TEST_UPGRADES=$SD_TEST_UPGRADES GOFLAGS=-buildvcs=false"
+          # root has no build cache yet: fill it here, not inside the first test's time limit.
+          $root CGO_ENABLED=0 "$(command -v go)" build -trimpath -tags testhooks,nobadger,nomysql,nopgx -o /dev/null ./cmd/serverdock
           for name in "${names[@]}"; do
-            go test -tags integration -count=1 -timeout 12m -v -exec "sudo -E env PATH=$PATH" -run "^$name\$" ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee -a upgrades.log || failed=1
+            go test -tags integration -count=1 -timeout 12m -v -exec "$root" -run "^$name\$" ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee -a upgrades.log || failed=1
           done
           .github/scripts/pass-check.sh upgrades.log "${names[@]}"
           exit "$failed"
@@ -1094,7 +1109,9 @@ jobs:
         # records what the newest engine does (plan 0005 Revision 3).
         run: |
           go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/build/... ./internal/siteops
-          .github/scripts/split-tests.sh ./internal/deploy 4 integration
+      - name: go test -race -tags integration, internal/deploy
+        if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
+        run: .github/scripts/split-tests.sh ./internal/deploy 4 integration
       - name: app network isolation over IPv6, checked to have run (plan 0043)
         # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.
         if: ${{ !cancelled() }}
@@ -1104,8 +1121,10 @@ jobs:
           go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationAppNetworkIPv6(Isolation|RealDecision)$' ./internal/agentops 2>&1 | grep -v '^{' | tee ipv6.log
           .github/scripts/pass-check.sh ipv6.log TestIntegrationAppNetworkIPv6Isolation TestIntegrationAppNetworkIPv6RealDecision
       - name: go test -race -tags integration, the kill -9 suite
+        if: ${{ !cancelled() }}
         run: go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock
       - name: start a TLS registry on the Docker bridge for the remote-agent tests
+        if: ${{ !cancelled() }}
         # A remote agent refuses a loopback registry, so the M10b tests pull from a second registry:2 on the bridge
         # gateway, with TLS from a throwaway CA. The CA key is deleted right after signing, only ca.crt is installed
         # for Docker, and nothing from the key directory is printed or uploaded (plan 0036 D10).
@@ -1131,6 +1150,7 @@ jobs:
           docker push "$gw:5443/sd-testapp:1" >/dev/null
           echo "SD_TEST_REMOTE_APP_IMAGE=$gw:5443/sd-testapp:1" >>"$GITHUB_ENV"
       - name: Pebble for the remote-agent tests (the pinned images; certificates and binaries taken out of them)
+        if: ${{ !cancelled() }}
         run: |
           docker pull "$PEBBLE_IMAGE"
           docker pull "$CHALLTESTSRV_IMAGE"
@@ -1149,6 +1169,7 @@ jobs:
           echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
           echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
       - name: the M10b remote integration tests (plan 0036)
+        if: ${{ !cancelled() }}
         # -v prints the PASS lines the next step checks. No test-hook variable is set here: the tests pass
         # each hook only to the child that needs it (plan 0036 D1).
         env:
@@ -1173,6 +1194,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: go test -race -tags integration, Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)
+        if: ${{ !cancelled() }}
         # Last, and alone: it restarts the daemon (and so stops the registry).
         env:
           SD_TEST_DOCKER_RESTART: "1"
