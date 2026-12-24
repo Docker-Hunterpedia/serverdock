@@ -96,6 +96,12 @@ func (r *rk) fill() {
 			if name == "kind" && c.Table == "notify_channels" {
 				v = "webhook"
 			}
+			if name == "sha256" && c.Table == "service_config_files" { // CHECK: 64 characters (plan 0044)
+				v = fmt.Sprintf("%064d", i)
+			}
+			if name == "source" && c.Table == "compose_stacks" {
+				v = "file"
+			}
 			if name == "settings_json" { // CHECK: json (plan 0042)
 				v = "{}"
 			}

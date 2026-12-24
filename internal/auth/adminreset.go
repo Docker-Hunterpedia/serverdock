@@ -444,6 +444,14 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				return err
 			}
 			res.LookupTokensCleared, _ = r.RowsAffected()
+			// Plan 0044: a deploy that needs a lost file is refused ("build again"), and an
+			// unknown base makes the next apply of a stack ask.
+			if _, err = tx.ExecContext(ctx, `UPDATE service_config_files SET body = NULL`); err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE compose_stacks SET applied = NULL`); err != nil {
+				return err
+			}
 		}
 		if rep.Key == secretbox.KeyOK {
 			// The key is not changing, so the recorded id stays valid.

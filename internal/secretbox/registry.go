@@ -112,6 +112,11 @@ func AppColumns() []Column {
 		{Table: "tunnels", Column: "secret", Class: "tunnels", Key: []string{"id"}, AAD: joinAAD("tunnels/", "/secret"), Match: shape("tunnels", "/secret")},
 		// Plan 0040: the read-only analytics token of a Cloudflare zone, apart from 0041's.
 		{Table: "cf_analytics", Column: "token", Class: "cf_analytics", Key: []string{"id"}, AAD: joinAAD("cf_analytics/", "/token"), Match: shape("cf_analytics", "/token")},
+		// Plan 0044: the config file of a repository as builds read it, and what a Compose
+		// file said when its stack was last applied.
+		{Table: "service_config_files", Column: "body", Class: "service_config_files", Key: []string{"service_id", "sha256"},
+			AAD: func(k []string) string { return "service_config_files/" + k[0] + "/" + k[1] + "/body" }, Match: shape("service_config_files", "/body")},
+		{Table: "compose_stacks", Column: "applied", Class: "compose_stacks", Key: []string{"project_id"}, AAD: joinAAD("compose_stacks/", "/applied"), Match: shape("compose_stacks", "/applied")},
 	}
 }
 
