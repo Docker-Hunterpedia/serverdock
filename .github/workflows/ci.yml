@@ -248,6 +248,7 @@ jobs:
           CGO_ENABLED=0 go build -tags spa,nobadger,nomysql,nopgx -trimpath -o bin/serverdock ./cmd/serverdock
           bin/serverdock version | tee /dev/stderr | grep -q ' ui=spa$'
       - run: npm ci --ignore-scripts
+        working-directory: web
       - name: write SvelteKit's tsconfig (npm ci --ignore-scripts does not), which the terminal proof's build reads
         run: npx svelte-kit sync
         working-directory: web
