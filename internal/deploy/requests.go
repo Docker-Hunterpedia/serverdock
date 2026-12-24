@@ -136,6 +136,9 @@ func (g *GuardDeps) requestApp(ctx context.Context, ref string) (requestApp, err
 // guardOn is the agent of a server, "" for this one, for one guard op. release ends the
 // lease.
 func (g *GuardDeps) guardOn(ctx context.Context, server string) (guardCaller, func(), error) {
+	if g.stub != nil {
+		return g.stub(server), func() {}, nil
+	}
 	if server == "" {
 		if g.Ops == nil {
 			return nil, nil, actions.Unavailable("request logs are not available on this server")

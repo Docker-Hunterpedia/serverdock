@@ -63,6 +63,7 @@ func TestAppSecretsNeverLeakThroughDeployReads(t *testing.T) {
 	res := &RegistryResolver{DB: l.st, Box: box}
 	l.runner.cfg.Registries = res
 	l.runner.cfg.Box = box
+	l.retryDelay = 500 * time.Millisecond // long enough for the poll below to read the first retry's detail
 	l.start(false)
 	l.services()
 	RegisterEnvActions(l.reg, EnvDeps{DB: l.st, Box: box, Log: l.runner.cfg.Log})

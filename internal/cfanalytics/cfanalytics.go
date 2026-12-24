@@ -18,6 +18,8 @@ type Deps struct {
 	DB  *store.Store
 	Box *secretbox.Box
 	Log *slog.Logger
+	// HidePath is Options.HidePath for the actions.
+	HidePath func(escaped string) string
 }
 
 // hidden stands for a path when there is nothing to hide its secrets with.
@@ -66,5 +68,5 @@ func (s *Service) clock() time.Time {
 	return time.Now()
 }
 
-// Register registers the cf_analytics actions. There are none yet.
-func Register(*actions.Registry, Deps) {}
+// Register registers the cf_analytics actions.
+func Register(r *actions.Registry, d Deps) { register(r, New(d, Options{HidePath: d.HidePath})) }
