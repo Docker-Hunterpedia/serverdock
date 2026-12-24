@@ -456,6 +456,7 @@ func TestFailedChecksDoNotFillTheLimit(t *testing.T) {
 	n := 0
 	value := func() string { n++; return fmt.Sprintf("%043d", n) }
 	ask := func() string {
+		g.ss.dns01.calls = nil // the share is TestTwentyNamesAtOnce's
 		code, _ := g.ss.dns01Handle(ctx, "web1", s.Seq, proxyspec.DNS01Request{ID: 1, Op: proxyspec.DNS01Present, Name: name, Value: value()})
 		return code
 	}
@@ -580,10 +581,15 @@ func TestTwentyNamesAtOnce(t *testing.T) {
 	quick(t)
 	g := newAskRig(t)
 	g.agentQueue(nil)
+	// The hub's limits run on a clock 300 times as fast: a window of 5 minutes is a second.
+	start := time.Now()
+	clock := func() time.Time { return start.Add(300 * time.Since(start)) }
+	g.ss.cfg.Now = clock
 	g.start(t, "web1")
 	if err := g.add("shop/api", "*.example.com"); err != nil {
 		t.Fatal(err)
 	}
+	began, calls := clock(), len(g.cf.Log())
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -611,10 +617,71 @@ func TestTwentyNamesAtOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
+	took, made := clock().Sub(began), len(g.cf.Log())-calls
+	t.Logf("20 names took %s of the hub's time, %d Cloudflare calls", took.Round(time.Second), made)
+	// No more than a share in each window, so the second window was needed.
+	if windows := int(took/cloudflare.RateWindow) + 1; took < cloudflare.RateWindow || made > windows*dns01Share {
+		t.Errorf("%d calls in %s", made, took)
+	}
 	if got := g.txt(); len(got) != 0 || limited.Load() == 0 {
 		t.Errorf("left %v; %d answers at the limit", got, limited.Load())
 	}
 	if slices.Contains(g.alertKinds(), alerts.KindDNS01Refused) {
 		t.Error("an alert for a limit")
+	}
+}
+
+// One server's requests cause at most a quarter of the hub's Cloudflare calls in a window,
+// whatever it asks: the removal of a record is paid for with its making, once.
+func TestAServersShareOfCloudflareCalls(t *testing.T) {
+	var a dns01Asks
+	now := time.Now()
+	for i := range dns01Share / dns01NameCalls {
+		if !a.pay("web1", now, dns01NameCalls, fmt.Sprint(i)) {
+			t.Fatal("refused inside the share", i)
+		}
+	}
+	if a.pay("web1", now, dns01NameCalls, "more") {
+		t.Error("over the share")
+	}
+	if !a.pay("web2", now, dns01NameCalls, "x") {
+		t.Error("one server's share held another off")
+	}
+	if !a.prepaid("web1", "0") || a.prepaid("web1", "0") || a.prepaid("web2", "1") {
+		t.Error("a removal is free once, for its own server")
+	}
+	if !a.pay("web1", now.Add(cloudflare.RateWindow), dns01NameCalls, "later") {
+		t.Error("the share is for one window")
+	}
+}
+
+// A create that was not confirmed may still land: the cleanup removes what it finds and keeps
+// the row, and once the row is old the sweep removes what landed since.
+func TestAnUnconfirmedRecordKeepsItsRow(t *testing.T) {
+	g := newAskRig(t)
+	if err := g.add("p/web", "*.here.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	const name = "_acme-challenge.here.example.com"
+	rows := func() (n int) {
+		if err := g.DB.R.QueryRow(`SELECT count(*) FROM dns_records WHERE kind = 'challenge'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	g.cf.Fail(cftest.Failure{Method: "POST", Path: "dns_records", Status: 503})
+	if err := g.dns.PresentTXT(ctx, name, valueOne); err == nil {
+		t.Fatal("made")
+	}
+	g.cf.Heal()
+	if err := g.dns.CleanUpTXT(ctx, name, valueOne); err != nil || rows() != 1 {
+		t.Fatalf("%v, %d rows", err, rows())
+	}
+	g.cf.Put("z1", rec("TXT", name, valueOne, g.dns.RecordComment())) // the create lands late
+	mustExec(t, g.DB, `UPDATE dns_records SET created_at = ? WHERE kind = 'challenge'`, time.Now().Add(-challengeStale-time.Minute).UTC().Format(domainstore.TimeLayout))
+	g.dns.SweepChallenges(ctx)
+	if got := g.txt(); len(got) != 0 || rows() != 0 {
+		t.Fatalf("left %v, %d rows", got, rows())
 	}
 }

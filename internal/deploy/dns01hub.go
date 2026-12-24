@@ -10,6 +10,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
+	"github.com/Docker-Hunterpedia/serverdock/internal/cloudflare"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
@@ -26,6 +27,12 @@ const (
 	dns01OpenMax  = 8   // records of one server that may stand at once
 	dns01Refusals = 10  // in one session, then the hub stops asking it
 	dns01DelayMax = 5 * time.Minute
+	// dns01Share is the most Cloudflare calls one server's requests may cause in one
+	// cloudflare.RateWindow, so that other servers and the pages always have room in the
+	// hub's shared budget. A name costs dns01NameCalls: its record is read and made, then
+	// read and removed.
+	dns01Share     = cloudflare.MaxCalls / 4
+	dns01NameCalls = 4
 )
 
 // Tests shorten these.
@@ -40,6 +47,51 @@ type dns01Asks struct {
 	loops   map[string]*dns01Loop
 	used    map[string][]time.Time // the requests of the last hour, across sessions
 	stopped map[string]uint64      // the session the hub stopped asking
+	calls   map[string][]dns01Cost // Cloudflare calls of the last window, across sessions
+}
+
+// dns01Cost is calls set aside for a server. name is the record whose removal they include,
+// "" for none or once it was used.
+type dns01Cost struct {
+	at   time.Time
+	n    int
+	name string
+}
+
+// pay sets n calls of server's share aside, or reports that the share has no room for them.
+func (a *dns01Asks) pay(server string, now time.Time, n int, name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.calls == nil {
+		a.calls = map[string][]dns01Cost{}
+	}
+	c := a.calls[server]
+	for len(c) > 0 && now.Sub(c[0].at) >= cloudflare.RateWindow {
+		c = c[1:]
+	}
+	spent := 0
+	for _, x := range c {
+		spent += x.n
+	}
+	ok := spent+n <= dns01Share
+	if ok {
+		c = append(c, dns01Cost{at: now, n: n, name: name})
+	}
+	a.calls[server] = c
+	return ok
+}
+
+// prepaid reports, once, whether the removal of the record was paid for with its making.
+func (a *dns01Asks) prepaid(server, name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, x := range a.calls[server] {
+		if x.name == name {
+			a.calls[server][i].name = ""
+			return true
+		}
+	}
+	return false
 }
 
 type dns01Loop struct {
@@ -338,6 +390,7 @@ func (ss *ServerSync) dns01Handle(ctx context.Context, server string, seq uint64
 		return "", true
 	}
 	var err error
+	k, record := strings.ToLower(server), req.Name+" "+req.Value
 	switch req.Op {
 	case proxyspec.DNS01Present:
 		if allowed(ctx) != nil {
@@ -350,8 +403,13 @@ func (ss *ServerSync) dns01Handle(ctx context.Context, server string, seq uint64
 		}
 		err = count()
 		if err == nil && open >= dns01OpenMax { // left-over rows are swept first (plan 0041)
-			s.sweepChallenges(ctx, `server_name = ? COLLATE NOCASE`, server)
-			err = count()
+			var old int
+			err = ss.cfg.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM dns_records WHERE kind = 'challenge' AND server_name = ? COLLATE NOCASE AND created_at < ?`,
+				server, s.now().Add(-challengeStale).UTC().Format(domainstore.TimeLayout)).Scan(&old)
+			if err == nil && old > 0 && ss.dns01.pay(k, ss.cfg.Now(), 2*min(old, challengeSweep), "") {
+				s.sweepChallenges(ctx, `server_name = ? COLLATE NOCASE`, server)
+				err = count()
+			}
 		}
 		if err != nil {
 			return domains.CodeDNSAPIDown, false
@@ -359,10 +417,20 @@ func (ss *ServerSync) dns01Handle(ctx context.Context, server string, seq uint64
 		if open >= dns01OpenMax {
 			return domains.CodeDNSLimit, false
 		}
+		if !ss.dns01.pay(k, ss.cfg.Now(), dns01NameCalls, record) {
+			return domains.CodeDNSLimit, false
+		}
 		err = s.present(ctx, server, req.Name, req.Value, allowed)
 	case proxyspec.DNS01Cleanup:
 		// Only rows this server's own presents made match, whatever it names.
-		err = s.cleanUp(ctx, server, req.Name, req.Value)
+		var rows []domainstore.Challenge
+		rows, err = domainstore.Challenges(ctx, ss.cfg.DB.R, `server_name = ? COLLATE NOCASE AND name = ? AND content = ?`, server, req.Name, req.Value)
+		if err == nil && len(rows) > 0 {
+			if !ss.dns01.prepaid(k, record) && !ss.dns01.pay(k, ss.cfg.Now(), 2, "") {
+				return domains.CodeDNSLimit, false
+			}
+			err = s.cleanUp(ctx, server, req.Name, req.Value)
+		}
 	default:
 		return refused, false
 	}

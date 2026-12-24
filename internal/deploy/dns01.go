@@ -186,7 +186,9 @@ func (s *DNS) isChallenge(r cloudflare.Record, name, value string) bool {
 }
 
 // removeChallenge deletes the record of row, if it is still there and ours, then the row. An
-// error keeps the row, so it is tried again.
+// error keeps the row, so it is tried again. A row whose record was never confirmed also
+// stays until it is challengeStale old: a create that timed out may still land, and only the
+// row makes the sweep look for it.
 func (s *DNS) removeChallenge(ctx context.Context, row domainstore.Challenge) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -213,7 +215,8 @@ func (s *DNS) removeChallenge(ctx context.Context, row domainstore.Challenge) er
 		}
 	}
 	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM dns_records WHERE id = ? AND kind = 'challenge'`, row.ID)
+		_, err := tx.ExecContext(ctx, `DELETE FROM dns_records WHERE id = ? AND kind = 'challenge' AND (cf_record_id IS NOT NULL OR created_at < ?)`,
+			row.ID, s.now().Add(-challengeStale).UTC().Format(domainstore.TimeLayout))
 		return err
 	})
 }
