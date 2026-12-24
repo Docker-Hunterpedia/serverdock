@@ -169,9 +169,11 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 func (l *loader) command(path string, n *yaml.Node) []string {
 	n = l.deref(n)
 	var out []string
+	secret := false
 	switch n.Kind {
 	case yaml.ScalarNode:
-		s, _, ok := l.scalar(path, n)
+		s, sec, ok := l.scalar(path, n)
+		secret = sec
 		if !ok {
 			return nil
 		}
@@ -182,7 +184,8 @@ func (l *loader) command(path string, n *yaml.Node) []string {
 		out = strings.Fields(s)
 	case yaml.SequenceNode:
 		for i, c := range n.Content {
-			s, _, ok := l.scalar(fmt.Sprintf("%s[%d]", path, i), c)
+			s, sec, ok := l.scalar(fmt.Sprintf("%s[%d]", path, i), c)
+			secret = secret || sec
 			if !ok {
 				return nil
 			}
@@ -196,31 +199,11 @@ func (l *loader) command(path string, n *yaml.Node) []string {
 	// must not land there. Secret values reach the command through $(NAME) (written
 	// $$(NAME) in the file, since Compose reads $ itself), which the container create
 	// fills in from the service's own sealed variables.
-	if l.usesSecret(n) {
+	if secret {
 		l.bad(path, "a secret variable cannot be written into the command: put it in environment and write $$(NAME) in the command")
 		return nil
 	}
 	return out
-}
-
-// usesSecret reports whether interpolating any scalar under n uses a secret variable.
-func (l *loader) usesSecret(n *yaml.Node) bool {
-	n = l.deref(n)
-	if l.nodes > maxNodes { // a list that holds itself has no end
-		return false
-	}
-	switch n.Kind {
-	case yaml.ScalarNode:
-		_, sec, err := l.ip.expand(n.Value)
-		return err == nil && sec
-	case yaml.SequenceNode:
-		for _, c := range n.Content {
-			if l.usesSecret(c) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
