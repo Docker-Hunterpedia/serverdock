@@ -31,8 +31,16 @@
 	}
 	export function close() {
 		finishing = true;
-		if (dialog?.open) dialog.close();
-		else finishing = false;
+		if (dialog?.open) {
+			dialog.close();
+			// Now, not in closed(): the browser reports the close in a later task, and by then the caller may have
+			// moved focus on to the result it shows.
+			giveBack();
+		} else finishing = false;
+	}
+	function giveBack() {
+		if (opener?.isConnected) opener.focus();
+		opener = null;
 	}
 	/** With closedby="none" Chromium sends no cancel event, so Escape itself is caught here to say why nothing happened. */
 	function refuseEscape(e: KeyboardEvent) {
@@ -52,8 +60,7 @@
 		finishing = false;
 		isOpen = false;
 		onclose?.();
-		if (opener?.isConnected) opener.focus();
-		opener = null;
+		giveBack(); // Escape
 	}
 </script>
 
