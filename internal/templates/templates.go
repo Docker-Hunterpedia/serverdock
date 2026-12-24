@@ -289,8 +289,8 @@ func (d Deps) claimed(ctx context.Context, c actions.Call, in ProjectIn) (Claime
 			if v.Value != nil {
 				one.Value = *v.Value
 			}
-			if v.Name == s.Name {
-				one = deploy.EnvVarIn{Name: v.Name, Value: s.Value}
+			if v.Name == s.Variable {
+				one = deploy.EnvVarIn{Name: v.Name, Value: effectValues[s.Effect].after}
 			}
 			vars = append(vars, one)
 		}

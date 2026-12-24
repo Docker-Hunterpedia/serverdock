@@ -14,12 +14,15 @@ needs = { https = true }
 
 [first_account]
 kind = "setup"
-note = "Make your account in the web vault. When you press \"The account is claimed\", nobody else can sign up."
+note = """
+1. Make your account in the web vault while the site login is in front. Do not expect to get into the vault yet: the site login and Vaultwarden's own sign-in use the same request header, so signing in fails behind it.
+2. Press "The account is claimed". This closes sign-up, so nobody else can make an account. Wait until the deploy it queues has succeeded.
+3. Only then remove the site login, and sign in. Removing it earlier would leave sign-up open to anyone."""
 
 [[first_account.then]]
-service = "vaultwarden"
-name    = "SIGNUPS_ALLOWED"
-value   = "false"
+effect   = "close_signup"
+service  = "vaultwarden"
+variable = "SIGNUPS_ALLOWED"
 
 [[variable]]
 name = "DOMAIN"

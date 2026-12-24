@@ -583,6 +583,11 @@ needs    = { https = false }
 kind = "default"               # generated | setup | default
 note = "Sign in as admin with the password umami, then change it."
 
+[[first_account.then]]         # optional: what happens when the account is claimed
+effect   = "close_signup"
+service  = "app"
+variable = "SIGNUPS_ALLOWED"
+
 [[database]]
 service = "db"
 engine  = "postgres"
@@ -600,6 +605,12 @@ from = { umami = "…older version…" }
 ```
 
 `[[process]]` (`service`, `name`, `command`, `replicas`) may create processes, because the installer confirms them.
+
+| `first_account.then` effect | Meaning |
+|---|---|
+| `close_signup` | The named variable of the named service, `"true"` until then, is set to `"false"` and the service is deployed again: nobody else can make an account |
+
+A template names a variable for an effect and never a value. The reader refuses any other effect, a variable that is not `"true"`, and `then` on a `generated` account.
 
 - Embedded in the binary, read only when the page is opened. **No remote catalog.** Otherwise the reader is the Compose reader: **a template can do nothing else a pasted file cannot.**
 - **`templates/images.lock`** holds the digest that CI tested for every tag, and CI fails when tag and lock do not match. **Install and update deploy that digest** (`PinDigest`). `image_ref` stays a tag, so ADR 0024's automatic updates work. A later ordinary deploy pulls the tag, as for every app. A nightly check reports a tag that was moved.

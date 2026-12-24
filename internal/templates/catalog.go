@@ -56,12 +56,28 @@ type Needs struct {
 type FirstAccount struct {
 	Kind string `toml:"kind" json:"kind" doc:"generated, setup or default"`
 	Note string `toml:"note" json:"note"`
-	// Then are settings that change once the account is claimed.
-	Then []Setting `toml:"then" json:"-"`
+	// Then is what happens once the account is claimed: effects of a fixed list.
+	Then []Effect `toml:"then" json:"-"`
 }
 
-// Setting is one variable of one service.
-type Setting struct{ Service, Name, Value string }
+// The effects a template can ask for when its account is claimed. A template names a
+// variable for one; it never says the value.
+const (
+	// EffectCloseSignup writes "false" into a variable that was "true": nobody else can
+	// make an account.
+	EffectCloseSignup = "close_signup"
+)
+
+var effectValues = map[string]struct{ before, after string }{
+	EffectCloseSignup: {"true", "false"},
+}
+
+// Effect is one effect on one variable of one service.
+type Effect struct {
+	Effect   string `toml:"effect"`
+	Service  string `toml:"service"`
+	Variable string `toml:"variable"`
+}
 
 // Database is a service that is a database.
 type Database struct {
@@ -261,9 +277,13 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 			return nil, fmt.Errorf("template.toml: database %s", d.Service)
 		}
 	}
-	for _, s := range t.FirstAccount.Then {
-		if !slices.ContainsFunc(services[s.Service].Env, func(e compose.EnvVar) bool { return e.Name == s.Name }) {
-			return nil, fmt.Errorf("template.toml: first_account.then: %s has no variable %s", s.Service, s.Name)
+	for _, e := range t.FirstAccount.Then {
+		v, ok := effectValues[e.Effect]
+		if !ok || t.FirstAccount.Kind == AccountGenerated {
+			return nil, fmt.Errorf("template.toml: first_account.then: %q is not an effect of this kind of account", e.Effect)
+		}
+		if !slices.ContainsFunc(services[e.Service].Env, func(have compose.EnvVar) bool { return have.Name == e.Variable && have.Value == v.before }) {
+			return nil, fmt.Errorf("template.toml: first_account.then: %s: %s needs the variable %s to be %q until then", e.Effect, e.Service, e.Variable, v.before)
 		}
 	}
 	for name, tag := range t.Test.From {

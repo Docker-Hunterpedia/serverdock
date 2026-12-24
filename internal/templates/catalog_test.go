@@ -39,17 +39,20 @@ func TestAWrongTemplateIsRefused(t *testing.T) {
 	}
 	lock, meta, file := read("images.lock"), read("umami/template.toml"), read("umami/compose.yaml")
 	for name, c := range map[string]struct{ file, old, new, want string }{
-		"no first account":            {"meta", "[first_account]\nkind = \"default\"\nnote = \"Sign in as admin with the password umami, then change it.\"\n", "", "first_account"},
-		"an unknown kind":             {"meta", `kind = "default"`, `kind = "none"`, "first_account"},
-		"an unknown key":              {"meta", "licence", "license", "unknown key"},
-		"a tag not locked":            {"compose", "umami:3.5.1", "umami:3.5.0", "no digest"},
-		"a broken digest":             {"lock", "sha256:3a7d", "sha256:XXXX", "not a digest"},
-		"an open port":                {"compose", "127.0.0.1:3000:3000", "3000:3000", "publishes a port"},
-		"an undeclared value":         {"compose", "${APP_SECRET}", "${OTHER_SECRET}", ""},
-		"a privileged service":        {"compose", "init: true", "privileged: true", "compose.yaml"},
-		"another web port":            {"meta", "port = 3000 }", "port = 3001 }", "web is not"},
-		"an older version not locked": {"meta", `umami = "3.4.1"`, `umami = "3.0.0"`, "test.from"},
-		"two sources of a value":      {"meta", "generate = 24", "generate = 24\ndefault = \"x\"", "give generate"},
+		"no first account":             {"meta", "[first_account]\nkind = \"default\"\nnote = \"Sign in as admin with the password umami, then change it.\"\n", "", "first_account"},
+		"an unknown kind":              {"meta", `kind = "default"`, `kind = "none"`, "first_account"},
+		"an unknown key":               {"meta", "licence", "license", "unknown key"},
+		"a tag not locked":             {"compose", "umami:3.5.1", "umami:3.5.0", "no digest"},
+		"a broken digest":              {"lock", "sha256:3a7d", "sha256:XXXX", "not a digest"},
+		"an open port":                 {"compose", "127.0.0.1:3000:3000", "3000:3000", "publishes a port"},
+		"an undeclared value":          {"compose", "${APP_SECRET}", "${OTHER_SECRET}", ""},
+		"a privileged service":         {"compose", "init: true", "privileged: true", "compose.yaml"},
+		"another web port":             {"meta", "port = 3000 }", "port = 3001 }", "web is not"},
+		"an older version not locked":  {"meta", `umami = "3.4.1"`, `umami = "3.0.0"`, "test.from"},
+		"two sources of a value":       {"meta", "generate = 24", "generate = 24\ndefault = \"x\"", "give generate"},
+		"an effect not on the list":    {"meta", "[[database]]", "[[first_account.then]]\neffect = \"open_port\"\nservice = \"umami\"\nvariable = \"APP_SECRET\"\n\n[[database]]", "not an effect"},
+		"a free value":                 {"meta", "[[database]]", "[[first_account.then]]\neffect = \"close_signup\"\nvalue = \"x\"\n\n[[database]]", "unknown key"},
+		"an effect with nothing to do": {"meta", "[[database]]", "[[first_account.then]]\neffect = \"close_signup\"\nservice = \"umami\"\nvariable = \"APP_SECRET\"\n\n[[database]]", "until then"},
 	} {
 		files := map[string]string{"meta": meta, "compose": file, "lock": lock}
 		if !strings.Contains(files[c.file], c.old) {
