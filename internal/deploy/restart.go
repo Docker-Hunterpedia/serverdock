@@ -74,12 +74,17 @@ func (d *svcDeps) restart(ctx context.Context, c actions.Call, in ServiceRefIn) 
 		// The stopped previous container would be started beside the kept candidate.
 		return RestartOut{}, actions.Conflict("%s", versionsKeptMessage)
 	}
-	// timeout_s is the recorded budget (the stop plus the health gate); like every
-	// non-deploy job it is not enforced: each step has its own bound.
+	// timeout_s is the recorded budget (for each container the stop plus the health gate,
+	// and the drain of each web copy); like every non-deploy job it is not enforced: each
+	// step has its own bound.
+	budget, err := d.restartBudget(ctx, r)
+	if err != nil {
+		return RestartOut{}, err
+	}
 	payload, _ := json.Marshal(restartPayload{Service: r.id})
 	id, err := d.Jobs.Enqueue(ctx, jobs.NewJob{
 		Kind: jobs.KindRestart, LockKey: jobs.LockKey(r.id), Actor: jobs.ActorOf(c.Actor), Payload: payload,
-		MaxAttempts: 1, TimeoutS: jobs.RestartTimeoutSeconds(r.graceS, r.timeoutS),
+		MaxAttempts: 1, TimeoutS: budget,
 	})
 	switch {
 	case errors.Is(err, jobs.ErrDataSwitching):
@@ -95,6 +100,21 @@ func (d *svcDeps) restart(ctx context.Context, c actions.Call, in ServiceRefIn) 
 	}
 	d.ensureRoutes(ctx)
 	return RestartOut{Service: r.project + "/" + r.name, Job: id, Status: jobs.StateQueued}, nil
+}
+
+// restartBudget is how long a restart of the live version may take, in seconds: its
+// containers are restarted one after another.
+func (d *svcDeps) restartBudget(ctx context.Context, r svcRow) (int, error) {
+	var containers, web int
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE process = '') FROM deploy_instances WHERE deploy_id = ?`,
+		r.activeDeploy.Int64).Scan(&containers, &web); err != nil {
+		return 0, err
+	}
+	budget := max(containers, 1) * jobs.RestartTimeoutSeconds(r.graceS, r.timeoutS)
+	if web > 1 {
+		budget += web * r.drainS
+	}
+	return budget, nil
 }
 
 // runRestart is jobs.run_restart's Execute.
@@ -198,6 +218,7 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 	grace := snap.StopGraceS
 	rested := ""
 	defer func() {
+		r.cfg.Routes.RestartProgress(p.Service, 0, 0, "")
 		if rested == "" {
 			return
 		}
@@ -233,6 +254,7 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 				return out, errors.New("the proxy could not be told to leave the next copy out, so it was not restarted" + rest)
 			}
 		}
+		r.cfg.Routes.RestartProgress(p.Service, i+1, len(o.ids), want)
 		if want != "" {
 			switch shutdown, deleted := rn.drain(); {
 			case deleted:

@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -178,4 +179,49 @@ func (g *rrig) containersOfLive(svc int64) map[string]*fcont {
 		g.t.Fatal(err)
 	}
 	return g.containersOf(d)
+}
+
+// While a restart runs the service says which container it is at and which copy rests, and the
+// job's recorded budget covers every container and the drain of each web copy.
+func TestARestartShowsWhereItIs(t *testing.T) {
+	g := newRRig(t)
+	g.deployedFour()
+	var seen []string
+	g.ops.restartFn = func(*fcont, int) error {
+		out, err := g.invoke(rigWrite, "services.get", m{"service": "p/web"})
+		if err != nil {
+			return err
+		}
+		s := out.(ServiceOut)
+		if s.Restart == nil {
+			seen = append(seen, "none")
+			return nil
+		}
+		line := fmt.Sprintf("%d/%d", s.Restart.Container, s.Restart.Of)
+		for _, i := range s.Instances {
+			if i.Visitors == VisitorsResting {
+				line += " " + i.Name
+			}
+		}
+		seen = append(seen, line)
+		return nil
+	}
+	job := g.restartJob()
+	if s := g.wait(job); s != jobs.StateSucceeded {
+		t.Fatal(s, g.jobError(job))
+	}
+	if len(seen) != 4 || !strings.HasPrefix(seen[0], "1/4 web.") || seen[3] != "4/4" {
+		t.Error(seen)
+	}
+	var timeout, grace, health, drain int
+	if err := g.st.R.QueryRow(`SELECT j.timeout_s, s.stop_grace_s, s.health_timeout_s, s.drain_s FROM jobs j, services s WHERE j.id = ? AND s.id = ?`, job, g.svc).Scan(&timeout, &grace, &health, &drain); err != nil {
+		t.Fatal(err)
+	}
+	if want := 4*jobs.RestartTimeoutSeconds(grace, health) + 3*drain; timeout != want {
+		t.Errorf("budget %d, want %d", timeout, want)
+	}
+	out, err := g.invoke(rigWrite, "services.get", m{"service": "p/web"})
+	if err != nil || out.(ServiceOut).Restart != nil {
+		t.Error("the restart is still shown", err)
+	}
 }

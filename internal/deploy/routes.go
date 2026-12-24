@@ -336,6 +336,8 @@ type Routes struct {
 	stale     bool          // a committed change was not applied (guarded by statusMu)
 
 	statusMu sync.Mutex // guards failed and stale for readers that do not hold the route lock
+	// restarts is where each running restart is (statusMu), in memory only.
+	restarts map[int64]restartAt
 
 	// server is the enrolled server these routes belong to ("" is this server). Public ports
 	// are refused for remote services, so a remote server has no port routes; its domains
@@ -933,6 +935,32 @@ func (r *Routes) Rest(ctx context.Context, service int64, ip string) error {
 		r.resting[service] = ip
 		return nil
 	}, false, false)
+}
+
+type restartAt struct {
+	container, of int
+	resting       string // the address taken out of the pool, "" for none
+}
+
+// RestartProgress records that a restart is at the container'th of of containers; 0 ends it.
+func (r *Routes) RestartProgress(service int64, container, of int, resting string) {
+	r.statusMu.Lock()
+	defer r.statusMu.Unlock()
+	if container == 0 {
+		delete(r.restarts, service)
+		return
+	}
+	if r.restarts == nil {
+		r.restarts = map[int64]restartAt{}
+	}
+	r.restarts[service] = restartAt{container, of, resting}
+}
+
+func (r *Routes) restartOf(service int64) (restartAt, bool) {
+	r.statusMu.Lock()
+	defer r.statusMu.Unlock()
+	at, ok := r.restarts[service]
+	return at, ok
 }
 
 // upstreamOf is where a service's visitors go when deploy is the version served: "" for

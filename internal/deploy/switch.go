@@ -72,6 +72,8 @@ type RouteControl interface {
 	portsConfirm(ctx context.Context, service int64) error
 	// Rest takes one copy of a service out of its pool for a restart ("" puts it back).
 	Rest(ctx context.Context, service int64, ip string) error
+	// RestartProgress records which container a restart is at, for the service's page.
+	RestartProgress(service int64, at, of int, resting string)
 }
 
 func (rn *run) trace(event string) {

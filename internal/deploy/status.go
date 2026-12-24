@@ -57,7 +57,22 @@ type InstanceStatus struct {
 	Process string `json:"process" doc:"web, or the extra process's name"`
 	Number  int    `json:"number" doc:"the copy of that process, from 1"`
 	State   string `json:"state" doc:"running, restarting, exited (it is there and does not run) or missing (the container is gone)"`
+	// Visitors is set for the copies of the web process.
+	Visitors string `json:"visitors,omitempty" doc:"a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run)"`
 }
+
+// RestartStatus is where a running restart is.
+type RestartStatus struct {
+	Container int `json:"container" doc:"the container being restarted, from 1"`
+	Of        int `json:"of" doc:"how many the restart goes through"`
+}
+
+// The words of InstanceStatus.Visitors.
+const (
+	VisitorsYes     = "yes"
+	VisitorsResting = "resting"
+	VisitorsNo      = "no"
+)
 
 // instanceStatuses looks up each wanted container of the deploy in the state map.
 func instanceStatuses(containers []Container, service, deploy int64, wanted []wantedInstance) []InstanceStatus {
@@ -82,6 +97,12 @@ func instanceStatuses(containers []Container, service, deploy int64, wanted []wa
 	for i, w := range wanted {
 		process := cmp.Or(w.process, mainProcess)
 		out[i] = InstanceStatus{Name: w.label(), Process: process, Number: w.replica, State: cmp.Or(states[w.ip], ServiceMissing)}
+		if w.process == "" {
+			out[i].Visitors = VisitorsNo
+			if out[i].State == ServiceRunning {
+				out[i].Visitors = VisitorsYes
+			}
+		}
 	}
 	return out
 }

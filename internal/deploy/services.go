@@ -242,6 +242,7 @@ type ServiceOut struct {
 	ContainersWanted  int              `json:"containers_wanted,omitempty" doc:"how many containers the live version has, when it has several and their state is known"`
 	ContainersRunning *int             `json:"containers_running,omitempty" doc:"how many of them run now: 2 of 3 running"`
 	Instances         []InstanceStatus `json:"instances,omitempty" doc:"each container of the live version, when it has several"`
+	Restart           *RestartStatus   `json:"restart,omitempty" doc:"set while a restart of several containers runs"`
 	Replicas          int              `json:"replicas,omitempty" doc:"the saved copies of the web process; left out when it is 1"`
 	Processes         []Process        `json:"processes,omitempty" doc:"the saved extra processes; left out when there are none"`
 	// PendingChanges names what was changed since the live deploy and applies at the
@@ -1171,6 +1172,14 @@ func (d *svcDeps) fillInstances(ctx context.Context, o *ServiceOut, r svcRow) {
 		}
 	}
 	o.Instances = instanceStatuses(routes.State().snapshot(), r.id, r.activeDeploy.Int64, wanted)
+	if at, ok := routes.restartOf(r.id); ok {
+		o.Restart = &RestartStatus{Container: at.container, Of: at.of}
+		for i, w := range wanted {
+			if w.ip == at.resting {
+				o.Instances[i].Visitors = VisitorsResting
+			}
+		}
+	}
 	running := runningCount(o.Instances)
 	o.ContainersWanted, o.ContainersRunning = len(wanted), &running
 }
