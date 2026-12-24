@@ -101,10 +101,14 @@ test('a folder and a bucket: warnings, default, state archives, change and remov
 	await expect(page.getByTestId('targets')).toContainText('not copied to any target');
 
 	await mockAction(page, 'backups.target_test', { ok: false, message: 'Writing a test object failed: 403' });
+	await expect(card(page, 'Frankfurt')).toContainText('Not tested on this visit.');
 	await page.getByRole('button', { name: 'Test Frankfurt' }).click();
 	await expect(alert(page)).toContainText('Frankfurt: Writing a test object failed: 403');
 	await expect(alert(page)).toBeFocused();
+	await expect(card(page, 'Frankfurt')).toContainText('The last test on this visit failed.');
 
+	// Removing the target that is being changed closes its form.
+	await page.getByRole('button', { name: 'Change Disk' }).click();
 	await page.getByRole('button', { name: 'Remove Disk' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Remove the target Disk?' });
 	await expect(dialog).toContainText('No copies are kept there.');
@@ -121,6 +125,7 @@ test('a folder and a bucket: warnings, default, state archives, change and remov
 	await expect(status(page)).toContainText('Removed Disk.');
 	await expect(status(page)).toBeFocused();
 	await expect(page.getByTestId('target')).toHaveCount(1);
+	await expect(page.getByRole('heading', { name: 'Change Disk' })).toHaveCount(0);
 });
 
 test('SFTP: nothing is saved before the key was read and its fingerprint confirmed', async ({ page, server, admin }) => {
@@ -182,6 +187,8 @@ test('SFTP: nothing is saved before the key was read and its fingerprint confirm
 	await mockAction(page, 'backups.target_probe_host', { ...probe, fingerprint: 'SHA256:other', host_key: hostKey() });
 	await page.getByRole('button', { name: 'Connect' }).click();
 	await expect(page.getByTestId('host-key')).toContainText('not the pinned key');
+	await expect(status(page)).toContainText('This is not the pinned key. The server may have been reinstalled');
+	await expect(page.getByLabel(/The fingerprint matches/)).toHaveAccessibleDescription(/SHA256:other/);
 	await expect(page.locator('main')).toContainText('A new key is made');
 	await sound(page, 'the SFTP form with a changed key');
 	// A password never stays in its field.
@@ -192,6 +199,7 @@ test('SFTP: nothing is saved before the key was read and its fingerprint confirm
 	await page.getByRole('button', { name: 'Save target' }).click();
 	await expect(alert(page)).toContainText('Not saved: the target');
 	await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
+	await expect(alert(page)).toContainText('The password field was cleared: type it again.');
 });
 
 test('copies fix the place; a lost answer claims nothing; a list that cannot be read is unknown', async ({ page, server, admin, allow5xx }) => {
@@ -262,4 +270,56 @@ test('a database chooses its target, and says where its backups go', async ({ pa
 	await page.reload();
 	await expect(page.getByLabel('Target for new backups')).toHaveValue(/[1-9]/);
 	await sound(page, 'a database with a chosen target');
+});
+
+test('one action at a time is said, long names wrap at 200 % text, and a target that cannot be read back is not claimed', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	const name = 'N'.repeat(50);
+	await open(page, server, admin);
+	await callAction(page, server, 'databases.create', { project: 'shop', name: 'db', engine: 'postgres' });
+	await addS3(page, name, 'e2e-secret-key-one');
+	await expect(status(page)).toContainText('Saved');
+
+	// a test that is still running
+	let done = () => {};
+	await page.route('**/api/v1/actions/backups.target_test', async (r) => {
+		await new Promise<void>((ok) => (done = ok));
+		await r.fulfill({ json: { ok: true, data: { ok: true, message: 'Connected.' } } });
+	});
+	await page.getByRole('button', { name: `Test ${name}` }).click();
+	await page.getByRole('button', { name: `Remove ${name}` }).click();
+	await expect(status(page)).toContainText('Another action is running.');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	done();
+	await expect(card(page, name)).toContainText('The last test on this visit passed.');
+
+	const wide = () => page.evaluate(() => document.documentElement.scrollWidth);
+	const size = page.viewportSize()!;
+	await page.setViewportSize({ width: 320, height: 800 });
+	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+	await page.getByRole('button', { name: `Change ${name}` }).click();
+	await expect(page.getByRole('heading', { name: `Change ${name}` })).toBeVisible();
+	expect(await wide(), 'the list and the form').toBeLessThanOrEqual(320);
+	await page.getByRole('button', { name: `Remove ${name}` }).click();
+	const ask = page.getByRole('dialog');
+	await expect(ask).toBeVisible();
+	expect(await ask.evaluate((e) => e.scrollWidth - e.clientWidth), 'the dialog').toBeLessThanOrEqual(0);
+	await ask.getByRole('button', { name: 'Cancel' }).click();
+	await page.getByRole('button', { name: 'Cancel' }).click();
+	// the folder form says a long path
+	await page.getByRole('button', { name: 'Add a target' }).click();
+	await page.getByLabel('A folder on this server').check();
+	expect(await wide(), 'the folder form').toBeLessThanOrEqual(320);
+	await page.getByRole('button', { name: 'Cancel' }).click();
+	await page.evaluate(() => (document.documentElement.style.fontSize = ''));
+	await page.setViewportSize(size);
+
+	await addLocal(page, 'Disk');
+	await expect(status(page)).toContainText('Saved Disk.');
+	await page.goto(`${server.baseURL}/databases/shop/db`);
+	await page.getByLabel('Target for new backups').selectOption({ label: 'Disk (A folder on this server)' });
+	await mockActionError(page, 'backups.list', 503, 'unavailable', 'no answer');
+	await page.getByRole('button', { name: 'Save target' }).click();
+	await expect(status(page)).toContainText('Saved. Reload the page to confirm where new backups go.');
+	await expect(page.locator('main')).not.toContainText(`New backups go to ${name}`);
 });

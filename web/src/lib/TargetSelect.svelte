@@ -16,3 +16,9 @@
 		Copies already made stay where they are. After a move, up to {keep ?? 'the number you keep of'} copies stay at the old place and are not cleaned up by themselves.
 	</p>
 </div>
+
+<style>
+	select {
+		max-width: 100%;
+	}
+</style>

@@ -23,6 +23,18 @@
 	let busy = $state(false);
 	let dialog: FormDialog | undefined = $state();
 	let ctrl: AbortController | undefined;
+	/** What a test on this visit said, by target and its last change: the server keeps no record of tests. */
+	let tested: Record<string, string> = $state({});
+	const testKey = (t: Target) => `${t.id}:${t.updated_at}`;
+
+	/** A second action while one runs does nothing, so it is said, before any dialog or request. */
+	async function blocked() {
+		if (!busy) return false;
+		view.say('');
+		await tick();
+		view.say('Another action is running. Try again when it ends.');
+		return true;
+	}
 
 	async function load(): Promise<boolean> {
 		ctrl?.abort();
@@ -68,7 +80,7 @@
 
 	/** One change to the list: asks for a code when the server wants one, then shows what it has now. */
 	async function change(why: string, verb: string, run: () => Promise<string>) {
-		if (busy) return;
+		if (await blocked()) return;
 		busy = true;
 		view.stepWhy = why;
 		view.stepVerb = verb;
@@ -104,11 +116,12 @@
 		});
 
 	async function test(t: Target) {
-		if (busy) return;
+		if (await blocked()) return;
 		busy = true;
 		view.say(`Testing ${nameOf(t)}…`);
 		try {
 			const out = await runAction<{ ok: boolean; message: string }>('backups.target_test', { id: t.id }, giveUpAfter(60_000));
+			tested[testKey(t)] = out.ok ? 'The last test on this visit passed.' : 'The last test on this visit failed.';
 			if (out.ok) {
 				view.say(`${nameOf(t)}: ${out.message}`);
 				await focusStatus();
@@ -122,6 +135,7 @@
 	}
 
 	async function remove(t: Target) {
+		if (await blocked()) return;
 		const name = t.name!;
 		const n = t.copies ?? 0;
 		const r = await dialog?.ask({
@@ -140,6 +154,7 @@
 		if (!r?.ok) return view.say('Cancelled. Nothing was removed.');
 		await change(`to remove ${name}`, 'Remove target', async () => {
 			const out = await runAction<{ unreachable: number }>('backups.target_remove', { id: t.id!, name }, giveUpAfter(30_000), name);
+			if (editing?.id === t.id) editing = undefined;
 			return `Removed ${name}.${out.unreachable ? ` ${copiesWords(out.unreachable)} there can no longer be restored from ServerDock.` : ''}`;
 		});
 	}
@@ -158,7 +173,7 @@
 		{:else if !targets.length}
 			<p>No target yet, so databases are not backed up.</p>
 		{:else}
-			<p>ServerDock's own state archives: {archives ? `copied to ${nameOf(archives)} when copies off this server are on.` : 'not copied to any target.'}</p>
+			<p class="long">ServerDock's own state archives: {archives ? `copied to ${nameOf(archives)} when copies off this server are on.` : 'not copied to any target.'}</p>
 			<ul class="targets" role="list">
 				{#each targets as t (t.id)}
 					<li data-testid="target">
@@ -167,6 +182,7 @@
 						<p class="long">{placeWords(t)}</p>
 						{#if t.warning}<p class="warn"><StatusIcon name="warn" /> {t.warning}</p>{/if}
 						{#if t.problem}<p class="problem"><StatusIcon name="error" /> Cannot be used now: {t.problem}</p>{/if}
+						<p class="small">{tested[testKey(t)] ?? 'Not tested on this visit.'}</p>
 						{#if t.kind === 'sftp'}
 							<p class="long small">Pinned host key: <code>{t.fingerprint}</code></p>
 							{#if t.public_key}
@@ -202,8 +218,10 @@
 <FormDialog bind:this={dialog} />
 
 <style>
+	/* names, paths and fingerprints have nowhere to break */
 	.targetform {
 		padding: 1rem 1.25rem 1.125rem;
+		overflow-wrap: anywhere;
 	}
 	.targetform :global(h2) {
 		margin-top: 0;

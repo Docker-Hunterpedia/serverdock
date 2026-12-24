@@ -38,6 +38,8 @@
 	let stepVerb = 'Restore';
 	let targets: Target[] = $state([]);
 	let targetChoice = $state('0');
+	/** A target was saved and could not be read back: the one shown before is not the truth. */
+	let targetStale = $state(false);
 	let ctrl: AbortController | undefined;
 
 	let cron = $state('');
@@ -58,6 +60,7 @@
 			if (c !== ctrl) return;
 			db = all.find((d) => d.service === ref);
 			list = l;
+			targetStale = false;
 			targetChoice = String(l.target_chosen ? l.target_id : 0);
 			loadError = null;
 			loadedAt = Date.now();
@@ -72,6 +75,7 @@
 			if (may) targets = await runAction<Targets>('backups.targets', {}, c.signal).then((t) => t.targets, () => []);
 			if (c !== ctrl) return;
 			if (announce) status = `Updated. ${l.backups.length} ${l.backups.length === 1 ? 'backup' : 'backups'}.`;
+			return true;
 		} catch (e) {
 			if (c !== ctrl) return;
 			const msg = await loadErrorMessage(e);
@@ -137,8 +141,8 @@
 		try {
 			const out = await withStepUp(() => runAction<TargetUse>('backups.target_use', { service: ref, id: Number(targetChoice) }, giveUpAfter(30_000)));
 			busy = false;
-			await load();
-			status = `Saved. New backups go to ${list?.target_name ?? 'the chosen target'}.${leftWords(out.left)}`;
+			targetStale = !(await load());
+			status = `Saved.${targetStale ? ' Reload the page to confirm where new backups go.' : ` New backups go to ${list?.target_name ?? 'the chosen target'}.`}${leftWords(out.left)}`;
 			await focusStatus();
 		} catch (err) {
 			busy = false;
@@ -259,7 +263,9 @@
 		{#if list && !list.target}
 			<p><StatusIcon name="warn" /> No backup target is saved, so backups cannot run. {#if may}<a href="/settings/backups/storage">Set one in Settings › Backups › Storage</a>.{:else}An administrator has to set one.{/if}</p>
 		{/if}
-		{#if list?.target}
+		{#if targetStale}
+			<p>Where new backups go is not known: reload the page.</p>
+		{:else if list?.target}
 			<p class="wrap">New backups go to <strong>{list.target_name}</strong>{list.target_chosen ? '' : ' (the default)'}.</p>
 			{#if list.target_warning}<p class="wrap"><StatusIcon name="warn" /> {list.target_warning}</p>{/if}
 		{/if}

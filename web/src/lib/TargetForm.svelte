@@ -36,15 +36,17 @@
 	const ids = (e: Errors) => Object.entries(e).map(([k, v]) => ({ id: `bt-${k}`, text: `${LABELS[k as keyof typeof LABELS]}: ${v}` }));
 	const count = (n: number) => `${n} ${n === 1 ? 'problem' : 'problems'}.`;
 
-	async function failed(e: unknown, prefix: string, check: string) {
-		if (e instanceof Cancelled) return view.say('Cancelled. Nothing was changed.');
+	const CHANGED_KEY = 'The server may have been reinstalled, or someone may be answering in its place. Ask your provider before you trust it.';
+
+	async function failed(e: unknown, prefix: string, check: string, after = '') {
+		if (e instanceof Cancelled) return view.say(`Cancelled. Nothing was changed.${after}`);
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return view.fail(e, prefix);
 		if (e.code === 'network') {
 			await onsaved();
-			return view.stop(`${prefix}${unknownOutcome(check)}`);
+			return view.stop(`${prefix}${unknownOutcome(check)}${after}`);
 		}
-		await view.stop(notDone(prefix, e));
+		await view.stop(`${notDone(prefix, e)}${after}`);
 	}
 
 	async function connect() {
@@ -63,9 +65,16 @@
 		try {
 			const out = await withStepUp(() => runAction<Probe>('backups.target_probe_host', { host: d.host.trim(), port: Number(d.port), allow_private: d.allow_private }, giveUpAfter(30_000)));
 			probe = { ...out, asked: q };
-			view.say(out.fingerprint === edit?.fingerprint ? 'The server answered with the key that is pinned.' : 'The server answered. Compare its fingerprint before you save.');
 			await tick();
 			found?.focus();
+			// after the focus, so that it is not talked over
+			view.say(
+				out.fingerprint === edit?.fingerprint
+					? 'The server answered with the key that is pinned.'
+					: edit?.fingerprint
+						? `This is not the pinned key. ${CHANGED_KEY}`
+						: 'The server answered. Compare its fingerprint before you save.'
+			);
 		} catch (e) {
 			if (e instanceof ApiError && e.code === 'network') await view.stop('Could not reach the server. Try again.');
 			else await failed(e, 'Not connected: ', 'try again');
@@ -88,6 +97,7 @@
 		view.stepVerb = 'Save';
 		view.say('Saving…');
 		const input = toInput(d, edit?.id, keeps, key?.host_key ?? '');
+		const cleared = input.secret_key ? ' The secret key field was cleared: type it again.' : input.password ? ' The password field was cleared: type it again.' : '';
 		try {
 			const out = await withStepUp(() => runAction<Target>('backups.target_set', input, giveUpAfter(60_000)));
 			const line = out.kind === 'sftp' && out.auth === 'key' && (!keeps || !edit) ? ' Add its public key, shown below, to the server, then choose Test.' : ' Choose Test to check it.';
@@ -96,7 +106,7 @@
 			view.say(`Saved ${out.name}.${line}${read ? '' : ' The list could not be read again: use Refresh.'}`);
 			await focusStatus();
 		} catch (err) {
-			await failed(err, 'Not saved: ', 'look at the list before saving again');
+			await failed(err, 'Not saved: ', 'look at the list before saving again', cleared);
 		} finally {
 			d.secret_key = d.password = '';
 			busy = false;
@@ -148,13 +158,13 @@
 		{#if key}
 			<div class="long" data-testid="host-key">
 				<h3 tabindex="-1" bind:this={found}>The server's key</h3>
-				<p><code class="long">{key.fingerprint}</code> ({key.key_type})</p>
+				<p id="bt-fp"><code class="long">{key.fingerprint}</code> ({key.key_type})</p>
 				{#if samekey}
 					<p>It is the key that is pinned now.</p>
 				{:else}
-					{#if edit?.fingerprint}<p class="unknown-note">This is <strong>not</strong> the pinned key, {edit.fingerprint}. Ask your provider whether the key really changed.</p>{/if}
+					{#if edit?.fingerprint}<p class="unknown-note">This is <strong>not</strong> the pinned key, {edit.fingerprint}. {CHANGED_KEY}</p>{/if}
 					<p>Compare it with the fingerprint your provider publishes, or run <code>ssh-keygen -lf</code> on the server's host key file.</p>
-					<label class="chk"><input id="bt-confirm" type="checkbox" bind:checked={confirmed} aria-invalid={confirmError && !confirmed ? 'true' : undefined} aria-describedby={confirmError && !confirmed ? 'bt-confirm-error' : undefined} /> The fingerprint matches: trust this key</label>
+					<label class="chk"><input id="bt-confirm" type="checkbox" bind:checked={confirmed} aria-invalid={confirmError && !confirmed ? 'true' : undefined} aria-describedby={confirmError && !confirmed ? 'bt-fp bt-confirm-error' : 'bt-fp'} /> The fingerprint matches: trust this key</label>
 					{#if confirmError && !confirmed}<p id="bt-confirm-error" class="error">{confirmError}</p>{/if}
 				{/if}
 			</div>
