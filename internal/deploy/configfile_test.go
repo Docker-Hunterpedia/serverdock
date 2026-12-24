@@ -71,9 +71,9 @@ after = { command = ["warm"], timeout = "1m" }
 	}
 	if s.ContainerPort != 3000 || !slices.Equal(s.Command, []string{"node"}) || s.Replicas != 2 || s.Strategy != jobs.StrategyStopFirst ||
 		s.StopGraceS != 40 || s.DrainS != 17 || s.MemoryMB != 128 || s.CPUsMilli != 250 ||
-		s.Health != (SnapHealth{Kind: "http", Path: "/up", TimeoutS: 90, Passes: 4}) ||
+		s.Health != (SnapHealth{Kind: "http", Path: "/up", TimeoutS: 60, Passes: 4}) || // the panel's time is the ceiling
 		!slices.Equal(s.Processes[0].Command, []string{"node", "w.js"}) || s.Processes[0].Replicas != 1 ||
-		s.Before.TimeoutS != DefaultCommandTimeoutS || s.After.TimeoutS != 60 {
+		s.Before.TimeoutS != 60 || s.After.TimeoutS != 60 {
 		t.Fatalf("%+v %+v %+v", s, s.Before, s.After)
 	}
 	// The panel's number is the ceiling, and one copy is absent.
@@ -588,5 +588,86 @@ func TestASwitchChangedWhileQueuingIsNoticed(t *testing.T) {
 	// A source that went is left to the rules of a change of program.
 	if !was.equal(frozen{}.comparable(was), false) {
 		t.Error("a source that went")
+	}
+}
+
+// A push must not hold a job worker: the panel's times are the ceiling (security S1).
+func TestTheFilesTimesOnlyGoDown(t *testing.T) {
+	read := func(text string) appconfig.File {
+		t.Helper()
+		f, err := appconfig.Read([]byte("version = 1\n"+text), appconfig.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	hour := read("[health]\ntimeout = \"600s\"\n[deploy]\nbefore = { command = [\"a\"], timeout = \"1h\" }\nafter = { command = [\"b\"], timeout = \"1h\" }\n")
+	s := panelSnap() // health 60 s, a before of 60 s, no after
+	if err := overlayFile(&s, hour, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if s.Health.TimeoutS != 60 || s.Before.TimeoutS != 60 || s.After.TimeoutS != DefaultCommandTimeoutS {
+		t.Fatalf("%+v %+v %+v", s.Health, s.Before, s.After)
+	}
+	want := []LoweredOut{{"health.timeout", 600, 60}, {"deploy.before", 3600, 60}, {"deploy.after", 3600, 600}}
+	if got := lowered(hour, s); !slices.Equal(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	// A longer time of the panel lets the file have it.
+	s = panelSnap()
+	s.Health.TimeoutS, s.Before.TimeoutS = 600, 3600
+	if err := overlayFile(&s, hour, false, false); err != nil || s.Health.TimeoutS != 600 || s.Before.TimeoutS != 3600 {
+		t.Fatalf("%v %+v %+v", err, s.Health, s.Before)
+	}
+}
+
+func TestAReferenceOfTheFileIsNamedByItsArgumentOnly(t *testing.T) {
+	g := newGitRig(t)
+	for _, text := range []string{
+		"[app]\ncommand = [\"run\", \"$(hunter2_value)\"]\n",
+		"[app]\ncommand = [\"run\", \"$(hunter2-value)\"]\n",
+	} {
+		err := g.build(text)
+		if err == nil || !strings.Contains(err.Error(), "argument 2") || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%v", err)
+		}
+	}
+	// A variable of [env] counts.
+	if err := g.build("[app]\ncommand = [\"run\", \"$(WORD)\"]\n[env]\nWORD = \"x\"\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAFileSwitchedOffStaysOff(t *testing.T) {
+	g := newGitRig(t)
+	again := func() ConfigFileOut {
+		t.Helper()
+		must[ServiceChangeOut](g.svcRig, "services.set_source", m{"service": "p/web", "image_ref": "nginx:1"})
+		must[ServiceChangeOut](g.svcRig, "services.set_git_source", m{"service": "p/web", "git": m{"repo_url": "https://github.com/example/app", "branch": "main"}})
+		return must[ConfigFileOut](g.svcRig, "services.config_file", m{"service": "p/web"})
+	}
+	if o := again(); !o.Enabled {
+		t.Fatalf("was on: %+v", o)
+	}
+	must[ConfigFileOut](g.svcRig, "services.set_config_file", m{"service": "p/web", "enabled": false})
+	if o := again(); o.Enabled {
+		t.Fatalf("was off: %+v", o)
+	}
+	// And stays off through a second round, until someone switches it on.
+	if o := again(); o.Enabled {
+		t.Fatalf("still off: %+v", o)
+	}
+}
+
+func TestTheAuditRowSaysOnOffAndThePath(t *testing.T) {
+	g := newGitRig(t)
+	for _, in := range []m{{"enabled": true, "path": "ops/app.toml"}, {"enabled": false}} {
+		in["service"] = "p/web"
+		must[ConfigFileOut](g.svcRig, "services.set_config_file", in)
+	}
+	var on, off int
+	if err := g.st.R.QueryRow(`SELECT count(*) FILTER (WHERE target = 'p/web on ops/app.toml'), count(*) FILTER (WHERE target = 'p/web off')
+		FROM audit_log WHERE action = 'services.set_config_file'`).Scan(&on, &off); err != nil || on == 0 || off == 0 {
+		t.Fatalf("%v on %d off %d", err, on, off)
 	}
 }

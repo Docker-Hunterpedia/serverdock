@@ -397,3 +397,20 @@ func FuzzReadIsBounded(f *testing.F) {
 		}
 	})
 }
+
+// The reference check of a command quotes what is between the brackets; the file's is not repeated.
+func TestABadReferenceDoesNotQuoteTheFile(t *testing.T) {
+	for _, text := range []string{
+		"[app]\ncommand = [\"a\", \"$(hunter2-value)\"]\n",
+		"[processes.worker]\ncommand = [\"a\", \"$(hunter2-value\"]\n",
+	} {
+		_, err := Read([]byte("version = 1\n"+text), Options{})
+		if err == nil || !strings.Contains(err.Error(), "argument 2") || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%v", err)
+		}
+	}
+	// A command around a deploy is not expanded: a shell's own $( ) stays allowed.
+	if _, err := Read([]byte("version = 1\n[deploy]\nbefore = { command = [\"sh\", \"-c\", \"echo $(date -u)\"] }\n"), Options{}); err != nil {
+		t.Error(err)
+	}
+}

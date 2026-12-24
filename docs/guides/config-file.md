@@ -1,0 +1,48 @@
+# serverdock.toml
+
+A file in your repository that says how the app runs. It is read at each build of that version; redeploy, rollback and promotion use the file of the version they run.
+
+```toml
+version = 1
+
+[app]
+port     = 3000
+command  = ["node", "server.js"]
+memory   = "512MB"
+
+[health]
+path    = "/healthz"
+timeout = "60s"
+
+[deploy]
+before = { command = ["node", "migrate.js"], timeout = "5m" }
+
+[env]
+LOG_LEVEL = "info"
+
+[build]
+args    = { NODE_ENV = "production" }
+secrets = ["NPM_TOKEN"]     # names of the app's secret variables, never values
+
+[require]
+env = ["DATABASE_URL"]
+```
+
+## Who wins
+
+- A setting the file names wins over the one saved in the panel.
+- Memory, CPUs, copies and the time limits (`health.timeout`, `deploy.before`, `deploy.after`): the smaller of the two is used. Without a command in the panel, a command of the file has at most 600 seconds.
+- A variable saved in the panel wins over `[env]`.
+- A process must already be on the Processes card.
+
+A wrong file fails the build and names the line. What is running is left alone.
+
+## The switch
+
+A new Git source reads the file, so whoever can push to the branch can change the settings above. An administrator switches it off, or gives another path, under the service's Settings. A file switched off stays off.
+
+## Secrets
+
+- Do not write secrets into the file. ServerDock refuses values that look like one, but it cannot find every secret.
+- `[build] args` stay in the image: anyone with the image can read them. Use `secrets` for anything private.
+- A build log hides the secrets it was given. A Dockerfile that prints one in a changed form is not caught.

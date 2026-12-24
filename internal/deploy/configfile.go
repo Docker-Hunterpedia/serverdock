@@ -90,9 +90,8 @@ func overlayFile(s *Snapshot, file appconfig.File, rollback, staticFolder bool) 
 	if h := file.Health; h.Path != nil {
 		s.Health.Kind, s.Health.Path = "http", *h.Path
 	}
-	if t := file.Health.TimeoutS; t != nil {
-		s.Health.TimeoutS = *t
-	}
+	// Times hold a job worker, so the panel's are the ceiling, as for memory.
+	s.Health.TimeoutS = smallerLimit(s.Health.TimeoutS, file.Health.TimeoutS)
 	if p := file.Health.Passes; p != nil {
 		s.Health.Passes = *p
 	}
@@ -121,12 +120,8 @@ func overlayFile(s *Snapshot, file appconfig.File, rollback, staticFolder bool) 
 		s.Processes = procs
 	}
 	if !rollback {
-		if c := fileCommand(file.Before); c != nil {
-			s.Before = c
-		}
-		if c := fileCommand(file.After); c != nil {
-			s.After = c
-		}
+		s.Before = fileCommand(file.Before, s.Before)
+		s.After = fileCommand(file.After, s.After)
 	}
 	return nil
 }
@@ -151,15 +146,53 @@ func smallerLimit(panel int, file *int) int {
 	return panel
 }
 
-func fileCommand(c *appconfig.Command) *DeployCommand {
+// fileCommand is the file's command in the place of the panel's, which it keeps when the
+// file has none. It runs at most as long as the panel's one, and without one at most the
+// usual 600 seconds.
+func fileCommand(c *appconfig.Command, panel *DeployCommand) *DeployCommand {
 	if c == nil {
-		return nil
+		return panel
+	}
+	ceiling := DefaultCommandTimeoutS
+	if panel != nil && panel.TimeoutS != 0 {
+		ceiling = panel.TimeoutS
 	}
 	out := &DeployCommand{Command: slices.Clone(c.Command), TimeoutS: c.TimeoutS}
 	if out.TimeoutS == 0 {
 		out.TimeoutS = DefaultCommandTimeoutS
 	}
+	out.TimeoutS = min(out.TimeoutS, ceiling)
 	return out
+}
+
+// checkRefs refuses a command of the file that refers to a variable the version will not
+// have. The argument is named by its number only: the text is the file's.
+func checkRefs(file appconfig.File, s Snapshot, panel []envDocVar) error {
+	have := map[string]bool{}
+	for _, v := range panel {
+		have[v.Name] = true
+	}
+	for name := range file.Env {
+		have[name] = true
+	}
+	check := func(key string, cmd []string) error {
+		for i, a := range cmd {
+			refs, err := policy.CommandRefs([]string{a})
+			if err != nil || slices.ContainsFunc(refs, func(n string) bool { return !have[n] }) {
+				return refuseFile("%s: argument %d refers to a variable the app does not have", key, i+1)
+			}
+		}
+		return nil
+	}
+	if err := check("app.command", file.App.Command); err != nil {
+		return err
+	}
+	for _, p := range s.Processes { // a process the version does not run is not judged
+		if err := check("processes."+p.Name+".command", file.Processes[p.Name].Command); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // requireEnv refuses a deploy while a variable the file asks for is missing, and one whose
@@ -293,6 +326,9 @@ func (d *svcDeps) layFile(ctx context.Context, service int64, file appconfig.Fil
 		return err
 	}
 	if err := requireEnv(file, vars); err != nil {
+		return err
+	}
+	if err := checkRefs(file, *s, vars); err != nil {
 		return err
 	}
 	s.ConfigFileID = id

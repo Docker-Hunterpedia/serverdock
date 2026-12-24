@@ -444,7 +444,17 @@ func (c *checker) command(cmd []string, valid func([]string) error, key ...strin
 		c.fail(key, "the command is empty; leave the key out for the image's own")
 		return
 	}
-	c.check(valid(cmd), key...)
+	if err := valid(cmd); err != nil {
+		// The reference check quotes what stands between the brackets: the file's text is
+		// not repeated. A command around a deploy has no references and passes it.
+		for i, a := range cmd {
+			if _, bad := policy.CommandRefs([]string{a}); bad != nil {
+				err = fmt.Errorf("argument %d has a $( ) reference that is not closed or does not name a variable", i+1)
+				break
+			}
+		}
+		c.check(err, key...)
+	}
 	if slices.ContainsFunc(cmd, secretValue) {
 		c.fail(key, "the command holds what looks like a secret; pass it as a secret variable and write $(NAME)")
 	}

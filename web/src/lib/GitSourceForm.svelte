@@ -88,7 +88,7 @@
 	}
 </script>
 
-<p class="hint">Saving the source needs a fresh two-factor code.</p>
+<p class="hint">Saving the source needs a fresh two-factor code. A new source reads <code>serverdock.toml</code> from the repository: whoever can push can then change the port, the command and more. You can switch that off under Settings.</p>
 <form novalidate onsubmit={submit} oninput={clear} aria-busy={busy}>
 	<Alerts error={summary} {links} bind:this={alerts} />
 	<Field id={id('repo')} label="Repository address" bind:value={repo} autocomplete="off" inputmode="text" error={errors.repo} hint="For example https://github.com/owner/repo. Only https. Never put a token in the address." />

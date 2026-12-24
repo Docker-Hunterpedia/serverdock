@@ -12,6 +12,8 @@ ALTER TABLE services ADD COLUMN run_json TEXT CHECK (run_json IS NULL OR (json_v
 -- so it is for every source that exists today. '' is serverdock.toml in the context folder;
 -- the code writes it for a new Git source.
 ALTER TABLE git_sources ADD COLUMN config_path TEXT CHECK (config_path IS NULL OR length(config_path) <= 255);
+-- The switch was off when the Git source went: the next one starts off.
+ALTER TABLE services ADD COLUMN config_file_off INTEGER NOT NULL DEFAULT 0 CHECK (config_file_off IN (0, 1));
 
 -- The files as builds read them. Immutable except that a lost master key empties the body.
 CREATE TABLE service_config_files (

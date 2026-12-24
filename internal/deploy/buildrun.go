@@ -569,6 +569,9 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 	if err := requireEnv(file, vars); err != nil {
 		return shownConfig(err, failed)
 	}
+	if err := checkRefs(file, snap, vars); err != nil {
+		return shownConfig(err, failed)
+	}
 	if err := snap.Validate(); err != nil {
 		return fmt.Errorf("%s: %v", appconfig.FileName, err)
 	}

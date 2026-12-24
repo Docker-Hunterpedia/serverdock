@@ -1777,6 +1777,11 @@ func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourc
 		if _, err := tx.ExecContext(ctx, `DELETE FROM webhooks WHERE service_id = ?`, cur.id); err != nil {
 			return err
 		}
+		// A serverdock.toml switched off stays off when a Git source comes back (plan 0044).
+		if _, err := tx.ExecContext(ctx, `UPDATE services SET config_file_off = (SELECT g.config_path IS NULL FROM git_sources g WHERE g.service_id = services.id)
+			WHERE id = ? AND EXISTS(SELECT 1 FROM git_sources WHERE service_id = services.id)`, cur.id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM git_sources WHERE service_id = ?`, cur.id); err != nil {
 			return err
 		}

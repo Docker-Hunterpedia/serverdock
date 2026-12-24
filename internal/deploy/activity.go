@@ -405,6 +405,9 @@ func (a *activity) auditItems(rows []auditRow, split int64, w whoFunc) []timedIt
 				continue
 			}
 			if k.showSubject {
+				if r.action == "services.set_config_file" {
+					r.target, _, _ = strings.Cut(r.target, " ") // the app; the switch and path follow
+				}
 				it.Subject = subject(r.target)
 			}
 			items = append(items, timedItem{it, r.t, r.id})

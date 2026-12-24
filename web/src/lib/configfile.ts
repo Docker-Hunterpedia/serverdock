@@ -15,14 +15,15 @@ export function mark(info: ConfigFile | undefined, key: string): string {
 	const live = info?.live;
 	if (!live?.keys?.includes(key)) return '';
 	if (live.lowered?.some((l) => l.key === key)) return ` The live version's ${fromWords(live)} asks for more; this saved value is used.`;
-	if (/(memory|cpus|replicas)$/.test(key)) return ` From ${fromWords(live)}: the live version uses the smaller of the two.`;
+	if (/(memory|cpus|replicas|health\.timeout|deploy\.before|deploy\.after)$/.test(key)) return ` From ${fromWords(live)}: the live version uses the smaller of the two.`;
 	return ` From ${fromWords(live)}: the live version uses the file's value.`;
 }
 
 /** What the file asked for that was lowered, one sentence each. */
 export const loweredLines = (f: FromFile) =>
 	(f.lowered ?? []).map((l) => {
-		const n = (v: number) => (l.key.endsWith('cpus') ? `${v / 1000} CPU` : l.key.endsWith('memory') ? `${v} MB` : `${v} copies`);
+		const unit = l.key.endsWith('memory') ? 'MB' : l.key.endsWith('replicas') ? 'copies' : 'seconds';
+		const n = (v: number) => (l.key.endsWith('cpus') ? `${v / 1000} CPU` : `${v} ${unit}`);
 		return `${l.key}: the file asks for ${n(l.file)}, lowered to ${n(l.used)}.`;
 	});
 

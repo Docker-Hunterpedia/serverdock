@@ -54,7 +54,7 @@
 	{:else if !info}
 		<p class="note">Loading…</p>
 	{:else}
-		<p class="note">A file in the app's repository can set how it runs. Where it names a setting, it wins over the one saved here; for memory, CPUs and copies the smaller of the two is used; a variable saved here wins.</p>
+		<p class="note">A file in the app's repository can set how it runs. Where it names a setting, it wins over the one saved here; for memory, CPUs, copies and time limits the smaller of the two is used; a variable saved here wins.</p>
 		<Alerts {error} {status} bind:this={alerts} />
 		{#if info.git}
 			<form novalidate onsubmit={save}>

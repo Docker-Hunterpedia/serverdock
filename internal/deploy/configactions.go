@@ -9,6 +9,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/appconfig"
@@ -35,10 +36,18 @@ func (in SetConfigFileIn) Validate() error {
 	return nil
 }
 
+// auditName is what the audit rows hold: the app, the switch and the path.
+func (in SetConfigFileIn) auditName() string {
+	if !in.Enabled {
+		return in.Service + " off"
+	}
+	return strings.TrimSpace(in.Service + " on " + in.Path)
+}
+
 // LoweredOut is a number the file asked for that was lowered to the panel's.
 type LoweredOut struct {
 	Key  string `json:"key"`
-	File int    `json:"file" doc:"what the file asks for: copies, MB, or thousandths of a CPU"`
+	File int    `json:"file" doc:"what the file asks for: copies, MB, thousandths of a CPU, or seconds"`
 	Used int    `json:"used" doc:"what the version runs with"`
 }
 
@@ -117,6 +126,13 @@ func lowered(f appconfig.File, s Snapshot) []LoweredOut {
 	add("app.replicas", f.App.Replicas, max(s.Replicas, 1))
 	add("app.memory", f.App.MemoryMB, s.MemoryMB)
 	add("app.cpus", f.App.CPUsMilli, s.CPUsMilli)
+	add("health.timeout", f.Health.TimeoutS, s.Health.TimeoutS)
+	if f.Before != nil && s.Before != nil {
+		add("deploy.before", &f.Before.TimeoutS, s.Before.TimeoutS)
+	}
+	if f.After != nil && s.After != nil {
+		add("deploy.after", &f.After.TimeoutS, s.After.TimeoutS)
+	}
 	for _, n := range slices.Sorted(maps.Keys(f.Processes)) {
 		if i := slices.IndexFunc(s.Processes, func(p Process) bool { return p.Name == n }); i >= 0 {
 			add("processes."+n+".replicas", f.Processes[n].Replicas, s.Processes[i].Replicas)
@@ -200,7 +216,8 @@ func registerConfigFileActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[SetConfigFileIn, ConfigFileOut]{
 		Name: "services.set_config_file", Summary: "Switch serverdock.toml on or off for a Git service, and say where it is in the repository. Whoever can push to the branch then sets the settings the file names, within the panel's limits. Takes effect at the next build.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin,
-		Target: func(in SetConfigFileIn) string { return in.Service },
+		Target:      func(in SetConfigFileIn) string { return in.Service },
+		AuditTarget: func(in SetConfigFileIn) string { return in.auditName() },
 		Execute: func(ctx context.Context, c actions.Call, in SetConfigFileIn) (ConfigFileOut, error) {
 			return d.setConfigFile(ctx, c, in)
 		},
