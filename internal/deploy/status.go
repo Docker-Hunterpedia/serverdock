@@ -104,3 +104,43 @@ func wantedContainers(ctx context.Context, q rowQuerier, deploy int64) (int, err
 	err := q.QueryRowContext(ctx, `SELECT count(*) FROM deploy_instances WHERE deploy_id = ?`, deploy).Scan(&n)
 	return max(n, 1), err
 }
+
+// recordedContainers is what a version should have, by address: true for a copy of the web
+// process. The process is the recorded one, never a container's label (an older agent sets
+// none). Empty for a version made before there were rows: then any container is web.
+func recordedContainers(ctx context.Context, q queryer, deploy int64) (map[string]bool, error) {
+	rows, err := q.QueryContext(ctx, `SELECT ip, process FROM deploy_instances WHERE deploy_id = ?`, deploy)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var ip, process string
+		if err := rows.Scan(&ip, &process); err != nil {
+			return nil, err
+		}
+		out[ip] = process == ""
+	}
+	return out, rows.Err()
+}
+
+// webServes reports whether one of the running addresses is a copy of the web process.
+func webServes(recorded map[string]bool, running map[string]bool) bool {
+	for ip := range running {
+		if len(recorded) == 0 || recorded[ip] {
+			return true
+		}
+	}
+	return false
+}
+
+// allRun reports whether every recorded container is among the running addresses.
+func allRun(recorded map[string]bool, running map[string]bool) bool {
+	for ip := range recorded {
+		if !running[ip] {
+			return false
+		}
+	}
+	return len(running) > 0
+}

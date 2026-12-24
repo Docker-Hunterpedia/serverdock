@@ -5,6 +5,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
@@ -94,4 +97,40 @@ func TestResyncKeepsTheFlagUntilEveryContainerRuns(t *testing.T) {
 	if a := g.attention(g.svc); a != "" {
 		t.Error("still flagged with all four running:", a)
 	}
+}
+
+// A worker that runs is not the app serving: with every web copy down the flag stays and a
+// failed deploy's app_safe is not raised. The process comes from the recorded address, not
+// from the container's label, which an older agent does not set.
+func TestAWorkerAloneIsNotTheAppServing(t *testing.T) {
+	g := newShapeRig(t)
+	_, ids := g.liveFour(g.svc)
+	mustExec(t, g.st, `UPDATE services SET needs_attention = ? WHERE id = ?`, AttentionPreviousDown, g.svc)
+	d, _ := g.deploy(g.svc, web3)
+	mustExec(t, g.st, `UPDATE deploys SET status = 'failed', app_safe = 'unknown', reason_code = 'interrupted', finished_at = ? WHERE id = ?`, jobs.FormatTime(time.Now()), d)
+	g.stopContainers(ids[:3]...)
+	g.ops.startErrFn = func(id string) error {
+		if id != ids[3] {
+			return &agent.OpError{Code: agent.CodeDocker, Msg: "no"}
+		}
+		return nil
+	}
+	g.resync(true)
+	if a := g.attention(g.svc); a != AttentionPreviousDown {
+		t.Errorf("flag: %q", a)
+	}
+	if row := g.row(d); row.appSafe == AppSafeYes {
+		t.Error("app_safe says yes with only the worker running")
+	}
+	rn := &run{r: g.runner, jobCtx: context.Background(), svc: svcInfo{id: g.svc, hasActive: true, activeDeploy: g.activeOf(g.svc)}}
+	if rn.activeServing() {
+		t.Error("only the worker runs, and the old version is said to serve")
+	}
+}
+
+func (r *recRig) activeOf(svc int64) (d int64) {
+	if err := r.st.R.QueryRow(`SELECT active_deploy_id FROM services WHERE id = ?`, svc).Scan(&d); err != nil {
+		r.t.Fatal(err)
+	}
+	return d
 }

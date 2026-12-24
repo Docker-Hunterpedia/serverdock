@@ -680,24 +680,27 @@ func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
 	isUp := func(it *rcItem) bool {
 		return it.c.State == StateRunning || it.c.State == StateRestarting || it.c.State == "paused"
 	}
-	// up: the app is serving (one is enough for the flags); down: one still has to start.
-	up := func() bool { return slices.ContainsFunc(act, func(it *rcItem) bool { return !it.gone && isUp(it) }) }
-	down := slices.ContainsFunc(act, func(it *rcItem) bool { return !it.gone && !isUp(it) })
-	// all: every container the version should have is there and up. Only then is a flag
-	// stale; a count that cannot be read leaves it.
-	all := func() bool {
-		wanted, err := wantedContainers(p.ctx, p.rc.cfg.DB.R, sv.active)
-		n := 0
+	recorded, err := recordedContainers(p.ctx, p.rc.cfg.DB.R, sv.active)
+	if err != nil {
+		p.rc.cfg.Log.Warn("the containers the version should have could not be read; its flag is left", "service", sv.id, "err", err.Error())
+	}
+	running := func() map[string]bool {
+		out := map[string]bool{}
 		for _, it := range act {
 			if !it.gone && isUp(it) {
-				n++
+				out[it.c.IP] = true
 			}
 		}
-		return err == nil && n >= wanted
+		return out
 	}
-	if up() {
+	// up: the app is serving (a copy of the web process runs); down: one still has to start.
+	up := func() bool { return err == nil && webServes(recorded, running()) }
+	// all: every container the version should have is up. Only then is a flag stale.
+	all := func() bool { return err == nil && allRun(recorded, running()) }
+	down := slices.ContainsFunc(act, func(it *rcItem) bool { return !it.gone && !isUp(it) })
+	if len(running()) > 0 {
 		p.rc.cfg.Routes.State().ClearUnknown(sv.id)
-		if !down {
+		if up() && !down {
 			if flagged && all() {
 				p.setAttention(sv, "") // it is up and nothing else runs: the flag is stale
 			}
@@ -803,16 +806,17 @@ func (p *pass) raiseAppSafe(sv *rsvc, mine []*rcItem) {
 	if sv.active < 1 {
 		return
 	}
-	serving := false
+	running := map[string]bool{}
 	for _, it := range mine {
 		if !it.gone && it.deploy == sv.active && (it.c.State == StateRunning || it.c.State == StateRestarting) {
-			serving = true
+			running[it.c.IP] = true
 		}
 	}
-	if !serving {
+	ctx := p.ctx
+	recorded, err := recordedContainers(ctx, p.rc.cfg.DB.R, sv.active)
+	if err != nil || !webServes(recorded, running) {
 		return
 	}
-	ctx := p.ctx
 	where := `id = (SELECT MAX(id) FROM deploys WHERE service_id = ?) AND id > ?
 		AND status = 'failed' AND committed_at IS NULL AND app_safe = 'unknown' AND reason_code IN ('interrupted', 'job_failed')`
 	args := []any{sv.id, sv.active}
@@ -824,7 +828,7 @@ func (p *pass) raiseAppSafe(sv *rsvc, mine []*rcItem) {
 	if err := p.rc.cfg.DB.R.QueryRowContext(ctx, `SELECT 1 FROM deploys WHERE `+where, args...).Scan(&one); err != nil {
 		return // nothing to raise (or unreadable: the next pass looks again)
 	}
-	err := p.rc.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+	err = p.rc.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE deploys SET app_safe = 'yes' WHERE `+where, args...)
 		return err
 	})

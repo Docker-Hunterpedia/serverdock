@@ -380,12 +380,20 @@ func (rn *run) activeServing() bool {
 	if !rn.svc.hasActive {
 		return false
 	}
+	running := map[string]bool{}
 	for _, c := range rn.r.cfg.Tracker.State().snapshot() {
 		if c.Service == rn.svc.id && c.Deploy == rn.svc.activeDeploy && (c.State == StateRunning || c.State == StateRestarting) {
-			return true
+			running[c.IP] = true
 		}
 	}
-	return false
+	if len(running) == 0 {
+		return false
+	}
+	// A worker that runs serves no visitor.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(rn.jobCtx), ApplyBound)
+	defer cancel()
+	recorded, err := recordedContainers(ctx, rn.r.cfg.DB.R, rn.svc.activeDeploy)
+	return err == nil && webServes(recorded, running)
 }
 
 func (rn *run) statusOf(f *failure) string {
