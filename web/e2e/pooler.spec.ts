@@ -92,11 +92,27 @@ test('an answer without the list of apps claims nothing about them', async ({ pa
 	await expect(dialog).not.toContainText('No service of this project');
 });
 
+test('a refused update keeps what was typed', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	await mockAction(page, 'databases.pooler_get', on);
+	await mockAction(page, 'services.runtime', runtime('running'));
+	await open(page, server, admin);
+	await mockActionError(page, 'databases.pooler_set', 409, 'conflict', 'The database does not accept this password yet.');
+	await page.getByLabel('Client connections').fill('500');
+	await page.getByLabel('Pool mode').selectOption('session');
+	await page.getByRole('button', { name: 'Update pooler' }).click();
+	await expect(alert(page)).toContainText('does not accept this password yet');
+	await expect(page.getByLabel('Client connections')).toHaveValue('500');
+	await expect(page.getByLabel('Pool mode')).toHaveValue('session');
+});
+
 test('a refusal is shown whole; a pooler that cannot be read is unknown, never off', async ({ page, server, admin, allow5xx }) => {
 	allow5xx();
 	await mockAction(page, 'databases.pooler_get', off);
 	await open(page, server, admin);
 	await mockActionError(page, 'databases.pooler_set', 409, 'conflict', 'The database does not accept this password yet.');
+	await page.getByLabel('Client connections').fill('500');
+	await page.getByLabel('Pool mode').selectOption('session');
 	await page.getByRole('button', { name: 'Add pooler' }).click();
 	await expect(alert(page)).toContainText('The database does not accept this password yet.');
 	await page.unroute('**/api/v1/actions/databases.pooler_get');

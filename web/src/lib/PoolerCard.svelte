@@ -92,7 +92,7 @@
 			onstatus(read ? done : `${done} The pooler could not be read again: choose Refresh.`);
 			await focusStatus();
 		} catch (e) {
-			busy = false;
+			// busy stays until the end: the reload must not put the saved settings over what was typed
 			if (e instanceof Cancelled) return onstatus('Cancelled. Nothing was changed.');
 			if (!(e instanceof ApiError)) throw e;
 			await load();

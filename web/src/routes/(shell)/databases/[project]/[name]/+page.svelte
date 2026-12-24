@@ -63,10 +63,10 @@
 			db = all.find((d) => d.service === ref);
 			list = l;
 			targetStale = false;
-			targetChoice = String(l.target_chosen ? l.target_id : 0);
 			loadError = null;
 			loadedAt = Date.now();
 			if (!busy) {
+				targetChoice = String(l.target_chosen ? l.target_id : 0);
 				cron = l.schedule ?? '';
 				choice = presetOf(cron);
 				tz = l.timezone || 'UTC';
@@ -147,14 +147,19 @@
 			status = `Saved.${targetStale ? ' Reload the page to confirm where new backups go.' : ` New backups go to ${list?.target_name ?? 'the chosen target'}.`}${leftWords(out.left)}`;
 			await focusStatus();
 		} catch (err) {
-			busy = false;
 			status = '';
 			if (err instanceof Cancelled) {
+				busy = false;
 				status = 'Cancelled. Nothing was changed.';
 				return;
 			}
-			if (!(err instanceof ApiError)) throw err;
+			if (!(err instanceof ApiError)) {
+				busy = false;
+				throw err;
+			}
+			// still busy while it reads again: what was chosen and typed stays
 			await load();
+			busy = false;
 			alert = err.code === 'network' ? unknownOutcome('look at the target shown before saving again') : err.message;
 			await tick();
 			alerts?.focus();
