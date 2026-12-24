@@ -952,10 +952,15 @@ jobs:
           set -euo pipefail
           mapfile -t names < <(grep -hoE '^func TestIntegrationUpgrade[A-Za-z0-9_]+' cmd/serverdock/*_integration_test.go | awk '{print $2}')
           # One process per test, so a failure shows early. They take 1 to 5 minutes each,
-          # about 17 minutes together.
+          # about 17 minutes together. As root, because one mounts a small disk. The sudo of
+          # ubuntu-26.04 ignores -E, so what the tests need is passed by name; they build the
+          # program themselves, as root in a checkout of another user, so without VCS stamping.
           failed=0
+          root="sudo env PATH=$PATH SD_TEST_UPGRADES=$SD_TEST_UPGRADES GOFLAGS=-buildvcs=false"
+          # root has no build cache yet: fill it here, not inside the first test's time limit.
+          $root CGO_ENABLED=0 "$(command -v go)" build -trimpath -tags testhooks,nobadger,nomysql,nopgx -o /dev/null ./cmd/serverdock
           for name in "${names[@]}"; do
-            go test -tags integration -count=1 -timeout 12m -v -exec "sudo -E env PATH=$PATH" -run "^$name\$" ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee -a upgrades.log || failed=1
+            go test -tags integration -count=1 -timeout 12m -v -exec "$root" -run "^$name\$" ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee -a upgrades.log || failed=1
           done
           .github/scripts/pass-check.sh upgrades.log "${names[@]}"
           exit "$failed"
