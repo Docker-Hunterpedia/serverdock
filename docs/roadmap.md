@@ -94,7 +94,7 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [ ] Logs for AI clients (needs its own ADR and a per-token opt-in), trace request; Claude Code skills
 - [x] More notification channels: Discord, Slack, ntfy, Gotify, Pushover; alerts of a project to its own channels ([plan 0038](plans/0038-operator-tools.md); passkeys moved to Phase 1, M4b)
 - [ ] Docker resources view per server: containers, images, volumes, networks (incl. unmanaged), prune with preview
-- [ ] Web + worker processes from one repo; replicas on one server
+- [x] Web + worker processes from one repo; replicas on one server ([plan 0043](plans/0043-app-shapes.md) A, [guide](guides/workers-and-copies.md)). Open: the screen-reader pass
 - [ ] Deploy from a local folder (`serverdock up`)
 - [x] Cloudflare Tunnel for servers with no public IP ([plan 0041](plans/0041-dns-provider-wildcards-and-tunnel.md), [guide](guides/cloudflare-tunnel.md)). Open: a run against a real Cloudflare account, measuring the memory of `cloudflared`, and the screen-reader pass
 - [ ] MongoDB and ClickHouse
@@ -108,7 +108,7 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [ ] Static sites served by Caddy; TCP/UDP exposure; external DB access with TLS + IP allowlist
 - [x] Promote a version to another service; clone a project ([plan 0038](plans/0038-operator-tools.md))
 - [ ] Preview lifecycle (auto-delete, cap, DB seed, fork approval)
-- [ ] DB major-version upgrade; optional PgBouncer; backups to local disk / SFTP — **the pooler and the backup targets are built** ([plan 0042](plans/0042-volume-backups-and-databases.md), [pooler](guides/databases.md#connection-pooler-for-postgres), [targets](guides/volume-backups.md#where-the-copies-go)); the upgrade is in review
+- [ ] DB major-version upgrade; optional PgBouncer; backups to local disk / SFTP — **the pooler and the backup targets are built** ([plan 0042](plans/0042-volume-backups-and-databases.md), [pooler](guides/databases.md#connection-pooler-for-postgres), [targets](guides/volume-backups.md#where-the-copies-go)); the upgrade is built too ([guide](guides/database-upgrades.md)). Open: the screen-reader pass
 - [ ] Build for target architecture (arm64); templates tested on arm64
 - [ ] **M10d (implemented, [plan 0033](plans/0033-m10d-certificate-renewal.md), screen-reader pass open): agent certificate renewal and master key re-key** (`admin rekey-master`); the closing security and systems reviews are done, and renewal and `admin rekey-master --resume` are tested with the real program ([evidence](security-evidence.md)); the internal CA for private names is **deferred** to a later Phase 2 plan (plan 0033 D9). Per-project alert routing is built ([plan 0038](plans/0038-operator-tools.md)) *(BYO TLS certificates per domain moved to Phase 1 M4a, 2026-12-01)*
 - [ ] Compose conformance test suite

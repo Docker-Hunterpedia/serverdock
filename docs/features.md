@@ -153,7 +153,7 @@ These are features competitors have that the first draft missed. They were found
 | Persistent volumes & bind mounts (policy-checked), per-project private network with service DNS names | P1 | all, Uncloud |
 | Automatic disk cleanup: old images (per-service versions kept, 1–10), with a disk-use breakdown; never removes what ServerDock did not pull | P1 | common pain (disk full) |
 | Docker resources view: all containers, images, volumes, networks on a server (incl. ones ServerDock didn't create), prune with preview | P1 | Dokploy, Portainer. **Built (plan 0022, ADR 0025):** a read-only Docker page with four tabs; clean-up of foreign objects only by an admin after a preview, a typed confirmation and a fresh two-factor code; never unattended |
-| Multiple processes from one repo (web + worker), replicas on one server | P2 | Dokku (Procfile), Coolify |
+| Multiple processes from one repo (web + worker), replicas on one server (**built, plan 0043**; [guide](guides/workers-and-copies.md)) | P2 | Dokku (Procfile), Coolify |
 | Deploy from a local folder / upload (`serverdock up`) | P2 | Dokploy, Openship |
 | `[skip ci]` commit markers — **built, plan 0038** | P2 | Coolify |
 | Cloudflare Tunnel support (expose apps with no public IP) (**built, plan 0041**; [guide](guides/cloudflare-tunnel.md)) | P2 | Coolify |
@@ -218,7 +218,7 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | **TCP/UDP exposure**; external DB access with TLS + IP allowlist (off by default) | P2 | Coolify #3976; Railway |
 | Promote staging → prod (the same image), clone a project — **built, plan 0038** | P2 | Heroku pipelines |
 | Preview lifecycle: auto-delete on PR close/TTL, per-server cap, DB seed per preview, previews from CI images, fork PRs need approval | P2 | Dokploy #2462, #2386 |
-| DB major-version upgrade (guided, old volume kept; in review); optional PgBouncer (**built, plan 0042**; [guide](guides/databases.md#connection-pooler-for-postgres)) | P2 | pg_upgrade |
+| DB major-version upgrade (guided, old volume kept; **built, plan 0042**; [guide](guides/database-upgrades.md)); optional PgBouncer (**built, plan 0042**; [guide](guides/databases.md#connection-pooler-for-postgres)) | P2 | pg_upgrade |
 | Backup targets: local disk, SFTP (**built, plan 0042**; [guide](guides/volume-backups.md)) | P2 | Dokploy #416 |
 | Build for the target server's CPU architecture; templates tested on arm64 | P2 | Hetzner CAX, Oracle free tier |
 | Master key re-key; agent cert renewal/revocation; server decommission | P2 | security |
