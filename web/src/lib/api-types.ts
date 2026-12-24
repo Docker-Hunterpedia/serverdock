@@ -10975,6 +10975,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -11439,6 +11441,8 @@ export interface components {
             created_at: string;
             /** @description the service is a database that ServerDock manages (databases.list) */
             database?: boolean;
+            /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+            database_open?: boolean;
             /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
             detached_volumes?: {
                 /** @description the volume's short name */
@@ -11732,6 +11736,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -12155,6 +12161,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -12564,6 +12572,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -12899,6 +12909,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -13240,6 +13252,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -13639,6 +13653,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -14007,6 +14023,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -14330,6 +14348,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -14663,6 +14683,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -15029,6 +15051,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
+                database_open?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -15959,6 +15983,8 @@ export interface components {
             spares?: {
                 /** @description the copy it was restored from */
                 backup?: number;
+                /** @description set when something may have run on it without the switch being recorded: it may hold writes that are nowhere else */
+                early_writes?: string;
                 /** @description what volumes.switch and volumes.remove_kept take */
                 id: number;
                 /** @description restore, upgrade, undo or found */
@@ -16049,6 +16075,8 @@ export interface components {
                 spares?: {
                     /** @description the copy it was restored from */
                     backup?: number;
+                    /** @description set when something may have run on it without the switch being recorded: it may hold writes that are nowhere else */
+                    early_writes?: string;
                     /** @description what volumes.switch and volumes.remove_kept take */
                     id: number;
                     /** @description restore, upgrade, undo or found */
@@ -16170,6 +16198,8 @@ export interface components {
             spares?: {
                 /** @description the copy it was restored from */
                 backup?: number;
+                /** @description set when something may have run on it without the switch being recorded: it may hold writes that are nowhere else */
+                early_writes?: string;
                 /** @description what volumes.switch and volumes.remove_kept take */
                 id: number;
                 /** @description restore, upgrade, undo or found */
