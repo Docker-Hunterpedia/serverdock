@@ -2,8 +2,25 @@ package compose
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 )
 
 // Where an applied file came from, as compose_stacks records it (plan 0044).
@@ -17,18 +34,615 @@ const (
 // only.
 type Origin struct{ Source, Template, Version string }
 
-// Apply applies a file to a project from inside ServerDock (templates and adoption), as the
-// caller: the same service actions as compose.deploy, each with its own checks. The origin is
-// checked here and recorded once the comparison of plan 0044 (step B2) is built.
-func Apply(ctx context.Context, reg *actions.Registry, c actions.Call, in StackIn, from Origin) (DeployOut, error) {
+func (o Origin) valid() error {
 	switch {
-	case from.Source == SourceTemplate && from.Template != "" && from.Version != "",
-		(from.Source == SourceFile || from.Source == SourceAdopted) && from.Template == "" && from.Version == "":
-	default:
-		return DeployOut{}, actions.InvalidInput("the file's origin is not known")
+	case o.Source == SourceTemplate && o.Template != "" && o.Version != "",
+		(o.Source == SourceFile || o.Source == SourceAdopted) && o.Template == "" && o.Version == "":
+		return nil
+	}
+	return actions.InvalidInput("the file's origin is not known")
+}
+
+// Apply applies a file to a project from inside ServerDock (templates and adoption), as the
+// caller: the same comparison and the same service actions as compose.deploy. in.Digest and
+// in.Choices are those of Check; a new project needs neither.
+func Apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin) (DeployOut, error) {
+	if err := from.valid(); err != nil {
+		return DeployOut{}, err
 	}
 	if err := in.Validate(); err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
-	return apply(ctx, reg, c, in)
+	return apply(ctx, d, c, in, from)
+}
+
+// appliedDoc is compose_stacks.applied, sealed: L of every service of the file.
+type appliedDoc struct {
+	V        int                 `json:"v"`
+	Services map[string]*applied `json:"services"`
+}
+
+const appliedVersion = 1
+
+func appliedAAD(project int64) string {
+	return "compose_stacks/" + strconv.FormatInt(project, 10) + "/applied"
+}
+
+type rowQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// loadApplied reads L of a project. A missing row, an emptied one (admin reset) and one that
+// cannot be opened all mean: unknown, so every difference is asked about.
+func loadApplied(ctx context.Context, q rowQuerier, box *secretbox.Box, project int64) (doc appliedDoc, account string, found bool, err error) {
+	doc = appliedDoc{V: appliedVersion, Services: map[string]*applied{}}
+	var ct []byte
+	var acc sql.NullString
+	err = q.QueryRowContext(ctx, `SELECT applied, account FROM compose_stacks WHERE project_id = ?`, project).Scan(&ct, &acc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return doc, "", false, nil
+	}
+	if err != nil {
+		return doc, "", false, err
+	}
+	if ct != nil {
+		var read appliedDoc
+		if pt, err := box.Open(appliedAAD(project), ct); err == nil && json.Unmarshal(pt, &read) == nil && read.V == appliedVersion && read.Services != nil {
+			doc = read
+		}
+	}
+	return doc, acc.String, true, nil
+}
+
+func saveApplied(ctx context.Context, tx *sql.Tx, box *secretbox.Box, project int64, doc appliedDoc, from Origin) error {
+	pt, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	ct, err := box.Seal(appliedAAD(project), pt)
+	if err != nil {
+		return errors.New("compose: the applied file could not be sealed")
+	}
+	null := func(s string) any {
+		if s == "" {
+			return nil
+		}
+		return s
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO compose_stacks(project_id, applied, source, template, template_version, applied_at) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(project_id) DO UPDATE SET applied = excluded.applied, source = excluded.source, template = excluded.template,
+		template_version = excluded.template_version, applied_at = excluded.applied_at,
+		account = CASE WHEN excluded.source = 'template' THEN account END`,
+		project, ct, from.Source, null(from.Template), null(from.Version), time.Now().UTC().Format(time.RFC3339))
+	return err
+}
+
+// Record stores what services says as the last applied file of a project, without applying
+// anything: adoption, which writes its services' rows itself (plan 0044, D). For an adopted
+// stack services are what the old containers had, with the image's tag.
+func Record(ctx context.Context, tx *sql.Tx, box *secretbox.Box, project int64, services []Service, from Origin) error {
+	if err := from.valid(); err != nil {
+		return err
+	}
+	if box == nil {
+		return errUnavailable()
+	}
+	doc := appliedDoc{V: appliedVersion, Services: map[string]*applied{}}
+	for _, s := range services {
+		doc.Services[s.Name] = &applied{Complete: true, Vals: fileState(s)}
+	}
+	return saveApplied(ctx, tx, box, project, doc, from)
+}
+
+func errUnavailable() error {
+	return actions.Unavailable("stacks cannot be compared right now: the master key is not available")
+}
+
+// servicePlan is one service of the file beside the app.
+type servicePlan struct {
+	svc     Service
+	exists  bool
+	built   bool // built from Git or an upload: the file cannot replace it
+	f, p    state
+	last    *applied
+	changes []Change
+	envBase int
+}
+
+type stackPlan struct {
+	stack    *Stack
+	services []*servicePlan
+	kept     []string // services the file does not list
+	doc      appliedDoc
+	account  string
+	existing bool // the project has services or an applied file already
+	digest   string
+}
+
+// asks reports whether applying would change anything, or has a question.
+func (sp *stackPlan) asks() bool {
+	for _, s := range sp.services {
+		if !s.exists && (s.last == nil || !s.leftOut()) {
+			return true
+		}
+		if slices.ContainsFunc(s.changes, func(c Change) bool { return c.Kind != KindKeep }) {
+			return true
+		}
+	}
+	return false
+}
+
+// leftOut: the person chose not to create this service again, and the file still says the same.
+func (s *servicePlan) leftOut() bool {
+	return !s.exists && s.last != nil && s.last.LeftOut && maps.Equal(s.f, s.last.Vals)
+}
+
+// digestKey makes the digest of one check worthless for guessing the secrets it covers. It
+// lives as long as the process: after a restart the person checks again.
+var digestKey = sync.OnceValue(func() []byte {
+	k := make([]byte, 32)
+	if _, err := rand.Read(k); err != nil {
+		panic(err)
+	}
+	return k
+})
+
+func (sp *stackPlan) sum(project string) (string, error) {
+	type one struct {
+		Name    string
+		Exists  bool
+		Built   bool
+		F, P    state
+		Last    *applied
+		EnvBase int
+	}
+	list := make([]one, len(sp.services))
+	for i, s := range sp.services {
+		list[i] = one{s.svc.Name, s.exists, s.built, s.f, s.p, s.last, s.envBase}
+	}
+	b, err := json.Marshal(struct {
+		Project string
+		List    []one
+	}{project, list})
+	if err != nil {
+		return "", err
+	}
+	m := hmac.New(sha256.New, digestKey())
+	m.Write(b)
+	return hex.EncodeToString(m.Sum(nil)), nil
+}
+
+// comparePlan reads the app beside the stack. Nothing is changed.
+func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st *Stack) (*stackPlan, error) {
+	if d.Box == nil {
+		return nil, errUnavailable()
+	}
+	sp := &stackPlan{stack: st, doc: appliedDoc{V: appliedVersion, Services: map[string]*applied{}}}
+	type row struct {
+		id  int64
+		git bool
+	}
+	have := map[string]row{}
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT s.name, s.id, EXISTS(SELECT 1 FROM git_sources g WHERE g.service_id = s.id)
+		FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ?`, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		var r row
+		if err := rows.Scan(&name, &r.id, &r.git); err != nil {
+			return nil, err
+		}
+		have[name] = r
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	var pid int64
+	switch err := d.DB.R.QueryRowContext(ctx, `SELECT id FROM projects WHERE name = ?`, project).Scan(&pid); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return nil, err
+	default:
+		doc, account, found, err := loadApplied(ctx, d.DB.R, d.Box, pid)
+		if err != nil {
+			return nil, err
+		}
+		sp.doc, sp.account, sp.existing = doc, account, found
+	}
+	sp.existing = sp.existing || len(have) > 0
+
+	s := &stepper{ctx: ctx, reg: d.Registry, call: c}
+	listed := map[string]bool{}
+	for _, svc := range st.Services {
+		listed[svc.Name] = true
+		r, exists := have[svc.Name]
+		one := &servicePlan{svc: svc, exists: exists, f: fileState(svc), p: state{}, last: sp.doc.Services[svc.Name]}
+		sp.services = append(sp.services, one)
+		if !exists {
+			if one.last != nil {
+				c := Change{Setting: sService, Kind: KindConflict, Options: []string{UseKeep, UseFile},
+					Note: "this service was deleted: create it again, empty, or leave it out"}
+				if one.leftOut() {
+					c.Kind, c.Options, c.Note = KindKeep, nil, "left out, as you chose"
+				}
+				one.changes = []Change{c}
+			}
+			continue
+		}
+		ref := project + "/" + svc.Name
+		got, err := s.run("services.get", map[string]any{"service": ref})
+		if err != nil {
+			return nil, err
+		}
+		so, ok := got.(deploy.ServiceOut)
+		if !ok {
+			return nil, errors.New("compose: unexpected services.get output")
+		}
+		eg, err := s.run("services.env_get", map[string]any{"service": ref})
+		if err != nil {
+			return nil, err
+		}
+		env, ok := eg.(deploy.EnvGetOut)
+		if !ok {
+			return nil, errors.New("compose: unexpected services.env_get output")
+		}
+		values, _, err := deploy.Current(ctx, d.DB, d.Box, r.id)
+		if err != nil {
+			return nil, actions.Unavailable("the variables of %s cannot be read right now", ref)
+		}
+		one.envBase = env.Version
+		one.p = appState(so, env.Vars, values)
+		one.built = r.git || so.ImageRef == ""
+		one.changes = compare(one.f, one.p, one.last)
+		if one.built && len(one.changes) > 0 {
+			c := Change{Setting: "source", Kind: KindConflict, Options: []string{UseKeep},
+				Note: "this service is built from Git or an upload: a file cannot replace it, so nothing of it is changed"}
+			if one.last != nil && one.last.Complete && maps.Equal(one.f, one.last.Vals) {
+				c.Kind, c.Options = KindKeep, nil
+			}
+			one.changes = []Change{c}
+		}
+	}
+	for name := range have {
+		if !listed[name] {
+			sp.kept = append(sp.kept, project+"/"+name)
+		}
+	}
+	slices.Sort(sp.kept)
+	sp.digest, err = sp.sum(project)
+	return sp, err
+}
+
+// stepper runs service actions as the caller, and notes which settings each one saved.
+type stepper struct {
+	ctx   context.Context
+	reg   *actions.Registry
+	call  actions.Call
+	done  []string // of the service being applied: the actions that ran
+	saved []string // and the settings they saved
+}
+
+func (s *stepper) run(name string, in any) (any, error) {
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	res, err := s.reg.Invoke(s.ctx, s.call.Actor, name, raw, actions.Options{RequestID: s.call.RequestID})
+	if err != nil {
+		return nil, err
+	}
+	return res.Out, nil
+}
+
+func (s *stepper) change(action string, in any, settings ...string) error {
+	if _, err := s.run(action, in); err != nil {
+		return err
+	}
+	s.done, s.saved = append(s.done, action), append(s.saved, settings...)
+	return nil
+}
+
+// questions checks that the choices answer the conflicts, all of them and nothing else.
+func (sp *stackPlan) questions(choices []Choice) (map[string]string, error) {
+	answer := map[string]string{}
+	for _, c := range choices {
+		answer[c.Service+"\x00"+c.Setting] = c.Use
+	}
+	var open []string
+	asked := 0
+	for _, s := range sp.services {
+		for _, c := range s.changes {
+			if c.Kind != KindConflict {
+				continue
+			}
+			use, ok := answer[s.svc.Name+"\x00"+c.Setting]
+			switch {
+			case !ok:
+				open = append(open, s.svc.Name+" "+c.Setting)
+			case !slices.Contains(c.Options, use):
+				return nil, actions.InvalidInput("choices: %s %s can only be kept", s.svc.Name, c.Setting)
+			default:
+				asked++
+			}
+		}
+	}
+	if len(open) > 0 {
+		if len(open) > 8 {
+			open = append(open[:8], fmt.Sprintf("and %d more", len(open)-8))
+		}
+		return nil, actions.Conflict("the app and the file differ, and only you can say which to keep: %s. Choose \"keep\" or \"file\" for each", strings.Join(open, ", "))
+	}
+	if asked != len(answer) {
+		return nil, actions.Conflict("the choices answer questions that are no longer asked: check again")
+	}
+	return answer, nil
+}
+
+func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin) (DeployOut, error) {
+	st, err := Load(Inline(in.File), in.Project, in.vars())
+	if err != nil {
+		return DeployOut{}, actions.InvalidInput("%v", err)
+	}
+	sp, err := comparePlan(ctx, d, c, in.Project, st)
+	if err != nil {
+		return DeployOut{}, err
+	}
+	switch {
+	case in.Digest != "" && !hmac.Equal([]byte(in.Digest), []byte(sp.digest)):
+		return DeployOut{}, actions.Conflict("the app or the file changed since the check: check again")
+	case in.Digest == "" && sp.existing && sp.asks():
+		return DeployOut{}, actions.Conflict("this stack already exists: check the file first, so that every change is shown before it is made")
+	}
+	answer, err := sp.questions(in.Choices)
+	if err != nil {
+		return DeployOut{}, err
+	}
+
+	listed := map[string]bool{}
+	for _, s := range sp.services {
+		listed[s.svc.Name] = true
+	}
+	maps.DeleteFunc(sp.doc.Services, func(name string, _ *applied) bool { return !listed[name] })
+	save := func(name string, a applied) error {
+		sp.doc.Services[name] = &a
+		return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			var pid int64
+			if err := tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE name = ?`, in.Project).Scan(&pid); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return nil
+				}
+				return err
+			}
+			return saveApplied(ctx, tx, d.Box, pid, sp.doc, from)
+		})
+	}
+
+	s := &stepper{ctx: ctx, reg: d.Registry, call: c}
+	out := DeployOut{Services: []DeployedService{}, Kept: sp.kept}
+	var deploys []int // of out.Services
+	for _, one := range sp.services {
+		name, ref := one.svc.Name, in.Project+"/"+one.svc.Name
+		s.done, s.saved = []string{}, nil
+		ds := DeployedService{Service: ref}
+		use := func(setting string) string { return answer[name+"\x00"+setting] }
+		switch {
+		case one.leftOut() || !one.exists && use(sService) == UseKeep:
+			ds.Note = "left out: it was deleted"
+			err = save(name, applied{Complete: true, Vals: one.f, LeftOut: true})
+		case one.built:
+			ds.Note = "built from Git or an upload: not changed and not deployed"
+			err = save(name, applied{Complete: true, Vals: one.f})
+		default:
+			err = applyService(s, in.Project, one, use, &ds)
+			if err == nil {
+				err = save(name, applied{Complete: true, Vals: one.f})
+				deploys = append(deploys, len(out.Services))
+			} else if len(s.saved) > 0 {
+				if serr := save(name, record(one.last, one.f, s.saved)); serr != nil {
+					err = errors.Join(err, serr)
+				}
+			}
+		}
+		ds.Changes = s.done
+		if err != nil {
+			return DeployOut{}, partial(err, out, ref, ds)
+		}
+		out.Services = append(out.Services, ds)
+	}
+	if in.Deploy {
+		if err := queueDeploys(s, &out, sp, deploys); err != nil {
+			return DeployOut{}, err
+		}
+		out.Notice = "Saved, and a deploy of every service is queued."
+	} else {
+		out.Notice = "Saved. Deploy the services to apply."
+	}
+	return out, nil
+}
+
+// queueDeploys queues the deploy of every applied service, in the file's order.
+func queueDeploys(s *stepper, out *DeployOut, _ *stackPlan, deploys []int) error {
+	for _, i := range deploys {
+		res, err := s.run("services.deploy", map[string]any{"service": out.Services[i].Service})
+		if err != nil {
+			return partial(err, *out, out.Services[i].Service, DeployedService{})
+		}
+		if d, ok := res.(deploy.DeployOut); ok {
+			out.Services[i].Job = d.Job
+		}
+	}
+	return nil
+}
+
+// partial turns a failure part-way through into a refusal that says what was done
+// before it, keeping the kind of the failing action's error.
+func partial(err error, out DeployOut, at string, cur DeployedService) error {
+	var done []string
+	for _, d := range out.Services {
+		if len(d.Changes) > 0 {
+			done = append(done, d.Service+" ("+strings.Join(d.Changes, ", ")+")")
+		}
+	}
+	if len(cur.Changes) > 0 {
+		done = append(done, at+" ("+strings.Join(cur.Changes, ", ")+")")
+	}
+	msg := fmt.Sprintf("%s: %v", at, userText(err))
+	if len(done) > 0 {
+		msg += ". Already saved: " + strings.Join(done, "; ")
+	} else {
+		msg += ". Nothing was changed"
+	}
+	kind := actions.ErrConflict
+	for _, k := range []error{actions.ErrInvalidInput, actions.ErrNotFound, actions.ErrConflict, actions.ErrUnavailable, actions.ErrDenied} {
+		if errors.Is(err, k) {
+			kind = k
+			break
+		}
+	}
+	if kind == actions.ErrDenied {
+		var de *actions.DeniedError
+		if errors.As(err, &de) && len(done) == 0 {
+			return err // nothing done: the refusal as it is (mfa_required and the like)
+		}
+		kind = actions.ErrConflict
+	}
+	return &actions.UserError{Kind: kind, Msg: msg}
+}
+
+func userText(err error) string {
+	var ue *actions.UserError
+	if errors.As(err, &ue) {
+		return ue.Msg
+	}
+	var de *actions.DeniedError
+	if errors.As(err, &de) {
+		return "refused: " + de.Reason
+	}
+	if errors.Is(err, actions.ErrInvalidInput) {
+		return strings.TrimPrefix(err.Error(), "actions: invalid input: ")
+	}
+	return "the change could not be saved"
+}
+
+// applyService brings one service to its target: P with the file's value wherever it is
+// taken. Only an action whose settings differ is run.
+func applyService(s *stepper, project string, one *servicePlan, use func(string) string, ds *DeployedService) error {
+	svc, ref := one.svc, project+"/"+one.svc.Name
+	p, t := one.p, target(one.f, one.p, one.changes, use)
+	envList := func(t, p state) []map[string]any {
+		out := []map[string]any{}
+		for _, k := range slices.Sorted(maps.Keys(t)) {
+			name, ok := strings.CutPrefix(k, sEnv)
+			if !ok {
+				continue
+			}
+			value, secret := splitEnv(t[k])
+			v := map[string]any{"name": name, "value": value, "secret": secret}
+			if secret && t[k] == p[k] {
+				v = map[string]any{"name": name, "secret": true, "keep": true}
+			}
+			out = append(out, v)
+		}
+		return out
+	}
+	num := func(v string) int { n, _ := strconv.Atoi(v); return n }
+	created := !one.exists
+	if created {
+		// A new service takes everything from the file.
+		t = maps.Clone(one.f)
+		in := map[string]any{"project": project, "name": svc.Name, "image_ref": svc.Image, "stop_grace_s": num(t[sGrace])}
+		if t[sPort] != "" {
+			in["container_port"] = num(t[sPort])
+		}
+		if t[sPublic] != "" {
+			in["public_port"] = num(t[sPublic])
+		}
+		if env := envList(t, state{}); len(env) > 0 {
+			in["env"] = env
+		}
+		if err := s.change("services.create", in, sImage, sPort, sPublic, sGrace, sEnv); err != nil {
+			return err
+		}
+		ds.Created = true
+		p = state{sImage: t[sImage], sPort: t[sPort], sPublic: t[sPublic], sGrace: t[sGrace]}
+		for k, v := range t {
+			if strings.HasPrefix(k, sEnv) {
+				p[k] = v
+			}
+		}
+	}
+	upd := map[string]any{"service": ref}
+	var updated []string
+	if differ(t, p, sImage) {
+		if policy.SameRepository(p[sImage], t[sImage]) {
+			upd["image_ref"], updated = t[sImage], append(updated, sImage)
+		} else if err := s.change("services.set_source", map[string]any{"service": ref, "image_ref": t[sImage]}, sImage); err != nil {
+			return err
+		}
+	}
+	if differ(t, p, sPort) && t[sPort] != "" {
+		upd["container_port"], updated = num(t[sPort]), append(updated, sPort)
+	}
+	if differ(t, p, sGrace) {
+		upd["stop_grace_s"], updated = num(t[sGrace]), append(updated, sGrace)
+	}
+	if len(updated) > 0 {
+		if err := s.change("services.update", upd, updated...); err != nil {
+			return err
+		}
+	}
+	if differ(t, p, sPublic) {
+		in := map[string]any{"service": ref, "clear": true}
+		if t[sPublic] != "" {
+			in = map[string]any{"service": ref, "public_port": num(t[sPublic])}
+		}
+		if err := s.change("services.set_public_port", in, sPublic); err != nil {
+			return err
+		}
+	}
+	if differ(t, p, sEnv) {
+		if err := s.change("services.env_set", map[string]any{"service": ref, "base_version": one.envBase, "vars": envList(t, p)}, sEnv); err != nil {
+			return err
+		}
+	}
+	if differ(t, p, sCommand) {
+		if err := s.change("services.set_command", map[string]any{"service": ref, "command": valueArgv(t[sCommand])}, sCommand); err != nil {
+			return err
+		}
+	}
+	if differ(t, p, sVolume) {
+		vols := []map[string]any{}
+		for _, k := range slices.Sorted(maps.Keys(t)) {
+			target, ok := strings.CutPrefix(k, sVolume)
+			if !ok {
+				continue
+			}
+			source, bind, ro := splitMount(t[k])
+			v := map[string]any{"kind": "volume", "name": source, "target": target, "read_only": ro}
+			if bind {
+				v = map[string]any{"kind": "bind", "path": source, "target": target, "read_only": ro}
+			}
+			vols = append(vols, v)
+		}
+		if err := s.change("services.set_volumes", map[string]any{"service": ref, "volumes": vols}, sVolume); err != nil {
+			return err
+		}
+	}
+	if differ(t, p, sMemory, sCPUs, sNNP) {
+		in := map[string]any{"service": ref, "no_new_privileges": t[sNNP] == "true"}
+		if t[sMemory] != "" {
+			in["memory_mb"] = num(t[sMemory])
+		}
+		if t[sCPUs] != "" {
+			in["cpus_milli"] = num(t[sCPUs])
+		}
+		if err := s.change("services.set_resources", in, sMemory, sCPUs, sNNP); err != nil {
+			return err
+		}
+	}
+	return nil
 }

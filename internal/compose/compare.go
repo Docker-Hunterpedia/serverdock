@@ -1,0 +1,357 @@
+package compose
+
+import (
+	"encoding/json"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+)
+
+// The second apply (plan 0044, section B). Every setting of a service is compared three
+// ways: L, what the file said when it was last applied; F, the file now; P, the app now.
+// A state is a flat map from setting to its value in one canonical form; "" is "absent",
+// which is a value like any other.
+
+// state is one service's settings, F or P.
+type state map[string]string
+
+// Setting keys. The env and volume keys end in the variable's name and the mount's target.
+const (
+	sImage   = "image"
+	sCommand = "command"
+	sPort    = "container_port"
+	sPublic  = "public_port"
+	sGrace   = "stop_grace_s"
+	sMemory  = "memory_mb"
+	sCPUs    = "cpus_milli"
+	sNNP     = "no_new_privileges"
+	sEnv     = "env."
+	sVolume  = "volume:"
+	// sService is not a setting: it asks about a service that was applied and is gone.
+	sService = "service"
+)
+
+// defaultGraceS is what services.create sets when the file says nothing.
+const defaultGraceS = 10
+
+// applied is L of one service. Complete: a setting that is not in Vals was absent in the
+// file. Otherwise (a failure part-way through) a setting that is not in Vals is unknown.
+type applied struct {
+	Complete bool  `json:"complete,omitempty"`
+	Vals     state `json:"vals,omitempty"`
+	// LeftOut: the person chose not to create the deleted service again.
+	LeftOut bool `json:"left_out,omitempty"`
+}
+
+func (a *applied) lookup(key string) (string, bool) {
+	if a == nil {
+		return "", false
+	}
+	v, ok := a.Vals[key]
+	return v, ok || a.Complete
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+func argvValue(argv []string) string {
+	if len(argv) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(argv)
+	return string(b)
+}
+
+func valueArgv(s string) []string {
+	out := []string{}
+	if s != "" {
+		_ = json.Unmarshal([]byte(s), &out)
+	}
+	return out
+}
+
+// An env value keeps its secrecy: "s" or "p", a NUL, the value.
+func envValue(value string, secret bool) string {
+	if secret {
+		return "s\x00" + value
+	}
+	return "p\x00" + value
+}
+
+func splitEnv(s string) (value string, secret bool) {
+	flag, value, _ := strings.Cut(s, "\x00")
+	return value, flag == "s"
+}
+
+func imageValue(ref string) string {
+	if p, err := policy.PullRef(ref); err == nil {
+		return p
+	}
+	return ref
+}
+
+// A volume is its name, a bind mount "bind", a NUL and its path; ":ro" ends a read-only one.
+func mountValue(source string, bind, ro bool) string {
+	if bind {
+		source = "bind\x00" + source
+	}
+	if ro {
+		source += "\x00ro"
+	}
+	return source
+}
+
+func splitMount(s string) (source string, bind, ro bool) {
+	s, ro = strings.CutSuffix(s, "\x00ro")
+	s, bind = strings.CutPrefix(s, "bind\x00")
+	return s, bind, ro
+}
+
+// fileState is F: what the file says about one service.
+func fileState(s Service) state {
+	f := state{
+		sImage: imageValue(s.Image), sCommand: argvValue(s.Command),
+		sPort: itoa(s.ContainerPort), sPublic: itoa(s.PublicPort),
+		sGrace: strconv.Itoa(defaultGraceS), sMemory: itoa(s.MemoryMB), sCPUs: itoa(s.CPUsMilli),
+	}
+	if s.StopGraceS >= 0 {
+		f[sGrace] = strconv.Itoa(s.StopGraceS)
+	}
+	if s.NoNewPrivileges {
+		f[sNNP] = "true"
+	}
+	for _, e := range s.Env {
+		f[sEnv+e.Name] = envValue(e.Value, e.Secret)
+	}
+	for _, v := range s.Volumes {
+		f[sVolume+v.Target] = mountValue(v.Name, false, v.ReadOnly)
+	}
+	return f
+}
+
+// appState is P: what the app has now. vars are services.env_get's; values hold every
+// variable's value, the secret ones too: nothing of it is logged or returned.
+func appState(so deploy.ServiceOut, vars []deploy.EnvVarOut, values map[string]string) state {
+	p := state{
+		sImage: imageValue(so.ImageRef), sCommand: argvValue(so.Command),
+		sGrace: strconv.Itoa(so.StopGraceS), sMemory: itoa(so.MemoryMB), sCPUs: itoa(so.CPUsMilli),
+	}
+	if so.ContainerPort != nil {
+		p[sPort] = itoa(*so.ContainerPort)
+	}
+	if so.PublicPort != nil {
+		p[sPublic] = itoa(*so.PublicPort)
+	}
+	if so.NoNewPrivileges {
+		p[sNNP] = "true"
+	}
+	for _, v := range vars {
+		p[sEnv+v.Name] = envValue(values[v.Name], v.Secret)
+	}
+	for _, v := range so.Volumes {
+		if v.Kind == policy.MountBind {
+			p[sVolume+v.Target] = mountValue(v.Path, true, v.ReadOnly)
+		} else {
+			p[sVolume+v.Target] = mountValue(v.Name, false, v.ReadOnly)
+		}
+	}
+	return p
+}
+
+// Kinds of a Change.
+const (
+	KindChange   = "change"   // the file's value is taken
+	KindKeep     = "keep"     // the app's value stays
+	KindConflict = "conflict" // the person chooses
+)
+
+// Uses of a Choice.
+const (
+	UseKeep = "keep"
+	UseFile = "file"
+)
+
+// Change is one setting where the app and the file differ. A secret value is never part of
+// it.
+type Change struct {
+	Setting string   `json:"setting" doc:"image, command, env.NAME, volume:/path, ...; \"service\" for a service that was deleted"`
+	Kind    string   `json:"kind" doc:"change: the file's value is taken; keep: the app's stays; conflict: choose"`
+	App     string   `json:"app" doc:"the value the app has now; empty: not set"`
+	File    string   `json:"file" doc:"the file's value; empty: not set"`
+	Secret  bool     `json:"secret,omitempty" doc:"the values differ and are not shown"`
+	Options []string `json:"options,omitempty" doc:"of a conflict: keep, file (of \"service\": keep leaves it out, file creates it again, empty)"`
+	Note    string   `json:"note,omitempty"`
+}
+
+func shown(key, v string) string {
+	switch {
+	case v == "":
+		return ""
+	case strings.HasPrefix(key, sEnv):
+		val, _ := splitEnv(v)
+		return clip(val, 200)
+	case strings.HasPrefix(key, sVolume):
+		source, bind, ro := splitMount(v)
+		if bind {
+			source = "the host folder " + source
+		}
+		if ro {
+			source += " (read only)"
+		}
+		return source
+	case key == sCommand:
+		return clip(strings.Join(valueArgv(v), " "), 200)
+	}
+	return clip(v, 200)
+}
+
+func change(key, kind, p, f string, secret bool) Change {
+	c := Change{Setting: key, Kind: kind}
+	if strings.HasPrefix(key, sEnv) {
+		for _, v := range []string{p, f} {
+			if _, s := splitEnv(v); s {
+				secret = true
+			}
+		}
+	}
+	if secret {
+		c.Secret, c.Note = true, "the value differs"
+	} else {
+		c.App, c.File = shown(key, p), shown(key, f)
+	}
+	if kind == KindConflict {
+		c.Options = []string{UseKeep, UseFile}
+	}
+	return c
+}
+
+// compare lists every setting where P differs from F, with what becomes of it. l is nil
+// when L is unknown: then every difference is a conflict.
+func compare(f, p state, l *applied) []Change {
+	keys := map[string]bool{}
+	for _, s := range []state{f, p} {
+		for k := range s {
+			keys[k] = true
+		}
+	}
+	var out []Change
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		fv, pv := f[k], p[k]
+		if fv == pv {
+			continue
+		}
+		lv, known := l.lookup(k)
+		kind := KindConflict
+		switch {
+		// The app runs a newer version than the file asks for, which it got by itself
+		// (ADR 0024): it stays.
+		case k == sImage && newer(pv, fv) && !(known && pv == lv):
+			kind = KindKeep
+		case known && pv == lv:
+			kind = KindChange
+		case known && fv == lv:
+			kind = KindKeep
+		}
+		secret := false
+		if strings.HasPrefix(k, sEnv) && known {
+			_, secret = splitEnv(lv)
+		}
+		c := change(k, kind, pv, fv, secret)
+		if k == sImage && kind == KindKeep && newer(pv, fv) {
+			c.Note = "the app runs a newer version than the file: it stays"
+		}
+		if k == sPort && fv == "" && kind != KindKeep {
+			c.Kind, c.Options, c.Note = KindKeep, nil, "a Compose file cannot take a port away: it stays"
+		}
+		if strings.HasPrefix(k, sVolume) && pv != "" && c.Kind != KindKeep {
+			c.Note = "no data is deleted: a volume that is no longer mounted is kept"
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// newer reports whether image a is a later version of the same repository than b.
+func newer(a, b string) bool {
+	if !policy.SameRepository(a, b) {
+		return false
+	}
+	ra, _ := policy.ParseRef(a)
+	rb, _ := policy.ParseRef(b)
+	va, ok := autoupdate.ParseVersionTag(ra.Tag)
+	vb, ok2 := autoupdate.ParseVersionTag(rb.Tag)
+	return ok && ok2 && va.Suffix == vb.Suffix && slices.Compare(va.Parts, vb.Parts) > 0
+}
+
+// target is what the app gets: P, with the file's value for every change and for every
+// conflict where the person chose the file.
+func target(f, p state, changes []Change, choice func(setting string) string) state {
+	t := maps.Clone(p)
+	for _, c := range changes {
+		if c.Kind == KindChange || c.Kind == KindConflict && choice(c.Setting) == UseFile {
+			if v := f[c.Setting]; v != "" {
+				t[c.Setting] = v
+			} else {
+				delete(t, c.Setting)
+			}
+		}
+	}
+	return t
+}
+
+// differ reports whether any of the settings differs between a and b; a key ending in "."
+// or ":" stands for every setting that starts with it.
+func differ(a, b state, settings ...string) bool {
+	match := func(k string) bool {
+		return slices.ContainsFunc(settings, func(s string) bool {
+			return k == s || (strings.HasSuffix(s, ".") || strings.HasSuffix(s, ":")) && strings.HasPrefix(k, s)
+		})
+	}
+	for _, s := range []state{a, b} {
+		for k := range s {
+			if match(k) && a[k] != b[k] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// record folds the settings that were saved into L: the new L says what the file said about
+// them. Without all settings saved, a setting that is not recorded stays unknown.
+func record(old *applied, f state, saved []string) applied {
+	out := applied{Vals: state{}}
+	if old != nil {
+		out.Complete, out.Vals = old.Complete, maps.Clone(old.Vals)
+		if out.Vals == nil {
+			out.Vals = state{}
+		}
+	}
+	keys := map[string]bool{}
+	for _, s := range []state{f, out.Vals} {
+		for k := range s {
+			keys[k] = true
+		}
+	}
+	for k := range keys {
+		if differ(state{k: "x"}, state{}, saved...) {
+			out.Vals[k] = f[k] // "" says: absent in the file
+		}
+	}
+	// A fixed setting the file leaves out is absent, not unknown.
+	for _, k := range saved {
+		if !strings.HasSuffix(k, ".") && !strings.HasSuffix(k, ":") {
+			out.Vals[k] = f[k]
+		}
+	}
+	return out
+}

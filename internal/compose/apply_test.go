@@ -16,7 +16,7 @@ func TestApplyNeedsAKnownOrigin(t *testing.T) {
 		"a template with no version": {Source: SourceTemplate, Template: "a"},
 		"a file of a template":       {Source: SourceFile, Template: "a", Version: "1"},
 	} {
-		if _, err := Apply(context.Background(), nil, actions.Call{}, StackIn{}, from); !errors.Is(err, actions.ErrInvalidInput) {
+		if _, err := Apply(context.Background(), Deps{}, actions.Call{}, StackIn{}, from); !errors.Is(err, actions.ErrInvalidInput) {
 			t.Error(name, err)
 		}
 	}
