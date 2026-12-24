@@ -61,6 +61,8 @@ type DataHooks struct {
 	BeforeDelete func(ctx context.Context, service int64) error
 	// Cloned runs in the clone's transaction for every cloned service.
 	Cloned func(ctx context.Context, tx *sql.Tx, source, clone int64, note func(string, ...any)) error
+	// CheckClone refuses a clone of a project whose databases this server cannot take again.
+	CheckClone func(ctx context.Context, project int64) error
 	// Resynced runs after a resync of this server.
 	Resynced func(ctx context.Context)
 	// EngineVersion is databases.ImageVersion (package databases imports this one).
@@ -105,6 +107,9 @@ func foundVolume(ctx context.Context, q rowReader, service int64) (bool, error) 
 }
 
 func (d *svcDeps) queueCheck(ctx context.Context, tx *sql.Tx, service int64, snap Snapshot) error {
+	if err := checkDatabaseDeploy(ctx, tx, d.Box, service, snap); err != nil {
+		return err
+	}
 	return queueCheck(ctx, tx, d.Hooks, service, snap)
 }
 
@@ -155,6 +160,9 @@ func partsMatch(ctx context.Context, q rowReader, service int64, snap Snapshot) 
 
 // checkData is the run-time guard of the data, in the check stage under the service's lock.
 func (rn *run) checkData(ctx context.Context) *failure {
+	if f := rn.checkDatabaseRun(ctx); f != nil {
+		return f
+	}
 	h := rn.r.cfg.Hooks
 	if sw := rn.snap.Switch; sw != nil {
 		if h == nil || h.CommitSwitch == nil || (sw.Reason == SwitchUpgrade && (h.Convert == nil || h.CommitUpgrade == nil || h.HelpersGone == nil)) {
