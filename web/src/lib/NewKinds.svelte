@@ -7,7 +7,7 @@
 		{ id: 'image', href: '/services/new', title: 'Docker image', text: 'Run a ready image', icon: 'pkg' },
 		{ id: 'git', href: '/services/new?from=git', title: 'Git repository', text: 'Build from a Dockerfile', icon: 'wrench' },
 		{ id: 'compose', href: '/compose', title: 'Docker Compose', text: 'Several services at once', icon: 'services' },
-		{ id: 'database', href: '/databases/new', title: 'Database', text: 'Postgres, MySQL, Redis', icon: 'databases' }
+		{ id: 'database', href: '/databases/new', title: 'Database', text: 'Postgres, MySQL, Redis, MongoDB, ClickHouse', icon: 'databases' }
 	];
 </script>
 
