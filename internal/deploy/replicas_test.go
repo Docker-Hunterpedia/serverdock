@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
@@ -320,12 +321,13 @@ func TestStopFirstStartsEveryOldContainerAgain(t *testing.T) {
 					t.Error("old container", i, c)
 				}
 			}
-			want := AppSafeYes
-			if broken {
-				want = AppSafeNo
+			// The copies that did start serve: the app is not down (systems review S1).
+			row := g.row(d)
+			if row.appSafe != AppSafeYes {
+				t.Error(row)
 			}
-			if g.row(d).appSafe != want {
-				t.Error(g.row(d))
+			if broken && (!strings.Contains(row.reason, "3 of 4 containers of the previous version are serving; web.") || g.attentionOf().String != AttentionPreviousDown) {
+				t.Error(row.reason, g.attentionOf().String)
 			}
 		})
 	}
@@ -449,5 +451,49 @@ func TestOneLogIsChosenByOneRule(t *testing.T) {
 	delete(names, "a")
 	if got := logContainer(names, ""); got != "b" || logContainer(nil, "") != "" {
 		t.Error("the first by name:", got)
+	}
+}
+
+// Bringing the old version back starts its containers side by side, inside a bound made from
+// its own health timeout: the new version's short one would call a slow old version down.
+func TestStopFirstRestoresSideBySideWithinTheOldVersionsBound(t *testing.T) {
+	g := newRRig(t)
+	g.routes.px = &poolProxy{fakeProxy: g.px}
+	g.liveCopies([]string{"10.250.0.2", "10.250.0.3", "10.250.0.4"}, 8080) // its health timeout is 30 s
+	g.start(false)
+	isOld := map[string]bool{}
+	for _, c := range g.containersOfLive(g.svc) {
+		isOld[c.id] = true
+	}
+	var mu sync.Mutex
+	now, most, least := 0, 0, time.Hour
+	g.ops.startWait = func(ctx context.Context, id string) {
+		if !isOld[id] {
+			return
+		}
+		deadline, _ := ctx.Deadline()
+		mu.Lock()
+		now++
+		most, least = max(most, now), min(least, time.Until(deadline))
+		mu.Unlock()
+		time.Sleep(100 * time.Millisecond)
+		mu.Lock()
+		now--
+		mu.Unlock()
+	}
+	g.ops.startFn = func(c *fcont) {
+		if !isOld[c.id] && strings.HasSuffix(c.name, "-i4") {
+			c.running, c.exit = false, 3
+		}
+	}
+	d, job := g.deploy(g.svc, web3, stopFirstSnap, func(s *Snapshot) { s.Health.TimeoutS = 5 })
+	if s := g.wait(job); s != jobs.StateFailed {
+		t.Fatal(s)
+	}
+	if r := g.row(d); r.appSafe != AppSafeYes {
+		t.Fatal(r)
+	}
+	if most < 2 || least < 50*time.Second {
+		t.Errorf("%d started at once, %s left for them", most, least)
 	}
 }

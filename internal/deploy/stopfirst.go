@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -65,6 +67,9 @@ type oldVersion struct {
 	// need only run; the others are asked like the app).
 	addr  map[string]string
 	extra map[string]bool
+	// down, when not nil, lets the gate go on without a container that fails, as long as a
+	// copy of the web process is left; it then holds why each of those failed.
+	down map[string]string
 }
 
 // skipStage marks a stage that does not apply to this deploy.
@@ -266,13 +271,19 @@ func (rn *run) trackOld(ctx context.Context) {
 // again, no (and the service needs attention) when it is not, unknown when the
 // proxy could not confirm the routes.
 func (rn *run) restoreOld(f *failure) *failure {
-	bound := time.Duration(rn.snap.Health.TimeoutS)*time.Second + RestartExtra
+	// The time the previous version needs, which is its own health timeout, not the new one's.
+	timeoutS := rn.snap.Health.TimeoutS
+	if rn.old != nil && rn.old.health.TimeoutS > 0 {
+		timeoutS = rn.old.health.TimeoutS
+	}
+	bound := time.Duration(timeoutS)*time.Second + RestartExtra
 	if rn.shuttingDown() {
 		bound = rn.r.cfg.ShutdownCleanupBound
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(rn.jobCtx), bound)
 	defer cancel()
 	rn.trace("restore_old")
+	partly := ""
 
 	reason, unverified, deleting := "", false, false
 	switch {
@@ -281,7 +292,7 @@ func (rn *run) restoreOld(f *failure) *failure {
 		// restore. The page comes down; the delete removes everything.
 		deleting = true
 	case rn.stopSent:
-		reason, unverified = rn.startOld(ctx)
+		reason, unverified, partly = rn.startOld(ctx)
 		if reason != "" && ctx.Err() != nil && rn.shuttingDown() {
 			// The process is stopping and the bound ran out: neither proven nor failed.
 			reason, unverified = "", true
@@ -308,12 +319,14 @@ func (rn *run) restoreOld(f *failure) *failure {
 		f.appSafe = AppSafeUnknown
 		f.keep = true
 		f.msg += "; ServerDock could not confirm that the routes are back"
+	case partly != "":
+		f.appSafe = AppSafeYes // a copy of the web process passed its check
+		f.msg += "; " + partly
+		rn.setAttention(AttentionPreviousDown)
 	case rn.stopSent:
 		f.appSafe = AppSafeYes
 		f.msg += "; the previous version is serving again (it passed its health check)"
-		if wanted, err := wantedContainers(ctx, rn.r.cfg.DB.R, rn.svc.activeDeploy); err == nil && len(rn.old.ids) >= wanted {
-			rn.setAttention("")
-		}
+		rn.setAttention("")
 	default:
 		// Never stopped: it kept serving behind the page.
 		if f.appSafe == "" || f.appSafe == AppSafeUnknown {
@@ -373,111 +386,180 @@ func (rn *run) setAttention(code string) {
 	})
 }
 
-// startOld starts the previous container(s) if they are down, then runs the same
-// health gate on them. It returns why the previous version did not come back ("" if
-// it did). unverified is true when ServerDock ran out of time because the process is
-// stopping, with the container running: neither proven nor failed.
-func (rn *run) startOld(ctx context.Context) (reason string, unverified bool) {
+// startOld starts the previous containers that are down, then runs the health gate on the ones
+// that started. reason is why the previous version did not come back ("" if it does serve);
+// partly says which of several containers are not serving. unverified is true when ServerDock
+// ran out of time because the process is stopping, with the container running: neither proven
+// nor failed.
+func (rn *run) startOld(ctx context.Context) (reason string, unverified bool, partly string) {
 	o := rn.old
 	defer func() {
 		// Whatever happened, the state map shows what Docker says now.
+		rn.old = o
 		rn.trackOld(ctx)
 	}()
 	if err := rn.r.cfg.Hooks.helpersGone(ctx, rn.svc.id); err != nil {
 		rn.setAttention(AttentionVersionsKept)
-		return "an upgrade's helper could not be stopped: " + rn.opText(err, "no answer"), false
+		return "an upgrade's helper could not be stopped: " + rn.opText(err, "no answer"), false, ""
 	}
-	// One container that does not come back does not stop the others from being started.
-	for _, id := range o.ids {
-		if why := rn.startOldOne(ctx, id); why != "" && reason == "" {
-			reason = why
+	// Side by side, within one bound; one that does not come back does not stop the others.
+	whys, errs := make([]string, len(o.ids)), make([]error, len(o.ids))
+	inParallel(len(o.ids), func(i int) { whys[i], errs[i] = rn.startOldOne(ctx, o.ids[i]) })
+	started := *o
+	started.ids, started.down = nil, map[string]string{}
+	web := false
+	for i, id := range o.ids {
+		rn.op(ctx, errs[i])
+		if whys[i] == "" {
+			started.ids = append(started.ids, id)
+			web = web || !o.extra[id]
+			continue
 		}
+		if errs[i] != nil {
+			whys[i] += ": " + rn.opText(errs[i], "Docker did not answer")
+		}
+		reason = cmp.Or(reason, whys[i])
 	}
-	if reason != "" {
-		return reason, false
+	if !web {
+		return cmp.Or(reason, "it has no container to start"), false, ""
 	}
-	return rn.gateOld(ctx)
+	rn.old = &started
+	if reason, unverified = rn.gateOld(ctx); reason != "" || unverified {
+		return reason, unverified, ""
+	}
+	return "", false, rn.partlyServing(ctx, o, &started)
 }
 
-// startOldOne starts one previous container if it is down and says why it cannot.
-func (rn *run) startOldOne(ctx context.Context, id string) string {
-	ops := rn.r.cfg.Ops
-	st, err := ops.ContainerInspect(ctx, id)
-	rn.op(ctx, err)
-	switch {
-	case agentops.IsCode(err, agent.CodeNotFound):
-		return "its container no longer exists"
-	case err != nil:
-		return "Docker did not answer: " + rn.opText(err, "no answer")
-	case !rn.oldOurs(st, id):
-		return "its container is not the one that was stopped"
-	}
-	if st.Running || st.Restarting {
+// partlyServing says how many of the previous version's containers serve and which do not,
+// "" when all do.
+func (rn *run) partlyServing(ctx context.Context, all, started *oldVersion) string {
+	wanted, err := versionInstances(ctx, rn.r.cfg.DB.R, rn.svc.activeDeploy)
+	if err != nil || len(wanted) < 2 {
 		return ""
 	}
-	err = ops.ContainerStart(ctx, id)
-	rn.op(ctx, err)
-	if err != nil {
-		return "it could not be started: " + rn.opText(err, "Docker did not answer")
+	serving := map[string]bool{}
+	for _, id := range started.ids {
+		if _, down := started.down[id]; !down {
+			serving[all.addr[id]] = true
+		}
 	}
-	return ""
+	var not []string
+	for _, w := range wanted {
+		if !serving[w.ip] {
+			not = append(not, w.label())
+		}
+	}
+	if len(not) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d of %d containers of the previous version are serving; %s could not be started", len(wanted)-len(not), len(wanted), strings.Join(not, ", "))
+}
+
+// startOldOne starts one previous container if it is down and says why it cannot; err is what
+// Docker said, for the caller to record.
+func (rn *run) startOldOne(ctx context.Context, id string) (why string, err error) {
+	ops := rn.r.cfg.Ops
+	st, err := ops.ContainerInspect(ctx, id)
+	switch {
+	case agentops.IsCode(err, agent.CodeNotFound):
+		return "its container no longer exists", nil
+	case err != nil:
+		return "Docker did not answer", err
+	case !rn.oldOurs(st, id):
+		return "its container is not the one that was stopped", nil
+	}
+	if st.Running || st.Restarting {
+		return "", nil
+	}
+	if err = ops.ContainerStart(ctx, id); err != nil {
+		return "it could not be started", err
+	}
+	return "", nil
 }
 
 // gateOld is the health gate of the previous version's containers (rn.old): every
 // check inspects them (fail fast on an exit, a crash loop or an OOM kill) and
 // probes the app, until health.passes in a row pass or health_timeout_s runs out.
-// It returns why the version is not healthy ("" if it is).
+// It returns why the version is not healthy ("" if it is). With rn.old.down set, a
+// container that fails is left out while a copy of the web process is left.
 func (rn *run) gateOld(ctx context.Context) (reason string, unverified bool) {
 	o := rn.old
 	ops := rn.r.cfg.Ops
 	h := o.health
 	hctx, hcancel := context.WithTimeout(ctx, time.Duration(h.TimeoutS)*time.Second)
 	defer hcancel()
-	passes, lastErr := 0, ""
+	left := slices.Clone(o.ids)
+	passes := map[string]int{}
+	lastErr := ""
+	// lose leaves a failed container out, and reports whether that ends the gate.
+	lose := func(id, why string) bool {
+		if o.down == nil {
+			return true
+		}
+		o.down[id] = why
+		left = slices.DeleteFunc(left, func(x string) bool { return x == id })
+		return !slices.ContainsFunc(left, func(x string) bool { return !o.extra[x] })
+	}
 	for {
-		running := true
-		for _, id := range o.ids {
-			st, err := ops.ContainerInspect(hctx, id)
+		ids := slices.Clone(left)
+		sts, errs := make([]agentops.ContainerState, len(ids)), make([]error, len(ids))
+		inParallel(len(ids), func(i int) { sts[i], errs[i] = ops.ContainerInspect(hctx, ids[i]) })
+		ok := map[string]bool{}
+		for i, id := range ids {
+			st, err := sts[i], errs[i]
 			rn.op(hctx, err)
-			if err != nil {
-				if hctx.Err() == nil && agentops.IsCode(err, agent.CodeNotFound) {
-					return "its container disappeared", false
-				}
-				lastErr, running = "Docker did not answer the inspect", false
+			why := ""
+			switch {
+			case err != nil && hctx.Err() == nil && agentops.IsCode(err, agent.CodeNotFound):
+				why = "its container disappeared"
+			case err != nil:
+				lastErr = "Docker did not answer the inspect"
+				continue
+			case st.OOMKilled:
+				why = "it was killed for using too much memory"
+			case st.Restarting:
+				why = fmt.Sprintf("it keeps crashing (it restarted after exit code %d)", st.ExitCode)
+			case !st.Running:
+				why = fmt.Sprintf("it exited with code %d", st.ExitCode)
+			default:
+				ok[id] = true
 				continue
 			}
-			switch {
-			case st.OOMKilled:
-				return "it was killed for using too much memory", false
-			case st.Restarting:
-				return fmt.Sprintf("it keeps crashing (it restarted after exit code %d)", st.ExitCode), false
-			case !st.Running:
-				return fmt.Sprintf("it exited with code %d", st.ExitCode), false
+			if lose(id, why) {
+				return why, false
 			}
 		}
-		ok := false
-		if running {
-			ok = true
-			for _, id := range o.ids { // every container of the app, not one address
-				if h.Kind == "running" {
-					break
+		// Every container of the app is asked, not one address; an extra process only has to run.
+		var ask []string
+		if h.Kind != "running" {
+			for _, id := range left {
+				if ok[id] && !o.extra[id] {
+					ask = append(ask, id)
 				}
-				if o.extra[id] {
-					continue // an extra process only has to run
-				}
-				good, pf := rn.probe(hctx, ctx, net.JoinHostPort(cmp.Or(o.addr[id], o.ip), strconv.Itoa(o.port)), h, &lastErr)
-				if pf != nil {
-					return pf.msg, false
-				}
-				ok = ok && good
 			}
 		}
-		if ok {
-			if passes++; passes >= h.Passes {
-				return "", false
+		res, herrs := make([]agentops.HealthResult, len(ask)), make([]error, len(ask))
+		inParallel(len(ask), func(i int) {
+			res[i], herrs[i] = rn.healthCall(hctx, net.JoinHostPort(cmp.Or(o.addr[ask[i]], o.ip), strconv.Itoa(o.port)), h)
+		})
+		for i, id := range ask {
+			good, pf := rn.judge(hctx, ctx, res[i], herrs[i], &lastErr)
+			if pf != nil {
+				return pf.msg, false
 			}
-		} else {
-			passes = 0
+			ok[id] = good
+		}
+		done := true
+		for _, id := range left {
+			if ok[id] {
+				passes[id]++
+			} else {
+				passes[id] = 0
+			}
+			done = done && passes[id] >= h.Passes
+		}
+		if done {
+			return "", false
 		}
 		t := time.NewTimer(rn.r.cfg.HealthInterval)
 		select {
@@ -490,7 +572,23 @@ func (rn *run) gateOld(ctx context.Context) (reason string, unverified bool) {
 			if lastErr != "" {
 				msg += " (" + lastErr + ")"
 			}
-			return agent.CleanText(msg, 300), false
+			msg = agent.CleanText(msg, 300)
+			var late []string
+			web := false
+			for _, id := range left {
+				if passes[id] >= h.Passes {
+					web = web || !o.extra[id]
+				} else {
+					late = append(late, id)
+				}
+			}
+			if o.down == nil || !web {
+				return msg, false
+			}
+			for _, id := range late {
+				lose(id, msg)
+			}
+			return "", false
 		case <-t.C:
 		}
 	}
