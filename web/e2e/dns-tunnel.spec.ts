@@ -61,11 +61,11 @@ test('Create a tunnel: the warning whole, accepted, with a token that is used on
 	const sent: unknown[] = [];
 	await page.route('**/api/v1/actions/tunnel.create', (r) => {
 		sent.push(r.request().postDataJSON());
-		return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { tunnel: { ...ON, server: 'web-2' }, leftover: ['serverdock-old'], problem: 'The tunnel was created, but the server has not started it yet.' } }) });
+		return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { tunnel: { ...ON, server: 'web-2', status: 'not_connected' }, leftover: ['serverdock-old'], problem: 'The tunnel was created, but the server has not started it yet.' } }) });
 	});
 	await field.fill(TOKEN);
 	await dialog.getByLabel('I have read the warning and accept it').check();
-	await mockAction(page, 'tunnel.status', { ...ON, server: 'web-2' });
+	await mockAction(page, 'tunnel.status', { ...ON, server: 'web-2', status: 'not_connected' });
 	await dialog.getByRole('button', { name: 'Create the tunnel' }).click();
 	await expect(dialog).toBeHidden();
 	expect(sent).toEqual([{ server: 'web-2', accept: true, account_token: TOKEN }]);
@@ -78,6 +78,12 @@ test('Create a tunnel: the warning whole, accepted, with a token that is used on
 	expect(await page.evaluate((t) => document.documentElement.outerHTML.includes(t) || [...document.querySelectorAll('input')].some((i) => i.value === t), TOKEN), 'the token is gone from the page').toBe(false);
 	await sound(page, 'tunnel card');
 	await atDoubleText(page, 'tunnel card');
+
+	// Starting it again does not delete the old ones: they stay listed.
+	await mockAction(page, 'tunnel.retry', { tunnel: { ...ON, server: 'web-2', status: 'connected' } });
+	await page.getByRole('button', { name: 'Try to start it again' }).click();
+	await expect(status(page)).toContainText('Tried again.');
+	await expect(card).toContainText('serverdock-old');
 });
 
 test('Remove a tunnel: its warning, the server’s refusal, and a lost answer', async ({ page, server, admin, allow5xx }) => {

@@ -127,7 +127,6 @@
 		try {
 			const out = await runAction<Schemas['TunnelRetryOutput']>('tunnel.retry', input(), giveUpAfter(90_000));
 			problem = out.problem ?? '';
-			leftover = [];
 			tunnel = out.tunnel;
 			onsay(problem ? `Tried again for the tunnel of ${where}: it still does not work, see below.` : `Tried again. Tunnel of ${where}: ${tunnelStatus(out.tunnel.status)}.`);
 		} catch (e) {
