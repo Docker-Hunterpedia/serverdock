@@ -953,7 +953,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if err := dnsSide.AtStart(ctx); err != nil {
 		log.Warn("the Cloudflare hold could not be checked", "err", err.Error())
 	}
-	tr.wire(trackDeps{DB: st, Box: box, Ops: opsClient, Jobs: sched, Reg: reg, Instance: installID, Log: log})
+	var trackLocks *deploy.ServiceLocks // set below, with the runner's
+	tr.wire(trackDeps{DB: st, Box: box, Ops: opsClient, Jobs: sched, Reg: reg, Instance: installID, Log: log, S3Dial: s3Dial, Refresh: authStore,
+		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) },
+		Runner:      func() *deploy.Runner { return runner }, Locks: func() *deploy.ServiceLocks { return trackLocks },
+		VolumeAlert: alertEngine.VolumeCopyFinished})
 	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
@@ -999,6 +1003,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	builds.engine.Inv, builds.engine.Refresh = inv, authStore
 	backupRunner.SetInvoker(inv)
+	tr.SetInvoker(inv)
 	// What the installer noted about this version (DATA/lifecycle.json) becomes audit rows now, after migrations.
 	recordLifecycle(ctx, cfg.Data, version, st, inv, log)
 	// The update steps that need the database: record a rollback, finish a "done"
@@ -1022,10 +1027,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		gate.Close()
 	}
 	locks := &deploy.ServiceLocks{}
+	trackLocks = locks
 	backupDeps.Locks = locks
 	// Queue the next run of every backup schedule that has none (one pass at start).
 	if err := backupDeps.EnsureSchedules(ctx); err != nil {
 		log.Warn("backup schedules could not be queued", "err", err.Error())
+	}
+	if err := tr.VolumeStart(ctx); err != nil {
+		log.Warn("the volume copy schedules could not be queued", "err", err.Error())
 	}
 	// One network per project (plan 0005 step 9): its range is chosen once from the pool,
 	// the runner ensures it and joins each container to it at create, and the resync
@@ -1281,6 +1290,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			bctx, cancel := context.WithTimeout(schedCtx, 2*time.Minute)
 			defer cancel()
 			backupDeps.SettleInterrupted(bctx, processStart)
+			tr.VolumeSettle(bctx, processStart)
 			// The container of a restore test that was cut off is found by its label, once the
 			// agent answers.
 			select {

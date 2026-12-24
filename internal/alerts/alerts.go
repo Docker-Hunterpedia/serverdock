@@ -19,6 +19,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"log/slog"
 	"math"
 	"sort"
@@ -721,6 +722,27 @@ func (e *Engine) BackupFinished(service int64, scheduled, failed bool) {
 		}
 		e.raise(ctx, Alert{Key: key, Kind: KindBackupFailed, Service: service, ServiceRef: ref, Title: "Backup failed: " + ref,
 			Detail: what + " of " + ref + " failed at " + e.now().UTC().Format("2006-01-02 15:04 UTC") + ". The earlier backups are kept. Open the database in the panel for the reason.", Event: true})
+	})
+}
+
+// VolumeCopyFinished is the volume copies' hook (plan 0042): one alert per service and volume,
+// which the next good copy clears. problem is ServerDock's own words, "" when it went well.
+func (e *Engine) VolumeCopyFinished(service int64, volume, problem string) {
+	if e == nil || service < 1 {
+		return
+	}
+	key := fmt.Sprintf("%s:%d:volume:%s", KindBackupFailed, service, volume)
+	if problem == "" {
+		e.Resolve(key)
+		return
+	}
+	e.enqueue(func(ctx context.Context) {
+		ref, _, ok := e.serviceRef(ctx, service)
+		if !ok {
+			return
+		}
+		e.raise(ctx, Alert{Key: key, Kind: KindBackupFailed, Service: service, ServiceRef: ref, Title: "Volume backup: " + volume + " of " + ref,
+			Detail: agent.CleanText("At "+e.now().UTC().Format("2006-01-02 15:04 UTC")+": "+problem+".", 480), Event: true})
 	})
 }
 

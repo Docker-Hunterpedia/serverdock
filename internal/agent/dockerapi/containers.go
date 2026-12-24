@@ -56,13 +56,20 @@ type HostConfig struct {
 }
 
 // Mount is one HostConfig.Mounts entry: a named volume or a bind mount. No
-// VolumeOptions, TmpfsOptions, Consistency or CreateMountpoint can be set.
+// TmpfsOptions, Consistency or CreateMountpoint can be set.
 type Mount struct {
 	Type        string       `json:"Type"` // "volume" or "bind"
 	Source      string       `json:"Source"`
 	Target      string       `json:"Target"`
 	ReadOnly    bool         `json:"ReadOnly,omitempty"`
 	BindOptions *BindOptions `json:"BindOptions,omitempty"`
+	// VolumeOptions is set on a volume copy's helper only (plan 0042).
+	VolumeOptions *VolumeOptions `json:"VolumeOptions,omitempty"`
+}
+
+// VolumeOptions keeps Docker from copying the image's files into an empty volume.
+type VolumeOptions struct {
+	NoCopy bool `json:"NoCopy"`
 }
 
 // BindOptions is the one bind option ServerDock sets.
