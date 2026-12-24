@@ -287,6 +287,9 @@ const (
 	// KindContainer asks what Docker's own health check says; Target is the container's id
 	// (run/1).
 	KindContainer = "container"
+	// HealthStarting begins the answer for a container whose own check has not passed or
+	// failed yet.
+	HealthStarting = "Docker's health check has not passed yet"
 )
 
 // NoHealthCheck is the answer for a container that has no health check of Docker's.

@@ -8,6 +8,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -34,6 +35,11 @@ const (
 	whyTooMany  = "more than 200 services"
 	whyNoAnswer = "health check failed (no answer)"
 	whyUnknown  = "its state was not known yet"
+	// Of an app whose health is Docker's own check.
+	whyStarting  = "its health check has not finished yet"
+	whyUnread    = "its health check could not be read"
+	whyUnhealthy = "health check failed (its own check says unhealthy)"
+	whyNoCheck   = "health check failed (it has no health check)"
 
 	// restartCountMax is the largest count the audit row and the activity list accept.
 	restartCountMax = 9999
@@ -204,15 +210,52 @@ func (rw *RestartWatch) stateOf(l liveService, snap []Container) string {
 
 // probe runs the deploy's own health check: running passes as it is; tcp and http run the
 // agent's check against the deploy's address, up to 3 tries 5 s apart (one pass is enough).
-// Every copy of the main process is asked. It returns "" when healthy, or the fixed words for the last failure. ok is false when the
-// deadline ended the look before an answer.
-func (rw *RestartWatch) probe(ctx context.Context, l liveService, deadline time.Time) (why string, ok bool) {
+// A check of Docker's own is asked once, of the container. Every copy of the main process is
+// asked. Both results are "" when healthy; why is the fixed words of a failure, unchecked
+// those of a look that gave no answer.
+func (rw *RestartWatch) probe(ctx context.Context, l liveService, containers []Container, deadline time.Time) (why, unchecked string) {
+	if snap, err := ParseSnapshot(l.snapshot); err == nil && snap.Health.Kind == HealthContainer {
+		return rw.ownChecks(ctx, l, containers, deadline)
+	}
 	for _, ip := range l.main {
-		if why, ok = rw.probeAt(ctx, l, ip, deadline); !ok || why != "" {
-			break
+		w, ok := rw.probeAt(ctx, l, ip, deadline)
+		if !ok {
+			return "", whyTime
+		}
+		if w != "" {
+			return w, ""
 		}
 	}
-	return why, ok || len(l.main) == 0
+	return "", ""
+}
+
+// ownChecks asks what Docker's health check says of each copy. One bad copy decides.
+func (rw *RestartWatch) ownChecks(ctx context.Context, l liveService, containers []Container, deadline time.Time) (why, unchecked string) {
+	for _, ip := range l.main {
+		i := slices.IndexFunc(containers, func(c Container) bool { return c.Service == l.id && c.Deploy == l.deploy && c.IP == ip })
+		if i < 0 || rw.d.Ops == nil {
+			unchecked = whyUnread
+			continue
+		}
+		if !rw.d.Now().Before(deadline) {
+			return "", whyTime
+		}
+		cctx, cancel := context.WithTimeout(ctx, time.Duration(agentops.MaxHealthMS+2000)*time.Millisecond)
+		res, err := rw.d.Ops.HealthCheck(cctx, agentops.HealthArgs{Target: containers[i].ID, Kind: agentops.KindContainer})
+		cancel()
+		switch {
+		case err != nil:
+			unchecked = whyUnread
+		case res.OK:
+		case strings.HasPrefix(res.Err, agentops.HealthStarting):
+			unchecked = whyStarting
+		case res.Err == agentops.NoHealthCheck:
+			return whyNoCheck, ""
+		default:
+			return whyUnhealthy, ""
+		}
+	}
+	return "", unchecked
 }
 
 func (rw *RestartWatch) probeAt(ctx context.Context, l liveService, ip string, deadline time.Time) (why string, ok bool) {
@@ -295,11 +338,11 @@ func (rw *RestartWatch) check(ctx context.Context, started time.Time) (RestartCh
 			rep.Bad = append(rep.Bad, ServiceWhy{l.ref, st})
 			continue
 		}
-		why, ok := rw.probe(ctx, l, deadline)
+		why, unchecked := rw.probe(ctx, l, snap, deadline)
 		switch {
-		case !ok:
+		case unchecked != "":
 			rep.Checked--
-			rep.NotChecked = append(rep.NotChecked, ServiceWhy{l.ref, whyTime})
+			rep.NotChecked = append(rep.NotChecked, ServiceWhy{l.ref, unchecked})
 		case why != "":
 			rep.Bad = append(rep.Bad, ServiceWhy{l.ref, why})
 		default:
