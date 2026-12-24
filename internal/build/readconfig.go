@@ -78,7 +78,7 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (b *Builder) config(ctx context.Context, id string, req *Request, log *LogBuffer) error {
+func (b *Builder) config(ctx context.Context, id string, req *Request, log *LogBuffer, set Settings) error {
 	step := req.Config
 	if err := ValidConfigPath(step.Path); err != nil {
 		return &Failure{Code: CodeConfig, Msg: "the path of serverdock.toml is not valid"}
@@ -90,7 +90,7 @@ func (b *Builder) config(ctx context.Context, id string, req *Request, log *LogB
 	if req.Source != nil {
 		data, found, err = configFromSource(ctx, req.Source, step.Path)
 	} else {
-		data, found, err = b.configFromGit(ctx, id, *req, step.Path, log)
+		data, found, err = b.configFromGit(ctx, id, *req, step.Path, log, set)
 	}
 	if err != nil {
 		return err
@@ -99,8 +99,12 @@ func (b *Builder) config(ctx context.Context, id string, req *Request, log *LogB
 		// The build that follows is pinned to the commit the file was read at.
 		log.Flush()
 		if req.Commit = log.Commit(); ValidCommit(req.Commit) != nil {
+			// Only a branch gives its commit here. A tag builds unpinned, as without this
+			// step, unless there is a file that has to be from the same commit as the code.
 			req.Commit = ""
-			return &Failure{Code: CodeConfig, Msg: "the commit of the branch could not be learned, so serverdock.toml and the code could not be taken from the same one; build again"}
+			if found {
+				return &Failure{Code: CodeConfig, Msg: "serverdock.toml needs a branch: the commit could not be learned, so the file and the code could not be taken from the same one. Build from a branch (a branch may only need another build), or switch the file off"}
+			}
 		}
 	}
 	if !found {
@@ -135,7 +139,7 @@ func configArgv(req Request, p string) []string {
 	return argv
 }
 
-func (b *Builder) configFromGit(ctx context.Context, id string, req Request, p string, log *LogBuffer) ([]byte, bool, error) {
+func (b *Builder) configFromGit(ctx context.Context, id string, req Request, p string, log *LogBuffer, set Settings) ([]byte, bool, error) {
 	write := "mkdir -p " + configDir + " && printf '%s' '" + configDockerfile + "' > " + configDir + "/Dockerfile"
 	if code, err := b.exec(ctx, id, []string{"sh", "-c", write}, nil, io.Discard, log); err != nil || code != 0 {
 		return nil, false, &Failure{Code: CodeConfig, Msg: "serverdock.toml could not be read: the builder did not take the step"}
@@ -143,6 +147,11 @@ func (b *Builder) configFromGit(ctx context.Context, id string, req Request, p s
 	out := &cappedBuffer{n: maxConfigOutput}
 	code, err := b.exec(ctx, id, configArgv(req, p), req.gitEnv(), out, log)
 	log.Flush()
+	// A fetch that failed (a wrong token, no such branch) is not the file's fault: it is
+	// said as any failed build says it.
+	if err == nil && code != 0 && (code == 137 || log.Contains("failed to fetch remote") || log.Contains("fatal: ")) {
+		return nil, false, b.classify(log, code, set)
+	}
 	if err != nil || code != 0 {
 		msg := "serverdock.toml could not be read from the repository (the fetch failed, or the path leads out of the repository)"
 		if tail := log.Tail(2); len(tail) > 0 {

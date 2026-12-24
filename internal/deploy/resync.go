@@ -126,14 +126,14 @@ func (rc *Reconciler) collect(ctx context.Context, only int64) ([]*rcItem, error
 }
 
 func (rc *Reconciler) loadServices(ctx context.Context, only int64) (map[int64]*rsvc, error) {
-	q := `SELECT s.id, COALESCE(s.active_deploy_id, 0), COALESCE(s.needs_attention, ''), s.stop_grace_s,
+	q := `SELECT s.id, COALESCE(s.active_deploy_id, 0), COALESCE(s.needs_attention, ''), ` + liveGrace + `,
 		COALESCE(d.ip, ''), COALESCE(d.status, ''), COALESCE(d.committed_at IS NOT NULL, 0), COALESCE(d.snapshot_json, '')
 		FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 		WHERE p.server_name IS NULL` // this server's services only (plan 0031 D6): a remote service is settled by its server's sync
 	args := []any{}
 	if rc.cfg.Server != "" {
 		// The reconciler of a remote server's sync reads that server's services only.
-		q = `SELECT s.id, COALESCE(s.active_deploy_id, 0), COALESCE(s.needs_attention, ''), s.stop_grace_s,
+		q = `SELECT s.id, COALESCE(s.active_deploy_id, 0), COALESCE(s.needs_attention, ''), ` + liveGrace + `,
 			COALESCE(d.ip, ''), COALESCE(d.status, ''), COALESCE(d.committed_at IS NOT NULL, 0), COALESCE(d.snapshot_json, '')
 			FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 			WHERE p.server_name = ?`

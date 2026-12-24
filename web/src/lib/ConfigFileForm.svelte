@@ -68,6 +68,7 @@
 				<Field id="cf-path" label="File path in the repository" bind:value={path} error={pathError} hint="Leave empty for serverdock.toml in the context folder." />
 				<div class="actions"><button type="submit" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : 'Save config file'}</button></div>
 			</form>
+			{#if info.missing}<p class="warn">The last build found no file at <code>{info.path}</code>, so it used the settings saved here.</p>{/if}
 			{#if info.enabled}<p class="hint">The next build looks for <code>{info.read_at}</code>. Without that file, the saved settings are used.</p>{/if}
 		{:else}
 			<p class="note">This app has no Git source: only a version built from an upload reads a serverdock.toml.</p>

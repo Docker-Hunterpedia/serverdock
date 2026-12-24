@@ -163,7 +163,7 @@ func (d *Deps) queueUpgrade(ctx context.Context, c actions.Call, in UpgradeIn) (
 		return UpgradeOut{}, err
 	}
 	sw := deploy.DataSwitch{Reason: deploy.SwitchUpgrade, Volume: volume, FromPart: part, ToPart: hex.EncodeToString(b[:]), FromVersion: from.Version, ToVersion: to.Version}
-	raw, live, err := deploy.SwitchSnapshot(ctx, d.DB.R, info.ServiceID, sw)
+	raw, live, err := deploy.SwitchSnapshot(ctx, d.DB, d.Box, info.ServiceID, sw)
 	if err != nil {
 		return UpgradeOut{}, err
 	}
@@ -239,7 +239,7 @@ func (d *Deps) queueUndo(ctx context.Context, c actions.Call, in UpgradeCheckIn)
 		return UpgradeOut{}, err
 	}
 	sw := deploy.DataSwitch{Reason: deploy.SwitchUndo, Volume: volume, FromPart: part, ToPart: otherPart, FromVersion: version.String, ToVersion: otherVersion}
-	raw, live, err := deploy.SwitchSnapshot(ctx, d.DB.R, info.ServiceID, sw)
+	raw, live, err := deploy.SwitchSnapshot(ctx, d.DB, d.Box, info.ServiceID, sw)
 	if err != nil {
 		return UpgradeOut{}, err
 	}

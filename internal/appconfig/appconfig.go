@@ -3,6 +3,9 @@
 // checked here, and no error ever holds a value from it.
 //
 // It only reads. Laying a file over a service's settings is a later step.
+//
+// Stored files are parsed again at every start, redeploy and rollback: a later ServerDock must
+// never read version 1 more strictly, or versions that run today could no longer be started.
 package appconfig
 
 import (

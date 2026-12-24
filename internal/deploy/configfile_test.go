@@ -739,3 +739,64 @@ func TestOnlyANumberAboveTheFilesIsOverridden(t *testing.T) {
 		}
 	}
 }
+
+// A data switch starts what a redeploy would: the file of the live version over the panel's
+// settings, or nothing of it when the file is switched off (systems MUST).
+func TestADataSwitchStartsWhatARedeployDoes(t *testing.T) {
+	g := newGitRig(t)
+	mustExec(t, g.st, `INSERT INTO service_volumes(service_id, kind, name, target, read_only, created_at) SELECT id, 'volume', 'data', '/data', 0, 'x' FROM services`)
+	if err := g.build("[app]\nport = 3000\ncommand = [\"serve\"]\nmemory = \"128MB\"\n[env]\nLOG_LEVEL = \"info\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	goLive(t, g.svcRig, "web", 1)
+	var id int64
+	if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	f, err := loadFrozen(context.Background(), g.st.R, id)
+	if err != nil || len(f.mounts) != 1 {
+		t.Fatalf("%v %+v", err, f.mounts)
+	}
+	switched := func() Snapshot {
+		t.Helper()
+		raw, _, err := SwitchSnapshot(context.Background(), g.st, g.box, id, DataSwitch{Reason: SwitchRestore, Volume: f.mounts[0].Source, FromPart: "", ToPart: "0a1b2c3d"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := ParseSnapshot(string(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if s := switched(); !slices.Equal(s.Command, []string{"serve"}) || s.MemoryMB != 128 || s.ContainerPort != 3000 || s.ConfigFileID == 0 {
+		t.Errorf("file on: %+v", s)
+	}
+	must[ConfigFileOut](g.svcRig, "services.set_config_file", m{"service": "p/web", "enabled": false})
+	if s := switched(); len(s.Command) != 0 || s.MemoryMB != 0 || s.ContainerPort != 80 || s.ConfigFileID != 0 {
+		t.Errorf("file off: %+v", s)
+	}
+}
+
+// The card says when a typed path had no file.
+func TestATypedPathWithNoFileIsSaid(t *testing.T) {
+	g := newGitRig(t)
+	set := func(path string) {
+		must[ConfigFileOut](g.svcRig, "services.set_config_file", m{"service": "p/web", "enabled": true, "path": path})
+	}
+	missing := func() bool {
+		return must[ConfigFileOut](g.svcRig, "services.config_file", m{"service": "p/web"}).Missing
+	}
+	set("ops/app.toml")
+	if missing() {
+		t.Fatal("no build yet")
+	}
+	mustExec(t, g.st, `INSERT INTO builds (service_id, number, status, trigger, ref, actor_kind, actor_id, created_at) SELECT id, 1, 'succeeded', 'user', 'main', 'user', '1', '2999-01-01T00:00:00Z' FROM services`)
+	if !missing() {
+		t.Error("the build found none")
+	}
+	set("")
+	if missing() {
+		t.Error("the default path may well be absent")
+	}
+}

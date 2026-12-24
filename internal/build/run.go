@@ -71,7 +71,7 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	}
 	if req.Config != nil {
 		onStage(StageConfig)
-		if err := b.config(bctx, id, &req, log); err != nil {
+		if err := b.config(bctx, id, &req, log, set); err != nil {
 			if f := b.builderStopped(ctx, id, set); f != nil && bctx.Err() == nil {
 				return Result{}, f
 			}

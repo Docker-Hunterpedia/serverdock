@@ -35,6 +35,10 @@ env = ["DATABASE_URL"]
 - A variable saved in the panel wins over `[env]`.
 - A process must already be on the Processes card.
 
+A later ServerDock never reads `version = 1` more strictly: the file is read again each time its version is started.
+
+A file needs a branch: with a tag as the branch, the build refuses a file it finds.
+
 A wrong file fails the build and names the line. What is running is left alone.
 
 ## The switch

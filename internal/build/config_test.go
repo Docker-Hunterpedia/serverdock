@@ -399,3 +399,30 @@ func TestTheMostArgumentsAndSecretsFitOneExec(t *testing.T) {
 		}
 	}
 }
+
+// A tag as the branch gives no commit to pin: without a file it builds as it did before
+// (systems S1). With one it is refused, in TestABadConfigBuildsNothing.
+func TestATagWithoutAFileBuildsUnpinned(t *testing.T) {
+	f, b := configRig(nil)
+	f.configLog = "#1 [context src] x\n"
+	r := req(t)
+	r.Commit = ""
+	r.Config = &ConfigStep{Path: "serverdock.toml"}
+	res, err := b.Run(context.Background(), r, NewLogBuffer(nil), nil)
+	if err != nil || res.Commit != "" {
+		t.Fatalf("%v %q", err, res.Commit)
+	}
+}
+
+// A fetch that failed is not said to be the file's fault (systems nit 6).
+func TestAFailedFetchIsNotBlamedOnTheFile(t *testing.T) {
+	f, b := configRig(nil)
+	f.configCode, f.configLog = 1, "ERROR: failed to solve: failed to fetch remote https://github.com/acme/app.git: exit status 128\n"
+	r := req(t)
+	r.Config = &ConfigStep{Path: "serverdock.toml"}
+	_, err := b.Run(context.Background(), r, NewLogBuffer(nil), nil)
+	var bf *Failure
+	if !errors.As(err, &bf) || bf.Code != CodeBuild || strings.Contains(bf.Msg, "could not be read") {
+		t.Fatalf("%v", err)
+	}
+}

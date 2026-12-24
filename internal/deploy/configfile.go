@@ -339,7 +339,8 @@ func (d *svcDeps) layFile(ctx context.Context, service int64, file appconfig.Fil
 }
 
 // fromUpload says whether a version was built from an upload. Only a build that says it was
-// made from Git counts against it: old build rows are removed.
+// made from Git counts against it: old build rows are removed. So a service whose Git source
+// went counts as an upload once the row of the version's build is gone.
 func fromUpload(ctx context.Context, q rowQuerier, imageID string) (bool, error) {
 	var source string
 	err := q.QueryRowContext(ctx, `SELECT source FROM builds WHERE image_id = ? ORDER BY id DESC LIMIT 1`, imageID).Scan(&source)
@@ -390,7 +391,8 @@ func checkFileRow(ctx context.Context, tx *sql.Tx, service int64, snap Snapshot)
 		return err
 	}
 	if !there {
-		return actions.Conflict("%s", configGoneMessage)
+		// A clean-up took the copy between its making and here.
+		return actions.Conflict("the serverdock.toml of this deploy was removed while it was being queued; try again")
 	}
 	if exposed && snap.ContainerPort != 0 {
 		return checkWebPort(ctx, tx, service, snap.ContainerPort)

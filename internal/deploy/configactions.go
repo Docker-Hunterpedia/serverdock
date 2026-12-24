@@ -6,6 +6,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"maps"
 	"path"
 	"slices"
@@ -68,6 +69,8 @@ type ConfigFileOut struct {
 	Enabled bool   `json:"enabled"`
 	Path    string `json:"path" doc:"as saved; empty is serverdock.toml in the context folder"`
 	ReadAt  string `json:"read_at" doc:"where the next build looks"`
+	// Missing: a path was typed, and the last build since then found no file there.
+	Missing bool `json:"missing,omitempty" doc:"the last build found no file at the typed path, so it used the saved settings"`
 	// Live is nil when the live version has no file.
 	Live *FromFileOut `json:"live,omitempty"`
 	Text string       `json:"text,omitempty" doc:"the live version's file, for administrators only"`
@@ -185,6 +188,13 @@ func (d *svcDeps) configFile(ctx context.Context, ref string) (ConfigFileOut, er
 	}
 	out := ConfigFileOut{Service: r.project + "/" + r.name, Git: git, Enabled: !git || g.configPath.Valid, Path: g.configPath.String}
 	out.ReadAt = configReadAt(g)
+	if git && g.configPath.String != "" {
+		err := d.DB.R.QueryRowContext(ctx, `SELECT b.config_file_id IS NULL FROM builds b JOIN git_sources g ON g.service_id = b.service_id
+			WHERE b.service_id = ? AND b.status = 'succeeded' AND julianday(b.created_at) >= julianday(g.updated_at) ORDER BY b.id DESC LIMIT 1`, r.id).Scan(&out.Missing)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return ConfigFileOut{}, err
+		}
+	}
 	live, err := ParseSnapshot(r.activeSnap.String)
 	if !r.activeSnap.Valid || err != nil || live.ConfigFileID == 0 {
 		return out, nil

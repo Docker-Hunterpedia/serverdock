@@ -649,3 +649,27 @@ func TestRevokeDuringADeleteNeverLeavesItHalfDone(t *testing.T) {
 		t.Errorf("the delete did not run to its end after the revoke: %s", g.jobError(out.Job))
 	}
 }
+
+// A serverdock.toml may give the app longer to stop than the saved setting says: a delete
+// stops it with the longer of the two (plan 0044, systems S3).
+func TestADeleteGivesTheLiveVersionItsStopGrace(t *testing.T) {
+	g := newRRig(t)
+	var graces []int
+	g.ops.stopGraceFn = func(grace int) { graces = append(graces, grace) }
+	g.start(false)
+	g.services()
+	_, job := g.deploy(g.svc, func(s *Snapshot) { s.StopGraceS = 120 })
+	if s := g.wait(job); s != jobs.StateSucceeded {
+		t.Fatalf("deploy job %s", s)
+	}
+	out, err := g.deleteAs(g.adminSession("sess-g", time.Now().Add(time.Hour)), "p/web", "p/web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := g.wait(out.Job); s != jobs.StateSucceeded {
+		t.Fatalf("delete job %s: %s", s, g.jobError(out.Job))
+	}
+	if len(graces) == 0 || graces[len(graces)-1] != 120 {
+		t.Errorf("stop graces %v", graces)
+	}
+}

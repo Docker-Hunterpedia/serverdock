@@ -577,3 +577,22 @@ func TestThePlanSaysThatTheAppUsesAFolderOfTheServer(t *testing.T) {
 		t.Errorf("%s", got)
 	}
 }
+
+// The switch of serverdock.toml and a static site's folder decide what runs: a request
+// approved before they changed is another request (plan 0044, systems S2).
+func TestTheConfigFileSwitchMakesARequestStale(t *testing.T) {
+	r := newRig(t)
+	r.exec(`INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, auto_deploy, created_at, updated_at) VALUES (1, 'git', 'https://github.com/a/b', 'main', 'Dockerfile', '', 1, 'x', 'x')`)
+	id := r.ask("services.restart", m{"service": "shop/web"})
+	for name, q := range map[string]string{
+		"on":            `UPDATE git_sources SET config_path = ''`,
+		"another path":  `UPDATE git_sources SET config_path = 'ops/app.toml'`,
+		"static folder": `UPDATE git_sources SET static_folder = 1 - static_folder`,
+	} {
+		before := r.shown(id).Digest
+		r.exec(q)
+		if r.shown(id).Digest == before {
+			t.Error(name)
+		}
+	}
+}
