@@ -33,7 +33,11 @@ export const ALERT_WORDS: Record<string, string> = {
 	task_failed: 'Command failed',
 	restore_test_failed: 'Restore test failed',
 	person_joined: 'Person joined',
-	admin_added: 'Administrator added'
+	admin_added: 'Administrator added',
+	port_refusals: 'Port refusing connections',
+	port_unconfirmed: 'Port change not confirmed',
+	port_opened_by_token: 'Port opened by a token',
+	database_access_closed: 'Database access closed'
 };
 
 /** Where a channel sends, in words (never a secret: the webhook's URL is not known to the panel, only its host). */

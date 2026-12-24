@@ -24,7 +24,8 @@ export const MIN_PASSPHRASE = 12;
 
 /** The icon for an attention item: the word is always in the text, the icon is decoration. A notice is info; a warning is a warning. */
 export const attentionIcon = (a: Attention): IconName => (a.severity === 'warning' ? 'warn' : 'info');
-export const attentionLinkText = (a: Attention) => (a.link.endsWith('#updates') ? 'Open Updates' : 'Open Backups');
+export const attentionLinkText = (a: Attention) =>
+	a.link.endsWith('#updates') ? 'Open Updates' : a.link.endsWith('#ports') ? 'Open the app’s ports' : a.link.endsWith('#access') ? 'Open the database' : a.link === '/services' ? 'Open Services' : a.link === '/servers/local' ? 'Open this server' : 'Open Backups';
 
 /** The size of an archive: "1.2 MiB", "512 KiB", "900 bytes". Never "0" for a size that is not known. */
 export function sizeText(n: number | null | undefined): string {

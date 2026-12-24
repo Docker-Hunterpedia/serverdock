@@ -199,7 +199,10 @@ export const JS_TRACKS = {
 	openDatabaseWarning: 800,
 	// Plan 0043 F1 (copies and workers: the settings form, one row per container, restart progress, the log picker): measured
 	// +5,652 B (470,783 -> 476,435 B), rounded up to 5,700 B; the plan estimated about 16 KB for all of track F. Lazy chunks.
-	processScreens: 5_700
+	processScreens: 5_700,
+	// Plan 0043 F2 and D4 (the TCP and UDP ports of an app, a database's access from outside, their labels and links): measured
+	// +6,996 B (481,451 -> 488,447 B), rounded up to 7,000 B. Lazy route chunks but for the labels.
+	portScreens: 7_000
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

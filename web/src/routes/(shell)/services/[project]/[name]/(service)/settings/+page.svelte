@@ -8,6 +8,7 @@
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import Field from '../../../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
+	import PortsSection from '../../../../../../../lib/PortsSection.svelte';
 	import ProcessesForm from '../../../../../../../lib/ProcessesForm.svelte';
 	import ResourcesForm from '../../../../../../../lib/ResourcesForm.svelte';
 	import VolumeBackups from '../../../../../../../lib/VolumeBackups.svelte';
@@ -604,6 +605,12 @@
 		</form>
 	</section>
 
+	{#if ctx.service?.database}
+		<p class="note">To reach this database from outside, use <a href="/databases/{ctx.ref}#access">Access from outside</a> on its page.</p>
+	{:else if !svc.server || svc.server === 'local'}
+		<PortsSection {ctx} />
+	{/if}
+
 	<section aria-labelledby="h-danger" class="danger">
 		<h2 id="h-danger">Danger zone</h2>
 		{#if svc.needs_attention === 'delete_confirm_again'}<p><StatusIcon name="warn" /> A delete of this service was queued and did not run: it needed a fresh confirmation. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
@@ -614,6 +621,11 @@
 </div>
 
 <style>
+	/* the public port's address has no spaces to wrap at (320 px with 200 % text) */
+	#port {
+		overflow-wrap: anywhere;
+		min-width: 0;
+	}
 	.inline {
 		align-self: center;
 		color: var(--muted);
