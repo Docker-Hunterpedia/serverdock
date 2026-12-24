@@ -69,11 +69,15 @@ func TestAPoolNeverBlocksAServer(t *testing.T) {
 	apply("the upstream stopped")
 	b.State = "exited"
 	apply("all stopped")
-	if len(f.want) != 3 {
+	// The hub is told how many were left out, so that it sends the list again.
+	if res, err := r.cl.ProxyApplyArgs(context.Background(), args); err != nil || res.LeftOut != 3 {
+		t.Fatal(res.LeftOut, err)
+	}
+	if len(f.want) != 4 {
 		t.Fatal(len(f.want))
 	}
 	got := []string{}
-	for _, d := range f.want {
+	for _, d := range f.want[:3] {
 		x := d.TLS.Domains[0]
 		got = append(got, fmt.Sprintf("%s %s %t", x.Upstream, strings.Join(x.Pool, ","), x.Static != nil))
 	}

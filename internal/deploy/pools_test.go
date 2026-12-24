@@ -12,11 +12,13 @@ import (
 // poolProxy is a proxy that takes the full request, and keeps the pools of each.
 type poolProxy struct {
 	*fakeProxy
-	last []agentops.ApplyArgs
+	last    []agentops.ApplyArgs
+	leftOut int // what the agent says it left out of the pools
 }
 
 func (p *poolProxy) ProxyApplyArgs(ctx context.Context, a agentops.ApplyArgs) (agentops.ApplyResult, error) {
 	res, err := p.fakeProxy.ProxyApply(ctx, a.Routes, a.RetryFailed)
+	res.LeftOut = p.leftOut
 	if err == nil {
 		p.mu.Lock()
 		p.last = append(p.last, a)
@@ -146,5 +148,31 @@ func TestAnOlderAgentGetsNoPoolAndAClosedRouteNone(t *testing.T) {
 	}
 	if a.Routes[0].Pool == nil || a.Domains[0].Pool == nil {
 		t.Fatal("the request that was passed in was changed")
+	}
+}
+
+// An agent that left a copy out of a pool is sent the list again with the next apply, also when
+// nothing about the list changed here.
+func TestAListWithACopyLeftOutIsSentAgain(t *testing.T) {
+	g, px := newPoolRig(t)
+	g.liveFour(g.svc)
+	g.expose(g.svc, 9000)
+	apply := func() int {
+		if err := g.routes.ApplyRoutesNoRetry(context.Background(), func() error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		px.mu.Lock()
+		defer px.mu.Unlock()
+		return len(px.last)
+	}
+	first := apply()
+	if second := apply(); second != first {
+		t.Fatal("an unchanged list was sent again", first, second)
+	}
+	px.leftOut = 1
+	g.routes.ForgetApplied(context.Background())
+	a := apply()
+	if b := apply(); b != a+1 {
+		t.Error("not sent again after a copy was left out", a, b)
 	}
 }

@@ -1040,6 +1040,9 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 		return fmt.Errorf("applying the app routes: %w", err)
 	}
 	r.lastHash, r.configRefused = h, res.ConfigError != ""
+	if res.LeftOut > 0 {
+		r.lastHash = "" // see sendPorts
+	}
 	d.lastPorts, d.lastTLS = ports, part.tlsKey()
 	failed := make(map[int]bool, len(res.FailedPorts))
 	for _, p := range res.FailedPorts {

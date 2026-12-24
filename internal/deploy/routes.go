@@ -653,6 +653,11 @@ func (r *Routes) sendPorts(ctx context.Context, retry bool) error {
 		return fmt.Errorf("applying the app routes: %w", err)
 	}
 	r.lastHash, r.configRefused = h, res.ConfigError != ""
+	if res.LeftOut > 0 {
+		// A copy was down when the agent looked. Its stop and start may look like no change
+		// here, so the next apply sends again.
+		r.lastHash = ""
+	}
 	failed := make(map[int]bool, len(res.FailedPorts))
 	for _, p := range res.FailedPorts {
 		failed[p] = true

@@ -317,6 +317,7 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	// A pool never blocks a server: its members that are not running are left out (on a
 	// remote server, where that is asked), while one outside the static range is refused like
 	// any upstream. The upstream is one of them.
+	leftOut := 0
 	pooled := func(upstream *string, pool *[]string, static **proxyspec.Static, what string) error {
 		if len(*pool) == 0 {
 			return checkUpstream(*upstream, what)
@@ -332,6 +333,7 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 				return err
 			}
 		}
+		leftOut += len(*pool) - len(live)
 		err := checkUpstream(*upstream, what)
 		if err != nil && !notRunning(err) {
 			return err
@@ -399,7 +401,7 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 				failed = []int{}
 			}
 			sort.Ints(failed)
-			out := ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}
+			out := ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads, LeftOut: leftOut}
 			h.markStale(ctx, a, &out)
 			return out, nil
 		}
@@ -409,7 +411,7 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	if failed == nil {
 		failed = []int{}
 	}
-	out := ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}
+	out := ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads, LeftOut: leftOut}
 	if h.ProxyStore != nil && !isStartup(ctx) {
 		if res.ConfigError == "" {
 			// The result is the truth: what runs now is what is saved. A failed write does not
