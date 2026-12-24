@@ -107,6 +107,11 @@ export const kindLabel = (k: string | undefined) => own(KINDS, k);
 export const reasonLabel = (code: string | undefined) => own(REASONS, code);
 /** A name somebody else chose, without the characters that reorder the text around it. */
 export const plain = (s: string) => s.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+/**
+ * Text that a visitor or an app chose, as it is shown: controls and invisible characters (bidi ones
+ * among them) stand as `\u202E`, so that they cannot reorder or hide what is around them.
+ */
+export const visible = (s: string) => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => `\\u${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`);
 /** `prefix` says that something did not happen. A lost answer (`network`) leaves that unknown, so it is left out. */
 export const unlessLost = (code: string, prefix: string, message: string) => (code === 'network' ? message : prefix + message);
 /** Who did it: another person or a token is named (`by_name`, plan 0039); the rest is a fixed word. */

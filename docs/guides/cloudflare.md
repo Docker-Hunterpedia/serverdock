@@ -4,6 +4,16 @@ A tunnel serves sites from a server with no open port: `cloudflared` on the serv
 
 This part of ServerDock has not been run against a real Cloudflare account yet.
 
+## Moving a domain into the tunnel and back
+
+Once a server has a tunnel, a domain can be added through it, or moved with `domains.set_via`. This needs a signed-in session with two-factor confirmation, and the zone must be in the same Cloudflare account as the tunnel. It works the same for this server and for an enrolled one.
+
+- While a domain moves, ServerDock serves it both ways, and its DNS record is replaced in one call. Resolvers can see the change at different moments, so a short gap is possible.
+- The old way closes by itself once DNS answers the new one, at the earliest five minutes after the record changed. Finish closes it at once. The direct way is not closed while the tunnel is down, unless you finish with "switch now".
+- Moving back to a direct record waits for a certificate. Where one can only be ordered after the record points at the server, you have to say "switch now", and visitors see a certificate error until the certificate arrives.
+- A record somebody else made is never changed. Delete it in Cloudflare first.
+- If a server is enrolled again, its tunnel is not given to the new machine. Move its domains back to direct, remove the old tunnel, and create a new one.
+
 ## What the tunnel's network can reach
 
 Anyone who can manage tunnels in your Cloudflare account can add private network routes to this tunnel, and `cloudflared` then dials those addresses for them. No local setting stops that. From its container it can reach:

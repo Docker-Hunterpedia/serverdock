@@ -3,7 +3,7 @@
 	// A database is an ordinary service; its password lives in a secret variable and is never shown here.
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../lib/api';
+	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp, type ActionInput } from '../../../../lib/api';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import Field from '../../../../lib/Field.svelte';
@@ -57,7 +57,7 @@
 		links = [];
 		status = 'Creating…';
 		try {
-			const input: Record<string, unknown> = { project: project.trim(), name: name.trim(), engine, deploy: deployNow };
+			const input: ActionInput<'databases.create'> = { project: project.trim(), name: name.trim(), engine, deploy: deployNow };
 			if (engine !== 'redis' && dbName.trim()) input.db_name = dbName.trim();
 			const out = await withStepUp(() => runAction<CreateDatabaseOutput>('databases.create', input));
 			dbCreated.service = out.database.service;

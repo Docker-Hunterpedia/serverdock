@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -151,12 +152,15 @@ func deliver(e CertEvent) {
 }
 
 // certEventHandler is the Go handler (not a Caddy module).
-type certEventHandler struct{}
+type certEventHandler struct {
+	byDNS []string // the names proved by DNS-01
+}
 
 // Handle never returns an error and never panics on an unexpected payload.
-func (certEventHandler) Handle(_ context.Context, ev caddy.Event) error {
+func (h certEventHandler) Handle(_ context.Context, ev caddy.Event) error {
 	defer func() { _ = recover() }()
 	if e, ok := eventFrom(ev); ok {
+		noteOrder(&e, slices.Contains(h.byDNS, e.Identifier))
 		noteRedirectEvent(e)
 		deliver(e)
 	}
@@ -237,7 +241,7 @@ func cleanEventText(s string, max int) string {
 // before any app starts: the subscription cannot race the events app's own start
 // (E1) and no Emit can run before it (the permission is provisioned before the
 // automation policies create certmagic's configs).
-func subscribeEvents(ctx caddy.Context) error {
+func subscribeEvents(ctx caddy.Context, byDNS []string) error {
 	subscriptions.Add(1)
 	a, err := ctx.App("events")
 	if err != nil {
@@ -248,7 +252,7 @@ func subscribeEvents(ctx caddy.Context) error {
 		return errors.New("proxy: the events app has an unexpected type")
 	}
 	for _, name := range []string{"cert_obtained", "cert_failed"} {
-		if err := app.On(name, certEventHandler{}); err != nil {
+		if err := app.On(name, certEventHandler{byDNS: byDNS}); err != nil {
 			return err
 		}
 	}

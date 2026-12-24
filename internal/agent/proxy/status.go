@@ -27,6 +27,7 @@ func CertStatus(hostNames []string) []HostStatus {
 			st.Source, leaf, st.Present = SourceManaged, cs[0], true
 			st.Trusted = trusted(h)
 		}
+		st.FailCode, st.FailedAt = lastFailure(h)
 		if leaf != nil {
 			sum := sha256.Sum256(leaf.Raw)
 			st.NotBefore, st.NotAfter = leaf.NotBefore.UTC(), leaf.NotAfter.UTC()

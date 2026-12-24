@@ -486,6 +486,13 @@ func (rn *run) execute(ctx context.Context) *failure {
 func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
 	sctx, cancelS := context.WithTimeoutCause(pctx, bound, errPreSwitch)
 	defer cancelS()
+	if rn.snap.Switch != nil {
+		release, f := rn.holdCommands(sctx)
+		if f != nil {
+			return f
+		}
+		defer release() // on every way out; a kill ends the hold with the process
+	}
 	if rn.stopFirst {
 		if len(rn.input.Files) > 0 {
 			// Whether a file can be written depends on the image (a symlink in its path, its

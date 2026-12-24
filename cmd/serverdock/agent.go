@@ -26,6 +26,7 @@ func agentMain(args []string, stderr io.Writer) int { return fullAgent().Main(ar
 // startEdgeProxy starts the embedded Caddy in edge mode for this server's own app domains
 // and hands its applier to the agent's ops. The listening ports are those of the proxy only.
 func startEdgeProxy(cfg agentcmd.Config, log *slog.Logger) (*agentcmd.Edge, func(), error) {
+	proxy.SetDNS01(proxy.HubDNS()) // the zone's token is on the hub (plan 0041)
 	applier := proxy.NewApplier(proxy.Config{DataDir: cfg.Data, Listen: cfg.HTTPListen, Edge: &proxy.Edge{HTTPSListen: cfg.HTTPSListen}})
 	if err := applier.Start(); err != nil {
 		return nil, nil, err

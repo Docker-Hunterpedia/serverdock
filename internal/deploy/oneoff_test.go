@@ -126,6 +126,17 @@ func TestOneOffLimitsAndRefusals(t *testing.T) {
 	refused(rigWrite, "scope", m{"service": "p/web", "command": []string{"a"}})
 	refused(adminTok, "timeout_s", m{"service": "p/web", "command": []string{"a"}, "timeout_s": 9})
 	refused(adminTok, "", m{"service": "p/web", "command": []string{}})
+	// No command starts on a volume whose data is being switched.
+	raw, err := switchSnap(SwitchRestore).Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := r.js.EnqueueDataDeploy(context.Background(), jobs.NewDataDeploy{ServiceID: r.svc, Snapshot: raw, Actor: jobs.ActorOf(adminTok)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused(adminTok, dataSwitchingMessage, m{"service": "p/web", "command": []string{"a"}})
+	mustExec(t, r.st, `UPDATE jobs SET state = 'cancelled' WHERE id = ?`, queued.JobID)
 	r.newService(50, "idle")
 	refused(adminTok, "no live version", m{"service": "p/idle", "command": []string{"a"}})
 

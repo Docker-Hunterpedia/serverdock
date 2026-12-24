@@ -4,11 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/domaincheck"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 )
 
@@ -111,30 +109,5 @@ func TestNoAutomaticWildcardOnARefusedZone(t *testing.T) {
 	})
 	if !errors.Is(err, domainstore.ErrNoZone) {
 		t.Fatalf("%v", err)
-	}
-}
-
-// Plan 0041: domains.dns_set gets a certificate by DNS check for an exact name of an app on
-// this server; for another server it is refused until the hub can make its records.
-func TestDNSCheckIsOpenForThisServerOnly(t *testing.T) {
-	if !dns01Allowed("") || dns01Allowed("web1") {
-		t.Fatal("this server only")
-	}
-	x := wildRig(t)
-	x.add("shop.example.com")
-	mustExec(t, x.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('web1', 'pending', 'x', 'x')`)
-	x.chk.set(func(_ context.Context, in domaincheck.Input) (domaincheck.Result, error) {
-		return domaincheck.Result{Name: in.Name, Addrs: []domaincheck.AddrResult{{Verdict: domaincheck.VerdictCloudflare}}}, nil
-	})
-	out := x.must(x.user(true), "domains.dns_set", DNSSetIn{Name: "shop.example.com", Proxied: true}).(DomainChangeOut)
-	d, err := x.ds.Get(context.Background(), "shop.example.com")
-	if err != nil || d.Challenge != "dns" || !out.Applied {
-		t.Fatalf("%+v %v %+v", d, err, out)
-	}
-	mustExec(t, x.st, `INSERT INTO projects(id, name, server_name, created_at) VALUES (9, 'far', 'web1', 'x')`)
-	addServiceTo(t, x.st, 9, "app")
-	mustExec(t, x.st, `INSERT INTO domains(name, kind, service_id, cert_source, created_at) SELECT 'far.example.com', 'app', id, 'acme', 'x' FROM services WHERE project_id = 9`)
-	if _, err := x.invoke(x.user(true), "domains.dns_set", DNSSetIn{Name: "far.example.com", Proxied: true, DNS01: true}); err == nil || !strings.Contains(err.Error(), "not available yet") {
-		t.Fatal(err)
 	}
 }

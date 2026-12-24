@@ -80,6 +80,7 @@
       "automation": {
         "on_demand": {
           "permission": {
+            "events": true,
             "module": "serverdock_deny"
           }
         },

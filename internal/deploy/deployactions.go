@@ -603,13 +603,13 @@ func (d *svcDeps) cancel(ctx context.Context, c actions.Call, in CancelIn) (Canc
 	if d.Jobs == nil {
 		return CancelOut{}, actions.Unavailable("deploys are not available on this server")
 	}
-	if c.Actor.Role() == actions.RoleMember {
+	if !c.Actor.Admin() || c.Actor.Kind() != actions.KindUser {
 		var kind string
 		if err := d.DB.R.QueryRowContext(ctx, `SELECT kind FROM jobs WHERE id = ?`, jobID.Int64).Scan(&kind); err != nil {
 			return CancelOut{}, err
 		}
 		if kind == jobs.KindDataDeploy {
-			return CancelOut{}, &actions.DeniedError{Reason: "only an admin can cancel a switch of a service's data"}
+			return CancelOut{}, &actions.DeniedError{Reason: "only a signed-in admin can cancel a switch of a service's data"}
 		}
 	}
 	// The stage check is made again, atomically with the flag, by the store.

@@ -72,7 +72,7 @@ func TestAddingAWildcard(t *testing.T) {
 	mustExec(t, x.st, `INSERT INTO projects(id, name, server_name, created_at) VALUES (9, 'far', 'web1', 'x')`)
 	addServiceTo(t, x.st, 9, "app")
 	mustExec(t, x.st, `UPDATE services SET container_port = 80 WHERE project_id = 9`)
-	refused("another server", x.user(true), DomainAddIn{Service: "far/app", Name: "*.example.com"}, "not available yet")
+	refused("another server", x.user(true), DomainAddIn{Service: "far/app", Name: "*.example.com"}, "not available here")
 
 	out := x.must(x.user(true), "domains.add", in).(DomainChangeOut)
 	d, err := x.ds.Get(context.Background(), "*.example.com")
@@ -201,7 +201,7 @@ func TestTunnelNamesAreOutOfTheCertificateMachinery(t *testing.T) {
 	if got, err := g.ds.PauseEligible(ctx, map[string]bool{}); err != nil || slices.Contains(got, "tun.example.org") || !slices.Contains(got, "direct.example.org") {
 		t.Errorf("pause: %v %v", got, err)
 	}
-	certs, err := g.routes.CertExpiries(ctx, g.st, g.ds)
+	certs, err := g.routes.CertExpiries(ctx, g.st, g.ds, nil)
 	if err != nil || len(certs) != 1 || certs[0].Domain != "direct.example.org" {
 		t.Errorf("expiries: %+v %v", certs, err)
 	}
