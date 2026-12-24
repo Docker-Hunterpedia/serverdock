@@ -223,7 +223,8 @@ func (d *Deps) restore(ctx context.Context, job int64, p jobPayload) (err error)
 			}
 			return failf("the new volume's name is taken; start the restore again")
 		}
-		return failf("the new volume could not be made: %s", opMessage(err))
+		d.Log.Warn("the new volume of a restore could not be made", "service", p.Service, "err", opMessage(err))
+		return failf("the new volume could not be made; see ServerDock's log")
 	}
 	made = true
 	if err := d.fill(ctx, c, name); err != nil {
@@ -247,7 +248,7 @@ func (d *Deps) fill(parent context.Context, c storedCopy, name string) error {
 	var progress atomic.Int64
 	var armed atomic.Bool
 	armed.Store(true) // the read from the target can stand still from its first byte
-	go d.watch(ctx, cancel, &progress, &armed)
+	go watch(ctx, cancel, d.stall, &progress, &armed)
 
 	place, err := d.Open(ctx, c.target, 0, func(int) {})
 	if err != nil {

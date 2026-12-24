@@ -60,10 +60,11 @@ func (p progressWriter) Write(b []byte) (int, error) {
 
 var errStalled = errors.New("no progress")
 
-// watch cancels once the progress stands still for d.stall, from when armed is true: before the
+// watch cancels once the progress stands still for stall, from when armed is true: before the
 // first byte of the volume the app is still being stopped, which the copy's time limit bounds.
-func (d *Deps) watch(ctx context.Context, cancel context.CancelCauseFunc, progress *atomic.Int64, armed *atomic.Bool) {
-	t := time.NewTicker(max(d.stall/4, time.Millisecond))
+// It may start after its caller returned, so it is given stall and reads nothing of Deps.
+func watch(ctx context.Context, cancel context.CancelCauseFunc, stall time.Duration, progress *atomic.Int64, armed *atomic.Bool) {
+	t := time.NewTicker(max(stall/4, time.Millisecond))
 	defer t.Stop()
 	last, since := int64(-1), time.Now()
 	for {
@@ -73,7 +74,7 @@ func (d *Deps) watch(ctx context.Context, cancel context.CancelCauseFunc, progre
 		case now := <-t.C:
 			if p := progress.Load(); p != last || !armed.Load() {
 				last, since = p, now
-			} else if now.Sub(since) >= d.stall {
+			} else if now.Sub(since) >= stall {
 				cancel(errStalled)
 				return
 			}
@@ -104,7 +105,7 @@ func (d *Deps) copyOut(parent context.Context, key string, target, estimate int6
 	defer stop()
 	var progress atomic.Int64
 	var armed atomic.Bool
-	go d.watch(ctx, cancel, &progress, &armed)
+	go watch(ctx, cancel, d.stall, &progress, &armed)
 
 	var place Place
 	// explain says which limit, if any, ended the copy.
@@ -190,7 +191,7 @@ func (d *Deps) verify(parent context.Context, key string, target int64, want cop
 	var progress atomic.Int64
 	var armed atomic.Bool
 	armed.Store(true)
-	go d.watch(ctx, cancel, &progress, &armed)
+	go watch(ctx, cancel, d.stall, &progress, &armed)
 	defer func() {
 		if err != nil && errors.Is(context.Cause(ctx), errStalled) {
 			err = &said{msg: "the copy could not be read back: no progress for " + d.stall.String(), limit: true}

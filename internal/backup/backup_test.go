@@ -784,7 +784,7 @@ func TestATokensBackups(t *testing.T) {
 		if _, err := g.st.W.Exec(`UPDATE jobs SET state = 'succeeded'`); err != nil {
 			t.Fatal(err)
 		}
-		g.now = g.now.Add(time.Minute)
+		g.now = g.now.Add(11 * time.Minute)
 	}
 	count := func(where string) (n int) {
 		t.Helper()
@@ -812,6 +812,7 @@ func TestATokensBackups(t *testing.T) {
 		if _, err := g.st.W.Exec(`UPDATE jobs SET state = 'succeeded'`); err != nil {
 			t.Fatal(err)
 		}
+		g.now = g.now.Add(11 * time.Minute)
 		var wg sync.WaitGroup
 		var accepted atomic.Int32
 		start := make(chan struct{})
@@ -830,5 +831,31 @@ func TestATokensBackups(t *testing.T) {
 		if accepted.Load() != 1 {
 			t.Fatal(accepted.Load(), "backups were accepted at once in round", round)
 		}
+	}
+}
+
+// Ten minutes lie between two backups of tokens, a failed one counted.
+func TestATokensBackupsAreTenMinutesApart(t *testing.T) {
+	g := newRig(t)
+	g.database("redis")
+	g.target()
+	token := actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin)
+	in := map[string]any{"service": "shop/db"}
+	if _, err := g.call(token, "backups.run", in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.st.W.Exec(`UPDATE jobs SET state = 'failed'`); err != nil {
+		t.Fatal(err)
+	}
+	g.now = g.now.Add(9 * time.Minute)
+	if _, err := g.call(token, "backups.run", in); err == nil || !strings.Contains(err.Error(), "once in 10 minutes") {
+		t.Fatal(err)
+	}
+	if _, err := g.call(admin(), "backups.run", in); err != nil {
+		t.Fatal("a person is held by a token's gap: ", err)
+	}
+	g.now = g.now.Add(2 * time.Minute)
+	if _, err := g.call(token, "backups.run", in); err != nil {
+		t.Fatal(err)
 	}
 }

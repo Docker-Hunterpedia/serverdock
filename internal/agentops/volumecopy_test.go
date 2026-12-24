@@ -51,6 +51,9 @@ type volDocker struct {
 	stopGate chan struct{}
 	// failRemoves is how many removals of the helper Docker refuses.
 	failRemoves int
+	// says, when set, is Docker's answer to every archive request.
+	says     string
+	saysCode int
 }
 
 // sent is the last PUT's body: a handler of a cut upload may still be running.
@@ -112,6 +115,9 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	case p == "containers/"+vcHelper+"/archive" && f.says != "":
+		w.WriteHeader(f.saysCode)
+		reply(map[string]any{"message": f.says})
 	case p == "containers/"+vcHelper+"/archive" && r.Method == http.MethodPut:
 		f.log("put " + r.URL.Query().Get("path"))
 		b, _ := io.ReadAll(r.Body)
@@ -701,6 +707,26 @@ func TestAHelperThatCouldNotBeRemovedIsTriedAgain(t *testing.T) {
 		}
 		if _, err := c.ContainerList(ctx); err != nil || removes(f) != 3 {
 			t.Fatal(name, "a removed helper is tried again:", f.seen(), err)
+		}
+	}
+}
+
+// What Docker says about a file of the volume stays in the agent: the answer is stored, alerted
+// and read by anyone who may read.
+func TestDockersWordsStayOutOfACopysAnswer(t *testing.T) {
+	ctx := context.Background()
+	for _, code := range []int{http.StatusInternalServerError, http.StatusConflict} {
+		f := &volDocker{says: "open /data/customers.csv: permission denied", saysCode: code, archive: volumeTarBytes(t, 1)}
+		c := volumeRig(t, f, func(d *agentops.Deps) {
+			agentops.SetDiskProbes(d, func() uint64 { return 1 << 40 }, func() uint64 { return 1 << 30 })
+		})
+		var names []string
+		_, out := c.VolumeOut(ctx, agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, MaxS: 60}, readAll(&names))
+		_, in := c.VolumeIn(ctx, restoreArgs(), put(nil))
+		for _, err := range []error{out, in} {
+			if err == nil || strings.Contains(err.Error(), "customers") || !strings.Contains(err.Error(), "see ServerDock's log") {
+				t.Error(code, err)
+			}
 		}
 	}
 }

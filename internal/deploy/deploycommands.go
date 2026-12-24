@@ -274,7 +274,9 @@ func (rn *run) commandCtx(parent context.Context, kind string) (context.Context,
 func (rn *run) command(parent context.Context, kind string, c *DeployCommand) taskEnd {
 	ctx, stop := rn.commandCtx(parent, kind)
 	defer stop()
-	rn.r.endLeftovers(ctx, rn.svc.id)
+	if err := rn.r.endLeftovers(ctx, rn.svc.id); err != nil {
+		return taskEnd{State: TaskFailed, Reason: err.Error(), NotRun: true}
+	}
 	rd, ok := rn.redactor()
 	return rn.r.runTask(ctx, taskSpec{
 		Service: rn.svc.id, Kind: kind, Deploy: rn.deploy, Version: rn.svc.deployNumber,
@@ -288,17 +290,32 @@ func (rn *run) before(ctx context.Context) *failure {
 	if f := rn.enter(ctx, StageBefore); f != nil {
 		return f
 	}
+	if rn.releaseStarted() {
+		return &failure{code: CodeCommandFailed, msg: releaseNote("the command before this deploy was started already and is not run again; deploy again to run it")}
+	}
 	end := rn.command(ctx, TaskBefore, rn.snap.Before)
+	note := func(f *failure) *failure {
+		if rn.releaseStarted() {
+			text := releaseNoteText
+			if end.Stopped {
+				text = releaseStoppedText
+			}
+			f.msg = addNote(f.msg, text)
+		}
+		return f
+	}
 	if ctx.Err() != nil {
-		return rn.ctxFailure(ctx) // superseded, cancelled, deleted or shutting down
+		return note(rn.ctxFailure(ctx)) // superseded, cancelled, deleted or shutting down
 	}
-	switch end.State {
-	case TaskSucceeded:
-		return rn.leave(ctx, StageBefore, end.took())
-	case TaskTimedOut:
-		return &failure{code: CodeCommandTimeout, msg: "the command before the deploy was stopped: " + end.Reason}
+	switch {
+	case end.State == TaskSucceeded:
+		return rn.leave(ctx, StageBefore, end.took()+releaseNoteText)
+	case end.NotRun:
+		return &failure{code: CodeCommandFailed, msg: "the command before the deploy was not run: " + end.Reason, retry: rn.canRetry()}
+	case end.State == TaskTimedOut:
+		return note(&failure{code: CodeCommandTimeout, msg: "the command before the deploy was stopped: " + end.Reason})
 	}
-	return &failure{code: CodeCommandFailed, msg: "the command before the deploy failed: " + end.Reason}
+	return note(&failure{code: CodeCommandFailed, msg: "the command before the deploy failed: " + end.Reason})
 }
 
 // after is the stage of the command that runs once the new version is live. Nothing here

@@ -325,6 +325,9 @@ func (in restoreJobIn) Validate() error {
 	return nil
 }
 
+// tokenGap is the least time between two backups of a database that tokens ask for.
+const tokenGap = 10 * time.Minute
+
 type runOut struct {
 	Backup  int64  `json:"backup,omitempty"`
 	Restore int64  `json:"restore,omitempty"`
@@ -418,6 +421,15 @@ func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in RunIn) (Queue
 		}
 		if waiting > 0 {
 			return QueuedOut{}, actions.Conflict("a backup of this database that an API token asked for is waiting or running already")
+		}
+		// Counted by the jobs, so that a failed one counts, whenever it failed.
+		var recent int
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE kind = ? AND lock_key = ? AND json_extract(payload_json, '$.token') AND enqueued_at > ?`,
+			jobs.KindBackup, jobs.LockKey(info.ServiceID), jobs.FormatTime(d.Now().Add(-tokenGap))).Scan(&recent); err != nil {
+			return QueuedOut{}, err
+		}
+		if recent > 0 {
+			return QueuedOut{}, actions.Conflict("an API token may back up a database once in 10 minutes")
 		}
 	}
 	payload, _ := json.Marshal(jobPayload{Service: info.ServiceID, Token: token})

@@ -728,7 +728,7 @@ jobs:
         # Only packages that have integration-tagged tests; add new ones here.
         # internal/deploy: its Docker tests run first, alone and in order; the others in parts after them.
         run: |
-          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/...
+          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/siteops
           .github/scripts/split-tests.sh ./internal/deploy 4 integration
       - name: go test -race -tags integration, the kill -9 suite (plan 0004 step 10)
         # The real binary (built with the test hooks by internal/testbin) is killed with
@@ -1048,7 +1048,7 @@ jobs:
         # integration_m3b_test.go and its record tests are in these packages: the first RC run
         # records what the newest engine does (plan 0005 Revision 3).
         run: |
-          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/build/...
+          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/build/... ./internal/siteops
           .github/scripts/split-tests.sh ./internal/deploy 4 integration
       - name: go test -race -tags integration, the kill -9 suite
         run: go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock

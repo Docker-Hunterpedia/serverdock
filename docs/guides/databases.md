@@ -38,6 +38,6 @@ These files cannot be changed. After a lost master key, save the service's confi
 
 ## Backups from CI (API tokens)
 
-`backups.run` with an API token queues a backup, so a job can back up before every deploy. A token is refused only while a backup that a token asked for is already waiting or running for that database. These backups show the kind `token` and are kept apart from the scheduled and manual ones: the database's "keep" number applies to them on their own, so a job can never push out the others.
+`backups.run` with an API token queues a backup, so a job can back up before every deploy. A token is refused while a backup that a token asked for is already waiting or running for that database, and for 10 minutes after the last one it asked for, a failed one counted. These backups show the kind `token` and are kept apart from the scheduled and manual ones: the database's "keep" number applies to them on their own, so a job can never push out the others.
 
-Copies of a volume work the same way, with two limits. A token may only copy a volume that has a schedule, in the schedule's mode. A copy that stops the app is one attempt per volume in 6 hours, a failed one included, because each stops the app.
+Copies of a volume work the same way, 10 minutes apart, with two more limits. A token may only copy a volume that has a schedule, in the schedule's mode. A copy that stops the app is one attempt per volume in 6 hours, a failed one included, because each stops the app.
