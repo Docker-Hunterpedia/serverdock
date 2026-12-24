@@ -27,7 +27,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Volume backups.** Copy an app's volume on a schedule or by hand, encrypted and read back. You choose whether the app stops meanwhile. A restore fills a new volume beside the one in use; you switch to it, and back. For apps on this server only, for now. [Guide](docs/guides/volume-backups.md).
 - **Backups to a folder on this server or over SFTP,** besides S3, with up to 8 targets. A folder on another disk has to be allowed on the server with `--backup-root`.
 - **Upgrades to a new major version** for Postgres (17 to 18), MySQL (8.4 to 9.7) and Redis (7.4 to 8.8): check, try without downtime, upgrade, and a way back. The old volume is kept. [Guide](docs/guides/database-upgrades.md).
-- **A warning when a database accepts a wrong password** because of its own access rules.
+- **A warning when a database accepts a wrong password** because of its own access rules, checked after an upgrade or a switch of its volume.
 - **A connection pooler for Postgres** (PgBouncer), off until you switch it on. [Guide](docs/guides/databases.md#connection-pooler-for-postgres).
 - **Backups asked for with an API token** have their own "keep" number and never push out scheduled or manual ones. A token may ask 10 minutes apart; a volume copy that stops the app, once in 6 hours.
 

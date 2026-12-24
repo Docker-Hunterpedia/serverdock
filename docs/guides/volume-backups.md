@@ -105,7 +105,7 @@ Volumes made with driver options are not copied at all. ServerDock's own never h
 
 ServerDock never deletes a kept volume by itself. The page lists each with its age and, if known, its size. To remove one, choose **Delete** and type the app's name as shown (`project/service`).
 
-The volume of a database cannot be switched this way yet: restore a database from its own backup.
+A database's volume can be switched too, but restoring the database from its own backup is usually better. After an upgrade, use the [way back](database-upgrades.md#go-back) on the database's page.
 
 ## Copies asked for by a CI job
 
