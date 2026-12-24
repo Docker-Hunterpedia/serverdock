@@ -404,6 +404,7 @@ INSERT INTO "Ünusual Schema"."Ta ble" VALUES (1), (NULL);
 CREATE ROLE reader LOGIN PASSWORD 'reader-password';
 GRANT SELECT ON t TO reader;
 CREATE DATABASE other;
+REFRESH MATERIALIZED VIEW mv; -- a restore fills it again: make it current first
 `,
 		content: `
 SELECT 't', id, quote_nullable(s), n, encode(b, 'hex') FROM t ORDER BY id;
@@ -438,11 +439,12 @@ CREATE DEFINER='app'@'%' EVENT nightly ON SCHEDULE EVERY 1 DAY STARTS '2099-01-0
 CALL add_row('by the procedure');
 CREATE USER 'reader'@'%' IDENTIFIED BY 'reader-password';
 GRANT SELECT ON app.t TO 'reader'@'%';
+SET PERSIST max_execution_time = 60000;
 CREATE DATABASE other;
 `,
 		content: `
 SET information_schema_stats_expiry = 0;
-SELECT 't', id, QUOTE(s), n, HEX(b), at, d, f, j, MD5(big), LENGTH(big) FROM t ORDER BY id;
+SELECT 't', id, QUOTE(s), n, HEX(b), at, d, f, j, SHA2(big, 256), LENGTH(big) FROM t ORDER BY id;
 SELECT 'audit', at, what FROM audit ORDER BY at;
 SELECT 'next', table_name, auto_increment FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name;
 SELECT 'view', id, s FROM v ORDER BY id;
