@@ -413,16 +413,25 @@ func (p *Pooler) set(ctx context.Context, c actions.Call, in PoolerSetIn) (Poole
 	if err != nil {
 		return out, err
 	}
-	var memory sql.NullInt64
+	var memory, cpus sql.NullInt64
 	var image string
-	if err := p.d.DB.R.QueryRowContext(ctx, `SELECT memory_mb, image_ref FROM services WHERE id = ?`, id).Scan(&memory, &image); err != nil {
+	var noNewPrivileges bool
+	if err := p.d.DB.R.QueryRowContext(ctx, `SELECT memory_mb, cpus_milli, no_new_privileges, image_ref FROM services WHERE id = ?`, id).Scan(&memory, &cpus, &noNewPrivileges, &image); err != nil {
 		return out, err
 	}
 	fail := func(step string, err error) (PoolerSetOut, error) {
 		return PoolerSetOut{}, actions.Conflict("the pooler %s is not finished: %s failed: %s. Press Update pooler to try again", ref, step, userText(err))
 	}
-	if !memory.Valid || memory.Int64 == 0 {
-		if _, err := p.call(ctx, c, "services.set_resources", map[string]any{"service": ref, "memory_mb": PoolerMemoryMB, "no_new_privileges": true}, ""); err != nil {
+	// A memory limit somebody chose stays; no-new-privileges is always on.
+	if !memory.Valid || memory.Int64 == 0 || !noNewPrivileges {
+		limits := map[string]any{"service": ref, "memory_mb": PoolerMemoryMB, "no_new_privileges": true}
+		if memory.Int64 > 0 {
+			limits["memory_mb"] = memory.Int64
+		}
+		if cpus.Int64 > 0 {
+			limits["cpus_milli"] = cpus.Int64
+		}
+		if _, err := p.call(ctx, c, "services.set_resources", limits, ""); err != nil {
 			return fail("setting its memory limit", err)
 		}
 	}
@@ -487,6 +496,7 @@ func (p *Pooler) ensureService(ctx context.Context, c actions.Call, x pooled, se
 		find := func() error {
 			return p.d.DB.R.QueryRowContext(ctx, `SELECT s.id, s.image_ref, s.env_version_id IS NOT NULL OR s.file_version_id IS NOT NULL OR s.command_json IS NOT NULL
 				OR s.before_deploy_json IS NOT NULL OR s.after_deploy_json IS NOT NULL
+				OR s.container_port IS NOT NULL OR s.public_port IS NOT NULL OR EXISTS(SELECT 1 FROM domains m WHERE m.service_id = s.id)
 				OR EXISTS(SELECT 1 FROM deploys d WHERE d.service_id = s.id) OR EXISTS(SELECT 1 FROM git_sources g WHERE g.service_id = s.id)
 				OR EXISTS(SELECT 1 FROM service_volumes v WHERE v.service_id = s.id)
 				FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, x.project, x.poolerName()).Scan(&id, &image, &used)

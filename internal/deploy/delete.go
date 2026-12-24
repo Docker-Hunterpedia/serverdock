@@ -347,7 +347,7 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 				return fail("what belongs to the service could not be read: " + agent.CleanText(err.Error(), 160))
 			}
 			for _, id := range first {
-				if err := r.removeFirst(ctx, id); err != nil {
+				if err := r.removeFirst(ctx, p.Service, id); err != nil {
 					return fail("what belongs to the service could not be removed: " + agent.CleanText(err.Error(), 160))
 				}
 			}
@@ -469,13 +469,13 @@ const firstLockBound = 10 * time.Minute
 // job: it needs no other worker. It takes the same steps in the same order, but no volumes
 // (they are kept) and never the project, which still has the job's own service. Every step
 // can be run again, so a delete that was cut off is finished by the next one.
-func (r *Runner) removeFirst(ctx context.Context, service int64) error {
+func (r *Runner) removeFirst(ctx context.Context, held, service int64) error {
 	// Queued work of it must not start; running work is waited for under its lock.
-	if err := r.cfg.Jobs.CancelServiceWork(ctx, service); err != nil {
+	if err := r.cfg.CancelWork(ctx, service); err != nil {
 		return errors.New("its jobs could not be cancelled")
 	}
 	lctx, lcancel := context.WithTimeout(ctx, firstLockBound)
-	unlock, err := r.cfg.Locks.Lock(lctx, service)
+	unlock, err := r.cfg.Locks.LockAfter(lctx, held, service)
 	lcancel()
 	if err != nil {
 		return errors.New("it is busy")

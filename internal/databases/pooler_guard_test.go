@@ -76,10 +76,6 @@ func TestPoolerIsChangedByItsCardOnly(t *testing.T) {
 		t.Errorf("another service: %v", err)
 	}
 	g.set(t, map[string]any{"service": "shop/db", "mode": "session"})
-	// A version of the pooler's own repository may be promoted onto it.
-	if r := repository(PoolerImage); r != "edoburu/pgbouncer" || repository("docker.io/edoburu/pgbouncer:v1") != r || repository("nginx:1") == r {
-		t.Errorf("%q", repository(PoolerImage))
-	}
 	if err := g.p.guard(context.Background(), "services.deploy", nil); err != nil {
 		t.Errorf("an allowed action: %v", err)
 	}
@@ -204,4 +200,72 @@ func TestPoolSizeIsAtMostAThirdOfMaxConnections(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 	g.set(t, map[string]any{"service": "shop/db", "pool_size": 33})
+}
+
+// What would give the database's secret to another program, or Postgres to the world.
+func TestPoolerRefusesAnotherImageAndAPublicPort(t *testing.T) {
+	g := newPoolRig(t)
+	g.set(t, map[string]any{"service": "shop/db"})
+	ctx := context.Background()
+	refused := func(name string, in any) bool {
+		err := g.p.guard(ctx, name, in)
+		return err != nil && strings.Contains(err.Error(), "Connection pooler card")
+	}
+	for name, in := range map[string]map[string]any{
+		"services.deploy":          {"service": "shop/db-pool", "image_ref": "edoburu/pgbouncer:1.15.0"},
+		"services.set_public_port": {"service": "shop/db-pool", "port": 6000},
+		"services.not_decided_yet": {"service": "shop/db-pool"},
+	} {
+		if !refused(name, in) {
+			t.Errorf("%s is not refused", name)
+		}
+	}
+	for _, name := range []string{"services.deploy", "services.redeploy", "services.run_command"} {
+		if err := g.p.guard(ctx, name, map[string]any{"service": "shop/db-pool"}); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := g.p.guard(ctx, "services.rollback", map[string]any{"service": "shop/db-pool", "to": 1}); err != nil {
+		t.Errorf("rollback: %v", err)
+	}
+	if _, err := g.call(admin(), "services.deploy", map[string]any{"service": "shop/db-pool", "image_ref": "edoburu/pgbouncer:1.15.0"}); err == nil {
+		t.Error("an old image was accepted")
+	}
+	// A promote brings the exact image only, not another of the same repository.
+	number := 0
+	live := func(image string) {
+		t.Helper()
+		number++
+		g.exec(t, `INSERT INTO deploys(id, service_id, number, kind, status, snapshot_json, actor_kind, actor_id, created_at)
+			SELECT ?, id, ?, 'deploy', 'succeeded', json_object('image_ref', ?), 'user', '1', 'x' FROM services WHERE name = 'web'`, 100+number, number, image)
+		g.exec(t, `UPDATE services SET active_deploy_id = ? WHERE name = 'web'`, 100+number)
+	}
+	in := map[string]any{"from": "shop/web", "to": "shop/db-pool"}
+	live("edoburu/pgbouncer:1.15.0")
+	if !refused("services.promote", in) {
+		t.Error("an older image of the repository was promoted")
+	}
+	live(PoolerImage)
+	if refused("services.promote", in) {
+		t.Error("the pinned image is refused")
+	}
+}
+
+// no-new-privileges comes back with "Update pooler", and chosen limits stay.
+func TestPoolerUpdateTurnsNoNewPrivilegesOn(t *testing.T) {
+	g := newPoolRig(t)
+	ref := map[string]any{"service": "shop/db"}
+	g.set(t, ref)
+	if _, err := g.call(admin(), "services.set_resources", map[string]any{"service": "shop/db-pool", "memory_mb": 128, "no_new_privileges": false}); err != nil {
+		t.Fatal(err)
+	}
+	g.set(t, ref)
+	var memory int
+	var on bool
+	if err := g.st.R.QueryRow(`SELECT memory_mb, no_new_privileges FROM services WHERE name = 'db-pool'`).Scan(&memory, &on); err != nil {
+		t.Fatal(err)
+	}
+	if !on || memory != 128 {
+		t.Errorf("no_new_privileges %v, memory %d", on, memory)
+	}
 }
