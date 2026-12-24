@@ -516,7 +516,7 @@ SET ROLE low;
 CREATE FUNCTION public.chk(a int) RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN IF (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) THEN CREATE ROLE evil SUPERUSER; END IF; RETURN true; END $$;
 CREATE TABLE lowt (a int CHECK (public.chk(a))); INSERT INTO lowt VALUES (1);`)
 		check := d.check()
-		if p := strings.Join(strs(check["problems"]), "\n"); !strings.Contains(p, "chk(integer) (owner low)") {
+		if p := strings.Join(strs(check["problems"]), "\n"); !strings.Contains(p, "the role low owns function public.chk(integer), table public.lowt") {
 			t.Fatalf("the problems: %q", p)
 		}
 		losses := strings.Join(strs(check["losses"]), "\n")
@@ -529,7 +529,7 @@ CREATE TABLE lowt (a int CHECK (public.chk(a))); INSERT INTO lowt VALUES (1);`)
 			t.Errorf("queued in spite of the problem: %d", code)
 		}
 		// Once its owner is the database's user it is compared and loaded like the rest.
-		d.run(`ALTER FUNCTION public.chk(int) OWNER TO app;`)
+		d.run(`ALTER FUNCTION public.chk(int) OWNER TO app; ALTER TABLE public.lowt OWNER TO app;`)
 		if p := strs(d.check()["problems"]); len(p) != 0 {
 			t.Errorf("still blocked: %v", p)
 		}
