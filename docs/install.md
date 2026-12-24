@@ -136,6 +136,8 @@ sudo serverdock upgrade --version X.Y.Z --downgrade-to X.Y.Z
 
 It refuses while the database is newer than the target version.
 
+An older version or database may not know which apps are "Only these" or "Only through Cloudflare": they can then be open to everyone, also on enrolled servers. `state restore` and `upgrade --downgrade-to` list them and ask you to type `open`; `--yes` does not answer that.
+
 An older database does not know what was made since. At the next start ServerDock removes the containers and networks of those apps, on enrolled servers too, but keeps their volumes. An older version can also give a new app the id of one of them, so that it starts on that volume. Before you create anything, look at `docker volume ls --filter dangling=true --filter label=serverdock.service` on each server, and copy or remove those volumes. The list can also hold the volume of an app that is only stopped.
 
 ## Master key recovery

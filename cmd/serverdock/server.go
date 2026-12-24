@@ -56,6 +56,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/registry"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/reqlog"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
@@ -910,6 +911,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	github.RegisterActions(reg, builds.github)
 	// ShieldDock (plan 0015 Phase 1): host checks, the panel IP allowlist, alert episodes.
 	shieldDeps := newShield(ctx, &cfg, st, auditLog, log, shieldNotifier(alertEngine))
+	var guardSync atomic.Pointer[deploy.GuardDeps] // plan 0040, set below
+	shieldDeps.AppProtection = func(ctx context.Context) string {
+		if g := guardSync.Load(); g != nil {
+			return g.AppProtection(ctx)
+		}
+		return "not_available"
+	}
 	shield.Register(reg, shieldDeps)
 	// The daily digest (plan 0018 N-2) rides the housekeeping job: no timer of its own.
 	maint.shieldDigest = shieldDigestTask(shieldDeps, alertEngine)
@@ -1023,8 +1031,6 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if mgr != nil {
 		caPEM = mgr.CAPEM
 	}
-	// Set below, once the guard's dependencies exist (plan 0040).
-	var guardSync atomic.Pointer[deploy.GuardDeps]
 	ss := deploy.NewServerSync(deploy.SyncConfig{DNS: dnsSide, DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
 		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService,
 		Domains: domStore, ACME: domainACME(st, cfg), PanelHosts: func() []string { return cfg.PanelHosts }, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
@@ -1128,12 +1134,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Plan 0040: each registers nothing until its track fills it.
 	guardDeps := &deploy.GuardDeps{DB: st, Box: box, Data: cfg.Data, Log: log, Routes: routes, Servers: ss, Ops: opsClient,
 		Live: liveLogs, Jobs: sched, Alerts: alertEngine, Outbound: notifyPolicy(st, docker)}
+	guardDeps.Episodes, guardDeps.Run = shieldDeps.Episodes, inv
+	shieldDeps.Access.OnRefused(func(ctx context.Context) { go guardDeps.ApplyConsoleRequests(context.WithoutCancel(ctx)) })
 	guardSync.Store(guardDeps)
 	dailyHK.Guard = guardDeps
 	deploy.RegisterGuardActions(reg, guardDeps)
 	deploy.RegisterRequestActions(reg, guardDeps)
 	deploy.RegisterNetdataActions(reg, guardDeps)
-	cfanalytics.Register(reg, cfanalytics.Deps{DB: st, Box: box, Log: log})
+	cfanalytics.Register(reg, cfanalytics.Deps{DB: st, Box: box, Log: log,
+		HidePath: func(p string) string { return reqlog.HidePath(p, nil, false) }})
 	collector = metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
 		OnRollup: withGuardRead(rollupHook(alertEngine, engine, cfg.Data), guardDeps)})
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})

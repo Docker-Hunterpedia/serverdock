@@ -76,7 +76,8 @@ func (b *guardBox) handler(op string) agent.Handler {
 type guardPx struct {
 	*fakeDomProxy
 	*guardBox
-	missing bool // the agent serves no guard op
+	missing bool   // the agent serves no guard op
+	onPut   func() // called when a policy is put
 }
 
 func (p *guardPx) ProxyApplyArgs(ctx context.Context, a agentops.ApplyArgs) (agentops.ApplyResult, error) {
@@ -87,6 +88,9 @@ func (p *guardPx) ProxyApplyArgs(ctx context.Context, a agentops.ApplyArgs) (age
 func (p *guardPx) GuardCall(ctx context.Context, op string, args, dst any) error {
 	if p.missing {
 		return &agent.OpError{Code: agent.CodeInvalid, Msg: `unknown op "` + op + `"`}
+	}
+	if op == agent.OpGuardPut && p.onPut != nil {
+		p.onPut()
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {

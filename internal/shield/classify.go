@@ -91,6 +91,7 @@ type Settings struct {
 	Allowlist   AllowlistState
 	HooksStrict bool
 	Delivery    DeliveryState
+	Guard       GuardView
 }
 
 // Verdict is the answer of Classify.
@@ -117,6 +118,7 @@ var rules = map[string]rule{
 	"Allowlist":   ruleAllowlist,
 	"HooksStrict": ruleHooksStrict,
 	"Delivery":    ruleDelivery,
+	"Guard":       ruleGuard,
 }
 
 // Classify compares stored with proposed.

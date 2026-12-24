@@ -30,6 +30,7 @@ func TestMemberListAgainstTheRegistry(t *testing.T) {
 	inputs := map[string]string{
 		"logs.live": `{"service":"p/x"}`, "logs.search": `{"query":"q"}`,
 		"metrics.service": `{"service":"p/x"}`, "services.versions": `{"service":"p/x"}`,
+		"requests.search": `{"service":"p/x"}`, "requests.trace": `{"id":"0123456789abcdef0123456789abcdef"}`,
 	}
 	ctx := context.Background()
 	fresh := f.clk.Now().Add(5 * time.Minute)
