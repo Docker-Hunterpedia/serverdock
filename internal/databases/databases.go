@@ -14,7 +14,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -56,7 +58,7 @@ var templates = map[string]Template{
 	MySQL: {Engine: MySQL, Image: "mysql:8.4.6", Port: 3306, DataDir: "/var/lib/mysql",
 		UserVar: "MYSQL_USER", PassVar: "MYSQL_PASSWORD", DBVar: "MYSQL_DATABASE", RootVar: "MYSQL_ROOT_PASSWORD", Scheme: "mysql", FixedUsr: "app"},
 	Redis: {Engine: Redis, Image: "redis:7.4.5-alpine", Port: 6379, DataDir: "/data", PassVar: "REDIS_PASSWORD", Scheme: "redis",
-		Command: []string{"redis-server", "--requirepass", "$(REDIS_PASSWORD)", "--appendonly", "no"}},
+		Command: deploy.RedisCommand},
 	// --auth is in the command because the image adds it only when both variables are set.
 	// The user is made in the admin database.
 	MongoDB: {Engine: MongoDB, Image: "mongo:8.0.40", Port: 27017, DataDir: "/data/db",
@@ -67,6 +69,9 @@ var templates = map[string]Template{
 	ClickHouse: {Engine: ClickHouse, Image: "clickhouse/clickhouse-server:26.8.73-alpine", Port: 9000, DataDir: "/var/lib/clickhouse",
 		UserVar: "CLICKHOUSE_USER", PassVar: "CLICKHOUSE_PASSWORD", Scheme: "clickhouse", FixedUsr: "app"},
 }
+
+// Engines are the engines that have a template.
+func Engines() []string { return slices.Sorted(maps.Keys(templates)) }
 
 // TemplateFor returns an engine's template.
 func TemplateFor(engine string) (Template, bool) { t, ok := templates[engine]; return t, ok }
@@ -103,6 +108,10 @@ func (in CreateIn) Validate() error {
 	if in.DBName != "" {
 		if in.Engine == Redis {
 			return errors.New("db_name: redis has no named databases")
+		}
+		// MongoDB's own: users and the server's records live there.
+		if in.Engine == MongoDB && (in.DBName == "admin" || in.DBName == "config" || in.DBName == "local") {
+			return errors.New("db_name: admin, config and local are MongoDB's own")
 		}
 		if !dbNameRe().MatchString(in.DBName) {
 			return errors.New("db_name: a lowercase letter, then lowercase letters, digits and _ (31 at most)")
@@ -271,8 +280,8 @@ func (d Deps) create(ctx context.Context, c actions.Call, in CreateIn) (CreateOu
 	if _, err := d.call(ctx, c, "services.set_resources", resources); err != nil {
 		return fail("setting no-new-privileges and the memory limit", err)
 	}
-	if in.Engine == ClickHouse {
-		if _, err := d.call(ctx, c, "services.files_set", map[string]any{"service": ref, "base_version": 0, "files": clickhouseFiles()}); err != nil {
+	if files := deploy.DatabaseSettingsFiles(in.Engine); files != nil {
+		if _, err := d.call(ctx, c, "services.files_set", map[string]any{"service": ref, "base_version": 0, "files": files}); err != nil {
 			return fail("writing its settings", err)
 		}
 	}

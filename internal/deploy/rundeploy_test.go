@@ -52,7 +52,8 @@ type fcont struct {
 // way to call: RunnerOps does not have it), and is the allocator's Lister.
 type fakeOps struct {
 	dbAsked    []agentops.DBReadyArgs // plan 0042
-	dbNotReady int                    // how many times db_ready says no first
+	dbRefused  bool
+	dbNotReady int // how many times db_ready says no first
 	fakeTasks
 	mu          sync.Mutex
 	calls       []string
@@ -1877,6 +1878,9 @@ func (f *fakeOps) DBReady(ctx context.Context, a agentops.DBReadyArgs) (agentops
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.dbAsked = append(f.dbAsked, a)
+	if f.dbRefused {
+		return agentops.DBReadyResult{Refused: true, Detail: "the database does not accept the password of its variables"}, nil
+	}
 	if f.dbNotReady > 0 {
 		f.dbNotReady--
 		return agentops.DBReadyResult{Detail: "the database does not answer on the network yet"}, nil

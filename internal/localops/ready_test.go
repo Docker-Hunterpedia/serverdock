@@ -15,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 )
 
 const instance = "0123456789abcdef0123456789abcdef"
@@ -110,6 +111,35 @@ func TestReadyMongoDB(t *testing.T) {
 	open = true
 	if r, err := ask(t, d, "mongodb", 7); err != nil || !r.Ready || len(f.argv) != 1 || f.argv[0][0] != "mongosh" {
 		t.Fatal(r, err, f.argv)
+	}
+	// It signs in, with the variables of the container: a ping alone passed a database
+	// whose user was never made.
+	script := f.argv[0][len(f.argv[0])-1]
+	if !strings.Contains(script, "c.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD)") {
+		t.Fatal(f.argv)
+	}
+	f.code, f.out, f.errOut = 1, "", "MongoServerError: Authentication failed."
+	if r, err := ask(t, d, "mongodb", 7); err != nil || r.Ready || !r.Refused || !strings.Contains(r.Detail, "does not accept the password") {
+		t.Fatal(r, err)
+	}
+	f.errOut = "MongoNetworkError: connection closed"
+	if r, err := ask(t, d, "mongodb", 7); err != nil || r.Ready || r.Refused {
+		t.Fatal(r, err)
+	}
+}
+
+// Every engine with a template has a question of its own.
+func TestReadyAsksEveryEngine(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	dial := func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+	}
+	for _, engine := range databases.Engines() {
+		f := &fake{info: owned(), out: "1\n"}
+		if _, err := ask(t, Deps{Docker: f, Instance: instance, Dial: dial}, engine, 7); err != nil || len(f.argv) == 0 {
+			t.Error(engine, "is not asked:", err)
+		}
 	}
 }
 

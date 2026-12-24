@@ -6,8 +6,10 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // What this server is, as far as MongoDB and ClickHouse care (plan 0042). It is read when
@@ -143,12 +145,9 @@ func (d Deps) sumCheck(ctx context.Context, h Host, engine string) (refused, war
 		return "", "", err
 	}
 	limit := memoryRules[engine].limit
-	if sum+limit <= h.TotalMB-sumReserveMB {
+	text := sumText(sum+limit, h.TotalMB, without)
+	if text == "" {
 		return "", "", nil
-	}
-	text := fmt.Sprintf("The memory limits of the databases would add up to %d MiB, on a server with %d MiB of which %d stay free for everything else.", sum+limit, h.TotalMB, sumReserveMB)
-	if len(without) > 0 {
-		text += " Not counted, having no limit: " + strings.Join(without, ", ") + "."
 	}
 	if limit > 0 {
 		return text, "", nil
@@ -193,32 +192,70 @@ func (d Deps) engines() []EngineOffer {
 	return add(out, ClickHouse, "", templates[ClickHouse].Image, clickhouseLicence)
 }
 
-// clickhouseFiles are the two settings files of a new ClickHouse: the ports nobody uses are
-// closed, and it is set as its maker advises for under 16 GB (measured in step C1).
-func clickhouseFiles() []map[string]any {
-	return []map[string]any{
-		{"path": "/etc/clickhouse-server/config.d/serverdock.xml", "secret": false, "content": `<clickhouse>
-  <mysql_port remove="1"/>
-  <postgresql_port remove="1"/>
-  <interserver_http_port remove="1"/>
-  <mark_cache_size>268435456</mark_cache_size>
-  <asynchronous_metric_log remove="1"/>
-  <metric_log remove="1"/>
-  <text_log remove="1"/>
-  <trace_log remove="1"/>
-</clickhouse>
-`},
-		{"path": "/etc/clickhouse-server/users.d/serverdock.xml", "secret": false, "content": `<clickhouse>
-  <profiles>
-    <default>
-      <max_threads>1</max_threads>
-      <max_block_size>8192</max_block_size>
-      <max_download_threads>1</max_download_threads>
-      <input_format_parallel_parsing>0</input_format_parallel_parsing>
-      <output_format_parallel_formatting>0</output_format_parallel_formatting>
-    </default>
-  </profiles>
-</clickhouse>
-`},
+// CloneCheck judges a clone of a project: the copy's databases run beside the originals. It
+// refuses MongoDB and ClickHouse where this server's kernel or memory would not take them,
+// as databases.create does.
+func CloneCheck(db *store.Store, host func() Host) func(ctx context.Context, project int64) error {
+	if host == nil {
+		host = ThisHost
 	}
+	d := Deps{DB: db}
+	return func(ctx context.Context, project int64) error {
+		rows, err := db.R.QueryContext(ctx, `SELECT COALESCE(x.engine, ''), s.image_ref, COALESCE(s.memory_mb, 0) FROM services s
+			LEFT JOIN databases x ON x.service_id = s.id
+			WHERE s.project_id = ? AND (x.service_id IS NOT NULL OR s.id IN (SELECT service_id FROM db_poolers))`, project)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		h := host()
+		var added int64
+		special := false
+		for rows.Next() {
+			var engine, image string
+			var mb int64
+			if err := rows.Scan(&engine, &image, &mb); err != nil {
+				return err
+			}
+			added += mb
+			if _, ok := memoryRules[engine]; !ok {
+				continue
+			}
+			special = true
+			version := ""
+			if v, _ := ImageVersion(engine, image); engine == MongoDB && v == mongo7Version {
+				if checks.MongoDBKernel(h.Kernel) != checks.MongoKernelBroken {
+					// A 7.0 made before this kernel: it runs, so its copy does.
+					continue
+				}
+				version = mongo7Version
+			}
+			if refused, _ := h.offer(engine, version); refused != "" {
+				return actions.Conflict("%s", refused)
+			}
+		}
+		if err := rows.Err(); err != nil || !special || h.TotalMB == 0 {
+			return err
+		}
+		sum, without, err := d.limits(ctx)
+		if err != nil {
+			return err
+		}
+		if refused := sumText(sum+added, h.TotalMB, without); refused != "" {
+			return actions.Conflict("%s", refused)
+		}
+		return nil
+	}
+}
+
+// sumText is the refusal of memory limits that add up to sum, "" when they fit.
+func sumText(sum, total int64, without []string) string {
+	if sum <= total-sumReserveMB {
+		return ""
+	}
+	text := fmt.Sprintf("The memory limits of the databases would add up to %d MiB, on a server with %d MiB of which %d stay free for everything else.", sum, total, sumReserveMB)
+	if len(without) > 0 {
+		text += " Not counted, having no limit: " + strings.Join(without, ", ") + "."
+	}
+	return text
 }

@@ -357,7 +357,7 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 	}
 	rawN := rawCount.n
 	if code != 0 {
-		return nil, opErr(agent.CodeDocker, "the dump command failed (exit %d): %s", code, execText(stderr.String()))
+		return nil, opErr(agent.CodeDocker, "the dump command failed (%s): %s", exitText(code), execText(stderr.String()))
 	}
 	if rawN == 0 {
 		return nil, opErr(agent.CodeDocker, "the dump command wrote nothing: %s", execText(stderr.String()))
@@ -562,10 +562,10 @@ func (h *handlers) restoreInto(ctx context.Context, a BackupArgs, key []byte, li
 		return nil, h.fail(ctx, "exec_inspect", err)
 	}
 	if code != 0 && !live {
-		return nil, opErr(agent.CodeDocker, "the restore command failed (exit %d)", code)
+		return nil, opErr(agent.CodeDocker, "the restore command failed (%s)", exitText(code))
 	}
 	if code != 0 {
-		return nil, opErr(agent.CodeDocker, "the restore command failed (exit %d): %s", code, execText(stderr.String()))
+		return nil, opErr(agent.CodeDocker, "the restore command failed (%s): %s", exitText(code), execText(stderr.String()))
 	}
 	return BackupResult{DumpBytes: dump.n, DumpSHA256: a.DumpSHA256, RawBytes: counted.n}, nil
 }
@@ -610,9 +610,9 @@ func (h *handlers) restoreClickHouse(ctx context.Context, a BackupArgs, in io.Re
 	}
 	failed := func(what string, code int, stderr string) error {
 		if !live {
-			return opErr(agent.CodeDocker, "%s (exit %d)", what, code)
+			return opErr(agent.CodeDocker, "%s (%s)", what, exitText(code))
 		}
-		return opErr(agent.CodeDocker, "%s (exit %d): %s", what, code, execText(stderr))
+		return opErr(agent.CodeDocker, "%s (%s): %s", what, exitText(code), execText(stderr))
 	}
 	out := &firstBytes{max: 1024}
 	code, stderr, err := exec(nil, out, []string{"df", "-Pk", clickhouseDir}, nil)
@@ -623,7 +623,9 @@ func (h *handlers) restoreClickHouse(ctx context.Context, a BackupArgs, in io.Re
 	if code != 0 || !ok {
 		return nil, failed("the free disk space cannot be read, so nothing was restored", code, stderr)
 	}
-	if need := a.RawBytes + clickhouseSpare; free < need {
+	// Twice the backup's size: the file, and the data restored from it beside it (a
+	// ClickHouse backup holds the parts as they are on disk, so both are that size).
+	if need := 2*a.RawBytes + clickhouseSpare; free < need {
 		return nil, opErr(agent.CodeDiskFull, "not enough free disk space: the restore needs %d MB and %d MB are free", need>>20, free>>20)
 	}
 	if code, stderr, err = exec(nil, io.Discard, []string{"install", "-d", "-o", "clickhouse", "-g", "clickhouse", clickhouseDir + "/backups"}, nil); err != nil {
@@ -742,4 +744,13 @@ func (c *Client) backupOp(ctx context.Context, op string, a BackupArgs) (BackupR
 		return BackupResult{}, bad(op, "bad sizes or digest")
 	}
 	return r, nil
+}
+
+// exitText says how a command ended. 137 is SIGKILL, which in a container with a memory limit
+// is nearly always that limit, and the program printed nothing about it.
+func exitText(code int) string {
+	if code == 137 {
+		return "exit 137, killed, probably at its memory limit"
+	}
+	return "exit " + strconv.Itoa(code)
 }

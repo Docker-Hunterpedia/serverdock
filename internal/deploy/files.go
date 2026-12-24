@@ -39,7 +39,7 @@ type FileMount = agentops.FileMount
 
 // FilesLostMessage is why a deploy of a service whose files were lost with the master key
 // is refused (admin reset --forget-app-secrets).
-const FilesLostMessage = "Its config files were lost with the master key; save them again before deploying"
+const FilesLostMessage = "Its config files were lost with the master key; save them again before deploying (a managed database: save an empty list, and ServerDock writes its own)"
 
 // fileAAD is the secretbox AAD of one file version.
 func fileAAD(service int64, version int) string {
@@ -374,6 +374,17 @@ func (d *svcDeps) filesSet(ctx context.Context, c actions.Call, in FilesSetIn) (
 		if err := d.bindGate(ctx, tx, c, st.id); err != nil { // a file can change what the program does with the host's files
 			return err
 		}
+		// Plan 0042: a database's settings files hold who may sign in and what it sends out.
+		files := in.Files
+		if engine, err := databaseEngine(ctx, tx, st.id); err != nil {
+			return err
+		} else if engine != "" {
+			own, ok := databaseFiles(engine, files, st.lost)
+			if !ok {
+				return actions.Conflict("the config files of a managed database cannot be changed")
+			}
+			files = own
+		}
 		if in.BaseVersion != st.curNumber {
 			return actions.Conflict("the config files were changed since you opened them; reload")
 		}
@@ -383,7 +394,7 @@ func (d *svcDeps) filesSet(ctx context.Context, c actions.Call, in FilesSetIn) (
 				return err
 			}
 		}
-		next, err := resolveKeptFiles(in.Files, cur)
+		next, err := resolveKeptFiles(files, cur)
 		if err != nil {
 			return err
 		}

@@ -5,20 +5,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
 
-// Every engine with a template has a dump and a restore, and no password is in an argument.
-func TestDumpSpecOfEveryEngine(t *testing.T) {
+// Every engine with a template is wired all the way: a fifth one fails here until it is.
+func TestEveryEngineIsWired(t *testing.T) {
 	const pw = "pw-sentinel-8c1f"
-	engines := 0
-	for _, engine := range []string{databases.Postgres, databases.MySQL, databases.Redis, databases.MongoDB, databases.ClickHouse} {
-		tm, ok := databases.TemplateFor(engine)
-		if !ok {
-			t.Fatal(engine)
+	for _, engine := range databases.Engines() {
+		tm, _ := databases.TemplateFor(engine)
+		env := map[string]string{tm.PassVar: pw}
+		if tm.RootVar != "" {
+			env[tm.RootVar] = pw
 		}
-		engines++
-		env := map[string]string{tm.PassVar: pw, tm.RootVar: pw}
 		p := prepared{info: databases.Info{Engine: engine, User: "app", DBName: "app"}, env: env}
 		for _, restore := range []bool{false, true} {
 			s, err := dumpSpec(p, restore)
@@ -28,19 +28,33 @@ func TestDumpSpecOfEveryEngine(t *testing.T) {
 			if !slices.ContainsFunc(s.Env, func(e string) bool { return strings.HasSuffix(e, "="+pw) }) {
 				t.Error(engine, restore, "the password is not in the environment")
 			}
-			if strings.Contains(strings.Join(s.Cmd, " "), pw) {
+			if strings.Contains(strings.Join(append(s.Cmd, s.SizeCmd...), " "), pw) {
 				t.Error(engine, restore, "the password is in the argument list")
 			}
 			if len(s.Cmd) == 0 && !(engine == databases.Redis && restore) {
 				t.Error(engine, restore, "has no command")
 			}
+			if !restore && len(s.SizeCmd) == 0 {
+				t.Error(engine, "has no question for its size")
+			}
 		}
-		if testMemoryMB(engine, 1) < databases.MemoryLimitMB(engine) {
-			t.Error(engine, "is tested in less memory than it runs in")
+		// 256 is what an engine without a case of its own gets.
+		if mem := testMemoryMB(engine, 1<<30); mem < databases.MemoryLimitMB(engine) || mem == 256 && engine != databases.Postgres {
+			t.Error(engine, "has no memory limit of its own for a restore test")
 		}
-	}
-	if engines != 5 {
-		t.Fatal(engines)
+		if _, ok := databases.ImageVersion(engine, tm.Image); !ok {
+			t.Error(engine, "has no version for its image")
+		}
+		ready := agentops.DBReadyArgs{Container: strings.Repeat("a", 64), Service: 1, Engine: engine}
+		if err := ready.Check(); err != nil {
+			t.Error(engine, "is not known to the database ops:", err)
+		}
+		if len(deploy.DatabasePasswords(engine)) == 0 || deploy.CheckDatabaseEnv(engine, nil) == nil {
+			t.Error(engine, "has no password rule")
+		}
+		if err := deploy.CheckDatabaseEnv(engine, env); err != nil {
+			t.Error(engine, err)
+		}
 	}
 }
 

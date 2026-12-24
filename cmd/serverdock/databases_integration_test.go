@@ -158,11 +158,13 @@ func TestIntegrationDocumentAndColumnDatabases(t *testing.T) {
 	// password is read from the container's environment, never an argument.
 	engines := []struct {
 		engine, name, passVar string
+		tooLittle             int    // MB under which a restore cannot run
+		ping                  string // answers without any data
 		client                func(container, script string, env ...string) (string, error)
 		write                 func(n int) string
 		count, drop           string
 	}{
-		{"mongodb", "docs", "MONGO_INITDB_ROOT_PASSWORD",
+		{"mongodb", "docs", "MONGO_INITDB_ROOT_PASSWORD", 110, `print("ok")`,
 			func(c, script string, env ...string) (string, error) {
 				argv := []string{"exec"}
 				for _, e := range env {
@@ -176,7 +178,7 @@ func TestIntegrationDocumentAndColumnDatabases(t *testing.T) {
 				return `d.items.drop(); for (let i = 0; i < ` + strconv.Itoa(n) + `; i++) d.items.insertOne({i}); print("ok")`
 			},
 			`print(d.items.countDocuments())`, `d.items.drop(); print("ok")`},
-		{"clickhouse", "columns", "CLICKHOUSE_PASSWORD",
+		{"clickhouse", "columns", "CLICKHOUSE_PASSWORD", 110, "SELECT 1",
 			func(c, script string, env ...string) (string, error) {
 				argv := []string{"exec"}
 				for _, e := range env {
@@ -220,6 +222,20 @@ func TestIntegrationDocumentAndColumnDatabases(t *testing.T) {
 
 		// The `app` database of ClickHouse is there: the health gate made it.
 		run(e.write(1000))
+		inside := func(script string) string {
+			out, _ := exec.Command("docker", "exec", c, "sh", "-c", script).CombinedOutput()
+			return string(out)
+		}
+		if e.engine == "clickhouse" {
+			if got := run("SYSTEM FLUSH LOGS; SELECT count() FROM system.tables WHERE database = 'system' AND name IN ('part_log', 'query_metric_log', 'text_log', 'trace_log', 'metric_log', 'error_log', 'processors_profile_log')"); got != "0" {
+				t.Errorf("%s: logs that were to be off: %s", ref, got)
+			}
+			if got := inside(`grep -A8 '<send_crash_reports>' /var/lib/clickhouse/preprocessed_configs/config.xml; grep -c '<Trace>\|<Debug>' /var/log/clickhouse-server/clickhouse-server.log`); !strings.Contains(got, "<enabled>false</enabled>") || !strings.HasSuffix(strings.TrimSpace(got), "\n0") {
+				t.Errorf("%s: reports and log level: %s", ref, got)
+			}
+		} else if got := inside(`mongosh --quiet --nodb --eval 'print(JSON.stringify(config.get("updateURL")))'`); strings.TrimSpace(got) != `""` {
+			t.Errorf("%s: the shell asks for updates: %s", ref, got)
+		}
 		if out, err := e.client(c, e.count, e.passVar+"=not-the-password"); err == nil {
 			t.Errorf("%s: a wrong password was accepted: %s", ref, out)
 		}
@@ -248,6 +264,7 @@ func TestIntegrationDocumentAndColumnDatabases(t *testing.T) {
 		}
 
 		// The variable changes and the database does not: ServerDock's own backup fails.
+		old := r.must("services.env_reveal", "", map[string]any{"service": ref, "name": e.passVar})["value"].(string)
 		env := r.must("services.env_get", "", map[string]any{"service": ref})
 		vars := func(password string) []any {
 			var out []any
@@ -279,16 +296,94 @@ func TestIntegrationDocumentAndColumnDatabases(t *testing.T) {
 		if ok := r.newest(ref, "backups"); ok["state"] != "verified" {
 			t.Errorf("%s: a backup before the deploy: %v", ref, ok)
 		}
-		// Deployed, MongoDB keeps the password of its first start, so ServerDock's backup is
-		// refused. ClickHouse reads the variable at every start.
-		r.must("services.deploy", "", map[string]any{"service": ref})
-		r.settled()
-		r.must("backups.run", "", map[string]any{"service": ref})
-		want := map[string]string{"mongodb": "failed", "clickhouse": "verified"}[e.engine]
-		if got := r.newest(ref, "backups"); got["state"] != want {
-			t.Errorf("%s: a backup after the deploy: %v", ref, got)
+		// The change cut halfway. ClickHouse reads the variable at every start, so a deploy
+		// finishes it. MongoDB keeps the password of its first start: a deploy with another one
+		// fails at once, and the version that ran is started again.
+		lastDeploy := func() string {
+			var status string
+			r.scan(`SELECT d.status || ' ' || ifnull(d.reason, '') FROM deploys d JOIN services s ON s.id = d.service_id WHERE s.name = ? ORDER BY d.number DESC LIMIT 1`, &status, e.name)
+			return status
+		}
+		deploy := func() string {
+			t.Helper()
+			r.must("services.deploy", "", map[string]any{"service": ref})
+			r.settled()
+			return lastDeploy()
+		}
+		container := func() string {
+			out, _ := exec.Command("docker", "ps", "-q", "--filter", "label=serverdock.instance="+instance, "--filter", "label=serverdock.service="+strconv.FormatInt(id, 10)).Output()
+			return strings.TrimSpace(string(out))
+		}
+		if e.engine == "clickhouse" {
+			if got := deploy(); !strings.HasPrefix(got, "succeeded") {
+				t.Fatalf("%s: the deploy of a new password: %s", ref, got)
+			}
+			c = container()
+			r.wait("the new password", time.Minute, func() bool { _, err := e.client(c, e.count); return err == nil })
 		} else {
-			t.Logf("%s: a backup after the password variable was deployed: %v %v", ref, got["state"], got["error"])
+			start := time.Now()
+			if got := deploy(); !strings.HasPrefix(got, "failed") || !strings.Contains(got, "does not accept the password") || time.Since(start) > 5*time.Minute {
+				t.Fatalf("%s: the deploy of a password the database does not have: %s after %s", ref, got, time.Since(start))
+			}
+			c = container()
+			r.wait("the previous version", time.Minute, func() bool {
+				_, err := e.client(c, e.count, e.passVar+"="+old)
+				return c != "" && err == nil
+			})
+			// The other half: the database gets the password too, and the deploy passes.
+			if out, err := e.client(c, `db.getSiblingDB("admin").changeUserPassword("app", "not-the-password-of-this-one"); print("ok")`, e.passVar+"="+old); err != nil {
+				t.Fatalf("%s: %v: %s", ref, err, out)
+			}
+			// Changed in the database first: ServerDock's backup says so until the deploy.
+			r.must("backups.run", "", map[string]any{"service": ref})
+			if got := r.newest(ref, "backups"); got["state"] != "failed" {
+				t.Errorf("%s: a backup between the two halves: %v", ref, got)
+			}
+			if got := deploy(); !strings.HasPrefix(got, "succeeded") {
+				t.Fatalf("%s: the deploy after both halves: %s", ref, got)
+			}
+			c = container()
+		}
+		r.must("backups.run", "", map[string]any{"service": ref})
+		if got := r.newest(ref, "backups"); got["state"] != "verified" {
+			t.Errorf("%s: a backup with the new password: %v", ref, got)
+		}
+
+		// Out of memory: the limit is taken away under a restore. It is reported, the
+		// service is flagged, and the same restore works once there is memory again.
+		limit := func(mb int) {
+			t.Helper()
+			out, err := exec.Command("docker", "update", "--memory", strconv.Itoa(mb)+"m", "--memory-swap", strconv.Itoa(mb)+"m", container()).CombinedOutput()
+			if err != nil {
+				t.Fatalf("docker update: %v: %s", err, out)
+			}
+		}
+		good := r.newest(ref, "backups")
+		limit(e.tooLittle)
+		r.must("backups.restore", ref, map[string]any{"service": ref, "backup": good["id"]})
+		res := r.newest(ref, "restores")
+		var killed, restarts string
+		if out, err := exec.Command("docker", "inspect", "-f", "{{.State.OOMKilled}} {{.RestartCount}}", container()).Output(); err == nil {
+			killed, restarts, _ = strings.Cut(strings.TrimSpace(string(out)), " ")
+		}
+		var attention string
+		r.scan(`SELECT ifnull(needs_attention, '') FROM services WHERE id = ?`, &attention, id)
+		t.Logf("%s: restore under %d MB: state %v, error %v, attention %q, oom %s, restarts %s", ref, e.tooLittle, res["state"], res["error"], attention, killed, restarts)
+		if res["state"] == "succeeded" {
+			t.Errorf("%s: the limit did not bite", ref)
+		}
+		limit(1024)
+		r.wait("the database after the memory came back", 5*time.Minute, func() bool { c = container(); _, err := e.client(c, e.ping); return err == nil })
+		r.must("backups.restore", ref, map[string]any{"service": ref, "backup": good["id"]})
+		if res := r.newest(ref, "restores"); res["state"] != "succeeded" {
+			t.Fatalf("%s: the restore after the memory came back: %v", ref, res)
+		}
+		if got := run(e.count); got != "1000" {
+			t.Errorf("%s: after that restore: %s", ref, got)
+		}
+
+		if code, out := r.call("services.set_command", "", map[string]any{"service": ref, "command": []string{"sh"}}); code != 409 {
+			t.Errorf("%s: its command was changed: %d %v", ref, code, out)
 		}
 
 		r.must("services.delete", ref, map[string]any{"service": ref, "delete_volumes": true})

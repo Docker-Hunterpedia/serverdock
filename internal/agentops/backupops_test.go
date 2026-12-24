@@ -160,6 +160,11 @@ func TestBackupRunRefusals(t *testing.T) {
 	if len(bucket.Keys()) != 0 {
 		t.Fatalf("an object was left: %v", bucket.Keys())
 	}
+	// A command that was killed says why that usually happens.
+	r.fd.execStderr, r.fd.execCode = "", 137
+	if _, err := r.cl.BackupRun(ctx, args); err == nil || !strings.Contains(err.Error(), "exit 137, killed, probably at its memory limit") {
+		t.Fatalf("%v", err)
+	}
 	// Hostile args are refused before anything runs.
 	for name, mutate := range map[string]func(*BackupArgs){
 		"key with ..":  func(a *BackupArgs) { a.Key = "a/../b" },

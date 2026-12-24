@@ -46,6 +46,7 @@ Not yet tried against a real Cloudflare account.
 - **People.** Invite a member with a one-time link, change roles, sign a person out, remove them. A member deploys and runs the apps that exist and sees only what they may do. Deploys, recent activity and change requests show who did it. [Guide](docs/guides/people.md).
 
 ### Upgrade notes
+- **Databases:** variables of the image that can open a database or replace its password (such as `POSTGRES_HOST_AUTH_METHOD=trust` or a `*_FILE` variable) are refused, and the command of a database cannot be changed. A database that has one keeps running; its next deploy says which to remove. [Managed databases](docs/guides/databases.md) has the list.
 - **API tokens with write scope can no longer build a service that uses a folder of the server (bind mount).** A signed-in administrator or the service's webhook still can.
 - **A write token, like a member, cannot roll back to another container port when the service has a domain.** Until now only a public port counted. It can now promote a build between environments of one project.
 - **`serverdock admin reset` removes everyone,** members included, and names them before it asks.
