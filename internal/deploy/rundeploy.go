@@ -1214,6 +1214,9 @@ func (rn *run) checkHostLimits(ctx context.Context) *failure {
 			}
 		}
 	}
+	if w := memoryWarning(rn.snap.Replicas, rn.snap.MemoryMB, rn.snap.Processes, rn.snap.Strategy, f.MemTotal); w != "" {
+		rn.warn(w)
+	}
 	return nil
 }
 

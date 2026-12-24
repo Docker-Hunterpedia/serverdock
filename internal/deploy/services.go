@@ -238,7 +238,9 @@ type ServiceOut struct {
 	DetachedVolumes []DetachedVolumeOut `json:"detached_volumes,omitempty" doc:"named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)"`
 	// EffectiveStrategy is what the next deploy would run with; it differs from
 	// strategy when a writable volume forces stop_first.
-	EffectiveStrategy string `json:"effective_strategy,omitempty" doc:"blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)"`
+	EffectiveStrategy string    `json:"effective_strategy,omitempty" doc:"blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)"`
+	Replicas          int       `json:"replicas,omitempty" doc:"the saved copies of the web process; left out when it is 1"`
+	Processes         []Process `json:"processes,omitempty" doc:"the saved extra processes; left out when there are none"`
 	// PendingChanges names what was changed since the live deploy and applies at the
 	// next deploy: environment, storage, memory, cpus, no_new_privileges. Empty when
 	// nothing is live.
@@ -1043,6 +1045,10 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 	o.EffectiveStrategy, _ = effectiveStrategy(r.strategy, f.mounts)
 	o.PendingChanges = pendingChanges(f, r.activeSnap)
 	o.MemoryMB, o.CPUsMilli, o.NoNewPrivileges = f.memoryMB, f.cpusMilli, f.nnp
+	if f.replicas > 1 {
+		o.Replicas = f.replicas
+	}
+	o.Processes = f.processes
 	o.Command = f.command
 	o.Maintenance, o.Protected = r.maintenance, r.logins > 0
 	o.BeforeDeploy, o.AfterDeploy = f.before, f.after
