@@ -79,12 +79,13 @@ func killUpload(t *testing.T, at string) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", k.sock)
 	}}}
 	send := func(method, path string, body io.Reader, n int64, out any) error {
-		req, err := http.NewRequest(method, "http://panel"+path, body)
+		req, err := http.NewRequest(method, "http://localhost"+path, body)
 		if err != nil {
 			return err
 		}
 		req.ContentLength = n
 		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Forwarded-For", "127.0.0.1") // the control socket is the proxy's way in
 		if method == http.MethodPost {
 			req.Header.Set("Content-Type", "application/json")
 		} else {
