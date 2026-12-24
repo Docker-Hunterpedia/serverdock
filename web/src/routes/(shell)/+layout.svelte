@@ -615,7 +615,7 @@
 			justify-content: flex-end;
 		}
 		main {
-			padding: 1.125rem 1rem 2.5rem;
+			padding: 1.125rem min(1rem, 5vw) 2.5rem;
 		}
 	}
 </style>

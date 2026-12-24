@@ -11,7 +11,7 @@
 	import type { Targets } from './targets';
 	import TargetSelect from './TargetSelect.svelte';
 	import { absolute } from './time';
-	import { LIVE_SAYS, MODE_WORDS, SPARE_STATE, STOP_SAYS, copyWords, howLong, problems, spareWhy, type Copy, type Spare, type Volume } from './volumes';
+	import { LIVE_SAYS, MODE_WORDS, SPARE_STATE, STOP_SAYS, copyWords, howLong, problems, spareKind, spareWhy, type Copy, type Spare, type Volume } from './volumes';
 
 	type Props = {
 		service: string;
@@ -148,7 +148,7 @@
 	async function remove(s: Spare) {
 		const r = await typed?.ask({
 			title: `Delete the volume beside ${v.name}?`,
-			lines: [`The volume of ${absolute(s.since)} and everything in it is deleted. This cannot be undone. The volume in use is not touched.`, 'Your next step is a fresh authenticator code.'],
+			lines: [spareKind(s), `The volume of ${absolute(s.since)} and everything in it is deleted. This cannot be undone. The volume in use is not touched.`, 'Your next step is a fresh authenticator code.'],
 			label: `Type ${service} to confirm`,
 			value: '',
 			confirm: 'Delete volume',
@@ -183,7 +183,8 @@
 	{#if found}
 		<div role="group" aria-labelledby="{uid}-found">
 			<p id="{uid}-found"><StatusIcon name="warn" /> <strong>ServerDock found newer data of this app that its records do not know. Choose which to use.</strong> Until then ordinary deploys of this app are refused.</p>
-			<div class="actions"><button type="button" onclick={keepCurrent} aria-disabled={busy ? 'true' : undefined}>Keep using the present one<span class="sr"> of {v.name}</span></button></div>
+			<p id="{uid}-keeps">Nothing is deleted: what was found stays as a kept volume.</p>
+			<div class="actions"><button type="button" aria-describedby="{uid}-keeps" onclick={keepCurrent} aria-disabled={busy ? 'true' : undefined}>Keep using the present one<span class="sr"> of {v.name}</span></button></div>
 		</div>
 	{/if}
 
@@ -268,7 +269,7 @@
 							<button type="button" onclick={() => switchTo(s)} aria-disabled={busy ? 'true' : undefined}>Switch to it<span class="sr"> ({v.name}, volume {s.id})</span></button>
 						{/if}
 						{#if s.state === 'ready' || s.state === 'kept'}
-							<button type="button" onclick={() => remove(s)} aria-disabled={busy ? 'true' : undefined}>Delete<span class="sr"> volume {s.id} of {v.name}</span></button>
+							<button type="button" onclick={() => remove(s)} aria-disabled={busy ? 'true' : undefined}>Delete<span class="sr"> volume {s.id} of {v.name}. {spareKind(s)}</span></button>
 						{/if}
 					</div>
 				</li>

@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { request } from '@playwright/test';
-import { expect, expectNoAxeViolations, isPhone, OWN_FIGURES, OWN_FIGURES_UNKNOWN, tab, test, target } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, isPhone, OWN_FIGURES, OWN_FIGURES_UNKNOWN, signIn, tab, test, target } from './fixtures';
+import { seedService } from './seed';
 import { signInWithRecoveryCode, type TestServer } from './server';
 
 const INFO = '**/api/v1/actions/system.info';
@@ -574,6 +575,24 @@ test.describe('targets, zoom and reflow', () => {
 });
 
 // ---- the shell of plan 0016 step 2: sidebar, phone menu, self figures --------------------------------
+test.describe('large text on a form page', () => {
+	test.use({ storageState: { cookies: [], origins: [] } });
+
+	test("a root font size of 200% does not widen a service's Settings page", async ({ page, server, admin }) => {
+		// A volume, so that the storage table and the volume backups are on the page too.
+		seedService(server, { project: 'shop', name: 'web', containerPort: 80 });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/settings`);
+		await page.waitForLoadState('networkidle');
+		await callAction(page, server, 'services.set_volumes', { service: 'shop/web', volumes: [{ kind: 'volume', name: 'data', target: '/data' }] });
+		await page.goto(`${server.baseURL}/services/shop/web/settings`);
+		await expect(page.getByTestId('volume-backups')).toContainText('No copy yet.');
+		await page.waitForLoadState('networkidle');
+		await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+	});
+});
+
 const mainNav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 const menuButton = (page: Page) => page.getByRole('button', { name: 'Menu' });
 

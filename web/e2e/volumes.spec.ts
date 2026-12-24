@@ -119,8 +119,9 @@ test('copies, restore, switch and delete: queued is never said as done', async (
 	expect(sent[0]).toMatchObject({ volume: 'data', to: 11 });
 
 	await mockActionError(page, 'volumes.remove_kept', 409, 'conflict', 'the data of this app is being switched');
-	await page.getByRole('button', { name: 'Delete volume 11 of data' }).click();
+	await page.getByRole('button', { name: 'Delete volume 11 of data. Kept. Restored from copy 3.' }).click();
 	const del = page.getByRole('dialog', { name: 'Delete the volume beside data?' });
+	await expect(del).toContainText('Kept. Restored from copy 3.');
 	await del.getByRole('textbox').fill('shop/web');
 	await del.getByRole('button', { name: 'Delete volume' }).click();
 	await expect(alert(page)).toContainText('is being switched');
@@ -142,6 +143,7 @@ test('newer data that was found is a choice; long names fit 320 px with 200 % te
 	await expect(section(page)).toContainText('ordinary deploys of this app are refused');
 	await expect(section(page)).toContainText('No backup target is saved');
 	await mockAction(page, 'volumes.keep_current', found);
+	await expect(page.getByRole('button', { name: `Keep using the present one of ${LONG}` })).toHaveAccessibleDescription(/Nothing is deleted/);
 	await page.getByRole('button', { name: `Keep using the present one of ${LONG}` }).click();
 	await expect(status(page)).toContainText('stays as it is');
 	await page.getByRole('button', { name: `Schedule of ${LONG}` }).click();
@@ -149,8 +151,8 @@ test('newer data that was found is a choice; long names fit 320 px with 200 % te
 	await page.setViewportSize({ width: 320, height: 800 });
 	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
 	expect(await section(page).evaluate((e) => e.scrollWidth - e.clientWidth), 'the section').toBeLessThanOrEqual(0);
-	// by keyboard: other sections of this page are wider than 320 px at this text size, which moves a phone's pointer
-	await page.getByRole('button', { name: new RegExp(`Switch to it`) }).press('Enter');
+	expect(await page.evaluate(() => document.documentElement.scrollWidth), 'the page').toBeLessThanOrEqual(320);
+	await page.getByRole('button', { name: new RegExp(`Switch to it`) }).click();
 	const ask = page.getByRole('dialog');
 	expect(await ask.evaluate((e) => e.scrollWidth - e.clientWidth), 'the dialog').toBeLessThanOrEqual(0);
 	await page.keyboard.press('Escape');
