@@ -113,7 +113,7 @@ func (h *handlers) setPassword(ctx context.Context, raw json.RawMessage, _ *agen
 		h.drop(ctx, id)
 		return nil, err
 	}
-	if _, unclean, err := h.finish(ctx, id); err != nil {
+	if _, unclean, err := h.finish(ctx, id, helperStopS); err != nil {
 		return nil, err
 	} else if unclean {
 		return nil, opErr(agent.CodeDocker, "the database helper did not stop cleanly")

@@ -6,12 +6,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 const convInst = "0123456789abcdef0123456789abcdef"
@@ -203,5 +205,28 @@ func TestConvertEndWaitsForARemovalUnderWay(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"service": 7})
 	if _, err := Handlers(Deps{Docker: d, Instance: convInst, Helpers: &Helpers{Docker: d}})[agent.OpConvertEnd](context.Background(), raw, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// What a start-up or a delete removes on a new, discarded volume is not waited for: its server
+// may sit on a full disk, and every service's state waits behind it.
+func TestConvertEndGivesANewVolumesHelperAShortGrace(t *testing.T) {
+	for _, c := range []struct {
+		discard bool
+		deploy  int
+		want    int
+	}{{true, 0, discardStopS}, {false, 0, helperStopS}, {true, 2, helperStopS}} {
+		labels := map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: convInst, agentops.LabelConvert: "2", agentops.LabelConvertService: "7"}
+		if c.discard {
+			labels[policy.LabelConvertNew] = "1"
+		}
+		f := &helperFake{list: []dockerapi.ContainerSummary{{ID: "a", State: "running", Labels: labels}}, info: map[string]dockerapi.ContainerInfo{"a": {}}}
+		raw, _ := json.Marshal(map[string]any{"service": 7, "deploy": c.deploy})
+		if _, err := Handlers(Deps{Docker: f, Instance: convInst, Helpers: &Helpers{Docker: f}})[agent.OpConvertEnd](context.Background(), raw, nil); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(f.graces, []int{c.want}) {
+			t.Errorf("new %v, deploy %d: %v, want %d", c.discard, c.deploy, f.graces, c.want)
+		}
 	}
 }
