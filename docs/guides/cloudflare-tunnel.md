@@ -1,12 +1,38 @@
 # Cloudflare Tunnel
 
-A tunnel serves sites from a server with no open port: `cloudflared` on the server connects out to Cloudflare. It is off until an administrator creates one (`tunnel.create`), with a Cloudflare token that has Account > Cloudflare Tunnel > Edit. ServerDock uses that token once and does not store it.
+A tunnel serves sites from a server with no public IP or no open port: `cloudflared` on the server connects out to Cloudflare. It is off until an administrator creates one.
 
-This part of ServerDock has not been run against a real Cloudflare account yet.
+**No real Cloudflare account has been used to test this.** The tests run against a fake Cloudflare.
+
+## Before you start
+
+- Add the zone of your domains in Settings > DNS ([DNS with Cloudflare](dns-cloudflare.md)). The tunnel is made in that zone's account, and only names in zones of that account can use it.
+- Make a second token with **Account > Cloudflare Tunnel > Edit**. ServerDock uses it once and does not store it.
+- On an enrolled server the agent has to be recent enough. ServerDock must not run as root on the server with the tunnel.
+
+## Create it
+
+Under **Servers**, open the server (this server included). In the **Cloudflare tunnel** card, read the warning, paste the token and create. It needs a fresh two-factor code; API tokens are refused. If Cloudflare does not answer, the tunnel may have been made: the error gives its name, and the next create lists tunnels left over. ServerDock does not delete them.
+
+## What it costs
+
+One more container, `cloudflared`, on that server, and its image to download. Its memory limit is 128 MB, a provisional figure: **memory not measured with a real account**. ServerDock does not poll it: a tunnel that lost its connection is noticed by the daily run, or when you open the card.
+
+## Visitor addresses
+
+Through a tunnel your app gets the address that Cloudflare names, in `X-Forwarded-For`. It is a claim, not a proof, so app protection cannot use it to allow somebody: see [App protection](app-protection.md#behind-cloudflare-or-another-proxy).
+
+## Remove it
+
+Move every domain out of the tunnel first: removal is refused while one uses it. Without a token, ServerDock stops `cloudflared` and forgets the tunnel, and it stays listed in your Cloudflare account. With the account token it is also deleted there, **with everything attached to it, private network routes included**. If the server cannot be reached, it stays listed as being removed, and ServerDock tries again when the server connects and once a day.
+
+**A revoked server** is never heard from again, so ServerDock cannot stop its `cloudflared`: the tunnel keeps running and still reaches that machine and its network. Remove the tunnel with the account token, or delete it in Cloudflare (Zero Trust > Networks > Tunnels). Then remove the container on that machine if you can.
 
 ## Moving a domain into the tunnel and back
 
-Once a server has a tunnel, a domain can be added through it, or moved with `domains.set_via`. This needs a signed-in session with two-factor confirmation, and the zone must be in the same Cloudflare account as the tunnel. It works the same for this server and for an enrolled one.
+Once a server has a tunnel, a domain can be added through it, or moved (the action is `domains.set_via`). This needs a signed-in session with two-factor confirmation, and the zone must be in the same Cloudflare account as the tunnel. It works the same for this server and for an enrolled one.
+
+You move a domain on its page, under **How visitors reach it**, or choose **Through the Cloudflare tunnel** on Add domain. The panel's own domain cannot use a tunnel, and a wildcard can move only with a certificate by DNS check.
 
 - While a domain moves, ServerDock serves it both ways, and its DNS record is replaced in one call. Resolvers can see the change at different moments, so a short gap is possible.
 - The old way closes by itself once DNS answers the new one, at the earliest five minutes after the record changed. Finish closes it at once. The direct way is not closed while the tunnel is down, unless you finish with "switch now".

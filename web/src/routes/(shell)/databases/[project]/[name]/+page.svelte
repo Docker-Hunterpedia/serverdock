@@ -6,12 +6,15 @@
 	import { isAdmin } from '../../../../../lib/me.svelte';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../lib/api';
+	import { ApiError, Cancelled, giveUpAfter, runAction, setStepUpHandler, unknownOutcome, withStepUp } from '../../../../../lib/api';
 	import Alerts from '../../../../../lib/Alerts.svelte';
 	import Badge from '../../../../../lib/Badge.svelte';
 	import Card from '../../../../../lib/Card.svelte';
 	import Field from '../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../lib/FormDialog.svelte';
+	import { focusStatus } from '../../../../../lib/focus';
+	import TargetSelect from '../../../../../lib/TargetSelect.svelte';
+	import { leftWords, type Target, type Targets, type TargetUse } from '../../../../../lib/targets';
 	import PageHeading from '../../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
@@ -32,6 +35,11 @@
 	let stepUp: StepUpDialog | undefined = $state();
 	let formDialog: FormDialog | undefined = $state();
 	let stepWhy = $state('');
+	let stepVerb = 'Restore';
+	let targets: Target[] = $state([]);
+	let targetChoice = $state('0');
+	/** A target was saved and could not be read back: the one shown before is not the truth. */
+	let targetStale = $state(false);
 	let ctrl: AbortController | undefined;
 
 	let cron = $state('');
@@ -52,6 +60,8 @@
 			if (c !== ctrl) return;
 			db = all.find((d) => d.service === ref);
 			list = l;
+			targetStale = false;
+			targetChoice = String(l.target_chosen ? l.target_id : 0);
 			loadError = null;
 			loadedAt = Date.now();
 			if (!busy) {
@@ -61,7 +71,11 @@
 				keep = String(l.keep);
 				testDays = String(l.restore_test_days ?? 0);
 			}
+			// only an administrator may read them; without them the choice is simply not offered
+			if (may) targets = await runAction<Targets>('backups.targets', {}, c.signal).then((t) => t.targets, () => []);
+			if (c !== ctrl) return;
 			if (announce) status = `Updated. ${l.backups.length} ${l.backups.length === 1 ? 'backup' : 'backups'}.`;
+			return true;
 		} catch (e) {
 			if (c !== ctrl) return;
 			const msg = await loadErrorMessage(e);
@@ -69,7 +83,7 @@
 		}
 	}
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(stepWhy, 'Restore'));
+		setStepUpHandler(() => stepUp!.ask(stepWhy, stepVerb));
 		const made = takeDbCreated(ref);
 		if (made) status = `${ref} created. ${made}`;
 		void load();
@@ -110,6 +124,36 @@
 			status = '';
 			alert = err instanceof ApiError ? err.message : 'The schedule could not be saved.';
 			busy = false;
+			await tick();
+			alerts?.focus();
+		}
+	}
+
+	async function saveTarget(e: SubmitEvent) {
+		e.preventDefault();
+		if (busy) return;
+		busy = true;
+		alert = null;
+		links = [];
+		stepWhy = `to choose where ${ref} is backed up`;
+		stepVerb = 'Save';
+		status = 'Saving the target…';
+		try {
+			const out = await withStepUp(() => runAction<TargetUse>('backups.target_use', { service: ref, id: Number(targetChoice) }, giveUpAfter(30_000)));
+			busy = false;
+			targetStale = !(await load());
+			status = `Saved.${targetStale ? ' Reload the page to confirm where new backups go.' : ` New backups go to ${list?.target_name ?? 'the chosen target'}.`}${leftWords(out.left)}`;
+			await focusStatus();
+		} catch (err) {
+			busy = false;
+			status = '';
+			if (err instanceof Cancelled) {
+				status = 'Cancelled. Nothing was changed.';
+				return;
+			}
+			if (!(err instanceof ApiError)) throw err;
+			await load();
+			alert = err.code === 'network' ? unknownOutcome('look at the target shown before saving again') : err.message;
 			await tick();
 			alerts?.focus();
 		}
@@ -156,6 +200,7 @@
 			return;
 		}
 		stepWhy = `to restore ${ref}`;
+		stepVerb = 'Restore';
 		status = 'Queuing the restore…';
 		try {
 			const out = await withStepUp(() => runAction<Queued>('backups.restore', { service: ref, backup: b.id }, undefined, ref));
@@ -216,7 +261,19 @@
 
 	<Card id="schedule" title="Backup schedule">
 		{#if list && !list.target}
-			<p><StatusIcon name="warn" /> No S3 target is saved, so backups cannot run. {#if may}<a href="/settings/backups/storage">Set one in Settings › Backups › Storage</a>.{:else}An administrator has to set one.{/if}</p>
+			<p><StatusIcon name="warn" /> No backup target is saved, so backups cannot run. {#if may}<a href="/settings/backups/storage">Set one in Settings › Backups › Storage</a>.{:else}An administrator has to set one.{/if}</p>
+		{/if}
+		{#if targetStale}
+			<p>Where new backups go is not known: reload the page.</p>
+		{:else if list?.target}
+			<p class="wrap">New backups go to <strong>{list.target_name}</strong>{list.target_chosen ? '' : ' (the default)'}.</p>
+			{#if list.target_warning}<p class="wrap"><StatusIcon name="warn" /> {list.target_warning}</p>{/if}
+		{/if}
+		{#if may && targets.length > 1}
+			<form onsubmit={saveTarget}>
+				<TargetSelect id="sch-target" bind:value={targetChoice} {targets} keep={list?.keep} />
+				<div class="actions"><button type="submit" aria-disabled={busy ? 'true' : undefined}>Save target</button></div>
+			</form>
 		{/if}
 		{#if !may}
 			{#if list}<p>{list.schedule ? `${scheduleWords(list.schedule)} (${list.timezone || 'UTC'}), keeping ${list.keep}.` : 'No schedule.'}{list.next_run ? ` Next scheduled backup: ${absolute(list.next_run)}.` : ''}</p>{/if}
@@ -236,7 +293,7 @@
 			{/if}
 			</div>
 			<Field id="sch-tz" label="Timezone" bind:value={tz} hint="The times above are in this timezone: an IANA name, for example UTC or Europe/Berlin." autocomplete="off" />
-			<Field id="sch-keep" label="Backups to keep" bind:value={keep} error={schedErrors.keep} inputmode="numeric" hint="Scheduled and manual backups beyond this number are deleted from the bucket after each backup." />
+			<Field id="sch-keep" label="Backups to keep" bind:value={keep} error={schedErrors.keep} inputmode="numeric" hint="Scheduled and manual backups beyond this number are deleted from the target after each backup." />
 			<Field id="sch-test" label="Days between restore tests" bind:value={testDays} error={schedErrors.test} inputmode="numeric" hint="When the last test is this old, the next scheduled backup is restored into a temporary database, read back and removed. It needs free memory and disk space. 0 is off." autocomplete="off" />
 			{#if list?.next_run}<p>Next scheduled backup: {absolute(list.next_run)}.</p>{/if}
 			<div class="actions">

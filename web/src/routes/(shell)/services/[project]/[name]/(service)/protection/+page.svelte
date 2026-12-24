@@ -169,7 +169,7 @@
 					{#if newlyOn}<label class="chk"><input type="checkbox" bind:checked={skipWatch} /> Refuse at once, without 24 hours of watch first</label>{/if}
 					<p class="small">10 probe paths in 10 minutes or 30 missing pages in an hour: a ban of 15 minutes, doubling up to 24 hours. Visitors through Cloudflare are slowed instead. A scanner that pretends to be cross-site is never banned. Bans are kept in memory and forgotten on restart. Looking for slow scans does not work during a large attack.</p>
 					{@render box('signin_detect', 'Detect sign-in abuse from many networks')}
-					<p class="small">It needs visitors with a proven address, so an app reached only through Cloudflare or a tunnel does not get it.</p>
+					<p class="small">It covers the sensitive paths below, once bans refuse. An app reached only through Cloudflare or a tunnel does not get it.</p>
 				</Card>
 
 				<Card id="guard-sensitive" title="Sensitive paths">
