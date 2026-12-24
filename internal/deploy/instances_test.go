@@ -99,7 +99,13 @@ func TestAllocatorPassesOverAnAddressAnotherDeployTookMeanwhile(t *testing.T) {
 	a1, a2 := newAlloc(t, st, &fakeDocker{}), newAlloc(t, st, &fakeDocker{})
 	a1.beforeWrite = func(netip.Addr) {
 		a1.beforeWrite = nil
-		if _, err := a2.AllocateAll(ctx, ib, slotsOf(2, nil)); err != nil {
+		// On its own goroutine, as another deploy is: the lock checker is per goroutine.
+		done := make(chan error)
+		go func() {
+			_, err := a2.AllocateAll(ctx, ib, slotsOf(2, nil))
+			done <- err
+		}()
+		if err := <-done; err != nil {
 			t.Error(err)
 		}
 	}
