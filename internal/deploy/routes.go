@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -348,6 +349,9 @@ type Routes struct {
 	// several copies, and the pools of the list being built.
 	replicas map[int64][]string
 	pools    poolList
+	// resting is, per service, the address of a copy a restart has taken out of the pool (route
+	// lock). In memory only: after a crash nothing rests.
+	resting map[int64]string
 	// Plan 0040, under the route lock: the protection of the list being built, what the agent
 	// is known to hold, whether that has to be read again and whether it can protect at all.
 	// guardState is read under statusMu.
@@ -915,6 +919,22 @@ func (r *Routes) build(ctx context.Context) ([]agentops.Route, error) {
 	return out, nil
 }
 
+// Rest takes the copy at ip out of its service's pool and sends the new list; the copy rested
+// before is back in the same apply. ip "" puts it back.
+func (r *Routes) Rest(ctx context.Context, service int64, ip string) error {
+	return r.apply(ctx, func() error {
+		if ip == "" {
+			delete(r.resting, service)
+			return nil
+		}
+		if r.resting == nil {
+			r.resting = map[int64]string{}
+		}
+		r.resting[service] = ip
+		return nil
+	}, false, false)
+}
+
 // upstreamOf is where a service's visitors go when deploy is the version served: "" for
 // nothing running. With several copies of the main process the upstream is the first that
 // runs and the pool holds all that run; extra processes receive no visitors. A copy that is
@@ -931,9 +951,14 @@ func (r *Routes) upstreamOf(containers []Container, service, deploy int64, ip st
 		return ip + ":" + strconv.Itoa(port), nil
 	}
 	var up []string
-	fallback := ""
+	fallback, resting := "", ""
 	for _, a := range ips {
 		switch {
+		case a == r.resting[service]:
+			// Only when nothing else can take a visitor.
+			if ownRunningContainer(containers, service, deploy, a) {
+				resting = a + ":" + strconv.Itoa(port)
+			}
 		case ownContainerIn(containers, service, deploy, a, StateRunning):
 			up = append(up, a+":"+strconv.Itoa(port))
 		case fallback == "" && ownRunningContainer(containers, service, deploy, a):
@@ -942,7 +967,7 @@ func (r *Routes) upstreamOf(containers []Container, service, deploy int64, ip st
 	}
 	switch len(up) {
 	case 0:
-		return fallback, nil
+		return cmp.Or(fallback, resting), nil
 	case 1:
 		return up[0], nil
 	}

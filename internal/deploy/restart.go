@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -179,12 +180,56 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 	rn.old = o
 
 	// One container at a time, each healthy again before the next one is touched, so the
-	// others keep serving (plan 0043).
+	// others keep serving (plan 0043). A copy of the web process is first taken out of the
+	// pool and given the drain time, when another copy runs to take its visitors.
 	grace := snap.StopGraceS
+	rested := ""
+	defer func() {
+		if rested == "" {
+			return
+		}
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ApplyBound)
+		defer cancel()
+		if err := r.cfg.Routes.Rest(pctx, p.Service, ""); err != nil && !errors.Is(err, ErrRoutesNotReady) {
+			r.cfg.Log.Warn("a restarted copy could not be put back into the pool; the next route change does it", "service", p.Service, "err", err.Error())
+		}
+	}()
+	serving := func(but int) bool {
+		for j, c := range live {
+			// The ones before this one in the loop passed their check.
+			if j != but && c.Process == "" && (c.Running || j < but) {
+				return true
+			}
+		}
+		return false
+	}
 	for i, id := range o.ids {
 		rest := ""
 		if len(o.ids) > 1 {
 			rest = fmt.Sprintf(" (container %d of %d; the ones after it were not restarted)", i+1, len(o.ids))
+		}
+		want := ""
+		if !o.extra[id] && serving(i) {
+			want = o.addr[id]
+		}
+		if want != rested {
+			previous := rested
+			rested = want
+			if err := r.cfg.Routes.Rest(ctx, p.Service, want); err != nil && !errors.Is(err, ErrRoutesNotReady) {
+				rested = cmp.Or(want, previous)
+				return out, errors.New("the proxy could not be told to leave the next copy out, so it was not restarted" + rest)
+			}
+		}
+		if want != "" {
+			switch shutdown, deleted := rn.drain(); {
+			case deleted:
+				return out, errors.New("the restart ended because the service is being deleted" + rest)
+			case shutdown:
+				return out, errors.New("the restart ended because ServerDock is stopping" + rest)
+			}
+		}
+		if ctx.Err() != nil {
+			return out, context.Cause(ctx)
 		}
 		// Not cancellable: a cancel in the middle would leave the app SIGTERMed and
 		// dying. It runs to its own bound; the cancel is read right after.

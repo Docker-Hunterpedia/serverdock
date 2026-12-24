@@ -70,6 +70,8 @@ type RouteControl interface {
 	DeleteRoutes(ctx context.Context, service int64, mutate func() error) error
 	// portsConfirm: see ports.go.
 	portsConfirm(ctx context.Context, service int64) error
+	// Rest takes one copy of a service out of its pool for a restart ("" puts it back).
+	Rest(ctx context.Context, service int64, ip string) error
 }
 
 func (rn *run) trace(event string) {
