@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,8 +33,8 @@ type DataDeploy struct {
 
 // DataHooks are the calls the deploy side makes for plan 0042's tracks. One value is shared by
 // the service actions, the runner and the reconciler. A nil function does nothing, except that
-// a data deploy is refused without CommitSwitch, and an upgrade without Convert and
-// CommitUpgrade: skipping one would start the app on the wrong data.
+// a data deploy is refused without CommitSwitch, and an upgrade without Convert,
+// CommitUpgrade and HelpersGone: skipping one would start the app on the wrong data.
 type DataHooks struct {
 	// CheckQueue refuses a deploy that is being queued (in its transaction), CheckRun the same
 	// deploy when it runs, under the service's lock. An error's text is shown to the user.
@@ -48,8 +49,10 @@ type DataHooks struct {
 	// CommitUpgrade records, in the same transaction, what an upgrade changes of the database
 	// (image, command, mount path, engine_version). An upgrade is refused without it.
 	CommitUpgrade func(ctx context.Context, tx *sql.Tx, d DataDeploy) error
-	// Committed runs after that commit (queue a state backup). It must not block.
-	Committed func(ctx context.Context, d DataDeploy)
+	// Committed runs after that commit (queue a state backup). It must not block. Until it has
+	// returned nil, every resync of this server calls it again: a kill just after the commit
+	// loses no state backup.
+	Committed func(ctx context.Context, d DataDeploy) error
 	// HelpersGone removes the database helpers of a service and returns nil only when none is
 	// left. Nothing is started while it fails.
 	HelpersGone func(ctx context.Context, service int64) error
@@ -153,7 +156,7 @@ func partsMatch(ctx context.Context, q rowReader, service int64, snap Snapshot) 
 func (rn *run) checkData(ctx context.Context) *failure {
 	h := rn.r.cfg.Hooks
 	if sw := rn.snap.Switch; sw != nil {
-		if h == nil || h.CommitSwitch == nil || (sw.Reason == SwitchUpgrade && (h.Convert == nil || h.CommitUpgrade == nil)) {
+		if h == nil || h.CommitSwitch == nil || (sw.Reason == SwitchUpgrade && (h.Convert == nil || h.CommitUpgrade == nil || h.HelpersGone == nil)) {
 			return &failure{code: CodePolicy, msg: "this ServerDock cannot switch the data of a service"}
 		}
 	} else {
@@ -195,6 +198,64 @@ func (rn *run) helpersFailure(ctx context.Context) *failure {
 	return &failure{code: CodeDocker, msg: "could not stop the upgrade's helper: " + rn.opText(err, "no answer")}
 }
 
+// metaSwitchUnreported is the deploy of a committed switch that Committed has not taken yet. It
+// is written in the commit's transaction.
+const metaSwitchUnreported = "switch_unreported"
+
+// reportSwitch calls Committed and, once it took it, forgets the deploy.
+func reportSwitch(ctx context.Context, db *store.Store, h *DataHooks, d DataDeploy, log *slog.Logger) {
+	if h == nil || h.Committed == nil {
+		return
+	}
+	if err := h.Committed(ctx, d); err != nil {
+		log.Warn("a data switch is not followed up yet; the next resync tries again", "deploy", d.Deploy, "err", agent.CleanText(err.Error(), 160))
+		return
+	}
+	if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ? AND value = ?`, metaSwitchUnreported, strconv.FormatInt(d.Deploy, 10))
+		return err
+	}); err != nil {
+		log.Warn("a followed-up data switch could not be forgotten", "deploy", d.Deploy, "err", err.Error())
+	}
+}
+
+// reportMissedSwitch catches up a commit whose Committed was lost (a kill just after it).
+func (rc *Reconciler) reportMissedSwitch(ctx context.Context) {
+	var d DataDeploy
+	var raw string
+	var job sql.NullInt64
+	var image sql.NullString
+	err := rc.cfg.DB.R.QueryRowContext(ctx, `SELECT d.id, d.job_id, d.service_id, d.snapshot_json, d.image_id FROM meta m
+		JOIN deploys d ON d.id = CAST(m.value AS INTEGER) WHERE m.key = ?`, metaSwitchUnreported).Scan(&d.Deploy, &job, &d.Service, &raw, &image)
+	if errors.Is(err, sql.ErrNoRows) {
+		return
+	}
+	if err == nil {
+		d.Snapshot, err = ParseSnapshot(raw)
+	}
+	if err != nil {
+		rc.cfg.Log.Warn("a data switch that was not followed up could not be read", "err", err.Error())
+		return
+	}
+	d.Job, d.ImageID = job.Int64, image.String
+	reportSwitch(ctx, rc.cfg.DB, rc.cfg.Hooks, d, rc.cfg.Log)
+}
+
+// holdCommands stops the scheduled jobs and one-off commands of the service while its data is
+// switched: they have containers of their own on the same volume, and what they write after
+// the copy or the stop would be lost. None starts until release is called.
+func (rn *run) holdCommands(ctx context.Context) (release func(), f *failure) {
+	release = func() {}
+	if rn.r.cfg.HoldTasks != nil {
+		release = rn.r.cfg.HoldTasks(ctx, rn.svc.id)
+	}
+	if err := rn.r.endServiceTasks(ctx, rn.svc.id); err != nil {
+		release()
+		return func() {}, &failure{code: CodeDocker, msg: "a command of the service could not be stopped: " + rn.opText(err, "no answer")}
+	}
+	return release, nil
+}
+
 // convert is the convert stage of an upgrade.
 func (rn *run) convert(ctx context.Context) *failure {
 	if f := rn.enter(ctx, StageConvert); f != nil {
@@ -210,12 +271,14 @@ func (rn *run) convert(ctx context.Context) *failure {
 }
 
 // recordFound writes a found row for every volume with our labels that a container of this
-// server uses and no record names: after a restore of ServerDock's state from an older archive,
-// the live data can be in such a volume. It runs before any container is removed.
-func (p *pass) recordFound(items []*rcItem) error {
+// server uses and no record explains: after a restore of ServerDock's state from an older
+// archive, the live data can be in such a volume. It runs before any container is removed. A
+// service whose row could not be written is left alone for this pass (nothing of it is removed
+// or started); the others go on.
+func (p *pass) recordFound(items []*rcItem) {
 	instance := p.rc.cfg.Instance
 	if len(instance) < 8 {
-		return nil
+		return
 	}
 	for _, it := range items {
 		if p.svcs[it.svc] == nil {
@@ -227,11 +290,14 @@ func (p *pass) recordFound(items []*rcItem) error {
 			}
 			short, part, _ := strings.Cut(strings.TrimPrefix(v.Name, policy.VolumePrefix(instance, it.svc)), ".")
 			if err := p.rc.insertFound(p.ctx, it, short, part, v.Target); err != nil {
-				return err
+				p.rc.cfg.Log.Warn("a volume the records may not know could not be recorded; nothing of its service is changed until it is", "service", it.svc, "volume", short, "err", err.Error())
+				if p.unrecorded == nil {
+					p.unrecorded = map[int64]bool{}
+				}
+				p.unrecorded[it.svc] = true
 			}
 		}
 	}
-	return nil
 }
 
 // insertFound makes the volume found unless the records explain why this container mounts it:

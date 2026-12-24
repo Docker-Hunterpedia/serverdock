@@ -206,7 +206,7 @@ const (
 
 var (
 	errCommandStopped = errors.New("ServerDock was stopping")
-	errCommandDeleted = errors.New("the service is being deleted")
+	errCommandDeleted = errors.New("the service is being deleted, or its data switched")
 )
 
 // needTasks refuses, before anything is pulled, a deploy whose commands the server's agent

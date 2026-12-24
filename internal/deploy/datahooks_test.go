@@ -48,7 +48,7 @@ func newDataRig(t *testing.T) *dataRig {
 				d.Service, sw.Volume, sw.FromPart, sw.Reason)
 			return err
 		},
-		Committed: func(context.Context, DataDeploy) { s.mu.Lock(); s.committed++; s.mu.Unlock() },
+		Committed: func(context.Context, DataDeploy) error { s.mu.Lock(); s.committed++; s.mu.Unlock(); return nil },
 	}
 	return s
 }
@@ -164,6 +164,7 @@ func TestUpgradeConvertsBetweenStopAndStart(t *testing.T) {
 			return nil
 		}
 		s.runner.cfg.Hooks.CommitUpgrade = func(context.Context, *sql.Tx, DataDeploy) error { upgrades++; return nil }
+		s.runner.cfg.Hooks.HelpersGone = func(context.Context, int64) error { return nil }
 		out := s.queueSwitch(SwitchUpgrade)
 		s.wait(out.JobID)
 		r := s.row(out.DeployID)
@@ -411,5 +412,61 @@ func TestCleanSparesKeepsRatherThanDeletes(t *testing.T) {
 	clean(nil)
 	if !slices.Equal(g.ops.volRemoveSeq, []string{x}) {
 		t.Fatal(g.ops.volRemoveSeq)
+	}
+}
+
+// The commands of the service are held before the old version stops and released on every way
+// out; a Committed that failed or was lost is called again by the resync, once.
+func TestSwitchHoldsCommandsAndCatchesUpCommitted(t *testing.T) {
+	s := newDataRig(t)
+	var held, released, stopsAtHold, calls int
+	s.runner.cfg.HoldTasks = func(context.Context, int64) func() {
+		held++
+		stopsAtHold = countPrefix(s.ops.names(), "stop:")
+		return func() { released++ }
+	}
+	lost := true
+	s.runner.cfg.Hooks.Committed = func(_ context.Context, d DataDeploy) error {
+		calls++
+		if lost {
+			return errors.New("killed")
+		}
+		return nil
+	}
+	out := s.queueSwitch(SwitchRestore)
+	if state := s.wait(out.JobID); state != jobs.StateSucceeded {
+		t.Fatalf("%s: %+v", state, s.row(out.DeployID))
+	}
+	if held != 1 || released != 1 || stopsAtHold != 0 || calls != 1 {
+		t.Fatal(held, released, stopsAtHold, calls)
+	}
+	lost = false
+	rc := &Reconciler{cfg: ReconcilerConfig{DB: s.st, Hooks: s.runner.cfg.Hooks, Log: s.runner.cfg.Log}}
+	rc.reportMissedSwitch(context.Background())
+	rc.reportMissedSwitch(context.Background())
+	if calls != 2 {
+		t.Fatal("caught up", calls)
+	}
+}
+
+// A found volume that cannot be written stops the changes to its own service, not the resync.
+func TestAFailedFoundWriteLeavesOnlyThatServiceAlone(t *testing.T) {
+	g := newRecRig(t, func(_ *recRig, c *ReconcilerConfig) { c.Instance = instance })
+	mustExec(t, g.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'data', '/data', 'x')`, g.svc)
+	mustExec(t, g.st, `CREATE TRIGGER no_found BEFORE INSERT ON spare_volumes BEGIN SELECT RAISE(ABORT, 'no'); END`)
+	g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+	id := g.put(g.svc, 4711, 1, "10.250.0.3", false)
+	g.ops.inspectFn = func(_ context.Context, got string) (agentops.ContainerState, error, bool) {
+		c := g.ops.find(id)
+		if got != id || c == nil {
+			return agentops.ContainerState{}, nil, false
+		}
+		return agentops.ContainerState{ID: id, State: "exited", ImageID: c.image, Owned: true, Labels: c.labels,
+			Volumes: []agentops.StateVolume{{Name: volumeName(instance, g.svc, "data", "eeeeeeee"), Target: "/data"}}}, nil, true
+	}
+	g.resync(true)
+	g.resync(false)
+	if g.ops.find(id) == nil {
+		t.Fatal("the container that tells where the data is was removed")
 	}
 }
