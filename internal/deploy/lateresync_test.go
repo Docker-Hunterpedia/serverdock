@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 )
@@ -67,4 +68,41 @@ func TestNoLateLookWithoutAnInterruptedJob(t *testing.T) {
 	if err != nil || len(looks) != 0 {
 		t.Fatal(looks, err)
 	}
+}
+
+// While the lock stays held (a long copy) the look waits twice as long each time, up to a
+// minute, and one timer is kept for a service.
+func TestLateLookBacksOffWhileTheLockIsHeld(t *testing.T) {
+	g := newRecRig(t, nil)
+	rc := g.rec
+	defer rc.stopLate()
+	var got []time.Duration
+	for range 7 {
+		rc.svcMu.Lock()
+		rc.late.due = map[int64]bool{g.svc: true}
+		rc.svcMu.Unlock()
+		rc.lateBusy(g.svc)
+		got = append(got, rc.late.wait[g.svc])
+	}
+	want := []time.Duration{3 * time.Second, 6 * time.Second, 12 * time.Second, 24 * time.Second, 48 * time.Second, time.Minute, time.Minute}
+	if !slices.Equal(got, want) || len(rc.late.timers) != 1 {
+		t.Fatal(got, len(rc.late.timers))
+	}
+	rc.lateDone(g.svc)
+	if len(rc.late.wait) != 0 {
+		t.Fatal(rc.late.wait)
+	}
+}
+
+// A timer that has fired is not kept.
+func TestAFiredLateTimerIsDropped(t *testing.T) {
+	g := newRecRig(t, nil)
+	rc := g.rec
+	defer rc.stopLate()
+	rc.lookAfter(g.svc, time.Millisecond)
+	g.until("the timer is gone", func() bool {
+		rc.svcMu.Lock()
+		defer rc.svcMu.Unlock()
+		return rc.late.due[g.svc] && len(rc.late.timers) == 0
+	})
 }
