@@ -501,3 +501,10 @@ func TestSiteIdleFootprint(t *testing.T) {
 		t.Errorf("left after 300 requests: goroutines %d -> %d, files %d -> %d", g, runtime.NumGoroutine(), f, fds())
 	}
 }
+
+// site_put (agentops) writes to s<service>/d<deploy>; this is the other side of that.
+func TestSiteDir(t *testing.T) {
+	if got := SiteDir("/data/sites", 7, 3); got != filepath.Join("/data/sites", "s7", "d3") {
+		t.Error(got)
+	}
+}
