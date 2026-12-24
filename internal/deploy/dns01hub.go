@@ -23,9 +23,12 @@ import (
 // such a name and is connected.
 
 const (
-	dns01PerHour  = 120 // requests of one server, refused ones included
-	dns01OpenMax  = 8   // records of one server that may stand at once
-	dns01Refusals = 10  // in one session, then the hub stops asking it
+	dns01PerHour = 120 // requests of one server, refused ones included
+	dns01OpenMax = 8   // records of one server younger than challengeStale
+	// dns01ZoneMax is the most rows of one server in one zone, of any age: what creates and
+	// removals that keep failing may pile up there. Over it only that zone waits.
+	dns01ZoneMax  = 32
+	dns01Refusals = 10 // in one session, then the hub stops asking it
 	dns01DelayMax = 5 * time.Minute
 	// dns01Share is the most Cloudflare calls one server's requests may cause in one
 	// cloudflare.RateWindow, so that other servers and the pages always have room in the
@@ -48,6 +51,22 @@ type dns01Asks struct {
 	used    map[string][]time.Time // the requests of the last hour, across sessions
 	stopped map[string]uint64      // the session the hub stopped asking
 	calls   map[string][]dns01Cost // Cloudflare calls of the last window, across sessions
+	swept   map[string]time.Time   // the last sweep at a server's limit
+}
+
+// maySweep lets a server's limit sweep its left-over rows once a window: rows that cannot
+// be removed must not use up the server's share.
+func (a *dns01Asks) maySweep(server string, now time.Time) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.swept == nil {
+		a.swept = map[string]time.Time{}
+	}
+	if t, ok := a.swept[server]; ok && now.Sub(t) < cloudflare.RateWindow {
+		return false
+	}
+	a.swept[server] = now
+	return true
 }
 
 // dns01Cost is calls set aside for a server. name is the record whose removal they include,
@@ -396,26 +415,8 @@ func (ss *ServerSync) dns01Handle(ctx context.Context, server string, seq uint64
 		if allowed(ctx) != nil {
 			return refused, false
 		}
-		var open int
-		count := func() error {
-			return ss.cfg.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM dns_records WHERE kind = 'challenge' AND server_name = ? COLLATE NOCASE AND NOT (name = ? AND content = ?)`,
-				server, req.Name, req.Value).Scan(&open)
-		}
-		err = count()
-		if err == nil && open >= dns01OpenMax { // left-over rows are swept first (plan 0041)
-			var old int
-			err = ss.cfg.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM dns_records WHERE kind = 'challenge' AND server_name = ? COLLATE NOCASE AND created_at < ?`,
-				server, s.now().Add(-challengeStale).UTC().Format(domainstore.TimeLayout)).Scan(&old)
-			if err == nil && old > 0 && ss.dns01.pay(k, ss.cfg.Now(), 2*min(old, challengeSweep), "") {
-				s.sweepChallenges(ctx, `server_name = ? COLLATE NOCASE`, server)
-				err = count()
-			}
-		}
-		if err != nil {
-			return domains.CodeDNSAPIDown, false
-		}
-		if open >= dns01OpenMax {
-			return domains.CodeDNSLimit, false
+		if code := ss.dns01Room(ctx, server, base, req); code != "" {
+			return code, false
 		}
 		if !ss.dns01.pay(k, ss.cfg.Now(), dns01NameCalls, record) {
 			return domains.CodeDNSLimit, false
@@ -446,4 +447,38 @@ func (ss *ServerSync) dns01Handle(ctx context.Context, server string, seq uint64
 	}
 	ss.cfg.Log.Warn("a DNS record a server asked for was not removed", "server", server, "name", req.Name, "err", err.Error())
 	return domains.CodeDNSAPIDown, false
+}
+
+// dns01Room returns "" when the server may have one more record for base, or why not. Young
+// rows count for the server; rows that could not be removed count only for their own zone,
+// so one broken zone does not hold up the others.
+func (ss *ServerSync) dns01Room(ctx context.Context, server, base string, req proxyspec.DNS01Request) string {
+	s := ss.cfg.DNS01
+	zone, ok, err := domainstore.DNSNameZone(ctx, ss.cfg.DB.R, server, base)
+	if err != nil || !ok {
+		return domains.CodeDNSAPIDown
+	}
+	stale := s.now().Add(-challengeStale).UTC().Format(domainstore.TimeLayout)
+	var all, young, old, inZone int
+	count := func() error {
+		return ss.cfg.DB.R.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE created_at >= ?1), count(*) FILTER (WHERE created_at < ?1),
+			count(*) FILTER (WHERE zone_id = ?2)
+			FROM dns_records WHERE kind = 'challenge' AND server_name = ?3 COLLATE NOCASE AND NOT (name = ?4 AND content = ?5)`,
+			stale, zone, server, req.Name, req.Value).Scan(&all, &young, &old, &inZone)
+	}
+	err = count()
+	k := strings.ToLower(server)
+	// At the limit the left-over rows are swept first (plan 0041).
+	if err == nil && all >= dns01OpenMax && old > 0 && ss.dns01.maySweep(k, ss.cfg.Now()) &&
+		ss.dns01.pay(k, ss.cfg.Now(), 2*min(old, challengeSweep), "") {
+		s.sweepChallenges(ctx, `server_name = ? COLLATE NOCASE`, server)
+		err = count()
+	}
+	switch {
+	case err != nil:
+		return domains.CodeDNSAPIDown
+	case young >= dns01OpenMax || inZone >= dns01ZoneMax:
+		return domains.CodeDNSLimit
+	}
+	return ""
 }

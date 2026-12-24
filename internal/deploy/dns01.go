@@ -250,7 +250,9 @@ func (s *DNS) sweepChallenges(ctx context.Context, where string, args ...any) {
 		}
 		tried++
 		if err := s.removeChallenge(ctx, row); err != nil {
-			dead[row.ZoneID] = errors.Is(err, cloudflare.ErrRefused)
+			// A zone that refuses or does not answer is left for the next pass: each further
+			// row would wait as long for the same.
+			dead[row.ZoneID] = errors.Is(err, cloudflare.ErrRefused) || errors.Is(err, cloudflare.ErrUnreachable)
 			if s.Log != nil {
 				s.Log.Warn("a left-over DNS record of a check was not removed", "name", row.Name, "err", err.Error())
 			}

@@ -685,3 +685,59 @@ func TestAnUnconfirmedRecordKeepsItsRow(t *testing.T) {
 		t.Fatalf("left %v, %d rows", got, rows())
 	}
 }
+
+// Old rows that cannot be swept count for their own zone only: the server's other zones go
+// on, and that zone stops at 32.
+func TestUnsweptRowsBlockOnlyTheirZone(t *testing.T) {
+	g := newAskRig(t)
+	g.cf.AddZone(cftest.Zone{ID: "z2", Name: "example.net"})
+	netToken := strings.Repeat("n", 40)
+	g.cf.SetToken(netToken, cftest.Token{Zones: []string{"z2"}})
+	if _, err := g.call("dns.zone_set", ZoneSetIn{Zone: "example.net", Token: netToken}); err != nil {
+		t.Fatal(err)
+	}
+	s := g.start(t, "web1")
+	for _, n := range []string{"*.example.com", "*.example.net"} {
+		if err := g.add("shop/api", n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.ss.dns01.stop("web1")
+	ask := func(name string) string {
+		code, _ := g.ss.dns01Handle(context.Background(), "web1", s.Seq, proxyspec.DNS01Request{ID: 1, Op: proxyspec.DNS01Present, Name: name, Value: valueOne})
+		return code
+	}
+	// Eight old rows of the first zone, which no longer answers.
+	old := time.Now().Add(-challengeStale - time.Minute).UTC().Format(domainstore.TimeLayout)
+	for i := range dns01OpenMax {
+		mustExec(t, g.DB, `INSERT INTO dns_records(zone_id, kind, server_name, type, name, content, state, created_at, updated_at)
+			SELECT id, 'challenge', 'web1', 'TXT', ?, ?, 'creating', ?, ? FROM dns_zones WHERE name = 'example.com'`, askName, fmt.Sprintf("%043d", i), old, old)
+	}
+	g.cf.Fail(cftest.Failure{Path: "zones/z1/dns_records", Status: 503})
+	if got := ask("_acme-challenge.example.net"); got != "" {
+		t.Errorf("the other zone: %q", got)
+	}
+	// Its own zone is not at its cap: the outage is the reason told, not a limit.
+	if got := ask(askName); got != domains.CodeDNSAPIDown {
+		t.Errorf("the broken zone: %q", got)
+	}
+}
+
+func TestOneZonesRowsStopAt32(t *testing.T) {
+	g := newAskRig(t)
+	s := g.start(t, "web1")
+	if err := g.add("shop/api", "*.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	g.ss.dns01.stop("web1")
+	old := time.Now().Add(-challengeStale - time.Minute).UTC().Format(domainstore.TimeLayout)
+	g.cf.Fail(cftest.Failure{Path: "dns_records", Status: 503}) // nothing can be swept
+	for i := range dns01ZoneMax {
+		mustExec(t, g.DB, `INSERT INTO dns_records(zone_id, kind, server_name, type, name, content, state, created_at, updated_at)
+			SELECT id, 'challenge', 'web1', 'TXT', ?, ?, 'creating', ?, ? FROM dns_zones`, askName, fmt.Sprintf("%043d", i), old, old)
+	}
+	code, _ := g.ss.dns01Handle(context.Background(), "web1", s.Seq, proxyspec.DNS01Request{ID: 1, Op: proxyspec.DNS01Present, Name: askName, Value: valueOne})
+	if code != domains.CodeDNSLimit {
+		t.Errorf("%q", code)
+	}
+}
