@@ -4338,6 +4338,50 @@
             "description": "compose.deploy: the digest compose.check returned; needed when an existing stack changes, and refused when the app or the file changed since",
             "type": "string"
           },
+          "env_files": {
+            "description": "the lines of each env_file the file names, pasted: nothing is read from a disk",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "description": "as compose.check named it",
+                  "type": "string"
+                },
+                "variables": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "secret": {
+                        "description": "environment entries that use it become secret variables of the service",
+                        "type": "boolean"
+                      },
+                      "value": {
+                        "description": "never recorded; a secret variable's value is never returned",
+                        "format": "password",
+                        "type": "string",
+                        "writeOnly": true
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "value"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "path",
+                "variables"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "file": {
             "description": "the Compose file (YAML, at most 64 KiB). Put secret values in variables marked secret, never in the file",
             "format": "password",
@@ -4408,6 +4452,35 @@
           "digest": {
             "description": "of what was seen: give it to compose.deploy",
             "type": "string"
+          },
+          "env_files": {
+            "description": "the files the stack names; paste their lines as env_files",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "description": "as the file names it",
+                  "type": "string"
+                },
+                "required": {
+                  "description": "a new service needs it; an app that exists keeps its own variables without it",
+                  "type": "boolean"
+                },
+                "services": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "path",
+                "services",
+                "required"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "kept": {
             "description": "services of the project that the file does not list: compose.deploy leaves them as they are",
@@ -4649,7 +4722,8 @@
           "problems",
           "services",
           "notes",
-          "ports"
+          "ports",
+          "env_files"
         ],
         "type": "object"
       },
@@ -4690,6 +4764,50 @@
           "digest": {
             "description": "compose.deploy: the digest compose.check returned; needed when an existing stack changes, and refused when the app or the file changed since",
             "type": "string"
+          },
+          "env_files": {
+            "description": "the lines of each env_file the file names, pasted: nothing is read from a disk",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "description": "as compose.check named it",
+                  "type": "string"
+                },
+                "variables": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "secret": {
+                        "description": "environment entries that use it become secret variables of the service",
+                        "type": "boolean"
+                      },
+                      "value": {
+                        "description": "never recorded; a secret variable's value is never returned",
+                        "format": "password",
+                        "type": "string",
+                        "writeOnly": true
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "value"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "path",
+                "variables"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "file": {
             "description": "the Compose file (YAML, at most 64 KiB). Put secret values in variables marked secret, never in the file",

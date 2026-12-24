@@ -289,7 +289,7 @@ func keepNotPasted(one *servicePlan) {
 	}
 	unset := map[string][]string{}
 	maps.Copy(unset, one.svc.Unset)
-	note := clip(strings.Join(one.svc.NotPasted, ", "), 160) + " was not pasted; the app keeps its own"
+	lack := clip(strings.Join(one.svc.NotPasted, ", "), 160) + " was not pasted"
 	for k, v := range one.p {
 		name, ok := strings.CutPrefix(k, sEnv)
 		if ok && v != "" && !slices.Contains(one.svc.Written, name) {
@@ -298,6 +298,10 @@ func keepNotPasted(one *servicePlan) {
 	}
 	for i, c := range one.changes {
 		if names, ok := unset[c.Setting]; ok && len(names) == 0 && !(c.Kind == KindKeep && c.Options == nil) {
+			note := lack + "; the app keeps its own"
+			if one.f[c.Setting] != "" { // another file of the service set it, and the missing one may have a say
+				note = lack + ", so this may not be the file's value; the app keeps its own"
+			}
 			one.changes[i].Kind, one.changes[i].Options, one.changes[i].Note = KindKeep, []string{UseKeep, UseFile}, note
 		}
 	}

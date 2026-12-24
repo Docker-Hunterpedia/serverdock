@@ -225,4 +225,32 @@ test.describe('Compose stack', () => {
 		await expect(page.getByRole('heading', { name: 'Ready to deploy' })).toBeFocused();
 		await expect(page.getByLabel('Web port of shop/site')).toHaveValue('80');
 	});
+
+	test('an env file is pasted, never read: the page asks for its lines and keeps them out of the audit; axe', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		const file = 'services:\n  web:\n    image: nginx:1.27\n    env_file: .env\n';
+		await page.goto(`${server.baseURL}/compose`);
+		await page.getByLabel('Stack name (project)').fill('shop');
+		await page.getByLabel('Compose file').fill(file);
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('heading', { name: 'Refused' })).toBeFocused();
+		await expect(page.getByText(/paste its lines: web reads/)).toBeVisible();
+		const lines = page.getByLabel('Paste the lines of .env (used by web)');
+		await lines.fill('MODE=fast\nnot a line');
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('alert').filter({ hasText: 'cannot be read' })).toBeVisible();
+		await lines.fill('MODE=fast\nAPI_TOKEN=pasted-secret-value');
+		await expect(page.getByRole('checkbox', { name: 'API_TOKEN is secret' })).toBeChecked();
+		await expect(page.getByRole('checkbox', { name: 'MODE is secret' })).not.toBeChecked();
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('heading', { name: 'Ready to deploy' })).toBeFocused();
+		await expect(page.getByText('API_TOKEN (secret)')).toBeVisible();
+		await expectNoAxeViolations(page, 'compose, an env file pasted');
+		await noHorizontalScroll(page);
+		await page.getByRole('checkbox', { name: /Queue a deploy/ }).uncheck();
+		await page.getByRole('button', { name: 'Deploy the stack' }).click();
+		await expect(page).toHaveURL(/\/services$/);
+		const got = await callAction<{ vars: { name: string; secret: boolean; value?: string }[] }>(page, server, 'services.env_get', { service: 'shop/web' });
+		expect(got.vars.map((v) => [v.name, v.secret])).toEqual([['API_TOKEN', true], ['MODE', false]]);
+	});
 });

@@ -6031,6 +6031,21 @@ export interface components {
             deploy?: boolean;
             /** @description compose.deploy: the digest compose.check returned; needed when an existing stack changes, and refused when the app or the file changed since */
             digest?: string;
+            /** @description the lines of each env_file the file names, pasted: nothing is read from a disk */
+            env_files?: {
+                /** @description as compose.check named it */
+                path: string;
+                variables: {
+                    name: string;
+                    /** @description environment entries that use it become secret variables of the service */
+                    secret?: boolean;
+                    /**
+                     * Format: password
+                     * @description never recorded; a secret variable's value is never returned
+                     */
+                    value: string;
+                }[];
+            }[];
             /**
              * Format: password
              * @description the Compose file (YAML, at most 64 KiB). Put secret values in variables marked secret, never in the file
@@ -6058,6 +6073,14 @@ export interface components {
         ComposeCheckOutput: {
             /** @description of what was seen: give it to compose.deploy */
             digest?: string;
+            /** @description the files the stack names; paste their lines as env_files */
+            env_files: {
+                /** @description as the file names it */
+                path: string;
+                /** @description a new service needs it; an app that exists keeps its own variables without it */
+                required: boolean;
+                services: string[];
+            }[];
             /** @description services of the project that the file does not list: compose.deploy leaves them as they are */
             kept?: string[];
             /** @description keys that are accepted and have no effect, or not quite the one they say */
@@ -6144,6 +6167,21 @@ export interface components {
             deploy?: boolean;
             /** @description compose.deploy: the digest compose.check returned; needed when an existing stack changes, and refused when the app or the file changed since */
             digest?: string;
+            /** @description the lines of each env_file the file names, pasted: nothing is read from a disk */
+            env_files?: {
+                /** @description as compose.check named it */
+                path: string;
+                variables: {
+                    name: string;
+                    /** @description environment entries that use it become secret variables of the service */
+                    secret?: boolean;
+                    /**
+                     * Format: password
+                     * @description never recorded; a secret variable's value is never returned
+                     */
+                    value: string;
+                }[];
+            }[];
             /**
              * Format: password
              * @description the Compose file (YAML, at most 64 KiB). Put secret values in variables marked secret, never in the file

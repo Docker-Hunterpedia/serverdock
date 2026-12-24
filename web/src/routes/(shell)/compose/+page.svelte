@@ -12,6 +12,7 @@
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
 	import { choiceWords, COMPOSE_DOCS_URL, settingWords, type StackCheck, type StackDeploy } from '../../../lib/databases';
+	import { looksSecret, parseDotenv } from '../../../lib/dotenv';
 	import { listNotice } from '../../../lib/flow.svelte';
 
 	type Var = { key: number; name: string; value: string; secret: boolean };
@@ -33,11 +34,26 @@
 	let webPorts: Record<string, number> = $state({});
 	let portsOf = $state(''); // the file they were chosen for: in another one they may name nothing
 
+	// The pasted lines of the env files the last check listed, by name. They stay in this page only.
+	let pasted: Record<string, { text: string; secret: Record<string, boolean> }> = $state({});
+	const read = (path: string) => parseDotenv(pasted[path]?.text ?? '');
+	const isSecret = (path: string, v: { name: string; value: string }) => pasted[path]?.secret[v.name] ?? looksSecret(v.name, v.value);
+	const envFiles = () =>
+		Object.entries(pasted)
+			.filter(([path, p]) => p.text.trim() && file.includes(path))
+			.map(([path]) => ({ path, variables: read(path).vars.map((v) => ({ name: v.name, value: v.value, secret: isSecret(path, v) })) }));
+	function setPasted(path: string, text: string) {
+		pasted[path] = { text, secret: pasted[path]?.secret ?? {} };
+	}
+
 	onMount(() => setStepUpHandler(() => stepUp!.ask(`to deploy the stack ${project.trim()}`, 'Deploy')));
 	onDestroy(() => setStepUpHandler(undefined));
 
-	const input = () => ({ project: project.trim(), file, variables: vars.filter((v) => v.name.trim()).map((v) => ({ name: v.name.trim(), value: v.value, secret: v.secret })), web_ports: Object.entries(portsOf === file ? webPorts : {}).map(([service, container_port]) => ({ service, container_port })) });
-	const fingerprint = () => JSON.stringify({ ...input(), variables: input().variables.map((v) => [v.name, v.secret]) });
+	const input = () => ({ project: project.trim(), file, variables: vars.filter((v) => v.name.trim()).map((v) => ({ name: v.name.trim(), value: v.value, secret: v.secret })), env_files: envFiles(), web_ports: Object.entries(portsOf === file ? webPorts : {}).map(([service, container_port]) => ({ service, container_port })) });
+	const fingerprint = () => {
+		const i = input();
+		return JSON.stringify({ ...i, variables: i.variables.map((v) => [v.name, v.secret]), env_files: i.env_files.map((f) => [f.path, f.variables.map((v) => [v.name, v.secret])]) });
+	};
 
 	async function addVar() {
 		const k = nextKey++;
@@ -72,6 +88,13 @@
 		alert = null;
 		if (!validProject() || !file.trim()) {
 			alert = !file.trim() ? 'Paste or upload a Compose file first.' : `Stack name: ${projectError}`;
+			await tick();
+			alerts?.focus();
+			return;
+		}
+		const bad = Object.keys(pasted).find((path) => file.includes(path) && read(path).problems.length);
+		if (bad) {
+			alert = `Some lines pasted for ${bad} cannot be read. Fix them first.`;
 			await tick();
 			alerts?.focus();
 			return;
@@ -186,6 +209,19 @@
 				{/each}
 				<button type="button" onclick={addVar}>Add variable</button>
 			</fieldset>
+			{#each check?.env_files ?? [] as f, n (f.path)}
+				<div class="field">
+					<label for="env-{n}">Paste the lines of <code>{f.path}</code> (used by {f.services.join(', ')}{f.required ? '' : ', optional'})</label>
+					<p id="env-{n}-hint" class="hint">ServerDock reads nothing from your computer or the server's disk. One NAME=value per line.</p>
+					<textarea id="env-{n}" rows="5" spellcheck="false" autocomplete="off" autocapitalize="none" aria-describedby="env-{n}-hint" value={pasted[f.path]?.text ?? ''} oninput={(e) => setPasted(f.path, e.currentTarget.value)}></textarea>
+					<ul class="rows" role="list">
+						{#each read(f.path).problems as p (p.line)}<li><span class="error">Line {p.line}: {p.text}</span></li>{/each}
+						{#each read(f.path).vars as v (v.name)}
+							<li><label class="chk"><input type="checkbox" checked={isSecret(f.path, v)} onchange={(e) => (pasted[f.path].secret[v.name] = e.currentTarget.checked)} /> <code>{v.name}</code> is secret</label></li>
+						{/each}
+					</ul>
+				</div>
+			{/each}
 			<div class="actions">
 				<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Check the file</button>
 			</div>
