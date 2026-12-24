@@ -205,6 +205,9 @@ func Register(r *actions.Registry, d Deps) {
 	actions.Register(r, actions.Def[StackIn, CheckOut]{
 		Name: "compose.check", Summary: "Read a Compose file and report every key ServerDock refuses, with the reason, what each service would become, and every setting where an existing app differs. Nothing is changed. The file can interpolate only the variables sent with it.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, Target: func(in StackIn) string { return in.Project },
+		// The answer says whether a value sent with it differs from the app's secret one, so
+		// guessing leaves a trace.
+		AuditRead: true, AuditExtra: audit,
 		Execute: func(ctx context.Context, c actions.Call, in StackIn) (CheckOut, error) {
 			return Check(ctx, d, c, in)
 		},

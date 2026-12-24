@@ -59,3 +59,19 @@ func TestSuggestedPortsAvoidWhatIsKnownToBeInUse(t *testing.T) {
 		t.Fatalf("%+v %v", chk.Ports, err)
 	}
 }
+
+// A check tells whether a value it was sent differs from the app's, so each one is recorded:
+// with the file's hash and the variables' names, and neither the file nor a value.
+func TestACheckLeavesATraceWithoutFileOrValue(t *testing.T) {
+	g := newRig(t)
+	g.must("compose.check", map[string]any{"project": "shop", "file": "services:\n  a:\n    image: nginx:1\n    environment: {T: \"${PW}\"}\n# marker-in-the-file\n",
+		"variables": []any{map[string]any{"name": "PW", "value": "guessed-value-123", "secret": true}}})
+	var rows int
+	var all string
+	if err := g.st.R.QueryRow(`SELECT count(*), group_concat(target || ' ' || args_json, '|') FROM audit_log WHERE action = 'compose.check'`).Scan(&rows, &all); err != nil {
+		t.Fatal(err)
+	}
+	if rows == 0 || !strings.Contains(all, "file_sha256") || !strings.Contains(all, `"PW"`) || strings.Contains(all, "guessed-value") || strings.Contains(all, "marker-in-the-file") {
+		t.Fatal(rows, all)
+	}
+}
