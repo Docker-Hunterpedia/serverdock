@@ -32,6 +32,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
+	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
+	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
@@ -198,6 +200,8 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	housekeeping.RegisterActions(reg, housekeeping.StubDeps())
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box})
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg, Now: now})
+	databases.RegisterRegistration(reg, databases.Deps{DB: st, Registry: reg, Now: now})
+	templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box}, Files: catalogfiles.FS})
 	databases.RegisterPooler(reg, databases.PoolerDeps{DB: st, Box: box, Registry: reg, Now: now})
 	bq, err := jobs.NewScheduler(jobs.Config{Store: jobs.NewStore(st, nil), Run: func(context.Context, jobs.Job) error { return nil }})
 	if err != nil {
