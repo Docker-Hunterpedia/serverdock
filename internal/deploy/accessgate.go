@@ -22,8 +22,10 @@ const closingPrefix = "database_port_open:"
 
 func closingKey(service int64) string { return closingPrefix + strconv.FormatInt(service, 10) }
 
-func markClosing(ctx context.Context, tx *sql.Tx, service int64) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, '') ON CONFLICT(key) DO NOTHING`, closingKey(service))
+// The mark's value is the public port that was removed, so that it can still be listed.
+func markClosing(ctx context.Context, tx *sql.Tx, service int64, port int) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		closingKey(service), strconv.Itoa(port))
 	return err
 }
 

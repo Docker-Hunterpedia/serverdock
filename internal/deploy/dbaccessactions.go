@@ -62,6 +62,9 @@ func databaseRanges(list []string) ([]string, error) {
 		return nil, errors.New("give the addresses that may connect: a database is never opened to everyone")
 	}
 	out, err := portRanges(list)
+	if errors.Is(err, errEveryone) {
+		return nil, errors.New("allow: a database is never opened to everyone; list the addresses that may connect")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -520,7 +523,7 @@ func (d *svcDeps) closeDatabase(ctx context.Context, service string) (DatabaseCl
 		if _, err := tx.ExecContext(ctx, `DELETE FROM port_forwards WHERE service_id = ? AND mode <> 'plain'`, cur.id); err != nil {
 			return err
 		}
-		return markClosing(ctx, tx, cur.id)
+		return markClosing(ctx, tx, cur.id, port)
 	})
 	if err != nil {
 		return out, err
@@ -557,7 +560,11 @@ func (d *svcDeps) databaseCA(ctx context.Context, service string) (DatabaseCAOut
 		}
 	}
 	pem, err := ca.DBCaRead(ctx, container)
+	var refused *agent.OpError
 	switch {
+	case errors.As(err, &refused) && refused.Code == agent.CodeConflict:
+		// What is wrong with the file, in the agent's own words.
+		return DatabaseCAOut{}, actions.Conflict("%s", refused.Msg)
 	case agentops.IsCode(err, agent.CodeNotFound):
 		return DatabaseCAOut{}, actions.NotFound("%s", none)
 	case err != nil:

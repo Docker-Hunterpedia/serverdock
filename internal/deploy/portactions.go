@@ -85,7 +85,11 @@ func (in PortSetIn) Validate() error {
 	return err
 }
 
-// portRanges reads an allowlist: ranges or single addresses, never everyone.
+// errEveryone refuses a list that is everyone in other words: "public" says that.
+var errEveryone = errors.New("allow: these ranges are everyone; choose Everyone on the internet (public: true) instead of a list")
+
+// portRanges reads an allowlist: ranges or single addresses, never everyone, not as one
+// range and not as several that add up to it.
 func portRanges(list []string) ([]string, error) {
 	if len(list) > 50 {
 		return nil, errors.New("at most 50 address ranges")
@@ -100,12 +104,43 @@ func portRanges(list []string) ([]string, error) {
 		case err != nil || p.Addr().Is4In6() || p.Addr().Zone() != "":
 			return nil, fmt.Errorf("allow: %q is not an address or a range", truncate(s, 60))
 		case p.Bits() == 0:
-			return nil, errors.New("allow: a range of everything is not a list; use public:true")
+			return nil, errEveryone
 		}
 		out = append(out, p.Masked().String())
 	}
+	if coversAll(out, netip.IPv4Unspecified()) || coversAll(out, netip.IPv6Unspecified()) {
+		return nil, errEveryone
+	}
 	slices.Sort(out)
 	return slices.Compact(out), nil
+}
+
+// coversAll reports that the masked ranges of the family of zero leave no address out.
+func coversAll(ranges []string, zero netip.Addr) bool {
+	var of []netip.Prefix
+	for _, s := range ranges {
+		if p := netip.MustParsePrefix(s); p.Addr().Is4() == zero.Is4() {
+			of = append(of, p)
+		}
+	}
+	slices.SortFunc(of, func(a, b netip.Prefix) int { return a.Addr().Compare(b.Addr()) })
+	next := zero // the lowest address not yet covered
+	for _, p := range of {
+		if next.Less(p.Addr()) {
+			return false
+		}
+		last := p.Addr().AsSlice()
+		for i := p.Bits(); i < len(last)*8; i++ {
+			last[i/8] |= 0x80 >> (i % 8)
+		}
+		end, _ := netip.AddrFromSlice(last)
+		if !end.Less(next) {
+			if next = end.Next(); !next.IsValid() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func truncate(s string, n int) string {
@@ -142,7 +177,8 @@ type PortDatabaseOut struct {
 
 // PortsOut is the output of ports.list.
 type PortsOut struct {
-	Ports []PortOut `json:"ports"`
+	Ports    []PortOut `json:"ports"`
+	Answered bool      `json:"answered" doc:"the server said what its ports do now; false: a port removed lately may still be open and not be listed"`
 }
 
 // PortChangeOut answers ports.set, ports.close and ports.confirm.
@@ -181,8 +217,8 @@ func registerPortActions(r *actions.Registry, d *svcDeps) {
 		Name: "ports.list", Summary: "The public TCP and UDP ports of apps and whether each is open now.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
 		Execute: func(ctx context.Context, _ actions.Call, in PortsListIn) (PortsOut, error) {
-			out, err := d.ports(ctx, in.Service)
-			return PortsOut{Ports: out}, err
+			out, answered, err := d.ports(ctx, in.Service)
+			return PortsOut{Ports: out, Answered: answered}, err
 		},
 	})
 	actions.Register(r, actions.Def[PortSetIn, PortChangeOut]{
@@ -219,13 +255,15 @@ func registerPortActions(r *actions.Registry, d *svcDeps) {
 
 // ports reads the saved forwards and asks the agent what each does now: a port is "open"
 // only on the agent's word, to whom the agent says, and one the agent still holds after
-// it was removed is listed until it is closed.
-func (d *svcDeps) ports(ctx context.Context, service string) ([]PortOut, error) {
+// it was removed is listed until it is closed. A database's removed port is listed as long
+// as its close is not confirmed, also when the server cannot be asked. answered is false
+// when it could not.
+func (d *svcDeps) ports(ctx context.Context, service string) (list []PortOut, answered bool, err error) {
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT p.name || '/' || s.name, f.proto, f.public_port, f.container_port, f.allow_json, f.public, f.held, f.mode, f.names_json, s.id
 		FROM port_forwards f JOIN services s ON s.id = f.service_id JOIN projects p ON p.id = s.project_id
 		ORDER BY f.proto, f.public_port`)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	all := []PortOut{}
@@ -240,23 +278,23 @@ func (d *svcDeps) ports(ctx context.Context, service string) ([]PortOut, error) 
 		var certNames string
 		var id int64
 		if err := rows.Scan(&x.Service, &x.Proto, &x.PublicPort, &x.ContainerPort, &allow, &x.Public, &h, &mode, &certNames, &id); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if err := json.Unmarshal([]byte(allow), &x.Allow); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		saved[portName{x.Proto, x.PublicPort}] = true
 		all, held, database = append(all, x), append(held, h), append(database, mode != "plain")
 		names, ids = append(names, certNames), append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	rows.Close()
 	for i := range all {
 		if database[i] {
 			if all[i].Database, err = d.portDatabase(ctx, ids[i], names[i], all[i].PublicPort); err != nil {
-				return nil, err
+				return nil, false, err
 			}
 		}
 	}
@@ -308,16 +346,62 @@ func (d *svcDeps) ports(ctx context.Context, service string) ([]PortOut, error) 
 			Reason: "being closed: removed, but the server has not confirmed it; open to " + whoMay(s.Public, s.Allow)}
 		err := d.DB.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, s.Service).Scan(&x.Service)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
+			return nil, false, err
 		}
 		if service == "" || x.Service == service {
 			out = append(out, x)
 		}
 	}
+	if out, err = d.closingDatabases(ctx, service, out); err != nil {
+		return nil, false, err
+	}
 	slices.SortFunc(out, func(a, b PortOut) int {
 		return cmp.Or(cmp.Compare(a.Proto, b.Proto), cmp.Compare(a.PublicPort, b.PublicPort))
 	})
-	return out, nil
+	return out, serr == nil, nil
+}
+
+// closingDatabases adds to list, or marks in it, each database whose removed port the
+// server has not confirmed as closed.
+func (d *svcDeps) closingDatabases(ctx context.Context, service string, list []PortOut) ([]PortOut, error) {
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT s.id, p.name || '/' || s.name, CAST(m.value AS INTEGER) FROM meta m
+		JOIN services s ON m.key = ? || s.id JOIN projects p ON p.id = s.project_id`, closingPrefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	var marks []PortOut
+	for rows.Next() {
+		x := PortOut{Proto: "tcp", Allow: []string{}, State: "unknown", Reason: "being closed: removed, but the server has not confirmed it"}
+		var id int64
+		if err := rows.Scan(&id, &x.Service, &x.PublicPort); err != nil {
+			return nil, err
+		}
+		if service == "" || x.Service == service {
+			ids, marks = append(ids, id), append(marks, x)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i, x := range marks {
+		database, err := d.portDatabase(ctx, ids[i], "[]", x.PublicPort)
+		if err != nil {
+			return nil, err
+		}
+		at := slices.IndexFunc(list, func(p PortOut) bool { return p.Proto == x.Proto && p.PublicPort == x.PublicPort })
+		switch {
+		case at < 0:
+			x.Database = database
+			list = append(list, x)
+		case list[at].Service == x.Service && list[at].Database == nil:
+			// The server still says that it holds it.
+			list[at].Database = database
+		}
+	}
+	return list, nil
 }
 
 func whoMay(public bool, allow []string) string {
@@ -546,7 +630,7 @@ func (d *svcDeps) applyPort(ctx context.Context, ref PortRefIn) (PortChangeOut, 
 		out.Notice = "saved, but the server has not confirmed it; it is tried again by itself"
 		d.Log.Warn("the public ports could not be applied", "err", serr.Error())
 	}
-	list, err := d.ports(ctx, ref.Service)
+	list, _, err := d.ports(ctx, ref.Service)
 	if err != nil {
 		return PortChangeOut{}, err
 	}
@@ -571,7 +655,7 @@ func (d *svcDeps) closePort(ctx context.Context, in PortRefIn) (PortChangeOut, e
 			return err
 		}
 		if database {
-			if err := markClosing(ctx, tx, cur.id); err != nil {
+			if err := markClosing(ctx, tx, cur.id, in.PublicPort); err != nil {
 				return err
 			}
 		}
@@ -621,7 +705,7 @@ func (d *svcDeps) confirmPort(ctx context.Context, in PortRefIn) (PortChangeOut,
 
 func (d *svcDeps) portActivity(ctx context.Context, in PortRefIn) (PortActivityOut, error) {
 	out := PortActivityOut{Counts: map[string]uint64{}, Last: []agentops.PortSeen{}}
-	list, err := d.ports(ctx, in.Service)
+	list, _, err := d.ports(ctx, in.Service)
 	if err != nil {
 		return out, err
 	}

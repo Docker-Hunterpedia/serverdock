@@ -13,6 +13,7 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -47,6 +48,16 @@ func myServerCert(t *testing.T) (authority string, cert tls.Certificate) {
 // request for TLS. got receives those packets and is closed with the connection.
 func fakeMySQL(t *testing.T, cert tls.Certificate, answers ...string) (client net.Conn, got chan string) {
 	t.Helper()
+	all := [][]string{}
+	for _, a := range answers {
+		all = append(all, []string{a})
+	}
+	return fakeMySQLPackets(t, cert, all...)
+}
+
+// fakeMySQLPackets is fakeMySQL where an answer is several packets.
+func fakeMySQLPackets(t *testing.T, cert tls.Certificate, answers ...[]string) (client net.Conn, got chan string) {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -68,14 +79,16 @@ func fakeMySQL(t *testing.T, cert tls.Certificate, answers ...string) (client ne
 			return
 		}
 		s := tls.Server(c, &tls.Config{Certificates: []tls.Certificate{cert}})
-		for _, answer := range answers {
+		for _, packets := range answers {
 			p, seq, err := myPacket(s)
 			if err != nil {
 				return
 			}
 			got <- string(p)
-			if mySend(s, seq+1, []byte(answer)) != nil {
-				return
+			for i, answer := range packets {
+				if mySend(s, seq+1+byte(i), []byte(answer)) != nil {
+					return
+				}
 			}
 		}
 	}()
@@ -126,5 +139,46 @@ func TestMySQLSignInAnswers(t *testing.T) {
 	}
 	if p, ok := <-got; ok {
 		t.Errorf("it was sent %q", p)
+	}
+}
+
+// The list of accounts: none without a password opens, one does not, and a list that
+// cannot be read keeps it closed.
+func TestMySQLAccountList(t *testing.T) {
+	const ok, denied = "\x00\x00\x00", "\xff\x15\x04#28000Access denied"
+	authority, cert := myServerCert(t)
+	row := func(n string) []string {
+		return []string{"\x01", "a column", "\xfe\x00\x00", "\x01" + n, "\xfe\x00\x00"}
+	}
+	for name, c := range map[string]struct {
+		root, answer []string
+		want         error
+	}{
+		"none":          {[]string{ok}, row("0"), nil},
+		"one":           {[]string{ok}, row("1"), ErrNotRefused},
+		"an error":      {[]string{ok}, []string{"\xff\x7a\x04#42000denied"}, errNoList},
+		"root kept out": {[]string{denied}, nil, errNoList},
+	} {
+		app, _ := fakeMySQL(t, cert, ok)
+		root, got := fakeMySQLPackets(t, cert, c.root, c.answer)
+		err := mysqlAccounts(app, Access{User: "app", Password: "secret-word", RootPassword: "root-word", Authority: authority}, "",
+			func() (net.Conn, error) { return root, nil })
+		if c.want == nil && err != nil || c.want != nil && !errors.Is(err, c.want) {
+			t.Error(name, err)
+		}
+		root.Close()
+		var sent []string
+		for p := range got {
+			sent = append(sent, p)
+		}
+		if c.answer != nil && (len(sent) != 2 || sent[1] != "\x03"+myOpenAccounts) {
+			t.Errorf("%s: sent %q", name, sent)
+		}
+	}
+	// Accounts nobody outside can use do not count.
+	for _, filter := range []string{"COALESCE(authentication_string, '') = ''", "account_locked <> 'Y'", "host NOT IN ('localhost', '127.0.0.1', '::1')"} {
+		if !strings.Contains(myOpenAccounts, filter) {
+			t.Error("the list is not narrowed by", filter)
+		}
 	}
 }

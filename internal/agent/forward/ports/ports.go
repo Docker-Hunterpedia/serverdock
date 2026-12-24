@@ -55,39 +55,13 @@ func (s *Server) Apply(forwards []agentops.PortForward, refuse, targets []netip.
 	// it stops no other port.
 	broken := map[int]string{}
 	for i, f := range forwards {
-		x := forward.Forward{Proto: forward.Proto(f.Proto), Port: uint16(f.Port), Public: f.Public}
-		if f.Target != "" {
-			to, err := netip.ParseAddrPort(f.Target)
-			if err != nil {
-				return nil, errors.New("a target is not an address and a port")
-			}
-			x.Target = to
+		x, why, err := s.forward(f)
+		if err != nil {
+			return nil, err
 		}
-		for _, a := range f.Allow {
-			p, err := netip.ParsePrefix(a)
-			if err != nil {
-				return nil, errors.New("an allowed range is not a range")
-			}
-			x.Allow = append(x.Allow, p.Masked())
-		}
-		if f.Mode == agentops.PortModeMySQL {
-			x.Database, x.Greet, x.Verify = true, mysqlStart, f.Verify
-			if x.Target.IsValid() && x.Verify == nil {
-				return nil, errors.New("a database port has no way to check its target")
-			}
-		} else if f.Mode != "" {
-			h, err := s.handshake(f)
-			if err != nil {
-				if s.log != nil {
-					s.log.Warn("the certificate of a database port cannot be made", "port", f.Port, "err", err)
-				}
-				broken[i] = "the database certificate cannot be made or read (see the server log)"
-				continue
-			}
-			x.Database, x.Handshake, x.Verify = true, h, f.Verify
-			if x.Target.IsValid() && x.Verify == nil {
-				return nil, errors.New("a database port has no way to check its target")
-			}
+		if why != "" {
+			broken[i] = why
+			continue
 		}
 		cfg.Forwards = append(cfg.Forwards, x)
 	}
@@ -123,6 +97,45 @@ func (s *Server) Apply(forwards []agentops.PortForward, refuse, targets []netip.
 	}
 	s.open = open
 	return append([]agentops.PortStatus(nil), out...), nil
+}
+
+// forward is the forwarder's entry for one of the list; why is set for one that is left
+// out, so closed.
+func (s *Server) forward(f agentops.PortForward) (x forward.Forward, why string, err error) {
+	x = forward.Forward{Proto: forward.Proto(f.Proto), Port: uint16(f.Port), Public: f.Public}
+	if f.Target != "" {
+		to, err := netip.ParseAddrPort(f.Target)
+		if err != nil {
+			return x, "", errors.New("a target is not an address and a port")
+		}
+		x.Target = to
+	}
+	for _, a := range f.Allow {
+		p, err := netip.ParsePrefix(a)
+		if err != nil {
+			return x, "", errors.New("an allowed range is not a range")
+		}
+		x.Allow = append(x.Allow, p.Masked())
+	}
+	if f.Mode == agentops.PortModeMySQL {
+		x.Database, x.Greet, x.Verify = true, mysqlStart, f.Verify
+		if x.Target.IsValid() && x.Verify == nil {
+			return x, "", errors.New("a database port has no way to check its target")
+		}
+	} else if f.Mode != "" {
+		h, err := s.handshake(f)
+		if err != nil {
+			if s.log != nil {
+				s.log.Warn("the certificate of a database port cannot be made", "port", f.Port, "err", err)
+			}
+			return x, "the database certificate cannot be made or read (see the server log)", nil
+		}
+		x.Database, x.Handshake, x.Verify = true, h, f.Verify
+		if x.Target.IsValid() && x.Verify == nil {
+			return x, "", errors.New("a database port has no way to check its target")
+		}
+	}
+	return x, "", nil
 }
 
 func (s *Server) handshake(f agentops.PortForward) (portca.Handshake, error) {

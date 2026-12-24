@@ -79,6 +79,11 @@ func TestIntegrationMySQL(t *testing.T) {
 				t.Error("the app user with sha256_password:", err)
 			}
 			sql("ALTER USER 'app'@'%' IDENTIFIED WITH caching_sha2_password BY '" + pw + "'")
+			// Nobody can use it, so it is no way in.
+			sql("CREATE USER 'locked'@'%' ACCOUNT LOCK")
+			if err := check(); err != nil {
+				t.Error("a locked account:", err)
+			}
 			// Nobody can reach it, so it is no way in.
 			sql("CREATE USER 'local'@'localhost'")
 			if err := check(); err != nil {

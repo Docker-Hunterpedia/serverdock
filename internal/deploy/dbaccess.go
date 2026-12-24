@@ -244,18 +244,19 @@ func (r *Routes) clearClosing() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	rows, err := r.db.R.QueryContext(ctx, `SELECT key FROM meta WHERE key LIKE ?`, closingPrefix+"%")
+	rows, err := r.db.R.QueryContext(ctx, `SELECT key, CAST(value AS INTEGER) FROM meta WHERE key LIKE ?`, closingPrefix+"%")
 	if err != nil {
 		return
 	}
 	var gone []string
 	for rows.Next() {
 		var key string
-		if rows.Scan(&key) != nil {
+		var port int
+		if rows.Scan(&key, &port) != nil {
 			break
 		}
 		if !slices.ContainsFunc(r.ports.sent, func(f agentops.PortForward) bool {
-			return f.Mode != "" && f.Target != "" && closingKey(f.Service) == key
+			return f.Mode != "" && f.Target != "" && f.Port == port && closingKey(f.Service) == key
 		}) {
 			gone = append(gone, key)
 		}

@@ -10383,6 +10383,8 @@ export interface components {
             service?: string;
         };
         PortsListOutput: {
+            /** @description the server said what its ports do now; false: a port removed lately may still be open and not be listed */
+            answered: boolean;
             ports: {
                 allow: string[];
                 container_port: number;
