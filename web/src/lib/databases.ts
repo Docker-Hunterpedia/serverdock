@@ -97,7 +97,7 @@ export function settingWords(setting: string): string {
 	const words: Record<string, string> = {
 		service: 'the deleted service', source: 'the source', container_port: 'container port', public_port: 'published port', stop_grace_s: 'stop grace period (seconds)',
 		memory_mb: 'memory limit (MB)', cpus_milli: 'CPU limit (thousandths of a CPU)', no_new_privileges: 'no-new-privileges', working_dir: 'working directory',
-		shm_mb: 'shared memory (MB)', healthcheck: 'health check', health_timeout_s: 'deploy wait time (seconds)', replicas: 'copies', health: 'what a deploy waits for'
+		shm_mb: 'shared memory (MB)', healthcheck: 'health check', replicas: 'copies', health: 'what a deploy waits for'
 	};
 	return words[setting] ?? setting;
 }

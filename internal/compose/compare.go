@@ -45,8 +45,6 @@ const (
 	// sHealth is what a deploy waits for: "container", a kind chosen on the service page,
 	// or "" for the default.
 	sHealth = "health"
-	// sTimeout is how long a deploy waits for the check: the file's follows from its check.
-	sTimeout = "health_timeout_s"
 	// sService is not a setting: it asks about a service that was applied and is gone.
 	sService = "service"
 )
@@ -191,7 +189,7 @@ func fileState(s Service) state {
 	setRun(f, s.Entrypoint, s.User, s.WorkingDir, s.Init, s.ShmMB, s.Healthcheck)
 	f[sReplicas] = copies(s.Replicas)
 	if s.Healthcheck != nil {
-		f[sHealth], f[sTimeout] = deploy.HealthContainer, itoa(gateS(*s.Healthcheck))
+		f[sHealth] = deploy.HealthContainer
 	}
 	return f
 }
@@ -228,9 +226,6 @@ func appState(so deploy.ServiceOut, vars []deploy.EnvVarOut, values map[string]s
 	p[sReplicas] = copies(so.Replicas)
 	if so.Health.Kind != defaultHealth(so.ContainerPort != nil) {
 		p[sHealth] = so.Health.Kind
-	}
-	if so.Health.Kind == deploy.HealthContainer {
-		p[sTimeout] = itoa(so.Health.TimeoutS)
 	}
 	return p
 }
@@ -425,9 +420,6 @@ func compare(f, p state, l *applied) []Change {
 		fv, pv := f[k], p[k]
 		if fv == pv || k == sHealth && fv == "" && pv != deploy.HealthContainer {
 			continue // a check chosen on the service page is not the file's to take away
-		}
-		if k == sTimeout && (fv == "" || pv == "") {
-			continue // without a check on both sides there is one wait to compare: none
 		}
 		lv, known := l.lookup(k)
 		kind := KindConflict

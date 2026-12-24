@@ -49,17 +49,17 @@ func TestNewKeysReachTheService(t *testing.T) {
 		r.Healthcheck == nil || r.Healthcheck.IntervalS != 60 || r.Healthcheck.Retries != 2 {
 		t.Fatalf("run %+v", r)
 	}
-	// The wait of a deploy follows the check: here three attempts of a minute.
-	if so.Health.Kind != "container" || so.Health.TimeoutS != 180 || so.Replicas != 3 {
+	// How long a deploy waits follows from the check at the gate (deploy's tests): the file
+	// writes the kind only.
+	if so.Health.Kind != "container" || so.Health.TimeoutS != 60 || so.Replicas != 3 {
 		t.Fatalf("health %+v replicas %d", so.Health, so.Replicas)
 	}
 	equal(t, changes(g.check(stack(runFile))))
-	// A changed check moves the wait with it.
 	if _, err := g.apply(stack(strings.Replace(runFile, "interval: 1m", "interval: 2m", 1)), UseFile); err != nil {
 		t.Fatal(err)
 	}
-	if got := g.get("shop/app").Health.TimeoutS; got != 360 {
-		t.Fatal("wait", got)
+	if got := g.get("shop/app").Run.Healthcheck.IntervalS; got != 120 {
+		t.Fatal("interval", got)
 	}
 	// Leaving the keys out takes them back.
 	bare := stack("services:\n  app:\n    image: nginx:1.27\n    ports: [\"8081:80\"]\n    environment: {FLAGS: \"daemon off;\"}\n")
@@ -126,8 +126,8 @@ func TestHealthCheckThatCannotBeWaitedFor(t *testing.T) {
 		if !set && (len(st.Notes) != 1 || !strings.Contains(st.Notes[0].Text, "at most 600s")) {
 			t.Error(check, st.Notes)
 		}
-		if h := st.Services[0].Healthcheck; h != nil && gateS(*h) != policy.MaxHealthTimeoutS {
-			t.Error(check, gateS(*h))
+		if h := st.Services[0].Healthcheck; h != nil && h.WaitS() != policy.MaxHealthTimeoutS {
+			t.Error(check, h.WaitS())
 		}
 	}
 }

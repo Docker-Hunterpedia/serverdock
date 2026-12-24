@@ -73,6 +73,13 @@ func (h HealthCheck) GateS() int {
 	return f.IntervalS + f.TimeoutS + healthGateSlackS
 }
 
+// WaitS is how long a deploy waits for this check: the time Docker may take to give up (the
+// start period and every retry), at least GateS, at most the longest gate.
+func (h HealthCheck) WaitS() int {
+	f := h.Filled()
+	return min(MaxHealthTimeoutS, max(h.GateS(), f.StartPeriodS+f.IntervalS*(f.Retries+1)))
+}
+
 // Validate checks a stored or requested check.
 func (h HealthCheck) Validate() error {
 	switch {

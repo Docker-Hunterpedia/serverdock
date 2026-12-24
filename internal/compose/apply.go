@@ -419,11 +419,29 @@ func (sp *stackPlan) questions(choices []Choice) (map[string]string, error) {
 	return answer, nil
 }
 
+// applyBound ends an apply that no request ends any more.
+const applyBound = 5 * time.Minute
+
+type applyKey struct {
+	reg     *actions.Registry
+	project string
+}
+
+// applying holds the projects a file is being applied to.
+var applying sync.Map
+
 func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin) (DeployOut, error) {
 	st, err := Load(Inline(in.File), in.Project, in.vars(), in.envFiles()...)
 	if err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
+	// One apply of a project at a time: two would mix their settings and write each other's
+	// record. It is tried, not waited for.
+	key := applyKey{d.Registry, in.Project}
+	if _, busy := applying.LoadOrStore(key, true); busy {
+		return DeployOut{}, actions.Conflict("another file is being applied to this project: try again when it is done")
+	}
+	defer applying.Delete(key)
 	sp, err := comparePlan(ctx, d, c, in.Project, st, in.WebPorts)
 	var refused *Error
 	if errors.As(err, &refused) {
@@ -442,6 +460,10 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 	if err != nil {
 		return DeployOut{}, err
 	}
+	// From here on the apply finishes even when the browser leaves: half a stack and no record
+	// of it would be left otherwise.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), applyBound)
+	defer cancel()
 
 	listed := map[string]bool{}
 	for _, s := range sp.services {
@@ -503,12 +525,16 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 		out.Services = append(out.Services, ds)
 	}
 	if in.Deploy {
-		if err := queueDeploys(s, &out, sp, deploys); err != nil {
+		if err := queueDeploys(d, s, &out, sp, deploys); err != nil {
 			return DeployOut{}, err
 		}
-		out.Notice = "Saved, and the deploys are queued. A service that depends on another starts once that one is healthy."
-		if slices.ContainsFunc(out.Services, func(d DeployedService) bool { return d.Note != "" }) {
+		switch {
+		case slices.ContainsFunc(out.Services, func(d DeployedService) bool { return d.Note != "" && d.Note != noteUpToDate }):
 			out.Notice = "Saved. Not every service is deployed: see each one."
+		case !slices.ContainsFunc(out.Services, func(d DeployedService) bool { return d.Job != 0 }):
+			out.Notice = "Saved. Nothing to deploy: every service is already up to date."
+		default:
+			out.Notice = "Saved, and the deploys are queued. A service that depends on another starts once that one is healthy."
 		}
 	} else {
 		out.Notice = "Saved. Deploy the services to apply."
@@ -516,11 +542,16 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 	return out, nil
 }
 
-// queueDeploys queues the deploy of every applied service, in the file's order. A service
-// starts only after the deploys of the ones it names in depends_on have succeeded (plan
-// 0044, "Waiting for the database"); an unrelated failure stops nothing.
-func queueDeploys(s *stepper, out *DeployOut, sp *stackPlan, deploys []int) error {
-	jobOf := map[string]int64{}
+const noteUpToDate = "already up to date"
+
+// queueDeploys queues the deploy of every applied service that has something to deploy, in the
+// file's order. A service starts only after the deploys of the ones it names in depends_on have
+// succeeded (plan 0044, "Waiting for the database"). A refused deploy leaves out that service
+// and those that depend on it, and nothing else.
+func queueDeploys(d Deps, s *stepper, out *DeployOut, sp *stackPlan, deploys []int) error {
+	// waits are the queued jobs a follower of a service waits for: its own, or, when it needed
+	// none, those it would have waited for itself.
+	waits := map[string][]int64{}
 	notStarted := map[string]bool{}
 	base := s.ctx
 	defer func() { s.ctx = base }()
@@ -532,16 +563,22 @@ func queueDeploys(s *stepper, out *DeployOut, sp *stackPlan, deploys []int) erro
 		for _, dep := range svc.DependsOn {
 			if notStarted[dep] {
 				failed = dep
-			} else if j := jobOf[dep]; j != 0 {
-				after = append(after, j)
 			}
+			after = append(after, waits[dep]...)
 		}
-		var err error
+		s.ctx = base
+		done, err := upToDate(d, s, ds)
+		if err != nil {
+			return partial(err, *out, ds.Service, DeployedService{})
+		}
+		if done {
+			ds.Note, waits[svc.Name] = noteUpToDate, after
+			continue
+		}
 		var res any
 		if failed != "" {
 			err = actions.Conflict("not started: %s/%s did not succeed", sp.stack.Name, failed)
 		} else {
-			s.ctx = base
 			if len(after) > 0 {
 				s.ctx = deploy.WithAfter(base, after...)
 			}
@@ -549,17 +586,38 @@ func queueDeploys(s *stepper, out *DeployOut, sp *stackPlan, deploys []int) erro
 		}
 		var ue *actions.UserError
 		switch {
-		case errors.As(err, &ue) && errors.Is(err, actions.ErrConflict) && strings.HasPrefix(ue.Msg, "not started: "):
+		case errors.As(err, &ue) && errors.Is(err, actions.ErrConflict):
 			ds.Note, notStarted[svc.Name] = ue.Msg, true
+			if !strings.HasPrefix(ds.Note, "not started: ") {
+				ds.Note = "not deployed: " + ds.Note
+			}
 		case err != nil:
 			return partial(err, *out, ds.Service, DeployedService{})
 		default:
-			if d, ok := res.(deploy.DeployOut); ok {
-				ds.Job, jobOf[svc.Name] = d.Job, d.Job
+			if r, ok := res.(deploy.DeployOut); ok {
+				ds.Job, waits[svc.Name] = r.Job, []int64{r.Job}
 			}
 		}
 	}
 	return nil
+}
+
+// upToDate reports whether the service needs no deploy: its live version has the saved
+// settings and it has not stopped. A person who wants the same tag pulled again deploys it.
+func upToDate(d Deps, s *stepper, ds *DeployedService) (bool, error) {
+	if ds.Created {
+		return false, nil
+	}
+	same, err := deploy.UpToDate(s.ctx, d.DB, ds.Service)
+	if err != nil || !same {
+		return false, err
+	}
+	got, err := s.run("services.get", map[string]any{"service": ds.Service})
+	if err != nil {
+		return false, err
+	}
+	so, ok := got.(deploy.ServiceOut)
+	return ok && so.State != deploy.ServiceExited && so.State != deploy.ServiceMissing && so.State != deploy.ServiceRestarting, nil
 }
 
 // partial turns a failure part-way through into a refusal that says what was done
@@ -670,6 +728,32 @@ func applyService(s *stepper, project string, one *servicePlan, use func(string)
 			}
 		}
 	}
+	setVolumes := func() error {
+		if !differ(t, p, sVolume) {
+			return nil
+		}
+		vols := []map[string]any{}
+		for _, k := range slices.Sorted(maps.Keys(t)) {
+			target, ok := strings.CutPrefix(k, sVolume)
+			if !ok {
+				continue
+			}
+			source, bind, ro := splitMount(t[k])
+			v := map[string]any{"kind": "volume", "name": source, "target": target, "read_only": ro}
+			if bind {
+				v = map[string]any{"kind": "bind", "path": source, "target": target, "read_only": ro}
+			}
+			vols = append(vols, v)
+		}
+		return s.change("services.set_volumes", map[string]any{"service": ref, "volumes": vols}, sVolume)
+	}
+	// A new service gets its volumes at once: a deploy of a half-made one, after a crash, does
+	// not leave its data outside them.
+	if created {
+		if err := setVolumes(); err != nil {
+			return err
+		}
+	}
 	// Copies go down before a volume becomes writable, and go up after volumes are set.
 	setCopies := func() error {
 		if !differ(t, p, sReplicas) {
@@ -710,21 +794,14 @@ func applyService(s *stepper, project string, one *servicePlan, use func(string)
 	if differ(t, p, sGrace) {
 		upd["stop_grace_s"], updated = num(t[sGrace]), append(updated, sGrace)
 	}
-	// The wait of the deploy follows the check, so a changed check sets it too.
-	if differ(t, p, sHealth, sTimeout) || t[sHealth] == deploy.HealthContainer && differ(t, p, sCheck) {
-		h := map[string]any{"kind": t[sHealth]}
-		if t[sHealth] == "" {
-			h["kind"] = defaultHealth(t[sPort] != "")
+	// Only the kind is written: how long a deploy waits follows from the check (deploy's
+	// gate), and a wait chosen on the service page stays.
+	if differ(t, p, sHealth) {
+		kind := t[sHealth]
+		if kind == "" {
+			kind = defaultHealth(t[sPort] != "")
 		}
-		if check := valueCheck(t[sCheck]); check != nil && t[sHealth] == deploy.HealthContainer {
-			// The deploy waits for as long as the check may take to say "healthy", or for as
-			// long as was chosen on the service page and kept.
-			h["timeout_s"] = gateS(*check)
-			if t[sTimeout] != "" {
-				h["timeout_s"] = num(t[sTimeout])
-			}
-		}
-		upd["health"], updated = h, append(updated, sHealth, sTimeout)
+		upd["health"], updated = map[string]any{"kind": kind}, append(updated, sHealth)
 	}
 	if len(updated) > 0 {
 		if err := s.change("services.update", upd, updated...); err != nil {
@@ -750,21 +827,8 @@ func applyService(s *stepper, project string, one *servicePlan, use func(string)
 			return err
 		}
 	}
-	if differ(t, p, sVolume) {
-		vols := []map[string]any{}
-		for _, k := range slices.Sorted(maps.Keys(t)) {
-			target, ok := strings.CutPrefix(k, sVolume)
-			if !ok {
-				continue
-			}
-			source, bind, ro := splitMount(t[k])
-			v := map[string]any{"kind": "volume", "name": source, "target": target, "read_only": ro}
-			if bind {
-				v = map[string]any{"kind": "bind", "path": source, "target": target, "read_only": ro}
-			}
-			vols = append(vols, v)
-		}
-		if err := s.change("services.set_volumes", map[string]any{"service": ref, "volumes": vols}, sVolume); err != nil {
+	if !created {
+		if err := setVolumes(); err != nil {
 			return err
 		}
 	}
@@ -890,11 +954,4 @@ func (sp *stackPlan) problems(project string, owners map[string]string) []Proble
 		}
 	}
 	return out
-}
-
-// gateS is the wait of a deploy for a check: the time it may take to give up, at least one
-// whole check, at least the default, at most the limit.
-func gateS(h policy.HealthCheck) int {
-	f := h.Filled()
-	return min(policy.MaxHealthTimeoutS, max(60, h.GateS(), f.StartPeriodS+f.IntervalS*(f.Retries+1)))
 }

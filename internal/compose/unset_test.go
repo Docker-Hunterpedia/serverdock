@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -97,28 +98,19 @@ func TestANewServiceWithoutAValue(t *testing.T) {
 
 const checked = "services:\n  web:\n    image: nginx:1.27\n    ports: [\"8600:80\"]\n    healthcheck: {test: [CMD, x], retries: 2}\n"
 
-// A wait chosen on the service page stays when the file's check changes, and the digest
-// covers it.
+// A wait chosen on the service page is never written over by a file, also a changed check.
 func TestAChosenWaitIsNotOverwritten(t *testing.T) {
 	g := newRig(t)
 	g.must("compose.deploy", given(checked))
-	g.must("services.update", map[string]any{"service": "shop/web", "health": map[string]any{"kind": "container", "timeout_s": 500}})
-	next := given(strings.Replace(checked, "retries: 2", "retries: 3", 1))
-	chk := g.check(next)
-	if c := change1(t, chk, sTimeout); c.Kind != KindKeep && c.Kind != KindConflict {
-		t.Fatalf("%+v", c)
-	}
-	if _, err := g.apply(next, UseKeep); err != nil {
-		t.Fatal(err)
-	}
-	if h := g.get("shop/web").Health; h.TimeoutS != 500 {
-		t.Fatalf("%+v", h)
-	}
-	chk = g.check(next)
-	g.must("services.update", map[string]any{"service": "shop/web", "health": map[string]any{"kind": "container", "timeout_s": 400}})
-	next["digest"] = chk.Digest
-	if _, err := g.call(admin(), "compose.deploy", next); !errors.Is(err, actions.ErrConflict) {
-		t.Fatal("a wait changed after the check was applied over", err)
+	for _, wait := range []int{500, 30} {
+		g.must("services.update", map[string]any{"service": "shop/web", "health": map[string]any{"kind": "container", "timeout_s": wait}})
+		next := given(strings.Replace(checked, "retries: 2", "retries: "+strconv.Itoa(wait%7+3), 1))
+		if _, err := g.apply(next, UseFile); err != nil {
+			t.Fatal(err)
+		}
+		if h := g.get("shop/web").Health; h.TimeoutS != wait || h.Kind != deploy.HealthContainer {
+			t.Fatalf("%+v", h)
+		}
 	}
 }
 

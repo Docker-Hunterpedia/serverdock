@@ -1,10 +1,14 @@
 package compose
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
 
 // wordCases are command strings as the integration test also gives them to Compose.
@@ -250,4 +254,154 @@ func TestSmallFormsOfB6(t *testing.T) {
 	refused(t, "services:\n  a:\n    image: nginx:1\n    volumes: [\"d:/d:ro,rw\"]\nvolumes:\n  d:\n", "services.a.volumes[0]", "once")
 	refused(t, "services:\n  a:\n    image: nginx:1\n    volumes: [\"d:/d:z,nocopy\"]\nvolumes:\n  d:\n", "services.a.volumes[0]", "nocopy")
 	refused(t, "services:\n  my_db:\n    image: nginx:1\n", "services.my_db", "rename it and every place that names it")
+}
+
+// succeed makes every queued deploy of the rig the live, succeeded one.
+func (g *rig) succeed(names ...string) {
+	for _, name := range names {
+		g.sql(`UPDATE deploys SET status = 'succeeded' WHERE service_id = (SELECT id FROM services WHERE name = ?)`, name)
+		g.sql(`UPDATE services SET active_deploy_id = (SELECT max(id) FROM deploys WHERE service_id = services.id) WHERE name = ?`, name)
+		g.sql(`UPDATE jobs SET state = 'succeeded' WHERE lock_key = 'service:' || (SELECT id FROM services WHERE name = ?)`, name)
+	}
+}
+
+const waiting = `
+services:
+  db:
+    image: redis:7
+  web:
+    image: nginx:1.27
+    depends_on: [db]
+  worker:
+    image: nginx:1.27
+    depends_on: [web]
+  other:
+    image: nginx:1.27
+`
+
+func deployed(t *testing.T, out DeployOut) []string {
+	t.Helper()
+	got := []string{}
+	for _, s := range out.Services {
+		what := s.Note
+		if s.Job != 0 {
+			what = "queued"
+		}
+		got = append(got, strings.TrimPrefix(s.Service, "shop/")+": "+what)
+	}
+	slices.Sort(got)
+	return got
+}
+
+func deployNow(g *rig, file string) DeployOut {
+	g.t.Helper()
+	in := stack(file)
+	in["deploy"] = true
+	chk := g.check(in)
+	in["digest"] = chk.Digest
+	out := g.must("compose.deploy", in).(DeployOut)
+	return out
+}
+
+// A service that runs what it should is not deployed again, and what waits for it starts.
+func TestOnlyWhatChangedIsDeployed(t *testing.T) {
+	g := newRig(t)
+	equal(t, deployed(t, deployNow(g, waiting)), "db: queued", "other: queued", "web: queued", "worker: queued")
+	g.succeed("db", "web", "worker", "other")
+	out := deployNow(g, waiting)
+	equal(t, deployed(t, out), "db: already up to date", "other: already up to date", "web: already up to date", "worker: already up to date")
+	if out.Notice != "Saved. Nothing to deploy: every service is already up to date." {
+		t.Error(out.Notice)
+	}
+	out = deployNow(g, strings.Replace(waiting, "nginx:1.27\n    depends_on: [web]", "nginx:1.28\n    depends_on: [web]", 1))
+	equal(t, deployed(t, out), "db: already up to date", "other: already up to date", "web: already up to date", "worker: queued")
+	// What was saved and never deployed is still deployed: the same file again.
+	out = deployNow(g, strings.Replace(waiting, "nginx:1.27\n    depends_on: [web]", "nginx:1.28\n    depends_on: [web]", 1))
+	equal(t, deployed(t, out), "db: already up to date", "other: already up to date", "web: already up to date", "worker: queued")
+}
+
+// A follower of an unchanged service still waits for what that one would have waited for.
+func TestAnUnchangedServiceInTheMiddleDoesNotCutTheChain(t *testing.T) {
+	g := newRig(t)
+	deployNow(g, waiting)
+	g.succeed("db", "web", "worker", "other")
+	changed := strings.NewReplacer("redis:7", "redis:8", "nginx:1.27\n    depends_on: [web]", "nginx:1.28\n    depends_on: [web]").Replace(waiting)
+	out := deployNow(g, changed)
+	equal(t, deployed(t, out), "db: queued", "other: already up to date", "web: already up to date", "worker: queued")
+	jobOf := map[string]int64{}
+	for _, svc := range out.Services {
+		jobOf[svc.Service] = svc.Job
+	}
+	var n int
+	if err := g.st.R.QueryRow(`SELECT count(*) FROM job_waits WHERE job_id = ? AND after_job_id = ?`, jobOf["shop/worker"], jobOf["shop/db"]).Scan(&n); err != nil || n != 1 {
+		t.Fatal("the worker does not wait for the database", n, err)
+	}
+}
+
+// One refused deploy leaves out that service and those that depend on it, nothing else.
+func TestARefusedDeployStopsOnlyItsFollowers(t *testing.T) {
+	g := newRig(t)
+	g.reg.SetGuard(func(_ context.Context, name string, in any) error {
+		if name == "services.deploy" && in.(deploy.ServiceDeployIn).Service == "shop/db" {
+			return actions.Conflict("the data is being switched")
+		}
+		return nil
+	})
+	out := deployNow(g, waiting)
+	equal(t, deployed(t, out), "db: not deployed: the data is being switched", "other: queued",
+		"web: not started: shop/db did not succeed", "worker: not started: shop/web did not succeed")
+	if !strings.Contains(out.Notice, "Not every service") {
+		t.Error(out.Notice)
+	}
+}
+
+// An apply finishes when the browser leaves, and a second one does not mix into it.
+func TestAnApplyFinishesAloneAndAlone(t *testing.T) {
+	g := newRig(t)
+	const file = "services:\n  a:\n    image: nginx:1.27\n  b:\n    image: nginx:1.27\n    command: [run]\n    depends_on: [a]\n"
+	ctx, leave := context.WithCancel(context.Background())
+	var second error
+	g.reg.SetGuard(func(_ context.Context, name string, _ any) error {
+		if name == "services.set_command" {
+			leave()
+			_, second = g.call(admin(), "compose.deploy", stack(file))
+		}
+		return nil
+	})
+	raw, err := json.Marshal(map[string]any{"project": "shop", "file": file, "deploy": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.reg.Invoke(ctx, admin(), "compose.deploy", raw, actions.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if second == nil || !strings.Contains(second.Error(), "another file is being applied to this project") {
+		t.Fatal("the second apply was not refused: ", second)
+	}
+	if got := g.get("shop/b").Command; !slices.Equal(got, []string{"run"}) {
+		t.Fatal(got)
+	}
+	var queued int
+	if err := g.st.R.QueryRow(`SELECT count(*) FROM deploys`).Scan(&queued); err != nil || queued != 2 {
+		t.Fatal(queued, err)
+	}
+	equal(t, changes(g.check(stack(file))))
+	// The lock is given back.
+	g.reg.SetGuard(func(context.Context, string, any) error { return nil })
+}
+
+// A crash right after a new service was made leaves it with its volumes.
+func TestVolumesAreSetRightAfterCreate(t *testing.T) {
+	g := newRig(t)
+	var ran []string
+	g.reg.SetGuard(func(_ context.Context, name string, _ any) error {
+		if strings.HasPrefix(name, "services.") {
+			ran = append(ran, name)
+		}
+		return nil
+	})
+	g.must("compose.deploy", stack("services:\n  a:\n    image: nginx:1.27\n    command: [run]\n    user: \"1000\"\n    volumes: [\"d:/data\"]\nvolumes:\n  d:\n"))
+	if i := slices.Index(ran, "services.create"); i < 0 || ran[i+1] != "services.set_volumes" {
+		t.Fatal(ran)
+	}
 }

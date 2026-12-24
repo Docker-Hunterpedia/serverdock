@@ -117,10 +117,10 @@ func TestAHealthCheckNoGateCouldPassIsRefused(t *testing.T) {
 	if got := c.getService().Run; got == nil || got.Healthcheck.IntervalS != 60 {
 		t.Errorf("a refusal saved something: %+v", got)
 	}
-	// 60 + 30 + 5 seconds for a gate that was 60.
+	// Every 60 s and 3 retries, for a gate that was 60.
 	job := c.deployVia(rigWrite)
 	snap, _, _ := c.snapOf(c.deployID(job.Job))
-	if got := snap.Settings().HealthTimeoutS; got != 95 {
+	if got := snap.Settings().HealthTimeoutS; got != 240 {
 		t.Error(got)
 	}
 }
