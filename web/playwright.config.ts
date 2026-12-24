@@ -6,7 +6,8 @@ import { defineConfig, devices } from '@playwright/test';
 // with E2E_HTTPS_PORT / E2E_HTTP_PORT and the binary with SERVERDOCK_BIN.
 export const HTTPS_PORT = Number(process.env.E2E_HTTPS_PORT ?? 18443);
 export const BASE_URL = `https://127.0.0.1:${HTTPS_PORT}`;
-export const STORAGE = 'e2e/.auth.json';
+// By port, so that two runs from one checkout do not overwrite each other's sign-in.
+export const STORAGE = `e2e/.auth.json.${HTTPS_PORT}`;
 
 // The tests that deploy for real (*.docker.spec.ts) run apart from the UI ones: a Docker
 // network or container appearing changes the host's network interfaces, and Chromium then
