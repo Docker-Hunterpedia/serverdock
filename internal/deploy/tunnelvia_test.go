@@ -47,19 +47,10 @@ func (v *viaRig) answers(verdict, addr string) {
 	})
 }
 
-// direct makes name a direct domain with ServerDock's own A record. A wildcard cannot be
-// added yet (step 41-C2), so its rows are written as that step will leave them.
+// direct makes name a direct domain with ServerDock's own A record.
 func (v *viaRig) direct(name string) {
 	v.t.Helper()
-	if !strings.HasPrefix(name, "*.") {
-		v.addWith(name, DNSAddIn{Create: true})
-		return
-	}
-	mustExec(v.t, v.st, `INSERT INTO domains (name, kind, service_id, challenge, zone_id, created_at)
-		SELECT ?, 'app', ?, 'dns', id, '2026-12-01T00:00:00Z' FROM dns_zones WHERE name = 'tunnel-zone.com'`, name, v.svc)
-	id := v.cf.Put("z9", cloudflare.Record{Type: "A", Name: name, Content: addr4, Comment: v.dns.RecordComment()})
-	mustExec(v.t, v.st, `INSERT INTO dns_records (zone_id, domain_id, kind, type, name, content, cf_record_id, state, created_at, updated_at)
-		SELECT zone_id, id, 'address', 'A', name, ?, ?, 'ok', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z' FROM domains WHERE name = ?`, addr4, id, name)
+	v.addWith(name, DNSAddIn{Create: true})
 }
 
 func (v *viaRig) certFor(name string) {
@@ -422,4 +413,13 @@ func (v *viaRig) proxyFails(err error) {
 	v.px.mu2.Lock()
 	defer v.px.mu2.Unlock()
 	v.px.failWith = err
+}
+
+func TestAddWildcardViaTunnel(t *testing.T) {
+	v := newViaRig(t)
+	v.must(v.user(true), "domains.add", DomainAddIn{Service: "p/web", Name: viaWildcard, viaAddIn: viaAddIn{Via: "tunnel"}})
+	v.is(viaWildcard, "tunnel", atTunnel)
+	if v.sent(viaWildcard) != "tunnel" {
+		t.Errorf("served %q", v.sent(viaWildcard))
+	}
 }

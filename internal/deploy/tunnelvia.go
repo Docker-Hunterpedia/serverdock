@@ -311,7 +311,7 @@ func (d *svcDeps) setVia(ctx context.Context, c actions.Call, in DomainViaIn) (D
 		challenge := false
 		wildcard := domains.IsWildcard(name) && row.CertSource != domainstore.SourceUpload && way.Challenge != proxyspec.ChallengeDNS
 		if wildcard {
-			if !dns01Allowed(name) {
+			if !dns01Allowed(server) {
 				return out, actions.Conflict("a wildcard can only move with a certificate by DNS check, which is not available here")
 			}
 			challenge = true
@@ -476,7 +476,8 @@ func (d *svcDeps) holdsRecord(ctx context.Context, s *DNS, name, server, to stri
 	if row.CertSource == domainstore.SourceUpload {
 		return ""
 	}
-	if st, ok := d.agentStatus(ctx, name); ok && st.Present && st.Trusted {
+	// A wildcard's certificate that serves the name is as good as its own.
+	if st, ok := d.agentStatus(ctx, name); ok && (st.Present && st.Trusted || st.CoveredBy != "") {
 		return ""
 	}
 	if way, _, err := domainstore.Way(ctx, s.DB.R, name); err == nil && way.Challenge == proxyspec.ChallengeDNS {
