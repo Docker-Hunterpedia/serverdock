@@ -52,14 +52,16 @@ type maintenance struct {
 	appIPv6 atomic.Pointer[agent.IPv6Status]
 	// backupRoots are the --backup-root folders left out at this start.
 	backupRoots []targets.UnusableRoot
-	data        string
-	version     string
-	st          *store.Store
-	jobs        *jobs.Store
-	sched       *jobs.Scheduler
-	upd         *updater
-	log         *slog.Logger
-	now         func() time.Time
+	// portProblems are the public ports that need a person (plan 0043).
+	portProblems func() []deploy.PortProblem
+	data         string
+	version      string
+	st           *store.Store
+	jobs         *jobs.Store
+	sched        *jobs.Scheduler
+	upd          *updater
+	log          *slog.Logger
+	now          func() time.Time
 	// boot is what update.Boot decided at this start (stale files are shown).
 	boot update.Decision
 	// daily is M8's housekeeping (plan 0011): its daily tasks join this job's list.
@@ -415,6 +417,10 @@ func (m *maintenance) status(ctx context.Context, who actions.Actor) (housekeepi
 	out, err := m.statusRaw(ctx)
 	if err != nil {
 		return out, err
+	}
+	// Ports are for admins, as their actions are.
+	if m.portProblems != nil && who.Role() == actions.RoleAdmin && who.Scope() == actions.ScopeAdmin {
+		out.Attention = append(out.Attention, portAttention(m.portProblems())...)
 	}
 	if set := m.dismissedSet(ctx); len(set) > 0 {
 		kept := out.Attention[:0:0]

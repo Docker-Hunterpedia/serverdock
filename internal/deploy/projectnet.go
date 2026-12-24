@@ -70,6 +70,9 @@ type ProjectNetsConfig struct {
 	// It applies to allocations only: a project keeps the range it has.
 	Pool netip.Prefix
 	Log  *slog.Logger
+	// Made, when set, is told that a project's network is there: the public ports are
+	// sent again, so that the agent reads the networks anew (plan 0043).
+	Made func(context.Context)
 	// Remote is true for an enrolled server's project networks (plan 0031 D3, D6 item 2): the
 	// agent there picks each /25 itself, so the hub sends none the first time and records the
 	// one the agent reports. Docker and Host are not used.
@@ -165,6 +168,9 @@ func (p *ProjectNets) Ensure(ctx context.Context, project int64) (netip.Prefix, 
 	}
 	if _, err := p.cfg.Ops.ProjectNetworkEnsure(ctx, p.Name(project), subnet.String(), project); err != nil {
 		return netip.Prefix{}, err
+	}
+	if p.cfg.Made != nil {
+		p.cfg.Made(ctx)
 	}
 	return subnet, nil
 }
