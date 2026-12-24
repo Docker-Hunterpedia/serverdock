@@ -6441,7 +6441,7 @@ export interface components {
                 heading: string;
                 todo: string;
             };
-            /** @description the name is moving between the tunnel and a direct record: why it still waits */
+            /** @description why a move between the tunnel and a direct record still waits, or that the record names an old tunnel */
             move_problem?: string;
             name: string;
             provider?: {
@@ -6493,7 +6493,7 @@ export interface components {
                     heading: string;
                     todo: string;
                 };
-                /** @description the name is moving between the tunnel and a direct record: why it still waits */
+                /** @description why a move between the tunnel and a direct record still waits, or that the record names an old tunnel */
                 move_problem?: string;
                 name: string;
                 provider?: {
@@ -9015,7 +9015,7 @@ export interface components {
                     heading: string;
                     todo: string;
                 };
-                /** @description the name is moving between the tunnel and a direct record: why it still waits */
+                /** @description why a move between the tunnel and a direct record still waits, or that the record names an old tunnel */
                 move_problem?: string;
                 name: string;
                 provider?: {

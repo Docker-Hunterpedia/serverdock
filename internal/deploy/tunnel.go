@@ -602,7 +602,7 @@ func (d *svcDeps) tunnelCreate(ctx context.Context, in TunnelCreateIn) (TunnelCr
 		out.Problem = "cloudflared is still being started"
 	}
 	// Records of an earlier tunnel of this server name the new one now.
-	left, err := d.repointTunnel(clean, s, server)
+	left, err := d.repointTunnels(clean, s, server)
 	if err != nil {
 		return out, err
 	}
@@ -610,7 +610,7 @@ func (d *svcDeps) tunnelCreate(ctx context.Context, in TunnelCreateIn) (TunnelCr
 		if out.Problem != "" {
 			out.Problem += ". "
 		}
-		out.Problem += "these names still point at an old tunnel, which another machine may run: " + listSome(left) + ". Move them again with domains.set_via"
+		out.Problem += "these names still point at an old tunnel, which another machine may run: " + listSome(left) + ". ServerDock tries again daily; domains.set_via changes one now"
 	}
 	out.Tunnel, err = d.tunnelShow(clean, server)
 	return out, err

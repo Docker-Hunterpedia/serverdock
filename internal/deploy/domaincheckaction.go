@@ -95,7 +95,7 @@ type DomainCheckOut struct {
 	// it until the next check.
 	Stored bool `json:"stored" doc:"the result was saved on the domain and domains.list shows it"`
 	// MoveProblem is why a move into or out of a tunnel still waits.
-	MoveProblem string `json:"move_problem,omitempty" doc:"the name is moving between the tunnel and a direct record: why it still waits"`
+	MoveProblem string `json:"move_problem,omitempty" doc:"why a move between the tunnel and a direct record still waits, or that the record names an old tunnel"`
 }
 
 func registerDomainCheck(r *actions.Registry, d *svcDeps) {

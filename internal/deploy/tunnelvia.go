@@ -297,6 +297,7 @@ func (d *svcDeps) setVia(ctx context.Context, c actions.Call, in DomainViaIn) (D
 	}
 	if server != "" {
 		if err := d.proxyGate(ctx, server); err != nil {
+			s.replaceMoveProblem(ctx, name, err)
 			return out, err
 		}
 		ctx = withDomainServer(ctx, server)
@@ -304,6 +305,20 @@ func (d *svcDeps) setVia(ctx context.Context, c actions.Call, in DomainViaIn) (D
 	way, _, err := domainstore.Way(ctx, s.DB.R, name)
 	if err != nil {
 		return out, err
+	}
+	// A name that is in the tunnel, or on its way there, and no tunnel: say so.
+	if in.Via == proxyspec.ViaTunnel && (way.Via == proxyspec.ViaTunnel || way.ViaTo == proxyspec.ViaTunnel) {
+		if _, ok, err := s.tunnelOn(ctx, server); err != nil {
+			return out, err
+		} else if !ok {
+			if way.Via != proxyspec.ViaTunnel {
+				return out, actions.Conflict("this server's Cloudflare tunnel is gone, so %s cannot move into it: create a new tunnel first, or move the name to direct", name)
+			}
+			gone := "This server's Cloudflare tunnel is gone: " + name + " is not reachable until a new tunnel is created, or it is moved to direct."
+			out.Applied, out.RecordResult, out.Warnings = true, &DNSResultOut{Message: gone}, []string{gone}
+			out.Domain, err = d.oneDomainOut(ctx, name)
+			return out, err
+		}
 	}
 	if way.Via == in.Via {
 		// A name in the tunnel whose record still names an older one is put right.
@@ -314,7 +329,9 @@ func (d *svcDeps) setVia(ctx context.Context, c actions.Call, in DomainViaIn) (D
 			}
 			if slices.Contains(stale, name) {
 				res := &DNSResultOut{Done: true, Message: "The record now names this server's tunnel."}
-				if err := d.repoint(ctx, s, name, server); err != nil {
+				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
+				defer cancel()
+				if err := d.repoint(rctx, s, name, server); err != nil {
 					res.Done, res.Message = false, "The record still names an old tunnel: "+agent.CleanText(err.Error(), 300)
 				}
 				out.RecordResult = res
@@ -398,6 +415,7 @@ func (d *svcDeps) stepMove(ctx context.Context, s *DNS, name, server string, wri
 	var err error
 	out.Applied, out.Notice, err = d.applyDomainChange(ctx, write, "")
 	if err != nil {
+		s.replaceMoveProblem(ctx, name, err)
 		return out, err
 	}
 	res := &DNSResultOut{}
@@ -523,10 +541,8 @@ func (s *DNS) staleTunnelNames(ctx context.Context, server string) ([]string, er
 	return out, nil
 }
 
-// repoint makes the record of a name in the tunnel name the server's tunnel.
+// repoint makes the record of a name in the tunnel name the server's tunnel, within ctx.
 func (d *svcDeps) repoint(ctx context.Context, s *DNS, name, server string) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
-	defer cancel()
 	if err := s.point(ctx, name, server); err != nil {
 		return err
 	}
@@ -537,31 +553,57 @@ func (d *svcDeps) repoint(ctx context.Context, s *DNS, name, server string) erro
 	return err
 }
 
-// repointTunnel is what a new tunnel does about the CNAMEs that still name an old one, whose
-// secret a machine may still hold. It returns what it could not change: a name moving to direct
-// keeps its record until it changes to the address.
-func (d *svcDeps) repointTunnel(ctx context.Context, s *DNS, server string) (left []string, err error) {
-	names, err := s.staleTunnelNames(ctx, server)
-	if err != nil {
-		return nil, err
-	}
-	for _, name := range names {
-		way, _, err := domainstore.Way(ctx, s.DB.R, name)
-		if err == nil && way.ViaTo == viaDirect {
-			left = append(left, name)
-			continue
-		}
-		if err == nil {
-			err = d.repoint(ctx, s, name, server)
-		}
+// repointTunnels is what a new tunnel, and then the daily run, does about the CNAMEs that
+// still name an old one, whose secret a machine may still hold. It returns what it could not
+// change: a name moving to direct keeps its record until it changes to the address. The calls
+// end with a budget and at the first answer that says Cloudflare is away or asks to wait.
+func (d *svcDeps) repointTunnels(ctx context.Context, s *DNS, servers ...string) (left []string, err error) {
+	calls, cancel := context.WithTimeout(context.WithoutCancel(ctx), sweepBudget)
+	defer cancel()
+	stopped := false
+	for _, server := range servers {
+		names, err := s.staleTunnelNames(ctx, server)
 		if err != nil {
-			if d.Log != nil {
-				d.Log.Warn("a record still names an old tunnel", "domain", name, "err", agent.CleanText(err.Error(), 300))
+			return left, err
+		}
+		for _, name := range names {
+			way, _, err := domainstore.Way(ctx, s.DB.R, name)
+			if err != nil {
+				return left, err
 			}
-			left = append(left, name)
+			if way.ViaTo == viaDirect || stopped || calls.Err() != nil {
+				left = append(left, name)
+				continue
+			}
+			if err := d.repoint(calls, s, name, server); err != nil {
+				stopped = errors.Is(err, actions.ErrUnavailable) || calls.Err() != nil
+				if d.Log != nil {
+					d.Log.Warn("a record still names an old tunnel", "domain", name, "err", agent.CleanText(err.Error(), 300))
+				}
+				left = append(left, name)
+			}
 		}
 	}
 	return left, nil
+}
+
+// staleReason says that the record of name still names an old tunnel, or "".
+func (s *DNS) staleReason(ctx context.Context, name string) string {
+	rows, err := domainstore.DNSRecords(ctx, s.DB.R, `name = ? AND kind = 'tunnel' AND state <> 'delete_pending'`, name)
+	if err != nil || len(rows) == 0 {
+		return ""
+	}
+	t, ok, err := s.tunnelOn(ctx, rows[0].Server)
+	if err != nil || !ok || sameContent(rows[0].Type, rows[0].Content, tunnelTarget(t)) {
+		return ""
+	}
+	return "The record of this name still names an old tunnel, which another machine may run. ServerDock repoints it daily; domains.set_via changes it now."
+}
+
+// forgetMoveProblems drops the kept reasons of names that are no domain any more.
+func forgetMoveProblems(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key LIKE ? || '%' AND substr(key, ?) NOT IN (SELECT name FROM domains)`, moveProblemKey, len(moveProblemKey)+1)
+	return err
 }
 
 const moveProblemKey = "dns.move_problem."
@@ -578,8 +620,23 @@ func (s *DNS) keepMoveProblem(ctx context.Context, name, why string) error {
 	})
 }
 
-// moveProblem is why the move of name waits, "" when it is not moving.
+// replaceMoveProblem puts the reason of now over the kept one of a moving name.
+func (s *DNS) replaceMoveProblem(ctx context.Context, name string, why error) {
+	way, _, err := domainstore.Way(ctx, s.DB.R, name)
+	if err != nil || way.Via != proxyspec.ViaMoving {
+		return
+	}
+	if err := s.keepMoveProblem(context.WithoutCancel(ctx), name, "The move waits: "+agent.CleanText(why.Error(), 300)); err != nil && s.Log != nil {
+		s.Log.Warn("why a move waits could not be kept", "err", agent.CleanText(err.Error(), 300))
+	}
+}
+
+// moveProblem is what is wrong with the way of name: a record that names an old tunnel, or why
+// a move waits; "" for neither.
 func (s *DNS) moveProblem(ctx context.Context, name string) string {
+	if why := s.staleReason(ctx, name); why != "" {
+		return why
+	}
 	var why string
 	err := s.DB.R.QueryRowContext(ctx, `SELECT m.value FROM meta m JOIN domains d ON d.name = ? AND d.via = 'moving' WHERE m.key = ?`, name, moveProblemKey+name).Scan(&why)
 	if err != nil {
@@ -714,6 +771,16 @@ func (d *svcDeps) finishMoves(ctx context.Context, name string) (MovesOut, error
 	if held, err := s.Held(ctx); err != nil || held {
 		return out, err
 	}
+	if name == "" {
+		// First what a new tunnel left naming the old one.
+		servers, err := domainstore.TunnelServers(ctx, s.DB.R)
+		if err != nil {
+			return out, err
+		}
+		if _, err := d.repointTunnels(ctx, s, servers...); err != nil {
+			return out, err
+		}
+	}
 	ways, err := domainstore.Ways(ctx, s.DB.R)
 	if err != nil {
 		return out, err
@@ -796,4 +863,28 @@ func registerViaActions(r *actions.Registry, d *svcDeps) {
 			return d.finishMoves(ctx, in.Name)
 		},
 	})
+}
+
+// needsMoves reports whether domains.finish_moves has something to do: a name is moving, or a
+// record still names an old tunnel.
+func (s *DNS) needsMoves(ctx context.Context) (bool, error) {
+	ways, err := domainstore.Ways(ctx, s.DB.R)
+	if err != nil {
+		return false, err
+	}
+	for _, w := range ways {
+		if w.Via == proxyspec.ViaMoving {
+			return true, nil
+		}
+	}
+	servers, err := domainstore.TunnelServers(ctx, s.DB.R)
+	if err != nil {
+		return false, err
+	}
+	for _, server := range servers {
+		if stale, err := s.staleTunnelNames(ctx, server); err != nil || len(stale) > 0 {
+			return len(stale) > 0, err
+		}
+	}
+	return false, nil
 }

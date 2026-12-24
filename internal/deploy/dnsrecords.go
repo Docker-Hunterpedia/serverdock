@@ -866,6 +866,10 @@ func (s *DNS) sweep(ctx context.Context, where string, args ...any) (res sweepRe
 		return res, err
 	}
 	defer unlock()
+	// A domain that went with its service leaves no reason of a move behind.
+	if err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error { return forgetMoveProblems(ctx, tx) }); err != nil {
+		return res, err
+	}
 	rows, err := domainstore.DNSRecords(ctx, s.DB.R, cond, args...)
 	if err != nil || len(rows) == 0 {
 		return res, err
@@ -1165,12 +1169,16 @@ func recordFailure(err error) string {
 // BeforeRemoveTx forgets the records of a domain that is to be removed with its records kept.
 // Without keep_dns the trigger on the delete queues them.
 func (s *DNS) BeforeRemoveTx(ctx context.Context, tx *sql.Tx, in DomainRemoveIn) error {
-	if !in.KeepDNS {
-		return nil
-	}
 	n, err := recordName(in.Name)
 	if err != nil {
 		return err
+	}
+	// Why a move of this name waited goes with the domain.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, moveProblemKey+n); err != nil {
+		return err
+	}
+	if !in.KeepDNS {
+		return nil
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM dns_records WHERE kind <> 'challenge' AND domain_id = (SELECT id FROM domains WHERE name = ? AND kind = 'app')`, n)
 	return err
@@ -1304,16 +1312,13 @@ func (h *Housekeeping) DNSRecordsTask(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if h.Run != nil {
-		ways, err := domainstore.Ways(ctx, s.DB.R)
+		todo, err := s.needsMoves(ctx)
 		if err != nil {
 			return "", err
 		}
-		for _, w := range ways {
-			if w.Via == proxyspec.ViaMoving {
-				if _, err := h.Run.Invoke(ctx, "domains.finish_moves", []byte(`{}`), actions.Options{}); err != nil && s.Log != nil {
-					s.Log.Warn("moving domains could not be looked at", "err", agent.CleanText(err.Error(), 200))
-				}
-				break
+		if todo {
+			if _, err := h.Run.Invoke(ctx, "domains.finish_moves", []byte(`{}`), actions.Options{}); err != nil && s.Log != nil {
+				s.Log.Warn("moving domains could not be looked at", "err", agent.CleanText(err.Error(), 200))
 			}
 		}
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/cloudflare/cftest"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domaincheck"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 )
 
 const (
@@ -463,8 +464,8 @@ func TestSetViaNeverFinishesOntoALostTunnel(t *testing.T) {
 	old := v.cn
 	mustExec(t, v.st, `UPDATE tunnels SET secret = NULL, state = 'lost'`)
 	v.later()
-	if out := v.mustSet(viaName1, "tunnel", finish); out.RecordResult.Done {
-		t.Errorf("finished onto a lost tunnel: %+v", out.RecordResult)
+	if _, err := v.set(viaName1, "tunnel", finish); err == nil || !strings.Contains(err.Error(), "tunnel is gone") {
+		t.Errorf("finished onto a lost tunnel: %v", err)
 	}
 	if o := v.finishMoves(); len(o.Finished) != 0 {
 		t.Errorf("%+v", o)
@@ -607,5 +608,96 @@ func TestSetViaAfterARestoreFromBeforeTheMove(t *testing.T) {
 	v.is(viaName1, "tunnel", atTunnel)
 	if n := v.count(`SELECT count(*) FROM dns_records`); n != 1 {
 		t.Errorf("%d rows", n)
+	}
+}
+
+func TestSetViaSaysThatTheTunnelIsGone(t *testing.T) {
+	v := newViaRig(t)
+	v.direct(viaName1)
+	v.mustSet(viaName1, "tunnel")
+	v.mustSet(viaName1, "tunnel", finish)
+	v.direct("half.tunnel-zone.com")
+	v.mustSet("half.tunnel-zone.com", "tunnel")
+	mustExec(t, v.st, `UPDATE tunnels SET secret = NULL, state = 'lost'`)
+	out := v.mustSet(viaName1, "tunnel")
+	if out.RecordResult == nil || out.RecordResult.Done || len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "not reachable") {
+		t.Errorf("%+v %v", out.RecordResult, out.Warnings)
+	}
+	for _, name := range []string{"half.tunnel-zone.com", "new.tunnel-zone.com"} {
+		if name == "new.tunnel-zone.com" {
+			v.direct(name)
+		}
+		if _, err := v.set(name, "tunnel"); err == nil || !strings.Contains(err.Error(), "tunnel") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	v.is("new.tunnel-zone.com", "direct", atDirect)
+}
+
+// A Cloudflare that hangs holds a new tunnel's repointing for one budget, not for each name;
+// what is left is said by domains.check and repointed by the daily run.
+func TestRepointWithAHangingCloudflare(t *testing.T) {
+	v := newViaRig(t)
+	names := []string{"a.tunnel-zone.com", "b.tunnel-zone.com", "c.tunnel-zone.com"}
+	for _, n := range names {
+		v.must(v.user(true), "domains.add", DomainAddIn{Service: "p/web", Name: n, viaAddIn: viaAddIn{Via: "tunnel"}})
+	}
+	old := sweepBudget
+	sweepBudget = time.Second
+	t.Cleanup(func() { sweepBudget = old })
+	v.cf.Fail(cftest.Failure{Method: "PUT", Path: "/dns_records/", Hang: true})
+	writes := v.cf.Writes()
+	start := time.Now()
+	out := v.newTunnel()
+	if d := time.Since(start); d > 8*time.Second {
+		t.Errorf("took %v", d)
+	}
+	// One tunnel made, one record tried.
+	if got := v.cf.Writes() - writes; got > 2 {
+		t.Errorf("%d writes", got)
+	}
+	for _, n := range names {
+		if !strings.Contains(out.Problem, n) {
+			t.Errorf("%s is not named: %q", n, out.Problem)
+		}
+	}
+	for _, n := range names {
+		got := v.must(v.user(true), "domains.check", DomainCheckIn{Name: n}).(DomainCheckOut).MoveProblem
+		if !strings.Contains(got, "old tunnel") {
+			t.Errorf("%s: %q", n, got)
+		}
+	}
+	v.cf.Heal()
+	h := &Housekeeping{DNS: v.dns, DB: v.st, Run: v.inv}
+	if _, err := h.DNSRecordsTask(context.Background()); err != nil && !errors.Is(err, housekeeping.ErrSkipped) {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		v.is(n, "tunnel", atTunnel)
+	}
+}
+
+// The reason a move waited goes with its domain, and the reason of now replaces an older one.
+func TestMoveProblemIsTheOneOfNow(t *testing.T) {
+	v := newViaRig(t)
+	v.direct(viaName1)
+	v.mustSet(viaName1, "tunnel")
+	why := func() string { return v.dns.moveProblem(context.Background(), viaName1) }
+	if !strings.Contains(why(), "Finish closes it") {
+		t.Fatalf("%q", why())
+	}
+	v.dns.replaceMoveProblem(context.Background(), viaName1, errors.New("the server is offline"))
+	if !strings.Contains(why(), "offline") || strings.Contains(why(), "Finish") {
+		t.Errorf("%q", why())
+	}
+	v.remove(viaName1, false)
+	if n := v.count(`SELECT count(*) FROM meta WHERE key LIKE 'dns.move_problem.%'`); n != 0 {
+		t.Errorf("%d kept", n)
+	}
+	// A domain that went with its service: the sweep tidies up.
+	mustExec(t, v.st, `INSERT INTO meta(key, value) VALUES ('dns.move_problem.gone.example.com', 'x')`)
+	v.sweepNow()
+	if n := v.count(`SELECT count(*) FROM meta WHERE key LIKE 'dns.move_problem.%'`); n != 0 {
+		t.Errorf("%d kept", n)
 	}
 }
