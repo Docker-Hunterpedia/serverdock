@@ -469,6 +469,8 @@ The variables page says for those three: "Changing this does not change the pass
 - **How apps get it:** the page shows both strings, "Direct" and "Pooled"; only the host differs. ServerDock never rewrites an app's variables. It lists the services that hold the direct address.
 - **A new password:** the page says "The pooler still has the old password". **Update pooler first signs in to Postgres with the new password.** If that fails: "The database does not accept this password yet. Changing the variable does not change it inside the database."
 - After an upgrade or a switch the pooler is updated in the same way, because the SCRAM secret is new. Clones copy it with the new password. Deleting the database lists the pooler and deletes it first.
+- **Measured (E1, PgBouncer 1.26.2, cgroup v1, one busy development machine).** Limit 64 MB. Idle after a load: 10 to 13 MB charged to the cgroup, of it 7.9 MB resident; under 0.1% of one core (43 to 53 ms of CPU in 60 s). Peak with 40 pgbench clients on 3 connections: 12 to 15 MB. At the caps (1,980 clients, 50 connections): 19 MB, peak 20 MB, no failed transaction, never near the limit.
+- **As built.** `databases.pooler_get` (admin scope, read) is what the card reads. An upgrade or a switch does not update the pooler by itself: the card then says the pooler has the old password, and "Update pooler" fixes it. The generic service actions are not refused on a pooler service; `pooler_get` reports files or an image that differ, and "Update pooler" writes them again. A clone's pooler has no secret until its database is deployed and "Update pooler" is pressed.
 
 ## Enrolled servers
 

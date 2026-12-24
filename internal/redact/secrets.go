@@ -86,6 +86,13 @@ func FileLines(content string) []string {
 		}
 		out = append(out, line)
 	}
+	// A SCRAM secret stands for a password wherever it shows, also without the quotes its file
+	// puts around it (plan 0042, the pooler's userlist).
+	for _, f := range strings.FieldsFunc(content, func(r rune) bool { return r == '"' || r <= ' ' }) {
+		if strings.HasPrefix(f, "SCRAM-SHA-256$") && len(f) <= maxFilePiece {
+			out = append(out, f)
+		}
+	}
 	return out
 }
 
