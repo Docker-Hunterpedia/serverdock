@@ -247,7 +247,7 @@ func (d *Deps) fill(parent context.Context, c storedCopy, name string) error {
 	var progress atomic.Int64
 	var armed atomic.Bool
 	armed.Store(true) // the read from the target can stand still from its first byte
-	go d.watch(ctx, cancel, &progress, &armed)
+	go watch(ctx, cancel, d.stall, &progress, &armed)
 
 	place, err := d.Open(ctx, c.target, 0, func(int) {})
 	if err != nil {
