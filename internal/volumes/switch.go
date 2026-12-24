@@ -170,17 +170,11 @@ func (d *Deps) removeKept(ctx context.Context, in SpareIn) (OKOut, error) {
 	if err != nil {
 		return OKOut{}, err
 	}
-	switching := actions.Conflict("the data of this app is being switched; try again when that deploy has ended")
-	// Asked first without the lock: the running switch holds it, and the request would hang for
-	// as long as the deploy takes.
-	if err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error { return jobs.RefuseSwitching(ctx, tx, id) }); errors.Is(err, jobs.ErrDataSwitching) {
-		return OKOut{}, switching
-	} else if err != nil {
-		return OKOut{}, err
-	}
-	unlock, err := d.Lock(ctx, id)
-	if err != nil {
-		return OKOut{}, err
+	// Not waited for: a copy holds it for hours, and the deletion that was confirmed must not
+	// happen then, unasked.
+	unlock, ok := d.TryLock(id)
+	if !ok {
+		return OKOut{}, actions.Conflict("a copy, restore or deploy of this app is running; try again when it has ended")
 	}
 	defer unlock()
 	var volume, part string
@@ -202,7 +196,7 @@ func (d *Deps) removeKept(ctx context.Context, in SpareIn) (OKOut, error) {
 		return err
 	}
 	if err := d.DB.WriteTx(ctx, claim); errors.Is(err, jobs.ErrDataSwitching) {
-		return OKOut{}, switching
+		return OKOut{}, actions.Conflict("the data of this app is being switched; try again when that deploy has ended")
 	} else if err != nil {
 		return OKOut{}, err
 	}

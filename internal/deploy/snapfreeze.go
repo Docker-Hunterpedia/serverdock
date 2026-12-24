@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
@@ -37,6 +38,10 @@ type frozen struct {
 	fileID     int64
 	fileNumber int
 	filesLost  bool
+	// Plan 0043: replicas is at least 1.
+	replicas  int
+	processes []Process
+	static    *StaticSpec
 }
 
 type queryer interface {
@@ -49,12 +54,12 @@ func loadFrozen(ctx context.Context, q queryer, service int64) (frozen, error) {
 	var f frozen
 	var env, mem, cpus, number, file, fileNumber sql.NullInt64
 	var lost, nnp, filesLost int
-	var cmd, before, after sql.NullString
+	var cmd, before, after, processes, static sql.NullString
 	err := q.QueryRowContext(ctx, `SELECT s.env_version_id, v.version, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.command_json, s.before_deploy_json, s.after_deploy_json,
-		s.file_version_id, fv.version, s.files_lost
+		s.file_version_id, fv.version, s.files_lost, s.replicas, s.processes_json, s.static_json
 		FROM services s LEFT JOIN service_env_versions v ON v.id = s.env_version_id AND v.service_id = s.id
 		LEFT JOIN service_file_versions fv ON fv.id = s.file_version_id AND fv.service_id = s.id WHERE s.id = ?`, service).
-		Scan(&env, &number, &lost, &mem, &cpus, &nnp, &cmd, &before, &after, &file, &fileNumber, &filesLost)
+		Scan(&env, &number, &lost, &mem, &cpus, &nnp, &cmd, &before, &after, &file, &fileNumber, &filesLost, &f.replicas, &processes, &static)
 	if errors.Is(err, sql.ErrNoRows) {
 		return f, actions.NotFound("the service no longer exists")
 	}
@@ -74,6 +79,16 @@ func loadFrozen(ctx context.Context, q queryer, service int64) (frozen, error) {
 	}
 	if f.after, err = parseDeployCommand(after); err != nil {
 		return f, err
+	}
+	if processes.Valid {
+		if err := json.Unmarshal([]byte(processes.String), &f.processes); err != nil {
+			return f, errors.New("the stored processes cannot be read")
+		}
+	}
+	if static.Valid {
+		if err := agent.DecodeArgs(json.RawMessage(static.String), &f.static); err != nil {
+			return f, errors.New("the stored static setting cannot be read")
+		}
 	}
 	f.mounts, err = loadMounts(ctx, q, service)
 	return f, err
@@ -137,13 +152,17 @@ func scanMount(rows *sql.Rows) (SnapMount, error) {
 	return m, nil
 }
 
-// refuseLost is the refusal of a service whose variables or config files were lost.
+// refuseLost is the refusal of a service whose variables or config files were lost, or
+// whose processes, mounts and static setting do not agree.
 func (f frozen) refuseLost() error {
 	if f.lost {
 		return actions.Conflict("%s", EnvLostMessage)
 	}
 	if f.filesLost {
 		return actions.Conflict("%s", FilesLostMessage)
+	}
+	if err := checkShape(f.replicas, f.processes, f.static, f.mounts, f.command); err != nil {
+		return actions.Conflict("%v", err)
 	}
 	return nil
 }
@@ -152,7 +171,8 @@ func (f frozen) refuseLost() error {
 // env version, the config files and the commands around a deploy out when false (a rollback
 // takes its variables and files from its target and runs no command).
 func (f frozen) equal(g frozen, withEnv bool) bool {
-	if f.lost != g.lost || f.filesLost != g.filesLost || f.memoryMB != g.memoryMB || f.cpusMilli != g.cpusMilli || f.nnp != g.nnp || len(f.mounts) != len(g.mounts) || !slices.Equal(f.command, g.command) {
+	if f.lost != g.lost || f.filesLost != g.filesLost || f.memoryMB != g.memoryMB || f.cpusMilli != g.cpusMilli || f.nnp != g.nnp || len(f.mounts) != len(g.mounts) || !slices.Equal(f.command, g.command) ||
+		f.replicas != g.replicas || !f.static.equal(g.static) || !slices.EqualFunc(f.processes, g.processes, Process.equal) {
 		return false
 	}
 	if withEnv && (f.envID != g.envID || f.fileID != g.fileID || !f.before.equal(g.before) || !f.after.equal(g.after)) {
@@ -204,6 +224,11 @@ func (f frozen) apply(s *Snapshot, setting string, keepEnv bool) {
 	}
 	s.Mounts = append([]SnapMount(nil), f.mounts...)
 	s.MemoryMB, s.CPUsMilli, s.NoNewPrivileges = f.memoryMB, f.cpusMilli, f.nnp
+	s.Replicas = 0
+	if f.replicas > 1 {
+		s.Replicas = f.replicas
+	}
+	s.Processes, s.Static = slices.Clone(f.processes), f.static
 	s.Command = append([]string(nil), f.command...)
 	if len(s.Command) == 0 {
 		s.Command = nil

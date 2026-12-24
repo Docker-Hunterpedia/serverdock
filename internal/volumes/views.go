@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/cron"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -58,6 +59,17 @@ type SpareOut struct {
 	SizeAt    string `json:"size_at,omitempty" doc:"when it was measured"`
 }
 
+// RestoreOut is how the newest restore of a volume went, read from its job.
+type RestoreOut struct {
+	State      string `json:"state" doc:"waiting, running, done or failed"`
+	Backup     int64  `json:"backup,omitempty" doc:"the copy it restores"`
+	QueuedAt   string `json:"queued_at"`
+	StartedAt  string `json:"started_at,omitempty"`
+	FinishedAt string `json:"finished_at,omitempty"`
+	Reason     string `json:"reason,omitempty" doc:"why it failed; ServerDock's own words, with no name of a file"`
+	Spare      int64  `json:"spare,omitempty" doc:"the volume it made and kept: what volumes.switch takes"`
+}
+
 // VolumeOut is one volume of a service.
 type VolumeOut struct {
 	Name       string `json:"name"`
@@ -72,9 +84,11 @@ type VolumeOut struct {
 	Paused     string `json:"paused,omitempty" doc:"why the schedule is paused; saving it again ends the pause"`
 	TargetID   int64  `json:"target_id,omitempty" doc:"the target this volume names; 0: it follows the default"`
 	// SizeWarning is set when the next copy may be too large for its target.
-	SizeWarning string     `json:"size_warning,omitempty"`
-	LastBackup  *BackupOut `json:"last_backup,omitempty"`
-	Spares      []SpareOut `json:"spares,omitempty"`
+	SizeWarning string      `json:"size_warning,omitempty"`
+	LastBackup  *BackupOut  `json:"last_backup,omitempty"`
+	Spares      []SpareOut  `json:"spares,omitempty"`
+	AppDown     string      `json:"app_down,omitempty" doc:"set when a copy of this volume left the app down, until it is seen to answer again"`
+	LastRestore *RestoreOut `json:"last_restore,omitempty"`
 }
 
 // ListOut is the output of volumes.list.
@@ -179,6 +193,16 @@ func (d *Deps) volumeOut(ctx context.Context, service int64, name string) (Volum
 	case !errors.Is(err, sql.ErrNoRows):
 		return out, err
 	}
+	// Not only the newest copy's: a later live one says nothing about the app.
+	var down string
+	err = d.DB.R.QueryRowContext(ctx, `SELECT error FROM volume_backups WHERE service_id = ? AND volume = ? AND instr(error, ?) > 0 ORDER BY id DESC LIMIT 1`, service, name, appDownMark).Scan(&down)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return out, err
+	}
+	_, out.AppDown, _ = strings.Cut(down, appDownMark)
+	if out.LastRestore, err = d.lastRestore(ctx, service, name); err != nil {
+		return out, err
+	}
 	if out.SizeWarning, err = d.sizeWarning(ctx, service, name, s.target); err != nil {
 		return out, err
 	}
@@ -203,10 +227,41 @@ func (d *Deps) volumeOut(ctx context.Context, service int64, name string) (Volum
 	return out, rows.Err()
 }
 
+// lastRestore is the newest restore job of a volume; nil when there is none.
+func (d *Deps) lastRestore(ctx context.Context, service int64, volume string) (*RestoreOut, error) {
+	var out RestoreOut
+	var state, reason string
+	err := d.DB.R.QueryRowContext(ctx, `SELECT j.state, COALESCE(json_extract(j.payload_json, '$.backup'), 0), j.enqueued_at, COALESCE(j.started_at, ''), COALESCE(j.finished_at, ''), COALESCE(j.error, ''),
+		COALESCE((SELECT id FROM spare_volumes WHERE job_id = j.id AND state IN ('ready', 'kept')), 0)
+		FROM jobs j WHERE j.kind = ? AND j.lock_key = ? AND json_extract(j.payload_json, '$.volume') = ? ORDER BY j.id DESC LIMIT 1`, jobs.KindVolumeRestore, jobs.LockKey(service), volume).
+		Scan(&state, &out.Backup, &out.QueuedAt, &out.StartedAt, &out.FinishedAt, &reason, &out.Spare)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch state {
+	case jobs.StateRunning:
+		out.State = "running"
+	case jobs.StateSucceeded:
+		out.State = "done"
+	case jobs.StateFailed, jobs.StateCancelled:
+		out.State, out.Reason = "failed", agent.CleanText(reason, 400)
+		if out.Reason == "" {
+			out.Reason = state
+		}
+	default:
+		out.State = "waiting"
+	}
+	return &out, nil
+}
+
 // cameBack ends app_down once the app is seen to answer again: looked at when the copies are
 // read, and only while one of them says that it is down.
-func (d *Deps) cameBack(ctx context.Context, service int64, copies ...*BackupOut) {
-	down := slices.ContainsFunc(copies, func(b *BackupOut) bool { return b != nil && b.AppDown != "" })
+// Its arguments are the app_down fields that are about to be answered.
+func (d *Deps) cameBack(ctx context.Context, service int64, fields ...*string) {
+	down := slices.ContainsFunc(fields, func(f *string) bool { return *f != "" })
 	if !down || d.Answers == nil || !d.Answers(ctx, service) {
 		return
 	}
@@ -214,10 +269,8 @@ func (d *Deps) cameBack(ctx context.Context, service int64, copies ...*BackupOut
 		d.Log.Warn("that an app answers again could not be recorded", "service", service, "err", err.Error())
 		return
 	}
-	for _, b := range copies {
-		if b != nil {
-			b.AppDown = ""
-		}
+	for _, f := range fields {
+		*f = ""
 	}
 }
 
@@ -261,11 +314,15 @@ func (d *Deps) list(ctx context.Context, in ServiceIn) (ListOut, error) {
 		}
 		out.Volumes = append(out.Volumes, v)
 	}
-	var last []*BackupOut
-	for _, v := range out.Volumes {
-		last = append(last, v.LastBackup)
+	var down []*string
+	for i := range out.Volumes {
+		v := &out.Volumes[i]
+		down = append(down, &v.AppDown)
+		if v.LastBackup != nil {
+			down = append(down, &v.LastBackup.AppDown)
+		}
 	}
-	d.cameBack(ctx, id, last...)
+	d.cameBack(ctx, id, down...)
 	return out, nil
 }
 
@@ -290,11 +347,11 @@ func (d *Deps) backups(ctx context.Context, in VolumeIn) (BackupsOut, error) {
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return out, err
 	}
-	copies := make([]*BackupOut, len(out.Backups))
+	down := make([]*string, len(out.Backups))
 	for i := range out.Backups {
-		copies[i] = &out.Backups[i]
+		down[i] = &out.Backups[i].AppDown
 	}
-	d.cameBack(ctx, id, copies...)
+	d.cameBack(ctx, id, down...)
 	return out, nil
 }
 
@@ -355,8 +412,8 @@ func (d *Deps) scheduleSet(ctx context.Context, in ScheduleIn) (VolumeOut, error
 	return d.volumeOut(ctx, id, in.Volume)
 }
 
-// tokenEvery is how often an API token may copy a volume.
-const tokenEvery = 6 * time.Hour
+// tokenStopEvery is how often an API token may stop an app for a copy.
+const tokenStopEvery = 6 * time.Hour
 
 func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in BackupIn) (QueuedOut, error) {
 	id, err := d.serviceID(ctx, in.Service)
@@ -371,6 +428,9 @@ func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in BackupIn) (Qu
 		return QueuedOut{}, err
 	}
 	token := c.Actor.Kind() == actions.KindToken
+	// The looks below and the queuing are one step: calls sent at once would all pass them.
+	d.queueMu.Lock()
+	defer d.queueMu.Unlock()
 	if token {
 		s, err := d.settings(ctx, d.DB.R, id, in.Volume)
 		if err != nil {
@@ -379,16 +439,16 @@ func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in BackupIn) (Qu
 		if s.cron == "" || s.mode != in.Mode {
 			return QueuedOut{}, actions.Conflict("an API token may only copy a volume that has a schedule, in the schedule's mode")
 		}
-		// Once in 6 hours in either mode, so that copies cannot push each other out of the
-		// retention; with stop, any copy with stop counts, whoever made it.
-		var recent int
-		since := d.Now().Add(-tokenEvery).UTC().Format(timeLayout)
-		if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM volume_backups WHERE service_id = ?1 AND volume = ?2 AND started_at > ?3 AND (kind = 'token' OR (?4 = 'stop' AND mode = 'stop'))`,
-			id, in.Volume, since, in.Mode).Scan(&recent); err != nil {
-			return QueuedOut{}, err
-		}
-		if recent > 0 {
-			return QueuedOut{}, actions.Conflict("an API token may copy a volume once in 6 hours")
+		if in.Mode == ModeStop {
+			// Every attempt counts, a failed one too: each stops the app.
+			var recent int
+			since := d.Now().Add(-tokenStopEvery).UTC().Format(timeLayout)
+			if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM volume_backups WHERE service_id = ? AND volume = ? AND kind = 'token' AND mode = 'stop' AND started_at > ?`, id, in.Volume, since).Scan(&recent); err != nil {
+				return QueuedOut{}, err
+			}
+			if recent > 0 {
+				return QueuedOut{}, actions.Conflict("an API token may stop the app for a copy once in 6 hours")
+			}
 		}
 	}
 	s, err := d.settings(ctx, d.DB.R, id, in.Volume)

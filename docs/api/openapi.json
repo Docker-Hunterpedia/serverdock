@@ -1211,7 +1211,7 @@
                   "type": "integer"
                 },
                 "kind": {
-                  "description": "scheduled, manual, pre_restore or pre_update (taken before an automatic app update)",
+                  "description": "scheduled, manual (by a signed-in person), token (by an API token; retention counts these on their own), pre_restore, pre_update (taken before an automatic app update) or pre_upgrade",
                   "type": "string"
                 },
                 "sha256": {
@@ -5468,7 +5468,7 @@
                 "type": "string"
               },
               "keep": {
-                "description": "how many scheduled and manual backups are kept",
+                "description": "how many scheduled and manual backups are kept; the backups of API tokens are counted by themselves, the same number",
                 "type": "integer"
               },
               "last_backup_at": {
@@ -5585,7 +5585,7 @@
                   "type": "string"
                 },
                 "keep": {
-                  "description": "how many scheduled and manual backups are kept",
+                  "description": "how many scheduled and manual backups are kept; the backups of API tokens are counted by themselves, the same number",
                   "type": "integer"
                 },
                 "last_backup_at": {
@@ -34767,6 +34767,10 @@
       "VolumesKeepCurrentOutput": {
         "additionalProperties": false,
         "properties": {
+          "app_down": {
+            "description": "set when a copy of this volume left the app down, until it is seen to answer again",
+            "type": "string"
+          },
           "database": {
             "description": "set for the data volume of a database: it is copied with stop only",
             "type": "string"
@@ -34855,6 +34859,44 @@
               "mode",
               "state",
               "started_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "last_restore": {
+            "additionalProperties": false,
+            "properties": {
+              "backup": {
+                "description": "the copy it restores",
+                "type": "integer"
+              },
+              "finished_at": {
+                "type": "string"
+              },
+              "queued_at": {
+                "type": "string"
+              },
+              "reason": {
+                "description": "why it failed; ServerDock's own words, with no name of a file",
+                "type": "string"
+              },
+              "spare": {
+                "description": "the volume it made and kept: what volumes.switch takes",
+                "type": "integer"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "state": {
+                "description": "waiting, running, done or failed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "queued_at"
             ],
             "type": [
               "object",
@@ -34970,6 +35012,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "app_down": {
+                  "description": "set when a copy of this volume left the app down, until it is seen to answer again",
+                  "type": "string"
+                },
                 "database": {
                   "description": "set for the data volume of a database: it is copied with stop only",
                   "type": "string"
@@ -35058,6 +35104,44 @@
                     "mode",
                     "state",
                     "started_at"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "last_restore": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "backup": {
+                      "description": "the copy it restores",
+                      "type": "integer"
+                    },
+                    "finished_at": {
+                      "type": "string"
+                    },
+                    "queued_at": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "description": "why it failed; ServerDock's own words, with no name of a file",
+                      "type": "string"
+                    },
+                    "spare": {
+                      "description": "the volume it made and kept: what volumes.switch takes",
+                      "type": "integer"
+                    },
+                    "started_at": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "waiting, running, done or failed",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "queued_at"
                   ],
                   "type": [
                     "object",
@@ -35271,6 +35355,10 @@
       "VolumesScheduleSetOutput": {
         "additionalProperties": false,
         "properties": {
+          "app_down": {
+            "description": "set when a copy of this volume left the app down, until it is seen to answer again",
+            "type": "string"
+          },
           "database": {
             "description": "set for the data volume of a database: it is copied with stop only",
             "type": "string"
@@ -35359,6 +35447,44 @@
               "mode",
               "state",
               "started_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "last_restore": {
+            "additionalProperties": false,
+            "properties": {
+              "backup": {
+                "description": "the copy it restores",
+                "type": "integer"
+              },
+              "finished_at": {
+                "type": "string"
+              },
+              "queued_at": {
+                "type": "string"
+              },
+              "reason": {
+                "description": "why it failed; ServerDock's own words, with no name of a file",
+                "type": "string"
+              },
+              "spare": {
+                "description": "the volume it made and kept: what volumes.switch takes",
+                "type": "integer"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "state": {
+                "description": "waiting, running, done or failed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "queued_at"
             ],
             "type": [
               "object",
@@ -40517,7 +40643,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Queue a backup of a database now (an API token: at most once in 6 hours). It runs when the database has no other job; poll backups.list.",
+        "summary": "Queue a backup of a database now. It runs when the database has no other job; poll backups.list.",
         "tags": [
           "backups"
         ],
@@ -78957,7 +79083,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and at most once in 6 hours.",
+        "summary": "Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and with stop at most once in 6 hours.",
         "tags": [
           "volumes"
         ],

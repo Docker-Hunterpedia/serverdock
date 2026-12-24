@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
@@ -198,8 +199,8 @@ func TestAnOverdueStopCopyWaitsForItsNextTime(t *testing.T) {
 	}
 }
 
-// Seven copies from a token must not delete the older ones: one in 6 hours, and they are
-// counted by themselves.
+// Copies from a token never delete the others: they are counted by themselves. Without Stop
+// there is no other limit: a job may copy before every deploy.
 func TestATokensCopiesNeverPushOutOthers(t *testing.T) {
 	g := newRig(t)
 	g.target()
@@ -215,10 +216,6 @@ func TestATokensCopiesNeverPushOutOthers(t *testing.T) {
 		if err := g.run(g.must(token, "volumes.backup", in).(QueuedOut).Job); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := g.call(token, "volumes.backup", in); err == nil || !strings.Contains(err.Error(), "once in 6 hours") {
-			t.Fatal("a second copy by a token was taken: ", err)
-		}
-		g.now = g.now.Add(7 * time.Hour)
 	}
 	verified := map[string]int{}
 	for _, b := range g.copies() {
@@ -285,14 +282,11 @@ func TestNoSwitchGoesToAVolumeThatIsBeingRemoved(t *testing.T) {
 	}
 }
 
-// The running switch holds the service's lock: the refusal must not wait for it.
-func TestRemoveKeptIsRefusedAtOnceWhileASwitchRuns(t *testing.T) {
+// A copy, a restore or the running switch holds the service's lock: the deletion is refused at
+// once, never done hours after it was confirmed.
+func TestRemoveKeptNeverWaitsForTheLock(t *testing.T) {
 	g := newRig(t)
-	g.live()
-	id := g.spare("ready", "restore", "0a1b2c3d")
-	if _, err := g.confirm("volumes.switch", map[string]any{"service": svc, "volume": "data", "to": id}); err != nil {
-		t.Fatal(err)
-	}
+	id := g.spare("kept", "restore", "0a1b2c3d")
 	unlock, err := g.d.Lock(context.Background(), 1)
 	if err != nil {
 		t.Fatal(err)
@@ -306,12 +300,138 @@ func TestRemoveKeptIsRefusedAtOnceWhileASwitchRuns(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "being switched") {
-			t.Fatal(err)
+		if err == nil || !strings.Contains(err.Error(), "is running") || len(g.agent.removed) != 0 {
+			t.Fatal(err, g.agent.removed)
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("remove_kept waited for the lock")
 		unlock()
 		<-done
+	}
+}
+
+// atOnce sends n calls together and counts the accepted ones.
+func atOnce(n int, call func() error) (accepted int) {
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	start := make(chan struct{})
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if call() == nil {
+				mu.Lock()
+				accepted++
+				mu.Unlock()
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	return accepted
+}
+
+func TestCallsSentAtOnceQueueOneCopy(t *testing.T) {
+	for _, mode := range []string{"stop", "live"} {
+		g := newRig(t)
+		g.target()
+		g.schedule(map[string]any{"mode": mode})
+		token := actions.TokenActor("9", actions.RoleAdmin, actions.ScopeAdmin)
+		n := atOnce(24, func() error {
+			_, err := g.call(token, "volumes.backup", map[string]any{"service": svc, "volume": "data", "mode": mode})
+			return err
+		})
+		if n != 1 {
+			t.Error(mode, n, "copies were accepted")
+		}
+	}
+}
+
+// Every attempt of a token with Stop counts, a failed one too; a person's copy does not.
+func TestATokensStopCopyIsOneAttemptInSixHours(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	g.schedule(nil)
+	if err := g.copyNow("stop"); err != nil {
+		t.Fatal(err)
+	}
+	token := actions.TokenActor("9", actions.RoleAdmin, actions.ScopeAdmin)
+	in := map[string]any{"service": svc, "volume": "data", "mode": "stop"}
+	g.agent.err = errors.New("no")
+	if err := g.run(g.must(token, "volumes.backup", in).(QueuedOut).Job); err == nil {
+		t.Fatal("the copy did not fail")
+	}
+	if _, err := g.call(token, "volumes.backup", in); err == nil || !strings.Contains(err.Error(), "once in 6 hours") {
+		t.Fatal(err)
+	}
+}
+
+// Why a restore did not happen is in volumes.list, without what Docker says about files.
+func TestVolumesListSaysWhyTheLastRestoreFailed(t *testing.T) {
+	g := newRig(t).restored()
+	reader := actions.TokenActor("r", actions.RoleAdmin, actions.ScopeRead)
+	last := func() *RestoreOut {
+		return g.must(reader, "volumes.list", map[string]any{"service": svc}).(ListOut).Volumes[0].LastRestore
+	}
+	if r := last(); r != nil {
+		t.Fatal("a restore that never was: ", r)
+	}
+	job := g.restoreJob()
+	if r := last(); r.State != "waiting" || r.Backup != g.copies()[0].ID || r.QueuedAt == "" {
+		t.Fatalf("%+v", r)
+	}
+	fail := func(job int64, code, msg string) *RestoreOut {
+		g.agent.inErr = &agent.OpError{Code: code, Msg: msg}
+		err := g.run(job)
+		if err == nil {
+			t.Fatal("the restore did not fail")
+		}
+		// What the scheduler records.
+		if _, e := g.d.DB.W.Exec(`UPDATE jobs SET state = 'failed', error = ? WHERE id = ?`, err.Error(), job); e != nil {
+			t.Fatal(e)
+		}
+		return last()
+	}
+	const full = "not enough free disk space: the restore needs 9 MB and 1 MB are free"
+	if r := fail(job, agent.CodeDiskFull, full); r.State != "failed" || r.Reason != full || r.Spare != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if r := fail(g.restoreJob(), agent.CodeDocker, "cannot write /data/customers.csv"); strings.Contains(r.Reason, "customers") || !strings.Contains(r.Reason, "Docker") {
+		t.Fatalf("%+v", r)
+	}
+	g.agent.inErr = nil
+	if err := g.run(g.restoreJob()); err != nil {
+		t.Fatal(err)
+	}
+	if r := last(); r.State != "done" || r.Spare == 0 || r.Reason != "" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// A live copy after a Stop copy that left the app down does not take the warning away.
+func TestAVolumeKeepsAppDownAfterALaterCopy(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	if err := g.copyNow("stop"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.d.DB.W.Exec(`UPDATE volume_backups SET error = ?`, errorColumn("", "the app did not answer")); err != nil {
+		t.Fatal(err)
+	}
+	up := false
+	g.d.Answers = func(context.Context, int64) bool { return up }
+	if err := g.copyNow("live"); err != nil {
+		t.Fatal(err)
+	}
+	volume := func() VolumeOut {
+		return g.must(admin(), "volumes.list", map[string]any{"service": svc}).(ListOut).Volumes[0]
+	}
+	if v := volume(); v.AppDown != "the app did not answer" || v.LastBackup.AppDown != "" {
+		t.Fatalf("%q %+v", v.AppDown, v.LastBackup)
+	}
+	up = true
+	if v := volume(); v.AppDown != "" {
+		t.Fatal(v.AppDown)
 	}
 }

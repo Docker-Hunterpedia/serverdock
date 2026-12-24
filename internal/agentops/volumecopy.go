@@ -186,9 +186,7 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 		}
 		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), copyCleanupBound)
 		defer ccancel()
-		if err := h.Docker.ContainerRemove(cctx, helper); err != nil {
-			h.Log.Warn("a volume copy's helper could not be removed", "id", helper[:12], "err", opLogText(cctx, err))
-		}
+		h.removeHelper(cctx, helper)
 	}()
 	if hold != nil {
 		stopped = time.Now()
@@ -433,6 +431,17 @@ func (c *volumeCopy) read(ctx context.Context, h *handlers, helper, target strin
 	}
 }
 
+// removeHelper removes a copy's helper, or remembers it: left there, it keeps its volume from
+// being removed, and the next start would start the app it names, stopped by a person or not.
+func (h *handlers) removeHelper(ctx context.Context, id string) {
+	if err := h.Docker.ContainerRemove(ctx, id); err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
+		h.leftHelpers.Store(id, nil)
+		h.Log.Warn("a volume copy's helper could not be removed; the next container list tries again", "id", id[:12], "err", opLogText(ctx, err))
+		return
+	}
+	h.leftHelpers.Delete(id)
+}
+
 // recoverCopies runs once per process, at the first container list (the resync's, as it
 // starts) or before the first copy: a copy that was cut off by the agent's end left its
 // helper, which names the container it had stopped. That container is started, unless another
@@ -442,6 +451,11 @@ func (c *volumeCopy) read(ctx context.Context, h *handlers, helper, target strin
 func (h *handlers) recoverCopies(ctx context.Context, starting bool) {
 	h.recoverMu.Lock()
 	defer h.recoverMu.Unlock()
+	// Only what this process failed to remove: another helper may be a copy that runs.
+	h.leftHelpers.Range(func(id, _ any) bool {
+		h.removeHelper(ctx, id.(string))
+		return ctx.Err() == nil
+	})
 	if h.recovered {
 		return
 	}
@@ -462,9 +476,7 @@ func (h *handlers) recoverCopies(ctx context.Context, starting bool) {
 				h.Log.Warn("an app stopped for a volume copy was not started; the next resync looks at it", "id", held[:12], "err", opLogText(ctx, err))
 			}
 		}
-		if err := h.Docker.ContainerRemove(ctx, c.ID); err != nil {
-			h.Log.Warn("a volume copy's helper could not be removed", "id", c.ID[:12], "err", opLogText(ctx, err))
-		}
+		h.removeHelper(ctx, c.ID)
 	}
 }
 

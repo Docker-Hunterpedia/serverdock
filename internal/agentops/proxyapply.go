@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,6 +44,9 @@ func (h *handlers) domainPart(a ApplyArgs) (proxyspec.TLSPart, bool, error) {
 	for _, d := range a.Domains {
 		if err := proxyspec.ValidDomainName(d.Host); err != nil {
 			return p, false, opErr(agent.CodeInvalid, "domain: %v", err)
+		}
+		if err := h.checkSite(d.Site); err != nil {
+			return p, false, err
 		}
 		if (d.Upstream != "") && d.Page != "" {
 			return p, false, opErr(agent.CodeInvalid, "domain %s needs at most one of an upstream and a page", d.Host)
@@ -131,6 +135,11 @@ func (h *handlers) checkNewFields(d DomainSpec) error {
 // address, the dynamic range, or another network) is checked by proxyApply
 // against the recorded app subnet, when any route has an upstream.
 func (h *handlers) appRoutes(a ApplyArgs) ([]proxyspec.AppRoute, error) {
+	// Pools are track 43-A's: an agent that does not serve them must not drop them quietly.
+	if len(a.Pools) != 0 || slices.ContainsFunc(a.Routes, func(r Route) bool { return r.Pool != nil }) ||
+		slices.ContainsFunc(a.Domains, func(d DomainSpec) bool { return d.Pool != nil }) {
+		return nil, opErr(agent.CodeInvalid, "this agent cannot share requests between several containers")
+	}
 	if len(a.Routes) > MaxRoutes {
 		return nil, opErr(agent.CodeInvalid, "at most %d routes", MaxRoutes)
 	}
@@ -150,6 +159,16 @@ func (h *handlers) appRoutes(a ApplyArgs) ([]proxyspec.AppRoute, error) {
 		rules, err := rulesAt(a.Rules, r.Rules)
 		if err != nil {
 			return nil, err
+		}
+		if r.Site != nil {
+			if err := h.checkSite(r.Site); err != nil {
+				return nil, err
+			}
+			if r.Upstream != "" || r.Page != "" {
+				return nil, opErr(agent.CodeInvalid, "route port %d: a site has no upstream and no page", r.Port)
+			}
+			out = append(out, proxyspec.AppRoute{Port: r.Port, Site: r.Site, Rules: rules, Guard: r.Guard, Closed: r.Closed})
+			continue
 		}
 		if (r.Upstream == "") == (r.Page == "") {
 			return nil, opErr(agent.CodeInvalid, "route port %d needs exactly one of an upstream and a page", r.Port)

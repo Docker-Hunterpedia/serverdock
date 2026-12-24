@@ -28,10 +28,11 @@ type hostEntry struct {
 	test       bool   // the domain asks for test certificates
 	rules      *siteRules
 	redirect   *HostRedirect
-	proxied    bool   // the name is marked as behind Cloudflare
-	via        string // "" direct, "tunnel" or "moving" (plan 0041)
-	block      bool   // only keeps a wildcard from answering for the name (plan 0041)
-	guardRef          // plan 0040
+	site       *SiteRef // a static site (plan 0043)
+	proxied    bool     // the name is marked as behind Cloudflare
+	via        string   // "" direct, "tunnel" or "moving" (plan 0041)
+	block      bool     // only keeps a wildcard from answering for the name (plan 0041)
+	guardRef            // plan 0040
 }
 
 // hostTable is never modified after it is stored.
@@ -63,6 +64,8 @@ func newHostTable(ds []Domain, panelDomain string, keepIP bool) *hostTable {
 		case d.Block: // no app, rules or redirect, whatever the row holds
 			s := NotRunning()
 			e = hostEntry{block: true, status: s.Status, body: []byte(s.Body)}
+		case d.Site != nil:
+			e.site = d.Site
 		case d.Upstream != "":
 			e.upstream = d.Upstream
 		case d.Static != nil:
@@ -188,6 +191,9 @@ func answerHost(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, 
 	}
 	if e.rules.answer(w, r, visit) {
 		return nil
+	}
+	if e.site != nil {
+		return serveSite(w, r, *e.site, visit)
 	}
 	if e.upstream == "" {
 		writePage(w, e.status, e.body, e.retryAfter)

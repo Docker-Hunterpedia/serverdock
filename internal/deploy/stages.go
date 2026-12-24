@@ -21,6 +21,8 @@ const (
 	StageStopOldFirst = "stop_old_first"
 	// StageConvert is an upgrade's: the data is converted while the old version is stopped.
 	StageConvert = "convert"
+	// StageExtract copies a static site's files out of its image (plan 0043).
+	StageExtract = "extract"
 
 	// Only in a deploy that has the command (plan 0037, deploycommands.go).
 	StageBefore = "before_deploy" // after check: nothing was started, stopped or routed yet
@@ -31,6 +33,8 @@ const (
 // starts to run; stopFirstStages is the one for the stop-first strategy (no drain:
 // the previous container is already stopped when the new one starts).
 var (
+	// A static site has no container: nothing starts and nothing drains.
+	staticStages    = []string{StagePull, StageCheck, StageExtract, StageHealth, StageSwitch, StageCommit, StageStopOld}
 	blueGreenStages = []string{StagePull, StageCheck, StageStart, StageHealth, StageSwitch, StageCommit, StageDrain, StageStopOld}
 	stopFirstStages = []string{StagePull, StageCheck, StageMaintenance, StageStopOldFirst, StageStart, StageHealth, StageSwitch, StageCommit, StageStopOld}
 )
@@ -40,6 +44,9 @@ func stagesFor(snap Snapshot) []string {
 	list := blueGreenStages
 	if snap.Strategy == "stop_first" {
 		list = stopFirstStages
+	}
+	if snap.Static != nil {
+		list = staticStages
 	}
 	out := make([]string, 0, len(list)+2)
 	for _, s := range list {

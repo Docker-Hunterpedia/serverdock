@@ -90,6 +90,11 @@ type Snapshot struct {
 	// an undo, plan 0042) and is absent in every other one. A ServerDock from before it refuses
 	// the unknown field.
 	Switch *DataSwitch `json:"switch,omitempty"`
+	// Plan 0043, all absent for one container: the main process's copies, the extra
+	// processes and the static site. A rollback takes today's.
+	Replicas  int         `json:"replicas,omitempty"`
+	Processes []Process   `json:"processes,omitempty"`
+	Static    *StaticSpec `json:"static,omitempty"`
 }
 
 func pinDigestShape(d string) bool {
@@ -118,12 +123,17 @@ func (s Snapshot) HasWritableMount() bool {
 func (s Snapshot) hasV2Fields() bool {
 	return s.EnvVersion != 0 || s.EnvVersionID != 0 || s.StrategyForced || len(s.Mounts) != 0 ||
 		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != "" || len(s.Command) != 0 || s.PinDigest != "" || s.FromRef != "" || s.Before != nil || s.After != nil ||
-		s.FileVersion != 0 || s.FileVersionID != 0 || s.Switch != nil
+		s.FileVersion != 0 || s.FileVersionID != 0 || s.Switch != nil ||
+		s.Replicas != 0 || len(s.Processes) != 0 || s.Static != nil
 }
 
 // Settings are the values that decide the job's timeout.
 func (s Snapshot) Settings() jobs.Settings {
-	return jobs.Settings{Strategy: s.Strategy, HealthTimeoutS: s.Health.TimeoutS, DrainS: s.DrainS, StopGraceS: s.StopGraceS, BeforeS: s.Before.seconds(), AfterS: s.After.seconds()}
+	timeout := s.Health.TimeoutS // all containers are asked at once: the longest one counts
+	for _, p := range s.Processes {
+		timeout = max(timeout, p.Health.TimeoutS)
+	}
+	return jobs.Settings{Strategy: s.Strategy, HealthTimeoutS: timeout, DrainS: s.DrainS, StopGraceS: s.StopGraceS, BeforeS: s.Before.seconds(), AfterS: s.After.seconds()}
 }
 
 // Marshal encodes the snapshot. It writes only the current version: a snapshot
@@ -143,6 +153,12 @@ func (s Snapshot) Validate() error {
 		return errors.New("a version 1 snapshot cannot carry env, mounts or limits")
 	}
 	if err := s.validateV2(); err != nil {
+		return err
+	}
+	if s.Replicas == 1 || s.Replicas < 0 {
+		return errors.New("replicas is absent for one copy")
+	}
+	if err := checkShape(s.Replicas, s.Processes, s.Static, s.Mounts, s.Command); err != nil {
 		return err
 	}
 	if _, err := policy.ParseRef(s.ImageRef); err != nil {

@@ -124,6 +124,8 @@ type serverConfig struct {
 	// ProjectPool is --project-pool: where a project's network range (a /25) is chosen
 	// for projects that have none yet. Empty means the first free /25 of 10.250.0.0/16.
 	ProjectPool string
+	// AppIPv6 is --app-ipv6=on (plan 0043, E).
+	AppIPv6 bool
 	// ACME holds the certificate-authority flags (plan 0006 step 8): --acme-directory,
 	// --acme-ca-root and the hidden --tls-issuer. The contact e-mail is a setting.
 	ACME acmeFlags
@@ -216,6 +218,7 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.Var(&bindRoots, "bind-root", "a host directory that services may bind-mount from; repeatable (off by default: with no --bind-root there are no bind mounts). It must be an existing directory that only root and ServerDock's user can reach (chmod o-rwx) on a nosuid,nodev mount, and not inside ServerDock's data directory or Docker's; see docs/architecture.md, Bind mounts")
 	fs.Var(&backupRoots, "backup-root", "a host directory local backup targets may be in; repeatable. The rules of --bind-root apply, and the two may not contain each other. Under systemd it also needs ReadWritePaths=")
 	fs.StringVar(&c.ProjectPool, "project-pool", "", "range the per-project networks (a /25 each) are chosen from, /16 to /25 in private space (default: the first free /25 of 10.250.0.0/16). Only projects that have no range yet are affected; it is never changed afterwards")
+	appIPv6 := fs.String("app-ipv6", "off", agentcmd.AppIPv6Help)
 	fs.StringVar(&c.ACME.Directory, "acme-directory", "", acmeDirectoryHelp)
 	fs.StringVar(&c.ACME.CARootFile, "acme-ca-root", "", acmeCARootHelp)
 	fs.StringVar(&c.ACME.Issuer, "tls-issuer", "", "for tests and the bench: internal issues certificates from a throwaway local CA that nothing trusts")
@@ -238,6 +241,10 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 		if r == "" || r[0] != '/' {
 			return c, fmt.Errorf("--bind-root %q must be an absolute path", r)
 		}
+	}
+	var ipErr error
+	if c.AppIPv6, ipErr = agentcmd.ParseAppIPv6(*appIPv6); ipErr != nil {
+		return c, ipErr
 	}
 	c.BindRoots = bindRoots
 	for _, r := range backupRoots {
@@ -1199,6 +1206,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		recordKeepIPFlag(bctx, st, inv, cfg.PanelKeepIP, log)
 		bootTLS, bootKeepIP = bootDomains(bctx, st, cfg.ACME, routes, domStore, inv, log)
 		bcancel()
+		proxy.SetSiteRoot(filepath.Join(cfg.Data, "sites")) // plan 0043
 		applier = proxy.NewApplier(proxy.Config{
 			DataDir: cfg.Data, Listen: cfg.Listen, Upstream: proxy.UnixUpstream(cfg.ControlSocket), Panel: panelProxy(panel, cfg),
 			TLS: bootTLS, KeepIP: bootKeepIP,
@@ -1215,7 +1223,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			defer guard.Close()
 		}
 	}
-	ops, err := localOps(docker, installID, cfg.Data, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, dirs, guard, log)
+	ops, err := localOps(docker, installID, cfg.Data, cfg.AppIPv6, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, dirs, guard, func(ctx context.Context) (bool, error) { return deploy.DatabaseAccessOpen(ctx, st.R) }, log)
 	if err != nil {
 		return err
 	}

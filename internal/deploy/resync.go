@@ -255,6 +255,7 @@ func (rc *Reconciler) fullResync(ctx context.Context, first bool, onApplied func
 	// The volumes of restores and upgrades that failed (plan 0042).
 	// Not for an enrolled server: its agent does not say what a container mounts (B7).
 	if rc.cfg.Server == "" {
+		rc.resyncSites(ctx)
 		mounted := map[string]bool{}
 		for _, it := range items {
 			for _, v := range it.volumes {

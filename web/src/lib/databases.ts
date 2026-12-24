@@ -63,7 +63,7 @@ export function backupState(s: string): Mark & { tone: 'normal' | 'strong' | 'da
 	return { symbol: '?', word: 'Unknown', tone: 'dashed' };
 }
 
-export const kindWord = (k: string) => ({ scheduled: 'Scheduled', manual: 'Manual', pre_restore: 'Before a restore', pre_update: 'Before auto-update' })[k] ?? k;
+export const kindWord = (k: string) => ({ scheduled: 'Scheduled', manual: 'Manual', token: 'By an API token', pre_restore: 'Before a restore', pre_update: 'Before auto-update' })[k] ?? k;
 
 /** The newest restore test in a sentence (plan 0038 G): what was read back, or why it failed. */
 export function testWords(t: BackupList['restore_test'], now: number): string {

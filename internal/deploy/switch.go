@@ -65,6 +65,8 @@ type RouteControl interface {
 	// DeleteRoutes runs a service delete's database delete as the mutate of the
 	// no-retry apply (delete.go).
 	DeleteRoutes(ctx context.Context, service int64, mutate func() error) error
+	// portsConfirm: see ports.go.
+	portsConfirm(ctx context.Context, service int64) error
 }
 
 func (rn *run) trace(event string) {
@@ -267,6 +269,13 @@ func (rn *run) switchTraffic(ctx context.Context) *failure {
 		}
 		return rn.revert(&failure{code: CodeSwitchFailed, msg: "the proxy could not switch traffic to the new version: " + routeErrText(err)})
 	}
+	// A public port of this service must name the new version before it becomes live.
+	if err == nil {
+		if perr := rn.r.cfg.Routes.portsConfirm(sctx, rn.svc.id); perr != nil {
+			rn.r.cfg.Log.Warn("a public port could not be switched", "deploy", rn.deploy, "err", perr.Error())
+			return rn.revert(&failure{code: CodeSwitchFailed, msg: "a public port could not be moved to the new version"})
+		}
+	}
 	return nil
 }
 
@@ -312,6 +321,12 @@ func (rn *run) revert(f *failure) *failure {
 		err = rn.r.cfg.Routes.ReplaceOverride(fctx, rn.svc.id, Override{Kind: OverrideMaintenance})
 	} else {
 		err = rn.r.cfg.Routes.ClearOverride(fctx, rn.svc.id)
+	}
+	if err == nil || errors.Is(err, ErrRoutesNotReady) {
+		// The candidate may go only when no public port names it either.
+		if perr := rn.r.cfg.Routes.portsConfirm(fctx, rn.svc.id); perr != nil {
+			err = perr
+		}
 	}
 	if err != nil && !errors.Is(err, ErrRoutesNotReady) {
 		rn.r.cfg.Log.Warn("the previous routes could not be re-applied; the new container is kept", "deploy", rn.deploy, "err", err.Error())
@@ -676,6 +691,11 @@ func (rn *run) stopOld(ctx context.Context, old int64) string {
 		return "nothing was stopped" // never before the commit, never the candidate
 	}
 	rn.trace("stop_old")
+	if err := rn.r.cfg.Routes.portsConfirm(ctx, rn.svc.id); err != nil {
+		msg := "the previous container is kept: a public port could not be moved away from it; the next resync removes it"
+		rn.warn(msg)
+		return msg
+	}
 	ids, lerr := rn.oldContainers(ctx, old)
 	if len(ids) == 0 {
 		if lerr != nil {
