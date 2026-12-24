@@ -666,11 +666,9 @@ func (h *Sites) siteRemove(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 	if a.Service < 1 || a.Deploy < 0 {
 		return nil, opErr(agent.CodeInvalid, "service must be an id and deploy an id, or 0 for the whole site")
 	}
-	release, err := h.takeSlot(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
+	// No slot: a publish may hold it for minutes, and this must not wait. The caller's
+	// service lock keeps a put and a remove of one site apart, and a folder that was renamed
+	// is safe beside a sweep that removes it too.
 	const msg = "the site's folder could not be removed"
 	all, err := os.OpenRoot(sites)
 	if errors.Is(err, fs.ErrNotExist) {

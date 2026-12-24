@@ -69,6 +69,11 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		log.WatchBranch(req.Ref)
 	}
 	log.Line("== building " + req.Repo.URL + " (" + refText(req) + ")")
+	if req.Folder != "" {
+		if code, err := b.exec(bctx, id, staticPrepareArgv(), nil, io.Discard, io.Discard); err != nil || code != 0 {
+			return Result{}, b.ctxFailure(bctx, &Failure{Code: CodeBuild, Msg: "the builder could not be prepared for a folder of files"})
+		}
+	}
 	eid, err := b.cfg.Docker.ExecCreate(bctx, id, argv, req.Env())
 	if err != nil {
 		return Result{}, b.ctxFailure(bctx, &Failure{Code: CodeBuild, Msg: "the build could not be started: " + log.Redact(agent.CleanText(err.Error(), 200))})

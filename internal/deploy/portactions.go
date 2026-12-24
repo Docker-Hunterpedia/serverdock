@@ -404,7 +404,14 @@ func (d *svcDeps) portService(ctx context.Context, ref string) (svcRow, error) {
 		return svcRow{}, actions.Conflict("a managed database is opened with database access from outside, not as a port of an app")
 	}
 	// A site has no port; what cannot be read is not taken for an app.
-	return cur, refuseStatic(ctx, d.DB.R, cur.id)
+	var static bool
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT static_json IS NOT NULL FROM services WHERE id = ?`, cur.id).Scan(&static); err != nil {
+		return svcRow{}, err
+	}
+	if static {
+		return svcRow{}, actions.Conflict("a static site has no port to open")
+	}
+	return cur, nil
 }
 
 func (d *svcDeps) setPort(ctx context.Context, c actions.Call, in PortSetIn) (PortChangeOut, error) {

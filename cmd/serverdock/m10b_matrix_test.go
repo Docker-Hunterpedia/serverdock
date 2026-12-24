@@ -92,6 +92,10 @@ var m10bExcluded = []struct{ Strategy, Point, Reason string }{
 	{"both", "data_commit:after", "only a deploy that switches a database's data reaches it, on the control plane's own server; TestIntegrationUpgradeKillNine kills there"},
 	{"both", "after_deploy:before", "after the commit: whatever happens is a warning on a deploy that succeeded"},
 	{"both", "after_deploy:after", "after the job's last op, as stop_old:after"},
+	// Plan 0043: only a static site's deploy publishes files. It has its own run with the
+	// real binary (TestKillNineStaticSite).
+	{"both", "extract:before", "reached only by a static site: TestKillNineStaticSite"},
+	{"both", "extract:after", "reached only by a static site: TestKillNineStaticSite"},
 	{"stop_first", "drain:before", "not reached by stop-first (as in stopFirstKillStages); if the code reaches it, add a row"},
 }
 

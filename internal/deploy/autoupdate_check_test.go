@@ -71,11 +71,14 @@ type auCheck struct {
 }
 
 // newAUCheck is a service shop/api running acme/api:<tag>, live deploy 1 with digest "c".
-func newAUCheck(t *testing.T, tag, level string) *auCheck {
+func newAUCheck(t *testing.T, tag, level string, prep ...func(*hkRig)) *auCheck {
 	t.Helper()
 	g := newHKRig(t)
 	g.seed()
 	mustExec(t, g.st, `UPDATE services SET image_ref = ? WHERE id = 1`, "acme/api:"+tag)
+	for _, p := range prep {
+		p(g)
+	}
 	ts := "2026-12-10T12:00:00.000Z"
 	// The live deploy's snapshot is what the service's saved settings make today, so the
 	// "saved settings differ from the live deploy" rule has nothing to say.

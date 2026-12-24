@@ -154,6 +154,9 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		var repo, dockerfile, dir any
 		if ok && gitErr == nil {
 			repo, dockerfile, dir = g.repoURL, g.dockerfile, g.contextDir
+			if g.folder != "" { // ServerDock's own Dockerfile
+				dockerfile, dir = nil, g.folder
+			}
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'running', started_at = COALESCE(started_at, ?), stage = ?, source_repo = ?, source_dockerfile = ?, source_dir = ? WHERE id = ? AND status IN ('queued', 'running')`,
 			e.stamp(), build.StageBuilder, repo, dockerfile, dir, b.id)
@@ -171,7 +174,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	if err != nil {
 		return fail(build.CodeBuild, "the saved repository URL is not valid any more")
 	}
-	req := build.Request{Repo: repoURL, Ref: g.branch, Commit: b.commit, Dockerfile: g.dockerfile, ContextDir: g.contextDir, Tag: build.ImageTag(b.service, b.number)}
+	req := build.Request{Repo: repoURL, Ref: g.branch, Commit: b.commit, Dockerfile: g.dockerfile, ContextDir: g.contextDir, Folder: g.folder, Tag: build.ImageTag(b.service, b.number)}
 	switch {
 	case g.kind == "github":
 		if e.GitHub == nil {

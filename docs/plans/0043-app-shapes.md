@@ -235,9 +235,9 @@ New ops, local-only: `site_put {service, deploy, image_id, dir}`, `site_remove`,
 3. Files go to `DATA/sites/s<service>/tmp-<random>/` through `os.Root`, 0644 and 0755. Links and special files are skipped and counted; the deploy page warns.
 4. **Limits count every tar entry, directories and skipped ones too:** 50,000 entries, 1 GiB read, depth 32, path 1,024 bytes. Free space **and free inodes** are checked before and during the work.
 5. **Files and folders are synced to disk, then renamed** to `d<deploy>`, and the parent is synced. So "it exists" means "it is whole", also after a power cut.
-6. **Disk at worst: 3 GiB for one site while it publishes** (the live, the previous and the new folder, 1 GiB each), 2 GiB at rest.
+6. **Disk at worst: 2 GiB for one site while it publishes** (the live and the new folder, 1 GiB each), 1 GiB at rest.
 
-**Stages:** `pull` → `check` → (`before_deploy`) → `extract` → `health` (index.html is there) → `switch` → `commit` → `stop_old`, which keeps the live and the previous folder. An older rollback target is unpacked again from its image.
+**Stages:** `pull` → `check` → (`before_deploy`) → `extract` → `health` (index.html is there) → `switch` → `commit` → `stop_old`, which removes the older folders once the proxy has confirmed (a download that is open keeps its file). A rollback unpacks its version again from the image.
 
 ### Serving
 

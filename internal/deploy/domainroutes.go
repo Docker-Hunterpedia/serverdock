@@ -393,9 +393,11 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		}
 		if !boot {
 			spec.Upstream, spec.Page, spec.Pool = r.domainTarget(containers, x)
-			site, err := r.staticRef(ctx, x.service)
-			if err != nil {
-				return domainPart{}, err
+			var site *proxyspec.SiteRef
+			if x.static {
+				if site, err = r.staticRef(ctx, x.service); err != nil {
+					return domainPart{}, err
+				}
 			}
 			if site != nil {
 				spec.Upstream, spec.Page, spec.Site, spec.Pool = "", "", site, nil
