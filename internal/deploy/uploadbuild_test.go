@@ -32,6 +32,7 @@ func newUploadRig(t *testing.T) *uploadRig {
 	ups := uploads.New(uploads.Config{Dir: dir, Free: func(string) (uint64, error) { return 1 << 40, nil }, InUse: UploadsInUse(g.st), Now: func() time.Time { return g.clk.t }})
 	g.e.Uploads = ups
 	g.e.RegisterUploads(g.reg, ups)
+	RegisterDeployReadActions(g.reg, DeployReadDeps{DB: g.st})
 	g.createGit("web", nil)
 	return &uploadRig{g, ups, dir}
 }
@@ -340,5 +341,30 @@ func TestAHeldServiceTakesNoUpload(t *testing.T) {
 	}
 	if u.builds() != 0 {
 		t.Fatal("a build of a held service was queued")
+	}
+}
+
+// deploys.get names the apps a queued deploy waits for: not to a one-app token.
+func TestAOneAppTokenIsNotToldWhichAppItsDeployWaitsFor(t *testing.T) {
+	u := newUploadRig(t)
+	token := u.uploadToken("web")
+	u.createGit("other", nil)
+	id, sum := u.send(token, "p/web")
+	q, err := callAs[BuildStartOut](u.svcRig, token, "builds.start_upload", m{"service": "p/web", "upload": id, "sha256": sum})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := u.runJob(q.Job); err != nil {
+		t.Fatal(err)
+	}
+	first := must[BuildStartOut](u.svcRig, "builds.start", m{"service": "p/other"})
+	mustExec(t, u.st, `INSERT INTO job_waits(job_id, after_job_id) SELECT job_id, ? FROM deploys ORDER BY id DESC LIMIT 1`, first.Job)
+	in := m{"service": "p/web", "number": 1}
+	if got := must[DeploysGetOut](u.svcRig, "deploys.get", in).WaitsFor; len(got) != 1 || got[0] != "p/other" {
+		t.Fatalf("an administrator: %v", got)
+	}
+	out, err := callAs[DeploysGetOut](u.svcRig, token, "deploys.get", in)
+	if err != nil || len(out.WaitsFor) != 1 || out.WaitsFor[0] != "another app" {
+		t.Fatalf("the token: %v %v", out.WaitsFor, err)
 	}
 }
