@@ -84,6 +84,9 @@ func TestUpgradeCheckProblems(t *testing.T) {
 		want   string
 	}{
 		"wrong password": {func(_ *rig, o *upgradeOps) { o.check = agentops.DBCheckResult{Detail: "refused"} }, "stored password does not work"},
+		"code of another role": {func(_ *rig, o *upgradeOps) {
+			o.check = agentops.DBCheckResult{OK: true, Blockers: []string{"chk(integer) (owner low)"}}
+		}, "with all rights"},
 		"disk too small": {func(_ *rig, o *upgradeOps) { o.diskFree = 1 << 20 }, "not enough disk space"},
 		"disk unknown":   {func(_ *rig, o *upgradeOps) { o.diskFree = agent.FreeUnknown }, "cannot be read"},
 		"not our image": {func(g *rig, _ *upgradeOps) {

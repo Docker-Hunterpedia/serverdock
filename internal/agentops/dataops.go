@@ -375,7 +375,11 @@ type DBCheckResult struct {
 	Roles     []string `json:"roles,omitempty"`
 	Grants    []string `json:"grants,omitempty"`
 	Settings  []string `json:"settings,omitempty"` // changed by ALTER SYSTEM, ALTER DATABASE/ROLE or SET PERSIST
-	Definers  []string `json:"definers,omitempty"` // views, routines and events of another definer
+	Definers  []string `json:"definers,omitempty"` // views, routines, triggers and events of another definer
+	// Blockers is code of Postgres that another role owns: it stops an upgrade.
+	Blockers []string `json:"blockers,omitempty"`
+	// SecurityDefiners are the service user's own functions that run with their owner's rights.
+	SecurityDefiners []string `json:"security_definers,omitempty"`
 	// Truncated says a list had more than MaxCheckItems entries: what is shown is not all.
 	Truncated      bool `json:"truncated,omitempty"`
 	MaxConnections int  `json:"max_connections,omitempty"` // Postgres
@@ -384,7 +388,7 @@ type DBCheckResult struct {
 // clean cuts the lists to their bounds and cleans the names.
 func (r *DBCheckResult) clean() {
 	r.Detail = agent.CleanText(r.Detail, agent.MaxDetailText)
-	for _, l := range []*[]string{&r.Databases, &r.Roles, &r.Grants, &r.Settings, &r.Definers} {
+	for _, l := range []*[]string{&r.Databases, &r.Roles, &r.Grants, &r.Settings, &r.Definers, &r.Blockers, &r.SecurityDefiners} {
 		if len(*l) > MaxCheckItems {
 			*l, r.Truncated = (*l)[:MaxCheckItems], true
 		}

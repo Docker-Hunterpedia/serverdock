@@ -170,6 +170,9 @@ func (d *Deps) upgradeCheck(ctx context.Context, in UpgradeCheckIn) (UpgradeChec
 			problem("the stored password does not work: %s", res.Detail)
 		default:
 			out.Losses = databases.Losses(res)
+			for _, b := range res.Blockers {
+				problem("the function %s belongs to another role than the database's user: loading the data would run its code with all rights. Read it, then change its owner (ALTER FUNCTION ... OWNER TO) or drop it", b)
+			}
 		}
 	}
 
