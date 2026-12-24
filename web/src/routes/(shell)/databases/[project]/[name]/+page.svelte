@@ -15,6 +15,7 @@
 	import { focusStatus } from '../../../../../lib/focus';
 	import TargetSelect from '../../../../../lib/TargetSelect.svelte';
 	import { leftWords, type Target, type Targets, type TargetUse } from '../../../../../lib/targets';
+	import PoolerCard from '../../../../../lib/PoolerCard.svelte';
 	import PageHeading from '../../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
@@ -38,6 +39,7 @@
 	let stepVerb = 'Restore';
 	let targets: Target[] = $state([]);
 	let targetChoice = $state('0');
+	let pooler: PoolerCard | undefined = $state();
 	/** A target was saved and could not be read back: the one shown before is not the truth. */
 	let targetStale = $state(false);
 	let ctrl: AbortController | undefined;
@@ -61,10 +63,10 @@
 			db = all.find((d) => d.service === ref);
 			list = l;
 			targetStale = false;
-			targetChoice = String(l.target_chosen ? l.target_id : 0);
 			loadError = null;
 			loadedAt = Date.now();
 			if (!busy) {
+				targetChoice = String(l.target_chosen ? l.target_id : 0);
 				cron = l.schedule ?? '';
 				choice = presetOf(cron);
 				tz = l.timezone || 'UTC';
@@ -145,14 +147,19 @@
 			status = `Saved.${targetStale ? ' Reload the page to confirm where new backups go.' : ` New backups go to ${list?.target_name ?? 'the chosen target'}.`}${leftWords(out.left)}`;
 			await focusStatus();
 		} catch (err) {
-			busy = false;
 			status = '';
 			if (err instanceof Cancelled) {
+				busy = false;
 				status = 'Cancelled. Nothing was changed.';
 				return;
 			}
-			if (!(err instanceof ApiError)) throw err;
+			if (!(err instanceof ApiError)) {
+				busy = false;
+				throw err;
+			}
+			// still busy while it reads again: what was chosen and typed stays
 			await load();
+			busy = false;
 			alert = err.code === 'network' ? unknownOutcome('look at the target shown before saving again') : err.message;
 			await tick();
 			alerts?.focus();
@@ -231,7 +238,7 @@
 		{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a> · times are UTC</p>{/if}
 	</div>
 	<div class="actions">
-		<button type="button" onclick={() => load(true)}>Refresh</button>
+		<button type="button" onclick={() => (void pooler?.load(), void load(true))}>Refresh</button>
 	</div>
 </div>
 
@@ -261,6 +268,22 @@
 				<dd><code class="wrap">{db.url}</code></dd>
 			</dl>
 		</Card>
+	{/if}
+
+	{#if may && db?.engine === 'postgres'}
+		<PoolerCard
+			bind:this={pooler}
+			database={ref}
+			onstatus={(s) => ((alert = null), (links = []), (status = s))}
+			onalert={async (msg, l = []) => {
+				status = '';
+				alert = msg;
+				links = l;
+				await tick();
+				alerts?.focus();
+			}}
+			onstep={(why, verb) => ((stepWhy = why), (stepVerb = verb))}
+		/>
 	{/if}
 
 	<Card id="schedule" title="Backup schedule">

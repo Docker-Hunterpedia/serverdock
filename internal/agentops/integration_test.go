@@ -83,7 +83,7 @@ func TestIntegrationAgentOpsLifecycle(t *testing.T) {
 		_ = exec.Command("docker", "network", "rm", netName).Run()
 	})
 	sess := attachAgent(t, docker, Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: true, Log: quiet,
-		DatabaseAccess: func(context.Context) (bool, error) { return false, nil }})
+		DatabaseAccess: func(context.Context) (bool, error) { return false, nil }}) // as wired on this server
 	cl := NewClient(sess)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()

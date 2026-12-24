@@ -1128,7 +1128,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Managed: func(ctx context.Context) (map[string]string, error) { return deploy.ManagedImages(ctx, st.R) }})
 	dailyHK.OnRemoved = dockerView.DropAfterRemoval // a cleanup or a version removal makes the Docker page's answers stale
 	dockerview.Register(reg, dockerView)
-	serverDeps := servers.Deps{Registry: serverReg, Disconnect: h.Disconnect, HubVersion: version, Live: func(name string, seq uint64) (servers.Live, bool) {
+	serverDeps := servers.Deps{Registry: serverReg, LocalIPv6: maint.appIPv6.Load, Disconnect: h.Disconnect, HubVersion: version, Live: func(name string, seq uint64) (servers.Live, bool) {
 		st, ok := ss.Status(name)
 		if !ok || st.Seq != seq {
 			return servers.Live{}, false // none yet for this session: it is still being checked
@@ -1223,7 +1223,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			defer guard.Close()
 		}
 	}
-	ops, err := localOps(docker, installID, cfg.Data, cfg.AppIPv6, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, dirs, guard, func(ctx context.Context) (bool, error) { return deploy.DatabaseAccessOpen(ctx, st.R) }, log)
+	ops, err := localOps(docker, installID, cfg.Data, cfg.AppIPv6, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, dirs, guard, func(ctx context.Context) (bool, error) { return deploy.DatabaseAccessOpen(ctx, st.R) }, maint.noteIPv6, log)
 	if err != nil {
 		return err
 	}

@@ -526,6 +526,30 @@ func TestALimitHitByATokensCopyDoesNotPauseTheSchedule(t *testing.T) {
 	}
 }
 
+// A token's copy that took long says nothing about the schedule's next one.
+func TestATokensSlowCopyDoesNotPauseTheSchedule(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	g.schedule(map[string]any{"mode": "stop", "max_minutes": 5})
+	token := actions.TokenActor("9", actions.RoleAdmin, actions.ScopeAdmin)
+	if err := g.run(g.must(token, "volumes.backup", map[string]any{"service": svc, "volume": "data", "mode": "stop"}).(QueuedOut).Job); err != nil {
+		t.Fatal(err)
+	}
+	slow := func(kind string) {
+		if _, err := g.d.DB.W.Exec(`UPDATE volume_backups SET copy_ms = ? WHERE kind = ?`, 6*60*1000, kind); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slow("token")
+	if err := g.copyNow("stop"); err != nil {
+		t.Fatal(err)
+	}
+	slow("manual")
+	if err := g.copyNow("stop"); err == nil || !strings.Contains(err.Error(), "the last copy took 6 minutes") {
+		t.Fatal(err)
+	}
+}
+
 func TestAPersonIsNotRefusedForATokensWaitingCopy(t *testing.T) {
 	g := newRig(t)
 	g.target()

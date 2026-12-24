@@ -18278,6 +18278,31 @@
           "agent_version": {
             "type": "string"
           },
+          "app_ipv6": {
+            "additionalProperties": false,
+            "description": "IPv6 for apps on this server; absent: off, because --app-ipv6 is not on there (or its agent is older, or it was not checked yet)",
+            "properties": {
+              "on": {
+                "description": "the app network has outgoing IPv6",
+                "type": "boolean"
+              },
+              "reason": {
+                "description": "when off although asked for: why, as a sentence",
+                "type": "string"
+              },
+              "warning": {
+                "description": "when on: a check of this start failed; it ends when a later start passes",
+                "type": "string"
+              }
+            },
+            "required": [
+              "on"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "app_subnet": {
             "type": "string"
           },
@@ -18493,6 +18518,31 @@
                 },
                 "agent_version": {
                   "type": "string"
+                },
+                "app_ipv6": {
+                  "additionalProperties": false,
+                  "description": "IPv6 for apps on this server; absent: off, because --app-ipv6 is not on there (or its agent is older, or it was not checked yet)",
+                  "properties": {
+                    "on": {
+                      "description": "the app network has outgoing IPv6",
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "description": "when off although asked for: why, as a sentence",
+                      "type": "string"
+                    },
+                    "warning": {
+                      "description": "when on: a check of this start failed; it ends when a later start passes",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "on"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "attention": {
                   "description": "why the server needs attention, when it does",

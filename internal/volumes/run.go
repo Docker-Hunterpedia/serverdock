@@ -246,7 +246,7 @@ func (d *Deps) backup(ctx context.Context, job int64, kind string, p jobPayload,
 		maxS = set.maxHoldMin * 60
 		// Refused before the app is touched: the last copy says it cannot fit.
 		var last sql.NullInt64
-		if err := d.DB.R.QueryRowContext(ctx, `SELECT copy_ms FROM volume_backups WHERE service_id = ? AND volume = ? AND state IN ('verified', 'deleted') ORDER BY id DESC LIMIT 1`, p.Service, p.Volume).Scan(&last); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT copy_ms FROM volume_backups WHERE service_id = ? AND volume = ? AND kind <> 'token' AND state IN ('verified', 'deleted') ORDER BY id DESC LIMIT 1`, p.Service, p.Volume).Scan(&last); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return id, "", err
 		}
 		if last.Int64 > int64(maxS)*1000 {
