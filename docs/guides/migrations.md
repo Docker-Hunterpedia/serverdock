@@ -1,10 +1,10 @@
 # Database migrations during a deploy
 
-Open the service's **Jobs** tab and put your migration command under **Before the new version goes live**, for example `npm run migrate`. It runs in the new image with the new variables, once for each deploy.
+Open the service's **Jobs** tab and put your migration command under **Before the new version goes live**, for example `npm run migrate`. It runs in the new image with the new variables, once for each deploy. A rollback does not run it.
 
 - **If it fails, the deploy stops** and the old version keeps running. The command may already have changed the database.
 - **After it has started, a failed deploy is not tried again by itself.**
-- **A rollback does not undo the database.** `serverdock app rollback` warns when a later version ran such a command.
+- **A rollback does not undo the database.** `serverdock app rollback` prints a warning when a later version ran such a command. It does not ask first, and the panel does not show the warning yet.
 
 ## Write migrations that are safe
 
@@ -12,7 +12,7 @@ Open the service's **Jobs** tab and put your migration command under **Before th
 2. **With a lock.** Most tools take one in the database. After a stop, a time limit or a restart, the database can go on with a statement although its command is gone, and the next deploy could run beside it.
 3. **Good for both versions.** With blue-green, the old version serves during the command, and for a moment both run. Add columns first, and remove old ones in a later release. With stop-first, the old version serves until it is stopped.
 
-ServerDock makes sure that two of these commands never run at the same time. After one was stopped or cut off, look at the database before you deploy again.
+ServerDock makes sure that two of these commands of **one app** never run at the same time. Two apps that migrate the same database can: let only one of them do it. After one was stopped or cut off, look at the database before you deploy again.
 
 ## Copies of a project
 

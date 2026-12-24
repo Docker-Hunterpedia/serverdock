@@ -30,7 +30,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Backups asked for with an API token** have their own "keep" number and never push out scheduled or manual ones. A token may ask 10 minutes apart; a volume copy that stops the app, once in 6 hours.
 
 ### App shapes (plan 0043)
-- **Migrations are safer.** Once the command before a deploy has started, a failed deploy is not tried again by itself, two such commands never run at the same time, and `serverdock app rollback` warns when a later version may have changed the database. [Guide](docs/guides/migrations.md).
+- **Migrations are safer.** Once the command before a deploy has started, a failed deploy is not tried again by itself, two such commands of one app never run at the same time, and `serverdock app rollback` prints a warning when a later version may have changed the database. [Guide](docs/guides/migrations.md).
 - **IPv6 for apps that call out,** off until you start ServerDock or an agent with `--app-ipv6=on`. Needs Docker 27 or later. [Guide](docs/guides/ipv6-for-apps.md).
 
 ### Cloudflare DNS, wildcards and tunnel (plan 0041)

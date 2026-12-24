@@ -44,7 +44,7 @@ Copies of a volume work the same way, 10 minutes apart, with two more limits. A 
 
 ## Connection pooler for Postgres
 
-For apps that open many connections. A pooler (PgBouncer) lets many client connections share a few to Postgres. It is off until you switch it on: open the database, then **Connection pooler**. It runs as a second small service in the same project, with a memory limit of 64 MB; it used 10 to 20 MB in our measurements.
+For apps that open many connections. A pooler (PgBouncer) lets many client connections share a few to Postgres. It is off until you switch it on: open the database, then **Connection pooler**. Only for databases on this server. It runs as a second small service in the same project, with a memory limit of 64 MB; it used 10 to 20 MB in our measurements.
 
 The card shows a **direct** and a **pooled** address. Only the host differs. ServerDock never changes your apps' variables, so put the pooled address into an app yourself, and **use the direct one for migrations**.
 

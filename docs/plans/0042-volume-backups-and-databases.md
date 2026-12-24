@@ -133,7 +133,7 @@ As built (track A): the form says "up to 160 GB per copy". The estimate of a dat
 ### Local disk
 
 - **Default folder:** `DATA/backups/local`, 0700, files 0600. It works without any setup.
-- **Another disk:** only below a directory given on the server with `--backup-root <dir>` (repeatable). The panel cannot name a free path. The bind-root rules judge it at start and before each use. A bind root and a backup root may not contain each other.
+- **Another disk:** only below a directory given on the server with `--backup-root <dir>` (repeatable). The panel cannot name a free path. The bind-root rules judge it at start and before each use. **As built:** a root that fails them at start is left out until the next start, with a line in Needs attention, and ServerDock starts: a disk that is missing at boot must not take every site offline. Roots that contradict each other still refuse the start. A bind root and a backup root may not contain each other.
 - The systemd unit has `ProtectSystem=strict`, so the directory also needs `ReadWritePaths=`. The guide gives the drop-in, and a failed test write says so.
 - **Every file is opened through `os.Root`**, so no key and no symlink leaves the folder.
 - **A disk that is not mounted:** the folder holds a marker with the target's random id. Without it **every** operation answers "could not tell": nothing is written, no copy is marked gone, nothing is pruned. "The folder is there but the marker is not. Is the disk mounted?"

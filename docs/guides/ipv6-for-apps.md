@@ -2,14 +2,14 @@
 
 **Visitors need none of this.** They reach your sites over IPv6 already: add an `AAAA` record. This page is about the other direction, apps that **call out** over IPv6. It is off until you switch it on, on each server.
 
-Automatic tests on Docker 27.5, 29.4 and the newest version prove that apps stay separated over IPv6, and that they reach an outside address in a simulated network. No test has reached a real website over IPv6.
+Automatic tests on Docker 27.5, 29.4 and 29.10 show that apps stay separated over IPv6. On 29.4 and 29.10 they also reach an outside address in a simulated network. No test has reached a real website over IPv6.
 
 ## What the server needs
 
-- a working IPv6 route to the internet;
-- Docker Engine 27 or later, with its own firewall switched on (the default).
+- **A working IPv6 route to the internet.** If the server learns it from router advertisements, set `net.ipv6.conf.<interface>.accept_ra=2` first. Docker turns IPv6 forwarding on, and the server could lose its own IPv6 otherwise.
+- **Docker Engine 27 or later,** with its firewall switched on and using iptables (the default), not nftables.
 
-ServerDock checks this at every start. If something is missing, it uses IPv4 as before and says why.
+ServerDock checks this when it makes the app network. **Go through the list first:** you only learn that something is missing after the network was made again, and then with IPv4.
 
 ## Before you switch it on
 
@@ -20,20 +20,28 @@ ServerDock checks this at every start. If something is missing, it uses IPv4 as 
 
 ## Switch it on
 
-1. On this server, add the option to `/etc/serverdock/server.env`. Keep the options that are there:
+Your apps are down from step 3 until each is deployed again.
 
-   ```
-   SERVERDOCK_FLAGS=--app-ipv6=on
-   ```
+1. Add the option. Keep the options that are there, all on one line:
 
-   On a server you added, the file is `/etc/serverdock-agent/agent.env` and the name is `SERVERDOCK_AGENT_FLAGS`.
+   | Server | File | Line |
+   |---|---|---|
+   | This server | `/etc/serverdock/server.env` | `SERVERDOCK_FLAGS=--app-ipv6=on` |
+   | One you added | `/etc/serverdock-agent/agent.env` | `SERVERDOCK_AGENT_FLAGS=--app-ipv6=on` |
 
-2. The option counts when the app network is **made**. An existing network stays as it is. To change it, follow [Gateway mode recovery](../architecture.md#gateway-mode-recovery): switch the option on before you start ServerDock again there. Your apps are down until each is deployed again.
+2. An existing network stays as it is, so the app network has to be made again. Follow [Gateway mode recovery](../architecture.md#gateway-mode-recovery) from its step 2. On a server you added, stop and start `serverdock-agent` instead of ServerDock.
+3. Remove only the network `serverdock-<first 8 characters of the instance id>`, not those that end in `-p` and a number.
+
+Installing the agent again on a server writes `agent.env` anew: add the option again afterwards.
 
 ## If it is refused
 
+The reason is in the log: `journalctl -u serverdock`, or `journalctl -u serverdock-agent` on a server you added. The panel does not show it yet. The app network now has IPv4, so after you fixed the cause, do "Switch it on" again.
+
 - **Docker's settings changed after Docker started:** restart Docker, then ServerDock. This also applies after `systemctl reload docker`.
-- **The firewall was seen switched off, or the settings could not be read:** ServerDock remembers it in `ipv6-filter.json` in its data folder. If the setting was in `daemon.json`, restarting Docker is enough. If it was in Docker's systemd unit, restart the server.
-- **In a system container (LXC)** a restart of the container is not enough: restart the host. If you are sure that Docker now runs with its firewall on, you can delete `ipv6-filter.json` and restart ServerDock instead.
+- **Docker's firewall was switched off, or its settings could not be read:** correct that first. ServerDock remembers it in `ipv6-filter.json` in its data folder. If the setting was in `daemon.json`, restart Docker, then ServerDock. If it was in Docker's systemd unit, restart the server.
+- **In a system container (LXC),** where the setting was in Docker's systemd unit, restarting the container is not enough: restart the host. If you are sure that Docker now runs with its firewall on, you can delete `ipv6-filter.json` and restart ServerDock instead.
+
+A network that already has IPv6 keeps it when a later check fails. The Overview then shows a warning.
 
 ServerDock does not see a Docker service under another name, or a setting that was changed and changed back while ServerDock was not running.
