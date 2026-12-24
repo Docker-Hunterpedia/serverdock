@@ -894,6 +894,9 @@ func scanService(s rowScanner) (svcRow, error) {
 		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.database,
 		&r.environment, &r.environmentOf)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
+	if r.database { // plan 0042: the older ones too
+		r.timeoutS = max(r.timeoutS, databaseHealthTimeoutS)
+	}
 	return r, err
 }
 
@@ -1584,6 +1587,9 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 		if h.Path != "" {
 			path = h.Path
 		}
+		if err := checkDatabaseRef(ctx, tx, cur.id, image); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, container_port = ?, health_kind = ?, health_path = ?,
 			health_timeout_s = ?, health_passes = ?, strategy = ?, drain_s = ?, stop_grace_s = ?, keep_versions = ?, updated_at = ? WHERE id = ?`,
 			image, cport, h.Kind, path, h.TimeoutS, h.Passes, strategy, drain, grace, keep, d.stamp(), cur.id)
@@ -1618,6 +1624,9 @@ func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourc
 			return err
 		}
 		id = cur.id
+		if err := checkDatabaseRef(ctx, tx, cur.id, pull); err != nil {
+			return err
+		}
 		// Setting an image ends building from git (plan 0007): the git source and the
 		// webhook go with it, in the same transaction.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM webhooks WHERE service_id = ?`, cur.id); err != nil {

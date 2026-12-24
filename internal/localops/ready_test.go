@@ -55,10 +55,7 @@ func owned() dockerapi.ContainerInfo {
 
 func ask(t *testing.T, d Deps, engine string, service int64) (agentops.DBReadyResult, error) {
 	t.Helper()
-	h, err := Handlers(d)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := Handlers(d)
 	raw, _ := json.Marshal(agentops.DBReadyArgs{Container: cid, Service: service, Engine: engine})
 	v, err := h[agent.OpDBReady](context.Background(), raw, nil)
 	if err != nil {

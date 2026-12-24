@@ -7,10 +7,14 @@ import (
 
 func TestCheckEnv(t *testing.T) {
 	for engine, tm := range templates {
-		if err := CheckEnv(engine, map[string]string{tm.PassVar: "x"}); err != nil {
+		full := map[string]string{tm.PassVar: "x"}
+		if tm.RootVar != "" {
+			full[tm.RootVar] = "y"
+		}
+		if err := CheckEnv(engine, full); err != nil {
 			t.Error(engine, err)
 		}
-		for _, env := range []map[string]string{nil, {tm.PassVar: ""}} {
+		for _, env := range []map[string]string{nil, {tm.PassVar: "", tm.RootVar: "y"}} {
 			if err := CheckEnv(engine, env); err == nil || !strings.Contains(err.Error(), tm.PassVar) {
 				t.Error(engine, env, err)
 			}

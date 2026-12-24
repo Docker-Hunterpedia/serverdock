@@ -2,13 +2,12 @@ package databases
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
 
 // What this server is, as far as MongoDB and ClickHouse care (plan 0042). It is read when
@@ -157,26 +156,11 @@ func (d Deps) sumCheck(ctx context.Context, h Host, engine string) (refused, war
 	return "", text, nil
 }
 
-// CheckImage refuses a MongoDB 8 older than 8.0.37: the older ones crash on some kernels
-// after they have started, and can damage their data (plan 0042).
-func CheckImage(engine, image string) error {
-	if engine != MongoDB {
-		return nil
-	}
-	tag, found := strings.CutPrefix(strings.TrimPrefix(strings.TrimPrefix(image, "docker.io/"), "library/"), "mongo:")
-	if !found {
-		return nil
-	}
-	tag, _, _ = strings.Cut(tag, "@")
-	tag, _, _ = strings.Cut(tag, "-")
-	p := strings.Split(tag, ".")
-	if len(p) == 3 && p[0] == "8" && p[1] == "0" {
-		if n, err := strconv.Atoi(p[2]); err == nil && n < 37 {
-			return errors.New("MongoDB 8 must be 8.0.37 or later: older releases can damage their data on some kernels")
-		}
-	}
-	return nil
-}
+// CheckEnv and CheckImage are the deploy side's rules, under the name of this package.
+var (
+	CheckEnv   = deploy.CheckDatabaseEnv
+	CheckImage = deploy.CheckDatabaseImage
+)
 
 // EngineOffer is an engine whose new databases depend on this server, for the form.
 type EngineOffer struct {

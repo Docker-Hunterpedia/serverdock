@@ -407,6 +407,9 @@ func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvS
 		if err := policy.ValidateEnvSet(pv); err != nil {
 			return actions.InvalidInput("%v", err)
 		}
+		if err := checkDatabaseVars(ctx, tx, st.id, next); err != nil {
+			return err
+		}
 		out = EnvSetOut{Service: in.Service}
 		stamp := e.Now().UTC().Format(timeLayout)
 
