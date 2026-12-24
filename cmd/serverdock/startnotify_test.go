@@ -358,7 +358,7 @@ func TestMigrationCapAbortsRollsBackExit78(t *testing.T) {
 	sock := sdnotifytest.New(t)
 	cfg := serverConfig{Data: data, ControlSocket: shortSock(t)}
 	cfg.storeOpts.Migrations = append(store.BuiltinMigrations(), slowMigration())
-	cfg.tune = startTuning{MigrationCap: 500 * time.Millisecond, Tail: 300 * time.Millisecond, Interval: 20 * time.Millisecond, Window: 200 * time.Millisecond}
+	cfg.tune = startTuning{MigrationCap: 2 * time.Second, Tail: 300 * time.Millisecond, Interval: 20 * time.Millisecond, Window: 200 * time.Millisecond}
 	r := startNotified(t, cfg, sock)
 	err := r.wait(t, 30*time.Second)
 	if got := serverExitCode(err); got != 78 {
