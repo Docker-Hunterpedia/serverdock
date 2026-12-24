@@ -160,7 +160,7 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 				l.note(path, "no effect: this is what a service is without it")
 			}
 		case "networks":
-			l.serviceNetworks(path, v)
+			l.serviceNetworks(path, name, v)
 		case "mem_limit":
 			if s, ok := l.plain(path, v); ok {
 				svc.MemoryMB = l.memory(path, s)
@@ -693,13 +693,14 @@ func (l *loader) mounts(path, svc string, n *yaml.Node) []Volume {
 		case typ == "bind" && strings.Contains(source, "docker.sock"):
 			l.bad(p, "the Docker socket cannot be mounted: it gives full control of the host")
 			continue
-		case typ == "bind":
+		case typ == "bind" && (source == "" || strings.HasPrefix(source, "/") || strings.HasPrefix(source, "~")):
 			l.bad(p, "bind mounts are not allowed in a stack: a host path can take over the host (use a named volume)")
 			continue
+		case typ == "bind": // a folder of the project: see below
 		case typ != "volume":
 			l.bad(p, "%s mounts are not supported: use a named volume", clip(typ, 20))
 			continue
-		case source != "" && l.volumes[source] == "":
+		case typ == "volume" && source != "" && l.volumes[source] == "":
 			l.bad(p, "the volume %s is not declared under the top-level volumes", clip(source, 40))
 			continue
 		}
@@ -717,8 +718,17 @@ func (l *loader) mounts(path, svc string, n *yaml.Node) []Volume {
 			continue
 		}
 		targets[target] = true
+		if typ == "bind" {
+			if v, ok := l.anonymous(p, svc, target); ok {
+				folder := pathpkg.Clean(source)
+				l.note(p, "a folder of the project (%s): nothing is read from it. An app with nothing at %s yet gets a new, empty volume, after you say that the folder holds only data", clip(folder, 80), clip(target, 80))
+				out = append(out, Volume{Name: v, Target: target, ReadOnly: ro, Folder: folder, Path: p})
+			}
+			continue
+		}
 		if source == "" {
 			if v, ok := l.anonymous(p, svc, target); ok {
+				l.note(p, "a volume without a name: it is called %s here, and is kept between applies", v)
 				out = append(out, Volume{Name: v, Target: target, ReadOnly: ro})
 			}
 			continue
@@ -788,7 +798,6 @@ func (l *loader) anonymous(path, svc, target string) (string, bool) {
 		return "", false
 	}
 	l.anon[name] = true
-	l.note(path, "a volume without a name: it is called %s here, and is kept between applies", name)
 	return name, true
 }
 
@@ -829,7 +838,7 @@ func (l *loader) dependsOn(path string, n *yaml.Node) []string {
 	return list
 }
 
-func (l *loader) serviceNetworks(path string, n *yaml.Node) {
+func (l *loader) serviceNetworks(path, svc string, n *yaml.Node) {
 	n = l.deref(n)
 	var names []string
 	if n.Kind == yaml.MappingNode {
@@ -843,12 +852,9 @@ func (l *loader) serviceNetworks(path string, n *yaml.Node) {
 	} else {
 		names, _ = l.strList(path, n)
 	}
-	for _, name := range names {
-		if name != "default" {
-			l.bad(path, "only the default network is supported: the stack's services share one private network")
-		} else {
-			l.note(path, "every stack has one private network of its own")
-		}
+	l.joined[svc] = names
+	if slices.Contains(names, "default") {
+		l.note(path, "every stack has one private network of its own")
 	}
 }
 

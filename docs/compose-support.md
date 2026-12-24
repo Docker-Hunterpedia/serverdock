@@ -20,14 +20,21 @@ A key below a refused one is not listed.
 | `name` | other | refused | name: the file names the stack "blog", but it is being deployed as "shop": remove name or deploy it under that name |
 | `name` | same | noted | name: the stack is deployed under this name in any case |
 | `networks` | default | noted | networks.default: every stack has one private network of its own |
-| `networks` | other | refused | networks.front: only the default network is supported: the stack's services share one private network |
+| `networks` | default-and-own | refused | networks: networks that keep services apart are not supported: every app of this project reaches every other. If every service may reach every other, remove `networks:` from the file |
+| `networks` | not-joined | refused | networks: networks that keep services apart are not supported: every app of this project reaches every other. If every service may reach every other, remove `networks:` from the file |
+| `networks` | other | refused | networks: networks that keep services apart are not supported: every app of this project reaches every other. If every service may reach every other, remove `networks:` from the file |
+| `networks` | own | works | networks.app: every service joins it, so it is the stack's own private network: every app of this project reaches every other |
+| `networks` | separate | refused | networks: networks that keep services apart are not supported: every app of this project reaches every other. If every service may reach every other, remove `networks:` from the file |
+| `networks` | unused | refused | networks: networks that keep services apart are not supported: every app of this project reaches every other. If every service may reach every other, remove `networks:` from the file |
 | `networks.attachable` | refused | refused | networks.default.attachable: network settings are not supported: the stack's services share one private network |
 | `networks.driver` | refused | refused | networks.default.driver: network settings are not supported: the stack's services share one private network |
 | `networks.driver_opts` | refused | refused | networks.default.driver_opts: network settings are not supported: the stack's services share one private network |
 | `networks.enable_ipv4` | refused | refused | networks.default.enable_ipv4: network settings are not supported: the stack's services share one private network |
 | `networks.enable_ipv6` | refused | refused | networks.default.enable_ipv6: network settings are not supported: the stack's services share one private network |
+| `networks.external` | false | noted | networks.app: every service joins it, so it is the stack's own private network: every app of this project reaches every other<br>networks.app.external: not external is what a network is without it |
 | `networks.external` | refused | refused | networks.default.external: external networks are not allowed: the stack's services share their own private network |
-| `networks.internal` | refused | refused | networks.default.internal: network settings are not supported: the stack's services share one private network |
+| `networks.external.name` | refused | refused | networks.default.external: must be a single value<br>networks.default.external: external networks are not allowed: the stack's services share their own private network |
+| `networks.internal` | refused | refused | networks.default.internal: a network without internet access is not supported |
 | `networks.ipam` | refused | refused | networks.default.ipam: network settings are not supported: the stack's services share one private network |
 | `networks.labels` | refused | refused | networks.default.labels: network settings are not supported: the stack's services share one private network |
 | `networks.name` | refused | refused | networks.default.name: network settings are not supported: the stack's services share one private network |
@@ -138,7 +145,8 @@ A key below a refused one is not listed.
 | `services.models` | refused | refused | services.web.models: not supported by ServerDock |
 | `services.network_mode` | refused | refused | services.web.network_mode: a service cannot use the host's network or join another container's: the stack's services share their own private network |
 | `services.networks` | default | noted | services.web.networks: every stack has one private network of its own |
-| `services.networks` | other | refused | services.web.networks: only the default network is supported: the stack's services share one private network |
+| `services.networks` | other | refused | services.web.networks: the network front is not declared under the top-level networks |
+| `services.networks` | own | works | networks.app: every service joins it, so it is the stack's own private network: every app of this project reaches every other |
 | `services.networks.aliases` | refused | refused | services.web.networks.default: network settings (aliases, addresses) are not supported |
 | `services.networks.driver_opts` | refused | refused | services.web.networks.default: network settings (aliases, addresses) are not supported |
 | `services.networks.gw_priority` | refused | refused | services.web.networks.default: network settings (aliases, addresses) are not supported |
@@ -208,6 +216,12 @@ A key below a refused one is not listed.
 | `services.volumes` | bind | refused | services.web.volumes[0]: bind mounts are not allowed in a stack: a host path can take over the host (use a named volume) |
 | `services.volumes` | clean-target | works | services.web.volumes[0]: read as /data/sub |
 | `services.volumes` | named | works |  |
+| `services.volumes` | project-folder | works | services.web.volumes[0]: a folder of the project (data): nothing is read from it. An app with nothing at /data yet gets a new, empty volume, after you say that the folder holds only data |
+| `services.volumes` | project-folder-file | refused | services.web.volumes[0]: this looks like a file: take the line out, apply, then add the config file on the service page; if it is a folder, name a volume for it in the file |
+| `services.volumes` | project-folder-itself | refused | services.web.volumes[0]: the project folder itself cannot be a volume: it holds the files of the project, and none of them are read |
+| `services.volumes` | project-folder-outside | refused | services.web.volumes[0]: the folder is outside the project: nothing is read from this server's disks (name a volume for it) |
+| `services.volumes` | project-folder-read-only | refused | services.web.volumes[0]: a read-only folder holds settings or code, which a new volume would not have: put its files in config files on the service page, or build them into the image |
+| `services.volumes` | project-folder-shared | refused | services.web.volumes[0]: the folder data, or one inside it, is also mounted in worker at /in: a volume belongs to one mount, so they would not share the data<br>services.worker.volumes[0]: the folder data/in, or one inside it, is also mounted in web at /data: a volume belongs to one mount, so they would not share the data |
 | `services.volumes` | selinux | works | services.web.volumes[0]: z is not applied: ServerDock mounts without an SELinux relabel |
 | `services.volumes` | socket | refused | services.web.volumes[0]: the Docker socket cannot be mounted: it gives full control of the host |
 | `services.volumes.bind` | refused | refused | services.web.volumes[0].bind: bind mounts are not allowed in a stack: a host path or the Docker socket can take over the host |
@@ -226,9 +240,12 @@ A key below a refused one is not listed.
 | `volumes` | colliding | refused | volumes.db-data: the volumes db_data and db-data would both be called db-data: rename one |
 | `volumes` | ok | works |  |
 | `volumes` | underscore | works | volumes.db_Data: the volume is called db-data here: names have lowercase letters, digits and - |
+| `volumes.driver` | local | noted | volumes.data.driver: a volume is local without it |
 | `volumes.driver` | refused | refused | volumes.data.driver: volume drivers and their options are not allowed (they can mount host paths) |
 | `volumes.driver_opts` | refused | refused | volumes.data.driver_opts: volume drivers and their options are not allowed (they can mount host paths) |
+| `volumes.external` | false | noted | volumes.data.external: not external is what a volume is without it |
 | `volumes.external` | refused | refused | volumes.data.external: external volumes are not allowed: a stack may only use volumes ServerDock creates for it |
+| `volumes.external.name` | refused | refused | volumes.data.external: must be a single value<br>volumes.data.external: external volumes are not allowed: a stack may only use volumes ServerDock creates for it |
 | `volumes.labels` | refused | refused | volumes.data.labels: not supported by ServerDock |
 | `volumes.name` | refused | refused | volumes.data.name: not supported by ServerDock |
 | `x-*` | ok | noted | x-common: an extension field: it only holds values for anchors |

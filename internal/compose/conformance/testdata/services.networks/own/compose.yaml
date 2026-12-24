@@ -1,0 +1,9 @@
+services:
+  web:
+    image: nginx:1.27
+    networks: [app]
+  db:
+    image: postgres:17
+    networks: [app]
+networks:
+  app:

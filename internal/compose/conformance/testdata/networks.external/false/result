@@ -1,0 +1,3 @@
+noted
+networks.app: every service joins it, so it is the stack's own private network: every app of this project reaches every other
+networks.app.external: not external is what a network is without it

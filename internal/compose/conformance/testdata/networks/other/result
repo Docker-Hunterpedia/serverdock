@@ -1,2 +1,2 @@
 refused
-networks.front: only the default network is supported: the stack's services share one private network
+networks: networks that keep services apart are not supported: every app of this project reaches every other. If every service may reach every other, remove `networks:` from the file

@@ -62,6 +62,8 @@ type applied struct {
 	Unknown []string `json:"unknown,omitempty"`
 	// LeftOut: the person chose not to create the deleted service again.
 	LeftOut bool `json:"left_out,omitempty"`
+	// Folders are the project folders the file mounted, by target.
+	Folders map[string]string `json:"folders,omitempty"`
 }
 
 func (a *applied) lookup(key string) (string, bool) {
@@ -249,6 +251,9 @@ const (
 const (
 	UseKeep = "keep"
 	UseFile = "file"
+	// UseEmpty answers one question only: that a mounted folder of the project holds only
+	// data, so that an empty volume may take its place.
+	UseEmpty = "empty"
 )
 
 // Change is one setting where the app and the file differ. A secret value is never part of
@@ -510,7 +515,7 @@ func newer(a, b string) bool {
 func target(f, p state, changes []Change, choice func(setting string) string) state {
 	t := maps.Clone(p)
 	for _, c := range changes {
-		if c.Kind == KindChange || len(c.Options) > 0 && choice(c.Setting) == UseFile {
+		if c.Kind == KindChange || len(c.Options) > 0 && (choice(c.Setting) == UseFile || choice(c.Setting) == UseEmpty) {
 			if v := f[c.Setting]; v != "" {
 				t[c.Setting] = v
 			} else {

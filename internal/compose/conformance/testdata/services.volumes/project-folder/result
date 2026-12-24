@@ -1,0 +1,2 @@
+works
+services.web.volumes[0]: a folder of the project (data): nothing is read from it. An app with nothing at /data yet gets a new, empty volume, after you say that the folder holds only data

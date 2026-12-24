@@ -402,7 +402,7 @@ It is a plan of its own.
 
 Nothing of B6 runs when the server is idle: no loop, cache, table or dependency. Panel JavaScript: under 2 KB gzip for the paste fields and the choices.
 
-**Expected after all rows: 8 of the 29 ready apps and 5 of the 35 samples**, with variables filled, the env files pasted and "only data" answered where it may be asked. Counted by making the changes of rows 2 and 4b by hand in the files and loading them with the built reader, so it is an upper bound. The shared volumes that are not built stop 6 of the 29. Both samples are counted again when B6 is built, and the numbers go here.
+**Expected after all rows: 8 of the 29 ready apps and 5 of the 35 samples**, with variables filled, the env files pasted and "only data" answered where it may be asked. Counted by making the changes of rows 2 and 4b by hand in the files and loading them with the built reader, so it is an upper bound. The shared volumes that are not built stop 6 of the 29. Counted again with rows 2 and 4b built, the refusals of a new project's folders included: **8 of the 29 ready apps and 5 of the 35 samples**. Without variables filled: 6 and 4.
 
 ## C. `serverdock up`
 

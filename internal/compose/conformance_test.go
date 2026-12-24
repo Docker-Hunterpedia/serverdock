@@ -134,6 +134,11 @@ func TestConformanceCases(t *testing.T) {
 		}
 		st, err := load(t, string(file))
 		var refusal *Error
+		if err == nil { // what compose.check refuses for a new project's folders
+			if p := folderProblems(st.Services, func(string, Volume) bool { return true }, func(string) bool { return false }); len(p) > 0 {
+				err = &Error{Problems: p}
+			}
+		}
 		switch {
 		case err != nil && !errors.As(err, &refusal):
 			t.Errorf("%s/%s: %v", c.key, c.name, err)

@@ -112,7 +112,7 @@ type WebPort struct {
 type Choice struct {
 	Service string `json:"service" doc:"the service's name in the file"`
 	Setting string `json:"setting" doc:"the setting compose.check named"`
-	Use     string `json:"use" doc:"keep or file"`
+	Use     string `json:"use" doc:"keep or file; empty, only for a mounted folder of the project: it holds only data"`
 }
 
 // Validate implements actions.Validator.
@@ -135,8 +135,8 @@ func (in StackIn) Validate() error {
 	answered := map[Choice]bool{}
 	for _, c := range in.Choices {
 		key := Choice{Service: c.Service, Setting: c.Setting}
-		if c.Use != UseKeep && c.Use != UseFile {
-			return errors.New("choices: use is keep or file")
+		if c.Use != UseKeep && c.Use != UseFile && c.Use != UseEmpty {
+			return errors.New("choices: use is keep, file or empty")
 		}
 		if answered[key] {
 			return errors.New("choices: a setting is answered twice")

@@ -1,0 +1,2 @@
+refused
+services.web.volumes[0]: the project folder itself cannot be a volume: it holds the files of the project, and none of them are read

@@ -4317,7 +4317,7 @@
                   "type": "string"
                 },
                 "use": {
-                  "description": "keep or file",
+                  "description": "keep or file; empty, only for a mounted folder of the project: it holds only data",
                   "type": "string"
                 }
               },
@@ -4744,7 +4744,7 @@
                   "type": "string"
                 },
                 "use": {
-                  "description": "keep or file",
+                  "description": "keep or file; empty, only for a mounted folder of the project: it holds only data",
                   "type": "string"
                 }
               },
@@ -34856,6 +34856,27 @@
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
+              },
+              "last_restart": {
+                "additionalProperties": false,
+                "description": "services.get only: how the last restart ended; left out while one is queued or runs, and when there was none",
+                "properties": {
+                  "reason": {
+                    "description": "why it did not succeed, with the container it stopped at",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "succeeded, failed or cancelled",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "maintenance": {
                 "description": "maintenance mode is on: visitors see the maintenance page",
