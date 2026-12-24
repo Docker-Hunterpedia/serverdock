@@ -1,7 +1,13 @@
 package checks
 
 // The conditions for outgoing IPv6 on the app network (plan 0043, E). Each reads the host's
-// own files; what cannot be read counts as a refusal. The texts are shown to the
+// own files, and what Docker says about itself; what cannot be read or is not plain counts as
+// a refusal.
+//
+// The running dockerd's command line is not read: the server's and the agent's units run them
+// as their own user with ProtectProc=invisible, so /proc/<dockerd> does not exist for them.
+// So the unit and daemon.json are judged, and the firewall backend comes from GET /info. An
+// edit of either that Docker was not restarted for is judged as if it applied. The texts are shown to the
 // administrator and are kept under 200 bytes.
 
 import (
@@ -30,9 +36,16 @@ const (
 // dockerUnitDirs are where systemd looks for units, the first one winning.
 var dockerUnitDirs = [...]string{"/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system"}
 
+// Engine is what Docker says about itself.
+type Engine struct {
+	Version string // the Engine's version
+	API     string // the daemon's newest API version
+	// Firewall is the firewall backend GET /info names, from API 1.49.
+	Firewall string
+}
+
 // IPv6Host says whether a network with IPv6 may be made on this server: nil, or the reason.
-// engine is the Docker Engine's version.
-func IPv6Host(fsys IPv6FS, engine string) error {
+func IPv6Host(fsys IPv6FS, engine Engine) error {
 	b, err := fsys.ReadFile("/proc/net/ipv6_route", ipv6FileLimit)
 	ifaces := ipv6DefaultInterfaces(string(b))
 	if errors.Is(err, fs.ErrNotExist) || (err == nil && len(ifaces) == 0) {
@@ -63,29 +76,47 @@ func IPv6Host(fsys IPv6FS, engine string) error {
 }
 
 // IPv6Firewall says whether Docker filters IPv6 between containers, as far as the server's
-// files show it. BridgeFilter6 is checked on its own, once a network exists.
-func IPv6Firewall(fsys IPv6FS, engine string) error {
-	major, _, _ := strings.Cut(engine, ".")
+// files and Docker show it. BridgeFilter6 is checked on its own, once a network exists.
+func IPv6Firewall(fsys IPv6FS, engine Engine) error {
+	major, _, _ := strings.Cut(engine.Version, ".")
 	if n, err := strconv.Atoi(major); err != nil || n < 27 {
 		return errors.New("Docker Engine 27 or later is needed")
 	}
-	args, err := dockerdArgs(fsys)
+	if apiMajor, apiMinor, ok := strings.Cut(engine.API, "."); !ok {
+		return errors.New("Docker's API version cannot be read")
+	} else if minor, err := strconv.Atoi(apiMinor); err != nil || apiMajor != "1" || minor >= 49 || engine.Firewall != "" {
+		if !strings.HasPrefix(engine.Firewall, "iptables") {
+			return errors.New("Docker does not say that it uses the iptables firewall")
+		}
+	}
+	args, env, err := dockerdArgs(fsys)
 	if err != nil {
 		return err
+	}
+	if v, ok := env["DOCKER_FIREWALL_BACKEND"]; ok && v != "" && v != "iptables" {
+		return errors.New("DOCKER_FIREWALL_BACKEND chooses a firewall other than iptables, such as nftables")
 	}
 	config := daemonJSON
 	for i, a := range args {
 		name, value, ok := strings.Cut(a, "=")
+		next := ""
 		if !ok && i+1 < len(args) {
-			value = args[i+1]
+			next = args[i+1]
 		}
-		switch {
-		case (name == "--iptables" || name == "--ip6tables") && value == "false":
-			return fmt.Errorf("Docker's systemd unit turns %s off", strings.TrimPrefix(name, "--"))
-		case name == "--firewall-backend" && value == "nftables":
-			return errors.New("Docker's systemd unit chooses the nftables firewall")
-		case name == "--config-file" && path.IsAbs(value):
-			config = value
+		switch name {
+		case "--iptables", "--ip6tables": // a switch: alone it is on, and takes no word after it
+			on, err := strconv.ParseBool(value)
+			if ok && (err != nil || !on) || !ok && next != "" && !strings.HasPrefix(next, "-") {
+				return fmt.Errorf("Docker's systemd unit turns %s off", strings.TrimPrefix(name, "--"))
+			}
+		case "--firewall-backend":
+			if value+next != "iptables" {
+				return errors.New("Docker's systemd unit chooses a firewall other than iptables, such as nftables")
+			}
+		case "--config-file":
+			if config = value + next; !path.IsAbs(config) {
+				return errors.New("Docker's systemd unit names a configuration file that cannot be found")
+			}
 		}
 	}
 	b, err := fsys.ReadFile(config, ipv6FileLimit)
@@ -99,13 +130,13 @@ func IPv6Firewall(fsys IPv6FS, engine string) error {
 	if json.Unmarshal(b, &d) != nil {
 		return errors.New("Docker's daemon.json cannot be read")
 	}
-	for _, k := range [...]string{"iptables", "ip6tables"} {
-		if v, ok := d[k]; ok && v != true {
-			return fmt.Errorf("Docker's daemon.json turns %s off", k)
+	for k, v := range d {
+		switch key := strings.ToLower(k); {
+		case (key == "iptables" || key == "ip6tables") && v != true:
+			return fmt.Errorf("Docker's daemon.json turns %s off", key)
+		case key == "firewall-backend" && v != "iptables" && v != "":
+			return errors.New("Docker's daemon.json chooses a firewall other than iptables, such as nftables")
 		}
-	}
-	if d["firewall-backend"] == "nftables" {
-		return errors.New("Docker's daemon.json chooses the nftables firewall")
 	}
 	return nil
 }
@@ -150,8 +181,9 @@ func isVLAN(name string) bool {
 }
 
 // dockerdArgs is the command line docker.service starts dockerd with, its variables filled in
-// from the unit's Environment= and EnvironmentFile=.
-func dockerdArgs(fsys IPv6FS) ([]string, error) {
+// from the unit's Environment= and EnvironmentFile=, and those variables. A unit that starts
+// anything but dockerd itself, or says it in a way not read here, is refused.
+func dockerdArgs(fsys IPv6FS) ([]string, map[string]string, error) {
 	unreadable := errors.New("Docker's systemd unit cannot be read")
 	var files []string
 	for _, dir := range dockerUnitDirs {
@@ -159,11 +191,11 @@ func dockerdArgs(fsys IPv6FS) ([]string, error) {
 			files = []string{dir + "/docker.service"}
 			break
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return nil, unreadable
+			return nil, nil, unreadable
 		}
 	}
 	if files == nil {
-		return nil, unreadable
+		return nil, nil, unreadable
 	}
 	dropIns := map[string]string{} // by file name: an earlier directory wins
 	for _, dir := range dockerUnitDirs {
@@ -172,7 +204,7 @@ func dockerdArgs(fsys IPv6FS) ([]string, error) {
 			continue
 		}
 		if err != nil {
-			return nil, unreadable
+			return nil, nil, unreadable
 		}
 		for _, n := range names {
 			if _, seen := dropIns[n]; !seen && strings.HasSuffix(n, ".conf") {
@@ -194,10 +226,10 @@ func dockerdArgs(fsys IPv6FS) ([]string, error) {
 	for _, f := range files {
 		b, err := fsys.ReadFile(f, ipv6FileLimit)
 		if err != nil {
-			return nil, unreadable
+			return nil, nil, unreadable
 		}
-		for _, line := range strings.Split(strings.ReplaceAll(string(b), "\\\n", " "), "\n") {
-			key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		for _, line := range unitLines(string(b)) {
+			key, value, ok := strings.Cut(line, "=")
 			if !ok {
 				continue
 			}
@@ -223,22 +255,30 @@ func dockerdArgs(fsys IPv6FS) ([]string, error) {
 		}
 	}
 	if execStart == "" {
-		return nil, unreadable
+		return nil, nil, unreadable
 	}
 	for _, f := range envFiles {
 		name, optional := strings.CutPrefix(f, "-")
+		// A pattern, a specifier or quotes name files that are not looked up here.
+		if !path.IsAbs(name) || strings.ContainsAny(name, "*?[%\\\"'") {
+			return nil, nil, unreadable
+		}
 		b, err := fsys.ReadFile(name, ipv6FileLimit)
 		if errors.Is(err, fs.ErrNotExist) && optional {
 			continue
 		}
 		if err != nil {
-			return nil, unreadable
+			return nil, nil, unreadable
 		}
-		for _, line := range strings.Split(strings.ReplaceAll(string(b), "\\\n", " "), "\n") {
+		for _, line := range strings.Split(string(b), "\n") {
 			line = strings.TrimSpace(line)
+			// How systemd joins continued lines here depends on comments: not guessed.
+			if strings.HasSuffix(line, `\`) {
+				return nil, nil, unreadable
+			}
 			k, v, ok := strings.Cut(line, "=")
 			if ok && !strings.HasPrefix(line, "#") && !strings.HasPrefix(line, ";") {
-				env[k] = strings.Trim(v, `"'`)
+				env[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
 			}
 		}
 	}
@@ -250,12 +290,38 @@ func dockerdArgs(fsys IPv6FS) ([]string, error) {
 		case strings.HasPrefix(w, "$"): // systemd splits $VAR into words
 			args = append(args, strings.Fields(env[w[1:]])...)
 		case strings.Contains(w, "${"):
-			return nil, unreadable
+			return nil, nil, unreadable
 		default:
 			args = append(args, w)
 		}
 	}
-	return args, nil
+	if len(args) == 0 || path.Base(strings.TrimLeft(args[0], "-@:+!")) != "dockerd" {
+		return nil, nil, errors.New("Docker's systemd unit does not start dockerd itself")
+	}
+	if slices.ContainsFunc(args, func(a string) bool { return strings.ContainsAny(a, `%\`) }) {
+		return nil, nil, unreadable
+	}
+	return args, env, nil
+}
+
+// unitLines are a unit file's lines with the continued ones joined. As systemd reads them, a
+// comment line is skipped, also inside a continued line, and continues nothing.
+func unitLines(s string) []string {
+	var out []string
+	line := ""
+	for _, l := range strings.Split(s, "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "#") || strings.HasPrefix(l, ";") {
+			continue
+		}
+		if head, more := strings.CutSuffix(l, `\`); more {
+			line += head + " "
+			continue
+		}
+		out = append(out, strings.TrimSpace(line+l))
+		line = ""
+	}
+	return append(out, strings.TrimSpace(line))
 }
 
 // unitWords splits a unit file value at spaces, keeping quoted parts together.

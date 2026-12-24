@@ -77,6 +77,20 @@ type maintenance struct {
 	panelDomain  func() string
 }
 
+// noteIPv6 keeps what the local agent tells about the app network's IPv6, and records its /64
+// for the trusted-proxy check.
+func (m *maintenance) noteIPv6(st *agent.IPv6Status) {
+	m.appIPv6.Store(st)
+	if st == nil || st.Subnet == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := m.setMeta(ctx, deploy.MetaAppSubnet6, st.Subnet); err != nil {
+		m.log.Warn("the app network's IPv6 range was not recorded", "err", err)
+	}
+}
+
 func (m *maintenance) getMeta(ctx context.Context, key string) (string, bool, error) {
 	var v string
 	err := m.st.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&v)

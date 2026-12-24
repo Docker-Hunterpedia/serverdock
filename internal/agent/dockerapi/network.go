@@ -64,6 +64,8 @@ type NetworkInfo struct {
 	// Options are the network's driver options as Docker reports them.
 	Options map[string]string
 	Labels  map[string]string
+	// Created is set by NetworkEnsure on a network this call made.
+	Created bool
 	// Used maps the address of every connected endpoint to the container id.
 	// Docker lists only connected endpoints, so a stopped container is absent.
 	Used map[string]string
@@ -181,6 +183,7 @@ func (c *Client) NetworkEnsure(ctx context.Context, spec NetworkSpec) (NetworkIn
 	if errors.Is(err, ErrNetworkSettings) {
 		c.removeCreated(ctx, resp)
 	}
+	info.Created = err == nil
 	return info, err
 }
 

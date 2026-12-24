@@ -112,7 +112,7 @@ func TestIPv6Host(t *testing.T) {
 		if engine == "" {
 			engine = "27.0.1"
 		}
-		err := IPv6Host(host, engine)
+		err := IPv6Host(host, engineV(engine))
 		switch {
 		case tc.want == "" && err != nil:
 			t.Errorf("%s: %v", name, err)
@@ -138,5 +138,76 @@ func TestBridgeFilter6(t *testing.T) {
 	delete(host, bridgeNF6)
 	if BridgeFilter6(host) == nil {
 		t.Error("a missing setting is accepted")
+	}
+}
+
+// Setups the files do not make plain are refused.
+func TestIPv6FirewallRefusesWhatItCannotRead(t *testing.T) {
+	const dropIn, defaults = "/etc/systemd/system/docker.service.d/a.conf", "/etc/default/docker"
+	exec := func(line string) v6files { return v6files{dropIn: "[Service]\nExecStart=\nExecStart=" + line + "\n"} }
+	env := func(line string) v6files { return v6files{dropIn: "[Service]\n" + line + "\n"} }
+	for name, set := range map[string]v6files{
+		"ip6tables=0":                 exec("/usr/bin/dockerd --ip6tables=0"),
+		"ip6tables=False":             exec("/usr/bin/dockerd --ip6tables=False"),
+		"iptables=f":                  exec("/usr/bin/dockerd --iptables=f"),
+		"ip6tables and a word":        exec("/usr/bin/dockerd --ip6tables false"),
+		"through a shell":             exec(`/bin/sh -c "exec dockerd --ip6tables=false"`),
+		"through a wrapper":           exec("/usr/local/bin/dockerd-wrapper.sh"),
+		"comment in a continuation":   exec("/usr/bin/dockerd \\\n# why\n --ip6tables=false"),
+		"comment ending in backslash": exec("/usr/bin/dockerd \\\n# why \\\n --ip6tables=false"),
+		"an environment file glob":    env("EnvironmentFile=-/etc/default/docker*"),
+		"a specifier":                 env("EnvironmentFile=-/etc/default/%p"),
+		"relative config file":        exec("/usr/bin/dockerd --config-file=d.json"),
+		"backend variable":            {dropIn: "[Service]\nEnvironment=DOCKER_FIREWALL_BACKEND=nftables\n"},
+		"backend variable in a file":  {dropIn: "[Service]\nEnvironmentFile=" + defaults + "\n", defaults: "DOCKER_FIREWALL_BACKEND=nftables\n"},
+		"env file with continuation":  {dropIn: "[Service]\nEnvironmentFile=" + defaults + "\n", defaults: "A=1 \\\n# x\nDOCKER_FIREWALL_BACKEND=nftables\n"},
+		"daemon.json other case":      {"/etc/docker/daemon.json": `{"IP6Tables": false}`},
+	} {
+		host := goodV6Host()
+		maps.Copy(host, set)
+		if err := IPv6Firewall(host, engineV("28.0.1")); err == nil {
+			t.Errorf("%s: allowed", name)
+		}
+	}
+	for name, set := range map[string]v6files{
+		"the flag on":           exec("/usr/bin/dockerd --ip6tables --iptables=true -H fd://"),
+		"backend iptables":      env("Environment=DOCKER_FIREWALL_BACKEND=iptables"),
+		"a comment in the unit": env("# Environment=DOCKER_FIREWALL_BACKEND=nftables"),
+		"a plain continuation":  exec("/usr/bin/dockerd \\\n -H fd://"),
+	} {
+		host := goodV6Host()
+		maps.Copy(host, set)
+		if err := IPv6Firewall(host, engineV("28.0.1")); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// engineV is a Docker of this version: API 1.47, or 1.49 with its firewall named from 28.
+func engineV(version string) Engine {
+	if strings.HasPrefix(version, "28.") {
+		return Engine{Version: version, API: "1.49", Firewall: "iptables"}
+	}
+	return Engine{Version: version, API: "1.47"}
+}
+
+// From API 1.49 the running daemon says which firewall it uses, also after an edit of its files.
+func TestIPv6FirewallBackendOfTheRunningDaemon(t *testing.T) {
+	for _, tc := range []struct {
+		api, backend string
+		ok           bool
+	}{
+		{"1.47", "", true},
+		{"1.49", "iptables", true},
+		{"1.52", "iptables+firewalld", true},
+		{"1.49", "", false},
+		{"1.52", "nftables", false},
+		{"1.52", "nftables+firewalld", false},
+		{"", "iptables", false},
+		{"2", "iptables", false},
+	} {
+		if err := IPv6Firewall(goodV6Host(), Engine{Version: "28.3.0", API: tc.api, Firewall: tc.backend}); (err == nil) != tc.ok {
+			t.Errorf("API %q backend %q: %v", tc.api, tc.backend, err)
+		}
 	}
 }

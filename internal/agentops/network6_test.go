@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
@@ -65,11 +66,13 @@ func useHost(t *testing.T, mods ...func(hostFiles)) hostFiles {
 
 // v6docker is a Docker with at most the app network.
 type v6docker struct {
-	mu      sync.Mutex
-	network map[string]any // nil: there is none
-	creates []map[string]any
-	deletes int
-	refuse6 bool // a create with IPv6 fails
+	mu           sync.Mutex
+	network      map[string]any // nil: there is none
+	creates      []map[string]any
+	deletes      int
+	refuse6      bool // a create with IPv6 fails
+	refuseDelete bool
+	foreign      bool // the network is not ours
 }
 
 var apiPrefix = regexp.MustCompile(`^/v[0-9.]+`)
@@ -99,6 +102,11 @@ func (d *v6docker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(201)
 		io.WriteString(w, `{"Id":"`+strings.Repeat("a", 64)+`"}`)
 	case strings.HasPrefix(p, "/networks/") && r.Method == http.MethodDelete:
+		if d.refuseDelete {
+			w.WriteHeader(500)
+			io.WriteString(w, `{"message":"busy"}`)
+			return
+		}
 		d.deletes++
 		d.network = nil
 		w.WriteHeader(204)
@@ -255,10 +263,14 @@ func TestAppNetworkThatExistsStays(t *testing.T) {
 			t.Errorf("%+v", s)
 		}
 	}
-	// Vanished while the option is off: it is made again as it was.
+	// Vanished while the check fails: it is not made with IPv6 again (a network may never be
+	// made while Docker's filtering cannot be confirmed).
 	d.vanish()
-	if n := ensure(t, h); n.Subnet6 != first.Subnet6 {
-		t.Errorf("%+v", n)
+	if n := ensure(t, h); n.EnableIPv6 {
+		t.Errorf("made with IPv6 while the check fails: %+v", n)
+	}
+	if s := h.ipv6Status(); s == nil || s.On || !strings.Contains(s.Reason, "bridge-nf-call-ip6tables") {
+		t.Errorf("%+v", s)
 	}
 }
 
@@ -294,5 +306,74 @@ func TestIPv6WarningWithTheOptionOff(t *testing.T) {
 	ensure(t, newV6(t, d, false))
 	if told, info = start(); told != nil || info.HasCap(agent.CapIPv6) {
 		t.Errorf("%+v %v", told, info.Caps)
+	}
+}
+
+// A new network that cannot be filtered and cannot be removed is an error, and the next call
+// tries again.
+func TestIPv6UnfilteredNetworkThatStays(t *testing.T) {
+	host := useHost(t)
+	host[nfFile] = "0"
+	d := &v6docker{refuseDelete: true}
+	h := newV6(t, d, true)
+	spec := dockerapi.NetworkSpec{Name: testNet, Subnet: testSubnet, Labels: map[string]string{LabelInstance: testInstance}}
+	for range 2 {
+		if _, err := h.ensureAppNetwork(context.Background(), spec); err == nil {
+			t.Fatal("success with an unfiltered network")
+		}
+		// server_info in between does not make it an accepted one.
+		if _, err := h.serverInfo(context.Background(), json.RawMessage(`{}`), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.mu.Lock()
+	d.refuseDelete = false
+	d.mu.Unlock()
+	if n := ensure(t, h); n.EnableIPv6 {
+		t.Errorf("%+v", n)
+	}
+}
+
+// The firewall is checked again directly before a network with IPv6 is made.
+func TestIPv6FirewallCheckedBeforeEachCreate(t *testing.T) {
+	for name, on := range map[string]bool{"first": false, "again": true} {
+		host := useHost(t)
+		d := &v6docker{}
+		h := newV6(t, d, true)
+		if on {
+			ensure(t, h)
+			d.vanish()
+		}
+		host["/etc/docker/daemon.json"] = `{"ip6tables":false}`
+		if n := ensure(t, h); n.EnableIPv6 {
+			t.Errorf("%s: %+v", name, n)
+		}
+		if s := h.ipv6Status(); s.On || !strings.Contains(s.Reason, "ip6tables") {
+			t.Errorf("%s: %+v", name, s)
+		}
+	}
+}
+
+func TestIPv6StatusDoesNotWaitAndSaysWhy(t *testing.T) {
+	useHost(t)
+	d := &v6docker{foreign: true, network: map[string]any{"Id": strings.Repeat("b", 64), "Name": testNet, "Driver": "bridge"}}
+	h := newV6(t, d, true)
+	if s := h.ipv6Status(); s.On || !strings.Contains(s.Reason, "not ServerDock's") {
+		t.Errorf("%+v", s)
+	}
+	h.ipv6.mu.Lock() // an ensure in progress
+	defer h.ipv6.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ipv6Status()
+		if _, err := h.serverInfo(context.Background(), json.RawMessage(`{"app_ipv6":true}`), nil); err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Error("server_info waits for network_ensure")
 	}
 }

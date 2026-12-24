@@ -97,6 +97,9 @@ type ServerInfoArgs struct {
 type IPv6Status struct {
 	On     bool   `json:"on"`
 	Reason string `json:"reason,omitempty"`
+	// Subnet is the private /64 the app network has or would be made with: the hub counts it
+	// among the ranges containers can have.
+	Subnet string `json:"subnet,omitempty"`
 }
 
 // LastUpgrade is upgrade.json as the hub sees it (plan 0032 D5).
@@ -187,7 +190,7 @@ func DecodeServerInfo(raw json.RawMessage) (ServerInfoResult, error) {
 		r.Caps = []string{}
 	}
 	if r.IPv6 != nil {
-		r.IPv6.Reason = CleanText(r.IPv6.Reason, 200)
+		r.IPv6.Reason, r.IPv6.Subnet = CleanText(r.IPv6.Reason, 200), CleanText(r.IPv6.Subnet, 64)
 	}
 	if r.LastUpgrade != nil {
 		u := r.LastUpgrade

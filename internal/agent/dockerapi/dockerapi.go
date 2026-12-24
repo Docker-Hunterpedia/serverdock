@@ -338,7 +338,9 @@ type infoFacts struct {
 	Containers        int // all containers, running or not
 	ContainersRunning int
 	DockerRootDir     string // cleaned, for display (HostFacts)
-	rawRoot           string // as Docker sent it: the path itself, for the bind rules
+	// FirewallBackend is in /info from API 1.49.
+	FirewallBackend struct{ Driver string }
+	rawRoot         string // as Docker sent it: the path itself, for the bind rules
 }
 
 // readInfo reads /info: memory, CPUs and the data root.
@@ -550,7 +552,9 @@ func (c *Client) DataRoot(ctx context.Context) (string, error) {
 // HostFacts is what the control plane keeps about the Docker host (in memory):
 // the engine, its API, memory, CPUs and data root.
 type HostFacts struct {
-	Version string // the engine's version string, cleaned and capped (never parsed here)
+	// FirewallBackend is the daemon's firewall ("iptables", "nftables"); "" before API 1.49.
+	FirewallBackend string
+	Version         string // the engine's version string, cleaned and capped (never parsed here)
 	// DaemonAPIVersion is the newest API the daemon supports (/version ApiVersion),
 	// not the version the client negotiated (NegotiatedAPI).
 	DaemonAPIVersion string
@@ -574,7 +578,7 @@ func (c *Client) Facts(ctx context.Context) (HostFacts, error) {
 	if i.MemTotal <= 0 || i.NCPU <= 0 {
 		return HostFacts{}, errors.New("dockerapi: info: the daemon reported no memory or no CPUs")
 	}
-	return HostFacts{Version: v.Version, DaemonAPIVersion: v.APIVersion, MemTotal: i.MemTotal, NCPU: i.NCPU, DockerRootDir: i.DockerRootDir}, nil
+	return HostFacts{Version: v.Version, DaemonAPIVersion: v.APIVersion, MemTotal: i.MemTotal, NCPU: i.NCPU, DockerRootDir: i.DockerRootDir, FirewallBackend: agent.CleanText(i.FirewallBackend.Driver, 32)}, nil
 }
 
 // ParseEngineVersion reads the major and minor number from the start of an

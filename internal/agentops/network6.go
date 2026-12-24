@@ -2,12 +2,14 @@ package agentops
 
 // IPv6 for the app network (plan 0043, E). Only the app network, only outgoing, and off unless
 // --app-ipv6=on. The agent decides alone, once per start; the hub sends nothing. A network
-// that exists is never changed, and one that vanishes is made again as it was.
+// that exists is never changed. One that vanishes is made again, with IPv6 only when the
+// firewall checks pass: none is made, or kept new, with IPv6 while they fail.
 
 import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/netip"
@@ -28,12 +30,19 @@ const ipv6DecideTimeout = 10 * time.Second
 type ipv6State struct {
 	mu      sync.Mutex
 	decided bool
-	// seen: the network exists, or existed since this start; it is made again as it was.
+	// seen: the network exists, or existed since this start.
 	seen bool
+	// unfiltered is the id of a network made with IPv6 that failed the bridge check and could
+	// not be removed.
+	unfiltered string
 	// subnet is the /64 a missing network is made with, or the existing one's; "": IPv4 only.
 	subnet string
 	// reason is why there is no IPv6, or the warning about a network that has it.
 	reason string
+
+	// shown is what was last told, under its own lock: a status never waits for Docker.
+	shownMu sync.Mutex
+	shown   *agent.IPv6Status
 }
 
 // hostFS reads the host's files for the IPv6 checks; tests replace it.
@@ -89,16 +98,21 @@ func (h *handlers) decideIPv6(ctx context.Context) error {
 	}
 	n, err := h.Docker.NetworkInspect(ctx, h.network)
 	switch {
+	case err == nil && n.Labels[LabelInstance] != h.Instance:
+		// Not decided: network_ensure refuses it, and it is looked at again.
+		h.ipv6.reason = "A Docker network with the app network's name exists and is not ServerDock's."
+		h.tellIPv6()
+		return nil
 	case err == nil:
-		if n.Labels[LabelInstance] == h.Instance {
-			h.sawNetwork(ctx, n)
-		}
+		h.ipv6.reason = ""
+		h.sawNetwork(ctx, n)
 	case errors.Is(err, dockerapi.ErrNotFound):
-		facts, ferr := h.Docker.Facts(ctx)
+		h.ipv6.reason = ""
+		engine, ferr := h.engine(ctx)
 		if ferr != nil {
 			return ferr
 		}
-		if why := checks.IPv6Host(hostFS, facts.Version); why != nil {
+		if why := checks.IPv6Host(hostFS, engine); why != nil {
 			h.ipv6.reason = sentence(why.Error())
 			h.Log.Warn("--app-ipv6=on is refused: the app network will use IPv4", "reason", h.ipv6.reason)
 		} else {
@@ -112,14 +126,20 @@ func (h *handlers) decideIPv6(ctx context.Context) error {
 	return nil
 }
 
-// observeIPv6 takes note of the app network another op has read, once per start.
+// engine is what Docker says about itself, for the checks.
+func (h *handlers) engine(ctx context.Context) (checks.Engine, error) {
+	f, err := h.Docker.Facts(ctx)
+	return checks.Engine{Version: f.Version, API: f.DaemonAPIVersion, Firewall: f.FirewallBackend}, err
+}
+
+// observeIPv6 takes note of the app network another op has read, once per start. While
+// network_ensure runs it does nothing: that op records what it finds.
 func (h *handlers) observeIPv6(ctx context.Context, n dockerapi.NetworkInfo) {
-	if !n.EnableIPv6 && !h.AppIPv6 {
+	if !n.EnableIPv6 && !h.AppIPv6 || !h.ipv6.mu.TryLock() {
 		return
 	}
-	h.ipv6.mu.Lock()
 	defer h.ipv6.mu.Unlock()
-	if h.ipv6.seen {
+	if h.ipv6.seen || n.ID == h.ipv6.unfiltered {
 		return
 	}
 	h.sawNetwork(ctx, n)
@@ -127,33 +147,46 @@ func (h *handlers) observeIPv6(ctx context.Context, n dockerapi.NetworkInfo) {
 	h.tellIPv6()
 }
 
-// tellIPv6 gives the state to this server's own panel (Deps.OnIPv6). It needs h.ipv6.mu.
+// tellIPv6 records the state for ipv6Status and gives it to this server's own panel
+// (Deps.OnIPv6). It needs h.ipv6.mu.
 func (h *handlers) tellIPv6() {
+	st := &agent.IPv6Status{On: h.ipv6.seen && h.ipv6.subnet != "", Reason: h.ipv6.reason, Subnet: h.ipv6.subnet}
+	if !st.On && !h.AppIPv6 && st.Reason == "" {
+		st = nil
+	} else if !st.On && st.Reason == "" {
+		st.Reason = "The app network is not made yet."
+	}
+	h.ipv6.shownMu.Lock()
+	h.ipv6.shown = st
+	h.ipv6.shownMu.Unlock()
 	if h.OnIPv6 != nil {
-		h.OnIPv6(h.statusLocked())
+		h.OnIPv6(st)
 	}
 }
 
 // sawNetwork records an app network that exists and, when it has IPv6, checks again that
 // Docker filters it. A failed check warns; the network stays.
 func (h *handlers) sawNetwork(ctx context.Context, n dockerapi.NetworkInfo) {
-	h.ipv6.seen, h.ipv6.subnet, h.ipv6.reason = true, "", ""
+	wasIPv4 := h.ipv6.subnet == ""
+	h.ipv6.seen = true
 	if !n.EnableIPv6 {
-		if h.AppIPv6 {
+		h.ipv6.subnet = ""
+		// Why there is no IPv6, once said, stays for this start.
+		if h.AppIPv6 && !(wasIPv4 && h.ipv6.reason != "") {
 			h.ipv6.reason = "The app network was made without IPv6 and is not changed: see Gateway mode recovery in docs/architecture.md."
 		}
 		return
 	}
-	h.ipv6.subnet = n.Subnet6
+	h.ipv6.subnet, h.ipv6.reason = n.Subnet6, ""
 	if h.ipv6.subnet == "" { // IPv6 on with a range that is not ours: a new one if it vanishes
 		h.ipv6.subnet = randomSubnet6()
 	}
-	facts, err := h.Docker.Facts(ctx)
+	engine, err := h.engine(ctx)
 	if err != nil {
 		h.Log.Warn("IPv6: Docker did not say its version", "err", err)
 		err = errors.New("Docker did not answer")
 	} else {
-		err = checks.IPv6Firewall(hostFS, facts.Version)
+		err = checks.IPv6Firewall(hostFS, engine)
 	}
 	if err == nil {
 		err = checks.BridgeFilter6(hostFS)
@@ -165,61 +198,66 @@ func (h *handlers) sawNetwork(ctx context.Context, n dockerapi.NetworkInfo) {
 }
 
 // ensureAppNetwork is NetworkEnsure for the app network, with what was decided about IPv6.
-// A new network that Docker does not make with IPv6, or whose bridge traffic the kernel does
-// not filter, is made without it.
+// A network is made with IPv6 only when the firewall checks pass directly before, and is
+// removed again when the kernel then does not filter its bridge traffic; it is then made
+// without IPv6.
 func (h *handlers) ensureAppNetwork(ctx context.Context, spec dockerapi.NetworkSpec) (dockerapi.NetworkInfo, error) {
 	h.ipv6.mu.Lock()
 	defer h.ipv6.mu.Unlock()
 	defer h.tellIPv6()
+	var none dockerapi.NetworkInfo
 	if h.AppIPv6 {
 		if err := h.decideIPv6(ctx); err != nil {
-			return dockerapi.NetworkInfo{}, err
+			return none, err
 		}
 	}
 	spec.Subnet6 = h.ipv6.subnet
-	n, err := h.Docker.NetworkEnsure(ctx, spec)
-	if h.ipv6.seen {
-		return n, err
-	}
 	refusal := ""
-	var ae *dockerapi.APIError
-	switch {
-	case err != nil && spec.Subnet6 != "" && (errors.As(err, &ae) || errors.Is(err, dockerapi.ErrSubnetOverlap) || errors.Is(err, dockerapi.ErrNetworkSettings)):
-		h.Log.Warn("Docker did not make the app network with IPv6", "err", err)
-		refusal = "Docker did not make the network with IPv6. ServerDock's log has Docker's answer."
-	case err != nil:
-		return n, err
-	case spec.Subnet6 != "" && n.Subnet6 == spec.Subnet6: // made just now
-		why := checks.BridgeFilter6(hostFS)
-		if why == nil {
-			break
+	if spec.Subnet6 != "" {
+		engine, err := h.engine(ctx)
+		if err != nil {
+			return none, err
 		}
-		refusal = sentence(why.Error())
-		rerr := h.Docker.NetworkRemoveIf(ctx, spec.Name, func(x dockerapi.NetworkInfo) error {
-			if x.ID != n.ID || len(x.Used) != 0 {
-				return errors.New("the network is in use")
-			}
-			return nil
-		})
-		if rerr != nil { // it stays, with a warning
-			h.sawNetwork(ctx, n)
-			return n, nil
+		if why := checks.IPv6Firewall(hostFS, engine); why != nil {
+			// An existing network is not judged by the spec; a missing one is made IPv4.
+			refusal, spec.Subnet6 = sentence(why.Error()), ""
 		}
-	case h.AppIPv6 && spec.Subnet6 == "": // made now without IPv6, as decided: the reason stays
-		h.ipv6.seen = true
-		return n, nil
 	}
-	if refusal != "" {
-		spec.Subnet6 = ""
-		if n, err = h.Docker.NetworkEnsure(ctx, spec); err != nil {
-			return n, err // nothing is recorded: the next call tries again
+	n, err := h.Docker.NetworkEnsure(ctx, spec)
+	var ae *dockerapi.APIError
+	if err != nil && spec.Subnet6 != "" && (errors.As(err, &ae) || errors.Is(err, dockerapi.ErrSubnetOverlap) || errors.Is(err, dockerapi.ErrNetworkSettings)) {
+		h.Log.Warn("Docker did not make the app network with IPv6", "err", err)
+		refusal, spec.Subnet6 = "Docker did not make the network with IPv6. ServerDock's log has Docker's answer.", ""
+		n, err = h.Docker.NetworkEnsure(ctx, spec)
+	}
+	if err != nil {
+		return n, err // nothing is recorded: the next call tries again
+	}
+	if n.EnableIPv6 && (n.Created || n.ID == h.ipv6.unfiltered) {
+		if why := checks.BridgeFilter6(hostFS); why != nil {
+			rerr := h.Docker.NetworkRemoveIf(ctx, spec.Name, func(x dockerapi.NetworkInfo) error {
+				if x.ID != n.ID || len(x.Used) != 0 {
+					return errors.New("the network is in use")
+				}
+				return nil
+			})
+			if rerr != nil {
+				h.ipv6.unfiltered = n.ID
+				h.ipv6.reason = sentence(why.Error())
+				return none, fmt.Errorf("the app network was made with IPv6, %w; removing it failed: %w", why, rerr)
+			}
+			refusal, spec.Subnet6 = sentence(why.Error()), ""
+			if n, err = h.Docker.NetworkEnsure(ctx, spec); err != nil {
+				return n, err
+			}
 		}
-		h.sawNetwork(ctx, n)
-		h.ipv6.reason = refusal
-		h.Log.Warn("--app-ipv6=on is refused: the app network uses IPv4", "reason", refusal)
-		return n, nil
+		h.ipv6.unfiltered = ""
 	}
 	h.sawNetwork(ctx, n)
+	if refusal != "" && !n.EnableIPv6 {
+		h.ipv6.reason = refusal
+		h.Log.Warn("the app network uses IPv4", "reason", refusal)
+	}
 	return n, nil
 }
 
@@ -227,20 +265,12 @@ func (h *handlers) ensureAppNetwork(ctx context.Context, spec dockerapi.NetworkS
 // network has none. On means that the network has it, not that it was asked for. A reason
 // with On true is a warning.
 func (h *handlers) ipv6Status() *agent.IPv6Status {
-	h.ipv6.mu.Lock()
-	defer h.ipv6.mu.Unlock()
-	return h.statusLocked()
-}
-
-func (h *handlers) statusLocked() *agent.IPv6Status {
-	st := &agent.IPv6Status{On: h.ipv6.seen && h.ipv6.subnet != "", Reason: h.ipv6.reason}
-	if !st.On && !h.AppIPv6 {
-		return nil
+	h.ipv6.shownMu.Lock()
+	defer h.ipv6.shownMu.Unlock()
+	if h.ipv6.shown == nil && h.AppIPv6 {
+		return &agent.IPv6Status{Reason: "The app network is not made yet."}
 	}
-	if !st.On && st.Reason == "" {
-		st.Reason = "The app network is not made yet."
-	}
-	return st
+	return h.ipv6.shown
 }
 
 // sentence makes a check's text one to show.
