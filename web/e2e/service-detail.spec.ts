@@ -230,13 +230,13 @@ test.describe('Service detail: dialogs', () => {
 		await page.getByRole('button', { name: 'Redeploy', exact: true }).click();
 		const rd = dialog(page, 'Redeploy shop/api?');
 		await expect(rd).toContainText('live deploy #8');
-		await expect(rd.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(rd);
 		await page.keyboard.press('Escape');
 		await expect(rd).toBeHidden();
 		await page.locator('[data-row="1"]:visible').getByRole('button', { name: 'Roll back to #1' }).click();
 		const bd = dialog(page, 'Roll back shop/api to #1?');
 		await expect(bd).toContainText('registry.example.com/shop/api:2.3.0');
-		await expect(bd.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(bd);
 		await expect(bd.getByRole('button', { name: 'Roll back to #1' })).toBeVisible();
 		await expectNoAxeViolations(page, 'roll back dialog');
 		await page.keyboard.press('Escape');
@@ -308,7 +308,7 @@ test.describe('Service detail: Settings', () => {
 		const d = dialog(page, 'Change the public port of shop/api to 8090?');
 		await expect(d).toContainText("Applied now: exposes the app on the internet at http://127.0.0.1:8090, unless your host's firewall blocks the port.");
 		await expect(d).toContainText('no longer reachable at http://127.0.0.1:8081');
-		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(d);
 		await expectNoAxeViolations(page, 'public port dialog, change');
 		await d.getByRole('button', { name: 'Cancel' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'The public port was not changed' })).toBeVisible();
@@ -649,7 +649,7 @@ test.describe('Service detail: keyboard only', () => {
 		await opener.focus();
 		await page.keyboard.press('Enter');
 		const d = dialog(page, 'Restart shop/api?');
-		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(d);
 		await tab(page);
 		await expect(d.getByRole('button', { name: 'Restart now' })).toBeFocused();
 		expect(restarts).toBe(0);
@@ -665,7 +665,7 @@ test.describe('Service detail: keyboard only', () => {
 		await open(page, server.baseURL, 'shop/api');
 		await page.getByRole('button', { name: 'Restart', exact: true }).click();
 		const d = dialog(page, 'Restart shop/api?');
-		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(d);
 		for (let i = 0; i < 6; i++) {
 			await tab(page);
 			// Past the last control the browser may take focus to its own chrome, but never to the inert page.

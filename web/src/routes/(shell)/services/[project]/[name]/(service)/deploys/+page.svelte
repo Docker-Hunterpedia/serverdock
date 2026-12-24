@@ -62,7 +62,6 @@
 </script>
 
 <ConfirmDialog bind:this={dialog} />
-<StepUpDialog bind:this={stepUp} />
 
 <Card id="deploys" title="Deploys" subpage>
 	{#if ctx.deploys && ctx.deploys.length === 0}
@@ -119,6 +118,8 @@
 	<PromoteCard />
 	<KeptVersions />
 {/key}
+
+<StepUpDialog bind:this={stepUp} />
 
 <style>
 	.nw {

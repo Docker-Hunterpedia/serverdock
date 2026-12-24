@@ -468,7 +468,7 @@ test.describe('Roll back: variables warnings', () => {
 		const d = await askRollback(page);
 		await expect(d).toContainText('It runs with environment version 6, the version in use now.');
 		await expect(d).not.toContainText('differs');
-		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(d);
 		await expectNoAxeViolations(page, 'rollback, same variables');
 	});
 

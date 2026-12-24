@@ -162,7 +162,8 @@ export { expect };
 /** A confirmation with a text field opens on Cancel, or on its heading (at the top) when it is taller than the screen. */
 export async function expectDialogStart(dialog: Locator) {
 	await expect(dialog).toBeVisible();
-	const tall = await dialog.evaluate((e) => !!e.querySelector('input:not([type=checkbox]):not([type=radio])') && e.scrollHeight > e.clientHeight);
+	// The confirm and form dialogs have a focusable heading for this.
+	const tall = await dialog.evaluate((e) => !!e.querySelector('h2[tabindex="-1"]') && e.scrollHeight > e.clientHeight);
 	await expect(tall ? dialog.getByRole('heading') : dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
 	if (tall) expect(await dialog.evaluate((e) => e.scrollTop), 'the dialog opens at its top').toBe(0);
 	return tall;

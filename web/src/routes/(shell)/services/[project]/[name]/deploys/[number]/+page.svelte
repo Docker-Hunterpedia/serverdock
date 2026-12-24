@@ -256,7 +256,6 @@
 </svelte:head>
 
 <ConfirmDialog bind:this={dialog} />
-<StepUpDialog bind:this={stepUp} />
 <RunOutput bind:this={output} />
 
 {#if watch.notFound}
@@ -495,6 +494,8 @@
 
 	<div class="actions"><a class="button" href={servicePath({ project, name })}>Back to {ref}</a> <a class="button" href="/services">Back to Services</a></div>
 {/if}
+
+<StepUpDialog bind:this={stepUp} />
 
 <style>
 	/* The stage grid (plan 0016 step 7): the current stage and a failed one have a 2 px border; a skipped one is
