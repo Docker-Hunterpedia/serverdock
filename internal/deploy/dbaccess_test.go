@@ -716,7 +716,7 @@ func TestAStaticSiteHasNoPortToOpen(t *testing.T) {
 	a.create("p", "site", m{"container_port": 8080})
 	mustExec(t, a.st, `UPDATE services SET static_json = '{}' WHERE name = 'site'`)
 	set := m{"service": "p/site", "proto": "tcp", "public_port": 6001, "container_port": 80, "public": true}
-	if _, err := callAs[PortChangeOut](a.svcRig, adminActor(), "ports.set", set); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), StaticMessage) || a.rows() != 0 {
+	if _, err := callAs[PortChangeOut](a.svcRig, adminActor(), "ports.set", set); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "a static site has no port to open") || a.rows() != 0 {
 		t.Fatal(err)
 	}
 }

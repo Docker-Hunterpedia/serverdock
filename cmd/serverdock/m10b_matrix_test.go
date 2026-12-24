@@ -256,8 +256,8 @@ func TestM10bSuiteIsListedInCI(t *testing.T) {
 			pinned(job, block, env)
 		}
 	}
-	if m := regexp.MustCompile(`(?m)^    timeout-minutes: (\d+)`).FindStringSubmatch(ciJob(t, ci, "integration")); m == nil || m[1] != "50" {
-		t.Errorf("the integration job's timeout is not 50 minutes: %v", m)
+	if m := regexp.MustCompile(`(?m)^    timeout-minutes: (\d+)`).FindStringSubmatch(ciJob(t, ci, "integration")); m == nil || m[1] != "65" {
+		t.Errorf("the integration job's timeout is not 65 minutes: %v", m)
 	}
 	full := ciJob(t, ci, "integration-m10b-full")
 	if m := regexp.MustCompile(`(?m)^    if: (.*)$`).FindStringSubmatch(full); m == nil ||
