@@ -533,6 +533,14 @@ func (h *handlers) restoreInto(ctx context.Context, a BackupArgs, key []byte, li
 		// leaves it stopped: a half-written file must not be loaded (the control plane
 		// flags the service restore_interrupted).
 		file := dockerapi.ArchiveFile{Name: "dump.rdb", Size: a.RawBytes, Mode: 0o600, UID: 999, GID: 1000}
+		// Asked before the stop: a database that may not be started again is left running.
+		info, err := h.Docker.ContainerInspect(ctx, a.Container)
+		if err != nil {
+			return nil, h.fail(ctx, "container_start", err)
+		}
+		if err := h.portsMayStart(ctx, info); err != nil {
+			return nil, err
+		}
 		if err := h.Docker.Stop(ctx, a.Container, 30); err != nil {
 			return nil, h.fail(ctx, "container_stop", err)
 		}

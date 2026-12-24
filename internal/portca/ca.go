@@ -261,3 +261,9 @@ func (l *leaf) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	l.cert, l.from, l.until = &tls.Certificate{Certificate: [][]byte{der, l.ca.cert.Raw}, PrivateKey: key}, from, until
 	return l.cert, nil
 }
+
+// Exists reports whether the CA of the data directory was made.
+func Exists(data string) bool {
+	_, err := os.Lstat(filepath.Join(data, Dir, file))
+	return !errors.Is(err, fs.ErrNotExist)
+}

@@ -598,3 +598,33 @@ func seedDeploy(t *testing.T, st *store.Store, number int, reason string) {
 	t.Helper()
 	exec(t, st, `INSERT INTO deploys(service_id, number, kind, snapshot_json, status, reason, actor_kind, actor_id, created_at) VALUES (1, ?, 'deploy', '{}', 'failed', ?, 'user', '1', 'x')`, number, reason)
 }
+
+// A notice of something done again on purpose is sent each time, also just after it was
+// resolved, and leaves the slots kept for failures alone.
+func TestEveryIsSentEachTimeAndSparesTheReserve(t *testing.T) {
+	e, f, _, _ := rig(t)
+	a := Alert{Key: "port_opened_by_token:tcp:5000", Kind: KindPortOpenedByToken, Title: "An API token opened tcp port 5000", Event: true, Every: true}
+	for range 2 {
+		e.Raise(a)
+		e.Resolve(a.Key)
+	}
+	e.Raise(a)
+	e.Raise(a) // the same again while open
+	e.Wait()
+	if f.count() != 4 {
+		t.Fatalf("sent %d, want 4", f.count())
+	}
+	for range HourlyCap {
+		e.Raise(a)
+	}
+	e.Wait()
+	before := f.count()
+	if before >= HourlyCap {
+		t.Fatalf("it took the reserve: %d sent", before)
+	}
+	e.Raise(Alert{Key: "backup_failed:1", Kind: KindBackupFailed, Title: "Backup failed", Event: true})
+	e.Wait()
+	if f.count() != before+1 {
+		t.Fatal("a failed backup is not sent")
+	}
+}

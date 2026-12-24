@@ -73,7 +73,7 @@ func databaseCreds(ctx context.Context, db *store.Store, box *secretbox.Box, ser
 	}
 	live, err := Live(ctx, db, box, service)
 	if err != nil {
-		return c, errors.New("the database's variables cannot be read")
+		return c, fmt.Errorf("the database's variables cannot be read: %v", err)
 	}
 	c.passVar, c.password, c.dbName = vars[0], live.Env[vars[0]], name.String
 	if vars[1] != "" {
@@ -250,7 +250,7 @@ func (r *Routes) noteDBProblems() {
 	var out []PortProblem
 	for service, st := range r.ports.db.state {
 		if st.reason != "" && st.verdict == dbUnclear {
-			out = append(out, PortProblem{Proto: "tcp", Port: st.port, Service: service, Database: st.name, Reason: st.reason})
+			out = append(out, PortProblem{Proto: "tcp", Port: st.port, Service: service, App: st.name, Database: true, Reason: st.reason})
 		}
 	}
 	slices.SortFunc(out, func(a, b PortProblem) int { return a.Port - b.Port })

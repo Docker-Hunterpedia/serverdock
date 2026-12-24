@@ -20,6 +20,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"io"
 	"log/slog"
 	"net"
@@ -49,7 +50,7 @@ func (a Access) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, a.String(
 func (a Access) LogValue() slog.Value       { return slog.StringValue(a.String()) }
 
 // ErrNotRefused means that the database let in what it must refuse.
-var ErrNotRefused = errors.New("the database does not ask for its password")
+var ErrNotRefused = deploy.ErrDatabaseNotRefused
 
 var errUnclear = errors.New("the database gave no clear refusal")
 
