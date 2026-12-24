@@ -12,6 +12,9 @@ import (
 
 // Public ports (plan 0043, D) are track 43-D's: everything here is its stub.
 
+// forwarderState is what the agent keeps about its forwarder; track 43-D fills it.
+type forwarderState struct{}
+
 // portsMayStart refuses to start a container made with NET_RAW while database access is
 // open on this server, and when that cannot be read. Deps.DatabaseAccess is nil only for
 // an agent with no server beside it (an enrolled one), which never has a port forward.

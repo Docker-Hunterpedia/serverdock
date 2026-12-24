@@ -331,7 +331,7 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 	}
 
 	// Nothing is stopped or removed while a public port may still name it (plan 0043).
-	if err := r.portsConfirm(ctx, p.Service); err != nil {
+	if err := r.cfg.Routes.portsConfirm(ctx, p.Service); err != nil {
 		return fail("a public port of the service could not be closed, so nothing was deleted; delete again to retry")
 	}
 	if err := r.removeSite(ctx, p.Service); err != nil {

@@ -168,7 +168,7 @@ func (rn *run) stopOldFirst(ctx context.Context) *failure {
 	if f := rn.enter(ctx, StageStopOldFirst); f != nil {
 		return f
 	}
-	if err := rn.r.portsConfirm(ctx, rn.svc.id); err != nil {
+	if err := rn.r.cfg.Routes.portsConfirm(ctx, rn.svc.id); err != nil {
 		return &failure{code: CodeStopFailed, msg: "the previous version was not stopped: a public port could not be moved away from it"}
 	}
 	grace := rn.snap.StopGraceS

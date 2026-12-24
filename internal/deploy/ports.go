@@ -46,12 +46,35 @@ func DatabaseAccessOpen(ctx context.Context, db *sql.DB) (bool, error) {
 // ports.activity.
 func registerPortActions(_ *actions.Registry, _ *svcDeps) {}
 
+// portsState is what one server's routes keep about its forwarder; track 43-D fills it.
+// A nil func is "there is nothing to send, and so nothing left to close".
+type portsState struct {
+	before, after func(context.Context) error
+	confirm       func(context.Context, int64) error
+}
+
 // portsBefore runs before a proxy_apply, under the route lock: forwards that are gone or
 // lost their target are closed first. portsAfter sends the full list after it.
-func (r *Routes) portsBefore(_ context.Context) error { return nil }
-func (r *Routes) portsAfter(_ context.Context) error  { return nil }
+func (r *Routes) portsBefore(ctx context.Context) error {
+	if r.ports.before == nil {
+		return nil
+	}
+	return r.ports.before(ctx)
+}
+
+func (r *Routes) portsAfter(ctx context.Context) error {
+	if r.ports.after == nil {
+		return nil
+	}
+	return r.ports.after(ctx)
+}
 
 // portsConfirm returns nil only when the agent's forwards no longer name a container of
-// the service that is about to be stopped or removed. A service without a forward always
-// confirms.
-func (r *Runner) portsConfirm(_ context.Context, _ int64) error { return nil }
+// the service other than the one its routes now point at, so the previous one may be
+// stopped or removed. A service without a forward always confirms.
+func (r *Routes) portsConfirm(ctx context.Context, service int64) error {
+	if r.ports.confirm == nil {
+		return nil
+	}
+	return r.ports.confirm(ctx, service)
+}

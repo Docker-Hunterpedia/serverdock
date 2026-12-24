@@ -837,7 +837,7 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name,
 	s.maintenance, s.maintenance_message, s.before_deploy_json, s.after_deploy_json, (SELECT COUNT(*) FROM site_logins sl WHERE sl.service_id = s.id),
 	s.file_version_id, s.files_lost, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id),
-	p.environment, COALESCE(p.environment_of, '')`
+	p.environment, COALESCE(p.environment_of, ''), s.replicas, s.processes_json, s.static_json`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -875,6 +875,9 @@ type svcRow struct {
 	oomSnap              sql.NullString
 	// command is services.command_json (plan 0008).
 	command sql.NullString
+	// Plan 0043.
+	replicas          int
+	processes, static sql.NullString
 	// keepVersions is services.keep_versions (plan 0019).
 	keepVersions int
 	// server is projects.server_name: null when the service runs on this server.
@@ -909,7 +912,7 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
 		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.database,
-		&r.environment, &r.environmentOf)
+		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	return r, err
 }
@@ -991,7 +994,16 @@ type DetachedVolumeOut struct {
 // frozenOf is the service's configuration as its row (and its mounts) say, with no
 // further query.
 func frozenOf(r svcRow, mounts []SnapMount) frozen {
-	return frozen{envID: r.envID.Int64, envNumber: int(r.envNumber.Int64), lost: r.envLost, mounts: mounts,
+	// Like the command, what cannot be read is shown as not set; a deploy refuses it.
+	var processes []Process
+	var static *StaticSpec
+	if r.processes.Valid {
+		_ = json.Unmarshal([]byte(r.processes.String), &processes)
+	}
+	if r.static.Valid {
+		_ = json.Unmarshal([]byte(r.static.String), &static)
+	}
+	return frozen{replicas: r.replicas, processes: processes, static: static, envID: r.envID.Int64, envNumber: int(r.envNumber.Int64), lost: r.envLost, mounts: mounts,
 		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp, command: commandOf(r.command),
 		before: storedDeployCommand(r.beforeDeploy), after: storedDeployCommand(r.afterDeploy),
 		fileID: r.fileID.Int64, filesLost: r.filesLost}
@@ -1108,6 +1120,15 @@ func pendingChanges(f frozen, active sql.NullString) []string {
 	}
 	if !slices.Equal(f.command, snap.Command) {
 		out = append(out, "command")
+	}
+	if max(f.replicas, 1) != max(snap.Replicas, 1) {
+		out = append(out, "copies")
+	}
+	if !slices.EqualFunc(f.processes, snap.Processes, Process.equal) {
+		out = append(out, "processes")
+	}
+	if !f.static.equal(snap.Static) {
+		out = append(out, "static")
 	}
 	return out
 }

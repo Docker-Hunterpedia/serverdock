@@ -157,6 +157,9 @@ type handlers struct {
 	acmeExtra string
 	// applyMu serialises proxy_apply from the proxy's load to the saved file.
 	applyMu sync.Mutex
+	// ports and ipv6 are the state of plan 0043's tracks D (ports.go) and E (network6.go).
+	forwarder forwarderState
+	ipv6      ipv6State
 }
 
 // Handlers builds the agent-side handlers of the local-only ops (everything in

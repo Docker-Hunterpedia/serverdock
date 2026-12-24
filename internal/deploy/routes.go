@@ -322,6 +322,8 @@ type Routes struct {
 	px  RouteApplier
 	log *slog.Logger
 
+	ports portsState // plan 0043, D (ports.go)
+
 	state StateMap
 
 	lock      chan struct{} // the global route lock: a token in it means held (capacity 1)
@@ -591,8 +593,10 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	}
 	r.rules = rules
 	// Plan 0043: forwards that are gone close before a route may take their port.
+	// Neither call fails the apply: a service without a forward cannot fail by one. Whoever
+	// is about to move or stop a container asks portsConfirm for its own service.
 	if err := r.portsBefore(ctx); err != nil {
-		return err
+		r.log.Warn("public ports could not be closed", "err", err.Error())
 	}
 	// Plan 0040: the policies, then the routes, then what the routes no longer need.
 	after, err := r.pushGuards(ctx)
@@ -606,7 +610,9 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	}
 	if err == nil {
 		after(ctx)
-		err = r.portsAfter(ctx)
+		if perr := r.portsAfter(ctx); perr != nil {
+			r.log.Warn("the public ports could not be sent", "err", perr.Error())
+		}
 	}
 	r.statusMu.Lock()
 	r.routeRefused = err != nil || r.configRefused

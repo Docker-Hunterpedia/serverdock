@@ -4,6 +4,9 @@ import "github.com/Docker-Hunterpedia/serverdock/internal/agent"
 
 // IPv6 for the app network (plan 0043, E) is track 43-E's: everything here is its stub.
 
+// ipv6State is what initIPv6 decided; track 43-E fills it.
+type ipv6State struct{}
+
 // initIPv6 decides, once per start, whether the app network gets IPv6 (Deps.AppIPv6).
 func (h *handlers) initIPv6() {
 	if h.AppIPv6 {

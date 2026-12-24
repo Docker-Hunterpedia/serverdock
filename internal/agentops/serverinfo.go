@@ -22,7 +22,8 @@ type ProxyFacts struct {
 // the Servers page use. It reads Docker's version and info, one statfs and the own
 // app network, all bounded; it takes no argument and returns nothing secret.
 func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
-	if err := decode(raw, &Empty{}); err != nil {
+	var args agent.ServerInfoArgs
+	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
 	facts, err := h.Docker.Facts(ctx)
@@ -45,7 +46,12 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 	if instancesSupported {
 		r.Caps = append(r.Caps, agent.CapInstances)
 	}
-	r.IPv6 = h.ipv6Status()
+	if h.AppIPv6 {
+		r.Caps = append(r.Caps, agent.CapIPv6)
+		if args.IPv6 {
+			r.IPv6 = h.ipv6Status()
+		}
+	}
 	if h.Upgrade != nil {
 		r.Caps = append(r.Caps, agent.CapUpgrade)
 		r.LastUpgrade = h.Upgrade.Last()

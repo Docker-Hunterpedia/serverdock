@@ -44,6 +44,9 @@ const (
 	CapInstances = "instances/1"
 	// CapNoRaw (plan 0043): a create or task request may drop NET_RAW.
 	CapNoRaw = "noraw/1"
+	// CapIPv6 (plan 0043, E): the agent was started with --app-ipv6=on and answers the
+	// field app_ipv6 when a hub asks for it (ServerInfoArgs).
+	CapIPv6 = "app_ipv6/1"
 	// MaxCaps and MaxCapLen bound the capability list. A hub refuses the whole answer of an
 	// agent that lists more, so the limit has to be raised a release before it is needed.
 	MaxCaps   = 32
@@ -79,8 +82,15 @@ type ServerInfoResult struct {
 	NowMS int64 `json:"now_ms"`
 	// LastUpgrade is the agent's last self-upgrade, sent only with CapUpgrade.
 	LastUpgrade *LastUpgrade `json:"last_upgrade,omitempty"`
-	// IPv6 is sent only by an agent started with --app-ipv6=on (plan 0043, E).
+	// IPv6 is sent only when asked for (ServerInfoArgs): a hub from before plan 0043
+	// refuses the whole answer for a field it does not know, and it never asks.
 	IPv6 *IPv6Status `json:"app_ipv6,omitempty"`
+}
+
+// ServerInfoArgs is the server_info request: a hub asks for app_ipv6 once the agent has
+// listed CapIPv6.
+type ServerInfoArgs struct {
+	IPv6 bool `json:"app_ipv6,omitempty"`
 }
 
 // IPv6Status says whether the app network has IPv6, and if not why.

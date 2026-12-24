@@ -34,6 +34,9 @@ type AppRoute struct {
 	Port int
 	// Upstream is "ip:port": an IPv4 literal, never a name or a socket.
 	Upstream string
+	// Pool are the addresses to share requests between when there are several containers
+	// (plan 0043, A); Upstream stays the first. Empty: only Upstream.
+	Pool []string
 	// Static is the page served when there is no upstream (the serverdock_app
 	// handler writes it; it never reaches the reverse_proxy).
 	Static *Static
@@ -174,6 +177,8 @@ type Domain struct {
 	Host string
 	// Upstream is "ip:port" (an IPv4 literal, as for AppRoute) or empty.
 	Upstream string
+	// Pool is as in AppRoute. A table value.
+	Pool []string
 	// Static is the page served when there is no upstream; both empty means "not
 	// running" (the boot base config, before the first route apply).
 	Static *Static

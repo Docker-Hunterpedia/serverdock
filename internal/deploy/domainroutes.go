@@ -277,6 +277,7 @@ type domainRow struct {
 	proxied       bool   // marked as behind Cloudflare (plan 0041)
 	redirectTo    string // the domain this one sends its visitors to
 	permanent     bool
+	static        bool // a static site: it has no container port and needs none
 }
 
 // domainRows reads the app domains of this server's projects only (the panel domain is always
@@ -287,7 +288,8 @@ func (r *Routes) domainRows(ctx context.Context) ([]domainRow, error) {
 		SELECT dm.name, dm.cert_source, dm.test_certs, dm.acme_paused, dm.service_id,
 		       COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.container_port') END, s.container_port, 0),
 		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, ''), COALESCE(dm.cert_obtained_at, ''), COALESCE(dm.route_error, ''),
-		       COALESCE(rt.name, ''), dm.redirect_permanent, dm.challenge, dm.via, dm.proxied
+		       COALESCE(rt.name, ''), dm.redirect_permanent, dm.challenge, dm.via, dm.proxied,
+		       s.static_json IS NOT NULL OR COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.static') IS NOT NULL END, 0)
 		FROM domains dm LEFT JOIN domains rt ON rt.id = dm.redirect_to_id AND rt.service_id = dm.service_id JOIN services s ON s.id = dm.service_id JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 		WHERE dm.kind = 'app' AND ifnull(p.server_name, '') = ? COLLATE NOCASE ORDER BY dm.id`, r.server)
 	if err != nil {
@@ -298,7 +300,7 @@ func (r *Routes) domainRows(ctx context.Context) ([]domainRow, error) {
 	for rs.Next() {
 		var x domainRow
 		var test, paused, permanent int
-		if err := rs.Scan(&x.name, &x.source, &test, &paused, &x.service, &x.containerPort, &x.deploy, &x.ip, &x.obtained, &x.routeErr, &x.redirectTo, &permanent, &x.challenge, &x.via, &x.proxied); err != nil {
+		if err := rs.Scan(&x.name, &x.source, &test, &paused, &x.service, &x.containerPort, &x.deploy, &x.ip, &x.obtained, &x.routeErr, &x.redirectTo, &permanent, &x.challenge, &x.via, &x.proxied, &x.static); err != nil {
 			return nil, err
 		}
 		x.test, x.paused, x.permanent = test == 1, paused == 1, permanent == 1
@@ -364,7 +366,7 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 			reason = routeErrPanelHost
 		case proxyspec.ValidDomainName(x.name) != nil:
 			reason = routeErrName
-		case x.containerPort <= 0:
+		case x.containerPort <= 0 && !x.static:
 			reason = routeErrNoPort
 		}
 		// routeErrWildcardFull is set and cleared below, where it is known.
