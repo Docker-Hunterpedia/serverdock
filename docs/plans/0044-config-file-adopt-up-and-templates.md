@@ -336,18 +336,54 @@ A deploy job gets rows in `job_waits` **only for the services it names in `depen
 
 ### B6. Real files
 
-**Aim:** a file as people paste it loads more often, with no rule given up. Nothing is read from a disk or fetched, nothing is dropped without a word, and `privileged`, host paths, the Docker socket, external things and `build:` stay refused. **Order:** rows 1, 3 and 4a touch no safety rule and are built at once. Rows 2, 4b and 6 are built after the reviewer and `security` approve this text.
+**Aim:** a file as people paste it loads more often, with no rule given up. Nothing is read from a disk or fetched, nothing is dropped without a word, and `privileged`, host paths, the Docker socket, external things and `build:` stay refused. **Order:** rows 1, 3 and 4a are built (`5c95d64b`); `security` reviews that code, because row 1 takes in secrets, row 3 decides what reaches a command, and 4a takes mount targets that were refused before. Rows 2, 4b and 6 are built after the reviewer and `security` approve this text.
 
-| # | Rule | Words | Checked in | Tests |
-|---|---|---|---|---|
-| 1 | **`env_file` is pasted, never read.** `compose.check` lists each file the stack names, with its services and whether it is required. The person pastes its lines into the page, which reads them with the environment import's reader; an API caller sends them as name, value, secret. They become variables of exactly the services that name the file and are never used for `${...}`. Precedence is Compose's: a later file wins over an earlier one, `environment` wins over every file. A value is secret by the rule of typed variables: the flag, pre-set from the name as in the environment import. A required file not pasted is a problem for a new service; for an app that exists, the variables it has are kept, with the choice to remove them. `required: false` asks for nothing. `format` and remote paths stay refused | "Paste the lines of `.env` (used by web, worker)". "`.env` was not pasted; the app keeps its own" | `internal/compose` (loader, comparison, digest); values are kept out of the audit row, the names are recorded | precedence against `docker compose config`; second apply without the paste; a secret never in check, audit or notes; only the named services get them |
-| 2 | **A mounted project folder** (`./x:/data`, relative source only) is refused until the person chooses, per mount, "it holds only data: use an empty volume". The volume is named as an anonymous one. The choice is in the digest and in the record, so a later apply does not ask again. A mounted single file (a source with a file extension, or one the person marks) stays refused | "`./data` is mounted from the file's folder. Nothing from the folder is copied: use an empty volume only if it holds nothing but the app's own data". For a file: "a file of your folder cannot be mounted: put its contents in a config file on the service page" | loader and check; the page's per-mount checkbox, never pre-set | refused without the choice; an absolute path, `..` out of the folder and `docker.sock` never offered; second apply keeps the choice |
-| 3 | **A command or entrypoint written as one string is split as Compose splits it:** quotes and backslashes as POSIX words, `\n` and `\t` as Compose reads them, variables filled in before. No shell is involved. Unquoted `;`, `&`, `|`, `<`, `>`, backquotes and parentheses other than `$(NAME)`, and an open quote, are refused: Compose would cut the command there or a shell would be expected | "this needs a shell: write the command as a list" | `internal/compose` | a table of strings compared with `docker compose config`; secrets still refused |
-| 4a | **Noted or cleaned:** the mount options `z`, `Z` (with `ro`, `rw`) are not applied; a mount target with a trailing slash or `//`, `.` or `..` is cleaned and then passes the usual checks; an `environment:` with nothing in it is no variables (noted although Compose 5.8 refuses it: the one form we take and it does not); a `healthcheck` without a `test` leaves the image's own check as it is and a deploy does not wait for it | "not applied: ServerDock mounts without an SELinux relabel"; "read as `/data`"; "empty: no variables"; "not used: without a test the image's own check stays as it is, and a deploy does not wait for it" | loader | one conformance case each; a cleaned target that reaches `/`, `/proc` or `/sys` is still refused |
-| 4b | **For `security`:** `driver: local` without `driver_opts` is what a volume is without it. `external: false` is not external. Exactly one network of the file's own, joined by every service, with no options, driver, `internal`, or aliases, separates nothing and is the stack's network | "noted: what a volume is without it"; "noted: not external"; "noted: every stack has one private network of its own" | loader | each near miss stays refused: `driver_opts`, another driver, `external: true`, a second network, a service outside it, any option |
-| 6 | **A second network that separates stays refused** | "networks that keep services apart are not supported: every service of a stack reaches every other" | loader | the case of two networks, and of `internal: true` |
+#### Row 1. `env_file` is pasted, never read
 
-**Still refused after B6:** a service name with `_` or capitals. Other services reach it by that name, and a stack has no second name for a service, so renaming it would break them. The message says to rename it and every place that names it. `secrets:`, `configs:`, `profiles`, `links`, `service_completed_successfully`, `build:`, and everything on the safety list.
+- `compose.check` lists each file the stack names, with its services and whether it is required. The person pastes its lines; the page reads them with the environment import's reader, and an API caller sends them as name, value, secret (`env_files`). Words: "Paste the lines of `.env` (used by web, worker)".
+- They become variables of exactly the services that name the file and are never used for `${...}`. A later file wins over an earlier one; `environment` wins over every file. A `$` in a pasted value is kept as written, with a note (Compose would fill it in).
+- **Secrecy is never taken away.** A variable that is secret on the app, or was in the last applied record, stays secret whatever the flag says, pasted or typed, and the check says so in a note. Making it plain is a step on the service page.
+- The secret box starts ticked by name (`PWD` included) and by value: a URL with a password in it, `ghp_`, `AKIA`, a PEM header. The name rule is one table that the Go test and the web test both read.
+- Names are checked before the audit row is written, and a bad one is never echoed. Values are kept out of the audit row; names are recorded.
+- A required file not pasted is a problem for a new service. For an app that exists, what it has is kept, with the choice to remove it: "`.env` was not pasted; the app keeps its own". `required: false` asks for nothing. `format` and remote paths stay refused.
+- Tests: precedence against `docker compose config`; a second apply without the paste; a second paste without the flag stays secret; no secret in check, audit or notes; only the naming services get them.
+
+#### Row 2. A project folder as a new volume
+
+A mount whose source is a relative folder of the file's project (`./data:/data`, short or long form, judged after variables are filled in and the source is cleaned) is refused until the person says, per mount, that it holds only data.
+
+- **Where the app already has a volume or a host folder at that target, it stays and nothing is asked.** A new volume is offered only where the app has nothing there. Test: an adopted stack, then its own file.
+- **Never offered:** for a read-only mount; for the project folder itself (`.`, `./`); for a source that leaves it (`..`, `~`, an absolute path, also after variables: `${HOME}/x`, `./a/../../x`); or when the **source or the target looks like a file**: its last part has a dot in it (`Caddyfile.json`, `.htpasswd`, also `conf.d`) or is `Caddyfile`, `Dockerfile` or `Makefile`. Words: "this looks like a file: put its contents in a config file on the service page; if it is a folder, name a volume for it in the file". `bind:` options stay refused.
+- **Refused like a shared volume:** one folder, or one inside another, mounted by two services, at two targets, or twice in one service.
+- **The words:** "`web`: `./data` at `/data`. A new volume. It starts with what the image has at that path, and with nothing from your folder. Settings and password files in it will be missing, and the app may start with its defaults."
+- **The answer** is a choice `{service, setting: "volume:/data", use: "empty"}` that the check lists with service, source and target; the page's box is never pre-set. `compose.deploy` refuses without it, also for a new project, and needs the check's digest once such a choice is sent. A template can never answer it.
+- The volume is named as one without a name. The record keeps the source: the same source asks nothing again, a changed one asks again.
+- Tests: refused without the choice; a table of sources and targets for "looks like a file"; every "never offered" and "refused" case; a second apply; a changed source; a template.
+
+#### Row 3. A command written as one string
+
+Split as Compose splits it: quotes and backslashes as POSIX words, `\n` and `\t` as Compose reads them, variables filled in before. No shell is involved. Unquoted `;`, `&`, `|`, `<`, `>`, `#` at the start of a word, backquotes and parentheses other than `$(NAME)` are refused ("this needs a shell: write the command as a list"), and so is an open quote. Tests: strings compared with `docker compose config`; secrets still refused.
+
+#### Row 4a. Small forms, noted or cleaned
+
+The mount options `z`, `Z` are not applied; a mount target with a trailing slash or `//`, `.` or `..` is cleaned and then passes the usual checks (still refused: `/`, `/proc`, `/sys`, `/dev`); **a second mount at the same cleaned target is refused**; an `environment:` with nothing in it is no variables (noted although Compose 5.8 refuses it: the one form we take and it does not); a `healthcheck` without a `test` leaves the image's own check as it is and a deploy does not wait for it. Each has a note and a conformance case.
+
+#### Row 4b. Forms that change nothing
+
+Judged after variables are filled in. Each is noted.
+
+- `driver: local` on a volume without `driver_opts`: what a volume is without it.
+- `external: false` on a volume or a network: not external. Only `true` or `false` is read, so `external: {name: x}` stays refused, and so does `name:`. A network with it must still pass the next rule.
+- **Exactly one network of the file's own**, with no option, driver, `internal` or alias, **joined by every service and only it**. A service without `networks:` is on the default network, so it is outside and the file is refused; so are a service in `default` and the named one, and a second network that is declared and unused. Words: "`app`: every service joins it, so it is the stack's own private network: every app of this project reaches every other".
+- Tests: the three near misses above, `driver_opts`, another driver, `external: true`, every network option.
+
+#### Row 6. A network that separates stays refused
+
+"Networks that keep services apart are not supported: every app of this project reaches every other. If every service may reach every other, remove `networks:` from the file." `internal: true` cuts a network off from the internet and keeps no services apart, so it has its own words: "a network without internet access is not supported". Tests: two networks; `internal: true`.
+
+#### Still refused
+
+A service name with `_` or capitals (other services reach it by that name, and a stack has no second name for a service: the message says to rename it and every place that names it), `secrets:`, `configs:`, `profiles`, `links`, `service_completed_successfully`, `build:`, and everything on the safety list.
 
 **A volume shared by two services is not built.** Two services cannot mount one volume today: a Docker volume's name holds the service's id (`policy.VolumeDockerName`), the create policy lets a container mount only its own service's volumes, and the reader refuses a second user. Sharing would change what a volume of 0042 is:
 
@@ -359,7 +395,11 @@ A deploy job gets rows in `job_waits` **only for the services it names in `depen
 
 It is a plan of its own.
 
-**Counts:** both samples are counted again when B6 is built, and the numbers go here.
+#### Footprint and counts
+
+Nothing of B6 runs when the server is idle: no loop, cache, table or dependency. Panel JavaScript: under 2 KB gzip for the paste fields and the choices.
+
+**Expected after all rows: 8 of the 29 ready apps and 5 of the 35 samples**, with variables filled, the env files pasted and "only data" answered where it may be asked. Counted by making the changes of rows 2 and 4b by hand in the files and loading them with the built reader, so it is an upper bound. The shared volumes that are not built stop 6 of the 29. Both samples are counted again when B6 is built, and the numbers go here.
 
 ## C. `serverdock up`
 
