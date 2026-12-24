@@ -32,7 +32,7 @@ type liveOut struct {
 
 type fakeOpener struct{ opened chan struct{} }
 
-func (f fakeOpener) Open(ctx context.Context, ref string, tail int) (io.ReadCloser, func(string) string, error) {
+func (f fakeOpener) Open(ctx context.Context, ref, _ string, tail int) (io.ReadCloser, func(string) string, error) {
 	if ref != "shop/api" {
 		return nil, nil, errors.New("wrong service")
 	}

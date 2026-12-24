@@ -75,6 +75,7 @@ func BuildOpenAPI(list []actions.Info) (map[string]any, error) {
 			map[string]any{"name": "project", "in": "path", "required": true, "schema": map[string]any{"type": "string"}},
 			map[string]any{"name": "name", "in": "path", "required": true, "schema": map[string]any{"type": "string"}},
 			map[string]any{"name": "tail", "in": "query", "required": false, "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 1000}},
+			map[string]any{"name": "instance", "in": "query", "required": false, "schema": map[string]any{"type": "string"}, "description": "the container of an app that has several, like web.2 or worker.1; default: web.1"},
 		},
 		"responses": map[string]any{
 			"101": map[string]any{"description": "Switching to the WebSocket protocol."},

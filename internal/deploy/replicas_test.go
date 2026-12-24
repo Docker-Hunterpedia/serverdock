@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -650,5 +651,40 @@ func TestStopFirstSaysThatAContainerWasAlreadyGone(t *testing.T) {
 	}
 	if row := g.row(d); !strings.Contains(row.reason, "web.2 is not running: its container no longer exists") {
 		t.Error(row.reason)
+	}
+}
+
+// Logs are read from container 1 unless another is named; a container that is gone or that
+// the app does not have says so.
+func TestLogsOfTheContainerThatIsAskedFor(t *testing.T) {
+	g := newRRig(t)
+	g.liveFour(g.svc)
+	l := &LiveLogs{DB: g.st, Routes: g.routes}
+	ctx := context.Background()
+	idOf := map[string]string{}
+	for _, c := range g.routes.State().snapshot() {
+		idOf[c.IP] = c.ID
+	}
+	for instance, ip := range map[string]string{"": "10.250.0.2", "web.1": "10.250.0.2", "web.3": "10.250.0.4", "worker.1": "10.250.0.5"} {
+		tg, err := l.target(ctx, "p/web", instance)
+		if err != nil || tg.container == "" || tg.container != idOf[ip] {
+			t.Errorf("%q: %q %v", instance, tg.container, err)
+		}
+	}
+	if _, err := l.target(ctx, "p/web", "web.4"); err == nil || !strings.Contains(err.Error(), "the app has no container web.4: it has web.1, web.2, web.3, worker.1") {
+		t.Error(err)
+	}
+	gone, _ := g.routes.State().Get(idOf["10.250.0.3"])
+	g.routes.Untrack(gone.ID)
+	if _, err := l.target(ctx, "p/web", "web.2"); !errors.Is(err, ErrNoContainer) || !strings.Contains(err.Error(), "web.2 is gone: use Redeploy") {
+		t.Error(err)
+	}
+	for _, bad := range []string{"web", "web.0", "Web.1", "web.1 ", "../x.1", "web.100"} {
+		if (LiveIn{Service: "p/web", Instance: bad}).Validate() == nil {
+			t.Errorf("%q passed", bad)
+		}
+	}
+	if (SearchIn{Query: "x", Instance: "web.2"}).Validate() == nil || (SearchIn{Query: "x", Instance: "web.2", Services: []string{"p/web"}}).Validate() != nil {
+		t.Error("an instance needs exactly one service")
 	}
 }
