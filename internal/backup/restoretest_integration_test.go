@@ -12,6 +12,8 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -46,11 +48,34 @@ type itOps struct {
 	noEnd   bool     // the process is gone: nothing removes the container
 	onLoad  func()
 	volumes []string // the anonymous volumes of every test container
+
+	wrongDump, wrongRestore bool // the next backup or restore signs in with a wrong password
+}
+
+// wrong replaces the password in a dump's environment.
+func wrong(env []string) []string {
+	out := slices.Clone(env)
+	for i, e := range out {
+		if name, _, _ := strings.Cut(e, "="); strings.HasSuffix(name, "PASSWORD") {
+			out[i] = name + "=not-the-password"
+		}
+	}
+	return out
+}
+
+func (o *itOps) BackupRestore(ctx context.Context, a agentops.BackupArgs) (agentops.BackupResult, error) {
+	if o.wrongRestore {
+		a.Dump.Env = wrong(a.Dump.Env)
+	}
+	return o.Client.BackupRestore(ctx, a)
 }
 
 func (o *itOps) BackupRun(ctx context.Context, a agentops.BackupArgs) (agentops.BackupResult, error) {
 	if o.dump != nil {
 		a.Dump.Cmd = o.dump
+	}
+	if o.wrongDump {
+		a.Dump.Env = wrong(a.Dump.Env)
 	}
 	return o.Client.BackupRun(ctx, a)
 }
@@ -60,7 +85,9 @@ func (o *itOps) RestoreTestStart(ctx context.Context, a agentops.RestoreTestStar
 	if err == nil {
 		got := itDocker(o.t, "inspect", "-f", `{{.HostConfig.NetworkMode}} {{.HostConfig.RestartPolicy.Name}} {{len .HostConfig.PortBindings}} {{len .HostConfig.Binds}} {{.HostConfig.LogConfig.Type}} {{len .Config.Labels}}`, id)
 		// The labels of the image, if it has any, are counted too: it must be ours only.
-		if got != "none no 0 0 none 3" {
+		// Some images have labels of their own, none of them one of ours.
+		own, _ := strconv.Atoi(itDocker(o.t, "image", "inspect", "-f", "{{len .Config.Labels}}", a.ImageID))
+		if got != "none no 0 0 none "+strconv.Itoa(3+own) {
 			o.t.Errorf("the test container: %s", got)
 		}
 		for _, m := range strings.Fields(itDocker(o.t, "inspect", "-f", `{{range .Mounts}}{{.Type}}:{{.Name}} {{end}}`, id)) {
@@ -153,6 +180,7 @@ func TestIntegrationRestoreTest(t *testing.T) {
 		seed         string   // ~ is a backtick
 		want         string
 		dump         []string
+		damage       string // then the backup is restored over it, and count is as before
 	}{
 		{engine: databases.Postgres,
 			ready: []string{"psql", "-h", "127.0.0.1", "-U", "app", "-d", "app", "-c", "SELECT 1"},
@@ -175,6 +203,20 @@ SQL
 			seed:  `redis-cli set a 1 && redis-cli set b 2 && redis-cli rpush l 1 2 3`,
 			count: []string{"redis-cli", "dbsize"},
 			want:  "3 keys", dump: []string{"echo", "REDIS0011 this is no dump"}},
+		{engine: databases.MongoDB,
+			ready: []string{"bash", "-c", `[ "$(cat /proc/1/comm)" = mongod ] && mongosh --quiet --nodb --eval 'const c = connect("mongodb://127.0.0.1:27017/admin"); c.auth("app", process.env.MONGO_INITDB_ROOT_PASSWORD); const a = c.getSiblingDB("app"); print(1)' `},
+			seed:  `mongosh --quiet --nodb --eval 'const c = connect("mongodb://127.0.0.1:27017/admin"); c.auth("app", process.env.MONGO_INITDB_ROOT_PASSWORD); const a = c.getSiblingDB("app"); a.users.insertMany(Array.from({length: 5000}, (_, i) => ({n: i}))); a.users.createIndex({n: 1}); a.createCollection("odd name; x"); a.createView("v", "users", [])'`,
+			count: []string{"bash", "-c", `mongosh --quiet --nodb --eval 'const c = connect("mongodb://127.0.0.1:27017/admin"); c.auth("app", process.env.MONGO_INITDB_ROOT_PASSWORD); const a = c.getSiblingDB("app"); print(a.users.countDocuments(), a.users.getIndexes().length)' `},
+			want:  "2 collections", dump: []string{"echo", "this is no archive"},
+			damage: `mongosh --quiet --nodb --eval 'const c = connect("mongodb://127.0.0.1:27017/admin"); c.auth("app", process.env.MONGO_INITDB_ROOT_PASSWORD); const a = c.getSiblingDB("app"); a.users.deleteMany({n: {$lt: 100}}); a.users.dropIndexes(); a.later.insertOne({})'`},
+		{engine: databases.ClickHouse,
+			ready: []string{"clickhouse-client", "-q", "SELECT 1"},
+			seed: `clickhouse-client -q "CREATE DATABASE app" && clickhouse-client -q "CREATE TABLE app.users (n UInt64, s String) ENGINE = MergeTree ORDER BY n" &&
+				clickhouse-client -q "INSERT INTO app.users SELECT number, toString(number) FROM numbers(5000)" &&
+				clickhouse-client -q 'CREATE TABLE app.~odd name; x~ (n UInt8) ENGINE = Log' && clickhouse-client -q "CREATE VIEW app.v AS SELECT n FROM app.users"`,
+			count: []string{"clickhouse-client", "-q", "SELECT count(), sum(n) FROM app.users"},
+			want:  "3 tables", dump: []string{"echo", "this is no tar"},
+			damage: `clickhouse-client -q "TRUNCATE TABLE app.users" && clickhouse-client -q "CREATE TABLE app.later (n UInt8) ENGINE = Log"`},
 	} {
 		t.Run(c.engine, func(t *testing.T) {
 			b := make([]byte, 16)
@@ -215,7 +257,10 @@ SQL
 			if c.engine == databases.Redis {
 				args = append(args, "-e", "REDISCLI_AUTH="+live.Env[tpl.PassVar], tpl.Image, "redis-server", "--requirepass", live.Env[tpl.PassVar])
 			} else {
-				args = append(args, tpl.Image)
+				if mb := databases.MemoryLimitMB(c.engine); mb > 0 {
+					args = append(args, "--memory", strconv.Itoa(mb)+"m", "--memory-swap", strconv.Itoa(mb)+"m")
+				}
+				args = append(append(args, tpl.Image), tpl.Command...)
 			}
 			cid := itDocker(t, args...)
 			inLive := func(argv ...string) ([]byte, error) {
@@ -247,6 +292,47 @@ SQL
 			}
 			ops.clean("after a pass")
 
+			if c.damage != "" {
+				if out, err := inLive("sh", "-c", c.damage); err != nil {
+					t.Fatalf("damage: %v %s", err, out)
+				}
+				restore := func() error {
+					out, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
+					if err != nil {
+						t.Fatal(err)
+					}
+					return g.runJob(out.(QueuedOut).Job)
+				}
+				// A wrong password fails, and a refused restore changes nothing.
+				damaged, _ := inLive(c.count...)
+				ops.wrongRestore = true
+				if err := restore(); err == nil {
+					t.Error("a restore with a wrong password worked")
+				}
+				ops.wrongRestore, ops.wrongDump = false, true
+				q, err := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := g.runJob(q.(QueuedOut).Job); err == nil {
+					t.Error("a backup with a wrong password worked")
+				}
+				ops.wrongDump = false
+				if now, err := inLive(c.count...); err != nil || string(now) != string(damaged) {
+					t.Errorf("after the refused restore: %v, %q before, %q after", err, damaged, now)
+				}
+				if err := restore(); err != nil {
+					t.Fatal(err)
+				}
+				if after, err := inLive(c.count...); err != nil || string(after) != string(before) {
+					t.Errorf("after the restore: %v, %q before, %q after", err, before, after)
+				}
+				// What was made after the backup is gone with the dropped database.
+				if out, _ := inLive(c.count...); strings.Contains(string(out), "later") {
+					t.Errorf("%s", out)
+				}
+			}
+
 			// 2. A damaged dump, whole in the bucket, fails.
 			ops.dump = c.dump
 			g.manualBackup()
@@ -254,10 +340,13 @@ SQL
 			if err := g.test(map[string]any{}); err == nil {
 				t.Fatal("a damaged dump passed")
 			}
-			if l := g.lastTest(); l.State != "failed" || l.Backup != 2 || l.Detail == "" {
+			// The damaged one is the newest backup.
+			var newest int64
+			g.st.R.QueryRow(`SELECT max(id) FROM backups`).Scan(&newest)
+			if l := g.lastTest(); l.State != "failed" || l.Backup != newest || l.Detail == "" {
 				t.Fatalf("%+v", l)
 			} else {
-				t.Logf("a damaged dump: %s", l.Detail)
+				t.Logf("a damaged dump: %s", l.Detail) // expected
 			}
 			ops.clean("after a failure")
 

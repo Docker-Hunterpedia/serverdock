@@ -231,6 +231,8 @@ func (a DBReadyArgs) Check() error {
 type DBReadyResult struct {
 	Ready  bool   `json:"ready"`
 	Detail string `json:"detail,omitempty"`
+	// Refused: the database answers and will not take the password; waiting does not help.
+	Refused bool `json:"refused,omitempty"`
 }
 
 // DBSetPasswordArgs sets the passwords inside an old volume to today's variables before it goes

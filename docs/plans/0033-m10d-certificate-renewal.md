@@ -82,7 +82,7 @@
      - It calls `renewIfDue` with the threshold waived; every other condition applies.
      - Refusals are 409s that name the condition:
        - "web1 is offline";
-       - "a deploy is running on web1";
+       - "a deploy or another operation is running on web1";
        - "web1's Docker identity changed: revoke it, or re-enroll it if you reinstalled or moved it";
        - "web1 connected 3 minutes ago: wait until it has been connected for 10 minutes";
        - "renewal is paused: a second connection for web1 was seen at <time> (see Needs attention)";

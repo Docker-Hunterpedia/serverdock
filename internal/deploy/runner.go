@@ -73,6 +73,9 @@ type RunnerConfig struct {
 	// DeleteSignal returns the channel a queued service delete closes for a running
 	// job (*jobs.Scheduler.DeleteSignal): a deploy in its drain stops waiting.
 	DeleteSignal func(job int64) <-chan struct{}
+	// CancelWork cancels the queued and running jobs of a service that a delete job takes
+	// along with its own (*jobs.Scheduler.CancelServiceWork).
+	CancelWork func(ctx context.Context, service int64) error
 	// LogRoot is DATA/deploy-logs: a service delete removes <LogRoot>/<service id>.
 	// Empty means no deploy logs are kept on this server.
 	LogRoot string

@@ -14,11 +14,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -26,9 +29,11 @@ import (
 
 // Engines.
 const (
-	Postgres = "postgres"
-	MySQL    = "mysql"
-	Redis    = "redis"
+	Postgres   = "postgres"
+	MySQL      = "mysql"
+	Redis      = "redis"
+	MongoDB    = "mongodb"
+	ClickHouse = "clickhouse"
 )
 
 // Template is how one engine runs. Images are pinned to an exact version; a new
@@ -53,8 +58,20 @@ var templates = map[string]Template{
 	MySQL: {Engine: MySQL, Image: "mysql:8.4.6", Port: 3306, DataDir: "/var/lib/mysql",
 		UserVar: "MYSQL_USER", PassVar: "MYSQL_PASSWORD", DBVar: "MYSQL_DATABASE", RootVar: "MYSQL_ROOT_PASSWORD", Scheme: "mysql", FixedUsr: "app"},
 	Redis: {Engine: Redis, Image: "redis:7.4.5-alpine", Port: 6379, DataDir: "/data", PassVar: "REDIS_PASSWORD", Scheme: "redis",
-		Command: []string{"redis-server", "--requirepass", "$(REDIS_PASSWORD)", "--appendonly", "no"}},
+		Command: deploy.RedisCommand},
+	// --auth is in the command because the image adds it only when both variables are set.
+	// The user is made in the admin database.
+	MongoDB: {Engine: MongoDB, Image: "mongo:8.0.40", Port: 27017, DataDir: "/data/db",
+		UserVar: "MONGO_INITDB_ROOT_USERNAME", PassVar: "MONGO_INITDB_ROOT_PASSWORD", Scheme: "mongodb", FixedUsr: "app",
+		Command: []string{"mongod", "--auth", "--wiredTigerCacheSizeGB", "0.25"}},
+	// No CLICKHOUSE_DB: with it the image starts a temporary server with the password on a
+	// command line. The database is made once the server answers (localops).
+	ClickHouse: {Engine: ClickHouse, Image: "clickhouse/clickhouse-server:26.8.73-alpine", Port: 9000, DataDir: "/var/lib/clickhouse",
+		UserVar: "CLICKHOUSE_USER", PassVar: "CLICKHOUSE_PASSWORD", Scheme: "clickhouse", FixedUsr: "app"},
 }
+
+// Engines are the engines that have a template.
+func Engines() []string { return slices.Sorted(maps.Keys(templates)) }
 
 // TemplateFor returns an engine's template.
 func TemplateFor(engine string) (Template, bool) { t, ok := templates[engine]; return t, ok }
@@ -65,8 +82,9 @@ var dbNameRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(
 type CreateIn struct {
 	Project string `json:"project"`
 	Name    string `json:"name" doc:"the service name, which is also the host name other services of the project connect to"`
-	Engine  string `json:"engine" doc:"postgres, mysql or redis"`
-	DBName  string `json:"db_name,omitempty" doc:"postgres and mysql: the database to create (default: app); a lowercase letter, then lowercase letters, digits and _ (31 at most)"`
+	Engine  string `json:"engine" doc:"postgres, mysql, redis, mongodb or clickhouse"`
+	DBName  string `json:"db_name,omitempty" doc:"postgres, mysql and mongodb: the database to create (default: app); a lowercase letter, then lowercase letters, digits and _ (31 at most)"`
+	Version string `json:"version,omitempty" doc:"empty for the version databases.list offers; 7.0 for mongodb where MongoDB 8 does not start"`
 	Deploy  bool   `json:"deploy,omitempty" doc:"queue the first deploy right away"`
 }
 
@@ -79,11 +97,21 @@ func (in CreateIn) Validate() error {
 		return fmt.Errorf("name: %w", err)
 	}
 	if _, ok := templates[in.Engine]; !ok {
-		return errors.New("engine must be postgres, mysql or redis")
+		return errors.New("engine must be postgres, mysql, redis, mongodb or clickhouse")
+	}
+	if in.Version != "" && (in.Engine != MongoDB || in.Version != mongo7Version) {
+		return errors.New("version: only 7.0 of mongodb can be chosen")
+	}
+	if in.Engine == ClickHouse && in.DBName != "" && in.DBName != "app" {
+		return errors.New("db_name: a clickhouse database is named app")
 	}
 	if in.DBName != "" {
 		if in.Engine == Redis {
 			return errors.New("db_name: redis has no named databases")
+		}
+		// MongoDB's own: users and the server's records live there.
+		if in.Engine == MongoDB && (in.DBName == "admin" || in.DBName == "config" || in.DBName == "local") {
+			return errors.New("db_name: admin, config and local are MongoDB's own")
 		}
 		if !dbNameRe().MatchString(in.DBName) {
 			return errors.New("db_name: a lowercase letter, then lowercase letters, digits and _ (31 at most)")
@@ -94,6 +122,7 @@ func (in CreateIn) Validate() error {
 
 // Out is one database.
 type Out struct {
+	Problem    string `json:"problem,omitempty" doc:"why this database cannot start on this server, such as MongoDB 8 on a kernel it does not run on"`
 	Service    string `json:"service" doc:"<project>/<service>"`
 	Engine     string `json:"engine"`
 	Image      string `json:"image"`
@@ -114,13 +143,16 @@ type Out struct {
 // ListOut is the output of databases.list.
 type ListOut struct {
 	Databases []Out `json:"databases"`
+	// Engines are the offers that depend on this server (plan 0042).
+	Engines []EngineOffer `json:"engines" doc:"MongoDB and ClickHouse as this server can have them, with the reason where it cannot"`
 }
 
 // CreateOut is the output of databases.create.
 type CreateOut struct {
-	Database Out    `json:"database"`
-	Job      int64  `json:"job,omitempty" doc:"the first deploy's job (with deploy: true)"`
-	Notice   string `json:"notice"`
+	Database Out      `json:"database"`
+	Job      int64    `json:"job,omitempty" doc:"the first deploy's job (with deploy: true)"`
+	Notice   string   `json:"notice"`
+	Warnings []string `json:"warnings,omitempty" doc:"what to know about this server, such as its memory"`
 }
 
 // Deps is what the actions need.
@@ -128,6 +160,7 @@ type Deps struct {
 	DB       *store.Store
 	Registry *actions.Registry // databases.create calls the service actions through it
 	Now      func() time.Time
+	Host     func() Host // nil: ThisHost
 }
 
 // Register registers databases.create and databases.list.
@@ -138,8 +171,11 @@ func Register(r *actions.Registry, d Deps) {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
+	if d.Host == nil {
+		d.Host = ThisHost
+	}
 	actions.Register(r, actions.Def[CreateIn, CreateOut]{
-		Name: "databases.create", Summary: "Create a Postgres, MySQL or Redis database as a service of a project: a pinned image, generated credentials stored as secret variables, one named volume, stop-first, no public port. Other services of the project reach it by its name. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied.",
+		Name: "databases.create", Summary: "Create a Postgres, MySQL, Redis, MongoDB or ClickHouse database as a service of a project: a pinned image, generated credentials stored as secret variables, one named volume, stop-first, no public port. Other services of the project reach it by its name. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in CreateIn) string { return in.Project + "/" + in.Name },
 		Execute: func(ctx context.Context, c actions.Call, in CreateIn) (CreateOut, error) { return d.create(ctx, c, in) },
 	})
@@ -170,6 +206,31 @@ func (d Deps) call(ctx context.Context, c actions.Call, name string, in any) (ac
 
 func (d Deps) create(ctx context.Context, c actions.Call, in CreateIn) (CreateOut, error) {
 	t := templates[in.Engine]
+	if in.Version == mongo7Version {
+		t.Image = mongo7.Image
+	}
+	// Before anything is made or pulled.
+	var server sql.NullString
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT server_name FROM projects WHERE name = ?`, in.Project).Scan(&server); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return CreateOut{}, err
+	}
+	if server.Valid {
+		return CreateOut{}, &actions.UserError{Kind: actions.ErrConflict, Msg: "databases can only be created on this server: backups do not work on another server yet"}
+	}
+	host := d.Host()
+	refused, warnings := host.offer(in.Engine, in.Version)
+	if refused == "" {
+		sum, warning, err := d.sumCheck(ctx, host, in.Engine)
+		if err != nil {
+			return CreateOut{}, err
+		}
+		if refused = sum; warning != "" {
+			warnings = append(warnings, warning)
+		}
+	}
+	if refused != "" {
+		return CreateOut{}, &actions.UserError{Kind: actions.ErrConflict, Msg: refused}
+	}
 	dbName := in.DBName
 	if dbName == "" && in.Engine != Redis {
 		dbName = "app"
@@ -195,7 +256,9 @@ func (d Deps) create(ctx context.Context, c actions.Call, in CreateIn) (CreateOu
 	}
 	ref := in.Project + "/" + in.Name
 	if _, err := d.call(ctx, c, "services.create", map[string]any{"project": in.Project, "name": in.Name, "image_ref": t.Image,
-		"strategy": "stop_first", "stop_grace_s": 30, "env": env}); err != nil {
+		"strategy": "stop_first", "stop_grace_s": 30, "env": env,
+		// A slow first start must not be removed in the middle: it leaves a half-made directory.
+		"health": map[string]any{"timeout_s": 600}}); err != nil {
 		return CreateOut{}, err
 	}
 	// From here on the service exists; a later failure says so.
@@ -210,8 +273,17 @@ func (d Deps) create(ctx context.Context, c actions.Call, in CreateIn) (CreateOu
 	if _, err := d.call(ctx, c, "services.set_volumes", map[string]any{"service": ref, "volumes": []any{map[string]any{"kind": "volume", "name": "data", "target": t.DataDir}}}); err != nil {
 		return fail("attaching its volume", err)
 	}
-	if _, err := d.call(ctx, c, "services.set_resources", map[string]any{"service": ref, "no_new_privileges": true}); err != nil {
-		return fail("setting no-new-privileges", err)
+	resources := map[string]any{"service": ref, "no_new_privileges": true}
+	if mb := MemoryLimitMB(in.Engine); mb > 0 {
+		resources["memory_mb"] = mb
+	}
+	if _, err := d.call(ctx, c, "services.set_resources", resources); err != nil {
+		return fail("setting no-new-privileges and the memory limit", err)
+	}
+	if files := deploy.DatabaseSettingsFiles(in.Engine); files != nil {
+		if _, err := d.call(ctx, c, "services.files_set", map[string]any{"service": ref, "base_version": 0, "files": files}); err != nil {
+			return fail("writing its settings", err)
+		}
 	}
 	user := t.FixedUsr
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
@@ -219,14 +291,15 @@ func (d Deps) create(ctx context.Context, c actions.Call, in CreateIn) (CreateOu
 		if err := tx.QueryRowContext(ctx, `SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, in.Project, in.Name).Scan(&id); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (?, ?, ?, ?, ?)`,
-			id, in.Engine, dbName, user, d.Now().UTC().Format(timeLayout))
+		version, known := ImageVersion(in.Engine, t.Image)
+		_, err := tx.ExecContext(ctx, `INSERT INTO databases(service_id, engine, db_name, db_user, engine_version, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			id, in.Engine, dbName, user, sql.NullString{String: version, Valid: known}, d.Now().UTC().Format(timeLayout))
 		return err
 	})
 	if err != nil {
 		return fail("recording it as a database", err)
 	}
-	out := CreateOut{Notice: "Created. Deploy it to start the database."}
+	out := CreateOut{Notice: "Created. Deploy it to start the database.", Warnings: warnings}
 	if in.Deploy {
 		res, err := d.call(ctx, c, "services.deploy", map[string]any{"service": ref})
 		if err != nil {
@@ -274,7 +347,8 @@ func (d Deps) list(ctx context.Context) (ListOut, error) {
 		return ListOut{}, err
 	}
 	defer rows.Close()
-	out := ListOut{Databases: []Out{}}
+	host := d.Host()
+	out := ListOut{Databases: []Out{}, Engines: d.engines()}
 	for rows.Next() {
 		var project, name string
 		var id int64
@@ -284,10 +358,17 @@ func (d Deps) list(ctx context.Context) (ListOut, error) {
 		}
 		o.LastBackupAt = last[id]
 		t := templates[o.Engine]
+		// The image names the version: MongoDB 7.0 starts on every kernel.
+		if v, _ := ImageVersion(MongoDB, o.Image); o.Engine == MongoDB && v != mongo7Version && checks.MongoDBKernel(host.Kernel) == checks.MongoKernelBroken {
+			o.Problem = checks.MongoDBKernelText(host.Kernel)
+		}
 		o.Service, o.Host, o.Port, o.PasswordIn = project+"/"+name, name, t.Port, t.PassVar
 		switch o.Engine {
 		case Redis:
 			o.URL = fmt.Sprintf("redis://:<password>@%s:%d", name, t.Port)
+		case MongoDB:
+			// The user is one of the admin database.
+			o.URL = fmt.Sprintf("mongodb://%s:<password>@%s:%d/%s?authSource=admin", o.User, name, t.Port, o.DBName)
 		default:
 			o.URL = fmt.Sprintf("%s://%s:<password>@%s:%d/%s", t.Scheme, o.User, name, t.Port, o.DBName)
 		}
