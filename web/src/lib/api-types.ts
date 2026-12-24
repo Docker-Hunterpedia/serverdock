@@ -6875,6 +6875,8 @@ export interface components {
                 /** @description pending, running, ok, failed or skipped */
                 state: string;
             }[];
+            /** @description while queued: the apps (<project>/<service>) whose deploys have to succeed first */
+            waits_for?: string[];
         };
         DeploysListInput: {
             /** @description how many deploys, newest first (1 to 200; default 50) */

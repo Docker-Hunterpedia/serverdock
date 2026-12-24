@@ -6929,6 +6929,13 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "waits_for": {
+            "description": "while queued: the apps (\u003cproject\u003e/\u003cservice\u003e) whose deploys have to succeed first",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
