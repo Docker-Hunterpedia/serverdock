@@ -63,3 +63,21 @@ func TestBootPassEndsVolumeRowsSoTheNextRestoreRuns(t *testing.T) {
 		t.Fatal(copies, spares, err)
 	}
 }
+
+// The copy an upgrade was making when ServerDock was stopped does not say "running" for ever.
+func TestBootPassEndsTheCopyOfACutOffUpgrade(t *testing.T) {
+	st := openStore(t)
+	mustExec(t, st, `INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`)
+	mustExec(t, st, `INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		VALUES (1, 1, 's', 'i', 'tcp', 60, 3, 'stop_first', 10, 10, 'x', 'x')`)
+	mustExec(t, st, `INSERT INTO jobs(id, kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, attempt, max_attempts, run_after, timeout_s, created_at, boot_id)
+		VALUES (1, ?, ?, 'running', 'user', '1', '{}', 'x', '{}', 1, 1, 'x', 60, 'x', 'old')`, jobs.KindDataDeploy, jobs.LockKey(1))
+	mustExec(t, st, `INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at) VALUES (1, 'p/s', 'postgres', 'pre_upgrade', 'running', 'k', 1, 'x')`)
+	if _, err := ResolveInterrupted(context.Background(), st, "new", time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := st.R.QueryRow(`SELECT count(*) FROM backups WHERE state = 'failed' AND finished_at IS NOT NULL`).Scan(&n); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+}
