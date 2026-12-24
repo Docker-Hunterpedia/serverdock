@@ -13,9 +13,14 @@ func onFD(c *net.TCPConn, f func(fd int)) {
 	}
 }
 
-// queued is what the kernel has not yet had acknowledged on c (SIOCOUTQ), 0 when unknown.
+// queued is what the kernel has not yet had acknowledged on c (SIOCOUTQ), 0 when unknown
+// and for a socket that was reset: it still reports the bytes it will never send.
 func queued(c *net.TCPConn) (n int) {
 	onFD(c, func(fd int) {
+		info, err := unix.GetsockoptTCPInfo(fd, unix.IPPROTO_TCP, unix.TCP_INFO)
+		if err == nil && info.State == unix.BPF_TCP_CLOSE {
+			return
+		}
 		if q, err := unix.IoctlGetInt(fd, unix.SIOCOUTQ); err == nil {
 			n = q
 		}
@@ -31,4 +36,10 @@ func acknowledged(c *net.TCPConn) (n uint64, known bool) {
 		}
 	})
 	return n, known
+}
+
+// openWindow lets c advertise a window up to n again: shrinking the receive buffer lowered
+// the limit, and raising the buffer alone does not.
+func openWindow(c *net.TCPConn, n int) {
+	onFD(c, func(fd int) { _ = unix.SetsockoptInt(fd, unix.IPPROTO_TCP, unix.TCP_WINDOW_CLAMP, n) })
 }

@@ -22,7 +22,7 @@ var (
 )
 
 const (
-	maxAppConns     = 500
+	maxAppConns     = 300 // with maxDBConns, what keeps the worst case under 150 MB (plan 0043)
 	maxDBConns      = 100 // counted on their own, so that busy app ports cannot block them
 	maxUDPClients   = 1024
 	handshakesPort  = 5
@@ -115,11 +115,10 @@ const (
 	refusedLimit
 	failedHandshake
 	failedDial
-	cutStalled
 	results
 )
 
-var resultNames = [results]string{"accepted", "address", "rate", "limit", "handshake", "dial", "stalled"}
+var resultNames = [results]string{"accepted", "address", "rate", "limit", "handshake", "dial"}
 
 // take counts a new connection or UDP client of an allowed address against every limit.
 // Manager.mu is held.

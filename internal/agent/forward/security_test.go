@@ -2,6 +2,9 @@ package forward
 
 import (
 	"bytes"
+	"context"
+	"crypto/tls"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -9,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -155,21 +159,20 @@ func TestACutLeavesNothingQueued(t *testing.T) {
 	}
 }
 
-// A finished connection stays counted until its last bytes have left, and then no longer
-// than the drain limit.
+// A finished connection stays counted until its last bytes have left, and is aborted only
+// after a time without progress.
 func TestAFinishedConnectionIsCountedUntilDrained(t *testing.T) {
-	msg := bytes.Repeat([]byte("x"), 300<<10)
+	msg := bytes.Repeat([]byte("x"), 24<<10) // fits the forwarder's buffer, not the reader's
 	g := newTarget(t, func(c *net.TCPConn) {
 		_, _ = c.Write(msg)
 		_ = c.CloseWrite()
 		_, _ = io.Copy(io.Discard, c)
 	})
 	m, port := rig(t, Options{}), freePort(t)
-	m.t.drain = 5 * time.Second
+	m.t.drain = 8 * time.Second
 	apply(t, m, Config{Forwards: []Forward{plain(port, g.addr, local)}})
 
-	// Not deaf: a window that was offered small stays slow, and this one reads after all.
-	c := open(t, port)
+	c := slowReader(t, port, 1)
 	_ = c.CloseWrite() // both sides have ended
 	time.Sleep(time.Second)
 	if s, _ := unsent(t, port); s == 0 || active(m) != 1 {
@@ -181,150 +184,283 @@ func TestAFinishedConnectionIsCountedUntilDrained(t *testing.T) {
 	}
 	eventually(t, "it to be given back", func() bool { return active(m) == 0 })
 
-	c = deaf(t, port)
+	c = slowReader(t, port, 1)
 	_ = c.CloseWrite()
 	began := time.Now()
-	eventually(t, "the drain limit", func() bool { return active(m) == 0 && time.Since(began) > 3*time.Second })
+	eventually(t, "the drain limit", func() bool { return active(m) == 0 && time.Since(began) > 6*time.Second })
 	if s, n := unsent(t, port); s != 0 {
 		t.Fatalf("after the limit %d sockets hold %d bytes", s, n)
 	}
 }
 
-// Writes that do not move are limited per address and in all, the longest first. A
-// connection with nothing to send and a slow download that moves are never cut.
-func TestStalledWritesAreLimited(t *testing.T) {
-	var readers sync.WaitGroup
-	t.Cleanup(readers.Wait) // runs after the connections are closed
-	sends := newTarget(t, func(c *net.TCPConn) {
-		b := make([]byte, 64<<10)
-		for {
-			if _, err := c.Write(b); err != nil {
-				return
-			}
-		}
-	})
-	quiet := newTarget(t, echo)
-	m, busy, idle := rig(t, Options{}), freePort(t), freePort(t)
-	apply(t, m, Config{Forwards: []Forward{plain(busy, sends.addr, local), plain(idle, quiet.addr, local)}})
-	from := func(host byte, port uint16) *net.TCPConn {
-		d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 4, 0, host)}}
-		c, err := d.Dial("tcp", "127.0.0.1:"+strconv.Itoa(int(port)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { c.Close() })
-		_ = c.SetDeadline(time.Now().Add(time.Minute))
-		return c.(*net.TCPConn)
-	}
-	of := func(port uint16) PortStats {
-		for _, s := range m.Stats() {
-			if s.Port == port {
-				return s
-			}
-		}
-		return PortStats{}
-	}
-
-	silent := from(9, idle)
-	if !works(silent) {
-		t.Fatal("not forwarded")
-	}
-	// Six slow downloads of one address: more than it may have stalled.
-	for range 6 {
-		c := from(1, busy)
-		readers.Go(func() {
-			b := make([]byte, 10<<10)
-			for {
-				if _, err := io.ReadFull(c, b); err != nil {
-					return
-				}
-				time.Sleep(100 * time.Millisecond) // 100 KB/s
-			}
-		})
-	}
-	time.Sleep(15 * time.Second) // three times the time a write may stand still
-	if s := of(busy); s.Active != 6 || s.Counts["stalled"] != 0 {
-		t.Fatalf("a moving download was cut: %d left, %v", s.Active, s.Counts)
-	}
-
-	// Readers of nothing: 4 of one address stay.
-	apply(t, m, Config{Forwards: []Forward{plain(idle, quiet.addr, local)}})
-	apply(t, m, Config{Forwards: []Forward{plain(busy, sends.addr, local), plain(idle, quiet.addr, local)}})
-	silent = from(9, idle)
-	for range 6 {
-		from(2, busy)
-	}
-	eventually(t, "the address's limit", func() bool { return of(busy).Active == stallsAddr })
-	// And 12 in all.
-	for host := byte(3); host <= 6; host++ {
-		for range 4 {
-			from(host, busy)
-		}
-	}
-	eventually(t, "the limit in all", func() bool { return of(busy).Active == stallsAll })
-	time.Sleep(8 * time.Second)
-	if n := of(busy).Active; n != stallsAll {
-		t.Fatal("held", n)
-	}
-	if !works(silent) {
-		t.Fatal("a connection with nothing to send was cut")
-	}
-}
-
-// A peer that reads a trickle is not moving.
-func TestATrickleCountsAsStalled(t *testing.T) {
-	var readers sync.WaitGroup
-	t.Cleanup(readers.Wait) // runs after the connections are closed
-	g := newTarget(t, func(c *net.TCPConn) {
-		b := make([]byte, 64<<10)
-		for {
-			if _, err := c.Write(b); err != nil {
-				return
-			}
-		}
-	})
-	m, port := rig(t, Options{}), freePort(t)
-	apply(t, m, Config{Forwards: []Forward{plain(port, g.addr, local)}})
-	// Small segments, so that each little read is acknowledged.
-	d := net.Dialer{Control: func(_, _ string, c syscall.RawConn) error {
+// slowReader connects from 127.4.0.host with a small window and small segments, so that
+// each little read is acknowledged.
+func slowReader(t *testing.T, port uint16, host byte) *net.TCPConn {
+	t.Helper()
+	d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 4, 0, host)}, Control: func(_, _ string, c syscall.RawConn) error {
 		return c.Control(func(fd uintptr) {
 			_ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, syscall.TCP_MAXSEG, 536)
 			_ = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 4<<10)
 		})
 	}}
-	for range 6 {
+	c, err := d.Dial("tcp", "127.0.0.1:"+strconv.Itoa(int(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	_ = c.SetDeadline(time.Now().Add(time.Minute))
+	return c.(*net.TCPConn)
+}
+
+// read takes perSecond bytes a second until the connection ends, and reports how many came.
+func read(c net.Conn, perSecond int) (n int) {
+	b := make([]byte, perSecond/10)
+	for {
+		got, err := io.ReadFull(c, b)
+		n += got
+		if err != nil {
+			return n
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// A target that never stops sending.
+func endless(t *testing.T) *target {
+	return newTarget(t, func(c *net.TCPConn) {
+		b := make([]byte, 64<<10)
+		for {
+			if _, err := c.Write(b); err != nil {
+				return
+			}
+		}
+	})
+}
+
+// clock moves on at each look, so that no address is ever over its rate.
+func clock() Options {
+	var n atomic.Int64
+	return Options{Now: func() time.Time { return time.Unix(1_000_000+n.Add(1), 0) }}
+}
+
+// Slow is not a fault: lines of 8 and 40 KB a second are kept, however many there are.
+func TestSlowReadersAreKept(t *testing.T) {
+	m, port := rig(t, Options{}), freePort(t)
+	var readers sync.WaitGroup
+	t.Cleanup(readers.Wait) // runs after the connections are closed
+	apply(t, m, Config{Forwards: []Forward{plain(port, endless(t).addr, local)}})
+	for i := range 12 {
+		c := open(t, port)
+		rate := []int{8 << 10, 40 << 10}[i%2]
+		readers.Go(func() { read(c, rate) })
+	}
+	time.Sleep(15 * time.Second)
+	if n := active(m); n != 12 {
+		t.Fatal("of 12 slow downloads are left", n)
+	}
+}
+
+// Strangers that read nothing cost a database client that pauses nothing.
+func TestAPausedDatabaseClientSurvivesStrangers(t *testing.T) {
+	msg := bytes.Repeat([]byte("row\n"), 1<<20)
+	g := newTarget(t, func(c *net.TCPConn) {
+		_, _ = c.Write(msg)
+		_ = c.CloseWrite()
+		_, _ = io.Copy(io.Discard, c)
+	})
+	m, db, app := rig(t, Options{}), freePort(t), freePort(t)
+	apply(t, m, Config{Forwards: []Forward{
+		{Proto: TCP, Port: db, Target: g.addr, Database: true, Allow: []netip.Prefix{one32},
+			Handshake: func(_ context.Context, c net.Conn) (net.Conn, error) { return c, nil }},
+		plain(app, endless(t).addr, local)}})
+	c := open(t, db)
+	if _, err := c.Write([]byte("select")); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 16 {
+		slowReader(t, app, byte(10+i/4))
+	}
+	time.Sleep(12 * time.Second) // it thinks
+	_ = c.SetDeadline(time.Now().Add(time.Minute))
+	_ = c.CloseWrite()
+	if got, err := io.ReadAll(c); err != nil || !bytes.Equal(got, msg) {
+		t.Fatal("the database client got", len(got), "of", len(msg), err)
+	}
+}
+
+// A client that has ended its side and reads slowly gets everything.
+func TestAHalfClosedSlowClientGetsEverything(t *testing.T) {
+	msg := bytes.Repeat([]byte("x"), 100<<10)
+	g := newTarget(t, func(c *net.TCPConn) {
+		_, _ = c.Write(msg)
+		_ = c.CloseWrite()
+		_, _ = io.Copy(io.Discard, c)
+	})
+	m, port := rig(t, Options{}), freePort(t)
+	m.t.drain = 2 * time.Second
+	apply(t, m, Config{Forwards: []Forward{plain(port, g.addr, local)}})
+	c := slowReader(t, port, 1)
+	_ = c.CloseWrite()
+	if n := read(c, 8<<10); n != len(msg) {
+		t.Fatal("got", n, "of", len(msg))
+	}
+}
+
+// held is what the kernel holds in the forwarder's own sockets: the queues of those on its
+// port and of those it dialled to the target.
+func held(t *testing.T, port uint16, to netip.AddrPort) (total int) {
+	t.Helper()
+	b, err := os.ReadFile("/proc/net/tcp")
+	if err != nil {
+		t.Skip("no /proc/net/tcp")
+	}
+	hex := func(p uint16) string { return fmt.Sprintf(":%04X", p) }
+	for line := range strings.Lines(string(b)) {
+		f := strings.Fields(line)
+		if len(f) < 5 || f[3] == "0A" || (!strings.HasSuffix(f[1], hex(port)) && !strings.HasSuffix(f[2], hex(to.Port()))) {
+			continue
+		}
+		tx, rx, _ := strings.Cut(f[4], ":")
+		for _, q := range []string{tx, rx} {
+			n, _ := strconv.ParseUint(q, 16, 64)
+			total += int(n)
+		}
+	}
+	return total
+}
+
+// 128 answers of 500 KB that nobody reads: what the forwarder's sockets hold is bounded by
+// their small buffers, and nobody is cut.
+func TestUnreadAnswersAreBounded(t *testing.T) {
+	answer := make([]byte, 500<<10)
+	g := newTarget(t, func(c *net.TCPConn) {
+		_, _ = c.Write(answer)
+		_, _ = io.Copy(io.Discard, c)
+	})
+	m, port := rig(t, clock()), freePort(t)
+	apply(t, m, Config{Forwards: []Forward{plain(port, g.addr, local)}})
+	for i := range 128 {
+		d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 5, 0, byte(1+i/32))}}
 		c, err := d.Dial("tcp", "127.0.0.1:"+strconv.Itoa(int(port)))
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { c.Close() })
-		readers.Go(func() {
-			b := make([]byte, 1<<10)
-			for {
-				if _, err := io.ReadFull(c, b); err != nil {
-					return
-				}
-				time.Sleep(500 * time.Millisecond) // 2 KB/s
-			}
-		})
 	}
-	eventually(t, "the address's limit", func() bool { return active(m) == stallsAddr })
+	time.Sleep(3 * time.Second)
+	n, kept := held(t, port, g.addr), active(m)
+	t.Logf("%d connections, %d KB queued in the forwarder's sockets", kept, n>>10)
+	if kept != 128 || n > 128*128<<10 {
+		t.Fatal(kept, "connections hold", n)
+	}
 }
 
-// Nothing is left that wakes up when there is no connection.
-func TestNoStalledStateWithoutConnections(t *testing.T) {
-	g := newTarget(t, echo)
-	m, port := rig(t, Options{}), freePort(t)
-	apply(t, m, Config{Forwards: []Forward{plain(port, g.addr, local)}})
-	c := open(t, port)
-	if !works(c) {
-		t.Fatal("not forwarded")
+// Fast connections take large buffers from one budget, an address only its share of it,
+// and give them back. The others go on with small ones.
+func TestFastConnectionsShareABudget(t *testing.T) {
+	m, down, up := rig(t, clock()), freePort(t), freePort(t)
+	sink := newTarget(t, func(c *net.TCPConn) { _, _ = io.Copy(io.Discard, c) })
+	apply(t, m, Config{Forwards: []Forward{plain(down, endless(t).addr, local), plain(up, sink.addr, local)}})
+	spent := func() (all, most int) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for _, n := range m.spentBy {
+			most = max(most, n)
+		}
+		return m.spent, most
 	}
-	c.Close()
-	eventually(t, "it to be given back", func() bool { return active(m) == 0 })
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if len(m.stalled) != 0 {
-		t.Error(len(m.stalled))
+	var clients sync.WaitGroup
+	var conns []net.Conn
+	var got atomic.Int64
+	start := func(port uint16, host byte, n int) {
+		for range n {
+			d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 6, 0, host)}}
+			c, err := d.Dial("tcp", "127.0.0.1:"+strconv.Itoa(int(port)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			conns = append(conns, c)
+			clients.Go(func() {
+				b := make([]byte, 32<<10)
+				for {
+					var n int
+					var err error
+					if port == up {
+						n, err = c.Write(b)
+					} else {
+						n, err = c.Read(b)
+					}
+					got.Add(int64(n))
+					if err != nil {
+						return
+					}
+				}
+			})
+		}
+	}
+	closeAll := func() {
+		for _, c := range conns {
+			c.Close()
+		}
+		conns = nil
+		clients.Wait()
+	}
+	t.Cleanup(closeAll)
+
+	start(up, 1, 1)
+	eventually(t, "an upload to take a large buffer", func() bool { all, _ := spent(); return all == growCost })
+	start(down, 1, 15)
+	eventually(t, "the address's share", func() bool { _, most := spent(); return most == budgetAddr })
+	for host := byte(2); host <= 6; host++ {
+		start(down, host, 12)
+	}
+	eventually(t, "the whole budget", func() bool { all, _ := spent(); return all == budgetAll })
+	time.Sleep(time.Second)
+	held := func() (n int) {
+		for _, s := range m.Stats() {
+			n += s.Active
+		}
+		return n
+	}
+	if all, most := spent(); all > budgetAll || most > budgetAddr || held() != len(conns) {
+		t.Fatal(all, most, held(), len(conns))
+	}
+	before := got.Load()
+	start(down, 7, 1) // nothing is left for it, and it is served
+	eventually(t, "data", func() bool { return got.Load() > before+1<<20 })
+	closeAll()
+	eventually(t, "the budget to come back", func() bool { all, _ := spent(); return all == 0 && held() == 0 })
+}
+
+// A small window must not be smaller than two segments: over loopback's 64 KB segments a TLS
+// upload would all but stop.
+func TestASmallConnectionKeepsMoving(t *testing.T) {
+	const size = 64 << 20
+	got := make(chan int64, 1)
+	g := newTarget(t, func(c *net.TCPConn) {
+		n, _ := io.Copy(io.Discard, c)
+		got <- n
+	})
+	cert := selfSigned(t)
+	m, port := rig(t, Options{}), freePort(t)
+	m.spent = budgetAll // nothing left to grow with
+	apply(t, m, Config{Forwards: []Forward{{Proto: TCP, Port: port, Target: g.addr, Database: true, Allow: []netip.Prefix{one32},
+		Handshake: func(ctx context.Context, c net.Conn) (net.Conn, error) {
+			s := tls.Server(c, &tls.Config{Certificates: []tls.Certificate{cert}})
+			return s, s.HandshakeContext(ctx)
+		}}}})
+	c := tls.Client(open(t, port), &tls.Config{InsecureSkipVerify: true})
+	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
+	b := make([]byte, 64<<10)
+	for range size / len(b) {
+		if _, err := c.Write(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if n := <-got; n != size {
+		t.Fatal("arrived", n)
 	}
 }

@@ -301,7 +301,7 @@ Off by default. The database is not restarted and its configuration is not chang
 | Unfinished handshakes | – | 5 per port, 2 per address |
 | UDP clients per port; per address | 256; 32 | – |
 
-- In all: 500 TCP connections of apps, 1,024 UDP clients, and **100 database connections counted on their own**, so busy app ports can't block them. **One deadline of 10 s** covers the time until TLS is done; dialing and every write have their own.
+- In all: 300 TCP connections of apps, 1,024 UDP clients, and **100 database connections counted on their own**, so busy app ports can't block them. **One deadline of 10 s** covers the time until TLS is done; dialing and every write have their own.
 - A database connection whose client sends nothing for 10 s after TLS is closed. One that talks but never signs in is held only by the limits above: seeing a sign-in would need a parser for each engine.
 - A UDP client is forgotten after 5 s if it never answered back, otherwise after 60 s of silence. Datagrams up to 4 KiB; larger ones are dropped and counted. An answer goes only to an address that sent something.
 - **Every goroutine of the forwarder recovers from a panic**, closes its connection and counts it. A bug there must not stop all sites.
@@ -581,33 +581,34 @@ States are text, never colour alone. A change is announced once, not once per co
 | One connection, one way: direct / forwarded / TLS ended here | 1,560 / 790 / 430 MB/s |
 | `forward` linked into a release binary, gzip: full / slim | +45 KB / +84 KB. The slim agent is not wired to it, so it gains nothing |
 
-**What the limits cost at most** (500 plain and 100 TLS connections, 1,024 UDP clients, a full address table):
+**Memory** (decided after two security reviews of D1: bound it by construction and cut nobody for being slow). Every connection has small socket buffers: 16 KB asked each way, which the kernel doubles, on the client side right after the accept and on the target side before connecting. A direction that moves 256 KB within 4 s takes a 512 KB buffer for that direction from a budget of **32 MB** for the process, at most **8 MB** of it for one address (IPv6: per /64); it gives it back when the connection closes. With the budget used up a connection stays small: slower, never cut. The segment size is capped at 8 KB, because a window below two segments stalls (loopback's segments are 64 KB). The app limit went from 500 to **300** to keep the worst case under 150 MB.
 
-| State | ServerDock's memory | The kernel's |
+**Worst case**, measured (`TestWorstCaseMemory`, `FORWARD_WORST=1`): 300 app and 100 database connections stalled both ways and the whole budget taken, on a loopback with MTU 1500.
+
+| Whose | Measured |
+|---|---|
+| The forwarder's sockets, both sides | 84 MB (54 MB without the budget) |
+| The forwarder's process (heap and stacks; includes a few MB of the test's own TLS clients) | 47 MB |
+| 1,024 UDP clients and a full address table, from the idle figures | about 11 MB |
+| **ServerDock's, in all** | **about 142 MB** |
+| The apps' own sockets on the same server, not ServerDock's | 358 MB. Any server in front of the app has this; a container's memory limit and `net.ipv4.tcp_mem` bound it |
+
+**Throughput over delay** (one connection, a delay link of TUN devices, Linux 6.18, load 50 to 70 on 4 cores):
+
+| | 50 ms down / up | 100 ms down / up |
 |---|---|---|
-| All idle | about 25 MB: 10.5 plain + 3.9 TLS + 10 UDP + 0.5 table | little |
-| Stalled TCP connections (at most 12 writes, see below) | about the idle figure: a 32 KB buffer for each direction blocked in a write | socket queues, about 60 MB, below |
+| Small (budget used up) | 0.99 / 0.35 MB/s | 0.50 / 0.25 MB/s |
+| With a large buffer | 16 / 11 MB/s | 7.6 / 3.4 MB/s |
 
-**Socket buffers and stalled writes** (decided after the security review of D1). The client side asks for 512 KB, set on the listener so that accepted connections have it from the start; the target side for 64 KB, set before connecting. The kernel doubles both and caps them at `net.core.rmem_max` and `wmem_max`. A low cap costs throughput over long distances, and that is **accepted**: the security review measured, at 50 ms, 15 MB/s down and 11 MB/s up, and 6.6 and 4.8 with the cap.
+Raising a receive buffer at run time also needs `TCP_WINDOW_CLAMP`; only 6.18 was measured, so on an older kernel an upload may stay at the small figure. The listener keeps the kernel's buffers: a small one would agree a window scale that cannot grow, and a large one let a client put 350 KB into a socket before the accept.
 
-A write that moves less than 32 KB in 5 s is **stalled** (about 6 KB/s; any byte would let a trickle reader stay uncounted). At most **4 per address** (IPv6: per /64) and **12 in all**, over all ports; beyond that the longest stalled one is cut. The watch sits below TLS. A connection with nothing to send is never stalled and never cut, so idle database connections stay. A 100 KB/s download is not cut (tested). The only timer is that of a write under way.
-
-Kernel TCP memory with 32 readers or writers that stall, on loopback, **counting all four sockets of each connection** (`/proc/net/sockstat`, `rmem_max` and `wmem_max` 4 MB):
-
-| 32 stalled connections | Without buffers and limit | Buffers only | Buffers and limit |
-|---|---|---|---|
-| One way | 253 MB, 32 held | 155 MB, 32 held | 62 to 64 MB, 12 held |
-| Both ways | 510 to 519 MB, 32 held | 294 MB, 32 held | 56 to 57 MB, 6 held (two writes each) |
-
-**Not covered:** data the kernel has accepted while no write is blocked (a peer that reads nothing and a target that then says nothing) is not stalled; only the buffer sizes and the connection counts bound it, about 1 MB a connection to the client. A finished connection stays counted until that data has left, at most 30 s, then it is reset; a cut connection is reset at once (linger 0).
-
-**UDP** has an address table of its own, whose entries are idle after their 1 s window, so forged senders cannot fill TCP's. Only the client's own datagrams keep it; an answer is sent outside the lock, tried once and dropped if it cannot go. **A target** must be in one of the container subnets the caller gives (`Config.Targets`) and is never a loopback, link-local or own address of the server.
+A finished connection stays counted until the kernel has sent what is queued; it is reset after 30 s **without progress**. A cut connection is reset at once (linger 0). **UDP** has an address table of its own, whose entries are idle after their 1 s window, so forged senders cannot fill TCP's. Only the client's own datagrams keep it; an answer is sent outside the lock, tried once and dropped if it cannot go. **A target** must be in one of the container subnets the caller gives (`Config.Targets`) and is never a loopback, link-local or own address of the server.
 
 **Established TCP connections have no write deadline and no `TCP_USER_TIMEOUT`.** A peer that reads nothing for a while is alive. `TCP_USER_TIMEOUT` was tried and rejected: on Linux 6.18 it also ends a connection whose peer answers every window probe, once the window has been closed that long (tcp(7) says the same). A peer that is gone is found by keepalive on both sides when idle (1 minute, then 8 probes 30 s apart: 5 minutes), and otherwise by the kernel's `tcp_retries2` limit: about 15 minutes with data under way, up to about 30 after a long pause. `TestDeadPeers` drops the packets in its own network namespace and needs root, so **CI may skip it**.
 
 **UDP answers leave from the address the client wrote to** (`IP_PKTINFO`, `IPV6_PKTINFO`; one socket per family). IPv6 is proven only in CI.
 
-- **Reason for the forwarder's memory:** a listener is the feature, and only an admin opens one. "Background work" gets one row: a goroutine per open port, connection and UDP client; the only timer is that of a write under way, so with no connection nothing wakes. The single-node ceiling (200 MB) and both worker limits stay.
+- **Reason for the forwarder's memory:** a listener is the feature, and only an admin opens one. "Background work" gets one row: a goroutine per open port, connection and UDP client, no timer. The single-node ceiling (200 MB) and both worker limits stay.
 - **Release binary: about +155 KB gzip** (A 35, B 5, C 30, D 65, E 8, actions 12), no new module. The slim agent gets only the name check, `pools`, the `NET_RAW` rule and E: about +6 KB.
 - **Panel JS: about +16 KB gzip**, all in lazy route chunks.
 
@@ -697,7 +698,7 @@ Each is one session and ends with its tests green.
 
 **Browser (Playwright with axe, all layouts):** processes with a limit error; log picker; rollback warning; new static site; opening and closing ports, one that fails, one held; database access from off to on with a code; a member sees none of it.
 
-**By hand on a 1 GB VPS:** 2 replicas and a worker deployed blue-green with memory watched; idle memory with nothing used (must equal today), then with a static site, 5 TCP ports and a UDP port, then under 500 app and 100 database connections; a database reached from another network, with `ufw` on; IPv6 at a provider with router advertisements, the server's own IPv6 checked an hour later.
+**By hand on a 1 GB VPS:** 2 replicas and a worker deployed blue-green with memory watched; idle memory with nothing used (must equal today), then with a static site, 5 TCP ports and a UDP port, then under 300 app and 100 database connections; a database reached from another network, with `ufw` on; IPv6 at a provider with router advertisements, the server's own IPv6 checked an hour later.
 
 ## Reviews required
 

@@ -4,13 +4,18 @@ package forward
 
 import "syscall"
 
-// buffers sets both socket buffers before the socket listens or connects.
-func buffers(size int) func(string, string, syscall.RawConn) error {
+// options sets the segment cap, and with a buffer size both socket buffers, before the
+// socket listens or connects.
+func options(buffer int) func(string, string, syscall.RawConn) error {
 	return func(_, _ string, c syscall.RawConn) error {
 		var err error
 		if cerr := c.Control(func(fd uintptr) {
-			if err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, size); err == nil {
-				err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_SNDBUF, size)
+			err = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, syscall.TCP_MAXSEG, segment)
+			if err == nil && buffer > 0 {
+				err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, buffer)
+			}
+			if err == nil && buffer > 0 {
+				err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_SNDBUF, buffer)
 			}
 		}); cerr != nil {
 			return cerr

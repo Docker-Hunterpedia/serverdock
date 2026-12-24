@@ -3,8 +3,8 @@
 // that hold before anything is read or dialled. It parses no visitor bytes itself: a
 // database port's TLS is the Handshake its Forward brings.
 //
-// One goroutine per open port, per direction of a connection and per UDP client. The only
-// timer is that of a write under way (stall.go): with no connection nothing wakes up.
+// One goroutine per open port, per direction of a connection and per UDP client, and no
+// timer: with no connection nothing wakes up.
 //
 // An established TCP connection has no write deadline and no TCP_USER_TIMEOUT: a peer that
 // reads nothing for a while (a database client working through a result) is alive, and both
@@ -106,8 +106,7 @@ type timeouts struct {
 	dial       time.Duration
 	udpNew     time.Duration // a UDP client that never answered back
 	udpSilence time.Duration // one that did
-	stall      time.Duration // a write blocked this long without progress is stalled
-	drain      time.Duration // how long a finished connection's last bytes may take
+	drain      time.Duration // how long a finished connection's last bytes may stand still
 	// keepalive finds an idle peer that is gone, on both sides of a connection.
 	keepalive net.KeepAliveConfig
 }
@@ -115,7 +114,7 @@ type timeouts struct {
 var defaultTimeouts = timeouts{
 	handshake: 10 * time.Second, firstByte: 10 * time.Second, dial: 10 * time.Second,
 	udpNew: 5 * time.Second, udpSilence: time.Minute,
-	stall: 5 * time.Second, drain: 30 * time.Second,
+	drain: 30 * time.Second,
 	// Gone after 1 minute of silence and 8 probes 30 s apart: 5 minutes.
 	keepalive: net.KeepAliveConfig{Enable: true, Idle: time.Minute, Interval: 30 * time.Second, Count: 8},
 }
@@ -135,7 +134,8 @@ type Manager struct {
 	// UDP has a table of its own: its senders can be forged, and must not push TCP's
 	// addresses into the shared entry.
 	table, udpTable addrTable
-	stalled         map[*watched]time.Time // the writes under way that move nothing, since when
+	spent           int                // of the buffer budget (budget.go)
+	spentBy         map[netip.Addr]int // of it, by address
 	// Counted over all ports.
 	appConns, dbConns, udpClients int
 	closed                        bool
@@ -177,7 +177,7 @@ func New(opt Options) *Manager {
 		opt.OwnAddrs = interfaceAddrs
 	}
 	return &Manager{opt: opt, t: defaultTimeouts, ports: map[portKey]*port{}, send: (*datagramConn).reply,
-		udpTable: addrTable{quiet: time.Second}, table: addrTable{quiet: time.Minute}, stalled: map[*watched]time.Time{}}
+		udpTable: addrTable{quiet: time.Second}, table: addrTable{quiet: time.Minute}, spentBy: map[netip.Addr]int{}}
 }
 
 func interfaceAddrs() ([]netip.Addr, error) {
@@ -360,9 +360,8 @@ func (m *Manager) open(p *port) {
 	var err error
 	if p.f.Proto == TCP {
 		var ln net.Listener
-		// Accepted connections take the listener's buffers; set after the accept, they
-		// would be set too late for the window that was offered.
-		lc := net.ListenConfig{KeepAliveConfig: m.t.keepalive, Control: buffers(clientBuffer)}
+		// The listener keeps the kernel's buffers (budget.go).
+		lc := net.ListenConfig{KeepAliveConfig: m.t.keepalive, Control: options(0)}
 		if ln, err = lc.Listen(context.Background(), "tcp", net.JoinHostPort(m.opt.Host, strconv.Itoa(int(p.f.Port)))); err == nil {
 			p.ln, p.gone = ln, false
 			m.wg.Add(1)

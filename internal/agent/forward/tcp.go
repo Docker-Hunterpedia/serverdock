@@ -14,14 +14,14 @@ import (
 // A direction of a connection waits with a small buffer and takes a large one only while
 // data flows, so an idle connection holds little.
 const (
-	smallBuffer = 2 << 10
-	largeBuffer = 32 << 10
+	idleRead = 2 << 10
+	busyRead = 32 << 10
 )
 
-var largeBuffers = sync.Pool{New: func() any { return new([largeBuffer]byte) }}
+var busyReads = sync.Pool{New: func() any { return new([busyRead]byte) }}
 
 // conn is one accepted connection. peer, raw, cancel and ticket are set before it is
-// shared; up and dead are under Manager.mu.
+// shared; up, dead and took are under Manager.mu.
 type conn struct {
 	peer   netip.Addr
 	raw    *net.TCPConn
@@ -29,6 +29,7 @@ type conn struct {
 	ticket ticket
 	up     *net.TCPConn
 	dead   bool
+	took   int // of the buffer budget
 }
 
 // cut ends both sides at once: what the kernel still holds for them is thrown away (linger
@@ -84,6 +85,7 @@ func (m *Manager) admit(p *port, ln net.Listener, nc net.Conn) {
 	if !ok {
 		return
 	}
+	shrink(tcp)
 	var peer netip.Addr
 	if a, ok := nc.RemoteAddr().(*net.TCPAddr); ok {
 		peer = a.AddrPort().Addr().Unmap().WithZone("")
@@ -145,19 +147,29 @@ func (m *Manager) finish(ctx context.Context, p *port, c *conn) {
 	delete(p.conns, c)
 	m.give(&c.ticket)
 	c.close()
+	m.giveBack(c) // after the close, which frees the memory
 }
 
 // drain holds a finished connection, counted, until the kernel has nothing left to send on
-// either side, at most timeouts.drain; after that it is aborted. A closed socket would keep
-// its queue for minutes where no limit sees it.
+// either side; after timeouts.drain without progress it is aborted. A closed socket would
+// keep its queue for minutes where no limit sees it.
 func (m *Manager) drain(ctx context.Context, c *conn) {
 	socks := m.sockets(c)
 	for _, s := range socks {
 		_ = s.CloseWrite() // the end of data follows what is queued
 	}
+	var last uint64
 	end := time.Now().Add(m.t.drain)
 	for wait := 5 * time.Millisecond; ctx.Err() == nil && slices.ContainsFunc(socks, func(s *net.TCPConn) bool { return queued(s) > 0 }); wait = min(2*wait, time.Second) {
-		if !time.Now().Before(end) {
+		var acked uint64
+		for _, s := range socks {
+			n, _ := acknowledged(s)
+			acked += n
+		}
+		switch {
+		case acked != last:
+			last, end = acked, time.Now().Add(m.t.drain)
+		case !time.Now().Before(end):
 			for _, s := range socks {
 				abort(s)
 			}
@@ -202,8 +214,7 @@ func (m *Manager) serve(ctx context.Context, p *port, c *conn, f Forward) {
 	defer m.finish(ctx, p, c)
 	defer m.recovered(p)
 
-	// Below TLS: what is watched is what waits for the peer.
-	var client net.Conn = m.watch(p, c, c.raw)
+	var client net.Conn = c.raw
 	if f.Database {
 		if err := client.SetDeadline(time.Now().Add(m.t.handshake)); err != nil {
 			return
@@ -223,7 +234,7 @@ func (m *Manager) serve(ctx context.Context, p *port, c *conn, f Forward) {
 	}
 
 	dctx, done := context.WithTimeout(ctx, m.t.dial)
-	d := net.Dialer{KeepAliveConfig: m.t.keepalive, Control: buffers(targetBuffer)}
+	d := net.Dialer{KeepAliveConfig: m.t.keepalive, Control: options(smallBuffer)}
 	up, err := d.DialContext(dctx, "tcp", f.Target.String())
 	done()
 	if err != nil {
@@ -240,19 +251,19 @@ func (m *Manager) serve(ctx context.Context, p *port, c *conn, f Forward) {
 	if f.Database {
 		first = m.t.firstByte
 	}
-	m.relay(p, client, m.watch(p, c, tcp), first)
+	m.relay(p, c, client, tcp, first)
 }
 
 // relay copies both ways until both have ended. One side's end of data is passed on as an
 // end of writing, and the other direction goes on; an error ends both. Nothing is closed
 // here: finish does, after the last bytes have left.
-func (m *Manager) relay(p *port, client, up net.Conn, first time.Duration) {
+func (m *Manager) relay(p *port, c *conn, client, up net.Conn, first time.Duration) {
 	stop := func() {
 		_ = client.SetDeadline(time.Unix(1, 0))
 		_ = up.SetDeadline(time.Unix(1, 0))
 	}
 	var wg sync.WaitGroup
-	one := func(dst, src net.Conn, first time.Duration) {
+	one := func(dst, src net.Conn, g *pace, first time.Duration) {
 		defer m.recovered(p)
 		ok := false
 		defer func() {
@@ -260,31 +271,31 @@ func (m *Manager) relay(p *port, client, up net.Conn, first time.Duration) {
 				stop()
 			}
 		}()
-		if err := m.copy(dst, src, first); !errors.Is(err, io.EOF) {
+		if err := m.copy(dst, src, g, first); !errors.Is(err, io.EOF) {
 			return
 		}
 		if w, can := dst.(interface{ CloseWrite() error }); can {
 			ok = w.CloseWrite() == nil
 		}
 	}
-	wg.Go(func() { one(client, up, 0) })
-	one(up, client, first)
+	wg.Go(func() { one(client, up, &pace{m: m, c: c}, 0) })
+	one(up, client, &pace{m: m, c: c, upload: true}, first)
 	wg.Wait()
 }
 
 // copy moves bytes from src to dst until a read or a write fails. first, when set, is how
 // long src may take for its first byte.
-func (m *Manager) copy(dst, src net.Conn, first time.Duration) error {
+func (m *Manager) copy(dst, src net.Conn, g *pace, first time.Duration) error {
 	if first > 0 {
 		if err := src.SetReadDeadline(time.Now().Add(first)); err != nil {
 			return err
 		}
 	}
-	small := make([]byte, smallBuffer)
-	var large *[largeBuffer]byte
+	small := make([]byte, idleRead)
+	var large *[busyRead]byte
 	defer func() {
 		if large != nil {
-			largeBuffers.Put(large)
+			busyReads.Put(large)
 		}
 	}()
 	buf := small
@@ -300,16 +311,17 @@ func (m *Manager) copy(dst, src net.Conn, first time.Duration) error {
 			if _, err := dst.Write(buf[:n]); err != nil {
 				return err
 			}
+			g.add(n)
 		}
 		if err != nil {
 			return err
 		}
 		switch {
 		case large == nil && n == len(small):
-			large = largeBuffers.Get().(*[largeBuffer]byte)
+			large = busyReads.Get().(*[busyRead]byte)
 			buf = large[:]
 		case large != nil && n < len(small):
-			largeBuffers.Put(large)
+			busyReads.Put(large)
 			large, buf = nil, small
 		}
 	}
