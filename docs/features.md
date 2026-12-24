@@ -202,7 +202,7 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | Readable container names (`sd-<project>-<service>`) | P1 | Coolify #3569 |
 | API/MCP token expiry + last-used | P1 | security |
 | **IPv6**: Caddy, AAAA checks in diagnostics | P1 | Coolify #2484 |
-| IPv6 for container networks; v6-only agents | P2 | Coolify #2484. Moved from P1 by the maintainer 2026-12-10 (ingress over IPv6 is built in M4a) |
+| IPv6 for container networks (**built, off by default, plan 0043**; [guide](guides/ipv6-for-apps.md)); v6-only agents (open) | P2 | Coolify #2484. Moved from P1 by the maintainer 2026-12-10 (ingress over IPv6 is built in M4a) |
 | `serverdock uninstall` (keep apps or remove all, dry-run first); `start/stop/status` | P1 | trust; Dokploy #1689 |
 | `serverdock doctor --bundle` (redacted support archive); docs site; empty-state hints; in-UI docs links | P1 | onboarding complaints |
 | Docker API version negotiation, published supported Docker range, warning when the host Docker version changes; Docker RC in CI | P1 | Docker 29 broke Portainer (#12925, 327) |
@@ -213,13 +213,13 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | **Adopt existing Compose stacks/containers**; import `.env` files (**import built, plan 0037**) | P2 | Portainer #1857, Komodo #377 |
 | Config files edited in the panel and written into the container before it starts (**built, plan 0038**); Compose with repo-relative files (policy-checked) | P2 | Portainer #6390 |
 | **One-off run commands** (`serverdock app run shop/web -- cmd`) in a fresh container, audited — **built, plan 0038** | P2 | Heroku |
-| **Release phase**: migrations run once on the new image before handover; failure aborts; rollback warns if the schema is ahead | P2 | Heroku |
+| **Release phase**: migrations run once on the new image before handover; failure aborts; rollback warns if the schema is ahead (**built, plan 0043**; the panel's warning is open; [guide](guides/migrations.md)) | P2 | Heroku |
 | **Static sites served by Caddy** (no container), SPA fallback, atomic switch | P2 | CapRover #905; Netlify/Vercel |
 | **TCP/UDP exposure**; external DB access with TLS + IP allowlist (off by default) | P2 | Coolify #3976; Railway |
 | Promote staging → prod (the same image), clone a project — **built, plan 0038** | P2 | Heroku pipelines |
 | Preview lifecycle: auto-delete on PR close/TTL, per-server cap, DB seed per preview, previews from CI images, fork PRs need approval | P2 | Dokploy #2462, #2386 |
-| DB major-version upgrade (guided, old volume kept); optional PgBouncer | P2 | pg_upgrade |
-| Backup targets: local disk, SFTP | P2 | Dokploy #416 |
+| DB major-version upgrade (guided, old volume kept; in review); optional PgBouncer (**built, plan 0042**; [guide](guides/databases.md#connection-pooler-for-postgres)) | P2 | pg_upgrade |
+| Backup targets: local disk, SFTP (**built, plan 0042**; [guide](guides/volume-backups.md)) | P2 | Dokploy #416 |
 | Build for the target server's CPU architecture; templates tested on arm64 | P2 | Hetzner CAX, Oracle free tier |
 | Master key re-key; agent cert renewal/revocation; server decommission | P2 | security |
 | Bring-your-own TLS certificate (uploaded chain + key, e.g. a Cloudflare Origin CA certificate for "Full (strict)"). **Stored certificates (plan 0027, [ADR 0026](decisions/0026-stored-certificates.md)):** upload once under Settings › Certificates, then any domain whose names (a wildcard covers one label) the certificate covers can choose it; Replace switches every domain at once, Delete is refused while in use, one expiry alert per certificate | **P1** | Dokploy; pulled forward into M4a by the maintainer 2026-12-01 ([plan 0006](plans/0006-m4a-domains-https.md)); stored certificates 2026-12-11 ([plan 0027](plans/0027-settings-home-and-certificates.md)) |

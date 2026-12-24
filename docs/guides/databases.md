@@ -41,3 +41,19 @@ These files cannot be changed. After a lost master key, save the service's confi
 `backups.run` with an API token queues a backup, so a job can back up before every deploy. A token is refused while a backup that a token asked for is already waiting or running for that database, and for 10 minutes after the last one it asked for, a failed one counted. These backups show the kind `token` and are kept apart from the scheduled and manual ones: the database's "keep" number applies to them on their own, so a job can never push out the others.
 
 Copies of a volume work the same way, 10 minutes apart, with two more limits. A token may only copy a volume that has a schedule, in the schedule's mode. A copy that stops the app is one attempt per volume in 6 hours, a failed one included, because each stops the app.
+
+## Connection pooler for Postgres
+
+For apps that open many connections. A pooler (PgBouncer) lets many client connections share a few to Postgres. It is off until you switch it on: open the database, then **Connection pooler**. It runs as a second small service in the same project, with a memory limit of 64 MB; it used 10 to 20 MB in our measurements.
+
+The card shows a **direct** and a **pooled** address. Only the host differs. ServerDock never changes your apps' variables, so put the pooled address into an app yourself, and **use the direct one for migrations**.
+
+| Setting | Default | Range |
+|---|---|---|
+| Client connections | 200 | 10 to 2,000 |
+| Connections to Postgres | 10 | 1 to 50, at most a third of what the database allows |
+
+- **In transaction mode** (the default), `LISTEN`, session `SET`, session advisory locks and temporary tables do not work through the pooler; prepared statements do. Use session mode or the direct address for them.
+- **After a change of the database's password,** choose **Update pooler**. Until then the old password still signs in through the pooler. The update first checks the new password against the database.
+- The pooler has no public port, and only its card changes what it runs.
+- Deleting the database deletes its pooler too.

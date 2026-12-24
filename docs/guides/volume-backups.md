@@ -1,0 +1,104 @@
+# Volume backups and backup targets
+
+A volume holds the files an app keeps: uploads, pictures, a SQLite file. ServerDock can copy it on a schedule, encrypted, and restore it beside the one in use.
+
+Volumes of apps on **this** server only, for now. The page says "Not backed up" for an app on another server.
+
+**Tested against local folders, a real SSH server and a stand-in for S3.** Not yet tried against a real S3 service with volumes.
+
+## Where the copies go
+
+**Settings > Backups > Storage** holds up to 8 targets. One is the default; each schedule may name another. ServerDock's own state backups have their own choice.
+
+| Kind | What to know |
+|---|---|
+| **S3** | Any S3 service. Up to 160 GB per copy |
+| **A folder on this server** | Works without any setup. The copy is lost together with the server or its disk |
+| **SFTP** | A folder on a machine you reach over SSH |
+
+- A target's place cannot be changed once a copy is in it, only its credentials. For a new place, add a new target.
+- Removing a target deletes no copy. The message says how many copies you can no longer reach.
+- "Copies to keep" counts for each target on its own. After moving to another target, the old one keeps its copies.
+- A target needs room for one more copy than you keep: an old copy goes only after the new one was read back.
+
+### Another disk of this server
+
+The panel cannot choose any folder it likes. Allow a directory on the server first:
+
+1. Mount the disk and make a directory that belongs to ServerDock:
+
+   ```
+   sudo install -d -o serverdock -g serverdock -m 0700 /mnt/backup/serverdock
+   ```
+
+2. Add the option to `/etc/serverdock/server.env`. Keep the options that are there; none may contain a space:
+
+   ```
+   SERVERDOCK_FLAGS=--backup-root /mnt/backup/serverdock
+   ```
+
+3. Let the service write there:
+
+   ```
+   sudo systemctl edit serverdock
+   ```
+
+   ```
+   [Service]
+   ReadWritePaths=/mnt/backup/serverdock
+   ```
+
+4. `sudo systemctl restart serverdock`. Your apps keep running.
+
+A backup folder and a folder allowed with `--bind-root` may not contain each other.
+
+**If the disk is not mounted,** ServerDock finds its marker file missing. It then writes nothing, deletes nothing and calls no copy lost.
+
+### SFTP
+
+1. Enter the host, port, user and folder, and choose **Connect**. ServerDock reads the server's key and hangs up without signing in.
+2. **Compare the fingerprint** with the one your provider publishes, or run `ssh-keygen -lf` on the server's host key file. If the key ever changes, every backup stops and nothing is sent.
+3. Sign in with an SSH key that ServerDock makes (recommended) or a password. Add the public half it shows to `authorized_keys` on the other machine, as it is: the line allows file transfer only.
+
+## Copy a volume
+
+Open the service, then **Settings > Volume backups**. You choose what happens while the volume is read:
+
+| | Choose it for | What it costs |
+|---|---|---|
+| **Stop the app** | Anything where files belong together, such as a SQLite file | The app is down while the volume is read and sent. The page shows how long the last copy took |
+| **Keep it running** | Uploads and pictures | No downtime. Files that change during the copy may be missing or damaged in it |
+
+For a database, use its own backups under **Databases**. Its volume cannot be copied while it runs.
+
+- **While a copy stops the app,** scheduled jobs and one-off commands of that app wait.
+- **A copy that hits a limit pauses its schedule** and alerts you, so one volume that is too big costs you one outage and not one every night. The limits are 30 minutes for a stop (you can set 1 to 360), 6 hours otherwise, and 100 GB or 5 million files for each volume.
+- **A copy less than half as large as before** raises an alert. No older copy is deleted until you choose **Accept the new size** or a later copy is back at the old size.
+
+**"Verified" means** that ServerDock read the whole copy back and that it matches what was read from the volume. It does not prove that your app can use the files.
+
+### Something else writes to the volume
+
+**Stop the app** is refused while another running container can write to the volume, directly or through a writable folder mount of it. ServerDock looks before and after reading.
+
+It does not see every way to write. Stop these yourself:
+
+- a program on the server itself, or a container that mounts a folder **above** the volume (backup and monitoring tools often do);
+- a container that reaches the folder through a symbolic link, or through another volume whose driver options point at it;
+- a container that starts and ends while the copy runs.
+
+Volumes made with driver options are not copied at all. ServerDock's own never have any.
+
+## Restore
+
+1. Choose a copy, then **Restore into a new volume**. The app keeps running on its present one, and nothing is overwritten. The new volume is read back and compared.
+2. Choose **Switch to it**. ServerDock deploys the running version with the restored volume. If the app does not become healthy, it goes back by itself.
+3. The old volume is **kept**. Switch back the same way. Changes since the switch stay in the other volume.
+
+ServerDock never deletes a kept volume by itself. The page lists each with its size and age, and you remove one by typing its name.
+
+The volume of a database cannot be switched this way yet: restore a database from its own backup.
+
+## Copies asked for by a CI job
+
+An API token may ask for a copy of a volume that has a schedule. See [Managed databases](databases.md#backups-from-ci-api-tokens) for the limits.

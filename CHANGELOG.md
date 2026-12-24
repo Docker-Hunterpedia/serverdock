@@ -23,6 +23,16 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Changed
 - **`serverdock state restore` signs everyone out,** revokes every API token, cancels queued jobs, deletes open invitations and clears unused server enrolment tokens. It then lists who can sign in and which servers are enrolled. Passwords, two-factor setups, recovery codes and stored secrets are those of the backup's date: make later changes again. People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts.
 
+### Volume backups and databases (plan 0042)
+- **Volume backups.** Copy an app's volume on a schedule or by hand, encrypted and read back. You choose whether the app stops meanwhile. A restore fills a new volume beside the one in use; you switch to it, and back. For apps on this server only, for now. [Guide](docs/guides/volume-backups.md).
+- **Backups to a folder on this server or over SFTP,** besides S3, with up to 8 targets. A folder on another disk has to be allowed on the server with `--backup-root`.
+- **A connection pooler for Postgres** (PgBouncer), off until you switch it on. [Guide](docs/guides/databases.md#connection-pooler-for-postgres).
+- **Backups asked for with an API token** have their own "keep" number and never push out scheduled or manual ones. A token may ask 10 minutes apart; a volume copy that stops the app, once in 6 hours.
+
+### App shapes (plan 0043)
+- **Migrations are safer.** Once the command before a deploy has started, a failed deploy is not tried again by itself, two such commands never run at the same time, and `serverdock app rollback` warns when a later version may have changed the database. [Guide](docs/guides/migrations.md).
+- **IPv6 for apps that call out,** off until you start ServerDock or an agent with `--app-ipv6=on`. Needs Docker 27 or later. [Guide](docs/guides/ipv6-for-apps.md).
+
 ### Cloudflare DNS, wildcards and tunnel (plan 0041)
 Not yet tried against a real Cloudflare account.
 - **Add a Cloudflare zone** with a token limited to it, stored encrypted. ServerDock creates, fixes and removes the records of your domains, and only the ones it made. After a restore nothing changes at Cloudflare until you confirm the machine. [Guide](docs/guides/dns-cloudflare.md).
@@ -46,6 +56,7 @@ Not yet tried against a real Cloudflare account.
 - **People.** Invite a member with a one-time link, change roles, sign a person out, remove them. A member deploys and runs the apps that exist and sees only what they may do. Deploys, recent activity and change requests show who did it. [Guide](docs/guides/people.md).
 
 ### Upgrade notes
+- **Containers of apps no longer have the right to send raw network packets (`NET_RAW`).** It takes effect at each app's next deploy. `ping` then stops working in some images, for example Ubuntu's.
 - **Databases:** variables of the image that can open a database or replace its password (such as `POSTGRES_HOST_AUTH_METHOD=trust` or a `*_FILE` variable) are refused, and the command of a database cannot be changed. A database that has one keeps running; its next deploy says which to remove. [Managed databases](docs/guides/databases.md) has the list.
 - **API tokens with write scope can no longer build a service that uses a folder of the server (bind mount).** A signed-in administrator or the service's webhook still can.
 - **A write token, like a member, cannot roll back to another container port when the service has a domain.** Until now only a public port counted. It can now promote a build between environments of one project.
