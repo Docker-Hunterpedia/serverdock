@@ -30,7 +30,7 @@ export async function rollbackSpec(ref: string, target: { number: number; image_
 	]);
 	const lines = [
 		`Starts a new deploy that runs the image of deploy #${n} (${target.image_ref ?? 'unknown'}) with the settings it had then. The deploy history keeps every deploy; this one is added as a new rollback.`,
-		rollbackConsequence(target.strategy || fallbackStrategy, n),
+		today && 'static' in today && today.static ? 'The site serves as it does now until the files of that version are published.' : rollbackConsequence(target.strategy || fallbackStrategy, n),
 		'Only deploys that were once live can be rolled back to. If the image is no longer on this server, the rollback fails and the live version keeps serving.'
 	];
 	const warnings: string[] = [];

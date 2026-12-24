@@ -27,7 +27,8 @@
 		sharesPanelText,
 		strategyConsequence,
 		strategyWord,
-		type QueuedDeploy
+		type QueuedDeploy,
+		type Service
 	} from '../../../../../../lib/services';
 	import { absolute } from '../../../../../../lib/time';
 	import { METRICS_TEXT, getServer, refusalText, serverPath } from '../../../../../../lib/servers';
@@ -120,7 +121,8 @@
 		['settings', 'Settings']
 	];
 	// Settings holds nothing a member may use.
-	const sections = $derived(SECTIONS.filter(([key]) => key !== 'settings' || isAdmin()));
+	// A static site has no output to follow; only one built from an image can have commands around a deploy.
+	const sections = $derived(SECTIONS.filter(([key]) => (key !== 'settings' || isAdmin()) && !(svc?.static && (key === 'logs' || (key === 'jobs' && !svc.static.dir.startsWith('/'))))));
 	/** A member beside a folder of the server: only Redeploy and Restart (plan 0039). */
 	const folder = $derived(!isAdmin() && usesServerFolder(svc));
 	const section = $derived(page.route.id?.split('/(service)')[1]?.slice(1) ?? '');
@@ -138,6 +140,8 @@
 		getServer(server, c.signal).then((d) => (lastSeen = d.last_seen_at), () => {});
 		return () => c.abort();
 	});
+
+	const consequence = (s: Service) => (s.static ? 'The old files keep being served until the new ones are ready.' : strategyConsequence(s.strategy));
 
 	/** Runs one action: the label is spoken while it runs; the result is said only if this service is still the page. */
 	async function act<T>(ref: string, label: string, fn: () => Promise<T>, done: (out: T) => string) {
@@ -164,7 +168,7 @@
 			title: `Build and deploy ${ref}?`,
 			lines: [
 				`Builds the newest commit of ${cur.git?.branch} from ${cur.git?.repo_url}, then deploys it when the build succeeds. The build runs in the background; its log is on the Builds tab.`,
-				strategyConsequence(cur.strategy)
+				consequence(cur)
 			],
 			confirm: 'Build and deploy'
 		});
@@ -197,7 +201,7 @@
 				lines: [
 					`Starts a new deploy of ${ref}. It pulls the image below again, so a moving tag such as latest may bring a newer version.`,
 					`The repository stays ${repo}. Change only the tag or digest here; to use another repository, use Settings.`,
-					strategyConsequence(cur.strategy)
+					consequence(cur)
 				],
 				label: 'Tag or digest',
 				hint: `For example ${repo}:1.2 or ${repo}@sha256:…`,
@@ -242,8 +246,8 @@
 		const ok = await confirmDialog?.ask({
 			title: `Redeploy ${ref}?`,
 			lines: [
-				`Starts a new deploy that reuses the exact image of live deploy #${l.number} (${l.image_ref}) with its settings, in a fresh container. Nothing is pulled again.`,
-				strategyConsequence(cur.strategy)
+				`Starts a new deploy that reuses the exact image of live deploy #${l.number} (${l.image_ref}) with its settings${cur.static ? '' : ', in a fresh container'}. Nothing is pulled again.`,
+				consequence(cur)
 			],
 			confirm: 'Redeploy'
 		});
@@ -298,7 +302,7 @@
 	<div class="head">
 		<div>
 			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} instances={svc.instances} />{/if}</PageHeading>
-			{#if svc}<p class="sub">{svc.git ? 'Git build' : 'Docker image'} · {strategyWord(svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
+			{#if svc}<p class="sub">{svc.git ? 'Git build' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
 		</div>
 		<div class="actions">
 			<button type="button" onclick={() => {
@@ -306,7 +310,9 @@
 				void ctx.load(true);
 				ctx.extraRefresh?.();
 			}} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>
-			<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Restart</button>
+			{#if !svc?.static}
+				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Restart</button>
+			{/if}
 			<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Redeploy</button>
 			{#if !folder}
 				<button type="button" class="primary" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={!svc || ctx.busy || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : undefined}>Deploy</button>
@@ -319,7 +325,7 @@
 		</div>
 	{/if}
 	{#if folder}<p class="hint" data-testid="folder-reason">{FOLDER_REASON}</p>{/if}
-	{#if svc && !live}<p id="no-live" class="hint">Redeploy and Restart need a live version. {noLive}</p>{/if}
+	{#if svc && !live}<p id="no-live" class="hint">{svc.static ? 'Redeploy needs' : 'Redeploy and Restart need'} a live version. {noLive}</p>{/if}
 
 	<Alerts error={ctx.error} links={ctx.links} status={ctx.status} bind:this={alerts} />
 
@@ -337,6 +343,9 @@
 		{#if !ctx.loadError}
 		{#if svc.database_open}
 			<div class="banner" data-testid="database-open"><p><StatusIcon name="error" /> <strong>Urgent:</strong> {DATABASE_OPEN}</p></div>
+		{/if}
+		{#if svc.needs_attention === 'site_files_missing'}
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> The site’s files are missing. ServerDock tries to publish them again by itself. <button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy the site</button></p></div>
 		{/if}
 		{#if svc.restart}
 			<p class="banner" data-testid="restart-progress"><StatusIcon name="info" /> Restarting one container at a time: container {svc.restart.container} of {svc.restart.of}. Use Refresh to see how far it is.</p>

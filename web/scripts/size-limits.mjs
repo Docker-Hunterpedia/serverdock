@@ -207,7 +207,10 @@ export const JS_TRACKS = {
 	ipv6State: 300,
 	// Plan 0043 B (the release step's wording, and the schema warning before a rollback): measured +315 B (488,712 -> 489,027 B),
 	// rounded up to 400 B.
-	releaseStepWords: 400
+	releaseStepWords: 400,
+	// Plan 0043 C (static sites: the new-service form, the General tab and the settings): measured +2,387 B (489,027 ->
+	// 491,414 B), rounded up to 2,400 B.
+	staticScreens: 2_400
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

@@ -1,6 +1,7 @@
 <script lang="ts">
 	// A service's General tab: the live version at a glance, then how it is reached beside its container and image updates, then usage.
 	import { onDestroy, tick } from 'svelte';
+	import StaticSite from '../../../../../../lib/StaticSite.svelte';
 	import Card from '../../../../../../lib/Card.svelte';
 	import DomainState from '../../../../../../lib/DomainState.svelte';
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
@@ -64,6 +65,9 @@
 	onDestroy(() => clearTimeout(copyTimer));
 </script>
 
+{#if svc.static}
+	<StaticSite {ctx} />
+{:else}
 {#if !ctx.loadError}
 	<Card landmark={false} subpage id="c-running" title="Live version" testid="card-running">
 		{#snippet actions()}{#if rt}<span class="when">Read <time datetime={rt.sampled_at}>{clock(rt.sampled_at)}</time></span>{/if}{/snippet}
@@ -262,6 +266,7 @@
 {/if}
 
 {#key ctx.ref}<UsageCard service={ctx.ref} />{/key}
+{/if}
 
 <style>
 	.row.two > :global(*) {

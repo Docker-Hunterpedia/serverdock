@@ -9,6 +9,7 @@
 	import Field from '../../../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
 	import PortsSection from '../../../../../../../lib/PortsSection.svelte';
+	import StaticSiteForm from '../../../../../../../lib/StaticSiteForm.svelte';
 	import ProcessesForm from '../../../../../../../lib/ProcessesForm.svelte';
 	import ResourcesForm from '../../../../../../../lib/ResourcesForm.svelte';
 	import VolumeBackups from '../../../../../../../lib/VolumeBackups.svelte';
@@ -311,7 +312,7 @@
 		if (n === undefined) {
 			pError = svc.public_port ? 'Enter a port, or use "Stop exposing" to make the app private.' : 'Enter a port from 1024 to 65535.';
 		} else if (n === 'bad' || n === 80 || n === 443) pError = 'Enter a port from 1024 to 65535 (not 80 or 443).';
-		else if (!svc.container_port) pError = 'A public port needs the port your app listens on. Set it under Service settings first.';
+		else if (!svc.container_port && !svc.static) pError = 'A public port needs the port your app listens on. Set it under Service settings first.';
 		else if (n === svc.public_port) pError = `The app is already exposed on port ${n}.`;
 		if (pError) {
 			pSummary = 'The public port was not changed. Fix the field below and try again.';
@@ -501,6 +502,9 @@
 <StepUpDialog bind:this={stepUp} />
 
 <div class="settings">
+	{#if svc.static}
+		<StaticSiteForm {ctx} />
+	{:else}
 	<section aria-labelledby="h-fields">
 		<h2 id="h-fields" tabindex="-1" data-subpage>Service settings</h2>
 		<p class="note">Changes are saved now and used by the next deploy.</p>
@@ -551,13 +555,17 @@
 
 	<VolumeBackups {ctx} reason={(why) => (stepUpFor = why)} />
 
+	{/if}
+
 	<AutoUpdateSection {ctx} reason={(why) => (stepUpFor = why)} />
 
+	{#if !svc.static}
 	<section aria-labelledby="h-network">
 		<h2 id="h-network" tabindex="-1">Network</h2>
 		<p data-testid="network-text">Other services in project {ctx.project} reach this service at <code>{svc.dns_name ?? ctx.name}</code>. During a blue-green deploy, the name also answers from the new version until the old one stops.</p>
 		<p class="hint">Services in other projects cannot reach it. Its public port, if any, is set under Public port.</p>
 	</section>
+	{/if}
 
 	<section aria-labelledby="h-source">
 		<h2 id="h-source">Image repository</h2>
@@ -607,7 +615,7 @@
 
 	{#if ctx.service?.database}
 		<p class="note">To reach this database from outside, use <a href="/databases/{ctx.ref}#access">Access from outside</a> on its page.</p>
-	{:else if !svc.server || svc.server === 'local'}
+	{:else if !svc.static && (!svc.server || svc.server === 'local')}
 		<PortsSection {ctx} />
 	{/if}
 

@@ -2,12 +2,13 @@
 	// "What do you want to add?": the same four tiles on every create page (image, git, Compose, database). They are links, so
 	// each way to start has its own address, and the current one says so with aria-current as well as its border.
 	import Icon, { type NavIcon } from './Icon.svelte';
-	let { current }: { current: 'image' | 'git' | 'compose' | 'database' } = $props();
+	let { current }: { current: 'image' | 'git' | 'compose' | 'database' | 'static' } = $props();
 	const KINDS: { id: string; href: string; title: string; text: string; icon: NavIcon }[] = [
 		{ id: 'image', href: '/services/new', title: 'Docker image', text: 'Run a ready image', icon: 'pkg' },
 		{ id: 'git', href: '/services/new?from=git', title: 'Git repository', text: 'Build from a Dockerfile', icon: 'wrench' },
 		{ id: 'compose', href: '/compose', title: 'Docker Compose', text: 'Several services at once', icon: 'services' },
-		{ id: 'database', href: '/databases/new', title: 'Database', text: 'Postgres, MySQL, Redis, MongoDB, ClickHouse', icon: 'databases' }
+		{ id: 'database', href: '/databases/new', title: 'Database', text: 'Postgres, MySQL, Redis, MongoDB, ClickHouse', icon: 'databases' },
+		{ id: 'static', href: '/services/new?from=static', title: 'Static site', text: 'Ready files, no container', icon: 'pkg' }
 	];
 </script>
 

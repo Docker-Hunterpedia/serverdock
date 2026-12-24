@@ -1,0 +1,56 @@
+<script lang="ts">
+	// Settings of a static site (services.set_static): the folder and the single-page choice. The next deploy uses them.
+	import { untrack } from 'svelte';
+	import { ApiError, runAction } from './api';
+	import Alerts from './Alerts.svelte';
+	import Field from './Field.svelte';
+	import { unlessLost } from './labels';
+	import type { ServiceCtx } from './servicectx.svelte';
+
+	let { ctx }: { ctx: ServiceCtx } = $props();
+	let dir = $state(untrack(() => ctx.service!.static!.dir));
+	let spa = $state(untrack(() => ctx.service!.static!.spa));
+	let summary: string | null = $state(null);
+	let status = $state('');
+	let busy = $state(false);
+	let alerts: Alerts | undefined = $state();
+
+	async function save(e: SubmitEvent) {
+		e.preventDefault();
+		if (busy) return;
+		busy = true;
+		summary = null;
+		status = 'Saving…';
+		const ref = ctx.ref;
+		try {
+			const out = await (runAction as (name: string, input: object) => Promise<{ notice: string }>)('services.set_static', { service: ref, dir: dir.trim(), spa });
+			status = out.notice;
+			await ctx.load(false);
+		} catch (err) {
+			if (!(err instanceof ApiError)) throw err;
+			status = '';
+			if (err.status === 401) return void (await ctx.fail(err));
+			summary = unlessLost(err.code, 'Nothing was saved: ', err.message);
+			await alerts?.focus();
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+<section aria-labelledby="h-fields">
+	<h2 id="h-fields" tabindex="-1" data-subpage>Static site</h2>
+	<p class="note">Changes are saved now and used by the next deploy or build.</p>
+	<Alerts error={summary} {status} bind:this={alerts} />
+	<form novalidate onsubmit={save} oninput={() => ((summary = null), (status = ''))}>
+		<Field id="s-dir" label="Folder with the files" bind:value={dir} hint="A folder of the image starts with /, such as /usr/share/nginx/html. A folder of the repository does not, such as dist." />
+		<label class="chk"><input type="checkbox" bind:checked={spa} /> Single-page app: an unknown address gets index.html</label>
+		<div class="actions"><button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Save settings</button></div>
+	</form>
+</section>
+
+<style>
+	section {
+		overflow-wrap: anywhere;
+	}
+</style>

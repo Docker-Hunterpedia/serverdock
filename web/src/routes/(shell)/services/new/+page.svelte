@@ -33,7 +33,12 @@
 	let name = $state('');
 	let image = $state('');
 	// Image or git (?from=git): the same form, so what was typed stays when the kind is changed.
-	const git = $derived(page.url.searchParams.get('from') === 'git');
+	// A static site (?from=static) takes its files from either of the two.
+	const site = $derived(page.url.searchParams.get('from') === 'static');
+	let siteFrom = $state('git');
+	const git = $derived(site ? siteFrom === 'git' : page.url.searchParams.get('from') === 'git');
+	let dir = $state('');
+	let spa = $state(false);
 	let repo = $state('');
 	let branch = $state('main');
 	let viaApp = $state(false);
@@ -95,7 +100,7 @@
 	// An existing project (one with services) keeps its server for good; a new name may choose one. The select shows only when a
 	// server is enrolled and the name is new.
 	const existingServer = $derived(projectServer[project.trim()]);
-	const chooseServer = $derived(!git && remotes.length > 0 && existingServer === undefined);
+	const chooseServer = $derived(!git && !site && remotes.length > 0 && existingServer === undefined);
 	const targetServer = $derived(existingServer !== undefined ? existingServer : chooseServer ? serverChoice : 'local');
 	const onRemote = $derived(targetServer !== 'local');
 	const targetRow = $derived(remotes.find((r) => r.name === targetServer));
@@ -116,7 +121,8 @@
 		timeoutS: ['timeout', 'Health timeout'],
 		passes: ['passes', 'Health passes'],
 		drainS: ['drain', 'Drain time'],
-		graceS: ['grace', 'Stop grace']
+		graceS: ['grace', 'Stop grace'],
+		dir: ['dir', 'Folder with the files']
 	};
 
 	const HEALTH = [
@@ -144,13 +150,15 @@
 			if (!/^https:\/\/[^\s/@]+\/\S+$/.test(repo.trim())) errs.repo = 'Enter the address as https://host/owner/repo, with no user name or token in it.';
 			if (!branch.trim()) errs.branch = 'Enter the branch to build.';
 		} else if (!image.trim()) errs.image = 'Enter the image to run, for example nginx:1.27.';
-		const cp = int(containerPort, 1, 65535);
+		if (site && !dir.trim()) errs.dir = 'Enter the folder that holds index.html.';
+		else if (site && !git && !dir.trim().startsWith('/')) errs.dir = 'A folder of an image starts with /, for example /usr/share/nginx/html.';
+		const cp = site ? undefined : int(containerPort, 1, 65535);
 		if (cp === 'bad') errs.containerPort = 'Enter a port from 1 to 65535, or leave it empty.';
 		const pp = onRemote ? undefined : int(publicPort, 1024, 65535);
 		if (pp === 'bad' || pp === 80 || pp === 443) errs.publicPort = 'Enter a port from 1024 to 65535 (not 80 or 443), or leave it empty.';
-		else if (pp !== undefined && cp === undefined) errs.publicPort = 'A public port needs the port your app listens on. Fill that in first.';
+		else if (pp !== undefined && cp === undefined && !site) errs.publicPort = 'A public port needs the port your app listens on. Fill that in first.';
 		const dom = onRemote ? '' : domain.trim().toLowerCase();
-		if (dom && cp === undefined) errs.containerPort = 'A domain needs the port your app listens on. Fill that in first, or leave the domain empty.';
+		if (dom && cp === undefined && !site) errs.containerPort = 'A domain needs the port your app listens on. Fill that in first, or leave the domain empty.';
 		else if (dom && (dom.length > 253 || !dom.includes('.') || /\s|\//.test(dom))) errs.domain = 'Enter a domain name such as shop.example.com, or leave it empty.';
 		const num = (key: string, v: string, lo: number, hi: number, what = 'number of seconds') => {
 			const n = int(v, lo, hi);
@@ -161,7 +169,7 @@
 		const pa = num('passes', passes, 1, 10, 'number');
 		const dr = num('drainS', drainS, 10, 300);
 		const gr = num('graceS', graceS, 0, 300);
-		const kind = effectiveKind;
+		const kind = site ? 'running' : effectiveKind;
 		if (kind !== 'running' && cp === undefined) errs.containerPort = 'This health check needs the port your app listens on. Fill it in, or choose "Stays running".';
 		if (kind === 'http' && !/^\/\S{0,255}$/.test(healthPath.trim())) errs.healthPath = 'Enter a path that starts with /, for example /health.';
 		// A row left blank is not a variable: only filled rows are checked and sent.
@@ -178,6 +186,12 @@
 			health: { kind, ...(kind === 'http' ? { path: healthPath.trim() } : {}), ...(typeof t === 'number' ? { timeout_s: t } : {}), ...(typeof pa === 'number' ? { passes: pa } : {}) }
 		};
 		if (chooseServer && serverChoice !== 'local') input.server = serverChoice;
+		if (site) {
+			// No container: no health check, strategy or timings.
+			delete (input as Partial<CreateInput>).strategy;
+			delete (input as Partial<CreateInput>).health;
+			(input as CreateInput & { static: object }).static = { dir: dir.trim(), spa };
+		}
 		if (typeof cp === 'number') input.container_port = cp;
 		if (typeof pp === 'number') input.public_port = pp;
 		if (dom) input.domain = dom;
@@ -195,6 +209,7 @@
 		if (m.startsWith('name:') || m.startsWith('service ') && m.includes('already exists')) return 'name';
 		if (m.startsWith('image_ref:')) return 'image';
 		if (m.startsWith('git:')) return 'repo';
+		if (m.startsWith('static.dir')) return 'dir';
 		if (m.startsWith('domain:')) return 'domain';
 		if (m.startsWith('health.path')) return 'healthPath';
 		if (m.includes('public port') || m.startsWith('public_port') || m.startsWith('port ') && m.includes('already used')) return 'publicPort';
@@ -298,7 +313,7 @@
 </script>
 
 <svelte:head>
-	<title>{git ? 'Deploy from a git repository' : 'Deploy a Docker image'} · ServerDock</title>
+	<title>{site ? 'Publish a static site' : git ? 'Deploy from a git repository' : 'Deploy a Docker image'} · ServerDock</title>
 </svelte:head>
 
 <nav aria-label="Breadcrumb">
@@ -309,17 +324,24 @@
 </nav>
 <div class="head">
 	<div>
-		<PageHeading>{git ? 'Deploy from a git repository' : 'Deploy a Docker image'}</PageHeading>
-		<p class="sub">{git ? 'ServerDock builds the Dockerfile in the repository, then runs it.' : 'ServerDock pulls the image and runs it.'} Traffic is sent only once it is healthy.</p>
+		<PageHeading>{site ? 'Publish a static site' : git ? 'Deploy from a git repository' : 'Deploy a Docker image'}</PageHeading>
+		<p class="sub">{#if site}ServerDock takes the ready files and serves them itself: no container runs.{:else}{git ? 'ServerDock builds the Dockerfile in the repository, then runs it.' : 'ServerDock pulls the image and runs it.'} Traffic is sent only once it is healthy.{/if}</p>
 	</div>
 </div>
 
-<NewKinds current={git ? 'git' : 'image'} />
+<NewKinds current={site ? 'static' : git ? 'git' : 'image'} />
 
 <Alerts error={summary} {links} {status} bind:this={alerts} />
 
 <form novalidate onsubmit={submit} oninput={clearError} class="narrow">
 	<Card id="c-image" title={git ? 'Repository and name' : 'Image and name'} landmark={false}>
+		{#if site}
+			<fieldset>
+				<legend>Where the files come from</legend>
+				<label class="choice"><input type="radio" name="site-from" value="git" bind:group={siteFrom} /> A git repository</label>
+				<label class="choice"><input type="radio" name="site-from" value="image" bind:group={siteFrom} /> A Docker image</label>
+			</fieldset>
+		{/if}
 		<div class="formgrid">
 			<div>
 				<Field id="f-project" label="Project" bind:value={project} list="project-list" error={errors.project} describedby={remotes.length > 0 || existingServer !== undefined ? 'project-server-hint' : undefined} hint="A group of services. A new name makes a new project." />
@@ -354,6 +376,14 @@
 					<Field id="f-image" label="Image" bind:value={image} error={errors.image} hint="For example nginx:1.27. For a private registry, add its sign-in in Settings › Registries first." />
 				</div>
 			{/if}
+			{#if site}
+				<div class="full">
+					<Field id="f-dir" label="Folder with the files" bind:value={dir} autocomplete="off" error={errors.dir} hint={git ? 'The folder of the repository that holds index.html, such as dist. ServerDock runs no build for it. A folder that starts with / is taken from the image the Dockerfile builds.' : 'The folder of the image that holds index.html, such as /usr/share/nginx/html.'} />
+					<label class="chk"><input type="checkbox" bind:checked={spa} /> Single-page app: an unknown address gets index.html</label>
+					{#if onRemote}<p class="hint">A static site runs on this server only: choose a project that is here.</p>{/if}
+				</div>
+			{/if}
+			{#if !site}
 			<div>
 				<Field
 					id="f-container-port"
@@ -373,6 +403,7 @@
 					</p>
 				{/if}
 			</div>
+			{/if}
 			{#if onRemote}
 				<p class="hint" id="remote-reason" data-testid="remote-hides">Apps on another server are served on their own domains: add one after the service exists. A public port is not available there. Bind mounts are not available there either.</p>
 			{:else}
@@ -415,7 +446,7 @@
 
 	<details class="more" bind:open={advancedOpen}>
 		<summary>Advanced</summary>
-		<p class="hint">Public port, health check, deploy strategy and timings. The defaults suit most apps.</p>
+		<p class="hint">{site ? 'A public port, besides the domain.' : 'Public port, health check, deploy strategy and timings. The defaults suit most apps.'}</p>
 		{#if !onRemote}
 			<div class="port">
 				<Field
@@ -437,6 +468,7 @@
 				{#if publicNumber}<p class="hint">After the deploy the app will be at <code>{appAddress(publicNumber)}</code>.</p>{/if}
 			</div>
 		{/if}
+		{#if !site}
 		<fieldset aria-describedby="health-hint">
 			<legend>Health check</legend>
 			<p class="hint" id="health-hint">How ServerDock decides the new version is ready before it takes traffic.{healthKind === undefined ? " Chosen for you (TCP when you give a port, otherwise stays running) until you pick one." : ""}</p>
@@ -471,6 +503,7 @@
 			<Field id="f-drain" label="Drain time (seconds)" bind:value={drainS} inputmode="numeric" error={errors.drainS} hint="Blue-green: how long the old version keeps finishing requests. 10 to 300, default 10." />
 			<Field id="f-grace" label="Stop grace (seconds)" bind:value={graceS} inputmode="numeric" error={errors.graceS} hint="How long a stopping container may take before it is killed. 0 to 300, default 10." />
 		</div>
+		{/if}
 	</details>
 
 	<div class="actions">
@@ -500,5 +533,11 @@
 	}
 	fieldset {
 		margin-top: 0.5rem;
+		min-width: 0;
+	}
+	/* a folder's path has no spaces to wrap at (320 px with 200 % text) */
+	.full {
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 </style>
