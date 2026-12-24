@@ -92,7 +92,8 @@ func (r *Runner) HoldApp(ctx context.Context, service int64) (*AppHold, error) {
 		commands()
 		return nil, err
 	}
-	// What runs now is stopped and comes back; what somebody stopped stays stopped.
+	// What runs now is stopped for the copy and comes back. One that somebody had stopped is left
+	// alone by the copy; the resync after the job starts it, as it does for any live version.
 	held := slices.DeleteFunc(live, func(c liveContainer) bool { return !c.Running })
 	if len(held) == 0 { // nothing runs, so there is nothing to stop and no page to put up
 		return h, nil
