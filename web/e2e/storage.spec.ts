@@ -248,6 +248,7 @@ test('a database chooses its target, and says where its backups go', async ({ pa
 	await expect(page.locator('main')).toContainText('New backups go to Offsite (the default).');
 	await page.getByLabel('Target for new backups').selectOption({ label: 'Disk (A folder on this server)' });
 	await page.getByRole('button', { name: 'Save target' }).click();
+	await expect(page.locator('main')).toContainText('copies stay at the old place');
 	await expect(status(page)).toContainText('New backups go to Disk.');
 	await expect(status(page)).toBeFocused();
 	await expect(page.locator('main')).toContainText('lost');

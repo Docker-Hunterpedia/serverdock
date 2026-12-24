@@ -95,7 +95,7 @@
 	const makeDefault = (t: Target) =>
 		change(`to make ${nameOf(t)} the default`, 'Make default', async () => {
 			await runAction('backups.target_default', { id: t.id! }, giveUpAfter(30_000));
-			return `${nameOf(t)} is now the default. Databases that follow the default send their next backup there.`;
+			return `${nameOf(t)} is now the default. Databases that follow the default send their next backup there; their earlier copies stay at the old place and are not cleaned up by themselves.`;
 		});
 	const useForArchives = (t: Target | undefined) =>
 		change(t ? `to copy state archives to ${nameOf(t)}` : 'to stop copying state archives', 'Save', async () => {

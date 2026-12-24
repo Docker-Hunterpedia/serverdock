@@ -265,7 +265,7 @@
 		{/if}
 		{#if may && targets.length > 1}
 			<form onsubmit={saveTarget}>
-				<TargetSelect id="sch-target" bind:value={targetChoice} {targets} />
+				<TargetSelect id="sch-target" bind:value={targetChoice} {targets} keep={list?.keep} />
 				<div class="actions"><button type="submit" aria-disabled={busy ? 'true' : undefined}>Save target</button></div>
 			</form>
 		{/if}

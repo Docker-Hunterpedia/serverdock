@@ -125,6 +125,7 @@
 	{/if}
 	{@render text('name', 'To tell the targets apart.')}
 	{#if d.kind === 's3'}
+		<p class="hint">An S3 target takes up to 160 GB per copy.</p>
 		{@render text('endpoint', "The S3 service's address, for example https://s3.eu-central-1.amazonaws.com or your MinIO address.", true)}
 		{@render text('region', '')}
 		{@render text('bucket', '', true)}
