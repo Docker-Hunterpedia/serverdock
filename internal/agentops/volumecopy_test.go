@@ -3,6 +3,7 @@ package agentops_test
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,6 +44,7 @@ type volDocker struct {
 	left    []any         // the helpers a list by label finds
 	// archives, when set, answers one reading after the other (the last one again and again).
 	archives [][]byte
+	put      []byte // the body of the last PUT of an archive
 }
 
 func (f *volDocker) log(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
@@ -91,6 +93,12 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.running = true
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
+	case p == "containers/"+vcHelper+"/archive" && r.Method == http.MethodPut:
+		f.log("put " + r.URL.Query().Get("path"))
+		b, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.put, f.archive = b, unprefixed(b)
+		f.mu.Unlock()
 	case p == "containers/"+vcHelper+"/archive":
 		f.log("archive")
 		w.Header().Set("Content-Type", "application/x-tar")
@@ -131,7 +139,12 @@ func volumeRig(t *testing.T, f *volDocker) *agentops.Client {
 	}
 	srv := &http.Server{Handler: f}
 	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() { _ = srv.Close() })
+	t.Cleanup(func() { // Shutdown waits out a connection that the server closes slowly after a cut upload
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+		_ = srv.Close()
+	})
 	docker := dockerapi.New(sock)
 	t.Cleanup(docker.Close)
 	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: vcInstance, CheckCreate: policy.CheckCreateAgent, Log: quiet})
@@ -355,5 +368,134 @@ func TestVolumeOutLiveGoesPastACut(t *testing.T) {
 	f = &volDocker{archives: [][]byte{cut, whole}}
 	if _, err := volumeRig(t, f).VolumeOut(context.Background(), stop, readAll(&names)); err == nil {
 		t.Fatal("a cut copy with Stop succeeded")
+	}
+}
+
+// unprefixed is what a GET of the volume answers after a PUT at "/": the same entries without
+// the mount's path.
+func unprefixed(b []byte) []byte {
+	var out bytes.Buffer
+	w := tar.NewWriter(&out)
+	r := tar.NewReader(bytes.NewReader(b))
+	for {
+		h, err := r.Next()
+		if err != nil {
+			break
+		}
+		_, rest, _ := strings.Cut(h.Name, "/")
+		h.Name = "./" + rest
+		if h.Typeflag == tar.TypeLink {
+			_, rest, _ = strings.Cut(h.Linkname, "/")
+			h.Linkname = "./" + rest
+		}
+		delete(h.PAXRecords, "path")
+		delete(h.PAXRecords, "linkpath")
+		_ = w.WriteHeader(h)
+		_, _ = io.Copy(w, r)
+	}
+	_ = w.Close()
+	return out.Bytes()
+}
+
+func tarOf(t *testing.T, headers ...*tar.Header) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	for _, h := range headers {
+		if err := w.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write(make([]byte, h.Size))
+	}
+	_ = w.Close()
+	return b.Bytes()
+}
+
+// The rules for Docker's archive endpoint on a restore (plan 0042): only a plain tar that was
+// checked and written again reaches Docker, under the mount's path, into an empty volume.
+func TestVolumeInSendsOnlyACheckedPlainTar(t *testing.T) {
+	long := strings.Repeat("d", 120)
+	root := &tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0o750, Uid: 70, Gid: 70}
+	good := tarOf(t, root,
+		&tar.Header{Name: "./" + long, Typeflag: tar.TypeReg, Mode: 0o4755, Size: 3000, Format: tar.FormatPAX},
+		&tar.Header{Name: "./hard", Typeflag: tar.TypeLink, Linkname: "./" + long},
+		&tar.Header{Name: "./soft", Typeflag: tar.TypeSymlink, Linkname: "../../etc/passwd"})
+	args := agentops.VolumeInArgs{Service: 7, Volume: vcVolume}
+	send := func(f *volDocker, data []byte) (agentops.VolumeStreamResult, error) {
+		return volumeRig(t, f).VolumeIn(context.Background(), args, func(w io.Writer) error {
+			_, err := w.Write(data)
+			return err
+		})
+	}
+	empty := tarOf(t, root)
+	f := &volDocker{archive: empty}
+	res, err := send(f, good)
+	if err != nil || res.Entries != 4 || res.Bytes != 3000 || res.TreeSHA256 == "" {
+		t.Fatal(res, err)
+	}
+	sum, err := agentops.SumTree(agentops.NewVolumeTar(bytes.NewReader(good), agentops.TarOptions{}))
+	if err != nil || sum.SHA256 != res.TreeSHA256 {
+		t.Fatal("the restored volume does not compare equal to the copy: ", err)
+	}
+	if !slices.Contains(f.seen(), "put /") || !slices.Contains(f.seen(), "remove "+vcHelper) && !slices.ContainsFunc(f.seen(), func(c string) bool { return strings.HasPrefix(c, "remove") }) {
+		t.Fatal(f.seen())
+	}
+	r := tar.NewReader(bytes.NewReader(f.put))
+	for {
+		h, err := r.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(h.Name, "sd-volume-") || h.Typeflag == tar.TypeLink && !strings.HasPrefix(h.Linkname, "sd-volume-") ||
+			h.Typeflag == tar.TypeSymlink && h.Linkname != "../../etc/passwd" {
+			t.Fatalf("%q -> %q", h.Name, h.Linkname)
+		}
+	}
+
+	// Nothing is written into a volume that holds something.
+	f = &volDocker{archive: good}
+	if _, err := send(f, good); err == nil || !strings.Contains(err.Error(), "not empty") || f.put != nil {
+		t.Fatal(err)
+	}
+
+	// A refusal that comes while the data is still being sent is heard, and nothing hangs.
+	f = &volDocker{archive: good}
+	if _, err := send(f, make([]byte, 8<<20)); err == nil || !strings.Contains(err.Error(), "not empty") {
+		t.Fatal(err)
+	}
+
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	_, _ = zw.Write(good)
+	_ = zw.Close()
+	for name, data := range map[string][]byte{
+		"compressed": gz.Bytes(),
+		"outside":    tarOf(t, root, &tar.Header{Name: "../x", Typeflag: tar.TypeReg}),
+		"absolute":   tarOf(t, root, &tar.Header{Name: "/etc/x", Typeflag: tar.TypeReg}),
+		"hard link":  tarOf(t, root, &tar.Header{Name: "./x", Typeflag: tar.TypeLink, Linkname: "../../etc/shadow"}),
+		"device":     tarOf(t, root, &tar.Header{Name: "./x", Typeflag: tar.TypeChar}),
+		"cut off":    good[:len(good)-2000],
+	} {
+		f = &volDocker{archive: empty}
+		if _, err := send(f, data); err == nil {
+			t.Error(name, "was accepted")
+		}
+		if bytes.Contains(f.put, []byte("etc/shadow")) || bytes.Contains(f.put, []byte("../x")) || bytes.HasPrefix(f.put, []byte{0x1f, 0x8b}) {
+			t.Error(name, "reached Docker")
+		}
+	}
+
+	// A sender that gives up leaves no success behind.
+	f = &volDocker{archive: empty}
+	stop := errors.New("the download failed")
+	_, err = volumeRig(t, f).VolumeIn(context.Background(), args, func(w io.Writer) error {
+		_, _ = w.Write(good[:1024])
+		return stop
+	})
+	if !errors.Is(err, stop) {
+		t.Fatal(err)
 	}
 }

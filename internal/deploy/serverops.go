@@ -257,6 +257,15 @@ func (l localCaller) CallData(ctx context.Context, op string, args any, read fun
 	return s.CallData(ctx, op, args, read)
 }
 
+// CallInput runs an input op on the local agent (agentops.InputCaller).
+func (l localCaller) CallInput(ctx context.Context, op string, args any, write func(w io.Writer) error) (json.RawMessage, error) {
+	s, err := l.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.CallInput(ctx, op, args, write)
+}
+
 // session is the local agent's, waiting up to l.wait for it to attach.
 func (l localCaller) session(ctx context.Context) (*hub.Session, error) {
 	steps := int(l.wait / (10 * time.Millisecond))

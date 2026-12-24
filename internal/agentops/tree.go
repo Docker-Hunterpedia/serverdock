@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 )
 
@@ -20,44 +21,64 @@ type TreeSum struct {
 	SHA256  string
 }
 
+// treeHasher adds the entries of a volume's tar one by one.
+type treeHasher struct {
+	out     TreeSum
+	sum     [sha256.Size]byte
+	content hash.Hash
+}
+
+// add counts h, whose contents (of a regular file) are read from r and copied to w.
+func (t *treeHasher) add(h *tar.Header, r io.Reader, w io.Writer) error {
+	if t.content == nil {
+		t.content = sha256.New()
+	}
+	t.content.Reset()
+	if h.Typeflag == tar.TypeReg {
+		n, err := io.Copy(io.MultiWriter(t.content, w), r)
+		if err != nil {
+			return err
+		}
+		t.out.Bytes += n
+	}
+	link := h.Linkname
+	if h.Typeflag == tar.TypeLink {
+		link = walkName(link)
+	}
+	var size int64
+	if h.Typeflag == tar.TypeReg {
+		size = h.Size
+	}
+	entry := sha256.Sum256(fmt.Appendf(nil, "%q %d %o %d %d %d %q %d %x", walkName(h.Name), h.Typeflag, h.Mode&0o7777, h.Uid, h.Gid, h.ModTime.Unix(), link, size, t.content.Sum(nil)))
+	// Added, not XORed: two equal entries must not cancel out.
+	carry := 0
+	for i := len(t.sum) - 1; i >= 0; i-- {
+		carry += int(t.sum[i]) + int(entry[i])
+		t.sum[i], carry = byte(carry), carry>>8
+	}
+	t.out.Entries++
+	return nil
+}
+
+func (t *treeHasher) result() TreeSum {
+	t.out.SHA256 = hex.EncodeToString(t.sum[:])
+	return t.out
+}
+
 // SumTree reads vt to its end mark.
 func SumTree(vt *VolumeTar) (TreeSum, error) {
-	var out TreeSum
-	var sum [sha256.Size]byte
-	content := sha256.New()
+	var t treeHasher
 	for {
 		h, err := vt.Next()
 		if errors.Is(err, io.EOF) {
-			out.SHA256 = hex.EncodeToString(sum[:])
-			return out, nil
+			return t.result(), nil
+		}
+		if err == nil {
+			err = t.add(h, vt, io.Discard)
 		}
 		if err != nil {
-			return out, err
+			return t.out, err
 		}
-		content.Reset()
-		if h.Typeflag == tar.TypeReg {
-			n, err := io.Copy(content, vt)
-			if err != nil {
-				return out, err
-			}
-			out.Bytes += n
-		}
-		link := h.Linkname
-		if h.Typeflag == tar.TypeLink {
-			link = walkName(link)
-		}
-		var size int64
-		if h.Typeflag == tar.TypeReg {
-			size = h.Size
-		}
-		entry := sha256.Sum256(fmt.Appendf(nil, "%q %d %o %d %d %d %q %d %x", walkName(h.Name), h.Typeflag, h.Mode&0o7777, h.Uid, h.Gid, h.ModTime.Unix(), link, size, content.Sum(nil)))
-		// Added, not XORed: two equal entries must not cancel out.
-		carry := 0
-		for i := len(sum) - 1; i >= 0; i-- {
-			carry += int(sum[i]) + int(entry[i])
-			sum[i], carry = byte(carry), carry>>8
-		}
-		out.Entries++
 	}
 }
 

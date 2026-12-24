@@ -60,3 +60,21 @@ func (c *Client) ArchiveGet(ctx context.Context, id, path string) (io.ReadCloser
 	}
 	return resp.Body, nil
 }
+
+// ArchivePut extracts the plain tar from r into path of the container. The caller has checked
+// every entry (plan 0042); it must never pass on a compressed archive or a running container.
+func (c *Client) ArchivePut(ctx context.Context, id, path string, r io.Reader) error {
+	if !ValidFullID(id) {
+		return errors.New("dockerapi: invalid container id")
+	}
+	resp, err := c.upload(ctx, http.MethodPut, "/containers/"+id+"/archive?path="+url.QueryEscape(path), "application/x-tar", r)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return statusErr("archive put", resp.StatusCode, b, http.StatusOK)
+	}
+	return nil
+}

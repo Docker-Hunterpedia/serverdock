@@ -268,7 +268,7 @@ func handleStream(ctx context.Context, st *yamux.Stream, cfg Config, table opTab
 		}()
 	}
 	if IsV1Request(line) {
-		serveV1(cctx, st, line, table, startWatch, cancel, log)
+		serveV1(cctx, st, br, line, table, startWatch, cancel, log)
 		return
 	}
 	op, err := ParseOp(line)
@@ -301,7 +301,7 @@ func handleStream(ctx context.Context, st *yamux.Stream, cfg Config, table opTab
 
 // serveV1 answers one v1 request: strict parse, handler lookup in this mode's
 // table, the op's timeout, and exactly one result line.
-func serveV1(ctx context.Context, st *yamux.Stream, line []byte, table opTable, startWatch func(), cancel context.CancelFunc, log *slog.Logger) {
+func serveV1(ctx context.Context, st *yamux.Stream, br *bufio.Reader, line []byte, table opTable, startWatch func(), cancel context.CancelFunc, log *slog.Logger) {
 	// The table is what this process serves: a local-only op on a remote agent
 	// is not in it, so it is refused exactly like an unknown op.
 	req, err := parseV1Request(line, table.lookup)
@@ -311,13 +311,24 @@ func serveV1(ctx context.Context, st *yamux.Stream, line []byte, table opTable, 
 	}
 	entry := table[req.Op]
 	h, spec := entry.h, entry.spec
-	startWatch()
+	if !spec.Input { // an input op's handler reads the stream itself first
+		startWatch()
+	}
 	if spec.Timeout > 0 {
 		var c context.CancelFunc
 		ctx, c = context.WithTimeout(ctx, spec.Timeout)
 		defer c()
 	}
-	out := &Out{st: st, spec: spec, cancel: cancel}
+	out := &Out{st: st, br: br, spec: spec, cancel: cancel, watch: startWatch}
+	// What an input op did not read is drained after the result, so that the hub is never left
+	// writing into a stream nobody reads and the result is not lost with it.
+	defer func() {
+		if spec.Input && !out.inputDone {
+			_ = st.Close() // half close: the hub sees the end after the result
+			_ = st.SetReadDeadline(time.Now().Add(WriteTimeout))
+			_, _ = io.Copy(io.Discard, br)
+		}
+	}()
 	res, err := h(ctx, req.Args, out)
 	if err != nil {
 		var oe *OpError
@@ -351,11 +362,14 @@ type WithAfter struct {
 
 // Out lets a v1 handler send progress and event lines.
 type Out struct {
-	mu       sync.Mutex // handlers may report progress from several goroutines
-	st       *yamux.Stream
-	spec     OpSpec
-	cancel   context.CancelFunc
-	progress int
+	mu        sync.Mutex // handlers may report progress from several goroutines
+	st        *yamux.Stream
+	br        *bufio.Reader
+	watch     func()
+	inputDone bool
+	spec      OpSpec
+	cancel    context.CancelFunc
+	progress  int
 }
 
 // ErrOutLimit is returned by Out when a line would break the protocol caps.
@@ -389,6 +403,45 @@ func (d dataWriter) Write(p []byte) (int, error) {
 	n, err := d.o.st.Write(p)
 	if err != nil {
 		d.o.cancel()
+	}
+	return n, err
+}
+
+// InputIdle is how long an input op waits for the next piece of its data.
+const InputIdle = 6 * time.Minute
+
+// Input is what the hub sends after the request line, for an input op. Once ctx is done a read
+// that hangs returns at once. The handler calls done when it has read its data to the end; the
+// stream is watched for the hub's cancel from then on. release ends the ctx watch.
+func (o *Out) Input(ctx context.Context) (r io.Reader, done, release func(), err error) {
+	if !o.spec.Input {
+		return nil, nil, nil, ErrOutLimit
+	}
+	stop := context.AfterFunc(ctx, func() { _ = o.st.SetReadDeadline(time.Unix(1, 0)) })
+	done = func() {
+		if !o.inputDone {
+			o.inputDone = true
+			stop()
+			_ = o.st.SetReadDeadline(time.Time{})
+			o.watch()
+		}
+	}
+	return inputReader{o, ctx}, done, func() { stop() }, nil
+}
+
+type inputReader struct {
+	o   *Out
+	ctx context.Context
+}
+
+func (i inputReader) Read(p []byte) (int, error) {
+	_ = i.o.st.SetReadDeadline(time.Now().Add(InputIdle))
+	if err := i.ctx.Err(); err != nil { // checked after the deadline was set, so the watch is never undone
+		return 0, err
+	}
+	n, err := i.o.br.Read(p)
+	if err != nil {
+		i.o.cancel()
 	}
 	return n, err
 }

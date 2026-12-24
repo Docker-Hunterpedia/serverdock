@@ -3,7 +3,9 @@
 package agentops_test
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"os/exec"
 	"slices"
@@ -108,4 +110,58 @@ func TestIntegrationVolumeOutLive(t *testing.T) {
 		changed += res.Changed
 	}
 	t.Log("changed files over ten copies:", changed)
+}
+
+// Plan 0042: a volume restored from its copy is the volume: owners, modes, links, long names.
+func TestIntegrationVolumeRoundTrip(t *testing.T) {
+	if exec.Command("docker", "info").Run() != nil {
+		t.Skip("no Docker")
+	}
+	from, to := "sd-01234567-s7-vbfrom", "sd-01234567-s7-vbto"
+	cleanup := func() { _ = exec.Command("docker", "volume", "rm", from, to).Run() }
+	cleanup()
+	t.Cleanup(cleanup)
+	docker := func(args ...string) string {
+		out, err := exec.Command("docker", args...).CombinedOutput()
+		if err != nil {
+			t.Fatal(err, string(out))
+		}
+		return string(out)
+	}
+	for _, v := range []string{from, to} {
+		docker("volume", "create", "--label", agentops.LabelManaged+"=1", "--label", agentops.LabelInstance+"="+vcInstance, "--label", agentops.LabelService+"=7", v)
+	}
+	long := strings.Repeat("n", 150)
+	docker("run", "--rm", "--network", "none", "-v", from+":/data", "alpine", "sh", "-c",
+		"cd /data && mkdir -p d/e && echo hello > d/e/"+long+" && ln d/e/"+long+" hard && ln -s ../../etc/passwd soft && echo x > suid && chown 70:71 suid && chmod 4750 suid && mkdir empty && chmod 1777 empty && head -c 3000000 /dev/urandom > big && chown 70:70 . && chmod 700 .")
+	c := volumeSocketRig(t)
+	ctx := context.Background()
+	var copied bytes.Buffer
+	if _, err := c.VolumeOut(ctx, agentops.VolumeOutArgs{Service: 7, Volume: from, MaxS: 120}, func(r io.Reader) error {
+		_, err := io.Copy(&copied, r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want, err := agentops.SumTree(agentops.NewVolumeTar(bytes.NewReader(copied.Bytes()), agentops.TarOptions{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.VolumeIn(ctx, agentops.VolumeInArgs{Service: 7, Volume: to, Bytes: want.Bytes}, func(w io.Writer) error {
+		_, err := w.Write(copied.Bytes())
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TreeSHA256 != want.SHA256 || res.Entries != want.Entries || res.Bytes != want.Bytes {
+		t.Fatalf("%+v %+v", res, want)
+	}
+	list := func(v string) string {
+		return docker("run", "--rm", "--network", "none", "-v", v+":/data:ro", "alpine", "sh", "-c",
+			"cd /data && find . | sort | xargs stat -c '%A %u:%g %h %Y %n' && find . -type f | sort | xargs md5sum && readlink soft")
+	}
+	if a, b := list(from), list(to); a != b {
+		t.Fatal("the volumes differ:\n", a, b)
+	}
 }

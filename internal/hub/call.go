@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -37,7 +38,7 @@ func (s *Session) Call(ctx context.Context, op string, args any, onLine func(age
 	if op == agent.OpHello {
 		return nil, errors.New("hub: hello is run once by the session itself")
 	}
-	return s.call(ctx, op, args, onLine, false, nil)
+	return s.call(ctx, op, args, onLine, false, nil, nil)
 }
 
 // DataFunc reads the raw data an op sends before its result line, from data, exactly up to its
@@ -51,15 +52,28 @@ func (s *Session) CallData(ctx context.Context, op string, args any, read DataFu
 	if spec, ok := s.specFor(op); !ok || !spec.Data || read == nil {
 		return ErrUnknownOp
 	}
-	_, err := s.call(ctx, op, args, nil, false, read)
+	_, err := s.call(ctx, op, args, nil, false, read, nil)
 	return err
+}
+
+// InputFunc writes an input op's data to w. An error ends the op; the function marks the data
+// as incomplete itself (agentops.FrameWriter.Abort) or leaves the end unsent.
+type InputFunc = func(w io.Writer) error
+
+// CallInput runs an input op (OpSpec.Input): write sends the data after the request line, and
+// the result follows. A result that arrives early (a refusal) makes write's next write fail.
+func (s *Session) CallInput(ctx context.Context, op string, args any, write InputFunc) (json.RawMessage, error) {
+	if spec, ok := s.specFor(op); !ok || !spec.Input || write == nil {
+		return nil, ErrUnknownOp
+	}
+	return s.call(ctx, op, args, nil, false, nil, write)
 }
 
 // ErrOpTimeout is returned when an op ran past its own timeout (as opposed to
 // the caller's context ending).
 var ErrOpTimeout = errors.New("hub: the operation timed out")
 
-func (s *Session) call(ctx context.Context, op string, args any, onLine func(agent.Line), quiet bool, read DataFunc) (json.RawMessage, error) {
+func (s *Session) call(ctx context.Context, op string, args any, onLine func(agent.Line), quiet bool, read DataFunc, write InputFunc) (json.RawMessage, error) {
 	spec, ok := s.specFor(op)
 	if !ok {
 		return nil, ErrUnknownOp
@@ -97,6 +111,9 @@ func (s *Session) call(ctx context.Context, op string, args any, onLine func(age
 	if spec.Data && read == nil { // after openStream: what may not be called at all says that first
 		return nil, errors.New("hub: this op sends data: use CallData")
 	}
+	if spec.Input && write == nil {
+		return nil, errors.New("hub: this op takes data: use CallInput")
+	}
 	if spec.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeoutCause(ctx, spec.Timeout, ErrOpTimeout)
@@ -114,9 +131,12 @@ func (s *Session) call(ctx context.Context, op string, args any, onLine func(age
 	}
 	br := bufio.NewReaderSize(st, 4096)
 	var raw json.RawMessage
-	if read == nil {
+	switch {
+	case write != nil:
+		raw, err = s.sendInput(ctx, st, br, spec, write)
+	case read == nil:
 		raw, err = s.readResult(ctx, st, br, spec, onLine)
-	} else {
+	default:
 		var answered bool
 		err = read(br, func() (json.RawMessage, error) {
 			answered = true
@@ -136,6 +156,50 @@ func (s *Session) call(ctx context.Context, op string, args any, onLine func(age
 		return nil, err
 	}
 	return raw, nil
+}
+
+// sendInput sends an input op's data while it listens for the result, which ends the sending.
+func (s *Session) sendInput(ctx context.Context, st *stream, br *bufio.Reader, spec agent.OpSpec, write InputFunc) (json.RawMessage, error) {
+	w := &inputWriter{st: st, ctx: ctx}
+	var raw json.RawMessage
+	var rerr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		raw, rerr = s.readResult(ctx, st, br, spec, nil)
+		w.answered.Store(true)
+		_ = st.SetWriteDeadline(time.Unix(1, 0)) // wakes a write that hangs
+	}()
+	werr := write(w)
+	if werr != nil && w.answered.Load() {
+		werr = nil // the result says why
+	}
+	if werr != nil {
+		st.shut() // the agent sees the end of the data missing
+	}
+	<-done
+	var oe *agent.OpError
+	switch {
+	case errors.As(rerr, &oe): // the agent's own reason says more
+		return nil, rerr
+	case werr != nil:
+		return nil, werr
+	}
+	return raw, rerr
+}
+
+type inputWriter struct {
+	st       *stream
+	ctx      context.Context
+	answered atomic.Bool
+}
+
+func (w *inputWriter) Write(p []byte) (int, error) {
+	_ = w.st.SetWriteDeadline(time.Now().Add(agent.DataWriteTimeout))
+	if w.answered.Load() || w.ctx.Err() != nil { // checked after the deadline was set, so the watch is never undone
+		_ = w.st.SetWriteDeadline(time.Now().Add(time.Second))
+	}
+	return w.st.Write(p)
 }
 
 func ctxOr(ctx context.Context, err error) error {

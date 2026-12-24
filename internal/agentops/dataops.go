@@ -192,12 +192,17 @@ type VolumeInArgs struct {
 	Service int64  `json:"service"`
 	Volume  string `json:"volume"`
 	Image   string `json:"image,omitempty"`
+	// Bytes is what the files are expected to take, for the check of the free disk space.
+	Bytes int64 `json:"bytes,omitempty"`
 }
 
 // Check validates the request.
 func (a VolumeInArgs) Check() error {
 	if err := checkDataVolume(a.Service, a.Volume); err != nil {
 		return err
+	}
+	if a.Bytes < 0 || a.Bytes > MaxVolumeBytes {
+		return fmt.Errorf("%w: bytes", errArgs)
 	}
 	if a.Image != "" {
 		return checkImage(a.Image)

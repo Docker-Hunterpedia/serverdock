@@ -15,6 +15,47 @@ type DataCaller interface {
 	CallData(ctx context.Context, op string, args any, read func(data *bufio.Reader, result func() (json.RawMessage, error)) error) error
 }
 
+// InputCaller is a Caller that can also run an input op. *hub.Session implements it.
+type InputCaller interface {
+	CallInput(ctx context.Context, op string, args any, write func(w io.Writer) error) (json.RawMessage, error)
+}
+
+// VolumeIn runs volume_in. produce writes the volume's tar to w; an error from it ends the op,
+// and the agent's volume is then not complete.
+func (c *Client) VolumeIn(ctx context.Context, a VolumeInArgs, produce func(w io.Writer) error) (VolumeStreamResult, error) {
+	var res VolumeStreamResult
+	if err := a.Check(); err != nil {
+		return res, err
+	}
+	ic, ok := c.c.(InputCaller)
+	if !ok {
+		return res, errors.New("agentops: this caller cannot run volume ops")
+	}
+	var perr error
+	raw, err := ic.CallInput(ctx, agent.OpVolumeIn, a, func(w io.Writer) error {
+		fw := NewFrameWriter(w)
+		bw := bufio.NewWriterSize(fw, MaxFrame)
+		if perr = produce(bw); perr == nil {
+			perr = bw.Flush()
+		}
+		if perr != nil {
+			_ = fw.Abort()
+			return nil // the agent answers, and is done with the volume when it does
+		}
+		return fw.Close()
+	})
+	if perr != nil {
+		return res, perr
+	}
+	if err != nil {
+		return res, err
+	}
+	if err := agent.DecodeArgs(raw, &res); err != nil || !res.Valid() {
+		return res, bad(agent.OpVolumeIn, "result")
+	}
+	return res, nil
+}
+
 // dataReader is the frames of a data op as plain bytes. It reports io.EOF only once the
 // agent's result line said that the data is complete.
 type dataReader struct {

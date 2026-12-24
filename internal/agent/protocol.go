@@ -142,7 +142,9 @@ type OpSpec struct {
 	// MaxRequest bounds the request line when the op needs more than MaxRequestLine (0: not).
 	MaxRequest int
 	// Data marks an op whose handler writes raw frames before its result line (Out.Data).
-	Data             bool
+	Data bool
+	// Input: the hub sends the frames of its data after the request line (volume_in).
+	Input            bool
 	MaxResult        int
 	MaxProgressLines int
 	Timeout          time.Duration
@@ -251,7 +253,7 @@ var opSpecs = []OpSpec{
 	// Plan 0042. A Stop copy runs at most 6 hours and a running one 6 hours; the dump and load
 	// of an upgrade are bounded like a backup.
 	{Name: OpVolumeOut, Timeout: volumeStreamOpTimeout, Data: true},
-	{Name: OpVolumeIn, Timeout: volumeStreamOpTimeout},
+	{Name: OpVolumeIn, Timeout: volumeStreamOpTimeout, Input: true},
 	{Name: OpDBReady, Timeout: shortOpTimeout},
 	{Name: OpDBSetPassword, Timeout: helperOpTimeout},
 	{Name: OpDBScramSecret, Timeout: shortOpTimeout},
