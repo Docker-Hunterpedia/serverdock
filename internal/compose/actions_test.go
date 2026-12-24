@@ -34,6 +34,7 @@ func (hostFacts) Facts(context.Context) (dockerapi.HostFacts, error) {
 }
 
 type rig struct {
+	box  *secretbox.Box
 	t    *testing.T
 	st   *store.Store
 	reg  *actions.Registry
@@ -65,7 +66,7 @@ func newRig(t *testing.T) *rig {
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
 	d := Deps{Registry: reg, DB: st, Box: box}
 	Register(reg, d)
-	return &rig{t: t, st: st, reg: reg, deps: d}
+	return &rig{box: box, t: t, st: st, reg: reg, deps: d}
 }
 
 var admin = func() actions.Actor {

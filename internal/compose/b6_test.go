@@ -500,3 +500,43 @@ func TestSecretNames(t *testing.T) {
 		}
 	}
 }
+
+// What a sealed record holds can be looked for elsewhere, as it was written there.
+func TestRecordTextsOfASavedRecord(t *testing.T) {
+	const file = `
+services:
+  web:
+    image: nginx:1.27
+    environment: {PASSWORD: "${PW}"}
+    command: [run, --token, command-argument-1]
+    entrypoint: [/bin/entry-argument-1]
+    healthcheck: {test: [CMD, check, check-argument-1], interval: 1m}
+`
+	g := newRig(t)
+	in := stack(file)
+	in["variables"] = []map[string]any{{"name": "PW", "value": "kept-file-password-1", "secret": true}}
+	if _, err := g.apply(in, UseFile); err != nil {
+		t.Fatal(err)
+	}
+	var pid int64
+	var ct []byte
+	if err := g.st.R.QueryRow(`SELECT project_id, applied FROM compose_stacks`).Scan(&pid, &ct); err != nil {
+		t.Fatal(err)
+	}
+	pt, err := g.box.Open(appliedAAD(pid), ct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts, err := RecordTexts(pt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"kept-file-password-1", "command-argument-1", "/bin/entry-argument-1", "check-argument-1"} {
+		if !slices.Contains(texts, want) {
+			t.Errorf("%s is not among %q", want, texts)
+		}
+	}
+	if _, err := RecordTexts([]byte(`{"v":9}`)); err == nil {
+		t.Error("another version was read")
+	}
+}
