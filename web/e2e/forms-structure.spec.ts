@@ -17,11 +17,11 @@ function expectNoSkips(levels: number[]) {
 	for (let i = 1; i < levels.length; i++) expect(levels[i] - levels[i - 1], `level step at ${i}: ${levels.join(',')}`).toBeLessThanOrEqual(1);
 }
 
-test('New service: four kinds as links with the current one marked; Git shows its own fields and keeps what was typed', async ({ page, server, admin }) => {
+test('New service: five kinds as links with the current one marked; Git shows its own fields and keeps what was typed', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/new`);
 	const kinds = page.getByRole('navigation', { name: 'What to add' });
-	await expect(kinds.getByRole('link')).toHaveCount(4);
+	await expect(kinds.getByRole('link')).toHaveCount(5);
 	await expect(kinds.getByRole('link', { name: /^Docker image/ })).toHaveAttribute('aria-current', 'page');
 	await page.getByLabel('Name', { exact: true }).fill('site');
 	await kinds.getByRole('link', { name: /^Git repository/ }).click();

@@ -192,7 +192,8 @@ test('Needs attention links to the ports and the database, one line per port; ac
 		body.data.attention = [
 			line('port_closed', 'Public tcp port 5000 could not be opened: x. Set it again to retry.', '/services/shop/mqtt/settings#ports'),
 			line('port_closed', 'Public udp port 5001 could not be opened: x. Set it again to retry.', '/'),
-			line('database_unchecked', 'Access to shop/db from outside is closed: it could not be checked.', '/databases/shop/db#access')
+			line('database_unchecked', 'Access to shop/db from outside is closed: it could not be checked.', '/databases/shop/db#access'),
+			line('database_unchecked', 'Access to shop/two from outside is closed: it could not be checked.', '/')
 		];
 		await route.fulfill({ response: res, json: body });
 	});
@@ -203,6 +204,7 @@ test('Needs attention links to the ports and the database, one line per port; ac
 	await expect(attention.getByRole('link', { name: 'Open the app’s ports' })).toHaveAttribute('href', '/services/shop/mqtt/settings#ports');
 	await expect(attention.getByRole('link', { name: 'Open Services' })).toHaveAttribute('href', '/services');
 	await expect(attention.getByRole('link', { name: 'Open the database' })).toHaveAttribute('href', '/databases/shop/db#access');
+	await expect(attention.getByRole('link', { name: 'Open Databases' })).toHaveAttribute('href', '/databases');
 	await expect(page.locator('main')).toContainText('database opened for access from outside');
 	await expect(page.locator('main')).toContainText('public TCP or UDP port opened or changed');
 });

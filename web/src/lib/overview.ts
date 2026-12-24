@@ -158,7 +158,7 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 	out.push(...panelEntries(i.panel));
 	for (const a of i.maintenance?.attention ?? []) {
 		// A server can send "/" for a port and nothing for IPv6: the nearest page then.
-		const link = a.link === '/' && a.code.startsWith('port_') ? '/services' : !a.link && a.code === 'app_ipv6' ? '/servers/local' : a.link;
+		const link = a.link === '/' && a.code.startsWith('port_') ? '/services' : a.link === '/' && a.code === 'database_unchecked' ? '/databases' : !a.link && a.code === 'app_ipv6' ? '/servers/local' : a.link;
 		// The text is part of the key: there is one line per port that could not be opened.
 		out.push({ key: `maintenance:${a.code}:${a.text}`, kind: 'maintenance', icon: attentionIcon(a), text: a.text, href: currentHref(link), hrefText: attentionLinkText({ ...a, link }), notice: a.severity === 'info' && !!a.dismiss_key, dismissKey: a.severity === 'info' ? a.dismiss_key : undefined });
 	}
