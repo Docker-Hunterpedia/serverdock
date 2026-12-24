@@ -76,7 +76,8 @@ func (g *rtRig) put(n int, deploy int64, state, name string, restarts int) strin
 	id := cid(n)
 	g.routes.state.set(Container{ID: id, Service: g.ids["web"], Deploy: deploy, State: state, IP: "10.250.1.2"})
 	g.mu.Lock()
-	g.byID[id] = agentops.ContainerState{ID: id, Name: name, StartedAt: "2026-12-11T07:11:00.123Z", RestartCount: restarts}
+	g.byID[id] = agentops.ContainerState{ID: id, Name: name, StartedAt: "2026-12-11T07:11:00.123Z", RestartCount: restarts,
+		State: state, Running: state == StateRunning, Restarting: state == StateRestarting}
 	g.mu.Unlock()
 	return id
 }
@@ -263,5 +264,18 @@ func TestRuntimeDoesNotLeakGoroutines(t *testing.T) {
 	}
 	if after := runtime.NumGoroutine(); after > before+2 {
 		t.Fatalf("goroutines %d -> %d", before, after)
+	}
+}
+
+// The state map can lag behind: the row says what the inspect says, so that "running" never
+// stands beside an exit code.
+func TestRuntimeStateIsTheInspects(t *testing.T) {
+	g := newRtRig(t, false)
+	g.deploys(1, 1)
+	id := g.put(1, 1, StateRunning, "sd-p-web-d1-a1", 0)
+	g.byID[id] = agentops.ContainerState{ID: id, Name: "sd-p-web-d1-a1", State: "exited", ExitCode: 137}
+	o, err := g.run(readTok, "p/web")
+	if err != nil || o.Containers[0].State != "exited" || o.Containers[0].ExitCode == nil || *o.Containers[0].ExitCode != 137 {
+		t.Fatalf("%+v %v", o.Containers, err)
 	}
 }

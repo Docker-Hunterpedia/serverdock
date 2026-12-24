@@ -467,11 +467,11 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 }
 
 // BindGateMessage is why an image change of a service with a bind mount is refused.
-const BindGateMessage = "this service has a bind mount, so changing what runs in it (the image's repository or registry, its command, a build, or a rollback to another repository) needs an administrator's signed-in session with fresh two-factor confirmation; API tokens cannot do it"
+const BindGateMessage = "this service has a bind mount, so changing what runs in it (the image's repository or registry, its command or a worker's, a build, or a rollback to another repository) needs an administrator's signed-in session with fresh two-factor confirmation; API tokens cannot do it"
 
 // bindGate is QM3b-11 (plan 0005, accepted by the maintainer): for a service that has a
 // bind mount, an action that changes WHAT runs there (services.set_source,
-// services.set_command, builds.start, an image change through services.update, and a services.rollback to a deploy of another
+// services.set_command, services.set_processes (a new or changed command), builds.start, an image change through services.update, and a services.rollback to a deploy of another
 // repository) needs a signed-in administrator with fresh two-factor confirmation and denies
 // every token and MCP client, because swapping the image is the easiest way to read the
 // host files the bind exposes. It is a check inside the action (the action's own flag
