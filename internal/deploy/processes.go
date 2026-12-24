@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -138,7 +139,18 @@ func memoryWarning(replicas, memoryMB int, processes []Process, strategy string,
 	return ""
 }
 
-func (d *svcDeps) setProcesses(ctx context.Context, in SetProcessesIn) (ServiceChangeOut, error) {
+// newCommand reports whether now runs something that saved did not: a process under a new name
+// (a renamed one too), or with another command or kind of health check. Copies, limits and a
+// removal run nothing new.
+func newCommand(saved, now []Process) bool {
+	return slices.ContainsFunc(now, func(p Process) bool {
+		return !slices.ContainsFunc(saved, func(q Process) bool {
+			return p.Name == q.Name && slices.Equal(p.Command, q.Command) && p.Health.Kind == q.Health.Kind
+		})
+	})
+}
+
+func (d *svcDeps) setProcesses(ctx context.Context, c actions.Call, in SetProcessesIn) (ServiceChangeOut, error) {
 	// The host and the agent are asked outside the write transaction, about what would be saved.
 	cur, err := d.load(ctx, d.DB.R, in.Service)
 	if err != nil {
@@ -164,9 +176,18 @@ func (d *svcDeps) setProcesses(ctx context.Context, in SetProcessesIn) (ServiceC
 			return err
 		}
 		id = cur.id
+		saved, err := loadFrozen(ctx, tx, cur.id)
+		if err != nil {
+			return err
+		}
 		f, err := checkProcesses(ctx, tx, cur.id, in)
 		if err != nil {
 			return err
+		}
+		if newCommand(saved.processes, f.processes) {
+			if err := d.bindGate(ctx, tx, c, cur.id); err != nil { // a command can read the host's files too
+				return err
+			}
 		}
 		var raw sql.NullString
 		if len(f.processes) > 0 {
@@ -217,8 +238,8 @@ func registerProcessActions(r *actions.Registry, d *svcDeps) {
 		Name: "services.set_processes", Summary: "Set how many copies of a service's web process run, and its extra processes (workers): the same image, variables, files and mounts with their own command, copies and limits. A field left out is kept. Takes effect at the next deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin,
 		Target: func(in SetProcessesIn) string { return in.Service },
-		Execute: func(ctx context.Context, _ actions.Call, in SetProcessesIn) (ServiceChangeOut, error) {
-			return d.setProcesses(ctx, in)
+		Execute: func(ctx context.Context, c actions.Call, in SetProcessesIn) (ServiceChangeOut, error) {
+			return d.setProcesses(ctx, c, in)
 		},
 	})
 }
