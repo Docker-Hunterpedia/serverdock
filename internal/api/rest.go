@@ -242,7 +242,11 @@ func (s *Server) actionError(w http.ResponseWriter, reqID string, err error) {
 			if errors.As(err, &ue) && ue.Code != "" {
 				code = ue.Code // a fixed word the SPA acts on, for example needs_ack
 			}
-			send(http.StatusConflict, code, msg, nil)
+			var extra map[string]any
+			if ue != nil && len(ue.Names) > 0 {
+				extra = map[string]any{"names": ue.Names}
+			}
+			send(http.StatusConflict, code, msg, extra)
 		default:
 			w.Header().Set("Retry-After", "5")
 			send(http.StatusServiceUnavailable, "unavailable", msg, nil)

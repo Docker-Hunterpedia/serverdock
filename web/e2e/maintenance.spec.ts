@@ -185,7 +185,7 @@ test.describe('Backups and updates', () => {
 		await expect(page.getByTestId('local-only')).toHaveCount(0);
 		const off = page.getByTestId('offsite');
 		await expect(off).toContainText('s3://backups-web1/serverdock-state/');
-		await expect(off).toContainText(/Copy to S3\s*On/);
+		await expect(off).toContainText(/Copy off this server\s*On/);
 		await expect(off).toContainText('2 older copies are kept by the bucket');
 		await expect(off).toContainText('the bucket answered 403');
 		await expect(page.getByTestId('passphrase-state')).toContainText('key a1b2c3d4e5f6a7b8');

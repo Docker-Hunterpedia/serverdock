@@ -6,6 +6,8 @@ ShieldDock is ServerDock's host and abuse protection ([plan 0015](plans/0015-abu
 - **The panel IP allowlist**, with a five-minute trial and a console reset.
 - **Alerts**, one per episode, for the checks, a sign-in surge and allowlist changes.
 
+Protection of your apps' traffic has its own guide: [App protection](guides/app-protection.md).
+
 ServerDock never changes the host from the panel. The service runs without root, so it reads files only. `sudo serverdock doctor` adds what needs root and writes it to `/var/lib/serverdock-host/status.json`. Root owns that file, and the panel only reads it.
 
 ## Host checks

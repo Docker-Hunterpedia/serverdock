@@ -116,6 +116,8 @@ The SDBK format, encryption, read-back and retention sit above it and do not cha
 | Unfinished upload | multipart, aborted | `.partial`, fsync, rename | `.partial`, fsync, rename |
 | Size limit | 80 GB; above a 70 GB estimate 16 MiB parts, so 160 GB | free space | free space |
 
+As built (track A): the form says "up to 160 GB per copy". The estimate of a database is its newest verified copy, and without one its raw size, asked for with one query at the start of the backup (PostgreSQL `pg_database_size`, MySQL `information_schema`, Redis `used_memory`); if that fails the size is unknown, which is logged, and the parts stay 8 MiB (80 GB). The part size is chosen before the upload, because some services need equal parts. A volume op passes its raw size to `stream.Expect` and shows `stream.SizeWarning` before the start. S3 is tested against the in-process fake only: no MinIO image could be fetched here.
+
 ### Several targets
 
 - Up to 8 named targets; one is the default. Each database and volume schedule names one or follows the default. **State archives have their own choice**, so making a local target the default does not silently stop them.
@@ -146,6 +148,8 @@ The SDBK format, encryption, read-back and retention sit above it and do not cha
 - **Because it can reach any address the dialer allows, the probe has the rule of `target_set`**: fresh code, tokens denied. Host, port and `allow_private` go to the audit log, and it is rate-limited like `domains.check`.
 - **Address rule:** the S3 dialer's. An address of this server itself (its own IPs, a Docker bridge) gets the local-copy warning and does not count as off-site.
 - Without the `fsync` and `posix-rename` extensions it still works; the read-back is what makes a copy verified. There is no resume.
+- **As built, after the track A reviews:** an SFTP folder gets the same marker as a local one, written at the target's first test or backup and required from then on. Saving the upload (fsync, rename) may take 15 minutes. Only modern SSH methods are offered. A transfer that moves less than 64 KB/s over 10 minutes of waiting for the target is ended. The database's lock is held until the upload and the read-back end, so a deploy, restore, restore test or the next backup of that database waits that long. The upload and the read-back are two ops with 6 hours each, so at most 12 hours: one limit for both would ask a user with 160 GB for 15 MB/s held in both directions, where two ask 7.5 MB/s, and only that database waits.
+- **Retention counts per target:** `keep` applies to the copies at each target that is not removed; copies at a removed target count for nothing. A database moved to another target keeps up to `keep` copies at the old one.
 
 ### What a hostile SFTP server can do
 
@@ -702,7 +706,7 @@ None of these is offered to members (`member.go`), to an MCP client or as a chan
 
 ## Screens
 
-- **Settings › Backups › Storage:** the targets, a form per kind, the fingerprint step, the warnings, which one takes the state archives.
+- **Settings › Backups › Storage:** the targets, a form per kind, the fingerprint step, the warnings, which one takes the state archives. After a database is moved to another target, the page shows what `backups.target_use` answers in `left`: how many copies stay, and where. They can be restored; nothing removes them by itself, and there is no delete action for them yet.
 - **Service › Settings › Storage:** per volume its size (asked on demand), schedule, copies, restore, switch and kept volumes. Bind mounts, and volumes on enrolled servers before B7, say "Not backed up".
 - **New database:** the two engines with licence, memory and CPU lines. An engine that cannot run here is shown with the reason, not hidden.
 - **Database page:** an Upgrade card (check, try, upgrade, undo) and a Connection pooler card.

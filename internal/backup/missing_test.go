@@ -25,8 +25,13 @@ func (g *rig) bucketTarget() *s3test.Fake {
 		}
 	}
 	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
-	if _, err := g.call(admin(), "backups.target_set", map[string]any{"endpoint": "http://minio.test:" + port, "region": "us-east-1", "bucket": "bkt",
-		"access_key": "AKID", "secret_key": secretSentinel, "path_style": true, "allow_http": true, "allow_private": true}); err != nil {
+	// A target of its own, made the default: one with copies cannot be moved.
+	out, err := g.call(admin(), "backups.target_set", map[string]any{"name": "minio", "endpoint": "http://minio.test:" + port, "region": "us-east-1", "bucket": "bkt",
+		"access_key": "AKID", "secret_key": secretSentinel, "path_style": true, "allow_http": true, "allow_private": true})
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	if _, err := g.call(admin(), "backups.target_default", map[string]any{"id": out.(TargetOut).ID}); err != nil {
 		g.t.Fatal(err)
 	}
 	g.ops.onRun = func(key string) { bucket.Lock(); bucket.Objects[key] = []byte("x"); bucket.Unlock() }
@@ -42,7 +47,7 @@ func (g *rig) addCopyAt(bucket *s3test.Fake, n int, inBucket bool, at string) st
 	g.t.Helper()
 	g.t.Helper()
 	key := fmt.Sprintf("serverdock/shop-db/c%03d.sdbk", n)
-	if _, err := g.st.W.Exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, started_at) VALUES (1, 'shop/db', 'postgres', 'manual', 'verified', ?, ?)`, key, at); err != nil {
+	if _, err := g.st.W.Exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, started_at, target_id) VALUES (1, 'shop/db', 'postgres', 'manual', 'verified', ?, ?, (SELECT id FROM backup_targets WHERE is_default = 1))`, key, at); err != nil {
 		g.t.Fatal(err)
 	}
 	if inBucket {
@@ -174,7 +179,7 @@ func TestRestoreOfAMissingCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = g.runJob(q.(QueuedOut).Job)
-	if err == nil || !strings.Contains(err.Error(), "no longer in the S3 target") {
+	if err == nil || !strings.Contains(err.Error(), "no longer in the backup target") {
 		t.Fatalf("restore: %v", err)
 	}
 	if s := g.states()[k]; !strings.HasPrefix(s, "deleted/2") {
@@ -185,7 +190,7 @@ func TestRestoreOfAMissingCopy(t *testing.T) {
 	}
 	// Now it is refused up front.
 	_, err = g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": id}, "shop/db")
-	if err == nil || !strings.Contains(err.Error(), "gone from the S3 target") {
+	if err == nil || !strings.Contains(err.Error(), "gone from its backup target") {
 		t.Fatalf("second restore: %v", err)
 	}
 }
@@ -294,7 +299,7 @@ func TestRestoreOfACopyFromBeforeTheTargetChangeLeavesTheRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = g.runJob(q.(QueuedOut).Job)
-	if err == nil || !strings.Contains(err.Error(), "no longer in the S3 target") {
+	if err == nil || !strings.Contains(err.Error(), "no longer in the backup target") {
 		t.Fatalf("restore: %v", err)
 	}
 	if s := g.states()[k]; s != "verified/" {

@@ -52,7 +52,10 @@ func newAskRig(t *testing.T, panelHosts ...string) *askRig {
 	}
 	g.dns = &DNS{DB: g.DB, Box: box, Log: log, Now: time.Now, API: g.cf.API(), Install: "1a2b3c4d5e6f7a8b"}
 	g.ss.cfg.DNS01 = g.dns
-	t.Cleanup(func() { g.ss.dns01.stop("web1") }) // a loop backing off outlives its rig
+	t.Cleanup(func() { // a loop backing off must not outlive its rig: it reads what quick sets back
+		g.ss.dns01.stop("web1")
+		g.ss.dns01.running.Wait()
+	})
 	g.ss.cfg.Log = log
 	g.ss.cfg.PanelHosts = func() []string { return panelHosts }
 	g.routes.dom.cfg.PanelHosts = g.ss.cfg.PanelHosts
@@ -308,7 +311,7 @@ func TestNamesUnderAnotherServersCheck(t *testing.T) {
 		for _, sent := range [][]string{nil, names[:1], append([]string{"more.example.com"}, names...)} {
 			err := g.add("shop/api", "*.example.com", sent...)
 			var ue *actions.UserError
-			if !errors.As(err, &ue) || ue.Code != "names_covered" || !strings.Contains(ue.Msg, "a.example.com, x.y.z.example.com") {
+			if !errors.As(err, &ue) || ue.Code != "names_covered" || !strings.Contains(ue.Msg, "a.example.com, x.y.z.example.com") || strings.Join(ue.Names, " ") != "a.example.com x.y.z.example.com" {
 				t.Fatalf("sent %v: %v", sent, err)
 			}
 		}

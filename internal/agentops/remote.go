@@ -28,7 +28,7 @@ func checkRemoteDeps(d Deps) error {
 	switch {
 	case d.BindCheck != nil || d.CheckBindSource != nil:
 		return errors.New("agentops: a remote agent takes no bind-mount check (bind mounts are off)")
-	case d.S3Dial != nil:
+	case d.S3Dial != nil || d.OpenTarget != nil:
 		return errors.New("agentops: a remote agent takes no S3 dialer (backups are local-only)")
 	case d.AllowLoopbackRegistry:
 		return errors.New("agentops: a remote agent never allows a loopback registry")

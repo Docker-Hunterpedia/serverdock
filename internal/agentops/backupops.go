@@ -11,12 +11,14 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
@@ -58,6 +60,8 @@ type DumpSpec struct {
 	Engine string   `json:"engine"` // postgres | mysql | redis
 	Cmd    []string `json:"cmd"`    // the dump argv (backup_run), or the restore argv (backup_restore; empty for redis)
 	Env    []string `json:"env"`    // NAME=value for the exec; may hold a secret
+	// backup_run without an estimate: prints the database's raw size in bytes.
+	SizeCmd []string `json:"size_cmd,omitempty"`
 }
 
 // String, GoString, Format and LogValue keep the exec environment out of logs and errors.
@@ -68,27 +72,38 @@ func (d DumpSpec) LogValue() slog.Value       { return slog.StringValue(d.String
 
 // BackupArgs are the args of backup_run, backup_verify and backup_restore.
 type BackupArgs struct {
-	Container string   `json:"container"` // the live container's full id (run, restore)
-	Service   int64    `json:"service"`   // its serverdock.service label must say this
-	Target    S3Target `json:"target"`
-	Key       string   `json:"key"`         // the object key
-	DataKey   string   `json:"data_key"`    // base64 of the raw 32-byte data key (secret)
-	Wrapped   string   `json:"wrapped_key"` // base64 of the data key sealed by the master key (run only)
-	Dump      DumpSpec `json:"dump"`
+	Container string     `json:"container"` // the live container's full id (run, restore)
+	Service   int64      `json:"service"`   // its serverdock.service label must say this
+	Target    TargetArgs `json:"target"`
+	Key       string     `json:"key"`         // the object key
+	DataKey   string     `json:"data_key"`    // base64 of the raw 32-byte data key (secret)
+	Wrapped   string     `json:"wrapped_key"` // base64 of the data key sealed by the master key (run only)
+	Dump      DumpSpec   `json:"dump"`
 	// Verify and restore: what the upload recorded.
 	DumpBytes  int64  `json:"dump_bytes,omitempty"`
 	DumpSHA256 string `json:"dump_sha256,omitempty"`
 	RawBytes   int64  `json:"raw_bytes,omitempty"`
+	// Run: the size the copy is expected to have, from the last one; 0: not known.
+	Estimate int64 `json:"estimate_bytes,omitempty"`
 }
 
 // String, GoString and Format keep the secret key, the data key and the exec
 // environment out of any log line or error that prints the args.
 func (a BackupArgs) String() string {
-	return fmt.Sprintf("backup{service %d, %s, %s}", a.Service, a.Dump.Engine, a.Target.config())
+	return fmt.Sprintf("backup{service %d, %s, %s}", a.Service, a.Dump.Engine, a.Target)
 }
 func (a BackupArgs) GoString() string           { return a.String() }
 func (a BackupArgs) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, a.String()) }
 func (a BackupArgs) LogValue() slog.Value       { return slog.StringValue(a.String()) }
+
+// wire writes the target's secret, which is Hidden from everything else.
+func (a BackupArgs) wire() any {
+	type plain BackupArgs
+	return struct {
+		plain
+		Target any `json:"target"`
+	}{plain(a), a.Target.wire()}
+}
 
 // BackupResult is what backup_run and backup_verify return.
 type BackupResult struct {
@@ -107,6 +122,9 @@ func (a BackupArgs) check(needContainer bool) ([]byte, error) {
 	if needContainer && !dockerapi.ValidFullID(a.Container) {
 		return nil, opErr(agent.CodeInvalid, "container must be a full id")
 	}
+	if err := a.Target.Check(); err != nil {
+		return nil, opErr(agent.CodeInvalid, "%v", err)
+	}
 	if a.Service < 1 {
 		return nil, opErr(agent.CodeInvalid, "service must be a positive id")
 	}
@@ -118,7 +136,7 @@ func (a BackupArgs) check(needContainer bool) ([]byte, error) {
 	default:
 		return nil, opErr(agent.CodeInvalid, "bad engine")
 	}
-	if len(a.Dump.Cmd) > 32 || len(a.Dump.Env) > 8 {
+	if len(a.Dump.Cmd) > 32 || len(a.Dump.SizeCmd) > 32 || len(a.Dump.Env) > 8 {
 		return nil, opErr(agent.CodeInvalid, "bad dump spec")
 	}
 	key, err := base64.StdEncoding.DecodeString(a.DataKey)
@@ -140,11 +158,109 @@ func (h *handlers) ownContainer(ctx context.Context, id string, service int64) (
 	return info, nil
 }
 
-func (h *handlers) s3(t S3Target) (stream.Target, error) {
+// A transfer to or from a target that stays below minRate over paceWindow of waiting for it
+// is ended: a slow server must not hold the database's lock for hours. Variables for tests.
+var (
+	minRate    = 64 << 10
+	paceWindow = 10 * time.Minute
+)
+
+var errSlow error = &agent.OpError{Code: agent.CodeDocker, Msg: "the backup target moved less than 64 KB per second over 10 minutes, so the transfer was ended"}
+
+// pace counts the bytes and the time spent waiting for the target (not for the database).
+type pace struct {
+	n     int
+	spent time.Duration
+	slow  bool
+}
+
+func (p *pace) add(n int, start time.Time) error {
+	p.n += n
+	p.spent += time.Since(start)
+	if p.spent >= paceWindow {
+		p.slow = float64(p.n) < float64(minRate)*p.spent.Seconds()
+		p.n, p.spent = 0, 0
+	}
+	if p.slow {
+		return errSlow
+	}
+	return nil
+}
+
+type pacedWriter struct {
+	w io.Writer
+	p pace
+}
+
+func (w *pacedWriter) Write(b []byte) (int, error) {
+	start := time.Now()
+	n, err := w.w.Write(b)
+	if slow := w.p.add(n, start); err == nil {
+		err = slow
+	}
+	return n, err
+}
+
+type pacedReader struct {
+	r io.Reader
+	p pace
+}
+
+func (r *pacedReader) Read(b []byte) (int, error) {
+	start := time.Now()
+	n, err := r.r.Read(b)
+	if slow := r.p.add(n, start); err == nil {
+		err = slow
+	}
+	return n, err
+}
+
+// rawSizeTimeout bounds the one query for a database's size.
+const rawSizeTimeout = 30 * time.Second
+
+// rawSize asks the database how large it is. A failure is not one of the backup: it only
+// leaves the size unknown.
+func (h *handlers) rawSize(ctx context.Context, a BackupArgs) (int64, bool) {
+	if len(a.Dump.SizeCmd) == 0 {
+		return 0, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, rawSizeTimeout)
+	defer cancel()
+	id, err := h.Docker.ExecCreate(ctx, a.Container, a.Dump.SizeCmd, a.Dump.Env)
+	if err != nil {
+		return 0, false
+	}
+	var out, stderr stderrTail
+	if code, err := h.Docker.ExecStart(ctx, id, &out, &stderr); err != nil || code != 0 {
+		return 0, false
+	}
+	// Redis answers INFO, the others the number alone.
+	s := out.String()
+	if _, after, ok := strings.Cut(s, "used_memory:"); ok {
+		s, _, _ = strings.Cut(after, "\n")
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	return n, err == nil && n > 0
+}
+
+// target opens the op's backup target: S3 here, the others through the function the server
+// gives (the slim agent does not have it).
+func (h *handlers) target(t TargetArgs) (stream.Target, error) {
+	if h.OpenTarget != nil {
+		s, err := h.OpenTarget(t)
+		if err != nil {
+			return nil, opErr(agent.CodeInvalid, "%s", agent.CleanText(err.Error(), 240))
+		}
+		return s, nil
+	}
+	if t.Kind != TargetS3 {
+		return nil, opErr(agent.CodePolicy, "this kind of backup target is not available on this agent")
+	}
 	if h.S3Dial == nil {
 		return nil, opErr(agent.CodePolicy, "backups to S3 are not available on this agent")
 	}
-	s, err := stream.NewS3(t.config(), h.S3Dial(t.AllowPrivate))
+	c := t.S3.Get()
+	s, err := stream.NewS3(c.config(), h.S3Dial(c.AllowPrivate))
 	if err != nil {
 		return nil, opErr(agent.CodeInvalid, "%v", err)
 	}
@@ -192,7 +308,7 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 	if _, err := h.ownContainer(ctx, a.Container, a.Service); err != nil {
 		return nil, err
 	}
-	s3, err := h.s3(a.Target)
+	s3, err := h.target(a.Target)
 	if err != nil {
 		return nil, err
 	}
@@ -201,6 +317,14 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 	if err != nil {
 		return nil, h.fail(ctx, "exec_create", err)
 	}
+	estimate := a.Estimate
+	if estimate == 0 {
+		var known bool
+		if estimate, known = h.rawSize(ctx, a); !known {
+			h.Log.Info("the size of the database is not known before its backup; an S3 copy can be up to 80 GB", "service", a.Service)
+		}
+	}
+	stream.Expect(s3, estimate)
 	up, err := s3.NewUpload(ctx, a.Key)
 	if err != nil {
 		return nil, opErr(agent.CodeDocker, "%s", agent.CleanText(err.Error(), 240))
@@ -212,7 +336,8 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 		}
 	}()
 	stored := &counter{}
-	enc, err := stream.NewWriter(io.MultiWriter(up, stored), key, wrapped)
+	out := &pacedWriter{w: up}
+	enc, err := stream.NewWriter(io.MultiWriter(out, stored), key, wrapped)
 	if err != nil {
 		return nil, opErr(agent.CodeInvalid, "%v", err)
 	}
@@ -221,6 +346,9 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 	rawCount := &counter{}
 	var stderr stderrTail
 	code, err := h.Docker.ExecStart(ctx, execID, io.MultiWriter(gz, rawCount), &stderr)
+	if out.p.slow {
+		return nil, errSlow
+	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "exec stream") {
 			return nil, uploadErr("the dump could not be read or uploaded", err)
@@ -257,7 +385,7 @@ func uploadErr(what string, err error) error {
 // open downloads and authenticates a backup, returning the decompressed dump reader
 // and the counters to check once it is read to the end.
 func (h *handlers) open(ctx context.Context, a BackupArgs, key []byte) (io.Reader, *counter, *counter, func(), error) {
-	s3, err := h.s3(a.Target)
+	s3, err := h.target(a.Target)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -266,14 +394,14 @@ func (h *handlers) open(ctx context.Context, a BackupArgs, key []byte) (io.Reade
 		s3.Close()
 		code := agent.CodeUnavailable
 		var se *stream.StatusError
-		if errors.As(err, &se) && se.Status == http.StatusNotFound {
+		if errors.Is(err, fs.ErrNotExist) || errors.As(err, &se) && se.Status == http.StatusNotFound {
 			code = agent.CodeNotFound
 		}
 		return nil, nil, nil, nil, opErr(code, "%s", agent.CleanText(err.Error(), 240))
 	}
 	closeAll := func() { body.Close(); s3.Close() }
 	stored := &counter{}
-	_, rest, digest, err := stream.ReadHeader(io.TeeReader(body, stored))
+	_, rest, digest, err := stream.ReadHeader(io.TeeReader(&pacedReader{r: body}, stored))
 	if err != nil {
 		closeAll()
 		return nil, nil, nil, nil, opErr(agent.CodeInvalid, "%v", err)
@@ -293,6 +421,9 @@ func (h *handlers) open(ctx context.Context, a BackupArgs, key []byte) (io.Reade
 }
 
 func verifyErr(err error) error {
+	if errors.Is(err, errSlow) {
+		return errSlow
+	}
 	switch {
 	case errors.Is(err, stream.ErrTampered), errors.Is(err, stream.ErrTruncated), errors.Is(err, stream.ErrFormat):
 		return opErr(agent.CodeInvalid, "%v", err)

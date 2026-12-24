@@ -60,6 +60,24 @@ Safer still: reach the panel through an SSH tunnel (`ssh -L 8443:localhost:443 y
 
 Your app is live at `https://app.example.com`.
 
+With a Cloudflare zone, ServerDock can make the record for you, and get wildcard certificates: [DNS with Cloudflare](dns-cloudflare.md). A server with no public IP can use a [Cloudflare Tunnel](cloudflare-tunnel.md).
+
+### Visitor addresses and IPv6
+
+Visitors can reach your sites over IPv6: ServerDock's proxy listens on IPv4 and IPv6, so add an `AAAA` record if your server has an IPv6 address. **The containers themselves are IPv4 only**; IPv6 for container networks is not built yet. Your app gets the visitor's address, IPv6 included, in `X-Forwarded-For`.
+
+Behind a proxy, that header holds:
+
+| The visitor comes | The app gets |
+|---|---|
+| directly | the visitor's address |
+| through Cloudflare, on a domain marked as proxied | the address Cloudflare names |
+| through the server's own Cloudflare tunnel | the address Cloudflare names |
+| through your own proxy, named under **The way in** on the app's Protection tab | the address your proxy names |
+| through Cloudflare on a domain that is not marked | Cloudflare's address |
+
+An address that Cloudflare names is a claim: anyone with a Cloudflare account can send any address. Do not grant rights because of it. Cloudflare's own headers, such as `CF-Connecting-IP`, are removed from direct connections from public addresses. If you switched on "Remove visitor IP headers" at Cloudflare, ServerDock cannot tell visitors apart.
+
 ## 6. Back up
 
 1. In **Settings › Backups**, set a **backup passphrase**. ServerDock then backs up its own state (the database, keys and settings) every day, encrypted with it. Keep the passphrase somewhere safe: without it a backup cannot be opened.

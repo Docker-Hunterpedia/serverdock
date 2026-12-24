@@ -507,7 +507,8 @@ test('A token’s name cannot reorder the text of an activity line or of a chang
 	await expect(dlg(page)).toContainText('Asked by API token “cignp” of bob, a member');
 });
 
-test('Forced colours: a filled button looks like a button, with its words', async ({ page, server, admin }) => {
+test('Forced colours: a filled button looks like a button, with its words', async ({ page, server, admin, browserName }) => {
+	test.skip(browserName === 'webkit', 'WebKit has no forced-colors mode');
 	await page.emulateMedia({ forcedColors: 'active' });
 	await asAdmin(page, server, admin);
 	const look = (name: string) => page.getByRole('button', { name }).evaluate((e) => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor]);

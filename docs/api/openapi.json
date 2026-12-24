@@ -1222,7 +1222,7 @@
                   "type": "string"
                 },
                 "state": {
-                  "description": "running, verified, failed, deleted (by retention) or missing (no longer in the S3 target: removed outside ServerDock, or the target changed)",
+                  "description": "running, verified, failed, deleted (by retention) or missing (no longer in the backup target: removed outside ServerDock, or the target changed)",
                   "type": "string"
                 },
                 "stored_bytes": {
@@ -1333,8 +1333,23 @@
             "type": "string"
           },
           "target": {
-            "description": "whether an S3 target is saved",
+            "description": "whether this database's backups have a target",
             "type": "boolean"
+          },
+          "target_chosen": {
+            "description": "the database names it; false: it follows the default",
+            "type": "boolean"
+          },
+          "target_id": {
+            "description": "where its new backups go",
+            "type": "integer"
+          },
+          "target_name": {
+            "type": "string"
+          },
+          "target_warning": {
+            "description": "why a copy there does not protect against losing this server",
+            "type": "string"
           },
           "timezone": {
             "type": "string"
@@ -1491,6 +1506,156 @@
         ],
         "type": "object"
       },
+      "BackupsTargetDefaultInput": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "the target; 0 with state_archives: copy them nowhere",
+            "type": "integer"
+          },
+          "state_archives": {
+            "description": "choose where ServerDock's own state archives go, instead of the default for backups",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "BackupsTargetDefaultOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "backup_roots": {
+            "description": "the directories given with --backup-root: other local folders must be below one",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "default_dir": {
+            "description": "the local folder that needs no setup",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "access_key": {
+                  "type": "string"
+                },
+                "allow_http": {
+                  "type": "boolean"
+                },
+                "allow_private": {
+                  "type": "boolean"
+                },
+                "auth": {
+                  "description": "sftp: key or password",
+                  "type": "string"
+                },
+                "bucket": {
+                  "type": "string"
+                },
+                "configured": {
+                  "type": "boolean"
+                },
+                "copies": {
+                  "description": "copies kept there; while there are any, the place cannot be changed",
+                  "type": "integer"
+                },
+                "default": {
+                  "description": "where backups go unless a database names another target",
+                  "type": "boolean"
+                },
+                "dir": {
+                  "description": "local: the folder",
+                  "type": "string"
+                },
+                "endpoint": {
+                  "type": "string"
+                },
+                "fingerprint": {
+                  "description": "sftp: SHA-256 fingerprint of the pinned host key",
+                  "type": "string"
+                },
+                "folder": {
+                  "description": "sftp: the folder on the server",
+                  "type": "string"
+                },
+                "has_secret": {
+                  "description": "whether a secret key, password or SSH key is stored (it is never returned)",
+                  "type": "boolean"
+                },
+                "host": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "description": "s3, local or sftp",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "path_style": {
+                  "type": "boolean"
+                },
+                "port": {
+                  "type": "integer"
+                },
+                "prefix": {
+                  "type": "string"
+                },
+                "problem": {
+                  "description": "why the target cannot be used now",
+                  "type": "string"
+                },
+                "public_key": {
+                  "description": "sftp with a key: the line to add to the storage's authorized_keys (file transfer only)",
+                  "type": "string"
+                },
+                "region": {
+                  "type": "string"
+                },
+                "state_archives": {
+                  "description": "whether ServerDock's own state archives are copied here",
+                  "type": "boolean"
+                },
+                "updated_at": {
+                  "type": "string"
+                },
+                "user": {
+                  "type": "string"
+                },
+                "warning": {
+                  "description": "why a copy here does not protect against losing this server; it cannot be dismissed",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "configured",
+                "has_secret",
+                "path_style",
+                "allow_http",
+                "allow_private"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "waiting": {
+            "description": "why the target of an earlier version is not usable yet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "targets"
+        ],
+        "type": "object"
+      },
       "BackupsTargetGetInput": {
         "additionalProperties": false,
         "properties": {},
@@ -1508,29 +1673,88 @@
           "allow_private": {
             "type": "boolean"
           },
+          "auth": {
+            "description": "sftp: key or password",
+            "type": "string"
+          },
           "bucket": {
             "type": "string"
           },
           "configured": {
             "type": "boolean"
           },
+          "copies": {
+            "description": "copies kept there; while there are any, the place cannot be changed",
+            "type": "integer"
+          },
+          "default": {
+            "description": "where backups go unless a database names another target",
+            "type": "boolean"
+          },
+          "dir": {
+            "description": "local: the folder",
+            "type": "string"
+          },
           "endpoint": {
             "type": "string"
           },
+          "fingerprint": {
+            "description": "sftp: SHA-256 fingerprint of the pinned host key",
+            "type": "string"
+          },
+          "folder": {
+            "description": "sftp: the folder on the server",
+            "type": "string"
+          },
           "has_secret": {
-            "description": "whether a secret key is stored (it is never returned)",
+            "description": "whether a secret key, password or SSH key is stored (it is never returned)",
             "type": "boolean"
+          },
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "kind": {
+            "description": "s3, local or sftp",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           },
           "path_style": {
             "type": "boolean"
           },
+          "port": {
+            "type": "integer"
+          },
           "prefix": {
+            "type": "string"
+          },
+          "problem": {
+            "description": "why the target cannot be used now",
+            "type": "string"
+          },
+          "public_key": {
+            "description": "sftp with a key: the line to add to the storage's authorized_keys (file transfer only)",
             "type": "string"
           },
           "region": {
             "type": "string"
           },
+          "state_archives": {
+            "description": "whether ServerDock's own state archives are copied here",
+            "type": "boolean"
+          },
           "updated_at": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "warning": {
+            "description": "why a copy here does not protect against losing this server; it cannot be dismissed",
             "type": "string"
           }
         },
@@ -1540,6 +1764,81 @@
           "path_style",
           "allow_http",
           "allow_private"
+        ],
+        "type": "object"
+      },
+      "BackupsTargetProbeHostInput": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_private": {
+            "type": "boolean"
+          },
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "description": "default 22",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "type": "object"
+      },
+      "BackupsTargetProbeHostOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "description": "SHA-256, as ssh-keygen -l shows it",
+            "type": "string"
+          },
+          "host_key": {
+            "description": "give this to backups.target_set to pin it",
+            "type": "string"
+          },
+          "key_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_type",
+          "fingerprint",
+          "host_key"
+        ],
+        "type": "object"
+      },
+      "BackupsTargetRemoveInput": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "description": "the target's name (also what Confirm must say)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "BackupsTargetRemoveOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "unreachable": {
+            "description": "copies ServerDock can no longer read; none of them was deleted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "unreachable"
         ],
         "type": "object"
       },
@@ -1554,44 +1853,85 @@
             "type": "boolean"
           },
           "allow_private": {
-            "description": "allow the endpoint to resolve to a private address (a MinIO on your LAN, or on this host through its Docker bridge or LAN address); loopback (127.0.0.1, localhost, ::1) and link-local addresses are refused even then; audited",
+            "description": "allow the server to resolve to a private address (a MinIO or storage on your LAN, or on this host through its Docker bridge or LAN address); loopback (127.0.0.1, localhost, ::1) and link-local addresses are refused even then; audited",
             "type": "boolean"
+          },
+          "auth": {
+            "description": "sftp: key (default; ServerDock makes one and shows the public half) or password",
+            "type": "string"
           },
           "bucket": {
             "type": "string"
           },
-          "endpoint": {
-            "description": "https://host[:port] of the S3 service (for example https://s3.eu-central-1.amazonaws.com or a MinIO address)",
+          "dir": {
+            "description": "local: empty for the default folder, else a folder inside a --backup-root",
             "type": "string"
           },
+          "endpoint": {
+            "description": "s3: https://host[:port] of the service (for example https://s3.eu-central-1.amazonaws.com or a MinIO address)",
+            "type": "string"
+          },
+          "folder": {
+            "description": "sftp: an existing folder on the server (empty: where the user lands)",
+            "type": "string"
+          },
+          "host": {
+            "description": "sftp: the server's name or address",
+            "type": "string"
+          },
+          "host_key": {
+            "description": "sftp: the host key backups.target_probe_host showed, to pin",
+            "type": "string"
+          },
+          "id": {
+            "description": "the target to change; left out with a name: a new one; left out with neither: the S3 target",
+            "type": "integer"
+          },
           "keep_secret": {
+            "description": "keep the stored key or password; only while the server and the user stay the same",
             "type": "boolean"
+          },
+          "kind": {
+            "description": "s3 (default), local or sftp; it cannot be changed",
+            "type": "string"
+          },
+          "name": {
+            "description": "up to 64 characters, one target each",
+            "type": "string"
+          },
+          "password": {
+            "description": "sftp with auth=password",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
           },
           "path_style": {
             "description": "https://host/bucket/key addressing (MinIO and most non-AWS services need it)",
             "type": "boolean"
           },
+          "port": {
+            "description": "sftp: default 22",
+            "type": "integer"
+          },
           "prefix": {
-            "description": "a folder in the bucket, ending in / (for example servers/web1/)",
+            "description": "s3: a folder in the bucket, ending in / (for example servers/web1/)",
             "type": "string"
           },
           "region": {
-            "description": "the bucket's region (MinIO: us-east-1)",
+            "description": "s3: the bucket's region (MinIO: us-east-1)",
             "type": "string"
           },
           "secret_key": {
-            "description": "sealed with the master key and never returned; omit with keep_secret to keep the stored one",
+            "description": "s3: sealed with the master key and never returned; omit with keep_secret to keep the stored one",
             "format": "password",
             "type": "string",
             "writeOnly": true
+          },
+          "user": {
+            "description": "sftp: the user to sign in as",
+            "type": "string"
           }
         },
-        "required": [
-          "endpoint",
-          "region",
-          "bucket",
-          "access_key"
-        ],
         "type": "object"
       },
       "BackupsTargetSetOutput": {
@@ -1606,29 +1946,88 @@
           "allow_private": {
             "type": "boolean"
           },
+          "auth": {
+            "description": "sftp: key or password",
+            "type": "string"
+          },
           "bucket": {
             "type": "string"
           },
           "configured": {
             "type": "boolean"
           },
+          "copies": {
+            "description": "copies kept there; while there are any, the place cannot be changed",
+            "type": "integer"
+          },
+          "default": {
+            "description": "where backups go unless a database names another target",
+            "type": "boolean"
+          },
+          "dir": {
+            "description": "local: the folder",
+            "type": "string"
+          },
           "endpoint": {
             "type": "string"
           },
+          "fingerprint": {
+            "description": "sftp: SHA-256 fingerprint of the pinned host key",
+            "type": "string"
+          },
+          "folder": {
+            "description": "sftp: the folder on the server",
+            "type": "string"
+          },
           "has_secret": {
-            "description": "whether a secret key is stored (it is never returned)",
+            "description": "whether a secret key, password or SSH key is stored (it is never returned)",
             "type": "boolean"
+          },
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "kind": {
+            "description": "s3, local or sftp",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           },
           "path_style": {
             "type": "boolean"
           },
+          "port": {
+            "type": "integer"
+          },
           "prefix": {
+            "type": "string"
+          },
+          "problem": {
+            "description": "why the target cannot be used now",
+            "type": "string"
+          },
+          "public_key": {
+            "description": "sftp with a key: the line to add to the storage's authorized_keys (file transfer only)",
             "type": "string"
           },
           "region": {
             "type": "string"
           },
+          "state_archives": {
+            "description": "whether ServerDock's own state archives are copied here",
+            "type": "boolean"
+          },
           "updated_at": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "warning": {
+            "description": "why a copy here does not protect against losing this server; it cannot be dismissed",
             "type": "string"
           }
         },
@@ -1643,7 +2042,12 @@
       },
       "BackupsTargetTestInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "id": {
+            "description": "a saved target; left out: the S3 target",
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "BackupsTargetTestOutput": {
@@ -1659,6 +2063,207 @@
         "required": [
           "ok",
           "message"
+        ],
+        "type": "object"
+      },
+      "BackupsTargetUseInput": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "the target its new backups go to; 0: follow the default",
+            "type": "integer"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e of a database",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "id"
+        ],
+        "type": "object"
+      },
+      "BackupsTargetUseOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "left": {
+            "description": "copies that stay at other targets: they can be restored, and nothing removes them by itself",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "copies": {
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "place": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "place",
+                "copies"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "id",
+          "left"
+        ],
+        "type": "object"
+      },
+      "BackupsTargetsInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "BackupsTargetsOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "backup_roots": {
+            "description": "the directories given with --backup-root: other local folders must be below one",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "default_dir": {
+            "description": "the local folder that needs no setup",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "access_key": {
+                  "type": "string"
+                },
+                "allow_http": {
+                  "type": "boolean"
+                },
+                "allow_private": {
+                  "type": "boolean"
+                },
+                "auth": {
+                  "description": "sftp: key or password",
+                  "type": "string"
+                },
+                "bucket": {
+                  "type": "string"
+                },
+                "configured": {
+                  "type": "boolean"
+                },
+                "copies": {
+                  "description": "copies kept there; while there are any, the place cannot be changed",
+                  "type": "integer"
+                },
+                "default": {
+                  "description": "where backups go unless a database names another target",
+                  "type": "boolean"
+                },
+                "dir": {
+                  "description": "local: the folder",
+                  "type": "string"
+                },
+                "endpoint": {
+                  "type": "string"
+                },
+                "fingerprint": {
+                  "description": "sftp: SHA-256 fingerprint of the pinned host key",
+                  "type": "string"
+                },
+                "folder": {
+                  "description": "sftp: the folder on the server",
+                  "type": "string"
+                },
+                "has_secret": {
+                  "description": "whether a secret key, password or SSH key is stored (it is never returned)",
+                  "type": "boolean"
+                },
+                "host": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "description": "s3, local or sftp",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "path_style": {
+                  "type": "boolean"
+                },
+                "port": {
+                  "type": "integer"
+                },
+                "prefix": {
+                  "type": "string"
+                },
+                "problem": {
+                  "description": "why the target cannot be used now",
+                  "type": "string"
+                },
+                "public_key": {
+                  "description": "sftp with a key: the line to add to the storage's authorized_keys (file transfer only)",
+                  "type": "string"
+                },
+                "region": {
+                  "type": "string"
+                },
+                "state_archives": {
+                  "description": "whether ServerDock's own state archives are copied here",
+                  "type": "boolean"
+                },
+                "updated_at": {
+                  "type": "string"
+                },
+                "user": {
+                  "type": "string"
+                },
+                "warning": {
+                  "description": "why a copy here does not protect against losing this server; it cannot be dismissed",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "configured",
+                "has_secret",
+                "path_style",
+                "allow_http",
+                "allow_private"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "waiting": {
+            "description": "why the target of an earlier version is not usable yet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "targets"
         ],
         "type": "object"
       },
@@ -2439,6 +3044,10 @@
                       "type": "integer"
                     },
                     "certificate_name": {
+                      "type": "string"
+                    },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                       "type": "string"
                     },
                     "cloudflare_origin": {
@@ -6125,6 +6734,60 @@
               "null"
             ]
           },
+          "pending_deletions": {
+            "description": "records that are still at Cloudflare and wait to be deleted (domains.dns_fix on the name deletes them now)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "content": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "server": {
+                  "description": "the server the record points at; absent: this one",
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "zone": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "zone",
+                "name",
+                "type",
+                "content"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "server_addresses": {
+            "description": "the entered public addresses of enrolled servers",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "ipv4": {
+                  "type": "string"
+                },
+                "ipv6": {
+                  "type": "string"
+                },
+                "server": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "server"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "zones": {
             "items": {
               "additionalProperties": false,
@@ -6183,7 +6846,9 @@
         },
         "required": [
           "zones",
-          "address"
+          "address",
+          "server_addresses",
+          "pending_deletions"
         ],
         "type": "object"
       },
@@ -7093,6 +7758,10 @@
               "certificate_name": {
                 "type": "string"
               },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                "type": "string"
+              },
               "cloudflare_origin": {
                 "type": "boolean"
               },
@@ -7646,6 +8315,10 @@
       "DomainsDnsFixInput": {
         "additionalProperties": false,
         "properties": {
+          "delete_only": {
+            "description": "only delete the records of a removed name that wait to be deleted; refused when a domain has the name again, so nothing is ever created",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           }
@@ -8022,6 +8695,10 @@
                 "type": "integer"
               },
               "certificate_name": {
+                "type": "string"
+              },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                 "type": "string"
               },
               "cloudflare_origin": {
@@ -8414,6 +9091,10 @@
                 "certificate_name": {
                   "type": "string"
                 },
+                "challenge": {
+                  "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                  "type": "string"
+                },
                 "cloudflare_origin": {
                   "type": "boolean"
                 },
@@ -8675,6 +9356,10 @@
                 "type": "integer"
               },
               "certificate_name": {
+                "type": "string"
+              },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                 "type": "string"
               },
               "cloudflare_origin": {
@@ -9063,6 +9748,10 @@
               "certificate_name": {
                 "type": "string"
               },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                "type": "string"
+              },
               "cloudflare_origin": {
                 "type": "boolean"
               },
@@ -9443,6 +10132,10 @@
                 "type": "integer"
               },
               "certificate_name": {
+                "type": "string"
+              },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                 "type": "string"
               },
               "cloudflare_origin": {
@@ -9837,6 +10530,10 @@
               "certificate_name": {
                 "type": "string"
               },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                "type": "string"
+              },
               "cloudflare_origin": {
                 "type": "boolean"
               },
@@ -10221,6 +10918,10 @@
                 "type": "integer"
               },
               "certificate_name": {
+                "type": "string"
+              },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                 "type": "string"
               },
               "cloudflare_origin": {
@@ -10622,6 +11323,10 @@
               "certificate_name": {
                 "type": "string"
               },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                "type": "string"
+              },
               "cloudflare_origin": {
                 "type": "boolean"
               },
@@ -11002,6 +11707,10 @@
                 "type": "integer"
               },
               "certificate_name": {
+                "type": "string"
+              },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                 "type": "string"
               },
               "cloudflare_origin": {
@@ -11389,6 +12098,10 @@
                 "type": "integer"
               },
               "certificate_name": {
+                "type": "string"
+              },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                 "type": "string"
               },
               "cloudflare_origin": {
@@ -11832,6 +12545,10 @@
         "properties": {
           "delete_volumes": {
             "description": "also delete the services' named volumes and their data (default false: they are kept)",
+            "type": "boolean"
+          },
+          "keep_dns": {
+            "description": "keep ServerDock's DNS records of the services' domains at Cloudflare; they stop being ServerDock's (default false: they are deleted)",
             "type": "boolean"
           },
           "project": {
@@ -19031,6 +19748,10 @@
                     "certificate_name": {
                       "type": "string"
                     },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -20423,6 +21144,10 @@
                 "certificate_name": {
                   "type": "string"
                 },
+                "challenge": {
+                  "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                  "type": "string"
+                },
                 "cloudflare_origin": {
                   "type": "boolean"
                 },
@@ -21277,6 +22002,10 @@
                         "type": "integer"
                       },
                       "certificate_name": {
+                        "type": "string"
+                      },
+                      "challenge": {
+                        "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                         "type": "string"
                       },
                       "cloudflare_origin": {
@@ -22546,6 +23275,10 @@
                     "certificate_name": {
                       "type": "string"
                     },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -23741,6 +24474,10 @@
                     "certificate_name": {
                       "type": "string"
                     },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -24728,6 +25465,10 @@
                       "type": "integer"
                     },
                     "certificate_name": {
+                      "type": "string"
+                    },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                       "type": "string"
                     },
                     "cloudflare_origin": {
@@ -25722,6 +26463,10 @@
                       "type": "integer"
                     },
                     "certificate_name": {
+                      "type": "string"
+                    },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                       "type": "string"
                     },
                     "cloudflare_origin": {
@@ -26905,6 +27650,10 @@
                     "certificate_name": {
                       "type": "string"
                     },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -27997,6 +28746,10 @@
                     "certificate_name": {
                       "type": "string"
                     },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -28941,6 +29694,10 @@
                       "type": "integer"
                     },
                     "certificate_name": {
+                      "type": "string"
+                    },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                       "type": "string"
                     },
                     "cloudflare_origin": {
@@ -29916,6 +30673,10 @@
                       "type": "integer"
                     },
                     "certificate_name": {
+                      "type": "string"
+                    },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                       "type": "string"
                     },
                     "cloudflare_origin": {
@@ -31015,6 +31776,10 @@
                       "type": "integer"
                     },
                     "certificate_name": {
+                      "type": "string"
+                    },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                       "type": "string"
                     },
                     "cloudflare_origin": {
@@ -32362,7 +33127,7 @@
                 ]
               },
               "local_only": {
-                "description": "no verified copy in the S3 target: archives are stored only on this server",
+                "description": "no verified copy off this server: the archives are stored only here",
                 "type": "boolean"
               },
               "newest": {
@@ -32384,7 +33149,7 @@
               },
               "remote": {
                 "additionalProperties": false,
-                "description": "the copies of state archives in the S3 target",
+                "description": "the copies of state archives in the backup target chosen for them",
                 "properties": {
                   "copies": {
                     "description": "verified copies in the current target",
@@ -32439,7 +33204,7 @@
                     "type": "string"
                   },
                   "location": {
-                    "description": "s3://bucket/prefix of the copies; admin-scope tokens and signed-in sessions only",
+                    "description": "where the copies are (s3://bucket/prefix, or sftp://user@host:port/folder); admin-scope tokens and signed-in sessions only",
                     "type": "string"
                   },
                   "newest": {
@@ -38610,6 +39375,185 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/backups.target_default": {
+      "post": {
+        "operationId": "backups.target_default",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupsTargetDefaultInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BackupsTargetDefaultOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Choose the default backup target, or where ServerDock's own state archives go. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "backups"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
     "/api/v1/actions/backups.target_get": {
       "post": {
         "operationId": "backups.target_get",
@@ -38792,6 +39736,373 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/backups.target_probe_host": {
+      "post": {
+        "operationId": "backups.target_probe_host",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupsTargetProbeHostInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BackupsTargetProbeHostOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Read the host key of an SFTP server and hang up before any sign-in, so it can be compared with the one the provider publishes before it is pinned. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "backups"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/backups.target_remove": {
+      "post": {
+        "operationId": "backups.target_remove",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "the exact target of the action",
+            "in": "header",
+            "name": "SD-Confirm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupsTargetRemoveInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BackupsTargetRemoveOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Remove a backup target and forget its credentials. No copy is deleted; the ones there can no longer be restored from ServerDock. Destructive: needs fresh two-factor confirmation and the target's name as Confirm; API tokens and MCP are always denied.",
+        "tags": [
+          "backups"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "destructive",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
     "/api/v1/actions/backups.target_set": {
       "post": {
         "operationId": "backups.target_set",
@@ -38960,7 +40271,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Save the S3 target for backups. The secret key is sealed with the master key and never returned. The endpoint must use https and a public address unless allow_http or allow_private says otherwise (audited); allow_private allows LAN and Docker bridge addresses, never loopback (127.0.0.1, localhost) or link-local, which are refused here. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Add or change a backup target: S3, a folder on this server, or SFTP with its pinned host key. Secrets are sealed with the master key and never returned. A server must have a public address unless allow_private says otherwise (audited), never loopback or link-local. Once copies are kept there, only the credentials can change. Needs fresh two-factor confirmation; API tokens are always denied.",
         "tags": [
           "backups"
         ],
@@ -39142,12 +40453,373 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Test the saved S3 target: write a small object, read it back and delete it.",
+        "summary": "Test a saved backup target: write a small object, read it back and delete it.",
         "tags": [
           "backups"
         ],
         "x-sd-removes-access": false,
         "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/backups.target_use": {
+      "post": {
+        "operationId": "backups.target_use",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupsTargetUseInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BackupsTargetUseOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Choose the target a database's new backups go to, or 0 to follow the default. Copies already made stay where they are. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "backups"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/backups.targets": {
+      "post": {
+        "operationId": "backups.targets",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupsTargetsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BackupsTargetsOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The backup targets (S3, a folder on this server, SFTP): place, which is the default, which takes the state archives, how many copies each holds and why one cannot be used. Never a secret.",
+        "tags": [
+          "backups"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
@@ -48943,7 +50615,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Create the missing DNS record of a domain, or correct ServerDock's own one, with the address entered for its server; then check DNS again. A record ServerDock did not make is never changed. For a removed domain it deletes the records that are still waiting to be deleted.",
+        "summary": "Create the missing DNS record of a domain, or correct ServerDock's own one, with the address entered for its server; then check DNS again. A record ServerDock did not make is never changed. For a removed domain it deletes the records that are still waiting to be deleted; delete_only does nothing but that.",
         "tags": [
           "domains"
         ],

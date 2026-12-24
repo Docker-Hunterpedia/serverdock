@@ -39,7 +39,7 @@
 <div class="head">
 	<div>
 		<PageHeading>Databases</PageHeading>
-		<p class="sub">PostgreSQL, MySQL and Redis as services, with encrypted backups to S3 · times are UTC</p>
+		<p class="sub">PostgreSQL, MySQL and Redis as services, with encrypted backups · times are UTC</p>
 	</div>
 	{#if isAdmin()}<div class="actions"><a class="primary" href="/databases/new">New database</a></div>{/if}
 </div>

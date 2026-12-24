@@ -21,6 +21,8 @@
 		list?: { heading: string; items: string[]; after?: string };
 		/** A checkbox, off at first. Ticked, the title and the confirm button name the heavier consequence and `warning` is said once. */
 		check?: { label: string; hint: string; warning: string; confirmChecked: string; titleChecked: string };
+		/** A second choice, off at first, that changes neither the title nor the button. */
+		option?: { label: string; hint: string };
 		/** Lines after the checkbox (what the confirm needs next). */
 		after?: string[];
 	};
@@ -50,7 +52,8 @@
 	let opener: HTMLElement | null = null;
 	onMount(trackOpener);
 	let checked = $state(false);
-	let resolve: ((r: { ok: boolean; value: string; checked: boolean }) => void) | undefined;
+	let option = $state(false);
+	let resolve: ((r: { ok: boolean; value: string; checked: boolean; option: boolean }) => void) | undefined;
 	let run: ((value: string) => Promise<string | undefined>) | undefined;
 
 	const matches = $derived(spec.match === undefined || value.trim() === spec.match);
@@ -61,18 +64,19 @@
 		finish(false);
 	}
 
-	export async function ask(s: FormSpec, onConfirm?: (value: string) => Promise<string | undefined>): Promise<{ ok: boolean; value: string; checked: boolean }> {
+	export async function ask(s: FormSpec, onConfirm?: (value: string) => Promise<string | undefined>): Promise<{ ok: boolean; value: string; checked: boolean; option: boolean }> {
 		opener = currentOpener();
 		spec = s;
 		value = s.value;
 		checked = false;
+		option = false;
 		error = '';
 		status = '';
 		busy = false;
 		forced = false;
 		run = onConfirm;
 		await tick();
-		const answer = new Promise<{ ok: boolean; value: string; checked: boolean }>((r) => (resolve = r));
+		const answer = new Promise<{ ok: boolean; value: string; checked: boolean; option: boolean }>((r) => (resolve = r));
 		dialog?.showModal();
 		cancelButton?.focus();
 		return answer;
@@ -82,7 +86,7 @@
 		resolve = undefined;
 		if (dialog?.open) dialog.close();
 		if (!r) return;
-		r({ ok, value: value.trim(), checked });
+		r({ ok, value: value.trim(), checked, option });
 		const back = opener;
 		if (back?.isConnected) back.focus(); // callers may move focus again afterwards
 	}
@@ -135,6 +139,10 @@
 				<label class="chk"><input type="checkbox" bind:checked aria-describedby="form-check-hint-{uid}{checked ? ` form-check-warn-${uid}` : ''}" /> {spec.check.label}</label>
 				<p id="form-check-hint-{uid}" class="hint">{spec.check.hint}</p>
 				<div role="status" id="form-check-warn-{uid}" class="warnline">{#if checked}<StatusIcon name="warn" /> {spec.check.warning}{/if}</div>
+			{/if}
+			{#if spec.option}
+				<label class="chk"><input type="checkbox" bind:checked={option} aria-describedby="form-option-hint-{uid}" /> {spec.option.label}</label>
+				<p id="form-option-hint-{uid}" class="hint">{spec.option.hint}</p>
 			{/if}
 			{#each spec.after ?? [] as line, i (i)}<p>{line}</p>{/each}
 		</div>

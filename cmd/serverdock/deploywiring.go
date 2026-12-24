@@ -23,6 +23,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/localops"
@@ -66,8 +67,11 @@ func loadInstallID(ctx context.Context, st *store.Store) (string, error) {
 //
 // bindCheck is the bind-source hook, asked once per create (policy.BindRules.Checker:
 // Docker's data root is read once, not once per mount); nil keeps bind mounts off.
-func localOps(docker *dockerapi.Client, instance, data string, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), bindCheck func() func(string) error, s3Dial func(bool) stream.DialFunc, guard agentops.Guard, log *slog.Logger) (map[string]agent.Handler, error) {
-	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, BindCheck: bindCheck, S3Dial: s3Dial, Log: log}
+func localOps(docker *dockerapi.Client, instance, data string, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), bindCheck func() func(string) error, s3Dial func(bool) stream.DialFunc, dirs targets.Dirs, guard agentops.Guard, log *slog.Logger) (map[string]agent.Handler, error) {
+	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, BindCheck: bindCheck, S3Dial: s3Dial, Log: log,
+		OpenTarget: func(t agentops.TargetArgs) (stream.Target, error) {
+			return targets.Open(t, targets.Env{Dial: s3Dial, CheckDir: dirs.Check})
+		}}
 	if applier != nil { // never a typed nil in the interface
 		d.Proxy = applier
 		d.Tunnel = tunnel.New(docker, instance, data, log)

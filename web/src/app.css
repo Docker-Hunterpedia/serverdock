@@ -618,6 +618,10 @@ button:disabled:hover {
 .icon-ok {
 	color: var(--ok);
 }
+/* A domain name in a message has no space to break at: at twice the text size on a phone it breaks anywhere. */
+.alerts {
+	overflow-wrap: anywhere;
+}
 .alerts .alert {
 	margin: 0 0 1rem;
 }
@@ -640,6 +644,11 @@ button:disabled:hover {
 .alerts .alert li a {
 	display: inline-block;
 	padding: 0.1875rem 0;
+}
+.alerts,
+dialog {
+	/* a long name has nowhere to break */
+	overflow-wrap: anywhere;
 }
 .alerts .status:not(:empty) {
 	margin: 0 0 1rem;

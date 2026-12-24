@@ -11,10 +11,13 @@
 	import DnsResult from '../../../../../../../lib/DnsResult.svelte';
 	import Field from '../../../../../../../lib/Field.svelte';
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
-	import { ApiError, runAction, signedOutReason } from '../../../../../../../lib/api';
+	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
+	import { ApiError, Cancelled, giveUpAfter, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../lib/api';
 	import { checkDomain, checkFailure, dnsAnnouncement, domainPath, DNS_NOT_READY, domainsPath, listDomains, recordsHint, rememberAddrs, splitHeading, type DnsCheck, type Domain, type DomainChange } from '../../../../../../../lib/domains';
+	import { acceptingNames, DEEP_NAME, deepName, listZones, namesQuestion, proxyWarnings, enrolled, wildcardBase, zoneFor, type Schemas, type Zone } from '../../../../../../../lib/dns';
 	import { domainNotice } from '../../../../../../../lib/domainflow.svelte';
-	import { notDone, servicePath } from '../../../../../../../lib/services';
+	import { getService, notDone, servicePath } from '../../../../../../../lib/services';
+	import { absolute } from '../../../../../../../lib/time';
 
 	const project = $derived(page.params.project ?? '');
 	const svcName = $derived(page.params.name ?? '');
@@ -34,19 +37,63 @@
 	let confirm: ConfirmDialog | undefined = $state();
 	let others: Domain[] = [];
 	let ctrl: AbortController | undefined;
+	let stepUp: StepUpDialog | undefined = $state();
+	let zones: Zone[] = $state([]);
+	/** The service's enrolled server; empty: this one. */
+	let server = $state('');
+	let createRecord = $state(false);
+	let proxied = $state(false);
+	let acceptDeep = $state(false);
+	let via = $state<'direct' | 'tunnel'>('direct');
+	/** The service's server has a Cloudflare tunnel that is wanted running. */
+	let hasTunnel = $state(false);
 
 	onMount(() => {
+		setStepUpHandler((why, verb) => stepUp!.ask(why, verb));
 		ctrl = new AbortController();
 		// Only for the confirmation's note about another failing domain; the page works without it.
 		listDomains(undefined, ctrl.signal).then(
 			(l) => (others = l.domains),
 			() => {}
 		);
+		// Without these the page offers no DNS record; the domain can be added all the same.
+		listZones(ctrl.signal).then(
+			(z) => (zones = z.zones),
+			() => {}
+		);
+		getService(ref, ctrl.signal).then(
+			(s) => {
+				server = enrolled(s.server);
+				// Only an administrator is told; anyone else gets no tunnel choice.
+				runAction<Schemas['TunnelStatusOutput']>('tunnel.status', server ? { server } : {}, ctrl?.signal).then(
+					(t) => (hasTunnel = t.exists && t.state === 'on'),
+					() => {}
+				);
+			},
+			() => {}
+		);
 	});
-	onDestroy(() => ctrl?.abort());
+	onDestroy(() => {
+		ctrl?.abort();
+		setStepUpHandler(undefined);
+	});
 	beforeNavigate(() => confirm?.close());
 
 	const typed = $derived(name.trim().toLowerCase());
+	const base = $derived(wildcardBase(typed));
+	const wildcard = $derived(!!base);
+	const zone = $derived(zoneFor(base || typed, zones));
+	const behindCloudflare = $derived(result?.name === typed && result.code === 'dns_cloudflare');
+	// A wildcard gets no proxy choice here, as its page has none.
+	const canProxy = $derived(!wildcard && (!!zone || behindCloudflare));
+	const tunnelChoice = $derived(hasTunnel && !!zone);
+	const tunnel = $derived(tunnelChoice && via === 'tunnel');
+	// A tunnel name gets its own record, and is behind Cloudflare by itself.
+	const create = $derived(!tunnel && createRecord && !!zone);
+	const mark = $derived(!tunnel && proxied && canProxy);
+	const deep = $derived((mark || tunnel) && !!zone && deepName(typed, zone.zone));
+	const byDns = $derived(!!zone && !server && source === 'automatic');
+
 	const hint = $derived(`For example shop.example.com. At your DNS provider, point it at this server: ${recordsHint()}.`);
 
 	async function fail(msg: string, l: { id: string; text: string }[] = []) {
@@ -90,7 +137,7 @@
 	/** The notes the confirmation adds when they apply: DNS not ready, and another name still failing. */
 	function notes(): string[] {
 		const out: string[] = [];
-		if (source === 'automatic' && result && result.name === typed && DNS_NOT_READY.includes(result.code)) {
+		if (source === 'automatic' && !create && result && result.name === typed && DNS_NOT_READY.includes(result.code)) {
 			out.push(`DNS isn't ready: ${splitHeading(result.message.heading).word}. ${result.message.happened.trim()} The certificate request will fail until it does; ServerDock keeps retrying automatically.`);
 		}
 		const failing = others.find((d) => d.source === 'automatic' && (d.state === 'needs_action' || d.state === 'paused') && d.code !== 'proxy_config_failed');
@@ -113,39 +160,72 @@
 		summary = null;
 		links = [];
 		const upload = source === 'upload';
+		if (deep && !acceptDeep) {
+			await fail('The domain was not added. Accept the certificate warning, or leave the proxy off.', [{ id: 'f-deep', text: 'Accept the certificate warning' }]);
+			return;
+		}
+		// What was ticked for Cloudflare is named in the confirmation as well.
+		const dnsLines = [
+			...(create ? [`ServerDock also makes ${mark ? 'a proxied' : 'a'} DNS record of ${typed} in the Cloudflare zone ${zone?.zone}, with the address entered for ${server || 'this server'}${mark ? ", so visitors go through Cloudflare's proxy" : ''}.`] : []),
+			...(mark && !create ? [`ServerDock marks ${typed} as behind Cloudflare's proxy. It changes no DNS record.`] : []),
+			...(mark ? ['You will be asked for a fresh code from your authenticator app.'] : [])
+		];
 		const ok = await confirm?.ask({
 			title: `Add ${typed} to ${svcName}?`,
-			lines: upload
+			lines: tunnel
+				? [`ServerDock will add ${typed} to the service ${svcName}, reached through the Cloudflare tunnel of ${server || 'this server'}, and make its DNS record in the zone ${zone?.zone}.`, 'You will be asked for a fresh code from your authenticator app.']
+				: upload
 				? [
 						`ServerDock will add ${typed} to the service ${svcName} and wait for a certificate you upload. Until you upload one, visitors see a certificate warning, or Cloudflare error 526.`,
-						'You upload the certificate and key on the next screen.'
+						'You upload the certificate and key on the next screen.',
+						...dnsLines
 					]
 				: [
 						`ServerDock will add ${typed} to the service ${svcName} and start getting a free certificate from Let's Encrypt for it.${test ? ' It uses the test service, so browsers will warn.' : ` Visitors who open ${typed} will reach ${svcName}.`}`,
-						'This takes a few minutes. The proxy loads the new configuration once; your other apps keep serving.'
+						'This takes a few minutes. The proxy loads the new configuration once; your other apps keep serving.',
+						...dnsLines
 					],
-			warnings: notes(),
+			warnings: [...notes(), ...(deep ? [DEEP_NAME] : []), ...(wildcard ? ['A wildcard needs a fresh code from your authenticator app.'] : [])],
 			confirm: `Add ${typed}`
 		});
 		if (!ok) return;
+		const dns = create || mark || deep ? { dns: { ...(create ? { create: true } : {}), ...(mark ? { proxied: true } : {}), ...(deep ? { accept_deep_name: true } : {}) } } : {};
 		busy = true;
 		status = `Adding ${typed}…`;
 		try {
-			const out = await runAction<DomainChange>('domains.add', { service: ref, name: typed, source, ...(source === 'automatic' && test ? { test_certs: true } : {}) });
+			const input = { service: ref, name: typed, source, ...(source === 'automatic' && test ? { test_certs: true } : {}), ...(tunnel ? { via: 'tunnel' } : {}), ...dns };
+			const slow = tunnel || 'dns' in dns;
+			const why = mark ? `to add ${typed} behind Cloudflare's proxy` : `to add ${typed}`;
+			const out = await acceptingNames(
+				(accept) => withStepUp(() => runAction<DomainChange>('domains.add', { ...input, ...accept }, slow ? giveUpAfter(90_000) : undefined), why, 'Add domain'),
+				async (names) => !!(await confirm?.ask(namesQuestion(names, `Accept and add ${typed}`)))
+			);
 			const added = out.domain.name;
 			status = '';
+			// What happened to the record and what Cloudflare's side still needs is said on the next page, and the records stay in view there.
+			const extra = [out.record_result?.message, ...(out.warnings ?? [])].filter(Boolean).join(' ');
+			const rr = out.record_result;
+			if (rr && (!rr.done || rr.left?.length || rr.kept?.length)) domainNotice.records = rr;
 			if (upload) {
 				domainNotice.message = out.applied ? `${added} was added. Upload its certificate and key now.` : `${added} was added. ${out.notice ?? ''} Upload its certificate and key now.`.replace(/\s+/g, ' ');
+				if (extra) domainNotice.message += ` ${extra}`;
 				await goto(`${domainPath(ref, added)}/certificate`);
 			} else {
 				domainNotice.message = out.applied ? `${added} was added. ServerDock is getting a certificate; it shows Setting up HTTPS until Let's Encrypt answers.` : `${added} was added. ${out.notice ?? ''}`.trim();
-				await goto(domainsPath(ref));
+				if (extra) domainNotice.message += ` ${extra}`;
+				// With a record or a proxy mark, the domain's own page shows what Cloudflare has.
+				await goto(slow ? domainPath(ref, added) : domainsPath(ref));
 			}
 		} catch (err) {
 			status = '';
+			if (err instanceof Cancelled) {
+				status = 'Cancelled. The domain was not added.';
+				return;
+			}
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(err.code)}`));
-			if (err.status === 400 || err.status === 409) {
+			// A wildcard's refusals are about what it needs; with DNS choices a refusal is mostly about the zone, the address or the proxy, not about the name.
+			if ((err.status === 400 || err.status === 409) && !('dns' in dns) && !tunnel && !wildcard) {
 				// The server's words go to the field once; the summary says where to look.
 				nameError = err.message.replace(/^[a-z_.]+:\s*/i, '');
 				await fail('The domain was not added.', [{ id: 'f-name', text: `Domain name: ${nameError}` }]);
@@ -161,6 +241,7 @@
 </svelte:head>
 
 <ConfirmDialog bind:this={confirm} />
+<StepUpDialog bind:this={stepUp} />
 
 <nav aria-label="Breadcrumb">
 	<ol class="crumbs" role="list">
@@ -179,6 +260,22 @@
 	<Card id="add" title="Add domain to {svcName}" landmark={false}>
 	<Field id="f-name" label="Domain name" bind:value={name} autocomplete="off" error={nameError} {hint} />
 
+	{#if wildcard}
+		<div class="wild" data-testid="wildcard-note">
+			<p>{typed} serves every name one level below {base}, such as a.{base}. It does not serve a.b.{base} or {base} itself, nor a name that has its own domain here or its own DNS record at Cloudflare.</p>
+			{#if source === 'upload'}
+				<p>The certificate you upload must be for exactly {typed}.</p>
+			{:else if zone}
+				<p>Its certificate comes by a DNS check in the Cloudflare zone {zone.zone}.</p>
+			{:else}
+				<p>An automatic certificate needs a stored Cloudflare zone for {base} (<a href="/settings/dns">Settings › DNS</a>). Without one, upload your own certificate.</p>
+			{/if}
+			{#if server && source === 'automatic'}
+				<p>With that check {server} can get certificates for {base} and every name below it. It keeps them when the domain is removed or the server is revoked, and for up to 30 days it can get new ones. A level of its own, such as *.apps.{base}, keeps this smaller. The certificate renews only while this panel can be reached.</p>
+			{/if}
+		</div>
+	{/if}
+
 	<fieldset aria-describedby="cert-hint">
 		<legend>Certificate</legend>
 		<p class="hint" id="cert-hint">How this domain gets its HTTPS certificate. You can change it later.</p>
@@ -195,6 +292,45 @@
 			</div>
 		</div>
 	</fieldset>
+
+	{#if tunnelChoice}
+		<fieldset>
+			<legend>How visitors reach it</legend>
+			<div class="choices">
+				<div class="choice">
+					<input type="radio" name="via" id="via-direct" value="direct" bind:group={via} aria-describedby="via-direct-h" />
+					<label for="via-direct">Directly</label>
+					<p class="hint" id="via-direct-h">DNS names the server's address. Ports 80 and 443 are open to the internet.</p>
+				</div>
+				<div class="choice">
+					<input type="radio" name="via" id="via-tunnel" value="tunnel" bind:group={via} aria-describedby="via-tunnel-h" />
+					<label for="via-tunnel">Through the Cloudflare tunnel</label>
+					<p class="hint" id="via-tunnel-h">ServerDock makes the record itself. No port has to be open. Needs a fresh code.</p>
+				</div>
+			</div>
+		</fieldset>
+	{/if}
+	{#if tunnel && deep}
+		<label class="chk"><input type="checkbox" id="f-deep" bind:checked={acceptDeep} /><span>I accept: {DEEP_NAME}</span></label>
+	{/if}
+	{#if zone && !tunnel}
+		<div class="field">
+			<label class="chk"><input type="checkbox" id="f-create" bind:checked={createRecord} aria-describedby="create-h" /><span>Create the DNS record for me</span></label>
+			<p class="hint indent" id="create-h">ServerDock makes the record in the Cloudflare zone {zone.zone}, with the address entered for {server || 'this server'} (<a href="/settings/dns">Settings › DNS</a>).</p>
+		</div>
+	{/if}
+	{#if canProxy && !tunnel}
+		<div class="field">
+			<label class="chk"><input type="checkbox" id="f-proxied" bind:checked={proxied} aria-describedby="proxied-h" /><span>Behind Cloudflare's proxy</span></label>
+			<p class="hint indent" id="proxied-h">{zone ? 'With the record, ServerDock turns the proxy on for it. Needs a fresh code.' : 'Only marks the name as proxied: ServerDock changes no record. Needs a fresh code.'}</p>
+			{#if proxied}
+				<ul class="indent hint" data-testid="proxy-warnings">{#each proxyWarnings(zone, byDns, absolute) as w (w)}<li>{w}</li>{/each}</ul>
+				{#if deep}
+					<label class="chk"><input type="checkbox" id="f-deep" bind:checked={acceptDeep} /><span>I accept: {DEEP_NAME}</span></label>
+				{/if}
+			{/if}
+		</div>
+	{/if}
 
 	{#if source === 'automatic'}
 		<div class="field">
@@ -217,8 +353,18 @@
 </form>
 
 <style>
+	/* A fieldset is otherwise as wide as its longest line: at twice the text size on a phone that is wider than the page. */
+	fieldset {
+		min-inline-size: 0;
+		overflow-wrap: anywhere;
+	}
+	.wild {
+		overflow-wrap: anywhere;
+	}
 	.indent {
 		margin: 0 0 0 1.75rem;
+		/* The challenge path has no break point of its own. */
+		overflow-wrap: anywhere;
 	}
 	.dns-actions {
 		margin-top: 0;

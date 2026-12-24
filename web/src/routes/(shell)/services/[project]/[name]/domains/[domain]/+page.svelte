@@ -13,11 +13,15 @@
 	import DomainMessage from '../../../../../../../lib/DomainMessage.svelte';
 	import DomainState from '../../../../../../../lib/DomainState.svelte';
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
+	import RecordList from '../../../../../../../lib/RecordList.svelte';
+	import RecordResult from '../../../../../../../lib/RecordResult.svelte';
+	import RouteCard from '../../../../../../../lib/RouteCard.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../lib/api';
+	import { ApiError, Cancelled, giveUpAfter, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../lib/api';
 	import { isAdmin } from '../../../../../../../lib/me.svelte';
 	import { DomainWatch } from '../../../../../../../lib/domainwatch.svelte';
 	import {
+		listDomains,
 		absoluteUTC,
 		checkDomain,
 		checkFailure,
@@ -32,7 +36,8 @@
 		type Domain,
 		type DomainChange
 	} from '../../../../../../../lib/domains';
-	import { domainNotice, takeDomainNotice } from '../../../../../../../lib/domainflow.svelte';
+	import { acceptingNames, DNS_CHECK_STAYS, namesQuestion, wildcardBase, DEEP_NAME, deepName, FIXABLE, listZones, proxyWarnings, enrolled, removalLines, type RecordResultOut, type Schemas, type Zone } from '../../../../../../../lib/dns';
+	import { domainNotice, takeDomainNotice, takeRecordResult } from '../../../../../../../lib/domainflow.svelte';
 	import { getService, notDone, servicePath, type Service } from '../../../../../../../lib/services';
 
 	// A member reads the domain's state; everything that changes it is an administrator's.
@@ -58,6 +63,11 @@
 	let testOn = $state(false);
 	let testApplying = $state(false);
 	let loadedFor = '';
+	/** What the last change did to the records, and what else the server said about it. */
+	let result: RecordResultOut | undefined = $state();
+	let warnings: string[] = $state([]);
+	/** The stored zones (an administrator's page only): the SSL mode a proxy warning names. */
+	let zones: Zone[] = [];
 
 	const d = $derived(watch.domains.find((x) => x.name === domainName));
 	const notFound = $derived(!!watch.list && !d);
@@ -131,6 +141,13 @@
 			watch.open(ref);
 			checked = undefined;
 			svc = undefined;
+			result = takeRecordResult();
+			warnings = [];
+			if (may)
+				listZones().then(
+					(z) => (zones = z.zones),
+					() => {}
+				);
 			getService(ref).then(
 				(s) => (svc = s),
 				() => {}
@@ -175,6 +192,93 @@
 		}
 	}
 
+	const dnsCode = $derived(checked?.code ?? d?.dns?.code ?? '');
+	const fixable = $derived(!!d?.zone && !d.via && (FIXABLE.includes(dnsCode) || (d.records ?? []).some((r) => r.state === 'missing' || r.state === 'creating')));
+
+	/** A result, said and focused: the button that asked may be gone. */
+	async function done(t: string) {
+		await say(t);
+		await tick();
+		alerts?.focusStatus();
+	}
+
+	async function fixRecords() {
+		if (!d?.zone || busy) return;
+		const { name, zone } = d;
+		const own = !!d.records?.length;
+		const ok = await confirm?.ask({
+			title: own ? `Fix the DNS records of ${name}?` : `Create the DNS record of ${name}?`,
+			lines: [`ServerDock ${own ? 'creates or corrects its own' : 'creates'} A and AAAA records of ${name} in the zone ${zone}, with the address entered for the server. Records it did not make are not changed.`],
+			confirm: own ? 'Fix it' : 'Create record'
+		});
+		if (!ok) return;
+		busy = true;
+		result = undefined;
+		warnings = [];
+		await say(`Asking Cloudflare about the records of ${name}…`);
+		try {
+			const out = await runAction<Schemas['DomainsDnsFixOutput']>('domains.dns_fix', { name }, giveUpAfter(60_000));
+			result = out.record_result;
+			if (out.check) checked = out.check;
+			await watch.changed();
+			await done(out.record_result.done ? `The DNS records of ${name} are right.` : `The DNS records of ${name} were not all changed: see below.`);
+		} catch (e) {
+			if (e instanceof ApiError && e.code === 'network') await watch.changed();
+			await fail(e);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function setProxied(on: boolean) {
+		if (!d || busy) return;
+		const { name, zone } = d;
+		const own = !!d.records?.length;
+		const deep = on && !!zone && deepName(name, zone);
+		const verb = on ? (zone ? "Turn on Cloudflare's proxy" : 'Mark as proxied') : zone ? "Turn off Cloudflare's proxy" : 'Remove the proxied mark';
+		const server = enrolled(svc?.server);
+		const byDns = !!zone && !server && d.source !== 'upload';
+		// On another server a DNS check is a choice of its own, because of what it lets that server do.
+		const offerDns = on && !!zone && !!server && d.source !== 'upload';
+		const lines = on
+			? [
+					zone && own ? `ServerDock marks ${name} as proxied and then switches its own DNS record to proxied.` : `ServerDock only marks ${name} as proxied. It changes no DNS record, and first looks up that DNS answers with Cloudflare's addresses.`,
+					...proxyWarnings(zones.find((z) => z.zone === zone), byDns, absoluteUTC)
+				]
+			: [zone && own ? `ServerDock switches its own DNS record of ${name} to DNS only, then removes the mark.` : `ServerDock only removes the mark. Turn the proxy off in Cloudflare as well.`, `The certificate of ${name} is checked over HTTP again.`];
+		const ok = await confirm?.ask({
+			title: `${verb} for ${name}?`,
+			lines: [...lines, 'You will be asked for a fresh code from your authenticator app.'],
+			warnings: deep ? [`${DEEP_NAME} By going on you accept that.`] : [],
+			confirm: deep ? `${verb} and accept the warning` : verb,
+			...(offerDns ? { check: { label: `Get the certificate by a DNS check on ${server}`, hint: `${server} can then get certificates for ${name} and every name below it. ${DNS_CHECK_STAYS(server)}` } } : {})
+		});
+		if (!ok) return;
+		const dns01 = offerDns && !!confirm?.checked();
+		busy = true;
+		result = undefined;
+		warnings = [];
+		await say('Saving…');
+		stepWhy = `to change the proxy setting of ${name}`;
+		stepVerb = 'Confirm';
+		try {
+			const out = await acceptingNames(
+				(accept) => withStepUp(() => runAction<Schemas['DomainsDnsSetOutput']>('domains.dns_set', { name, proxied: on, ...(dns01 ? { dns01: true } : {}), ...(deep ? { accept_deep_name: true } : {}), ...accept }, giveUpAfter(60_000))),
+				async (names) => !!(await confirm?.ask(namesQuestion(names, `Accept and ${verb.toLowerCase()}`)))
+			);
+			result = out.record_result ?? undefined;
+			warnings = [...(out.warnings ?? []), ...(!out.applied && out.notice ? [out.notice] : [])];
+			await watch.changed();
+			const rest = result && !result.done ? ' Not everything changed: see below.' : '';
+			await done((on ? `${name} is marked as proxied.` : `${name} is no longer marked as proxied.`) + rest);
+		} catch (e) {
+			if (e instanceof ApiError && e.code === 'network') await watch.changed();
+			await fail(e);
+		} finally {
+			busy = false;
+		}
+	}
+
 	async function toggleTest(e: Event) {
 		if (!d || testApplying) return;
 		const want = (e.currentTarget as HTMLInputElement).checked;
@@ -200,19 +304,39 @@
 		if (!d || busy) return;
 		const name = d.name;
 		const stored = d.source === 'upload' ? d.certificate_name : undefined;
+		// An exact name below a wildcard does not stop being served: its visitors go to the wildcard's app.
+		let wild: Domain | undefined;
+		if (!wildcardBase(name)) {
+			busy = true;
+			const parent = `*.${name.slice(name.indexOf('.') + 1)}`;
+			wild = await listDomains().then(
+				(l) => l.domains.find((x) => x.name === parent),
+				() => undefined
+			);
+			busy = false;
+		}
+		const server = enrolled(svc?.server);
 		const ok = await confirm?.ask({
 			title: `Remove ${name}?`,
-			lines: [`Visitors can no longer reach ${svcName} at ${name}. ${d.source === 'upload' ? (stored ? `The stored certificate ${stored} stays in Settings › Certificates.` : 'No certificate was chosen, so none is kept.') : 'ServerDock keeps the stored certificate, so adding the domain again reuses it.'} The proxy loads the new configuration once.`],
+			lines: [...(wild ? [`After that, visitors of ${name}, their cookies included, reach ${wild.service} through ${wild.name}.`] : []), ...(d.challenge === 'dns' && server ? [DNS_CHECK_STAYS(server)] : []), `Visitors can no longer reach ${svcName} at ${name}. ${d.source === 'upload' ? (stored ? `The stored certificate ${stored} stays in Settings › Certificates.` : 'No certificate was chosen, so none is kept.') : 'ServerDock keeps the stored certificate, so adding the domain again reuses it.'} The proxy loads the new configuration once.`],
 			confirm: `Remove ${name}`,
-			danger: true
+			danger: true,
+			...(d.records?.length
+				? { warnings: [...removalLines(d.records), 'Records you made by hand stay.'], check: { label: "Keep ServerDock's DNS records at Cloudflare", hint: 'They stay as they are and are no longer ServerDock’s.' } }
+				: d.zone
+					? { warnings: ['ServerDock has no DNS record of this name. A record you made by hand stays: delete it in Cloudflare.'] }
+					: {})
 		});
 		if (!ok) return;
+		const keep = !!confirm?.checked();
 		busy = true;
 		await say(`Removing ${name}…`);
 		stepWhy = `to remove ${name}`;
 		stepVerb = `Remove ${name}`;
 		try {
-			const out = await withStepUp(() => runAction<DomainChange>('domains.remove', { name }));
+			const out = await withStepUp(() => runAction<DomainChange>('domains.remove', { name, ...(keep ? { keep_dns: true } : {}) }));
+			const rr = out.record_result;
+			if (rr && (!rr.done || rr.left?.length || rr.kept?.length)) domainNotice.records = rr;
 			domainNotice.message = out.applied ? `${name} was removed.` : `${name} was removed. ${out.notice ?? ''}`.trim();
 			await goto(domainsPath(ref));
 		} catch (e) {
@@ -282,6 +406,7 @@
 		d
 			? ([
 					['Source', d.source === 'upload' ? (d.certificate_name ? `Stored certificate ${d.certificate_name}` : 'A stored certificate (none chosen yet)') : d.state === 'test' ? "Automatic (Let's Encrypt staging, test)" : "Automatic (Let's Encrypt)"],
+					['Certificate check', d.challenge === 'dns' ? 'By a DNS check at Cloudflare' : d.challenge === 'http' ? 'Over HTTP' : ''],
 					['Issuer', d.issuer ?? ''],
 					['Valid from', d.not_before ? absoluteUTC(d.not_before) : ''],
 					['Expires', d.not_after ? absoluteUTC(d.not_after) : ''],
@@ -319,6 +444,8 @@
 	</div>
 
 	<Alerts error={error} {links} {status} bind:this={alerts} />
+	{#if result}<RecordResult {result} />{/if}
+	{#if warnings.length}<ul class="warnings" data-testid="dns-warnings">{#each warnings as w (w)}<li>{w}</li>{/each}</ul>{/if}
 
 	{#if !d}
 		{#if watch.loadError}
@@ -339,6 +466,7 @@
 		<div class="row">
 			<Card id="https" title="HTTPS" subpage>
 				{#if d.message}<DomainMessage message={d.message} />{/if}
+				{#if wildcardBase(d.name)}<p class="hint">Serves every name one level below {wildcardBase(d.name)} that has no domain of its own here.</p>{/if}
 				{#if d.detail}<p class="hint">From the certificate authority: {d.detail}</p>{/if}
 				<dl class="kv">
 					<dt>State</dt><dd><DomainState domain={d} /></dd>
@@ -382,8 +510,49 @@
 				{:else}
 					<p class="hint">Not checked yet.{may ? ' A lookup is only made when you press Check again.' : ''}</p>
 				{/if}
+				{#if d.records?.length}<RecordList records={d.records} />{/if}
+				{#if may && fixable}
+					<div class="actions"><button type="button" onclick={fixRecords} aria-disabled={busy ? 'true' : undefined}>{d.records?.length ? 'Fix it' : 'Create record'}<span class="sr"> for {d.name}</span></button></div>
+				{/if}
 			</Card>
 		</div>
+
+		{#if may && svc}
+			<div class="stack">
+				<Card id="route" title="How visitors reach it" landmark={false}>
+					<RouteCard
+						domain={d}
+						server={enrolled(svc.server)}
+						problem={checked?.move_problem}
+						ask={async (spec) => !!(await confirm?.ask(spec))}
+						onsay={done}
+						onnote={say}
+						onfail={(e) => fail(e)}
+						onchanged={() => watch.changed()}
+						onwarnings={(w) => {
+							result = undefined;
+							warnings = w;
+						}}
+					/>
+				</Card>
+			</div>
+		{/if}
+
+		{#if may && !d.name.startsWith('*.') && !d.via}
+			<div class="stack">
+				<Card id="proxy" title="Cloudflare proxy" landmark={false}>
+					<div class="cardtext">
+						<p>{d.proxied ? `${d.name} is marked as behind Cloudflare's proxy.` : `${d.name} is not marked as behind Cloudflare's proxy.`}</p>
+						{#if !d.proxied && !d.zone && dnsCode !== 'dns_cloudflare'}<p class="hint">It can be marked once DNS answers with Cloudflare's addresses: press Check again.</p>{/if}
+					</div>
+					{#if d.proxied}
+						<div class="actions"><button type="button" onclick={() => setProxied(false)} aria-disabled={busy ? 'true' : undefined}>{d.zone ? "Turn off Cloudflare's proxy" : 'Remove the proxied mark'}</button></div>
+					{:else if d.zone || dnsCode === 'dns_cloudflare'}
+						<div class="actions"><button type="button" onclick={() => setProxied(true)} aria-disabled={busy ? 'true' : undefined}>{d.zone ? "Turn on Cloudflare's proxy" : 'Mark as proxied'}</button></div>
+					{/if}
+				</Card>
+			</div>
+		{/if}
 
 		<div class="stack">
 			<Card id="serves" title="What this server serves" landmark={false}>
@@ -437,8 +606,26 @@
 {/if}
 
 <style>
+	/* A long name, such as a wildcard's, has to break in the heading at twice the text size on a phone. */
+	.head > div {
+		min-width: 0;
+	}
+	.head :global(h1),
+	.stack button {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	/* A domain name has no space to break at: in a card's sentence it breaks anywhere rather than widen the page. */
+	.stack,
+	.row {
+		overflow-wrap: anywhere;
+	}
 	.sw {
 		margin-top: 0.5rem;
+	}
+	.warnings {
+		max-width: 44rem;
+		overflow-wrap: anywhere;
 	}
 	.hash {
 		overflow-wrap: anywhere;

@@ -620,3 +620,29 @@ func TestOnlyARefusalBlamesTheSettingsPermission(t *testing.T) {
 		t.Error(out.Warnings)
 	}
 }
+
+// Plan 0041 41-F: the pages read what still waits to be deleted, without any hold, and the
+// addresses entered for enrolled servers. A certificate check's record is not listed.
+func TestZonesListShowsWaitingDeletionsAndServerAddresses(t *testing.T) {
+	x := newDNSRig(t)
+	if _, err := x.set("example.com", zoneToken); err != nil {
+		t.Fatal(err)
+	}
+	list := x.must(x.user(false), "dns.zones_list", actions.None{}).(ZonesOut)
+	if len(list.PendingDeletions) != 0 || len(list.ServerAddresses) != 0 {
+		t.Fatalf("empty: %+v", list)
+	}
+	mustExec(t, x.st, `INSERT INTO dns_records(zone_id, kind, cf_record_id, type, name, content, state, created_at, updated_at)
+		SELECT id, 'address', 'r1', 'A', 'gone.example.com', '93.184.216.34', 'delete_pending', 'x', 'x' FROM dns_zones`)
+	mustExec(t, x.st, `INSERT INTO dns_records(zone_id, kind, cf_record_id, type, name, content, state, created_at, updated_at)
+		SELECT id, 'challenge', 'r2', 'TXT', '_acme-challenge.gone.example.com', 'v', 'delete_pending', 'x', 'x' FROM dns_zones`)
+	mustExec(t, x.st, `INSERT INTO servers(name, state, cert_serial, cert_sha256, cert_not_after, enrolled_at, created_at, updated_at) VALUES ('web1', 'enrolled', '01', '01', 'x', 'x', 'x', 'x')`)
+	mustExec(t, x.st, `INSERT INTO server_addresses(server_name, ipv4, updated_at) VALUES ('web1', '93.184.216.50', 'x')`)
+	list = x.must(x.user(false), "dns.zones_list", actions.None{}).(ZonesOut)
+	if len(list.PendingDeletions) != 1 || list.PendingDeletions[0].Name != "gone.example.com" || list.Hold != nil {
+		t.Errorf("pending: %+v", list)
+	}
+	if len(list.ServerAddresses) != 1 || list.ServerAddresses[0].Server != "web1" || list.ServerAddresses[0].IPv4 != "93.184.216.50" || list.Address.IPv4 != "" {
+		t.Errorf("addresses: %+v", list)
+	}
+}

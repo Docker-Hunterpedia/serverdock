@@ -197,6 +197,16 @@ None of these adds a timer, a poller or a goroutine at idle.
 - **People.** An invitation (`member_invites`) becomes a `users` row only when the person has set a password and confirmed an authenticator. A removed person keeps the row (`removed_at`, `removed_name`), so an id is never used twice.
 - **Cost.** No new goroutine, timer, container or module. An invitation's expiry is checked when it is read.
 
+## App protection and request logs (plan 0040)
+
+[Plan 0040](plans/0040-request-logs-and-app-protection.md). Guides: [app protection](guides/app-protection.md), [request logs](guides/request-logs.md).
+
+- **Policies.** The hub stores the settings (`app_guard`, `guard_rules`, `guard_settings`) and sends each server one policy for each app and one for all apps (`internal/edgepolicy`). The server checks a policy again, saves it and enforces it in its own proxy (`internal/guard`). It needs the agent capability `guard/1`; an older agent is refused, and an app that is "Only these" or "Only through Cloudflare" is not served there.
+- **State.** The panel says "Enforcing" only when the server confirmed the saved version. Limits, strikes and bans are in the proxy's memory and are gone after a restart.
+- **Request log.** Lines stay in `DATA/requests/<service>/` on the server that serves the app (`internal/reqlog`). The hub asks for them on demand and indexes nothing.
+- **Network data.** The hub downloads the lists an administrator switched on, and sends them to the servers that need them (`internal/netdata`).
+- **Cost.** No timer of its own: the servers are asked on the 10-minute metrics hook, downloads and pruning use the job queue and the daily run.
+
 ## Volumes and bind mounts (M3b)
 
 A service's storage is a list of at most 10 mounts (`services.set_volumes`, admin scope, fresh two-factor confirmation, no tokens). The list is saved as rows; **a deploy records the list in its snapshot when it is queued**, so a later change applies at the next deploy and never changes a queued one.
@@ -307,6 +317,16 @@ Run at every bump of Caddy or certmagic (module paths and versions are pinned in
 3. **The restore load.** A failed `caddy.Load` leaves certmagic's shared cache options bound to the discarded tls app (`tls.go` L218-224, `caddy.go` L435 and L505-513, `Cleanup` at `tls.go` L531 in v2.11.9). **Measured with the internal issuer** (a standalone Caddy): 0 `cert_obtained` events in 15 s after the failed load against 2 before it, while the certificate file was still rewritten; **behaviour with an ACME issuer is not measured**, and "renewals run under the discarded app's configuration" is a reading of the source, not a measurement. ServerDock works around the dropped events with a restore load, made in the same call as the failure (also when the caller's context has ended: the load calls take no context). Check whether it is still needed (`TestCertEventsResumeAfterAFailedLoad` with the restore removed), and whether an upstream fix has landed.
 4. **The lag.** Re-run `TestLagAtFiftyFailingNames` (`SD_PEBBLE_MEASURE=1`) when certmagic's ACME limiter or Caddy's version changes; `TestCertmagicACMERateLimiterIsStillTenPerTenSeconds` pins the limiter (10 events per 10 s). The restart window W = 70 minutes holds while the last validation after a load comes within 10 minutes at the 200-name cap.
 5. Also: `TestNoTrustedProxiesInAnyServerWithDomains`, `TestGeneratorInvariants` (no `install_trust`, no `automatic_https`), `TestInternalIssuerNeverInstallsTrust`, the real-Caddy goldens, and a goroutine dump with 0, 1 and 2 failing names against the Background work rows.
+
+## Cloudflare DNS, DNS-01 and the tunnel (plan 0041)
+
+All of it is opt-in and has been tested only against a fake Cloudflare. Guides: [DNS](guides/dns-cloudflare.md), [tunnel](guides/cloudflare-tunnel.md).
+
+- **Tokens.** One token per zone, sealed in the database, used only by the hub. The account token that creates or deletes a tunnel is used once and not stored.
+- **Records** (`internal/deploy/dnsrecords.go`). A record is changed or deleted only when its id is stored here, its comment carries this install's tag, and its type, name and content are what ServerDock last wrote. A row is written before the call that makes the record. After a restore every write is held until an administrator confirms the machine.
+- **DNS-01.** The TXT record is made by the hub. An enrolled server keeps its key and asks the hub for each record (capability `dns01/1`); the hub checks that the name belongs to that server.
+- **Visitor's address** (`internal/agent/proxy/clientaddr.go`). One function reads the proxy headers. An address named by Cloudflare is a claim: it may be held against a visitor, never for them. Still no server sets `trusted_proxies`.
+- **Tunnel** (`internal/tunnel`). The database says what is wanted; the server makes one `cloudflared` container match it, on a network of its own. `cloudflared` reaches the proxy through a unix socket. No loop or timer of ServerDock's own (see Background work).
 
 ## Remote servers (M10b)
 
