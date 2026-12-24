@@ -246,8 +246,9 @@ const maxTailRounds = 4
 // caller to report ("log not kept: <reason>"); nothing here can fail a deploy.
 //
 // There is one file per deploy: a second container of the same deploy (a retried
-// attempt, several previous containers) replaces the first, and the header names the
-// container whose output the file holds.
+// attempt) replaces the first, and the header names the container whose output the
+// file holds. Of the several containers of one attempt the callers keep one
+// (logContainer).
 func (l *DeployLogs) Keep(ctx context.Context, deploy int64, container string) error {
 	return l.KeepWithNote(ctx, deploy, container, "")
 }

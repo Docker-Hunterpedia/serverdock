@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,6 +37,9 @@ type DesiredApplier interface {
 func (h *handlers) domainPart(a ApplyArgs) (proxyspec.TLSPart, bool, error) {
 	var p proxyspec.TLSPart
 	keepIP := false
+	if len(a.Pools) > MaxRoutes+MaxDomains {
+		return p, false, opErr(agent.CodeInvalid, "too many pools")
+	}
 	if len(a.Domains) > MaxDomains {
 		return p, false, opErr(agent.CodeInvalid, "at most %d domains", MaxDomains)
 	}
@@ -59,6 +61,12 @@ func (h *handlers) domainPart(a ApplyArgs) (proxyspec.TLSPart, bool, error) {
 			return p, false, err
 		}
 		dom, ok := DomainFromSpec(d, rules)
+		if ok {
+			dom.Pool, err = poolAt(a.Pools, d.Pool)
+			if err != nil {
+				return p, false, err
+			}
+		}
 		if !ok {
 			return p, false, opErr(agent.CodeInvalid, "domain %s: unknown page", d.Host)
 		}
@@ -135,11 +143,6 @@ func (h *handlers) checkNewFields(d DomainSpec) error {
 // address, the dynamic range, or another network) is checked by proxyApply
 // against the recorded app subnet, when any route has an upstream.
 func (h *handlers) appRoutes(a ApplyArgs) ([]proxyspec.AppRoute, error) {
-	// Pools are track 43-A's: an agent that does not serve them must not drop them quietly.
-	if len(a.Pools) != 0 || slices.ContainsFunc(a.Routes, func(r Route) bool { return r.Pool != nil }) ||
-		slices.ContainsFunc(a.Domains, func(d DomainSpec) bool { return d.Pool != nil }) {
-		return nil, opErr(agent.CodeInvalid, "this agent cannot share requests between several containers")
-	}
 	if len(a.Routes) > MaxRoutes {
 		return nil, opErr(agent.CodeInvalid, "at most %d routes", MaxRoutes)
 	}
@@ -190,8 +193,27 @@ func (h *handlers) appRoutes(a ApplyArgs) ([]proxyspec.AppRoute, error) {
 			return nil, opErr(agent.CodeInvalid, "route port %d: unknown page", r.Port)
 		}
 		out[len(out)-1].Guard, out[len(out)-1].Closed = r.Guard, r.Closed
+		pool, err := poolAt(a.Pools, r.Pool)
+		if err != nil {
+			return nil, err
+		}
+		if err := proxyspec.CheckPool(r.Upstream, pool); err != nil {
+			return nil, opErr(agent.CodeInvalid, "route port %d: %v", r.Port, err)
+		}
+		out[len(out)-1].Pool = pool
 	}
 	return out, nil
+}
+
+// poolAt is the pool a route or a domain names; a place that does not exist is refused.
+func poolAt(pools [][]string, i *int) ([]string, error) {
+	switch {
+	case i == nil:
+		return nil, nil
+	case *i < 0 || *i >= len(pools):
+		return nil, opErr(agent.CodeInvalid, "a route names a pool that is not in the request")
+	}
+	return pools[*i], nil
 }
 
 // checkRules validates the shared rules once. No refusal carries a hash.
@@ -285,17 +307,56 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 					return err
 				}
 			}
-			return checkOwnTarget(own, netip.MustParseAddr(host), what)
+			if err := checkOwnTarget(own, netip.MustParseAddr(host), what); err != nil {
+				return &stoppedError{err}
+			}
+			return nil
 		}
 		return nil
 	}
-	for _, r := range a.Routes {
-		if err := checkUpstream(r.Upstream, "route port "+strconv.Itoa(r.Port)); err != nil {
+	// A pool never blocks a server: its members that are not running are left out (on a
+	// remote server, where that is asked), while one outside the static range is refused like
+	// any upstream. The upstream is one of them.
+	pooled := func(upstream *string, pool *[]string, static **proxyspec.Static, what string) error {
+		if len(*pool) == 0 {
+			return checkUpstream(*upstream, what)
+		}
+		live := make([]string, 0, len(*pool))
+		for _, u := range *pool {
+			err := checkUpstream(u, what)
+			if err == nil {
+				live = append(live, u)
+				continue
+			}
+			if !notRunning(err) {
+				return err
+			}
+		}
+		err := checkUpstream(*upstream, what)
+		if err != nil && !notRunning(err) {
+			return err
+		}
+		switch {
+		case len(live) == 0 && err != nil:
+			*upstream, *pool, *static = "", nil, proxyspec.NotRunning()
+		case err != nil:
+			*upstream = live[0]
+		}
+		if len(live) < 2 {
+			*pool = nil
+		} else {
+			*pool = live
+		}
+		return nil
+	}
+	for i := range routes {
+		if err := pooled(&routes[i].Upstream, &routes[i].Pool, &routes[i].Static, "route port "+strconv.Itoa(routes[i].Port)); err != nil {
 			return nil, err
 		}
 	}
-	for _, d := range tlsPart.Domains {
-		if err := checkUpstream(d.Upstream, "domain "+d.Host); err != nil {
+	for i := range tlsPart.Domains {
+		d := &tlsPart.Domains[i]
+		if err := pooled(&d.Upstream, &d.Pool, &d.Static, "domain "+d.Host); err != nil {
 			return nil, err
 		}
 	}
@@ -363,6 +424,16 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 		}
 	}
 	return out, nil
+}
+
+// stoppedError marks the one refusal of an upstream that a pool only leaves out.
+type stoppedError struct{ error }
+
+func (e *stoppedError) Unwrap() error { return e.error }
+
+func notRunning(err error) bool {
+	var s *stoppedError
+	return errors.As(err, &s)
 }
 
 // markStale is for an apply whose tables landed but whose configuration did not load: what runs

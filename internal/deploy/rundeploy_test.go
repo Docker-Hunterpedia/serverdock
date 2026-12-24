@@ -75,6 +75,7 @@ type fakeOps struct {
 	inspectFn    func(ctx context.Context, id string) (agentops.ContainerState, error, bool)
 	listErr      error
 	removeErr    error
+	removeFn     func(id string) error                // an error for a removal of this container id
 	restartAfter []error                              // ctx.Err() of each restart after its hook ran
 	stopAfter    []error                              // ctx.Err() of each stop after its hook ran
 	startWait    func(ctx context.Context, id string) // blocks inside container_start (a slow start)
@@ -360,6 +361,11 @@ func (f *fakeOps) ContainerRemove(ctx context.Context, id string) error {
 	defer f.mu.Unlock()
 	if f.removeErr != nil {
 		return f.removeErr
+	}
+	if f.removeFn != nil {
+		if err := f.removeFn(id); err != nil {
+			return err
+		}
 	}
 	if f.cs[id] == nil {
 		return &agent.OpError{Code: agent.CodeNotFound, Msg: "not found"}

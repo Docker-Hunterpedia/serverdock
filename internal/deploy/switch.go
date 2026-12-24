@@ -1,10 +1,13 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -286,15 +289,17 @@ func (rn *run) switchTraffic(ctx context.Context) *failure {
 // refreshed here from the runner's own inspect. Nothing is routed yet, so a
 // failure here ends the deploy like any pre-switch failure.
 func (rn *run) ensureTracked(ctx context.Context) *failure {
-	// Always a fresh inspect (one call): the candidate is checked running right
-	// before it is routed to and committed, not trusted from the map.
-	if f := rn.confirm(ctx); f != nil {
-		f.msg = "before switching traffic: " + f.msg
-		return f
-	}
-	if c, ok := rn.r.cfg.Tracker.State().Get(rn.cid); !ok || c.State != StateRunning {
-		// Never switch to (and commit) a candidate that is not running.
-		return &failure{code: CodeExited, appSafe: rn.appSafe(nil), msg: "the new version stopped before traffic was switched to it"}
+	// Always a fresh inspect of every container, workers too: each is checked running
+	// right before anything is routed and committed, not trusted from the map.
+	for _, c := range rn.cands {
+		if f := rn.confirm(ctx, c); f != nil {
+			f.msg = "before switching traffic: " + f.msg
+			return rn.about(c, f)
+		}
+		if t, ok := rn.r.cfg.Tracker.State().Get(c.cid); !ok || t.State != StateRunning {
+			// Never switch to (and commit) a candidate that is not running.
+			return rn.about(c, &failure{code: CodeExited, appSafe: rn.appSafe(nil), msg: "the new version stopped before traffic was switched to it"})
+		}
 	}
 	return nil
 }
@@ -659,33 +664,38 @@ func (rn *run) deleteChan() <-chan struct{} {
 
 // oldContainers finds the containers of the previous deploy: a fresh container_list
 // (any attempt), falling back to the state map when Docker does not answer. Never
-// the candidate, never a container the agent says is not ours.
-func (rn *run) oldContainers(ctx context.Context, old int64) ([]string, error) {
+// a candidate, never a container the agent says is not ours. names holds the names it
+// knows, by id; ids are in the order of the names.
+func (rn *run) oldContainers(ctx context.Context, old int64) (ids []string, names map[string]string, err error) {
 	lctx, cancel := context.WithTimeout(ctx, RemoveBound)
 	defer cancel()
 	svc, dep := strconv.FormatInt(rn.svc.id, 10), strconv.FormatInt(old, 10)
 	list, err := rn.r.cfg.Ops.ContainerList(lctx)
 	rn.op(lctx, err)
-	var ids []string
+	names = map[string]string{}
+	candidate := func(id string) bool {
+		return slices.ContainsFunc(rn.cands, func(c *member) bool { return c.cid == id })
+	}
 	if err == nil {
 		for _, c := range list.Containers {
-			if !c.Unowned && c.ID != rn.cid && c.Labels.Service == svc && c.Labels.Deploy == dep {
-				ids = append(ids, c.ID)
+			if !c.Unowned && !candidate(c.ID) && c.Labels.Service == svc && c.Labels.Deploy == dep {
+				names[c.ID] = c.Name
 			}
 		}
-		return ids, nil
-	}
-	for _, c := range rn.r.cfg.Tracker.State().snapshot() {
-		if c.Service == rn.svc.id && c.Deploy == old && c.ID != rn.cid {
-			ids = append(ids, c.ID)
+	} else {
+		for _, c := range rn.r.cfg.Tracker.State().snapshot() {
+			if c.Service == rn.svc.id && c.Deploy == old && !candidate(c.ID) {
+				names[c.ID] = ""
+			}
 		}
 	}
-	return ids, err
+	ids = slices.SortedFunc(maps.Keys(names), func(a, b string) int { return cmp.Or(strings.Compare(names[a], names[b]), strings.Compare(a, b)) })
+	return ids, names, err
 }
 
-// stopOld stops and removes the previous version's container(s), now that the
-// commit is behind us. A failure is a warning, never a failed deploy: the next
-// resync removes what is left. It returns the stage's detail.
+// stopOld stops and removes the previous version's containers, up to five at a time, each
+// with its grace, now that the commit is behind us. A failure is a warning, never a failed
+// deploy: the next resync removes what is left. It returns the stage's detail.
 func (rn *run) stopOld(ctx context.Context, old int64) string {
 	if !rn.committed || old < 1 || old == rn.deploy {
 		return "nothing was stopped" // never before the commit, never the candidate
@@ -696,7 +706,7 @@ func (rn *run) stopOld(ctx context.Context, old int64) string {
 		rn.warn(msg)
 		return msg
 	}
-	ids, lerr := rn.oldContainers(ctx, old)
+	ids, names, lerr := rn.oldContainers(ctx, old)
 	if len(ids) == 0 {
 		if lerr != nil {
 			msg := "the previous container could not be looked up: " + rn.opText(lerr, "Docker did not answer") + "; the next resync removes it"
@@ -707,49 +717,66 @@ func (rn *run) stopOld(ctx context.Context, old int64) string {
 	}
 	ops := rn.r.cfg.Ops
 	grace := rn.snap.StopGraceS
-	var notes []string
-	for _, id := range ids {
+	keep := logContainer(names, "")
+	type outcome struct {
+		stop, keep, remove error
+		stopped, gone      context.Context // the contexts of the two calls, for rn.op
+	}
+	out := make([]outcome, len(ids))
+	inParallel(len(ids), func(i int) {
+		o, id := &out[i], ids[i]
 		sctx, scancel := context.WithTimeout(ctx, time.Duration(grace)*time.Second+StopExtra)
-		stopErr := ops.ContainerStop(sctx, id, grace)
-		rn.op(sctx, stopErr)
-		scancel()
-		gone := agentops.IsCode(stopErr, agent.CodeNotFound)
-		if stopErr != nil && !gone {
-			msg := "the previous container could not be stopped: " + rn.opText(stopErr, "Docker did not answer") + "; the next resync removes it"
-			rn.warn(msg)
-			notes = append(notes, msg)
-			continue
-		}
-		if gone {
-			rn.r.cfg.Tracker.Untrack(id)
-			continue
+		defer scancel()
+		o.stopped = ctx
+		if o.stop = ops.ContainerStop(sctx, id, grace); o.stop != nil {
+			return
 		}
 		// The output is kept after the stop (so what the app printed while shutting
 		// down is in it) and before the removal. It is after the commit: no route
 		// waits for it.
-		if rn.r.cfg.KeepLog != nil {
+		if id == keep && rn.r.cfg.KeepLog != nil {
 			kctx, kcancel := context.WithTimeout(ctx, recordBound)
-			if err := rn.r.cfg.KeepLog(kctx, old, id); err != nil && !errors.Is(err, ErrOlderDeploy) {
-				notes = append(notes, "log not kept: "+agent.CleanText(err.Error(), 120))
-			}
+			o.keep = rn.r.cfg.KeepLog(kctx, old, id)
 			kcancel()
 		}
 		rctx, rcancel := context.WithTimeout(ctx, RemoveBound)
-		rmErr := ops.ContainerRemove(rctx, id)
-		rn.op(rctx, rmErr)
-		rcancel()
-		if rmErr != nil && !agentops.IsCode(rmErr, agent.CodeNotFound) {
-			msg := "the previous container could not be removed: " + rn.opText(rmErr, "Docker did not answer") + "; the next resync removes it"
+		defer rcancel()
+		o.gone = ctx
+		o.remove = ops.ContainerRemove(rctx, id)
+	})
+	var notes []string
+	for i, id := range ids {
+		o := out[i]
+		rn.op(o.stopped, o.stop)
+		if agentops.IsCode(o.stop, agent.CodeNotFound) {
+			rn.r.cfg.Tracker.Untrack(id)
+			continue
+		}
+		if o.stop != nil {
+			msg := "the previous container could not be stopped: " + rn.opText(o.stop, "Docker did not answer") + "; the next resync removes it"
+			rn.warn(msg)
+			notes = append(notes, msg)
+			continue
+		}
+		if o.keep != nil && !errors.Is(o.keep, ErrOlderDeploy) {
+			notes = append(notes, "log not kept: "+agent.CleanText(o.keep.Error(), 120))
+		}
+		rn.op(o.gone, o.remove)
+		if o.remove != nil && !agentops.IsCode(o.remove, agent.CodeNotFound) {
+			msg := "the previous container could not be removed: " + rn.opText(o.remove, "Docker did not answer") + "; the next resync removes it"
 			rn.warn(msg)
 			notes = append(notes, msg)
 			continue
 		}
 		rn.r.cfg.Tracker.Untrack(id)
 	}
-	if len(notes) == 0 {
-		return "the previous container was stopped and removed"
+	switch {
+	case len(notes) > 0:
+		return strings.Join(slices.Compact(notes), "; ")
+	case len(ids) > 1:
+		return fmt.Sprintf("the %d previous containers were stopped and removed", len(ids))
 	}
-	return strings.Join(notes, "; ")
+	return "the previous container was stopped and removed"
 }
 
 // ---- done ----

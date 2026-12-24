@@ -41,6 +41,7 @@ const (
 	LabelService  = policy.LabelService
 	LabelDeploy   = policy.LabelDeploy
 	LabelAttempt  = policy.LabelAttempt
+	LabelProcess  = policy.LabelProcess
 )
 
 // CreateExpect is what the agent hands the create check (see policy).

@@ -1,0 +1,434 @@
+package deploy
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+)
+
+// keptLog is one call of the deploy-log hook.
+type keptLog struct {
+	deploy          int64
+	container, note string
+}
+
+type keptLogs struct {
+	mu  sync.Mutex
+	all []keptLog
+}
+
+func (k *keptLogs) opt() rigOpt {
+	return func(c *RunnerConfig) {
+		c.KeepLog = func(_ context.Context, d int64, id string) error { return k.add(d, id, "") }
+		c.KeepLogNote = func(_ context.Context, d int64, id, note string) error { return k.add(d, id, note) }
+	}
+}
+
+func (k *keptLogs) add(d int64, id, note string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.all = append(k.all, keptLog{d, id, note})
+	return nil
+}
+
+// web3 is a deploy of three copies of the app and one worker.
+func web3(s *Snapshot) {
+	s.Replicas = 3
+	w := proc("worker")
+	w.Health.Passes, w.Health.TimeoutS = 1, 5
+	s.Processes = []Process{w}
+}
+
+// liveFour makes a live version of web3: four running containers with their rows.
+func (g *rrig) liveFour(svc int64) (int64, []string) {
+	g.t.Helper()
+	d := addDeploy(g.t, g.st, svc, 1, "succeeded", "10.250.0.2")
+	mustExec(g.t, g.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, d, svc)
+	var ids []string
+	for i, sl := range slotsOf(3, []Process{proc("worker")}) {
+		ip := "10.250.0." + strconv.Itoa(2+i)
+		mustExec(g.t, g.st, `INSERT INTO deploy_instances(deploy_id, k, process, replica, ip, live) VALUES (?, ?, ?, ?, ?, 0)`, d, sl.k, sl.process, sl.replica, ip)
+		id := strings.Repeat(string(rune('a'+i)), 8) + strings.Repeat("0", 56)
+		g.ops.mu.Lock()
+		g.ops.cs[id] = &fcont{id: id, name: instanceContainerName("p", "web", d, 1, sl.k), ip: ip, image: testImageID, running: true, labels: map[string]string{
+			agentops.LabelProject: "1", agentops.LabelService: strconv.FormatInt(svc, 10), agentops.LabelDeploy: strconv.FormatInt(d, 10), agentops.LabelAttempt: "1"}}
+		g.ops.mu.Unlock()
+		g.routes.Track(Container{ID: id, Service: svc, Deploy: d, State: StateRunning, IP: ip})
+		ids = append(ids, id)
+	}
+	return d, ids
+}
+
+// containersOf are the deploy's containers, by name.
+func (g *rrig) containersOf(deploy int64) map[string]*fcont {
+	g.ops.mu.Lock()
+	defer g.ops.mu.Unlock()
+	out := map[string]*fcont{}
+	for _, c := range g.ops.cs {
+		if c.labels[agentops.LabelDeploy] == strconv.FormatInt(deploy, 10) {
+			out[c.name] = c
+		}
+	}
+	return out
+}
+
+func (g *rrig) nameIDs(deploy int64) (byName map[string]string) {
+	byName = map[string]string{}
+	for n, c := range g.containersOf(deploy) {
+		byName[n] = c.id
+	}
+	return byName
+}
+
+func (g *rrig) stillRuns(ids []string) bool {
+	for _, id := range ids {
+		if c := g.ops.find(id); c == nil || !c.running {
+			return false
+		}
+	}
+	return true
+}
+
+func TestFourContainersAreStartedCheckedAndReplaceTheOldFour(t *testing.T) {
+	logs := &keptLogs{}
+	g := newRRig(t, logs.opt())
+	old, oldIDs := g.liveFour(g.svc)
+	g.start(false)
+	d, job := g.deploy(g.svc, web3)
+	if s := g.wait(job); s != jobs.StateSucceeded {
+		t.Fatal(s, g.row(d))
+	}
+	cs := g.containersOf(d)
+	suffix := "sd-p-web-d" + strconv.FormatInt(d, 10) + "-a1"
+	if len(cs) != 4 || cs[suffix] == nil || cs[suffix+"-i2"] == nil || cs[suffix+"-i3"] == nil || cs[suffix+"-i4"] == nil {
+		t.Fatal(cs)
+	}
+	for name, c := range cs {
+		if !c.running {
+			t.Error(name, "is not running")
+		}
+	}
+	ips := map[string]bool{}
+	for _, c := range cs {
+		ips[c.ip] = true
+	}
+	if len(ips) != 4 || g.row(d).ip != cs[suffix].ip {
+		t.Error("addresses", ips, g.row(d).ip)
+	}
+	// Three web copies are probed, the worker is not: it only has to run.
+	probed := map[string]bool{}
+	for _, call := range g.ops.names() {
+		if target, ok := strings.CutPrefix(call, "health:"); ok {
+			probed[strings.TrimSuffix(target, ":8080")] = true
+		}
+	}
+	if len(probed) != 3 || probed[cs[suffix+"-i4"].ip] {
+		t.Error("probed", probed)
+	}
+	for _, id := range oldIDs {
+		if g.ops.find(id) != nil {
+			t.Error("an old container is left")
+		}
+	}
+	// One log, container 1's.
+	if len(logs.all) != 1 || logs.all[0].deploy != old || logs.all[0].container != oldIDs[0] {
+		t.Error(logs.all)
+	}
+	// The worker has its own command and no port; only the web copies have the port.
+	worker := g.ops.specs[3]
+	if len(worker.Cmd) != 2 || worker.Cmd[1] != "worker.js" || worker.ExposedPorts != nil || g.ops.specs[0].ExposedPorts == nil {
+		t.Error(worker.Cmd, worker.ExposedPorts)
+	}
+}
+
+// A replica that dies after it passed its check, before the switch, fails the deploy; the
+// old four keep serving, all new ones are removed and the dead one's log is kept.
+func TestAReplicaThatDiesBetweenTheGateAndTheSwitchFailsTheDeploy(t *testing.T) {
+	logs := &keptLogs{}
+	g := newRRig(t, logs.opt())
+	_, oldIDs := g.liveFour(g.svc)
+	var d int64
+	var died string
+	g.runner.trace = func(e string) {
+		if e == "health:done" {
+			for n, c := range g.containersOf(d) {
+				if strings.HasSuffix(n, "-i2") {
+					g.ops.mu.Lock()
+					c.running, c.exit, died = false, 1, c.id
+					g.ops.mu.Unlock()
+				}
+			}
+		}
+	}
+	g.start(true)
+	d, job := g.deploy(g.svc, web3)
+	g.sched.OpenGate()
+	if s := g.wait(job); s != jobs.StateFailed {
+		t.Fatal(s)
+	}
+	r := g.row(d)
+	if r.code != CodeExited || !strings.HasPrefix(r.reason, "web.2: the new version stopped before traffic") || r.appSafe != AppSafeYes {
+		t.Fatal(r)
+	}
+	if len(g.containersOf(d)) != 0 || !g.stillRuns(oldIDs) {
+		t.Fatal("candidates left or old ones touched", g.containersOf(d))
+	}
+	if len(logs.all) != 1 || logs.all[0].container != died {
+		t.Fatal("the dead replica's log is the one to keep", logs.all, died)
+	}
+	for _, list := range g.routeLists() {
+		for _, route := range list {
+			if route.Page != "" {
+				t.Fatal("a page was served", route)
+			}
+		}
+	}
+}
+
+func TestAWorkerThatFailsItsCheckFailsTheDeployAndItsLogIsKept(t *testing.T) {
+	logs := &keptLogs{}
+	g := newRRig(t, logs.opt())
+	_, oldIDs := g.liveFour(g.svc)
+	var worker string
+	g.ops.startFn = func(c *fcont) {
+		if strings.HasSuffix(c.name, "-i4") {
+			c.running, c.exit, worker = false, 3, c.id
+		}
+	}
+	g.start(false)
+	d, job := g.deploy(g.svc, web3)
+	if s := g.wait(job); s != jobs.StateFailed {
+		t.Fatal(s)
+	}
+	if r := g.row(d); r.code != CodeExited || !strings.HasPrefix(r.reason, "worker.1: ") || !strings.Contains(r.reason, "exited with code 3") {
+		t.Fatal(r)
+	}
+	if len(g.containersOf(d)) != 0 || !g.stillRuns(oldIDs) {
+		t.Fatal("candidates left or old ones touched")
+	}
+	if len(logs.all) != 1 || logs.all[0].container != worker || !strings.Contains(logs.all[0].note, "worker.1") {
+		t.Fatal(logs.all, worker)
+	}
+}
+
+func TestAReplicaThatNeverPassesTimesOutAndIsNamed(t *testing.T) {
+	g := newRRig(t)
+	_, oldIDs := g.liveFour(g.svc)
+	g.ops.healthFn = func(_ context.Context, a agentops.HealthArgs) (agentops.HealthResult, error) {
+		return agentops.HealthResult{OK: !strings.HasPrefix(a.Target, "10.250.0.7:"), Status: 500}, nil
+	}
+	g.start(false)
+	d, job := g.deploy(g.svc, web3, func(s *Snapshot) {
+		s.Health = SnapHealth{Kind: "http", Path: "/", TimeoutS: 5, Passes: 2}
+		s.Processes[0].Health.TimeoutS = 5
+	})
+	if s := g.wait(job); s != jobs.StateFailed {
+		t.Fatal(s)
+	}
+	if r := g.row(d); r.code != CodeHealthTimeout || !strings.HasPrefix(r.reason, "web.2: ") {
+		t.Fatal(r)
+	}
+	if len(g.containersOf(d)) != 0 || !g.stillRuns(oldIDs) {
+		t.Fatal("candidates left or old ones touched")
+	}
+}
+
+// A create whose answer is lost leaves a container no id is known of: it is found by label.
+func TestALostCreateAnswerLeavesNoContainerInStopFirst(t *testing.T) {
+	g := newRRig(t)
+	_, oldIDs := g.liveFour(g.svc)
+	g.ops.createFn = func(_ context.Context, name string, spec dockerapi.CreateSpec, ip string) (agentops.CreateResult, error, bool) {
+		if strings.HasSuffix(name, "-i3") {
+			g.ops.makeContainer(name, spec, ip, false)
+			return agentops.CreateResult{}, &agent.OpError{Code: agent.CodeTimeout, Msg: "timed out"}, true
+		}
+		return agentops.CreateResult{}, nil, false
+	}
+	g.start(false)
+	d, job := g.deploy(g.svc, web3, stopFirstSnap)
+	if s := g.wait(job); s != jobs.StateFailed {
+		t.Fatal(s)
+	}
+	if len(g.containersOf(d)) != 0 {
+		t.Fatal("left", g.containersOf(d))
+	}
+	if !g.stillRuns(oldIDs) || g.row(d).appSafe != AppSafeYes {
+		t.Fatal("the old version does not run again", g.row(d))
+	}
+}
+
+func stopFirstSnap(s *Snapshot) { s.Strategy = jobs.StrategyStopFirst }
+
+func TestStopFirstStopsAllOldContainersBeforeItStartsTheNewOnes(t *testing.T) {
+	g := newRRig(t)
+	_, oldIDs := g.liveFour(g.svc)
+	var runningAtStart []string
+	g.ops.startFn = func(c *fcont) {
+		for _, id := range oldIDs {
+			if o := g.ops.find(id); o != nil && o.running {
+				runningAtStart = append(runningAtStart, o.name)
+			}
+		}
+	}
+	g.start(false)
+	d, job := g.deploy(g.svc, web3, stopFirstSnap)
+	if s := g.wait(job); s != jobs.StateSucceeded {
+		t.Fatal(s, g.row(d))
+	}
+	if len(runningAtStart) != 0 {
+		t.Fatal("a new container started beside", runningAtStart)
+	}
+	if len(g.containersOf(d)) != 4 {
+		t.Fatal(g.containersOf(d))
+	}
+}
+
+// Stop-first: the new version fails, every old container is started again and checked, one
+// that cannot start does not keep the others down.
+func TestStopFirstStartsEveryOldContainerAgain(t *testing.T) {
+	for name, broken := range map[string]bool{"all start": false, "one cannot": true} {
+		t.Run(name, func(t *testing.T) {
+			g := newRRig(t)
+			_, oldIDs := g.liveFour(g.svc)
+			g.ops.startFn = func(c *fcont) {
+				if strings.HasSuffix(c.name, "-i4") && !strings.HasPrefix(c.id, "dddd") {
+					c.running, c.exit = false, 3
+				}
+			}
+			if broken {
+				g.ops.startErrFn = func(id string) error {
+					if id == oldIDs[1] {
+						return opErr(agent.CodeDocker, "no")
+					}
+					return nil
+				}
+			}
+			g.start(false)
+			d, job := g.deploy(g.svc, web3, stopFirstSnap)
+			if s := g.wait(job); s != jobs.StateFailed {
+				t.Fatal(s)
+			}
+			for i, id := range oldIDs {
+				if c := g.ops.find(id); c == nil || c.running == (broken && i == 1) {
+					t.Error("old container", i, c)
+				}
+			}
+			want := AppSafeYes
+			if broken {
+				want = AppSafeNo
+			}
+			if g.row(d).appSafe != want {
+				t.Error(g.row(d))
+			}
+		})
+	}
+}
+
+// A candidate that can be neither stopped nor removed: the old version is not started
+// beside it.
+func TestStopFirstKeepsTheOldVersionStoppedWhileACandidateIsLeft(t *testing.T) {
+	g := newRRig(t)
+	_, oldIDs := g.liveFour(g.svc)
+	var stuck string
+	g.ops.startFn = func(c *fcont) {
+		if strings.HasSuffix(c.name, "-i4") {
+			c.running, c.exit = false, 3
+		}
+		if strings.HasSuffix(c.name, "-i2") {
+			stuck = c.id
+		}
+	}
+	g.ops.stopErrFn = func(id string) error {
+		if id == stuck {
+			return opErr(agent.CodeDocker, "cannot stop")
+		}
+		return nil
+	}
+	g.start(false)
+	g.ops.mu.Lock()
+	g.ops.removeFn = func(id string) error {
+		if id == stuck {
+			return opErr(agent.CodeDocker, "cannot remove")
+		}
+		return nil
+	}
+	g.ops.mu.Unlock()
+	d, job := g.deploy(g.svc, web3, stopFirstSnap)
+	if s := g.wait(job); s != jobs.StateFailed {
+		t.Fatal(s)
+	}
+	if g.stillRuns(oldIDs[:1]) {
+		t.Fatal("the old version was started beside a candidate that is left")
+	}
+	var attention string
+	g.st.R.QueryRow(`SELECT COALESCE(needs_attention, '') FROM services WHERE id = ?`, g.svc).Scan(&attention)
+	if attention != AttentionVersionsKept || !strings.Contains(g.row(d).reason, "could not be removed") {
+		t.Fatal(attention, g.row(d))
+	}
+}
+
+func TestLimitsAreAskedAtTheCheckStage(t *testing.T) {
+	g := newRRig(t)
+	other := g.service("other")
+	mustExec(t, g.st, `UPDATE services SET replicas = 10, processes_json = ? WHERE id = ?`, `[{"name":"a","replicas":10},{"name":"b","replicas":10}]`, other)
+	for i := range 3 {
+		id := g.service("s" + strconv.Itoa(i))
+		mustExec(t, g.st, `UPDATE services SET replicas = 10, processes_json = ? WHERE id = ?`, `[{"name":"a","replicas":10}]`, id)
+	}
+	// 30 + 3*20 = 90 in the project already.
+	g.start(false)
+	d, job := g.deploy(g.svc, web3)
+	if s := g.wait(job); s != jobs.StateFailed {
+		t.Fatal(s)
+	}
+	if r := g.row(d); r.code != CodePolicy || !strings.Contains(r.reason, "more than 80") {
+		t.Fatal(r)
+	}
+	if g.ops.count("create") != 0 {
+		t.Fatal("a container was made")
+	}
+	// A single container is never refused for what is there.
+	_, job = g.deploy(g.svc)
+	if s := g.wait(job); s != jobs.StateSucceeded {
+		t.Fatal(s)
+	}
+}
+
+func TestADatabaseAndAWritableMountRunOneCopy(t *testing.T) {
+	st := openStore(t)
+	svc := addService(t, st, "db")
+	if err := containerLimits(t.Context(), st.R, svc, 2); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, st, `INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (?, 'postgres', 'd', 'u', 'x')`, svc)
+	if err := containerLimits(t.Context(), st.R, svc, 2); err == nil || !strings.Contains(err.Error(), "one container") {
+		t.Fatal(err)
+	}
+	if err := containerLimits(t.Context(), st.R, svc, 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOneLogIsChosenByOneRule(t *testing.T) {
+	names := map[string]string{"c": "sd-p-web-d1-a1-i3", "a": "sd-p-web-d1-a1", "b": "sd-p-web-d1-a1-i2"}
+	if got := logContainer(names, "sd-p-web-d1-a1-i3"); got != "c" {
+		t.Error("the failed one:", got)
+	}
+	if got := logContainer(names, ""); got != "a" {
+		t.Error("container 1:", got)
+	}
+	if got := logContainer(names, "gone"); got != "a" {
+		t.Error("container 1 when the failed one is not there:", got)
+	}
+	delete(names, "a")
+	if got := logContainer(names, ""); got != "b" || logContainer(nil, "") != "" {
+		t.Error("the first by name:", got)
+	}
+}

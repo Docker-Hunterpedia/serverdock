@@ -148,6 +148,10 @@ func (rc *Reconciler) removeContainer(ctx context.Context, in RemoveContainerIn)
 	if err := rc.cfg.Routes.portsConfirm(ctx, in.Service); err != nil {
 		return out, errors.New("a public port of the service could not be moved away from the container, so it is kept")
 	}
+	ictx, icancel := context.WithTimeout(ctx, gapKeepBound)
+	st, ierr := rc.cfg.Ops.ContainerInspect(ictx, in.Container)
+	icancel()
+	further := ierr == nil && furtherName().MatchString(st.Name)
 	sctx, cancel := context.WithTimeout(ctx, time.Duration(in.Grace)*time.Second+StopExtra)
 	stopErr := rc.cfg.Ops.ContainerStop(sctx, in.Container, in.Grace)
 	cancel()
@@ -158,7 +162,9 @@ func (rc *Reconciler) removeContainer(ctx context.Context, in RemoveContainerIn)
 		// Stopped, not yet removed: keep what the container printed, including while it
 		// stopped. A short bound: the resync has other containers to settle, and a
 		// removal with a capped grace must stay within its promise.
-		if rc.cfg.KeepLog != nil {
+		// One log per deploy, so only container 1's is kept here (logContainer): which one
+		// failed is not known any more.
+		if rc.cfg.KeepLog != nil && !further {
 			var exists bool
 			if err := rc.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM deploys WHERE id = ?)`, in.Deploy).Scan(&exists); err == nil && exists {
 				kctx, kcancel := context.WithTimeout(ctx, gapKeepBound)

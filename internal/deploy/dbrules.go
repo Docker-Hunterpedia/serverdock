@@ -192,7 +192,7 @@ type dbGate struct {
 // databaseAnswers is true for an app, and for a database once it has answered on its
 // container's network address: during a first start the images run a temporary server that
 // answers only locally.
-func (rn *run) databaseAnswers(ctx context.Context, lastErr *string) bool {
+func (rn *run) databaseAnswers(ctx context.Context, cid string, lastErr *string) bool {
 	if !rn.gate.read {
 		// db_ready is an op of this server's agent only: a database on an enrolled server,
 		// made before that was refused, keeps the gate it had.
@@ -210,7 +210,7 @@ func (rn *run) databaseAnswers(ctx context.Context, lastErr *string) bool {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := rn.r.cfg.Ops.DBReady(cctx, agentops.DBReadyArgs{Container: rn.cid, Service: rn.svc.id, Engine: rn.gate.engine})
+	res, err := rn.r.cfg.Ops.DBReady(cctx, agentops.DBReadyArgs{Container: cid, Service: rn.svc.id, Engine: rn.gate.engine})
 	rn.op(ctx, err)
 	switch {
 	case err != nil:
