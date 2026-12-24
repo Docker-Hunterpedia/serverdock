@@ -164,6 +164,12 @@
 			await fail('The domain was not added. Accept the certificate warning, or leave the proxy off.', [{ id: 'f-deep', text: 'Accept the certificate warning' }]);
 			return;
 		}
+		// What was ticked for Cloudflare is named in the confirmation as well.
+		const dnsLines = [
+			...(create ? [`ServerDock also makes ${mark ? 'a proxied' : 'a'} DNS record of ${typed} in the Cloudflare zone ${zone?.zone}, with the address entered for ${server || 'this server'}${mark ? ", so visitors go through Cloudflare's proxy" : ''}.`] : []),
+			...(mark && !create ? [`ServerDock marks ${typed} as behind Cloudflare's proxy. It changes no DNS record.`] : []),
+			...(mark ? ['You will be asked for a fresh code from your authenticator app.'] : [])
+		];
 		const ok = await confirm?.ask({
 			title: `Add ${typed} to ${svcName}?`,
 			lines: tunnel
@@ -171,11 +177,13 @@
 				: upload
 				? [
 						`ServerDock will add ${typed} to the service ${svcName} and wait for a certificate you upload. Until you upload one, visitors see a certificate warning, or Cloudflare error 526.`,
-						'You upload the certificate and key on the next screen.'
+						'You upload the certificate and key on the next screen.',
+						...dnsLines
 					]
 				: [
 						`ServerDock will add ${typed} to the service ${svcName} and start getting a free certificate from Let's Encrypt for it.${test ? ' It uses the test service, so browsers will warn.' : ` Visitors who open ${typed} will reach ${svcName}.`}`,
-						'This takes a few minutes. The proxy loads the new configuration once; your other apps keep serving.'
+						'This takes a few minutes. The proxy loads the new configuration once; your other apps keep serving.',
+						...dnsLines
 					],
 			warnings: [...notes(), ...(deep ? [DEEP_NAME] : []), ...(wildcard ? ['A wildcard needs a fresh code from your authenticator app.'] : [])],
 			confirm: `Add ${typed}`

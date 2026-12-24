@@ -48,6 +48,7 @@ test('Add domain: the record is offered only inside a stored zone, and a proxied
 	expect(sent).toEqual([]);
 	await page.getByLabel(/^I accept/).check();
 	await page.getByRole('button', { name: 'Add domain' }).click();
+	await expect(page.getByRole('dialog')).toContainText('a proxied DNS record of a.b.example.com in the Cloudflare zone example.com');
 	await page.getByRole('dialog').getByRole('button', { name: 'Add a.b.example.com' }).click();
 	await expect(alert(page)).toContainText('no address is entered for this server');
 	await expect(name).not.toHaveAttribute('aria-invalid', 'true');
@@ -213,7 +214,7 @@ test('Names that a DNS check would also cover are listed, and exactly that list 
 			: r.fulfill({
 					status: 409,
 					contentType: 'application/json',
-					body: JSON.stringify(refusal('names_covered', 'a DNS check lets its server get certificates for every name below it, also for these names of apps on other servers: a.example.com, b.example.com. Confirm by sending exactly this list in accept_names'))
+					body: JSON.stringify({ ...refusal('names_covered', 'a DNS check also covers other names'), names: ['a.example.com', 'b.example.com'] })
 				});
 	});
 	await page.getByLabel('Domain name').fill('*.example.com');

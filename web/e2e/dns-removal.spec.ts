@@ -144,3 +144,25 @@ for (const reload of ['slow', 'failing'] as const) {
 		await expect(page.getByTestId('revoked-records')).toContainText('A shop.example.com');
 	});
 }
+
+// Security review of round 2: a record changed outside ServerDock stays, so no dialog offers to delete it.
+test('Revoke and "Delete its DNS records" do not list a changed record as one that goes', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await mockAction(page, 'servers.get', SERVER);
+	await mockAction(page, 'services.list', { services: [{ service: 'shop/api', project: 'shop', name: 'api', server: 'web-2', state: 'running' }] });
+	const rec = (name: string, state: string) => ({ type: 'A', name, content: '93.184.216.34', state, checked_at: '2026-12-20T10:00:00Z' });
+	await mockDomains(page, [{ name: 'ours.example.com', service: 'shop/api', state: 'secure', records: [rec('ours.example.com', 'ok'), rec('theirs.example.com', 'changed_outside')] } as never]);
+	await mockAction(page, 'dns.zones_list', zones());
+	await page.goto(`${server.baseURL}/servers/web-2`);
+	await page.getByRole('button', { name: 'Revoke web-2' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('that point at it: A ours.example.com to 93.184.216.34.');
+	await expect(dialog).toContainText('they stay and you delete them by hand: A theirs.example.com');
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await page.unroute('**/api/v1/actions/servers.get');
+	await mockAction(page, 'servers.get', { ...SERVER, state: 'revoked', status: 'revoked', connected: false });
+	await page.getByRole('button', { name: 'Refresh' }).click();
+	await page.getByRole('button', { name: 'Delete its DNS records of web-2' }).click();
+	await expect(dialog).toContainText('also deletes its DNS records at Cloudflare: A ours.example.com to 93.184.216.34.');
+	await expect(dialog).toContainText('delete them by hand: A theirs.example.com');
+});

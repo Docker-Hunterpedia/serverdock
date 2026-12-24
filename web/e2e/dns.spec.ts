@@ -151,7 +151,7 @@ test('The restore hold: one way out, the waiting deletions listed before the add
 
 test('Delete now: what stayed is named; a failure says why', async ({ page, server, admin }) => {
 	await open(page, server, admin, zones({ pending_deletions: [RECORD] }));
-	const del = page.getByRole('button', { name: 'Delete now the A record of gone.example.com' });
+	const del = page.getByRole('button', { name: 'Delete now the records of gone.example.com' });
 	await del.click();
 	const dialog = page.getByRole('dialog', { name: 'Delete the records of gone.example.com now?' });
 	await dialog.getByRole('button', { name: 'Cancel' }).click();

@@ -201,24 +201,34 @@
 		}
 	}
 
-	async function deleteNow(r: DnsRecord) {
+	/** What waits, by name: "Delete now" deletes every waiting record of one. */
+	const pending = $derived(
+		Object.entries(
+			(data?.pending_deletions ?? []).reduce<Record<string, DnsRecord[]>>((all, r) => {
+				(all[r.name] ??= []).push(r);
+				return all;
+			}, {})
+		)
+	);
+
+	async function deleteNow(name: string, records: DnsRecord[]) {
 		if (busy) return;
 		const ok = await confirm?.ask({
-			title: `Delete the records of ${r.name} now?`,
-			lines: [`ServerDock deletes its waiting records of ${r.name} at Cloudflare. Records it did not make stay.`],
+			title: `Delete the records of ${name} now?`,
+			lines: [`ServerDock deletes its waiting records of ${name} at Cloudflare: ${records.map(recordText).join('; ')}. Records it did not make stay.`],
 			confirm: 'Delete now',
 			danger: true
 		});
 		if (!ok) return say('Cancelled. Nothing was deleted.');
 		busy = true;
 		result = undefined;
-		await say(`Asking Cloudflare to delete the records of ${r.name}…`);
+		await say(`Asking Cloudflare to delete the records of ${name}…`);
 		try {
-			const out = await runAction<Schemas['DomainsDnsFixOutput']>('domains.dns_fix', { name: r.name, delete_only: true }, giveUpAfter(60_000));
+			const out = await runAction<Schemas['DomainsDnsFixOutput']>('domains.dns_fix', { name: name, delete_only: true }, giveUpAfter(60_000));
 			result = out.record_result;
 			await load();
 			const all = out.record_result.done && !out.record_result.left?.length && !out.record_result.kept?.length;
-			await done(all ? `Deleted the waiting records of ${r.name}.` : `Not everything was deleted for ${r.name}: see below.`);
+			await done(all ? `Deleted the waiting records of ${name}.` : `Not everything was deleted for ${name}: see below.`);
 		} catch (e) {
 			await fail(e, 'look at the list before trying again');
 		} finally {
@@ -302,10 +312,10 @@
 			<h2 id="pending-h">Waiting to be deleted</h2>
 			<p>These records are still at Cloudflare. ServerDock tries again once a day.{#if data.hold}{' '}Not before you confirm this machine.{/if}</p>
 			<ul class="rows" role="list">
-				{#each data.pending_deletions as r (r.type + r.name + r.content)}
+				{#each pending as [name, records] (name)}
 					<li>
-						<span>{recordText(r)}</span>
-						{#if !data.hold}<button type="button" onclick={() => deleteNow(r)}>Delete now<span class="sr"> the {r.type} record of {r.name}</span></button>{/if}
+						<span>{records.map(recordText).join('; ')}</span>
+						{#if !data.hold}<button type="button" onclick={() => deleteNow(name, records)}>Delete now<span class="sr"> the records of {name}</span></button>{/if}
 					</li>
 				{/each}
 			</ul>

@@ -118,6 +118,28 @@
 		}
 	}
 
+	/** What the daily run does, now: start a tunnel that is not up, or finish a removal. */
+	async function retry() {
+		if (busy) return;
+		busy = true;
+		error = '';
+		onsay(`Trying again for the tunnel of ${where}…`);
+		try {
+			const out = await runAction<Schemas['TunnelRetryOutput']>('tunnel.retry', input(), giveUpAfter(90_000));
+			problem = out.problem ?? '';
+			leftover = [];
+			tunnel = out.tunnel;
+			onsay(problem ? `Tried again for the tunnel of ${where}: it still does not work, see below.` : `Tried again. Tunnel of ${where}: ${tunnelStatus(out.tunnel.status)}.`);
+		} catch (e) {
+			if (!(e instanceof ApiError)) throw e;
+			if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
+			onsay(e.code === 'network' ? unknownOutcome('ask about the tunnel before trying again') : mutationMessage(e));
+			if (e.code === 'network') void load();
+		} finally {
+			busy = false;
+		}
+	}
+
 	async function remove(ev: SubmitEvent) {
 		ev.preventDefault();
 		if (busy) return;
@@ -177,6 +199,9 @@
 				<dd>{tunnel.domains.length ? tunnel.domains.join(', ') : 'None yet. A domain is moved into the tunnel on its own page.'}</dd>
 			</dl>
 			<div class="actions">
+				{#if tunnel.state === 'removing' || (tunnel.state === 'on' && tunnel.status !== 'connected')}
+					<button type="button" onclick={retry} aria-disabled={busy ? 'true' : undefined}>{tunnel.state === 'removing' ? 'Try to finish the removal' : 'Try to start it again'}</button>
+				{/if}
 				<button type="button" onclick={() => load(true)} aria-disabled={asking ? 'true' : undefined}>Ask again<span class="sr"> about the tunnel</span></button>
 				{#if tunnel.state !== 'removing'}<button type="button" onclick={openRemove}>Remove the tunnel<span class="sr"> of {where}</span></button>{/if}
 			</div>

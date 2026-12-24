@@ -21,7 +21,7 @@
 	import StateBadge from '../../../../lib/StateBadge.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
-	import { DNS_CHECK_STAYS, listZones, recordText, type Schemas, type Zones } from '../../../../lib/dns';
+	import { removalLines, DNS_CHECK_STAYS, listZones, recordText, type Schemas, type Zones } from '../../../../lib/dns';
 	import { agentShape, canUpgrade, certDaysLeft, certNote, getServer, lastUpgradeText, reasonLines, size, statusMark, syncText, type ServerDetail, type SyncResult } from '../../../../lib/servers';
 	import { listServices, loadErrorMessage, servicePath, type Service } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
@@ -193,14 +193,16 @@
 	}
 
 	/** The records of the domains whose services run on this server; undefined: they could not be read. */
+	type DomainRecords = NonNullable<Schemas['DomainsListOutput']['domains'][number]['records']>;
+
 	/** ServerDock's records of the services here, and whether one of their names is proved by a DNS check. */
-	async function recordsHere(): Promise<{ records: string[]; dns01: boolean } | undefined> {
+	async function recordsHere(): Promise<{ records: DomainRecords; dns01: boolean } | undefined> {
 		if (!services) return undefined;
 		const refs = services.map((x) => x.service);
 		try {
 			const list = await runAction<Schemas['DomainsListOutput']>('domains.list');
 			const here = list.domains.filter((d) => refs.includes(d.service));
-			return { records: here.flatMap((d) => (d.records ?? []).map(recordText)), dns01: here.some((d) => d.challenge === 'dns') };
+			return { records: here.flatMap((d) => d.records ?? []), dns01: here.some((d) => d.challenge === 'dns') };
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 401) throw e;
 			return undefined;
@@ -212,7 +214,7 @@
 	async function revoke() {
 		if (!s || busy || reading) return;
 		const n = s.name;
-		let records: string[] | undefined;
+		let records: DomainRecords | undefined;
 		let dns01 = false;
 		reading = true;
 		try {
@@ -224,6 +226,8 @@
 		} finally {
 			reading = false;
 		}
+		// A record changed outside ServerDock is not deleted, so it is not offered for that.
+		const goes = (records ?? []).filter((r) => r.state !== 'changed_outside');
 		const ok = await confirmDialog?.ask({
 			title: `Revoke ${n}?`,
 			lines: [
@@ -233,12 +237,10 @@
 					: 'No project runs on it.',
 				...(records === undefined
 					? ['ServerDock could not read the DNS records that point at this server.']
-					: records.length
-						? [`ServerDock's DNS records that point at it: ${records.join('; ')}.`]
-						: []),
+					: [...(goes.length ? [`ServerDock's DNS records that point at it: ${goes.map(recordText).join('; ')}.`] : []), ...removalLines(records, true)]),
 				...(dns01 ? [DNS_CHECK_STAYS(n)] : [])
 			],
-			...(records === undefined || records.length
+			...(records === undefined || goes.length
 				? { check: { label: 'Also delete these DNS records at Cloudflare', hint: 'Unchecked: they stay and keep sending visitors to this server. Records made by hand always stay.' } }
 				: {}),
 			confirm: `Revoke ${n}`,
@@ -267,7 +269,7 @@
 		if (!s || busy || reading) return;
 		const n = s.name;
 		reading = true;
-		let records: string[] | undefined;
+		let records: DomainRecords | undefined;
 		try {
 			records = (await recordsHere())?.records;
 		} catch (e) {
@@ -279,7 +281,7 @@
 			title: `Delete the DNS records of ${n}?`,
 			lines: [
 				`ServerDock deletes the DNS records it made that point at ${n}. Records made by hand stay.`,
-				...(records?.length ? [`Among them: ${records.join('; ')}.`] : []),
+				...removalLines(records ?? []),
 				'You will be asked for a fresh code from your authenticator app.'
 			],
 			confirm: 'Delete the records',

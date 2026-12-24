@@ -99,16 +99,6 @@ export const wildcardBase = (name: string) => (name.startsWith('*.') ? name.slic
 export const DNS_CHECK_STAYS = (server: string) =>
 	`${server} keeps the certificates and keys it has, and for up to 30 days it can get new ones for names it proved by a DNS check. If you no longer trust it, revoke the certificates at Let's Encrypt, or add a CAA record.`;
 
-/**
- * The names a `names_covered` refusal lists: apps on other servers that a DNS check covers (plan 0041, 41-C4). The list
- * is only in the refusal's words.
- */
-export function namesCovered(e: unknown): string[] | undefined {
-	if (!(e instanceof ApiError) || e.code !== 'names_covered') return;
-	const list = /on other servers: (.*)\. Confirm by sending/s.exec(e.message)?.[1];
-	return list ? list.split(', ') : [];
-}
-
 /** Sends, and when the server lists names that the DNS check would also cover, asks and sends exactly that list back. */
 export async function acceptingNames<T>(send: (accept: { accept_names?: string[] }) => Promise<T>, ask: (names: string[]) => Promise<boolean>): Promise<T> {
 	let accept: { accept_names?: string[] } = {};
@@ -116,7 +106,7 @@ export async function acceptingNames<T>(send: (accept: { accept_names?: string[]
 		try {
 			return await send(accept);
 		} catch (e) {
-			const names = namesCovered(e);
+			const names = e instanceof ApiError && e.code === 'names_covered' ? (e.names ?? []) : undefined;
 			// Twice at most: a list that changes again is shown as the server's refusal.
 			if (!names || asked === 2) throw e;
 			if (names.length && !(await ask(names))) throw new Cancelled();

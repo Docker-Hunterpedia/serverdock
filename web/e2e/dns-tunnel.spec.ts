@@ -210,3 +210,18 @@ test('An enrolled server with no address is offered the one it enrolled from, to
 	await expect(dialog).toContainText('Filled in with the address it enrolled from');
 	await expect(dialog).toContainText("hosting provider's control panel");
 });
+
+test('A tunnel that is not up can be tried again, and what still fails is said', async ({ page, server, admin }) => {
+	await server2(page, server, admin, { ...ON, server: 'web-2', status: 'not_connected', reason: 'cloudflared stopped' });
+	const sent: unknown[] = [];
+	await page.route('**/api/v1/actions/tunnel.retry', (r) => {
+		sent.push(r.request().postDataJSON());
+		return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { tunnel: { ...ON, server: 'web-2', status: 'not_connected' }, problem: 'cloudflared could not be started.' } }) });
+	});
+	await page.getByRole('button', { name: 'Try to start it again' }).click();
+	await expect(status(page)).toContainText('still does not work');
+	await expect(status(page)).toBeFocused();
+	await expect(page.getByTestId('tunnel')).toContainText('cloudflared could not be started.');
+	expect(sent).toEqual([{ server: 'web-2' }]);
+	await sound(page, 'tunnel tried again');
+});
