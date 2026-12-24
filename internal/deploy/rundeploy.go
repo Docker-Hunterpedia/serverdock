@@ -300,7 +300,7 @@ func (r *Runner) runDeploy(ctx context.Context, c actions.Call, jobID int64) (ou
 
 	f := rn.execute(ctx)
 	if f != nil && rn.releaseStarted() {
-		f.retry = false // the command may have changed the database: never run it again by itself
+		f.retry, f.msg = false, releaseNote(f.msg) // the command may have changed the database: never run it again by itself
 	}
 	status := rn.statusOf(f)
 	ferr := rn.finish(f)
