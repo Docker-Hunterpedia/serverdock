@@ -182,10 +182,14 @@ func (f frozen) refuseLost() error {
 	return nil
 }
 
-// switched: the file's switch or path of a Git source changed. A source that came or went
-// is another change of what runs, refused with its own reason by the rules of that.
-func (f frozen) switched(g frozen) bool {
-	return f.git && g.git && ((f.configPath == nil) != (g.configPath == nil) || f.configPath != nil && *f.configPath != *g.configPath)
+// comparable is f as checkFrozen compares it with was. The switch of serverdock.toml is a
+// Git source's: a source that came or went is another change of what runs, refused with its
+// own reason by the rules of that.
+func (f frozen) comparable(was frozen) frozen {
+	if f.git != was.git {
+		f.git, f.configPath = was.git, was.configPath
+	}
+	return f
 }
 
 // equal reports whether two readings are the same configuration. withEnv leaves the
@@ -193,7 +197,7 @@ func (f frozen) switched(g frozen) bool {
 // takes its variables and files from its target and runs no command).
 func (f frozen) equal(g frozen, withEnv bool) bool {
 	if f.lost != g.lost || f.filesLost != g.filesLost || f.memoryMB != g.memoryMB || f.cpusMilli != g.cpusMilli || f.nnp != g.nnp || len(f.mounts) != len(g.mounts) || !slices.Equal(f.command, g.command) ||
-		f.staticFolder != g.staticFolder || f.switched(g) ||
+		f.staticFolder != g.staticFolder || f.git != g.git || (f.configPath == nil) != (g.configPath == nil) || f.configPath != nil && *f.configPath != *g.configPath ||
 		f.replicas != g.replicas || !f.run.equal(g.run) || !f.static.equal(g.static) || !slices.EqualFunc(f.processes, g.processes, Process.equal) {
 		return false
 	}

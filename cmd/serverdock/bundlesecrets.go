@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BurntSushi/toml"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	notifych "github.com/Docker-Hunterpedia/serverdock/internal/notify"
@@ -56,7 +57,7 @@ func bundleDecoders() map[string]bundleDecoder {
 		"tunnels.secret":                     text,
 		"cf_analytics.token":                 text,
 		// The text of a serverdock.toml: it should hold no secret, and nothing says it does not.
-		"service_config_files.body": func(pt []byte) ([]string, error) { return redact.FileLines(string(pt)), nil },
+		"service_config_files.body": configFileSecrets,
 		"compose_stacks.applied":    stackSecrets,
 		"meta.value": func(pt []byte) ([]string, error) { // the state archives' MAC key
 			return []string{base64.StdEncoding.EncodeToString(pt), base64.RawURLEncoding.EncodeToString(pt), hex.EncodeToString(pt)}, nil
@@ -109,24 +110,39 @@ func stackSecrets(pt []byte) ([]string, error) {
 	if json.Unmarshal(pt, &doc) != nil {
 		return nil, errors.New("a sealed Compose state was not understood")
 	}
+	return stringsIn(doc), nil
+}
+
+// configFileSecrets are the lines of a serverdock.toml and every string it holds: a journal
+// shows a value alone, without its key and quotes.
+func configFileSecrets(pt []byte) ([]string, error) {
+	var doc map[string]any
+	if _, err := toml.Decode(string(pt), &doc); err != nil {
+		return nil, errors.New("a sealed serverdock.toml was not understood")
+	}
+	return append(redact.FileLines(string(pt)), stringsIn(doc)...), nil
+}
+
+// stringsIn are the texts to look for in every string of a decoded document.
+func stringsIn(doc any) []string {
 	var out []string
-	var walk func(any)
-	walk = func(v any) {
-		switch v := v.(type) {
-		case string:
-			out = append(out, redact.FileLines(v)...)
-		case []any:
-			for _, e := range v {
-				walk(e)
-			}
-		case map[string]any:
-			for _, e := range v {
-				walk(e)
-			}
+	switch v := doc.(type) {
+	case string:
+		return redact.FileLines(v)
+	case []any:
+		for _, e := range v {
+			out = append(out, stringsIn(e)...)
+		}
+	case []map[string]any: // TOML's array of tables
+		for _, e := range v {
+			out = append(out, stringsIn(e)...)
+		}
+	case map[string]any:
+		for _, e := range v {
+			out = append(out, stringsIn(e)...)
 		}
 	}
-	walk(doc)
-	return out, nil
+	return out
 }
 
 func targetSecrets(pt []byte) ([]string, error) {

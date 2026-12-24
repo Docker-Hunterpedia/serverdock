@@ -581,12 +581,12 @@ func TestASwitchChangedWhileQueuingIsNoticed(t *testing.T) {
 	on, moved := "", "ops/app.toml"
 	was := frozen{git: true, configPath: &on}
 	for name, now := range map[string]frozen{"switched off": {git: true}, "another path": {git: true, configPath: &moved}} {
-		if was.equal(now, false) {
+		if was.equal(now.comparable(was), false) {
 			t.Error(name)
 		}
 	}
 	// A source that went is left to the rules of a change of program.
-	if !was.equal(frozen{}, false) {
+	if !was.equal(frozen{}.comparable(was), false) {
 		t.Error("a source that went")
 	}
 }

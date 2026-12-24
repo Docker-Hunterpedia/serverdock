@@ -114,7 +114,7 @@ func checkFrozen(ctx context.Context, tx *sql.Tx, service int64, was frozen, wit
 	if err := checkContainers(ctx, tx, service, cur); err != nil {
 		return cur, err
 	}
-	if !was.equal(cur, withEnv) {
+	if !was.equal(cur.comparable(was), withEnv) {
 		return cur, actions.Conflict("%s", changedMessage)
 	}
 	return cur, nil
