@@ -28,6 +28,7 @@ type fakeSites struct {
 	links     int64
 	rmErr     error
 	listErr   error
+	listFails int // the first lists that fail
 	truncated bool
 }
 
@@ -78,8 +79,12 @@ func (f *fakeOps) SiteList(ctx context.Context) (agentops.SiteListResult, error)
 	f.rec(ctx, "site_list", "")
 	f.smu.Lock()
 	defer f.smu.Unlock()
-	if f.listErr != nil {
-		return agentops.SiteListResult{}, f.listErr
+	if f.listFails > 0 {
+		f.listFails--
+		return agentops.SiteListResult{}, opErr(agent.CodeDocker, "no")
+	}
+	if f.fakeSites.listErr != nil {
+		return agentops.SiteListResult{}, f.fakeSites.listErr
 	}
 	by := map[int64][]int64{}
 	for k := range f.folders {

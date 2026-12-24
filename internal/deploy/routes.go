@@ -118,12 +118,16 @@ type StateMap struct {
 	// stands apart from needs_attention, which may hold another reason: the resync, a
 	// delete, a publish again and the commit keep it.
 	filesGone map[int64]struct{}
+	// filesUnseen holds the static sites whose folders could not be listed: they are not
+	// shown as published until a list has worked.
+	filesUnseen map[int64]struct{}
 }
 
 // SetFilesGone records whether the live folder of a static site is missing.
 func (s *StateMap) SetFilesGone(service int64, gone bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	delete(s.filesUnseen, service) // whoever says this has seen
 	if !gone {
 		delete(s.filesGone, service)
 		return
@@ -132,6 +136,24 @@ func (s *StateMap) SetFilesGone(service int64, gone bool) {
 		s.filesGone = map[int64]struct{}{}
 	}
 	s.filesGone[service] = struct{}{}
+}
+
+// SetFilesUnseen records that the folders of a static site could not be listed.
+func (s *StateMap) SetFilesUnseen(service int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.filesUnseen == nil {
+		s.filesUnseen = map[int64]struct{}{}
+	}
+	s.filesUnseen[service] = struct{}{}
+}
+
+// FilesUnseen reports whether the folders of a static site could not be listed.
+func (s *StateMap) FilesUnseen(service int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.filesUnseen[service]
+	return ok
 }
 
 // FilesGone reports whether the live folder of a static site is missing.

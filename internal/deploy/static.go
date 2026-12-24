@@ -636,31 +636,34 @@ func (rc *Reconciler) tendSites(ops SiteOps) {
 	}
 }
 
-// sweepSites removes the folders that belong to no static site, and queues every site of
-// this server. Nothing is removed on a read that is not complete.
+// sweepSites queues every site of this server, and then removes the folders that belong to
+// no static site. Nothing is removed on a read that is not complete.
 func (rc *Reconciler) sweepSites(ctx context.Context, ops SiteOps) {
-	list, err := ops.SiteList(ctx)
-	if err != nil {
-		rc.cfg.Log.Warn("the folders of the static sites could not be listed; the next resync looks again", "err", agent.CleanText(err.Error(), 200))
-		return
-	}
-	rs, err := rc.cfg.DB.R.QueryContext(ctx, `SELECT s.id, p.server_name IS NULL FROM services s JOIN projects p ON p.id = s.project_id WHERE s.static_json IS NOT NULL`)
+	sites, err := rc.staticSites(ctx)
 	if err != nil {
 		rc.cfg.Log.Warn("the static sites could not be read; the next resync looks again", "err", err.Error())
 		return
 	}
-	defer rs.Close()
-	sites := map[int64]bool{}
-	for rs.Next() {
-		var id int64
-		var local bool
-		if err := rs.Scan(&id, &local); err != nil {
-			rc.cfg.Log.Warn("the static sites could not be read; the next resync looks again", "err", err.Error())
-			return
+	p := &rc.sites
+	p.mu.Lock()
+	for id, local := range sites {
+		if local {
+			p.pending[id]++ // each is looked at on its own, and tried again
 		}
-		sites[id] = local
 	}
-	if err := rs.Err(); err != nil {
+	p.mu.Unlock()
+	list, err := ops.SiteList(ctx)
+	if err != nil {
+		rc.cfg.Log.Warn("the folders of the static sites could not be listed; folders of no site stay until the next resync", "err", agent.CleanText(err.Error(), 200))
+		for id, local := range sites {
+			if local {
+				rc.cfg.Routes.State().SetFilesUnseen(id)
+			}
+		}
+		return
+	}
+	// The rows again, after the list: what has a folder by now has its row.
+	if sites, err = rc.staticSites(ctx); err != nil {
 		rc.cfg.Log.Warn("the static sites could not be read; the next resync looks again", "err", err.Error())
 		return
 	}
@@ -671,14 +674,25 @@ func (rc *Reconciler) sweepSites(ctx context.Context, ops SiteOps) {
 			}
 		}
 	}
-	p := &rc.sites
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for id, local := range sites {
-		if local {
-			p.pending[id]++
-		}
+}
+
+// staticSites are the static sites, each with whether it is this server's.
+func (rc *Reconciler) staticSites(ctx context.Context) (map[int64]bool, error) {
+	rs, err := rc.cfg.DB.R.QueryContext(ctx, `SELECT s.id, p.server_name IS NULL FROM services s JOIN projects p ON p.id = s.project_id WHERE s.static_json IS NOT NULL`)
+	if err != nil {
+		return nil, err
 	}
+	defer rs.Close()
+	sites := map[int64]bool{}
+	for rs.Next() {
+		var id int64
+		var local bool
+		if err := rs.Scan(&id, &local); err != nil {
+			return nil, err
+		}
+		sites[id] = local
+	}
+	return sites, rs.Err()
 }
 
 // liveSite is the live deploy of a static site of this server, 0 before the first; ok is
@@ -719,6 +733,7 @@ func (rc *Reconciler) tendSite(ctx context.Context, ops SiteOps, service int64) 
 	list, err := ops.SiteList(ctx)
 	if err != nil {
 		rc.cfg.Log.Warn("the folders of a site could not be listed", "service", service, "err", agent.CleanText(err.Error(), 200))
+		state.SetFilesUnseen(service)
 		return siteFailed
 	}
 	present := active > 0 && hasFolder(list, service, active)

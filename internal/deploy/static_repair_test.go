@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
@@ -372,4 +373,32 @@ func TestStaticFolderBuildUsesTheFolder(t *testing.T) {
 	if source != "web/dist" || dockerfile.Valid {
 		t.Fatalf("record %q %v", source, dockerfile)
 	}
+}
+
+// The resync's own list fails: the sites are looked at all the same, and nothing is removed
+// on the word of a list that did not come.
+func TestStaticResyncSurvivesAFailedList(t *testing.T) {
+	r, svc, d := lostSite(t)
+	r.ops.listFails = 1
+	r.run()
+	r.back(svc, d)
+}
+
+// While the folders cannot be listed a site is unknown, never published; once they can, a
+// missing one is published again without a restart.
+func TestStaticSiteIsUnknownWhileTheFoldersCannotBeListed(t *testing.T) {
+	r, svc, d := lostSite(t)
+	r.ops.fakeSites.listErr = opErr(agent.CodeDocker, "no")
+	r.run()
+	r.until("the site says unknown", func() bool { state, _ := r.shown("site"); return state == ServiceUnknown })
+	for i := 0; i < 20; i++ {
+		if state, _ := r.shown("site"); state == ServicePublished {
+			t.Fatal("published although the folders could not be listed")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	r.ops.smu.Lock()
+	r.ops.fakeSites.listErr = nil
+	r.ops.smu.Unlock()
+	r.back(svc, d)
 }
