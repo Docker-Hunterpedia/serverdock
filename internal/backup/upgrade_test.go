@@ -96,7 +96,7 @@ func TestUpgradeCheckProblems(t *testing.T) {
 			g.st.W.Exec(`UPDATE backups SET raw_bytes = 1073741824 WHERE state = 'verified'`)
 			o.diskFree = 5 << 30
 		}, "not enough disk space"},
-		"disk unknown":   {func(_ *rig, o *upgradeOps) { o.diskFree = agent.FreeUnknown }, "cannot be read"},
+		"disk unknown": {func(_ *rig, o *upgradeOps) { o.diskFree = agent.FreeUnknown }, "cannot be read"},
 		"not our image": {func(g *rig, _ *upgradeOps) {
 			// A later deploy of another image (a snapshot itself cannot be changed).
 			if _, err := g.st.W.Exec(`INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, committed_at)
