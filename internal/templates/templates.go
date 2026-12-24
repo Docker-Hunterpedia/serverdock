@@ -221,6 +221,11 @@ func (d Deps) install(ctx context.Context, c actions.Call, in InstallIn) (Instal
 		return out, err
 	}
 	out = InstallOut{Project: in.Project, Account: "generated", Services: res.Services}
+	for _, db := range t.Databases {
+		if _, err := d.call(ctx, c, "databases.register", map[string]any{"service": in.Project + "/" + db.Service}); err != nil {
+			return InstallOut{}, actions.Conflict("the services of %s are saved, but %s could not be recorded as a database: %s", in.Project, db.Service, userText(err))
+		}
+	}
 	// The mark comes before anything that opens the app.
 	if closed {
 		out.Account = "unclaimed"

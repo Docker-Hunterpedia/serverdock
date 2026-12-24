@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
+	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	domainstore "github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -77,6 +78,7 @@ func newRig(t *testing.T) *rig {
 	deploy.RegisterEnvActions(g.reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
 	d := compose.Deps{Registry: g.reg, DB: st, Box: box}
 	compose.Register(g.reg, d)
+	databases.RegisterRegistration(g.reg, databases.Deps{DB: st, Registry: g.reg})
 	Register(g.reg, Deps{Deps: d, Files: catalogfiles.FS})
 	return g
 }
@@ -162,6 +164,14 @@ func TestInstallMakesPasswordsAndOpensNothing(t *testing.T) {
 		t.Errorf("deploys: %d %v", deploys, err)
 	}
 	g.refused("templates.install", m{"template": "umami", "project": "stats"}, "exists already")
+	// The template's database is one that ServerDock backs up and upgrades.
+	var engine, version, db string
+	if err := g.st.R.QueryRow(`SELECT d.engine, d.engine_version, d.db_name FROM databases d JOIN services s ON s.id = d.service_id WHERE s.name = 'db'`).Scan(&engine, &version, &db); err != nil ||
+		engine != "postgres" || version != "17" || db != "umami" {
+		t.Errorf("not registered: %v %s %s %s", err, engine, version, db)
+	}
+	g.refused("databases.register", m{"service": "stats/db"}, "already")
+	g.refused("databases.register", m{"service": "stats/umami"}, "official")
 }
 
 func TestInstallWithADomainPutsALoginInFront(t *testing.T) {
