@@ -262,7 +262,7 @@ test.describe('Delete service with volumes', () => {
 		await expect(d).toContainText('bind mounts) are never deleted');
 		const box = page.getByRole('dialog').getByRole('checkbox', { name: 'Also delete these volumes and their data' });
 		await expect(box).not.toBeChecked();
-		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(d);
 		await expect(d.getByRole('button', { name: 'Delete shop/api, keep volumes' })).toBeVisible();
 		await expectNoAxeViolations(page, 'delete dialog with volumes');
 		await box.check();
