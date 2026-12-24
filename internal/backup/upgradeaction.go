@@ -12,6 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // The upgrade of a database to its next major version and the way back (plan 0042, D). Both are
@@ -217,8 +218,8 @@ func (d *Deps) queueUndo(ctx context.Context, c actions.Call, in UpgradeCheckIn)
 		QueryRowContext(context.Context, string, ...any) *sql.Row
 	}) error {
 		var n int
-		if err := q.QueryRowContext(ctx, `SELECT count(*) FROM spare_volumes WHERE service_id = ? AND volume = ? AND part = ? AND state IN ('ready', 'kept')`,
-			info.ServiceID, volume, otherPart).Scan(&n); err != nil {
+		if err := q.QueryRowContext(ctx, `SELECT count(*) FROM spare_volumes WHERE service_id = ? AND volume = ? AND part = ? AND state IN ('ready', 'kept') AND error IS NOT ? AND error IS NOT ?`,
+			info.ServiceID, volume, otherPart, store.VolumeBeingRemoved, store.VolumeWasFilling).Scan(&n); err != nil {
 			return err
 		}
 		if n != 1 || name != volume {
@@ -230,12 +231,10 @@ func (d *Deps) queueUndo(ctx context.Context, c actions.Call, in UpgradeCheckIn)
 		return UpgradeOut{}, err
 	}
 	var imageID, digest sql.NullString
-	err = d.DB.R.QueryRowContext(ctx, `SELECT image_id, repo_digest FROM deploys WHERE service_id = ? AND status = 'succeeded' AND image_id IS NOT NULL
+	err = d.DB.R.QueryRowContext(ctx, `SELECT image_id, repo_digest FROM deploys WHERE service_id = ? AND committed_at IS NOT NULL AND image_id IS NOT NULL
 		AND json_extract(snapshot_json, '$.image_ref') = ? ORDER BY id DESC LIMIT 1`, info.ServiceID, otherImage).Scan(&imageID, &digest)
-	if errors.Is(err, sql.ErrNoRows) {
-		return UpgradeOut{}, actions.Conflict("the image of version %s is not recorded any more", otherVersion)
-	}
-	if err != nil {
+	// With no such row left (old deploys are pruned) the exact tag is pulled, as an upgrade does.
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return UpgradeOut{}, err
 	}
 	sw := deploy.DataSwitch{Reason: deploy.SwitchUndo, Volume: volume, FromPart: part, ToPart: otherPart, FromVersion: version.String, ToVersion: otherVersion}

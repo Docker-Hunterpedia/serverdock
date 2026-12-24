@@ -131,8 +131,11 @@ func (d *Deps) CommitUpgrade(ctx context.Context, tx *sql.Tx, dd deploy.DataDepl
 			target = m.Target
 		}
 	}
+	// The image the version before this one ran, not the one last saved on the service, which
+	// may never have been deployed.
 	var oldImage string
-	if err := tx.QueryRowContext(ctx, `SELECT image_ref FROM services WHERE id = ?`, dd.Service).Scan(&oldImage); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT json_extract(snapshot_json, '$.image_ref') FROM deploys WHERE service_id = ? AND id <> ? AND committed_at IS NOT NULL
+		ORDER BY committed_at DESC, id DESC LIMIT 1`, dd.Service, dd.Deploy).Scan(&oldImage); err != nil {
 		return err
 	}
 	for _, q := range []struct {

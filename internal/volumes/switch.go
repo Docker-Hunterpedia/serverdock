@@ -219,7 +219,7 @@ func (d *Deps) Committed(ctx context.Context, _ deploy.DataDeploy) error {
 
 // beingRemoved marks a spare row whose volume is being removed: no switch goes to it. It stays
 // after a crash, and removing it again is still allowed.
-const beingRemoved = "being removed"
+const beingRemoved = store.VolumeBeingRemoved
 
 func (d *Deps) removeKept(ctx context.Context, in SpareIn) (OKOut, error) {
 	id, err := d.serviceID(ctx, in.Service)

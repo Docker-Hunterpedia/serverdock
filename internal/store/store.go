@@ -319,3 +319,7 @@ func (s *Store) Close() error {
 // when the state it is in was saved (plan 0042): it may hold half the data, and no switch goes
 // to it.
 const VolumeWasFilling = "was being filled"
+
+// VolumeBeingRemoved marks the spare row of a volume that is being removed: no switch or undo
+// goes to it. It stays after a crash, and removing the volume again is still allowed.
+const VolumeBeingRemoved = "being removed"

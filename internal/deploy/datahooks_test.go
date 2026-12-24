@@ -388,7 +388,9 @@ func TestKeepSetHoldsTheImageOfAKeptVolume(t *testing.T) {
 		VALUES (1, 1, 's', 'i', 'tcp', 60, 3, 'stop_first', 10, 10, 'x', 'x')`)
 	mustExec(t, st, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (1, 'data', '', 'kept', 'upgrade', '/data', 'x', 'x')`)
 	mustExec(t, st, `INSERT INTO volume_switches(service_id, volume, reason, from_part, to_part, from_target, to_target, from_image, to_image, created_at)
-		VALUES (1, 'data', 'upgrade', '', 'aaaaaaaa', '/data', '/data', ?, 'sha256:new', 'x')`, testImageID)
+		VALUES (1, 'data', 'upgrade', '', 'aaaaaaaa', '/data', '/data', 'postgres:17.6-alpine', 'postgres:18.7-alpine', 'x')`)
+	mustExec(t, st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, image_id, actor_kind, actor_id, created_at, committed_at)
+		VALUES (1, 1, 1, 'deploy', '{"image_ref":"postgres:17.6-alpine"}', 'succeeded', ?, 'user', '1', 'x', 'x')`, testImageID)
 	ks, err := keepSet(context.Background(), st.R)
 	if err != nil || !ks.Kept(testImageID) || ks.Kept("sha256:new") {
 		t.Fatal(ks, err)
