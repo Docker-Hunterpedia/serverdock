@@ -529,10 +529,6 @@ func stillAdmin(ctx context.Context, tx *sql.Tx, a actions.Actor) error {
 	return nil
 }
 
-// containerGateMarginS is what a gate on Docker's own check needs beyond its interval and
-// timeout: the time to start and to be asked.
-const containerGateMarginS = 5
-
 // useConfig checks the file against the service before anything is built, so that a wrong
 // one ends the build and leaves what runs alone, keeps it, and takes what it says about the
 // build. Its error is shown: it holds no value of the file.
@@ -559,8 +555,7 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 	}
 	opts := appconfig.Options{SecretNames: secrets, CheckSecrets: true}
 	if r.healthKind == HealthContainer && f.run != nil && f.run.Healthcheck != nil {
-		h := f.run.Healthcheck.Filled()
-		opts.MinHealthTimeoutS = h.IntervalS + h.TimeoutS + containerGateMarginS
+		opts.MinHealthTimeoutS = f.run.Healthcheck.GateS()
 	}
 	file, err := appconfig.Read(data, opts)
 	if err != nil {
