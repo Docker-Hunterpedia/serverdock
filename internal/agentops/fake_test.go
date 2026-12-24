@@ -403,6 +403,8 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.containers = append(f.containers, c)
 		w.WriteHeader(201)
 		json.NewEncoder(w).Encode(map[string]string{"Id": c.ID})
+	case path == "/networks" && r.Method == http.MethodGet:
+		io.WriteString(w, `[{"Id":"n1","Name":"`+testNet+`","IPAM":{"Config":[{"Subnet":"`+testSubnet+`"}]}}]`)
 	case path == "/containers/json":
 		var flt struct{ Label []string }
 		_ = json.Unmarshal([]byte(r.URL.Query().Get("filters")), &flt)

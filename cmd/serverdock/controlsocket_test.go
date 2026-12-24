@@ -306,7 +306,8 @@ func TestNoTCPControlListener(t *testing.T) {
 			t.Errorf("listening TCP ports %v, want only the proxy's %s and %s", ports, p80, p443)
 		}
 	}
-	// HTTP/3 is off on the panel: Caddy opens no UDP socket at all.
+	// HTTP/3 is off on the panel: Caddy opens no UDP socket at all. No UDP forward exists
+	// here either (plan 0043), so the server holds none.
 	if n, ok := udpSockets(p2.Cmd.Process.Pid); ok && n != 0 {
 		t.Errorf("the server holds %d UDP sockets; the panel is HTTP/1.1 and HTTP/2 only", n)
 	}

@@ -254,6 +254,7 @@ New ops, local-only: `site_put {service, deploy, image_id, dir}`, `site_remove`,
 - Traffic goes to **the first running main container**; the form says so. When that one dies, the port moves to another replica at the next container event.
 - **A restart or update of ServerDock cuts every forwarded connection**, because the local agent is the same process. Ports stay closed until the first container list is read. A port that another program holds stays closed until "Try again". The form and the guide say all three.
 - `TestNoTCPControlListener` changes to "no UDP socket unless a UDP forward exists".
+- **As built (D2):** a forward whose target moved is closed before the proxy apply and opened again after it, like a gone one, so that an apply that fails leaves no old address behind. The SSH ports are read from `sshd_config` (and `sshd_config.d`), 22 when it names none; ports below 1024 are refused anyway. The app side is `internal/agent/forward/ports`, apart from `agentops` so that the slim agent links no forwarder.
 
 ### Ports of an app
 

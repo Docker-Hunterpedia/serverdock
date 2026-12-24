@@ -371,7 +371,12 @@ func NewRoutes(db *store.Store, px RouteApplier, log *slog.Logger) *Routes {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Routes{db: db, px: px, log: log, lock: make(chan struct{}, 1), overrides: map[int64]Override{}, lastHash: hashRoutes(nil), failed: map[int]bool{}}
+	r := &Routes{db: db, px: px, log: log, lock: make(chan struct{}, 1), overrides: map[int64]Override{}, lastHash: hashRoutes(nil), failed: map[int]bool{}}
+	// Only this server's own client can open ports; an enrolled server's applier cannot.
+	if a, ok := px.(PortsAgent); ok {
+		r.enablePorts(a)
+	}
+	return r
 }
 
 // NewServerRoutes is NewRoutes for an enrolled server: its own route lock, state map and
@@ -389,6 +394,7 @@ func (r *Routes) ForgetApplied(ctx context.Context) {
 		return
 	}
 	r.lastHash = ""
+	r.ports.unknown = true
 	r.forgetGuards()
 	r.release()
 }

@@ -83,6 +83,8 @@ const (
 	KindServerCertsUnknown = "server_certs_unchecked"
 	// Plan 0041: the panel was restored from a backup and changes nothing at Cloudflare.
 	KindDNSRestoreHold = "dns_restore_hold"
+	// KindPortRefusals: a public port refused many connections (plan 0043).
+	KindPortRefusals = "port_refusals"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).
