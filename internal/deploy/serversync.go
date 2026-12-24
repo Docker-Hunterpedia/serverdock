@@ -61,7 +61,9 @@ type SyncConfig struct {
 	ServiceSecrets ServiceSecretsFunc
 	// Domains turns the domain part on in each server's routes (nil: a server serves none). ACME
 	// is the install's certificate-authority settings (the contact e-mail is the only part sent).
-	Domains    *domainstore.Store
+	Domains *domainstore.Store
+	// DNS01 makes the records enrolled servers ask for (plan 0041); nil: none.
+	DNS01      *DNS
 	ACME       func(ctx context.Context) (agentops.ACMESpec, error)
 	PanelHosts func() []string
 	// Logs keeps the deploy logs; a remote server's tails are read through its own session.
@@ -133,6 +135,7 @@ type ServerSync struct {
 	status   map[string]*SyncStatus
 	renewal  map[string]RenewState // the last renewal attempt of each server (plan 0033)
 	renewing map[string]bool       // servers whose renewal exchange is running (plan 0033)
+	dns01    dns01Asks             // the questions to servers with DNS-01 names (plan 0041)
 }
 
 // serverBundle is what a server keeps between syncs and jobs: its routes (route lock, state
@@ -207,6 +210,7 @@ func (ss *ServerSync) Forget(name string) {
 	delete(ss.status, k)
 	delete(ss.renewal, k)
 	ss.mu.Unlock()
+	ss.dns01.stop(k)
 }
 
 type leaseKey struct{}

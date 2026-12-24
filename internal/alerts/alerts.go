@@ -141,6 +141,13 @@ type Alert struct {
 	Event bool
 }
 
+// DNS01Refused says why ServerDock stopped making DNS records that a server asks for (plan
+// 0041). key tells the reasons apart: "" for a server that keeps asking for what it may not.
+func DNS01Refused(server, key, why string) Alert {
+	return Alert{Key: KindDNS01Refused + ":" + strings.ToLower(server) + key, Kind: KindDNS01Refused,
+		Title: "DNS checks for " + server + " are refused", Detail: why}
+}
+
 // ServerCertsUnchecked is the line for a server whose certificates nobody could ask about
 // for days: a renewal that fails there would otherwise go unnoticed (plan 0041).
 func ServerCertsUnchecked(server string, days int) Alert {

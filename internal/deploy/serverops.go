@@ -296,6 +296,13 @@ func (r *Resolver) ForStream(ctx context.Context, srv Server) (*Lease, error) {
 	return r.resolve(ctx, srv, false, false, nil)
 }
 
+// ForQuestion is the lease of the hub's parked dns01_next (plan 0041): not an op in use,
+// since a parked call would hold off upgrades and certificate renewal for good, and refused
+// when the server's Docker identity changed.
+func (r *Resolver) ForQuestion(ctx context.Context, srv Server) (*Lease, error) {
+	return r.resolve(ctx, srv, true, false, []string{agent.CapDNS01})
+}
+
 func (r *Resolver) resolve(ctx context.Context, srv Server, mutating, gated bool, caps []string) (*Lease, error) {
 	if srv.Local {
 		return &Lease{Ops: agentops.NewClient(r.LocalCaller()), release: func() {}}, nil

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
@@ -616,16 +617,9 @@ func (x *dnsRig) marked(name string) bool {
 	return false
 }
 
-func dns01On(t *testing.T) {
-	old := dns01Allowed
-	dns01Allowed = func(string) bool { return true }
-	t.Cleanup(func() { dns01Allowed = old })
-}
-
 // The order: the proxy has the mark before the record is proxied, and keeps it until the
 // record no longer is.
 func TestProxiedOnAndOffWithARecord(t *testing.T) {
-	dns01On(t)
 	x := newRecordRig(t)
 	x.addWith(name1, DNSAddIn{Create: true})
 	var atApply []string
@@ -761,7 +755,6 @@ func TestEdgeCheckRefuses(t *testing.T) {
 }
 
 func TestDomainsAddProxied(t *testing.T) {
-	dns01On(t)
 	x := newRecordRig(t)
 	out := x.addWith(name1, DNSAddIn{Create: true, Proxied: true})
 	if !slices.ContainsFunc(out.Warnings, func(w string) bool { return strings.Contains(w, "error 526") }) {
@@ -879,7 +872,6 @@ func TestRevokedServerRecords(t *testing.T) {
 // Random changes, failures and lost answers, then a restored second install: no record that
 // ServerDock did not make is ever changed, and the second install changes nothing.
 func TestDNSInvariantForeignRecordsNeverChange(t *testing.T) {
-	dns01On(t)
 	// a, c and d have somebody else's address record; b, e and f are free to be made.
 	names := []string{"a.example.com", "b.example.com", "c.example.com", "d.example.com", "e.example.com", "f.example.com"}
 	writes := map[string]int{}
@@ -960,7 +952,6 @@ func TestDNSInvariantForeignRecordsNeverChange(t *testing.T) {
 // Enrolled servers: the mark needs an agent that can be told, with and without a zone, and the
 // certificate stays on HTTP-01 unless the admin accepts the DNS check there.
 func TestProxiedOnAnEnrolledServer(t *testing.T) {
-	dns01On(t)
 	g := newRemoteDomRig(t)
 	x := newDNSRig(t)
 	side := &DNS{DB: g.DB, Box: x.dns.Box, Log: x.dns.Log, API: x.cf.API(), Install: x.dns.Install, Now: time.Now}
@@ -976,6 +967,7 @@ func TestProxiedOnAnEnrolledServer(t *testing.T) {
 	}
 	chk := &switchableCheck{}
 	RegisterServiceActions(g.reg, ServiceDeps{DB: g.DB, Routes: routes, DomainStore: g.ds, Servers: g.ss, Gate: g.res, Log: log, DNS: side, Check: chk})
+	g.box.caps = []string{agent.CapDeploy, agent.CapProxy, agent.CapDNS01}
 	g.start(t, "web1")
 	must := func(name string, in any) any {
 		t.Helper()
@@ -1232,7 +1224,6 @@ func TestKeptRecordsAreNamed(t *testing.T) {
 
 // The mark is on, but a record ServerDock cannot switch is not said to be proxied.
 func TestProxiedOnNotConfirmed(t *testing.T) {
-	dns01On(t)
 	x := newRecordRig(t)
 	x.addWith(name1, DNSAddIn{Create: true})
 	x.px.enterHook = func(agentops.ApplyArgs) {

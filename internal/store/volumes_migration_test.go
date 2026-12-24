@@ -160,6 +160,10 @@ func TestMigration0026Rules(t *testing.T) {
 	ok(spare("data", "cccccccc", "failed", "restore"))
 	no(uniqueFailed, spare("data", "aaaaaaaa", "kept", "upgrade"))
 	no(checkFailed, spare("data", "dddddddd", "live", "restore"))
+	// ServerDock removes a failed row's volume by itself: no row a person decides on becomes one.
+	no("cannot become a failed one", `UPDATE spare_volumes SET state = 'failed' WHERE state = 'found'`)
+	no("cannot become a failed one", `UPDATE spare_volumes SET state = 'failed' WHERE state = 'kept'`)
+	ok(`UPDATE spare_volumes SET state = 'kept' WHERE state = 'found'`)
 
 	ok(`INSERT INTO volume_switches(id, service_id, volume, reason, from_part, to_part, from_target, to_target, from_image, to_image, created_at)
 		VALUES (5, 3, 'data', 'upgrade', '', 'aaaaaaaa', '/a', '/b', 'postgres:17', 'postgres:18', 'x')`)

@@ -94,6 +94,8 @@ type DomainCheckOut struct {
 	// Stored says the result was saved on the domain (it exists), so domains.list shows
 	// it until the next check.
 	Stored bool `json:"stored" doc:"the result was saved on the domain and domains.list shows it"`
+	// MoveProblem is why a move into or out of a tunnel still waits.
+	MoveProblem string `json:"move_problem,omitempty" doc:"why a move between the tunnel and a direct record still waits, or that the record names an old tunnel"`
 }
 
 func registerDomainCheck(r *actions.Registry, d *svcDeps) {
@@ -114,6 +116,16 @@ func registerDomainCheck(r *actions.Registry, d *svcDeps) {
 			out, err := d.runCheck(ctx, in.Name)
 			if err != nil {
 				return DomainCheckOut{}, err
+			}
+			// A user's check is one of the times a move of this name is looked at. A token's check
+			// reads only.
+			if c.Actor.Kind() == actions.KindUser {
+				mctx, stop := context.WithTimeout(context.WithoutCancel(ctx), moveTimeout)
+				defer stop()
+				d.lookAtMove(mctx, out.Result.Name)
+			}
+			if d.DNS != nil && d.DNS.DB != nil {
+				out.MoveProblem = d.DNS.moveProblem(ctx, out.Result.Name)
 			}
 			return *out, nil
 		},

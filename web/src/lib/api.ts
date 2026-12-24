@@ -1,3 +1,4 @@
+import type { operations } from './api-types';
 // The client API layer: same-origin fetch, JSON, the CSRF header on unsafe
 // methods, the error envelope as typed errors. A 401 means the session is gone
 // (the caller shows the Signed-out screen); a 403 "mfa_required" is surfaced as a
@@ -134,8 +135,20 @@ export function setAuditHandler(fn: (() => void) | undefined) {
 	onAudit = fn;
 }
 
+/** The input of every action, as the API describes it: a required field left out fails the type check. */
+type Inputs = { [N in keyof operations]: operations[N] extends { requestBody: { content: { 'application/json': infer I } } } ? I : never };
+/** The two the API document does not describe: their input is not checked. */
+export type ActionName = keyof Inputs | 'housekeeping.disk' | 'settings.summary';
+export type ActionInput<N extends ActionName> = N extends keyof Inputs ? Inputs[N] : object;
+/** The arguments of one action; the input may be left out where no field of it is required. */
+export type ActionCall = {
+	[N in ActionName]: Record<never, never> extends ActionInput<N> ? [name: N, input?: ActionInput<N>, signal?: AbortSignal, confirm?: string] : [name: N, input: ActionInput<N>, signal?: AbortSignal, confirm?: string];
+}[ActionName];
+/** For a function that passes a name and its input on: it takes them as `<N>(name: N, input: ActionInput<N>)`. */
+export const actionCall = <N extends ActionName>(name: N, input: ActionInput<N>, signal?: AbortSignal, confirm?: string) => [name, input, signal, confirm] as unknown as ActionCall;
+
 /** Runs a registered action (POST /api/v1/actions/{name}). An unrecorded audit outcome is never plain success: the registered handler is told. */
-export async function runAction<T>(name: string, input: object = {}, signal?: AbortSignal, confirm?: string): Promise<T> {
+export async function runAction<T>(...[name, input = {}, signal, confirm]: ActionCall): Promise<T> {
 	const res = await call<{ data: T; audit?: string }>('POST', `/api/v1/actions/${encodeURIComponent(name)}`, { body: input, signal, confirm });
 	if (res.audit === 'unrecorded') onAudit?.();
 	return res.data;

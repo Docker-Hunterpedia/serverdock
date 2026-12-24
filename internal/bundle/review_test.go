@@ -1,7 +1,9 @@
 package bundle
 
 import (
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -87,15 +89,38 @@ func TestReviewInputs(t *testing.T) {
 // The worst text for the redactor must stay linear. The time limit is wide on purpose: the
 // half second per MB is measured by the benchmarks, not asserted on a shared machine.
 func TestHostileTextIsLinear(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	r := NewRedactor(nil)
-	for _, unit := range hostileUnits {
-		s := strings.Repeat(unit, (1<<20)/len(unit))
-		start := time.Now()
+	cost := func(unit string, size int) time.Duration {
+		s := strings.Repeat(unit, size/len(unit))
+		start := threadCPU(t)
 		r.Text(s)
-		if d := time.Since(start); d > 10*time.Second {
-			t.Errorf("%q: %s for 1 MB", unit, d)
+		return threadCPU(t) - start
+	}
+	for _, unit := range hostileUnits {
+		// Four times the text takes about 4 times as long when the work is linear and 16
+		// times when it is quadratic, on a slow machine and under the race detector too.
+		small, large := cost(unit, 128<<10), cost(unit, 512<<10)
+		if large > 100*time.Millisecond && large > 8*small {
+			t.Errorf("%q: %s of CPU for 128 KB, %s for 512 KB", unit, small, large)
+		}
+		if large > 10*time.Second {
+			t.Errorf("%q: %s of CPU for 512 KB", unit, large)
 		}
 	}
+}
+
+// threadCPU is the CPU time this thread has used: unlike the clock on the wall it does not
+// grow when other programs keep the machine busy.
+func threadCPU(t *testing.T) time.Duration {
+	t.Helper()
+	const rusageThread = 1 // RUSAGE_THREAD, Linux
+	var u syscall.Rusage
+	if err := syscall.Getrusage(rusageThread, &u); err != nil {
+		t.Fatal(err)
+	}
+	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
 }
 
 var hostileUnits = []string{

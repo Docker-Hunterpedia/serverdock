@@ -3,7 +3,7 @@
 	// and a command run once (plan 0038).
 	// Loaded on navigation and by Refresh; asked again every 3 s only while a job runs and the page is visible.
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
+	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp, actionCall, type ActionInput, type ActionName } from '../../../../../../../lib/api';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import CommandField from '../../../../../../../lib/CommandField.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
@@ -32,7 +32,8 @@
 	// the app's secrets, and their text) are an administrator's.
 	const may = isAdmin();
 	const WHY = 'to set or run a command in an app that uses folders of the server';
-	const sure = <T,>(name: string, input: object) => withStepUp(() => runAction<T>(name, input), WHY);
+	type Sure = { [N in ActionName]: [name: N, input: ActionInput<N>] }[ActionName];
+	const sure = <T,>(...[name, input]: Sure) => withStepUp(() => runAction<T>(...actionCall(name, input)), WHY);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let ctrl: AbortController | undefined;
 
@@ -91,11 +92,11 @@
 		});
 	});
 
-	async function act(label: string, name: string, input: object, done: string) {
+	async function act<N extends ActionName>(label: string, name: N, input: Omit<ActionInput<N>, 'service'>, done: string) {
 		const end = ctx.begin(label);
 		if (!end) return;
 		try {
-			const out = await sure<{ notice?: string }>(name, { service: ctx.ref, ...input });
+			const out = await sure<{ notice?: string }>(...([name, { service: ctx.ref, ...input }] as Sure));
 			const news = await load();
 			ctx.say(news || out.notice || done);
 		} catch (e) {
@@ -152,7 +153,8 @@
 		}
 		saving = true;
 		const n = name.trim();
-		const input = { service: ctx.ref, schedule, timezone: zone.trim() || 'UTC', command, timeout_s, off: !!was?.off };
+		// all three were checked above
+		const input = { service: ctx.ref, schedule: schedule!, timezone: zone.trim() || 'UTC', command: command!, timeout_s: timeout_s as number, off: !!was?.off };
 		try {
 			if (was) await sure('cron.update', { ...input, name: was.name, ...(n !== was.name ? { new_name: n } : {}) });
 			else await sure('cron.create', { ...input, name: n });
@@ -197,7 +199,7 @@
 		const end = ctx.begin('Saving the commands…');
 		if (!end) return;
 		try {
-			const out = await sure<ServiceChange>('services.set_deploy_commands', { service: ctx.ref, ...input });
+			const out = await sure<ServiceChange>('services.set_deploy_commands', { service: ctx.ref, ...input } as ActionInput<'services.set_deploy_commands'>);
 			ctx.service = out.service;
 			ctx.say('Saved. The next deploy uses these commands.');
 		} catch (err) {
@@ -215,7 +217,7 @@
 		const command = argvOf(cmd);
 		cmdErr = !command ? 'A quote is not closed.' : command.length ? '' : 'Enter the command to run.';
 		if (cmdErr) return document.getElementById('once-command')?.focus();
-		await act('Starting…', 'services.run_command', { command }, 'The command was started. Its result shows below when it ends.');
+		await act('Starting…', 'services.run_command', { command: command! }, 'The command was started. Its result shows below when it ends.');
 	}
 
 	const columns = [

@@ -123,7 +123,7 @@ func waitReady(t *testing.T, ready chan serverAddrs, done chan error) serverAddr
 		return a
 	case err := <-done:
 		t.Fatalf("server exited early: %v", err)
-	case <-time.After(15 * time.Second):
+	case <-time.After(startWait):
 		t.Fatal("server not ready")
 	}
 	return serverAddrs{}
