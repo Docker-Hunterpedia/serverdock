@@ -145,7 +145,7 @@ func (h *handlers) startHeld(ctx context.Context, info dockerapi.ContainerInfo) 
 // startAllHeld starts every one of them; one that cannot does not keep the others down.
 func (h *handlers) startAllHeld(ctx context.Context, infos []dockerapi.ContainerInfo) error {
 	errs := make([]error, len(infos))
-	eachHeld(len(infos), func(i int) {
+	eachHeld(len(infos), startsAtOnce, func(i int) {
 		if err := h.startHeld(ctx, infos[i]); err != nil {
 			errs[i] = fmt.Errorf("%s: %w", infos[i].ID[:12], err)
 		}
@@ -153,12 +153,21 @@ func (h *handlers) startAllHeld(ctx context.Context, infos []dockerapi.Container
 	return errors.Join(errs...)
 }
 
-// eachHeld runs fn(0..n-1) all at once, at most maxHeld, and waits: a stop takes up to the
-// app's grace time, which one after the other would add to the time the app is down.
-func eachHeld(n int, fn func(i int)) {
+// startsAtOnce is how many containers are started side by side: a small server starts five
+// together at most. They are stopped all at once, since each stop takes up to the app's grace
+// time, which one after the other would add to the time the app is down.
+const startsAtOnce = 5
+
+// eachHeld runs fn(0..n-1), at most limit at a time, and waits.
+func eachHeld(n, limit int, fn func(i int)) {
 	var wg sync.WaitGroup
+	gate := make(chan struct{}, limit)
 	for i := range n {
-		wg.Go(func() { fn(i) })
+		gate <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-gate }()
+			fn(i)
+		})
 	}
 	wg.Wait()
 }
@@ -257,7 +266,7 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 		// stop is waited for, whatever happens to the copy.
 		sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(a.Grace)*time.Second+copyCleanupBound)
 		errs := make([]error, len(holds))
-		eachHeld(len(holds), func(i int) { errs[i] = h.Docker.Stop(sctx, holds[i].ID, a.Grace) })
+		eachHeld(len(holds), len(holds), func(i int) { errs[i] = h.Docker.Stop(sctx, holds[i].ID, a.Grace) })
 		scancel()
 		if err := errors.Join(errs...); err != nil {
 			return nil, h.fail(ctx, agent.OpVolumeOut, err)
