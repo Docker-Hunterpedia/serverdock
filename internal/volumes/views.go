@@ -129,7 +129,7 @@ const appDownMark = "\x1f"
 // administrator: a file's name is the app's data, which a read token or a member's session must
 // not get.
 func hideNames(a actions.Actor, b *BackupOut) {
-	if b != nil && (a.Kind() != actions.KindUser || a.Role() != actions.RoleAdmin) {
+	if b != nil && (a.Kind() != actions.KindUser || !a.Admin()) {
 		b.ChangedNames = nil
 	}
 }

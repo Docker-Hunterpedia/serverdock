@@ -46,6 +46,7 @@ func TestEveryKindUserComparisonIsKnown(t *testing.T) {
 		"internal/deploy/services.go":          1, // KeepVersions: asks for admin scope too
 		"internal/deploy/tunnelvia.go":         1, // viaGate: domains.add and set_via are not in the member list
 		"internal/deploy/volumes.go":           2, // bindPerson and bindBuild: both ask Admin too
+		"internal/volumes/views.go":            1, // hideNames: asks Admin too (a token is never enough here)
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("comparisons with KindUser:\n got %v\nwant %v", got, want)
