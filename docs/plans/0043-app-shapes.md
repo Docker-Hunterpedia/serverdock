@@ -586,7 +586,7 @@ States are text, never colour alone. A change is announced once, not once per co
 |---|---|---|
 | Processes, replicas, release step, IPv6 | **0** in ServerDock; pools about 5 KB at the limit | 2 small file reads per container every 15 s, as today |
 | Static sites | **0**, and no web server container per site | one open file per request, no cache |
-| Forwarder | **0 without a port**; about 15 KB per open port | about 20 KB per idle plain connection, 37 KB with TLS, 10 KB per UDP client. **With every limit reached and every connection stalled: about 120 MB on a 1 GB server, about 69 MB of it sockets** (see "Memory" below) |
+| Forwarder | **0 without a port**; about 15 KB per open port | about 20 KB per idle plain connection, 37 KB with TLS, 10 KB per UDP client. **With every limit reached and every connection stalled: about 130 MB on a 1 GB server, about 69 MB of it sockets** (see "Memory" below) |
 
 **Measured in D1** (Go 1.27, amd64, 4 cores under a load of 20 to 40 from other builds, loopback; `internal/agent/forward/measure_test.go`):
 
@@ -600,15 +600,17 @@ States are text, never colour alone. A change is announced once, not once per co
 
 **Memory** (decided after two security reviews of D1: bound it by construction and cut nobody for being slow). Every connection has small socket buffers: 16 KB asked each way, which the kernel doubles, on the client side right after the accept and on the target side before connecting. A direction that moves 256 KB within 4 s takes a 512 KB buffer for that direction from a budget for the process of **a 64th of the server's memory, at most 32 MiB** (about 15 MiB on 1 GB, 30 on 2 GB; 15 MiB when the memory cannot be read), at most **8 MiB** of it, and never more than half, for one address (IPv6: per /64); it gives it back when the connection closes. With the budget used up a connection stays small: slower, never cut. The segment size is capped at 8 KB, because a window below two segments stalls (loopback's segments are 64 KB). The app limit went from 500 to **300** to keep the worst case under 150 MB.
 
-**Worst case**, measured (`TestWorstCaseMemory`, `FORWARD_WORST=1`): 300 app and 100 database connections stalled both ways and the whole budget taken, on a loopback with MTU 1500.
+**The host's TCP memory.** `net.ipv4.tcp_mem` caps the TCP memory of the whole host at about 9 % of RAM (about 90 MB on 1 GB, under pressure from about 60 MB), so stalled clients on one port could squeeze Caddy, the panel and every app. Hence the budget follows the memory. **Accepted:** about 69 MB of forwarder sockets at 400 stalled connections on 1 GB. The apps' own sockets count against the same cap (below), so in that worst case the host is under TCP memory pressure and the kernel holds socket buffers back.
+
+**Worst case**, measured (`TestWorstCaseMemory`, `FORWARD_WORST=1`): 300 app and 100 database connections stalled both ways and the whole budget of a 1 GB server taken, on a loopback with MTU 1500.
 
 | Whose | Measured |
 |---|---|
-| The forwarder's sockets, both sides | 85 MB (54 MB without the budget) |
-| The forwarder's process (heap and stacks; includes a few MB of the test's own TLS clients) | 47 MB |
+| The forwarder's sockets, both sides | 69 MB (54 MB without the budget; 84 MB with the 32 MiB budget of 2 GB and more) |
+| The forwarder's process (heap and stacks; includes a few MB of the test's own TLS clients) | 48 MB |
 | 1,024 UDP clients and a full address table, from the idle figures | about 11 MB |
-| **ServerDock's, in all** | **about 144 MB** (146 MB with 64 KB segments) |
-| The apps' own sockets on the same server, not ServerDock's | 360 MB. Any server in front of the app has this; a container's memory limit and `net.ipv4.tcp_mem` bound it |
+| **ServerDock's, in all** | **about 128 MB** on 1 GB (130 MB with 64 KB segments), about 144 MB from 2 GB |
+| The apps' own sockets on the same server, not ServerDock's | 362 MB when nothing holds them back. Any server in front of the app has this; a container's memory limit and `net.ipv4.tcp_mem` bound it |
 
 **Throughput over delay** (one connection, a delay link of TUN devices, Linux 6.18, load 50 to 70 on 4 cores):
 
@@ -690,7 +692,7 @@ Each is one session and ends with its tests green.
 | **C3** | The deploy path, the folder build, resync, clean-up, refusals |
 | **C4** | Serving, SPA, rules in front |
 | **D1** | The forwarder with every limit, without ServerDock. `security` approved D1 as written in its second review |
-| **D2** | `ports_apply`, its order in deploy, `revert` and delete, app ports with the live web port, activity |
+| **D2** | `ports_apply`, its order in deploy, `revert` and delete, app ports with the live web port, activity. The server's soft memory limit (`serverMemLimit`, 64 MiB) was set without the forwarder, whose worst case is 48 MB of heap and stacks on top of about 14 MB idle: **while ports are open, raise the soft limit by the forwarder's need, or prove by measurement that the garbage collector stays calm** |
 | **D3** | CA, Postgres, TLS from the first byte; the two refusal checks for these engines |
 | **D4** | `databases.open_access`, `accessGate`, the checks after each deploy, alert, state restore |
 | **D5** | MySQL: proof first, then pass-through and its refusal checks, or refused by name |
