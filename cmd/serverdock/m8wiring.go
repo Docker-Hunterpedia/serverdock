@@ -99,10 +99,10 @@ func withGuardRead(next func(context.Context, []metrics.Average), g *deploy.Guar
 
 // dailyHook is the part of the daily run that is not an action: the certificate
 // expiry check and the pruning of old alert rows.
-func dailyHook(eng *alerts.Engine, routes *deploy.Routes, st *store.Store, ups deploy.UploadLister, log *slog.Logger) func(ctx context.Context) {
+func dailyHook(eng *alerts.Engine, routes *deploy.Routes, st *store.Store, ups deploy.UploadLister, remote deploy.ServerCertStatus, log *slog.Logger) func(ctx context.Context) {
 	return func(ctx context.Context) {
 		eng.Prune()
-		cs, err := routes.CertExpiries(ctx, st, ups)
+		cs, err := routes.CertExpiries(ctx, st, ups, remote)
 		if err != nil {
 			log.Warn("housekeeping: the certificates could not be listed", "err", err.Error())
 			return

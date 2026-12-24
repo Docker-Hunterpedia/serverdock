@@ -12,6 +12,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -273,6 +274,11 @@ func (d *svcDeps) runCommand(ctx context.Context, c actions.Call, in RunCommandI
 			return err
 		}
 		if err := d.commandGate(ctx, tx, c, r.id); err != nil { // the command reads the bind mounts too
+			return err
+		}
+		if err := jobs.RefuseSwitching(ctx, tx, r.id); errors.Is(err, jobs.ErrDataSwitching) {
+			return actions.Conflict("%s", dataSwitchingMessage)
+		} else if err != nil {
 			return err
 		}
 		if !r.activeDeploy.Valid {

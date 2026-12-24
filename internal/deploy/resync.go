@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -74,11 +75,13 @@ type rsvc struct {
 
 // pass is one resync: the list as it was seen and the services' rows.
 type pass struct {
-	rc    *Reconciler
-	ctx   context.Context
-	first bool
-	items []*rcItem
-	svcs  map[int64]*rsvc
+	// unrecorded are the services whose found volume could not be written: left alone.
+	unrecorded map[int64]bool
+	rc         *Reconciler
+	ctx        context.Context
+	first      bool
+	items      []*rcItem
+	svcs       map[int64]*rsvc
 	// applied: the routes of this pass were applied (or there is no proxy), so the
 	// finish half may remove and start containers.
 	applied bool
@@ -184,9 +187,7 @@ func (rc *Reconciler) fullResync(ctx context.Context, first bool, onApplied func
 	p := &pass{rc: rc, ctx: ctx, first: first, items: items, svcs: svcs, skipped: map[int64]bool{}}
 	// Before any container is removed: its mounts may be all that tells of newer data.
 	if rc.cfg.Server == "" {
-		if err := p.recordFound(items); err != nil {
-			return false, fmt.Errorf("recording the volumes found: %w", err)
-		}
+		p.recordFound(items)
 	}
 	seen := map[int64]bool{}
 	var ids []int64
@@ -252,11 +253,22 @@ func (rc *Reconciler) fullResync(ctx context.Context, first bool, onApplied func
 		p.finish(id)
 	}
 	// The volumes of restores and upgrades that failed (plan 0042).
-	if err := CleanSpares(ctx, rc.cfg.DB, rc.cfg.Ops, rc.cfg.Instance, ids, rc.cfg.Log); err != nil {
-		rc.cfg.Log.Warn("the volumes of failed restores could not be cleaned up", "err", err.Error())
-	}
-	if rc.cfg.Server == "" && rc.cfg.Hooks != nil && rc.cfg.Hooks.Resynced != nil {
-		rc.cfg.Hooks.Resynced(ctx)
+	// Not for an enrolled server: its agent does not say what a container mounts (B7).
+	if rc.cfg.Server == "" {
+		mounted := map[string]bool{}
+		for _, it := range items {
+			for _, v := range it.volumes {
+				mounted[v.Name] = true
+			}
+		}
+		clean := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return p.unrecorded[id] })
+		if err := CleanSpares(ctx, rc.cfg.DB, rc.cfg.Ops, rc.cfg.Instance, clean, mounted, rc.cfg.Log); err != nil {
+			rc.cfg.Log.Warn("the volumes of failed restores could not be cleaned up", "err", err.Error())
+		}
+		rc.reportMissedSwitch(ctx)
+		if rc.cfg.Hooks != nil && rc.cfg.Hooks.Resynced != nil {
+			rc.cfg.Hooks.Resynced(ctx)
+		}
 	}
 	rc.removeOrphanNetworks(ctx)
 	return true, nil
@@ -314,6 +326,9 @@ func (rc *Reconciler) serviceResync(ctx context.Context, service int64) error {
 		return fmt.Errorf("reading the service: %w", err)
 	}
 	p := &pass{rc: rc, ctx: ctx, items: items, svcs: svcs, skipped: map[int64]bool{}}
+	if rc.cfg.Server == "" {
+		p.recordFound(items)
+	}
 	p.settleLocked(service)
 	cs := p.containers(service)
 	if rc.cfg.Proxy {
@@ -425,6 +440,9 @@ func (p *pass) finish(id int64) {
 
 func (p *pass) finishLocked(sv *rsvc) {
 	rc := p.rc
+	if p.unrecorded[sv.id] { // its containers may be all that tells where its data is
+		return
+	}
 	mine := p.itemsOf(sv.id)
 	busy, err := p.runningJob(sv.id)
 	if err != nil {

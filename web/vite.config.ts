@@ -79,6 +79,8 @@ const clientChunks = {
 	output: {
 		codeSplitting: {
 			groups: [
+				// The protection screens' modules (plan 0040): in a chunk of their own, so that the other signed-in pages do not load it.
+				{ name: 'guard', test: /\/src\/lib\/(Guard[A-Za-z]*\.svelte|guard(rules|form\.svelte)?\.ts|CfLookup\.svelte|Cut\.svelte)/, priority: 1, minShareCount: 2, includeDependenciesRecursively: false },
 				{ name: 'lib', test: /\/src\/lib\/(?!terminal\/)/, minShareCount: 2, includeDependenciesRecursively: false },
 				{ name: 'vendor', test: /\/node_modules\/(?!@xterm\/)(?!.*\/runtime\/client\/(payload|entry)\.js)/, minShareCount: 2, includeDependenciesRecursively: false }
 			]

@@ -2,7 +2,7 @@
 	// Service > Settings > Auto-update (plan 0021 D15). Turning on, changing and resuming ask for a fresh two-factor code;
 	// turning off does not (it only removes unattended change). The window's zone is the browser's.
 	import { tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, withStepUp } from './api';
+	import { ApiError, Cancelled, runAction, withStepUp, actionCall, type ActionInput, type ActionName } from './api';
 	import Alerts from './Alerts.svelte';
 	import { hhmm, lastText, levelWord, toMinutes, windowText, type AutoUpdate } from './autoupdate';
 	import { notDone } from './services';
@@ -47,14 +47,14 @@
 		await tick();
 		alerts?.focus();
 	};
-	async function run(name: string, input: object, ok: string, step = '') {
+	async function run<N extends ActionName>(name: N, input: ActionInput<N>, ok: string, step = '') {
 		if (busy || !ctx.idle()) return;
 		busy = true;
 		status = error = '';
 		await tick();
 		try {
 			reason(step);
-			const call = () => runAction<{ auto_update: AutoUpdate }>(name, input);
+			const call = () => runAction<{ auto_update: AutoUpdate }>(...actionCall(name, input));
 			const out = await (step ? withStepUp(call) : call());
 			ctx.service = { ...ctx.service!, auto_update: out.auto_update } as typeof ctx.service;
 			[status, error, editing, skip] = [ok, null, false, true];

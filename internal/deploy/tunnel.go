@@ -406,9 +406,6 @@ type TunnelRemoveOut struct {
 	Problem string   `json:"problem,omitempty"`
 }
 
-// viaAddIn is the way-in part of domains.add (step 41-E4).
-type viaAddIn struct{}
-
 func registerTunnelActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[TunnelStatusIn, TunnelOut]{
 		Name: "tunnel.status", Summary: "The Cloudflare tunnel of a server: whether there is one and, asked now, whether it is connected.",
@@ -603,6 +600,17 @@ func (d *svcDeps) tunnelCreate(ctx context.Context, in TunnelCreateIn) (TunnelCr
 		}
 	case <-time.After(ensureWait):
 		out.Problem = "cloudflared is still being started"
+	}
+	// Records of an earlier tunnel of this server name the new one now.
+	left, err := d.repointTunnels(clean, s, server)
+	if err != nil {
+		return out, err
+	}
+	if len(left) > 0 {
+		if out.Problem != "" {
+			out.Problem += ". "
+		}
+		out.Problem += "these names still point at an old tunnel, which another machine may run: " + listSome(left) + ". ServerDock tries again daily; domains.set_via changes one now"
 	}
 	out.Tunnel, err = d.tunnelShow(clean, server)
 	return out, err
@@ -860,6 +868,10 @@ func (d *svcDeps) stopTunnel(ctx context.Context, s *DNS, store *domainstore.Sto
 	if err != nil {
 		return nil, err
 	}
+	// On a revoked server they can neither be moved nor served: they do not keep its tunnel.
+	if server != "" && serverRevoked(ctx, s.DB, server) {
+		names = nil
+	}
 	if len(names) > 0 {
 		return nil, actions.Conflict("these domains go through the tunnel: %s. Move or remove them first", listSome(names))
 	}
@@ -873,32 +885,14 @@ func (d *svcDeps) stopTunnel(ctx context.Context, s *DNS, store *domainstore.Sto
 	return rows, nil
 }
 
-// viaPart puts into a server's domain part how each name reaches it, and whether the server has
-// a tunnel: the proxy then serves the tunnel's socket. A name being removed with its tunnel
-// keeps its way in the database; the socket goes with the tunnel's state.
+// viaPart says whether the server has a tunnel: the proxy then serves the tunnel's socket. A
+// name being removed with its tunnel keeps its way in the database; the socket goes with the
+// tunnel's state.
 func (d *domainRoutes) viaPart(ctx context.Context, r *Routes, p *domainPart) error {
 	var n int
 	if err := r.db.R.QueryRowContext(ctx, `SELECT count(*) FROM tunnels WHERE ifnull(server_name, '') = ? COLLATE NOCASE AND state = 'on'`, r.server).Scan(&n); err != nil {
 		return fmt.Errorf("reading the tunnel: %w", err)
 	}
 	p.tunnel = n > 0
-	rows, err := r.db.R.QueryContext(ctx, `SELECT name, via FROM domains WHERE via <> 'direct'`)
-	if err != nil {
-		return fmt.Errorf("reading the domains' way in: %w", err)
-	}
-	defer rows.Close()
-	via := map[string]string{}
-	for rows.Next() {
-		var name, v string
-		if err := rows.Scan(&name, &v); err != nil {
-			return err
-		}
-		via[name] = v
-	}
-	for i := range p.specs {
-		if !p.specs[i].Block {
-			p.specs[i].Via = via[p.specs[i].Host]
-		}
-	}
-	return rows.Err()
+	return nil
 }

@@ -2,7 +2,7 @@
 	// What visitors meet before the app (plan 0037): path redirects, logins and the maintenance page. Read once with the page; every
 	// change applies at once, for all of the app's domains and its public port.
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, runAction } from './api';
+	import { ApiError, runAction, actionCall, type ActionInput, type ActionName } from './api';
 	import { isAdmin } from './me.svelte';
 	import type { components } from './api-types';
 	import Card from './Card.svelte';
@@ -37,11 +37,11 @@
 	onDestroy(() => ctrl.abort());
 
 	/** Runs one change; the error goes to `inDialog` when a dialog is open, else to the page's alert. True when it was saved. */
-	async function change(name: string, input: object, done: string, inDialog?: (m: string) => void): Promise<boolean> {
+	async function change<N extends ActionName>(name: N, input: Omit<ActionInput<N>, 'service'>, done: string, inDialog?: (m: string) => void): Promise<boolean> {
 		const end = ctx.begin('Saving…');
 		if (!end) return false;
 		try {
-			const out = await runAction<Change>(name, { service: ctx.ref, ...input });
+			const out = await runAction<Change>(...actionCall(name, { service: ctx.ref, ...input } as ActionInput<N>));
 			site = out.site;
 			if (ctx.service) ctx.service = { ...ctx.service, maintenance: site.maintenance, protected: site.logins.length > 0 };
 			ctx.say(out.applied ? done : out.notice || 'Saved, but the proxy does not serve it yet.');
