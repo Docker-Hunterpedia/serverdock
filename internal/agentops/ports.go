@@ -2,6 +2,7 @@ package agentops
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -16,14 +17,18 @@ import (
 type forwarderState struct{}
 
 // portsMayStart refuses to start a container made with NET_RAW while database access is
-// open on this server, and when that cannot be read. Deps.DatabaseAccess is nil only for
-// an agent with no server beside it (an enrolled one), which never has a port forward.
+// open on this server, and when that cannot be read. An enrolled agent (h.Remote) has no
+// server beside it and never has a port forward; a local one without Deps.DatabaseAccess
+// cannot read it.
 func (h *handlers) portsMayStart(ctx context.Context, info dockerapi.ContainerInfo) error {
 	// Docker reports the capability as NET_RAW or CAP_NET_RAW.
-	if h.DatabaseAccess == nil || slices.ContainsFunc(info.CapDrop, func(c string) bool { return strings.HasSuffix(c, policy.NetRaw) }) {
+	if slices.ContainsFunc(info.CapDrop, func(c string) bool { return strings.HasSuffix(c, policy.NetRaw) }) || h.DatabaseAccess == nil && h.Remote {
 		return nil
 	}
-	open, err := h.DatabaseAccess(ctx)
+	open, err := false, errors.New("no way to read it")
+	if h.DatabaseAccess != nil {
+		open, err = h.DatabaseAccess(ctx)
+	}
 	switch {
 	case err != nil:
 		return opErr(agent.CodeConflict, "it cannot be read whether database access is open, so a container made with raw sockets is not started; try again")
