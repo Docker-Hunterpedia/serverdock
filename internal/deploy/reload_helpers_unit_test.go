@@ -59,13 +59,16 @@ func TestLoadCounterWithTheRealApplier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Outside the range the kernel picks ports from: these are bound only some hundred
+	// milliseconds after they are chosen, long enough for another process to be given one.
+	taken := map[int]bool{}
 	free := func() int {
-		ln, err := net.Listen("tcp", ":0")
-		if err != nil {
-			t.Fatal(err)
+		for {
+			if p := lowPort(t, ""); !taken[p] {
+				taken[p] = true
+				return p
+			}
 		}
-		defer ln.Close()
-		return ln.Addr().(*net.TCPAddr).Port
 	}
 	a := proxy.NewApplier(proxy.Config{DataDir: dir, Listen: "127.0.0.1:" + strconv.Itoa(free()), Upstream: "127.0.0.1:9",
 		Panel: &proxy.Panel{Listen: "127.0.0.1:" + strconv.Itoa(free()), CertFile: leaf.CertFile}})
