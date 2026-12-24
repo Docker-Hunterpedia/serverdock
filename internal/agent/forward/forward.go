@@ -55,11 +55,14 @@ type Forward struct {
 	// Allow lists who may connect; Public opens the port to everyone instead.
 	Allow  []netip.Prefix
 	Public bool
-	// Database gives the port the database limits and needs Handshake, which ends TLS on an
-	// accepted connection before the target is dialled. The forwarder sets the connection's
-	// deadline; ctx ends with it and when the connection is cut.
+	// Database gives the port the database limits and needs one of Handshake and Greet.
+	// Handshake ends TLS on an accepted connection before the target is dialled.
 	Database  bool
 	Handshake func(ctx context.Context, c net.Conn) (net.Conn, error)
+	// Greet is for a protocol whose server speaks first: it is run once the target is
+	// dialled and verified, and passes on what must precede the client's TLS. For both, the
+	// forwarder sets the deadline; ctx ends with it and when the connection is cut.
+	Greet func(ctx context.Context, client, target net.Conn) error
 	// Verify, when set, is asked once the target is dialled and before a byte goes to
 	// it: an error ends the connection. A database uses it to refuse a container that
 	// was started again since it was checked (plan 0043, D).
@@ -229,8 +232,8 @@ func (cfg Config) validate(loopbackTargets bool) error {
 			return fmt.Errorf("%s: nobody may connect; list addresses or say that it is public", what)
 		case f.Target != (netip.AddrPort{}) && !validTarget(f.Target, cfg.Targets, loopbackTargets):
 			return fmt.Errorf("%s: the target is not a container's address and port", what)
-		case f.Database && (f.Proto != TCP || f.Public || f.Handshake == nil):
-			return fmt.Errorf("%s: a database port is TCP, has a list and ends TLS", what)
+		case f.Database && (f.Proto != TCP || f.Public || (f.Handshake == nil) == (f.Greet == nil)):
+			return fmt.Errorf("%s: a database port is TCP, has a list and requires TLS", what)
 		case f.Database && len(f.Allow) > MaxDatabaseRanges:
 			return fmt.Errorf("%s: at most %d ranges", what, MaxDatabaseRanges)
 		}

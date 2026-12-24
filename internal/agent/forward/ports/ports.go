@@ -70,7 +70,12 @@ func (s *Server) Apply(forwards []agentops.PortForward, refuse, targets []netip.
 			}
 			x.Allow = append(x.Allow, p.Masked())
 		}
-		if f.Mode != "" {
+		if f.Mode == agentops.PortModeMySQL {
+			x.Database, x.Greet, x.Verify = true, mysqlStart, f.Verify
+			if x.Target.IsValid() && x.Verify == nil {
+				return nil, errors.New("a database port has no way to check its target")
+			}
+		} else if f.Mode != "" {
 			h, err := s.handshake(f)
 			if err != nil {
 				if s.log != nil {

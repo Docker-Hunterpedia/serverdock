@@ -79,7 +79,7 @@ func TestADatabaseEntryIsChecked(t *testing.T) {
 		"a wide range":    func(f *PortForward) { f.Allow = []string{"10.0.0.0/15"} },
 		"a wide v6 range": func(f *PortForward) { f.Allow = []string{"2001::/31"} },
 		"no name":         func(f *PortForward) { f.Names = nil },
-		"an unknown mode": func(f *PortForward) { f.Mode = "mysql" },
+		"an unknown mode": func(f *PortForward) { f.Mode = "mariadb" },
 		"no container":    func(f *PortForward) { f.Container = "" },
 	} {
 		f := ok
@@ -94,15 +94,15 @@ func TestADatabaseEntryIsChecked(t *testing.T) {
 func TestDBCaRead(t *testing.T) {
 	var pem []byte
 	r, _ := portsRigOps(t, func(d *Deps) { d.DatabaseCA = func() ([]byte, error) { return pem, nil } })
-	if _, err := r.cl.DBCaRead(context.Background()); !IsCode(err, agent.CodeNotFound) {
+	if _, err := r.cl.DBCaRead(context.Background(), ""); !IsCode(err, agent.CodeNotFound) {
 		t.Fatal(err)
 	}
 	pem = []byte("-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n")
-	if got, err := r.cl.DBCaRead(context.Background()); err != nil || got != string(pem) {
+	if got, err := r.cl.DBCaRead(context.Background(), ""); err != nil || got != string(pem) {
 		t.Fatal(got, err)
 	}
 	pem = append(pem, "-----BEGIN PRIVATE KEY-----\n"...)
-	if _, err := r.cl.DBCaRead(context.Background()); err == nil {
+	if _, err := r.cl.DBCaRead(context.Background(), ""); err == nil {
 		t.Error("a key was passed on")
 	}
 }

@@ -29,12 +29,14 @@ Open them under the service's settings, or with `ports.set`; close them with `po
 
 ## Database access from outside
 
-PostgreSQL, Redis, MongoDB and ClickHouse databases can be reached over TLS from a list of
-addresses (never from everyone). MySQL cannot yet. Only a signed-in administrator with a fresh
-two-factor code can open it; API tokens cannot. The password must have at least 20 characters.
+PostgreSQL, MySQL, Redis, MongoDB and ClickHouse databases can be reached over TLS from a list
+of addresses (never from everyone). Only a signed-in administrator with a fresh two-factor code
+can open one; API tokens cannot. The password must have at least 20 characters, and for MySQL
+root's too.
 
 Before the port opens, ServerDock signs in without a password and with a wrong one, and both
-must be refused. It checks again after every start of the database's container, after a
+must be refused. It also reads the database's list of users (for MySQL as root, which must be
+able to sign in over the network) and refuses one without a password. It checks again after every start of the database's container, after a
 restore and after a data switch. Changes made inside a running database (new users, a changed
 `pg_hba.conf`, Redis ACL) stay unseen until the next of these checks. A database that lets
 such a sign-in in has its access removed, and you are told.
@@ -66,10 +68,15 @@ install it into the system's trust store. Never switch certificate checking off
 (`sslmode=require`, `--insecure`, `tlsInsecure`, `verificationMode` none): then anyone on the
 way can read the password.
 
+MySQL is the exception: ServerDock passes its connections through, so MySQL's own certificate
+and authority are used. Download that database's file (`serverdock-mysql-ca.pem`), and again
+after a restore or an upgrade. Clients check the authority, not the server's name.
+
 | Engine | How the client gets the file |
 |---|---|
 | PostgreSQL | `sslrootcert=serverdock-ca.pem` is in the connection string (libpq 16 or later) |
 | Redis | `redis-cli --tls --cacert serverdock-ca.pem`. redis-py reads `ssl_ca_certs` from the connection string; other libraries take the CA file in their own TLS settings, so remove it from the string there (go-redis refuses a string that has it) |
+| MySQL | `mysql --ssl-mode=VERIFY_CA --ssl-ca=serverdock-mysql-ca.pem`; the `mysql` command takes no connection string. MySQL Shell takes the string shown |
 | MongoDB | `tlsCAFile=serverdock-ca.pem` is in the connection string |
 | ClickHouse | `clickhouse-client --config-file client.xml`, see below |
 
@@ -84,5 +91,5 @@ ClickHouse's connection string cannot name the file. `client.xml`:
 </client></openSSL></config>
 ```
 
-There is no rotation of the authority. To replace it, delete `ports-ca/ca.pem` in ServerDock's
+There is no rotation of ServerDock's authority. To replace it, delete `ports-ca/ca.pem` in ServerDock's
 data folder, restart ServerDock and give your clients the new file.

@@ -85,6 +85,20 @@ func (in DatabaseRefIn) Validate() error {
 	return err
 }
 
+// DatabaseCAIn is the input of databases.access_ca.
+type DatabaseCAIn struct {
+	Service string `json:"service,omitempty" doc:"<project>/<service> of a MySQL database; without it, or for another engine, the authority of this install"`
+}
+
+// Validate implements actions.Validator.
+func (in DatabaseCAIn) Validate() error {
+	if in.Service == "" {
+		return nil
+	}
+	_, _, err := splitRef(in.Service)
+	return err
+}
+
 // DatabaseClosedOut answers databases.close_access.
 type DatabaseClosedOut struct {
 	Applied bool   `json:"applied" doc:"the server confirmed that the port is closed"`
@@ -101,7 +115,7 @@ func registerDatabaseAccess(r *actions.Registry, d *svcDeps) {
 		return fmt.Sprintf("%s tcp/%d ranges=%d", in.Service, in.PublicPort, len(in.Allow))
 	}
 	actions.Register(r, actions.Def[DatabaseOpenIn, PortChangeOut]{
-		Name: "databases.open_access", Summary: "Let a Postgres, Redis, MongoDB or ClickHouse database be reached from outside over TLS, from a list of addresses; also changes the port, the addresses or the names. Needs a signed-in administrator with fresh two-factor confirmation; API tokens are always denied. Run it dry first and accept its steps.",
+		Name: "databases.open_access", Summary: "Let a Postgres, MySQL, Redis, MongoDB or ClickHouse database be reached from outside over TLS, from a list of addresses; also changes the port, the addresses or the names. Needs a signed-in administrator with fresh two-factor confirmation; API tokens are always denied. Run it dry first and accept its steps.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: target,
 		DryRun: func(ctx context.Context, _ actions.Call, in DatabaseOpenIn) (actions.Plan, error) {
 			p, err := d.databaseReady(ctx, in)
@@ -121,11 +135,11 @@ func registerDatabaseAccess(r *actions.Registry, d *svcDeps) {
 			return d.closeDatabase(ctx, in.Service)
 		},
 	})
-	actions.Register(r, actions.Def[actions.None, DatabaseCAOut]{
-		Name: "databases.access_ca", Summary: "The certificate authority that clients of an opened database check it with.",
+	actions.Register(r, actions.Def[DatabaseCAIn, DatabaseCAOut]{
+		Name: "databases.access_ca", Summary: "The certificate authority that clients of an opened database check it with. MySQL has its own: name the database.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
-		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (DatabaseCAOut, error) {
-			return d.databaseCA(ctx)
+		Execute: func(ctx context.Context, _ actions.Call, in DatabaseCAIn) (DatabaseCAOut, error) {
+			return d.databaseCA(ctx, in.Service)
 		},
 	})
 }
@@ -165,14 +179,13 @@ func (d *svcDeps) databaseReady(ctx context.Context, in DatabaseOpenIn) (databas
 		return p, actions.Conflict("%s is not a managed database", in.Service)
 	case remote:
 		return p, actions.Conflict("database access from outside is not available for databases on another server")
-	case engine.String == "mysql":
-		return p, actions.Conflict("MySQL cannot be opened from outside yet")
 	case flagged:
 		return p, actions.Conflict("%s, so it is never opened: repair its access rules and deploy it again", acceptsWrongPassword)
 	}
 	p.cur, p.mode = cur, "tls"
-	if engine.String == "postgres" {
-		p.mode = "postgres"
+	switch engine.String {
+	case "postgres", "mysql":
+		p.mode = engine.String
 	}
 	if p.allow, err = databaseRanges(in.Allow); err != nil {
 		return p, actions.InvalidInput("%v", err)
@@ -219,8 +232,8 @@ func (d *svcDeps) databaseReady(ctx context.Context, in DatabaseOpenIn) (databas
 	if err != nil {
 		return p, actions.Conflict("%v", err)
 	}
-	if len(creds.password) < minDatabasePassword {
-		return p, actions.Conflict("the password in %s is shorter than %d characters: set a longer one and deploy first", creds.passVar, minDatabasePassword)
+	if v := creds.shortPassword(); v != "" {
+		return p, actions.Conflict("the password in %s is shorter than %d characters: set a longer one and deploy first", v, minDatabasePassword)
 	}
 	p.runs, err = d.runsWithPassword(ctx, cur.id)
 	return p, err
@@ -315,7 +328,7 @@ func (d *svcDeps) stillSo(ctx context.Context, tx *sql.Tx, p databasePlan, in Da
 		return changed
 	}
 	creds, err := databaseCreds(ctx, d.DB, d.Box, p.cur.id)
-	if err != nil || len(creds.password) < minDatabasePassword {
+	if err != nil || creds.shortPassword() != "" {
 		return changed
 	}
 	// The start of the container that was asked, not a later one.
@@ -348,8 +361,13 @@ func (d *svcDeps) openDatabase(ctx context.Context, in DatabaseOpenIn) (PortChan
 	case err != nil:
 		return none, actions.Conflict("the database could not be checked, so it was not opened: %s", truncate(err.Error(), 200))
 	}
-	// Made before anything is saved: without it no database port can be opened.
-	if r.PrepareDatabaseCA != nil {
+	// Before anything is saved: without its authority a client cannot check the database.
+	// MySQL's connections are passed through, so it is the database's own.
+	if p.mode == agentops.PortModeMySQL {
+		if _, err := d.databaseCA(ctx, in.Service); err != nil {
+			return none, err
+		}
+	} else if r.PrepareDatabaseCA != nil {
 		if err := r.PrepareDatabaseCA(); err != nil {
 			d.Log.Error("the database certificate authority cannot be made or read", "err", err.Error())
 			return none, actions.Unavailable("the database certificate authority cannot be made or read (see the server log): nothing was opened")
@@ -521,21 +539,56 @@ func (d *svcDeps) closeDatabase(ctx context.Context, service string) (DatabaseCl
 	return out, nil
 }
 
-func (d *svcDeps) databaseCA(ctx context.Context) (DatabaseCAOut, error) {
+func (d *svcDeps) databaseCA(ctx context.Context, service string) (DatabaseCAOut, error) {
 	ca, ok := d.Routes.ports.agent.(interface {
-		DBCaRead(context.Context) (string, error)
+		DBCaRead(context.Context, string) (string, error)
 	})
 	if !ok {
 		return DatabaseCAOut{}, actions.Unavailable("public ports are not available here")
 	}
-	pem, err := ca.DBCaRead(ctx)
+	container, none := "", "no database was opened yet"
+	if service != "" {
+		id, mysql, err := d.mysqlContainer(ctx, service)
+		if err != nil {
+			return DatabaseCAOut{}, err
+		}
+		if mysql {
+			container, none = id, "the database has no certificate authority file"
+		}
+	}
+	pem, err := ca.DBCaRead(ctx, container)
 	switch {
 	case agentops.IsCode(err, agent.CodeNotFound):
-		return DatabaseCAOut{}, actions.NotFound("no database was opened yet")
+		return DatabaseCAOut{}, actions.NotFound("%s", none)
 	case err != nil:
 		return DatabaseCAOut{}, actions.Unavailable("the server could not be asked")
 	}
 	return DatabaseCAOut{PEM: pem}, nil
+}
+
+// mysqlContainer is the running container of a service that is a MySQL database of this
+// server; mysql is false for any other service.
+func (d *svcDeps) mysqlContainer(ctx context.Context, service string) (id string, mysql bool, err error) {
+	cur, err := d.load(ctx, d.DB.R, service)
+	if err != nil {
+		return "", false, err
+	}
+	var deploy int64
+	err = d.DB.R.QueryRowContext(ctx, `SELECT COALESCE(s.active_deploy_id, 0) FROM databases b JOIN services s ON s.id = b.service_id
+		JOIN projects p ON p.id = s.project_id WHERE s.id = ? AND b.engine = 'mysql' AND p.server_name IS NULL`, cur.id).Scan(&deploy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	d.ensureRoutes(ctx)
+	for _, c := range d.Routes.state.snapshot() {
+		if c.Service == cur.id && c.Deploy == deploy && c.State == StateRunning {
+			return c.ID, true, nil
+		}
+	}
+	return "", false, actions.Conflict("the database has no running container: deploy it first")
 }
 
 // certName is a lowercase host name, as the certificate takes it.

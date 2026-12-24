@@ -5413,7 +5413,12 @@
       },
       "DatabasesAccessCaInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e of a MySQL database; without it, or for another engine, the authority of this install",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "DatabasesAccessCaOutput": {
@@ -52334,7 +52339,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "The certificate authority that clients of an opened database check it with.",
+        "summary": "The certificate authority that clients of an opened database check it with. MySQL has its own: name the database.",
         "tags": [
           "databases"
         ],
@@ -53056,7 +53061,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Let a Postgres, Redis, MongoDB or ClickHouse database be reached from outside over TLS, from a list of addresses; also changes the port, the addresses or the names. Needs a signed-in administrator with fresh two-factor confirmation; API tokens are always denied. Run it dry first and accept its steps.",
+        "summary": "Let a Postgres, MySQL, Redis, MongoDB or ClickHouse database be reached from outside over TLS, from a list of addresses; also changes the port, the addresses or the names. Needs a signed-in administrator with fresh two-factor confirmation; API tokens are always denied. Run it dry first and accept its steps.",
         "tags": [
           "databases"
         ],

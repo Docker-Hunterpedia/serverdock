@@ -519,8 +519,8 @@ func (r *Routes) buildForwards(ctx context.Context) ([]agentops.PortForward, map
 		}
 		if mode != "plain" {
 			f.Mode = agentops.PortModeTLS
-			if mode == agentops.PortModePostgres {
-				f.Mode = agentops.PortModePostgres
+			if mode == agentops.PortModePostgres || mode == agentops.PortModeMySQL {
+				f.Mode = mode
 			}
 			if err := json.Unmarshal([]byte(names), &f.Names); err != nil {
 				return nil, nil, nil, fmt.Errorf("reading the public ports: %w", err)

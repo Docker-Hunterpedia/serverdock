@@ -1,10 +1,14 @@
 package agentops
 
 import (
+	"archive/tar"
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"slices"
@@ -51,7 +55,7 @@ type PortForward struct {
 	// Mode is set for database access from outside: how the agent ends TLS. Names are the
 	// names of its certificate. Container and StartedAt are the start of the container that
 	// was checked: no connection goes to another one.
-	Mode      string   `json:"mode,omitempty"` // "", postgres or tls
+	Mode      string   `json:"mode,omitempty"` // "", postgres, mysql or tls
 	Names     []string `json:"names,omitempty"`
 	Container string   `json:"container,omitempty"`
 	StartedAt string   `json:"started_at,omitempty"`
@@ -63,6 +67,7 @@ type PortForward struct {
 const (
 	PortModePostgres = "postgres" // the SSLRequest is answered
 	PortModeTLS      = "tls"      // TLS from the first byte
+	PortModeMySQL    = "mysql"    // passed through, once the client asks for TLS
 )
 
 // PortsApplyArgs is the complete list: what it does not name is closed. Retry also binds
@@ -329,7 +334,7 @@ func (h *handlers) checkForwards(list []PortForward) (good []PortForward, bad ma
 // checkDatabaseForward is why a database port's entry cannot be taken, "" when it can.
 func checkDatabaseForward(f PortForward) string {
 	switch {
-	case f.Mode != PortModePostgres && f.Mode != PortModeTLS:
+	case f.Mode != PortModePostgres && f.Mode != PortModeTLS && f.Mode != PortModeMySQL:
 		return "the kind of database port is not known"
 	case f.Proto != "tcp" || f.Public:
 		return "a database port is TCP and has a list of addresses"
@@ -495,8 +500,28 @@ func (h *handlers) portsMayStart(ctx context.Context, info dockerapi.ContainerIn
 	return nil
 }
 
-// dbCARead returns the certificate of the database CA, which holds no key.
-func (h *handlers) dbCARead(context.Context, json.RawMessage, *agent.Out) (any, error) {
+// DBCaArgs names whose certificate authority db_ca_read returns: without a container,
+// this install's; with one, the MySQL database's own, which its server certificate is
+// made with.
+type DBCaArgs struct {
+	Container string `json:"container,omitempty"`
+}
+
+// mysqlCAFile is where the MySQL image keeps the authority it makes in its data directory.
+const mysqlCAFile = "/var/lib/mysql/ca.pem"
+
+// maxCA bounds a certificate authority file.
+const maxCA = 8 << 10
+
+// dbCARead returns a certificate authority, which holds no key.
+func (h *handlers) dbCARead(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+	var a DBCaArgs
+	if err := decode(raw, &a); err != nil {
+		return nil, err
+	}
+	if a.Container != "" {
+		return h.containerCA(ctx, a.Container)
+	}
 	if h.DatabaseCA == nil {
 		return nil, opErr(agent.CodeConflict, "database access is not available on this server")
 	}
@@ -510,6 +535,48 @@ func (h *handlers) dbCARead(context.Context, json.RawMessage, *agent.Out) (any, 
 	return DBCaResult{PEM: string(pem)}, nil
 }
 
+// containerCA reads MySQL's own authority out of the database's container. The files
+// there are the database's to write, so only certificates are passed on.
+func (h *handlers) containerCA(ctx context.Context, id string) (any, error) {
+	info, err := h.owned(ctx, agent.OpDBCaRead, id)
+	if err != nil {
+		return nil, err
+	}
+	body, err := h.Docker.ArchiveGet(ctx, info.ID, mysqlCAFile)
+	if errors.Is(err, dockerapi.ErrNotFound) {
+		return nil, opErr(agent.CodeNotFound, "the database has no certificate authority file")
+	}
+	if err != nil {
+		return nil, h.fail(ctx, agent.OpDBCaRead, err)
+	}
+	defer body.Close()
+	bad := opErr(agent.CodeConflict, "the database's certificate authority file is not a certificate")
+	tr := tar.NewReader(io.LimitReader(body, 4*maxCA))
+	head, err := tr.Next()
+	if err != nil || head.Typeflag != tar.TypeReg || head.Size > maxCA {
+		return nil, bad
+	}
+	rest, err := io.ReadAll(tr)
+	if err != nil {
+		return nil, bad
+	}
+	var out []byte
+	for {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil {
+			break
+		}
+		if _, err := x509.ParseCertificate(block.Bytes); block.Type != "CERTIFICATE" || err != nil {
+			return nil, bad
+		}
+		out = append(out, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: block.Bytes})...)
+	}
+	if len(out) == 0 {
+		return nil, bad
+	}
+	return DBCaResult{PEM: string(out)}, nil
+}
+
 // DBCaResult answers db_ca_read.
 type DBCaResult struct {
 	PEM string `json:"pem"`
@@ -520,10 +587,10 @@ func (h *handlers) portOps() map[string]agent.Handler {
 	return map[string]agent.Handler{agent.OpPortsApply: h.portsApply, agent.OpPortsRead: h.portsRead, agent.OpDBCaRead: h.dbCARead}
 }
 
-// DBCaRead returns the certificate of the database CA.
-func (c *Client) DBCaRead(ctx context.Context) (string, error) {
+// DBCaRead returns a certificate authority of database access; see DBCaArgs.
+func (c *Client) DBCaRead(ctx context.Context, container string) (string, error) {
 	var r DBCaResult
-	if err := c.call(ctx, agent.OpDBCaRead, struct{}{}, &r, nil); err != nil {
+	if err := c.call(ctx, agent.OpDBCaRead, DBCaArgs{Container: container}, &r, nil); err != nil {
 		return "", err
 	}
 	if len(r.PEM) > 16<<10 || !strings.HasPrefix(r.PEM, "-----BEGIN CERTIFICATE-----") || strings.Contains(r.PEM, "PRIVATE") {
