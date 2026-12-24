@@ -1,15 +1,20 @@
 package main
 
 import (
+	"context"
 	"net"
 	"net/netip"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/forward/ports"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 )
 
 // The refusal alert is quiet, and Needs attention names a port that could not be opened.
@@ -20,6 +25,21 @@ func TestPortAlertsAndAttention(t *testing.T) {
 	got := portAttention([]deploy.PortProblem{{Proto: "tcp", Port: 5000, Reason: "address already in use"}, {Reason: "x"}})
 	if len(got) != 2 || got[0].Severity != "warning" || !strings.Contains(got[0].Text, "tcp port 5000") || got[1].Code != "port_unconfirmed" || got[0].DismissKey != "" {
 		t.Errorf("%+v", got)
+	}
+}
+
+// Port problems are lines of Needs attention for an admin, and for nobody else.
+func TestPortProblemsAreInNeedsAttentionForAdmins(t *testing.T) {
+	g := newOffRig(t)
+	g.m.portProblems = func() []deploy.PortProblem { return []deploy.PortProblem{{Proto: "tcp", Port: 5000, Reason: "x"}} }
+	for role, want := range map[actions.Role]bool{actions.RoleAdmin: true, actions.RoleMember: false} {
+		out, err := g.m.status(context.Background(), actions.UserActor("1", role, actions.ScopeAdmin, time.Time{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.ContainsFunc(out.Attention, func(a housekeeping.AttentionOut) bool { return a.Code == "port_closed" }); got != want {
+			t.Error(role, got, out.Attention)
+		}
 	}
 }
 

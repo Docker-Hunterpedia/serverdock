@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 )
 
@@ -273,5 +274,30 @@ func TestAMadeNetworkSendsThePortsAgain(t *testing.T) {
 	g.r.ResendPorts(t.Context())
 	if len(fw.targets(5000)) != n+1 {
 		t.Fatal(fw.targets(5000))
+	}
+}
+
+// A port that could not be opened is tried again by an explicit apply, as the first
+// resync after a start is, and by nothing that only follows a container.
+func TestAFailedPortIsTriedAtAResync(t *testing.T) {
+	g, fw, _, _ := liveRig(t)
+	fw.state = agentops.PortFailed
+	mustExec(t, g.st, `UPDATE port_forwards SET container_port = 9001`)
+	if err := g.r.SyncPorts(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	n := len(fw.targets(5000))
+	if err := g.r.RemoveContainer(t.Context(), cid(99)); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(fw.targets(5000)); got != n || len(g.r.PortProblems()) != 1 {
+		t.Fatal(got, n, g.r.PortProblems())
+	}
+	fw.state = ""
+	if err := g.r.ApplyRoutes(t.Context(), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(fw.targets(5000)); got != n+1 || len(g.r.PortProblems()) != 0 {
+		t.Fatal(got, n, g.r.PortProblems())
 	}
 }

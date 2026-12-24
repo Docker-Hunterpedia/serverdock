@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -42,7 +43,7 @@ func (f *fakeForwarder) PortsApply(ctx context.Context, list []agentops.PortForw
 	f.lists = append(f.lists, slices.Clone(list))
 	out := []agentops.PortStatus{}
 	for _, x := range list {
-		s := agentops.PortStatus{Proto: x.Proto, Port: x.Port, State: agentops.PortOpen}
+		s := agentops.PortStatus{Proto: x.Proto, Port: x.Port, State: cmp.Or(f.state, agentops.PortOpen)}
 		if f.refuse {
 			s.State, s.Error = agentops.PortRefused, "the address is not a running container of the app"
 		}
