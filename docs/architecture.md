@@ -197,6 +197,16 @@ None of these adds a timer, a poller or a goroutine at idle.
 - **People.** An invitation (`member_invites`) becomes a `users` row only when the person has set a password and confirmed an authenticator. A removed person keeps the row (`removed_at`, `removed_name`), so an id is never used twice.
 - **Cost.** No new goroutine, timer, container or module. An invitation's expiry is checked when it is read.
 
+## App protection and request logs (plan 0040)
+
+[Plan 0040](plans/0040-request-logs-and-app-protection.md). Guides: [app protection](guides/app-protection.md), [request logs](guides/request-logs.md).
+
+- **Policies.** The hub stores the settings (`app_guard`, `guard_rules`, `guard_settings`) and sends each server one policy for each app and one for all apps (`internal/edgepolicy`). The server checks a policy again, saves it and enforces it in its own proxy (`internal/guard`). It needs the agent capability `guard/1`; an older agent is refused, and an app that is "Only these" or "Only through Cloudflare" is not served there.
+- **State.** The panel says "Enforcing" only when the server confirmed the saved version. Limits, strikes and bans are in the proxy's memory and are gone after a restart.
+- **Request log.** Lines stay in `DATA/requests/<service>/` on the server that serves the app (`internal/reqlog`). The hub asks for them on demand and indexes nothing.
+- **Network data.** The hub downloads the lists an administrator switched on, and sends them to the servers that need them (`internal/netdata`).
+- **Cost.** No timer of its own: the servers are asked on the 10-minute metrics hook, downloads and pruning use the job queue and the daily run.
+
 ## Volumes and bind mounts (M3b)
 
 A service's storage is a list of at most 10 mounts (`services.set_volumes`, admin scope, fresh two-factor confirmation, no tokens). The list is saved as rows; **a deploy records the list in its snapshot when it is queued**, so a later change applies at the next deploy and never changes a queued one.
