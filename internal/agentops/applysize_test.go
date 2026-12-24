@@ -35,6 +35,19 @@ func TestTheLargestProxyApplyFitsItsRequestLine(t *testing.T) {
 			a.Domains[i].Redirect = &proxyspec.HostRedirect{Host: name(i - i%10), Permanent: true}
 		}
 	}
+	// Plan 0043: a server holds at most 150 containers once a service wants more than one, so
+	// the most that pools can add is 75 of two addresses (each is named once), and every
+	// route and domain names one.
+	for range 75 {
+		a.Pools = append(a.Pools, []string{upstream, upstream})
+	}
+	last := len(a.Pools) - 1
+	for i := range a.Routes {
+		a.Routes[i].Pool = &last
+	}
+	for i := range a.Domains {
+		a.Domains[i].Pool = &last
+	}
 	// The rules of all apps together are bounded as JSON.
 	a.Rules = []proxyspec.SiteRules{{Maintenance: true, Message: strings.Repeat("m", proxyspec.MaxRulesBytes-64)}}
 

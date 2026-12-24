@@ -378,13 +378,17 @@ func (s *Store) EnqueueDelete(ctx context.Context, n NewDelete) (Deleted, error)
 		if out.Cancelled, out.CancelRunning, err = s.cancelServiceWork(ctx, tx, lock); err != nil {
 			return err
 		}
+		var containers int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM deploy_instances i JOIN services s ON s.active_deploy_id = i.deploy_id WHERE s.id = ?`, n.ServiceID).Scan(&containers); err != nil {
+			return err
+		}
 		payload, _ := json.Marshal(struct {
 			Service       int64  `json:"service"`
 			Target        string `json:"target"`
 			DeleteVolumes bool   `json:"delete_volumes,omitempty"`
 		}{n.ServiceID, n.Target, n.DeleteVolumes})
 		out.JobID, err = insertJob(ctx, tx, NewJob{Kind: KindServiceDelete, LockKey: lock, Actor: n.Actor, Confirm: n.Target, Payload: payload,
-			MaxAttempts: 1, TimeoutS: DeleteTimeoutSeconds(n.StopGraceS)}, now)
+			MaxAttempts: 1, TimeoutS: DeleteTimeoutSeconds(n.StopGraceS, containers)}, now)
 		return err
 	})
 	if err != nil {

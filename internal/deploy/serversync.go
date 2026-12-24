@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -245,12 +246,48 @@ func (a serverApplier) ProxyApplyArgs(ctx context.Context, args agentops.ApplyAr
 	if !l.HasCap(agent.CapGuard) {
 		args = withoutGuard(args)
 	}
-	args = withoutNewNames(args, l.HasCap)
+	args = dropStrayPools(withoutNewNames(args, l.HasCap))
+	if !l.HasCap(agent.CapInstances) {
+		args = withoutPools(args)
+	}
 	res, err := l.Ops.ProxyApplyArgs(ctx, args)
 	if agent.IsRequestTooLong(err) {
 		err = serr(a.srv.Name, errRequestTooLarge)
 	}
 	return res, err
+}
+
+// dropStrayPools takes the pool off a route or a domain that was closed after it was built
+// (a page instead of an upstream): a pool needs an upstream.
+func dropStrayPools(a agentops.ApplyArgs) agentops.ApplyArgs {
+	a.Routes = slices.Clone(a.Routes)
+	for i := range a.Routes {
+		if a.Routes[i].Upstream == "" {
+			a.Routes[i].Pool = nil
+		}
+	}
+	a.Domains = slices.Clone(a.Domains)
+	for i := range a.Domains {
+		if a.Domains[i].Upstream == "" {
+			a.Domains[i].Pool = nil
+		}
+	}
+	return a
+}
+
+// withoutPools is a for an agent that does not share requests between containers: it decodes
+// strictly, so it gets no pool field. The upstream stays the first container.
+func withoutPools(a agentops.ApplyArgs) agentops.ApplyArgs {
+	a.Pools = nil
+	a.Routes = slices.Clone(a.Routes)
+	for i := range a.Routes {
+		a.Routes[i].Pool = nil
+	}
+	a.Domains = slices.Clone(a.Domains)
+	for i := range a.Domains {
+		a.Domains[i].Pool = nil
+	}
+	return a
 }
 
 func (a serverApplier) ProxyApply(ctx context.Context, routes []agentops.Route, retry bool) (agentops.ApplyResult, error) {

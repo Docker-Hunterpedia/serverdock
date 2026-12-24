@@ -7,8 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -54,6 +56,22 @@ type volDocker struct {
 	// says, when set, is Docker's answer to every archive request.
 	says     string
 	saysCode int
+	// more is further containers of the same app, by id: whether each runs.
+	more map[string]bool
+	// stranger is a running container that is not the app's and mounts its volume.
+	stranger       string
+	strangerWrites bool
+	// strangerBind, when set, makes the stranger's mount a bind of this host folder instead
+	// of the volume, and strangerAfter the call from which on it runs ("" always).
+	strangerBind, strangerAfter string
+	// onArchive runs when the volume is read.
+	onArchive func()
+}
+
+const vcFolder = "/var/lib/docker/volumes/sd-01234567-s7-data/_data"
+
+func (f *volDocker) strangerRuns() bool {
+	return f.stranger != "" && (f.strangerAfter == "" || slices.Contains(f.seen(), f.strangerAfter))
 }
 
 // sent is the last PUT's body: a handler of a cut upload may still be running.
@@ -70,11 +88,21 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	_, p, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v"), "/")
 	reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
+	if f.another(w, p) {
+		return
+	}
 	switch {
+	case f.stranger != "" && p == "containers/"+f.stranger+"/json":
+		mount := map[string]any{"Type": "volume", "Name": vcVolume, "Source": vcFolder, "Destination": "/d", "RW": f.strangerWrites}
+		if f.strangerBind != "" {
+			mount = map[string]any{"Type": "bind", "Source": f.strangerBind, "Destination": "/d", "RW": f.strangerWrites}
+		}
+		reply(map[string]any{"Id": f.stranger, "Name": "/theirs", "State": map[string]any{"Status": "running", "Running": true}, "Config": map[string]any{},
+			"Mounts": []any{mount}})
 	case p == "info":
 		reply(map[string]any{"DockerRootDir": "/var/lib/docker"})
 	case p == "volumes/"+vcVolume:
-		reply(map[string]any{"Name": vcVolume, "Driver": "local", "Labels": map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: vcInstance, agentops.LabelService: "7"}})
+		reply(map[string]any{"Name": vcVolume, "Driver": "local", "Mountpoint": vcFolder, "Labels": map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: vcInstance, agentops.LabelService: "7"}})
 	case p == "images/serverdock.local/volume-helper:1/json":
 		reply(map[string]any{"Id": vcImage})
 	case p == "containers/create":
@@ -93,7 +121,11 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Query().Get("filters"), policy.LabelVolumeCopy) {
 			reply(f.left)
 		} else {
-			reply([]any{})
+			list := f.running2()
+			if f.strangerRuns() {
+				list = append(list, map[string]any{"Id": f.stranger, "State": "running"})
+			}
+			reply(list)
 		}
 	case p == "containers/"+vcApp+"/stop":
 		f.log("stop")
@@ -126,6 +158,9 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 	case p == "containers/"+vcHelper+"/archive":
 		f.log("archive")
+		if f.onArchive != nil {
+			f.onArchive()
+		}
 		w.Header().Set("Content-Type", "application/x-tar")
 		f.mu.Lock()
 		if len(f.archives) > 0 {
@@ -162,6 +197,47 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.log("unexpected " + r.Method + " " + p)
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+// running2 lists the further containers that run.
+func (f *volDocker) running2() []any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []any{}
+	for id, on := range f.more {
+		if on {
+			out = append(out, map[string]any{"Id": id, "State": "running"})
+		}
+	}
+	return out
+}
+
+// another serves the further containers of the app.
+func (f *volDocker) another(w http.ResponseWriter, p string) bool {
+	rest, ok := strings.CutPrefix(p, "containers/")
+	id, verb, _ := strings.Cut(rest, "/")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	running, known := f.more[id]
+	if !ok || !known {
+		return false
+	}
+	short := id[:1]
+	switch verb {
+	case "json":
+		_ = json.NewEncoder(w).Encode(map[string]any{"Id": id, "Name": "/app-" + short, "State": map[string]any{"Status": "running", "Running": running},
+			"Config": map[string]any{"Labels": map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: vcInstance, agentops.LabelService: "7",
+				agentops.LabelProject: "3", agentops.LabelDeploy: "1", agentops.LabelAttempt: "1"}},
+			"Mounts": []any{map[string]any{"Type": "volume", "Name": vcVolume, "Destination": "/data", "RW": true}}})
+		return true
+	case "stop":
+		f.more[id] = false
+	case "start":
+		f.more[id] = true
+	}
+	f.calls = append(f.calls, verb+" "+short)
+	w.WriteHeader(http.StatusNoContent)
+	return true
 }
 
 // volumeRig is a hub and a local agent with the real handlers, over a pipe.
@@ -727,6 +803,185 @@ func TestDockersWordsStayOutOfACopysAnswer(t *testing.T) {
 			if err == nil || strings.Contains(err.Error(), "customers") || !strings.Contains(err.Error(), "see ServerDock's log") {
 				t.Error(code, err)
 			}
+		}
+	}
+}
+
+// Every container named for a copy is stopped, and each that ran runs again; a stopped one is
+// left stopped.
+func TestVolumeOutHoldsEveryContainer(t *testing.T) {
+	d, e := strings.Repeat("d", 64), strings.Repeat("e", 64)
+	f := &volDocker{running: true, archive: volumeTarBytes(t, 1), more: map[string]bool{d: true, e: false}}
+	c := volumeRig(t, f)
+	var names []string
+	seen := func() []string {
+		got := f.seen()
+		slices.Sort(got)
+		return got
+	}
+	if _, err := c.VolumeOut(context.Background(), agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, Hold: vcApp, Also: []string{d, e}, Grace: 1, MaxS: 60}, readAll(&names)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := seen(), []string{"archive", "create", "remove", "start", "start d", "stop", "stop d"}; !slices.Equal(got, want) {
+		t.Fatalf("%q", got)
+	}
+}
+
+// An agent that ended while several containers were stopped starts every one of them, also
+// though the first one it starts mounts the same volume as the next, and no other.
+func TestRecoverVolumeCopiesOfSeveralContainers(t *testing.T) {
+	d, e, g := strings.Repeat("d", 64), strings.Repeat("e", 64), strings.Repeat("f", 64)
+	f := &volDocker{more: map[string]bool{d: false, e: true, g: false}, left: []any{map[string]any{"Id": vcHelper, "State": "created",
+		"Labels": map[string]string{agentops.LabelInstance: vcInstance, policy.LabelVolumeCopy: vcApp + "," + d + "," + e}}}}
+	c := volumeRig(t, f)
+	if _, err := c.ContainerList(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := f.seen()
+	slices.Sort(got)
+	// e still ran (the stop had not reached it), f was stopped before the copy.
+	if !slices.Equal(got, []string{"remove", "start", "start d"}) {
+		t.Fatalf("%q", got)
+	}
+}
+
+// The most containers one copy stops are all started again after the agent ended during it.
+// A helper whose label cannot be read is not skipped in silence, and not removed.
+func TestRecoverVolumeCopiesOfTheMostContainers(t *testing.T) {
+	more, ids := map[string]bool{}, []string{}
+	for i := range 20 {
+		id := strings.Repeat("0", 62) + fmt.Sprintf("%02d", i)
+		more[id], ids = false, append(ids, id)
+	}
+	helper := func(held string) *volDocker {
+		labels := map[string]string{agentops.LabelInstance: vcInstance}
+		if held != "" {
+			labels[policy.LabelVolumeCopy] = held
+		}
+		return &volDocker{more: maps.Clone(more), left: []any{map[string]any{"Id": vcHelper, "State": "created", "Labels": labels}}}
+	}
+	f := helper(strings.Join(ids, ","))
+	if _, err := volumeRig(t, f).ContainerList(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := f.seen()
+	if len(got) != 21 || !slices.Contains(got, "remove") {
+		t.Fatalf("%d calls: %q", len(got), got)
+	}
+	for _, id := range ids {
+		if !f.more[id] {
+			t.Fatal("not started:", id)
+		}
+	}
+
+	for _, held := range []string{"", "nonsense", ids[0] + ",x", strings.Repeat("y", 2000)} {
+		f := helper(held)
+		var log syncBuffer
+		c := volumeRig(t, f, func(d *agentops.Deps) { d.Log = slog.New(slog.NewTextHandler(&log, nil)) })
+		if _, err := c.ContainerList(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.seen(); len(got) != 0 || !strings.Contains(log.String(), "does not say which containers") {
+			t.Errorf("%.20q: %q, log %q", held, got, log.String())
+		}
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// A copy with Stop is refused, before anything is stopped, while a container that is not
+// stopped for it can write to the volume, whoever made it. A read-only mount, and a copy
+// beside the running app, are fine.
+func TestVolumeOutRefusesAnotherWriter(t *testing.T) {
+	other := strings.Repeat("9", 64)
+	for _, c := range []struct {
+		writable, live, refused bool
+	}{{true, false, true}, {false, false, false}, {true, true, false}} {
+		f := &volDocker{running: true, archive: volumeTarBytes(t, 1), stranger: other, strangerWrites: c.writable}
+		a := agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, Hold: vcApp, Grace: 1, MaxS: 60, Live: c.live}
+		if c.live {
+			a.Hold, a.Grace = "", 0
+		}
+		var names []string
+		_, err := volumeRig(t, f).VolumeOut(context.Background(), a, readAll(&names))
+		if c.refused {
+			if !agentops.IsCode(err, agent.CodeConflict) || !strings.Contains(err.Error(), "can write to this volume") || strings.Contains(err.Error(), "999") {
+				t.Errorf("%+v: %v", c, err)
+			}
+			if got := f.seen(); len(got) != 0 {
+				t.Errorf("%+v: %q", c, got)
+			}
+		} else if err != nil {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}
+
+// A container that starts while the app stops, or one of the app's own that somebody starts
+// while the volume is read, fails the copy, and the app is started again.
+func TestVolumeOutLooksAgainBeforeTheCopyCounts(t *testing.T) {
+	d, other := strings.Repeat("d", 64), strings.Repeat("9", 64)
+	for name, set := range map[string]func(f *volDocker){
+		"a stranger started during the stop": func(f *volDocker) { f.stranger, f.strangerWrites, f.strangerAfter = other, true, "stop" },
+		"a held container started by hand": func(f *volDocker) {
+			f.onArchive = func() {
+				f.mu.Lock()
+				f.more[d] = true
+				f.mu.Unlock()
+			}
+		},
+	} {
+		f := &volDocker{running: true, archive: volumeTarBytes(t, 1), more: map[string]bool{d: true}}
+		set(f)
+		var names []string
+		_, err := volumeRig(t, f).VolumeOut(context.Background(), agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, Hold: vcApp, Also: []string{d}, Grace: 1, MaxS: 60}, readAll(&names))
+		if !agentops.IsCode(err, agent.CodeConflict) || !strings.Contains(err.Error(), "can write to this volume") {
+			t.Errorf("%s: %v", name, err)
+		}
+		for range 500 {
+			if got := f.seen(); slices.Contains(got, "start") && slices.Contains(got, "start d") && slices.Contains(got, "remove") {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := f.seen(); !slices.Contains(got, "start") || !slices.Contains(got, "start d") {
+			t.Errorf("%s: the app was not started again: %q", name, got)
+		}
+	}
+}
+
+// A writable bind of the volume's folder, or of one inside it, writes to the volume. A
+// read-only one does not, and a bind of a folder above it (a backup or monitoring tool's) is
+// not refused.
+func TestVolumeOutRefusesAWritableBindOfTheFolder(t *testing.T) {
+	other := strings.Repeat("9", 64)
+	for _, c := range []struct {
+		source           string
+		writable, refuse bool
+	}{
+		{vcFolder, true, true},
+		{vcFolder + "/", true, true},
+		{vcFolder + "/sub/deeper", true, true},
+		{vcFolder, false, false},
+		{"/var/lib/docker/volumes", true, false},
+		{"/", true, false},
+		{vcFolder + "-other", true, false},
+	} {
+		f := &volDocker{running: true, archive: volumeTarBytes(t, 1), stranger: other, strangerBind: c.source, strangerWrites: c.writable}
+		var names []string
+		_, err := volumeRig(t, f).VolumeOut(context.Background(), agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, Hold: vcApp, Grace: 1, MaxS: 60}, readAll(&names))
+		if c.refuse != (err != nil) || c.refuse && !agentops.IsCode(err, agent.CodeConflict) {
+			t.Errorf("%+v: %v", c, err)
 		}
 	}
 }

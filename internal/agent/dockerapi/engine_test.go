@@ -1009,6 +1009,19 @@ func TestImageInspectBoundsAndCleansItsLists(t *testing.T) {
 			t.Errorf("accepted image id %q", bad)
 		}
 	}
+	// The io.serverdock.* namespace is ours too, whatever the case.
+	for _, key := range []string{"io.serverdock.process", "IO.ServerDock.anything"} {
+		c4, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{"Labels":{"`+key+`":"worker"}}}`))
+		if i, err := c4.ImageInspect(context.Background(), "x:1"); err != nil || !i.HasReservedLabel {
+			t.Errorf("%s: flag not set (%v)", key, err)
+		}
+	}
+	for _, key := range []string{"io.serverdockx.process", "com.serverdock.process"} {
+		c5, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{"Labels":{"`+key+`":"v"}}}`))
+		if i, _ := c5.ImageInspect(context.Background(), "x:1"); i.HasReservedLabel {
+			t.Errorf("%s: flag set", key)
+		}
+	}
 	// No labels at all: the flag is false.
 	c3, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{"Labels":{"a":"b"}}}`))
 	if i, _ := c3.ImageInspect(context.Background(), "x:1"); i.HasReservedLabel {
@@ -1056,6 +1069,8 @@ func TestOurLabelsDropAndReport(t *testing.T) {
 		{"bidi value dropped", map[string]string{"serverdock.a": "a\u202eb"}, 0, true},
 		{"over-long value dropped", map[string]string{"serverdock.a": strings.Repeat("x", 257)}, 0, true},
 		{"max-length value kept", map[string]string{"serverdock.a": strings.Repeat("x", 256)}, 1, false},
+		{"the helper of a copy of 20 containers", map[string]string{"serverdock.volume_copy": strings.Repeat("x", 20*65)}, 1, false},
+		{"over-long helper value dropped", map[string]string{"serverdock.volume_copy": strings.Repeat("x", 20*65+1)}, 0, true},
 		{"over-long key dropped", map[string]string{"serverdock." + strings.Repeat("k", 60): "1"}, 0, true},
 		{"seventeen labels", long, 16, true},
 		{"non-serverdock never counts", map[string]string{"a": "\u001b", "b": strings.Repeat("x", 999)}, 0, false},

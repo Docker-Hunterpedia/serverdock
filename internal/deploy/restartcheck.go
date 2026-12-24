@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"time"
 
@@ -71,6 +72,9 @@ type liveService struct {
 	deploy   int64
 	ip       string
 	snapshot string
+	// The addresses of the deploy's containers (plan 0043): the main process's, which are
+	// asked, and the extra processes', which only have to run.
+	main, extra []string
 }
 
 func (rw *RestartWatch) liveServices(ctx context.Context) ([]liveService, error) {
@@ -91,7 +95,46 @@ func (rw *RestartWatch) liveServices(ctx context.Context) ([]liveService, error)
 		l.ref = proj + "/" + name
 		out = append(out, l)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	return out, rw.addresses(ctx, out)
+}
+
+// addresses fills in where each service's containers are, in one query. A deploy with no
+// copies on record keeps its one address.
+func (rw *RestartWatch) addresses(ctx context.Context, list []liveService) error {
+	rows, err := rw.d.DB.R.QueryContext(ctx, `SELECT i.deploy_id, i.process, i.ip FROM deploy_instances i
+		JOIN services s ON s.active_deploy_id = i.deploy_id WHERE s.active_deploy_id IS NOT NULL ORDER BY i.deploy_id, i.k`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	at := map[int64]*liveService{}
+	for i := range list {
+		at[list[i].deploy] = &list[i]
+	}
+	for rows.Next() {
+		var deploy int64
+		var process, ip string
+		if err := rows.Scan(&deploy, &process, &ip); err != nil {
+			return err
+		}
+		switch l := at[deploy]; {
+		case l == nil:
+		case process == "":
+			l.main = append(l.main, ip)
+		default:
+			l.extra = append(l.extra, ip)
+		}
+	}
+	for i := range list {
+		if len(list[i].main) == 0 {
+			list[i].main = []string{list[i].ip}
+		}
+	}
+	return rows.Err()
 }
 
 // busySet lists the services that have a queued or running job, in one query (a failed look
@@ -132,44 +175,60 @@ func (rw *RestartWatch) stateOf(l liveService, snap []Container) string {
 		return ServiceUnknown
 	}
 	seen := false
+	state := map[string]string{} // by address
 	for _, c := range snap {
 		if c.Service != l.id || c.Deploy != l.deploy {
 			continue
 		}
 		seen = true
-		if c.IP != "" && c.IP == l.ip {
-			switch c.State {
-			case StateRunning:
-				return ServiceRunning
-			case StateRestarting:
-				return ServiceRestarting
-			}
+		if c.IP != "" {
+			state[c.IP] = c.State
 		}
 	}
-	if seen {
-		return ServiceExited
+	// Running only when every container of the live deploy runs.
+	out := ServiceRunning
+	for _, ip := range slices.Concat(l.main, l.extra) {
+		switch state[ip] {
+		case StateRunning:
+		case StateRestarting:
+			out = ServiceRestarting
+		default:
+			if seen {
+				return ServiceExited
+			}
+			return ServiceMissing
+		}
 	}
-	return ServiceMissing
+	return out
 }
 
 // probe runs the deploy's own health check: running passes as it is; tcp and http run the
 // agent's check against the deploy's address, up to 3 tries 5 s apart (one pass is enough).
-// It returns "" when healthy, or the fixed words for the last failure. ok is false when the
+// Every copy of the main process is asked. It returns "" when healthy, or the fixed words for the last failure. ok is false when the
 // deadline ended the look before an answer.
 func (rw *RestartWatch) probe(ctx context.Context, l liveService, deadline time.Time) (why string, ok bool) {
+	for _, ip := range l.main {
+		if why, ok = rw.probeAt(ctx, l, ip, deadline); !ok || why != "" {
+			break
+		}
+	}
+	return why, ok || len(l.main) == 0
+}
+
+func (rw *RestartWatch) probeAt(ctx context.Context, l liveService, ip string, deadline time.Time) (why string, ok bool) {
 	snap, err := ParseSnapshot(l.snapshot)
 	if err != nil {
 		return "", true // not readable: the state map's word stands
 	}
 	h := snap.Health
-	if h.Kind == "running" || (h.Kind != "http" && h.Kind != "tcp") || snap.ContainerPort < 1 || l.ip == "" || rw.d.Ops == nil {
+	if h.Kind == "running" || (h.Kind != "http" && h.Kind != "tcp") || snap.ContainerPort < 1 || ip == "" || rw.d.Ops == nil {
 		return "", true
 	}
 	kind := agentops.KindTCP
 	if h.Kind == "http" {
 		kind = agentops.KindHTTP
 	}
-	target := net.JoinHostPort(l.ip, strconv.Itoa(snap.ContainerPort))
+	target := net.JoinHostPort(ip, strconv.Itoa(snap.ContainerPort))
 	why = whyNoAnswer
 	for try := range restartCheckTries {
 		if try > 0 {

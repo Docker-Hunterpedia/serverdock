@@ -32,6 +32,11 @@ const (
 	// restore_tests row. Such a container carries no project, service or deploy label, so no
 	// code that looks for a service's containers can take it for the live database.
 	LabelRestoreTest = "serverdock.restore_test"
+	// LabelProcess marks a container of an extra process (plan 0043), with the process's
+	// name: the one deploy container that joins its project network without an alias. Its
+	// key is outside serverdock.* on purpose: it is no part of the ownership rule, so a
+	// ServerDock that does not know it still owns, and removes, the container.
+	LabelProcess = "io.serverdock.process"
 )
 
 // CreateExpect is what the checker knows about the create it is judging.
@@ -84,6 +89,7 @@ type ExactCreate struct {
 	NoRaw           bool          // CapDrop = ["NET_RAW"]; false: absent
 	ProjectNetwork  string        // the second endpoint's network name; "": none
 	Alias           string        // that endpoint's one alias (the service name)
+	Process         string        // LabelProcess, for an extra process; "": the label is absent
 	// Cmd is the expanded argv (plan 0008); empty: Cmd absent (the image's own command).
 	Cmd []string
 	// Entrypoint is the whole argv of a task container.
@@ -100,10 +106,12 @@ const (
 )
 
 var (
-	networkNameRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`) })
-	imageIDRe     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^sha256:[0-9a-f]{64}$`) })
-	instanceRe    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{32}$`) })
-	idLabelRe     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[1-9][0-9]{0,17}$`) })
+	// processLabelRe is the shape of an extra process's name, as it is saved.
+	processLabelRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9-]{0,19}$`) })
+	networkNameRe  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`) })
+	imageIDRe      = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^sha256:[0-9a-f]{64}$`) })
+	instanceRe     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{32}$`) })
+	idLabelRe      = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[1-9][0-9]{0,17}$`) })
 )
 
 // CheckCreateControlPlane is CheckCreate as the control plane runs it at the
@@ -188,12 +196,12 @@ func checkCreate(body []byte, exp CreateExpect, agent, task bool) error {
 
 // labelIDs are the label values the body carries, already checked by
 // checkLabels (against the expectations when it has them).
-type labelIDs struct{ project, service, deploy string }
+type labelIDs struct{ project, service, deploy, process string }
 
 func idsOf(labels any, exp CreateExpect) labelIDs {
 	m, _ := labels.(map[string]any)
 	get := func(k string) string { s, _ := m[k].(string); return s }
-	return labelIDs{project: get(LabelProject), service: get(LabelService), deploy: get(LabelDeploy)}
+	return labelIDs{project: get(LabelProject), service: get(LabelService), deploy: get(LabelDeploy), process: get(LabelProcess)}
 }
 
 // checkEnv judges the optional Env array. Absent is allowed unless the control
@@ -282,8 +290,24 @@ func checkLabels(v any, exp CreateExpect, agent, task bool) error {
 	if agent {
 		want = append(want, LabelInstance)
 	}
-	if err := keysOf(m, "Labels", want, nil); err != nil {
+	var may []string
+	if !task {
+		may = []string{LabelProcess}
+	}
+	if err := keysOf(m, "Labels", want, may); err != nil {
 		return err
+	}
+	process, isProcess := m[LabelProcess]
+	if isProcess {
+		// "web" is the main process, which has the service's name and no mark.
+		if s, ok := process.(string); !ok || s == "web" || !processLabelRe().MatchString(s) {
+			return errors.New("label io.serverdock.process must name an extra process")
+		}
+	}
+	if ex := exp.Exact; ex != nil {
+		if s, _ := process.(string); s != ex.Process {
+			return errors.New("label io.serverdock.process has an unexpected value")
+		}
 	}
 	expected := map[string]string{
 		LabelProject: exp.Project, LabelService: exp.Service, LabelDeploy: exp.Deploy, LabelAttempt: exp.Attempt,

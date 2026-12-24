@@ -238,7 +238,14 @@ type ServiceOut struct {
 	DetachedVolumes []DetachedVolumeOut `json:"detached_volumes,omitempty" doc:"named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)"`
 	// EffectiveStrategy is what the next deploy would run with; it differs from
 	// strategy when a writable volume forces stop_first.
-	EffectiveStrategy string `json:"effective_strategy,omitempty" doc:"blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)"`
+	EffectiveStrategy string           `json:"effective_strategy,omitempty" doc:"blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)"`
+	ContainersWanted  int              `json:"containers_wanted,omitempty" doc:"how many containers the live version has, when it has several and their state is known"`
+	ContainersRunning *int             `json:"containers_running,omitempty" doc:"how many of them run now: 2 of 3 running"`
+	Instances         []InstanceStatus `json:"instances,omitempty" doc:"each container of the live version, when it has several"`
+	RestartEstimateS  int              `json:"restart_estimate_s,omitempty" doc:"about how many seconds a restart of several containers takes, one at a time"`
+	Restart           *RestartStatus   `json:"restart,omitempty" doc:"set while a restart of several containers runs"`
+	Replicas          int              `json:"replicas,omitempty" doc:"the saved copies of the web process; left out when it is 1"`
+	Processes         []Process        `json:"processes,omitempty" doc:"the saved extra processes; left out when there are none"`
 	// PendingChanges names what was changed since the live deploy and applies at the
 	// next deploy: environment, storage, memory, cpus, no_new_privileges. Empty when
 	// nothing is live.
@@ -837,7 +844,7 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name,
 	s.maintenance, s.maintenance_message, s.before_deploy_json, s.after_deploy_json, (SELECT COUNT(*) FROM site_logins sl WHERE sl.service_id = s.id),
 	s.file_version_id, s.files_lost, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id),
-	p.environment, COALESCE(p.environment_of, ''), s.replicas, s.processes_json, s.static_json`
+	p.environment, COALESCE(p.environment_of, ''), s.replicas, s.processes_json, s.static_json, ` + instancesColumn
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -878,6 +885,7 @@ type svcRow struct {
 	// Plan 0043.
 	replicas          int
 	processes, static sql.NullString
+	instances         sql.NullString // instancesColumn
 	// keepVersions is services.keep_versions (plan 0019).
 	keepVersions int
 	// server is projects.server_name: null when the service runs on this server.
@@ -912,7 +920,7 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
 		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.database,
-		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static)
+		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.instances)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	if r.database { // plan 0042: the older ones too
 		r.timeoutS = max(r.timeoutS, databaseHealthTimeoutS)
@@ -1030,6 +1038,7 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 	} else {
 		o.State = d.state(r)
 	}
+	d.fillInstances(ctx, &o, r)
 	if r.server.Valid {
 		o.Server = r.server.String
 		o.Metrics = "not_available"
@@ -1043,6 +1052,10 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 	o.EffectiveStrategy, _ = effectiveStrategy(r.strategy, f.mounts)
 	o.PendingChanges = pendingChanges(f, r.activeSnap)
 	o.MemoryMB, o.CPUsMilli, o.NoNewPrivileges = f.memoryMB, f.cpusMilli, f.nnp
+	if f.replicas > 1 {
+		o.Replicas = f.replicas
+	}
+	o.Processes = f.processes
 	o.Command = f.command
 	o.Maintenance, o.Protected = r.maintenance, r.logins > 0
 	o.BeforeDeploy, o.AfterDeploy = f.before, f.after
@@ -1146,6 +1159,33 @@ func SharesPanelAddressMessage(port int) string {
 		"Once domains arrive, give the panel and your apps their own names.", port)
 }
 
+// fillInstances lists the containers of a live version that has several, and counts the ones
+// that run. It needs a state that was read now: for unknown there is nothing to count.
+func (d *svcDeps) fillInstances(ctx context.Context, o *ServiceOut, r svcRow) {
+	wanted := parseInstances(r.instances.String)
+	if len(wanted) < 2 || o.State == ServiceUnknown || o.State == "not_deployed" {
+		return
+	}
+	routes := d.Routes
+	if r.server.Valid {
+		if routes = d.Servers.View(ctx, r.server.String).Routes; routes == nil {
+			return
+		}
+	}
+	o.Instances = instanceStatuses(routes.State().snapshot(), r.id, r.activeDeploy.Int64, wanted)
+	if at, ok := routes.restartOf(r.id); ok {
+		o.Restart = &RestartStatus{Container: at.container, Of: at.of}
+		for i, w := range wanted {
+			if w.ip == at.resting {
+				o.Instances[i].Visitors = VisitorsResting
+			}
+		}
+	}
+	running := runningCount(o.Instances)
+	o.ContainersWanted, o.ContainersRunning = len(wanted), &running
+	o.RestartEstimateS = restartEstimate(ctx, d.DB.R, r.id, wanted, o.DrainS)
+}
+
 // state is the service's state as the control plane sees it: from the state map
 // (a container of this service and its live deploy at the deploy's address).
 func (d *svcDeps) state(r svcRow) string {
@@ -1190,6 +1230,9 @@ func (d *svcDeps) remoteState(ctx context.Context, r svcRow) (state, last string
 func stateFromMap(routes *Routes, r svcRow) string {
 	if !routes.Ready() || routes.State().Unknown(r.id) {
 		return ServiceUnknown
+	}
+	if wanted := parseInstances(r.instances.String); len(wanted) > 1 {
+		return overallState(instanceStatuses(routes.State().snapshot(), r.id, r.activeDeploy.Int64, wanted))
 	}
 	seen := false
 	for _, c := range routes.State().snapshot() {

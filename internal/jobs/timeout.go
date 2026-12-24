@@ -87,7 +87,14 @@ func RestartTimeoutSeconds(stopGraceS, healthTimeoutS int) int {
 }
 
 // DeleteTimeoutSeconds is jobs.timeout_s of a service delete: a generous bound for
-// the stop and removal of a few containers (each stop_grace_s + 15 s, the removal
-// 30 s) plus the rows. A recorded budget, NOT enforced as a watchdog: every Docker
-// and route call of a delete runs under its own bound.
-func DeleteTimeoutSeconds(stopGraceS int) int { return 120 + 3*(stopGraceS+stopExtraS+stopRemoveS) }
+// the stop and removal of the containers (each stop_grace_s + 15 s, the removal
+// 30 s; five are stopped at a time, and at least three such rounds are counted) plus
+// the rows. A recorded budget, NOT enforced as a watchdog: every Docker and route
+// call of a delete runs under its own bound.
+func DeleteTimeoutSeconds(stopGraceS int, containers ...int) int {
+	rounds := 3
+	for _, n := range containers {
+		rounds = max(rounds, (n+4)/5)
+	}
+	return 120 + rounds*(stopGraceS+stopExtraS+stopRemoveS)
+}

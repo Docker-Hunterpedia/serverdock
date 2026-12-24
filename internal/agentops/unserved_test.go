@@ -9,21 +9,6 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 )
 
-// No agent shares requests between containers yet: a pool is refused, not dropped.
-func TestAPoolIsRefused(t *testing.T) {
-	h := &handlers{}
-	pool := 0
-	for name, a := range map[string]ApplyArgs{
-		"the lists":   {Pools: [][]string{{"10.0.0.2"}}},
-		"of a route":  {Routes: []Route{{Port: 8080, Pool: &pool}}},
-		"of a domain": {Domains: []DomainSpec{{Host: "a.example.com", Pool: &pool}}},
-	} {
-		if _, err := h.appRoutes(a); err == nil || !strings.Contains(err.Error(), "several containers") {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-}
-
 // While database access is open, or when that cannot be read, a container made with raw
 // sockets is not started.
 func TestPortsMayStartFailsClosed(t *testing.T) {

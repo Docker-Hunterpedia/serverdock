@@ -207,6 +207,9 @@ func (p domainPart) hash() string {
 		if d.Site != nil {
 			fmt.Fprintf(&b, "|site %+v", *d.Site)
 		}
+		if d.Pool != nil {
+			fmt.Fprintf(&b, "|pool %d", *d.Pool)
+		}
 		if d.Block {
 			b.WriteString("|block") // a table value: it is sent, and costs no load
 		}
@@ -389,13 +392,13 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 			spec.Via = x.via
 		}
 		if !boot {
-			spec.Upstream, spec.Page = r.domainTarget(containers, x)
+			spec.Upstream, spec.Page, spec.Pool = r.domainTarget(containers, x)
 			site, err := r.staticRef(ctx, x.service)
 			if err != nil {
 				return domainPart{}, err
 			}
 			if site != nil {
-				spec.Upstream, spec.Page, spec.Site = "", "", site
+				spec.Upstream, spec.Page, spec.Site, spec.Pool = "", "", site, nil
 			}
 			spec.Rules = r.rules.at[x.service]
 			spec.Guard, spec.Closed = r.guards.of(x.service)
@@ -501,14 +504,14 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 // domainTarget is the upstream or page of one domain: the same rule as an app route,
 // through the same overrides and the same state map (a deploy's switch, the
 // maintenance page and "not running" all reach a domain the way they reach a port).
-func (r *Routes) domainTarget(containers []Container, x domainRow) (upstream, page string) {
+func (r *Routes) domainTarget(containers []Container, x domainRow) (upstream, page string, pool *int) {
 	deploy, ip, port := x.deploy, x.ip, x.containerPort
 	if o, ok := r.overrideOf(x.service); ok {
 		switch o.Kind {
 		case OverrideMaintenance:
-			return "", agentops.PageMaintenance
+			return "", agentops.PageMaintenance, nil
 		case OverrideNotRunning:
-			return "", agentops.PageNotRunning
+			return "", agentops.PageNotRunning, nil
 		case OverrideUpstream:
 			deploy, ip = o.Deploy, o.IP
 			if o.Port > 0 {
@@ -516,10 +519,10 @@ func (r *Routes) domainTarget(containers []Container, x domainRow) (upstream, pa
 			}
 		}
 	}
-	if deploy > 0 && port > 0 && ownRunningContainer(containers, x.service, deploy, ip) {
-		return ip + ":" + strconv.Itoa(port), ""
+	if upstream, pool := r.upstreamOf(containers, x.service, deploy, ip, port); upstream != "" {
+		return upstream, "", pool
 	}
-	return "", agentops.PageNotRunning
+	return "", agentops.PageNotRunning, nil
 }
 
 // BootPart is the base config's domain part for Start (D4): from the database, no
@@ -997,9 +1000,9 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 		return err
 	}
 	if r.noGuard { // plan 0040
-		part.specs = withoutGuard(agentops.ApplyArgs{Domains: part.specs}).Domains
+		part.specs = dropStrayPools(withoutGuard(agentops.ApplyArgs{Domains: part.specs})).Domains
 	}
-	h := hashRoutes(routes) + "|" + part.hash() + r.rules.hash()
+	h := hashRoutes(routes) + "|" + part.hash() + r.rules.hash() + r.pools.hash()
 	troubled := r.hasFailed() || d.configError() != ""
 	if h == r.lastHash && !(retry && troubled) {
 		return nil
@@ -1016,12 +1019,12 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 			// Nothing was sent: an unrecorded restart must not be taken.
 			return fmt.Errorf("recording the certificate restart budget: %w", err)
 		}
-		h = hashRoutes(routes) + "|" + part.hash() + r.rules.hash()
+		h = hashRoutes(routes) + "|" + part.hash() + r.rules.hash() + r.pools.hash()
 	}
 	// RetryFailed asks the agent to try again what failed: a port it could not bind, or a
 	// domain part it could not load (D3's retry path).
 	args := agentops.ApplyArgs{Routes: routes, RetryFailed: retry && troubled, Domains: part.specs,
-		Panel: part.panel, ACME: part.acme, Uploaded: part.uploaded, Rules: r.rules.list, Tunnel: part.tunnel}
+		Panel: part.panel, ACME: part.acme, Uploaded: part.uploaded, Rules: r.rules.list, Tunnel: part.tunnel, Pools: r.pools.list}
 	res, err := d.px.ProxyApplyArgs(ctx, args)
 	if err != nil {
 		r.lastHash = ""
@@ -1037,6 +1040,9 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 		return fmt.Errorf("applying the app routes: %w", err)
 	}
 	r.lastHash, r.configRefused = h, res.ConfigError != ""
+	if res.LeftOut > 0 {
+		r.lastHash = "" // see sendPorts
+	}
 	d.lastPorts, d.lastTLS = ports, part.tlsKey()
 	failed := make(map[int]bool, len(res.FailedPorts))
 	for _, p := range res.FailedPorts {

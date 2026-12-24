@@ -106,12 +106,53 @@ func (t logTarget) done() {
 	}
 }
 
+// missingInstance: the container that was asked for is gone. It is an ErrNoContainer.
+type missingInstance string
+
+func (m missingInstance) Error() string {
+	return string(m) + " is gone: use Redeploy to create it again"
+}
+
+func (missingInstance) Is(target error) bool { return target == ErrNoContainer }
+
 // ErrNoContainer: the service has no container to read logs from.
 var ErrNoContainer = errors.New("the service has no live container: deploy it first")
 
+// instanceName is how a container of an app with several is asked for: web.2, worker.1.
+var instanceName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9-]{0,19}\.[1-9][0-9]?$`) })
+
+func checkInstance(instance string) error {
+	if instance != "" && !instanceName().MatchString(instance) {
+		return errors.New("instance is a process and a number, like web.2 or worker.1")
+	}
+	return nil
+}
+
+// pickInstance is the address of the container of the version that is asked for, container 1
+// when none is named; "" when the version has one container, which is then the one.
+func pickInstance(wanted []wantedInstance, instance string) (string, error) {
+	switch {
+	case len(wanted) < 2 && (instance == "" || instance == "web.1"):
+		return "", nil
+	case instance == "":
+		return wanted[0].ip, nil
+	}
+	names := make([]string, 0, max(len(wanted), 1))
+	for _, w := range wanted {
+		if w.label() == instance {
+			return w.ip, nil
+		}
+		names = append(names, w.label())
+	}
+	if len(names) == 0 {
+		names = []string{"web.1"}
+	}
+	return "", actions.InvalidInput("the app has no container %s: it has %s", instance, strings.Join(names, ", "))
+}
+
 // target finds the service and the container of its live version (running, or
-// stopped but not removed).
-func (l *LiveLogs) target(ctx context.Context, ref string) (t logTarget, err error) {
+// stopped but not removed) that instance names.
+func (l *LiveLogs) target(ctx context.Context, ref, instance string) (t logTarget, err error) {
 	project, name, err := splitRef(ref)
 	if err != nil {
 		return t, actions.InvalidInput("%v", err)
@@ -145,19 +186,38 @@ func (l *LiveLogs) target(ctx context.Context, ref string) (t logTarget, err err
 		t.done()
 		return t, ErrNoContainer
 	}
-	best := ""
+	wanted, err := versionInstances(ctx, l.DB.R, active.Int64)
+	if err != nil {
+		t.done()
+		return t, err
+	}
+	ip, err := pickInstance(wanted, instance)
+	if err != nil {
+		t.done()
+		return t, err
+	}
+	// Container 1 when none is named, else one that runs.
+	best, bestRank := "", 4
 	for _, c := range routes.State().snapshot() {
-		if c.Service != service || c.Deploy != active.Int64 {
+		if c.Service != service || c.Deploy != active.Int64 || instance != "" && ip != "" && c.IP != ip {
 			continue
 		}
-		if c.State == StateRunning || c.State == StateRestarting {
-			t.container = c.ID
-			return t, nil
+		rank := 0
+		if c.State != StateRunning && c.State != StateRestarting {
+			rank = 1
 		}
-		best = c.ID
+		if ip != "" && c.IP != ip {
+			rank += 2
+		}
+		if rank < bestRank {
+			best, bestRank = c.ID, rank
+		}
 	}
 	if best == "" {
 		t.done()
+		if instance != "" && ip != "" {
+			return t, missingInstance(instance)
+		}
 		return t, ErrNoContainer
 	}
 	t.container = best
@@ -177,14 +237,14 @@ func (l *LiveLogs) redactor(ctx context.Context, service int64) (*redact.Redacto
 
 // Open starts a live stream of a service's output: the last tail lines, then new ones.
 // The caller must close the stream. clean turns one raw line into what may be shown.
-func (l *LiveLogs) Open(ctx context.Context, ref string, tail int) (rc io.ReadCloser, clean func(string) string, err error) {
+func (l *LiveLogs) Open(ctx context.Context, ref, instance string, tail int) (rc io.ReadCloser, clean func(string) string, err error) {
 	if l == nil || l.Src == nil {
 		return nil, nil, actions.Unavailable("live logs are not available on this server")
 	}
 	if tail < 1 || tail > LiveTailMax {
 		tail = LiveTailDefault
 	}
-	tg, err := l.target(ctx, ref)
+	tg, err := l.target(ctx, ref, instance)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -220,13 +280,16 @@ func (r *releasingCloser) Close() error {
 // LiveIn is the input of logs.live: the gate (policy and audit) a live stream passes
 // before the WebSocket opens.
 type LiveIn struct {
-	Service string `json:"service" doc:"<project>/<service>"`
+	Service  string `json:"service" doc:"<project>/<service>"`
+	Instance string `json:"instance,omitempty" doc:"the container of an app that has several, like web.2 or worker.1; default: web.1"`
 }
 
 // Validate implements actions.Validator.
 func (in LiveIn) Validate() error {
-	_, _, err := splitRef(in.Service)
-	return err
+	if _, _, err := splitRef(in.Service); err != nil {
+		return err
+	}
+	return checkInstance(in.Instance)
 }
 
 // LiveOut is the output of logs.live.
@@ -239,6 +302,7 @@ type LiveOut struct {
 // SearchIn is the input of logs.search.
 type SearchIn struct {
 	Services  []string `json:"services,omitempty" doc:"<project>/<service> names; empty means every service (at most 20)"`
+	Instance  string   `json:"instance,omitempty" doc:"the container to search, like web.2 or worker.1, of exactly one service; default: web.1"`
 	Query     string   `json:"query" doc:"an RE2 regular expression (or plain text), at most 200 characters"`
 	Literal   bool     `json:"literal,omitempty" doc:"match the query as plain text, not a regular expression"`
 	Matchcase bool     `json:"match_case,omitempty" doc:"case-sensitive; the default ignores case"`
@@ -258,6 +322,12 @@ func (in SearchIn) Validate() error {
 		if _, _, err := splitRef(s); err != nil {
 			return err
 		}
+	}
+	if err := checkInstance(in.Instance); err != nil {
+		return err
+	}
+	if in.Instance != "" && len(in.Services) != 1 {
+		return errors.New("instance is for a search of one service: name it in services")
 	}
 	if in.Tail < 0 || in.Tail > SearchTailMax {
 		return fmt.Errorf("tail must be 1 to %d", SearchTailMax)
@@ -319,7 +389,7 @@ func RegisterLogActions(r *actions.Registry, l *LiveLogs) {
 			if l == nil || l.Src == nil {
 				return out, actions.Unavailable("live logs are not available on this server")
 			}
-			tg, err := l.target(ctx, in.Service)
+			tg, err := l.target(ctx, in.Service, in.Instance)
 			if err != nil {
 				if errors.Is(err, ErrNoContainer) {
 					out.Note = err.Error()
@@ -404,7 +474,7 @@ func (l *LiveLogs) search(ctx context.Context, actor actions.Actor, in SearchIn)
 	}
 	for _, ref := range refs {
 		so := SearchServiceOut{Service: ref}
-		tg, err := l.target(ctx, ref)
+		tg, err := l.target(ctx, ref, in.Instance)
 		if err != nil {
 			var ue *actions.UserError
 			if errors.Is(err, ErrNoContainer) || errors.As(err, &ue) {

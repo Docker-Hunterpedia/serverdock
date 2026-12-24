@@ -23,6 +23,8 @@ type VolumeInfo struct {
 	LabelsDropped bool
 	// HasOptions is true when the volume was created with driver options.
 	HasOptions bool
+	// Mountpoint is the volume's folder on the host.
+	Mountpoint string
 }
 
 // VolumeCreate creates a named volume with the local driver, no driver options
@@ -69,10 +71,8 @@ func (c *Client) VolumeInspect(ctx context.Context, name string) (VolumeInfo, er
 
 func decodeVolume(op, name string, body []byte) (VolumeInfo, error) {
 	var r struct {
-		Name    string
-		Driver  string
-		Labels  map[string]string
-		Options map[string]string
+		Name, Driver, Mountpoint string
+		Labels, Options          map[string]string
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
 		return VolumeInfo{}, fmt.Errorf("dockerapi: %s: %w", op, err)
@@ -81,7 +81,7 @@ func decodeVolume(op, name string, body []byte) (VolumeInfo, error) {
 		return VolumeInfo{}, fmt.Errorf("dockerapi: %s: the daemon answered for another volume", op)
 	}
 	labels, dropped := ourLabels(r.Labels)
-	return VolumeInfo{Name: r.Name, Driver: agent.CleanText(r.Driver, 32), Labels: labels, LabelsDropped: dropped, HasOptions: len(r.Options) > 0}, nil
+	return VolumeInfo{Name: r.Name, Driver: agent.CleanText(r.Driver, 32), Labels: labels, LabelsDropped: dropped, HasOptions: len(r.Options) > 0, Mountpoint: r.Mountpoint}, nil
 }
 
 // VolumeRemoveTimeout bounds VolumeRemove. A big volume can take minutes to
