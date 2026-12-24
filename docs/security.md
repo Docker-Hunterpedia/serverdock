@@ -331,10 +331,7 @@ On the risks page: [Accepted risks (Phase 1)](security-risks.md#accepted-risks-p
 
 ## Lessons from competitors (see [research](research/))
 
-- **Coolify and Dokploy, 2026 CVEs:** command injection through backups, build params, Traefik config, logs/terminal WebSockets, registry credentials and file mounts; unauthenticated RCE from public-repo PRs; a cross-org authz bypass. Coolify #7394: a 58 GB sessions table (G7).
-- **Portainer:** privileged plugin ops; file read through git symlinks; unauthenticated init through restore; first-admin creation by whoever reaches a fresh instance first (setup token, M2).
-- **1Panel:** RCE through agent certificate verification (CVE-2025-54424; our pinned-CA check and role SAN); an X-Forwarded-For allow-list bypass (CVE-2025-66508; G2); a CSRF series; XSS (CVE-2026-23525).
-- **CapRover:** a well-known default password (we have none; console setup token).
+On the risks page: [Lessons from competitors](security-risks.md#lessons-from-competitors-see-research).
 
 ## Disclosure
 
@@ -346,7 +343,7 @@ On the risks page: [Open items from the Phase 0 review](security-risks.md#open-i
 
 ### Server updates from the panel (plan 0030, ADR 0028)
 
-Seven actions: `host.updates_status` (read; counts, states and `boot_id` only), `host.updates_packages` and `host.updates_log` (session only), `host.updates_check` (sensitive, session only), `host.updates_upgrade` and `host.reboot` (destructive, sensitive, session only; the typed server name is the confirmation) and `host.update_recorded` (system only, a mutate with fixed words; it is not on the unattended destructive list). Tokens, MCP clients and webhooks are denied the session-only ones. The root side is `serverdock host-update run <kind>` (ADR 0028, Consequences). A security fix to it raises the manifest floor (see `RELEASING.md`).
+On the evidence page: [Server updates from the panel](security-evidence.md#server-updates-from-the-panel-plan-0030-adr-0028).
 
 ## Unattended destructive actions
 

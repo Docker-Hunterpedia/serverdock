@@ -180,8 +180,8 @@ const OLD_SECURITY_ANCHORS = [
 // The sections that moved to docs/security-evidence.md. The model page keeps a stub heading with
 // the old id and a link to the new location.
 const MOVED_TO_EVIDENCE = OLD_SECURITY_ANCHORS.filter((id) => /^m\d[ab]?-(surface|close-out)/.test(id));
-// The three sections that moved to docs/security-risks.md (same stub rule).
-const MOVED_TO_RISKS = ['gaps', 'accepted-risks-phase-1', 'open-items-from-the-phase-0-review'];
+// The four sections that moved to docs/security-risks.md (same stub rule).
+const MOVED_TO_RISKS = ['gaps', 'accepted-risks-phase-1', 'open-items-from-the-phase-0-review', 'lessons-from-competitors-see-research'];
 
 test('every old /docs/security/ anchor resolves: on the model page, or as a stub that links to a real id on the evidence page', () => {
 	const model = read(pageOf('docs/security.md'));
