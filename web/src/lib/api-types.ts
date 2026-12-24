@@ -4059,7 +4059,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and with stop at most once in 6 hours. */
+        /** Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, at most once in 10 minutes, and with stop at most once in 6 hours. */
         post: operations["volumes.backup"];
         delete?: never;
         options?: never;
@@ -6641,6 +6641,8 @@ export interface components {
                 repo_digest?: string;
                 /** @description present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to) */
                 rollback?: string;
+                /** @description present where rollback is: how many later deploys ran a command that may have changed the database; a rollback does not undo them */
+                schema_ahead?: number;
                 stage?: string;
                 started_at?: string;
                 /** @description queued, running, succeeded, failed, cancelled or superseded */
@@ -6704,6 +6706,8 @@ export interface components {
                 repo_digest?: string;
                 /** @description present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to) */
                 rollback?: string;
+                /** @description present where rollback is: how many later deploys ran a command that may have changed the database; a rollback does not undo them */
+                schema_ahead?: number;
                 stage?: string;
                 started_at?: string;
                 /** @description queued, running, succeeded, failed, cancelled or superseded */
@@ -10307,6 +10311,15 @@ export interface components {
             /** @description when the server last reconnected from a new address (information only; it never pauses a renewal) */
             address_changed_at?: string;
             agent_version?: string;
+            /** @description IPv6 for apps on this server; absent: off, because --app-ipv6 is not on there (or its agent is older, or it was not checked yet) */
+            app_ipv6?: {
+                /** @description the app network has outgoing IPv6 */
+                on: boolean;
+                /** @description when off although asked for: why, as a sentence */
+                reason?: string;
+                /** @description when on: a check of this start failed; it ends when a later start passes */
+                warning?: string;
+            } | null;
             app_subnet?: string;
             /** @description the services assigned to this server; services.list has their state */
             apps: {
@@ -10382,6 +10395,15 @@ export interface components {
                 /** @description when the server last reconnected from a new address (information only; it never pauses a renewal) */
                 address_changed_at?: string;
                 agent_version?: string;
+                /** @description IPv6 for apps on this server; absent: off, because --app-ipv6 is not on there (or its agent is older, or it was not checked yet) */
+                app_ipv6?: {
+                    /** @description the app network has outgoing IPv6 */
+                    on: boolean;
+                    /** @description when off although asked for: why, as a sentence */
+                    reason?: string;
+                    /** @description when on: a check of this start failed; it ends when a later start passes */
+                    warning?: string;
+                } | null;
                 /** @description why the server needs attention, when it does */
                 attention?: string;
                 /** @description what the agent can do, as it reported (text from the remote server) */
@@ -10870,6 +10892,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -11211,6 +11235,8 @@ export interface components {
             /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
             status: string;
             superseded?: number;
+            /** @description of a rollback: later deploys ran a command that may have changed the database */
+            warning?: string;
         };
         ServicesEnvGetInput: {
             /** @description <project>/<service> */
@@ -11951,6 +11977,8 @@ export interface components {
             /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
             status: string;
             superseded?: number;
+            /** @description of a rollback: later deploys ran a command that may have changed the database */
+            warning?: string;
         };
         ServicesRemoveLoginInput: {
             /** @description needed to remove the last login: the app is then open to everyone */
@@ -12044,6 +12072,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -12353,6 +12383,8 @@ export interface components {
             /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
             status: string;
             superseded?: number;
+            /** @description of a rollback: later deploys ran a command that may have changed the database */
+            warning?: string;
         };
         ServicesRunCommandInput: {
             /**
@@ -12449,6 +12481,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -12782,6 +12816,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -13121,6 +13157,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -13518,6 +13556,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -13884,6 +13924,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -14205,6 +14247,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -14536,6 +14580,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -14900,6 +14946,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -15218,6 +15266,8 @@ export interface components {
                 refs: string[];
                 /** @description the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target */
                 rollback?: string;
+                /** @description how many later deploys ran a command that may have changed the database; a rollback to this version does not undo them. Left out for the live version */
+                schema_ahead?: number;
                 /** @description other services with a deploy of this image that was live */
                 shared_with?: string[];
                 /** @description bytes Docker reports for the image (shared layers included: an upper bound); absent when Docker does not list it, never 0 */

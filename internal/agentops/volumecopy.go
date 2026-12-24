@@ -118,6 +118,7 @@ func (h *handlers) startHeld(ctx context.Context, info dockerapi.ContainerInfo) 
 }
 
 func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+	ctx = context.WithValue(ctx, quietDocker{}, true)
 	var a VolumeOutArgs
 	if err := decode(raw, &a); err != nil {
 		return nil, err

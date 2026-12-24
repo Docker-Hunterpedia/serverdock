@@ -1223,3 +1223,15 @@ func TestImageInspectReturnsEngineVersionsOnly(t *testing.T) {
 		t.Fatalf("%+v %v", info, err)
 	}
 }
+
+// A list of volumes that was cut or cleaned says so: a site cannot be read from such an image.
+func TestImageInspectSaysWhenVolumesAreAltered(t *testing.T) {
+	long := "/" + strings.Repeat("v", 300)
+	for body, altered := range map[string]bool{`{"/a":{},"/b":{}}`: false, `{"/a\u200b":{}}`: true, `{"` + long + `":{}}`: true} {
+		c, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{"Volumes":`+body+`}}`))
+		info, err := c.ImageInspect(context.Background(), "x:1")
+		if err != nil || info.VolumesAltered != altered {
+			t.Errorf("%.20s: %v %v", body, info.VolumesAltered, err)
+		}
+	}
+}

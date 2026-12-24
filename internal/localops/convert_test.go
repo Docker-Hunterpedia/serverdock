@@ -24,6 +24,7 @@ type helperFake struct {
 	info    map[string]dockerapi.ContainerInfo
 	created int
 	removed []string
+	graces  []int
 }
 
 func (f *helperFake) VolumeInspect(context.Context, string) (dockerapi.VolumeInfo, error) {
@@ -58,7 +59,10 @@ func (f *helperFake) ContainerCreate(context.Context, string, dockerapi.CreateSp
 	f.created++
 	return "", dockerapi.ErrNotFound
 }
-func (f *helperFake) Stop(context.Context, string, int) error { return nil }
+func (f *helperFake) Stop(_ context.Context, _ string, graceS int) error {
+	f.graces = append(f.graces, graceS)
+	return nil
+}
 func (f *helperFake) ContainerRemove(_ context.Context, id string) error {
 	f.removed = append(f.removed, id)
 	return nil
@@ -174,6 +178,30 @@ func TestConvertLoadSaysWhenTheNewDatabaseRanOutOfMemory(t *testing.T) {
 		"target": agentops.TargetArgs{Kind: agentops.TargetLocal, Local: &agentops.LocalTarget{Dir: "/x", Marker: "m"}}})
 	_, err := Handlers(Deps{Docker: f, Instance: convInst, Helpers: &Helpers{Docker: f, Dumps: failingDumps{}}})[agent.OpConvertLoad](context.Background(), raw, nil)
 	if !agentops.IsCode(err, agent.CodeOutOfMemory) {
+		t.Fatal(err)
+	}
+	// Its volume is thrown away: the old version does not wait five minutes for it.
+	if len(f.graces) != 1 || f.graces[0] != discardStopS || len(f.removed) != 1 {
+		t.Fatal(f.graces, f.removed)
+	}
+}
+
+// removing is a Docker in which another request is removing the helper already.
+type removing struct{ *helperFake }
+
+func (f removing) ContainerRemove(_ context.Context, id string) error {
+	delete(f.info, id)
+	return dockerapi.ErrConflict
+}
+
+// A cancelled step removes its helper while the delete of the service asks for the same.
+func TestConvertEndWaitsForARemovalUnderWay(t *testing.T) {
+	f := &helperFake{list: []dockerapi.ContainerSummary{{ID: "a", State: "running", Labels: map[string]string{
+		agentops.LabelManaged: "1", agentops.LabelInstance: convInst, agentops.LabelConvert: "2", agentops.LabelConvertService: "7"}}},
+		info: map[string]dockerapi.ContainerInfo{"a": {}}}
+	d := removing{f}
+	raw, _ := json.Marshal(map[string]any{"service": 7})
+	if _, err := Handlers(Deps{Docker: d, Instance: convInst, Helpers: &Helpers{Docker: d}})[agent.OpConvertEnd](context.Background(), raw, nil); err != nil {
 		t.Fatal(err)
 	}
 }

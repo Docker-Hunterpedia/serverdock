@@ -358,7 +358,7 @@ func Register(r *actions.Registry, d *Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[BackupIn, QueuedOut]{
-		Name: "volumes.backup", Summary: "Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and with stop at most once in 6 hours.",
+		Name: "volumes.backup", Summary: "Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, at most once in 10 minutes, and with stop at most once in 6 hours.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in BackupIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in BackupIn) (QueuedOut, error) {
 			return d.queueBackup(ctx, c, in)

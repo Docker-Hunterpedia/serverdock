@@ -322,11 +322,15 @@ func queryEach(ctx context.Context, q queryer, query string, args []any, scan fu
 	return rows.Err()
 }
 
+// MetaAppSubnet6 is the meta key of this server's own app network /64 (plan 0043, E), written
+// from what the local agent tells. An enrolled server's is in its recorded server_info.
+const MetaAppSubnet6 = "app_subnet6"
+
 // containerNetworks are the ranges ServerDock's containers can have on a server: the pool
 // its networks come from, the recorded app subnet and the networks of its projects.
 func containerNetworks(ctx context.Context, q queryer, server string) ([]netip.Prefix, error) {
 	out := []netip.Prefix{netip.MustParsePrefix(netpolicy.DefaultPool)}
-	query, args := `SELECT value FROM meta WHERE key = ?`, []any{metaAppSubnet}
+	query, args := `SELECT value FROM meta WHERE key IN (?, ?)`, []any{metaAppSubnet, MetaAppSubnet6}
 	if server != "" {
 		query, args = `SELECT ifnull(app_subnet, '') FROM servers WHERE name = ? COLLATE NOCASE`, []any{server}
 	}
@@ -342,6 +346,28 @@ func containerNetworks(ctx context.Context, q queryer, server string) ([]netip.P
 	})
 	if err != nil {
 		return nil, err
+	}
+	if server != "" {
+		err = queryEach(ctx, q, `SELECT ifnull(info_json, '') FROM servers WHERE name = ? COLLATE NOCASE`, []any{server}, func(rows *sql.Rows) error {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				return err
+			}
+			var info struct {
+				IPv6 agent.IPv6Status `json:"app_ipv6"`
+			}
+			if json.Unmarshal([]byte(s), &info) != nil {
+				return nil
+			}
+			// Only what the agent may choose: a private /64.
+			if p, err := netip.ParsePrefix(info.IPv6.Subnet); err == nil && p.Bits() == 64 && p.Addr().Is6() && p.Addr().As16()[0] == 0xfd {
+				out = append(out, p)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 	err = queryEach(ctx, q, `SELECT subnet FROM projects WHERE subnet IS NOT NULL AND ifnull(server_name, '') = ? COLLATE NOCASE`, []any{server}, func(rows *sql.Rows) error {
 		var s string

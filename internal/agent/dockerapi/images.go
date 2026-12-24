@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -280,10 +281,13 @@ func isLayerStatus(s string) bool {
 // values are never returned; ReservedLabelKeys lists the label keys that start
 // with "serverdock." so the policy can refuse a spoofing image.
 type ImageInfo struct {
-	ID                string
-	RepoDigests       []string // at most maxImageList, each cleaned and capped
-	ExposedPorts      []string // "8080/tcp", sorted, same bounds
-	Volumes           []string // sorted, same bounds
+	ID           string
+	RepoDigests  []string // at most maxImageList, each cleaned and capped
+	ExposedPorts []string // "8080/tcp", sorted, same bounds
+	Volumes      []string // sorted, same bounds
+	// VolumesAltered is true when Volumes is not exactly what the image declares (the list or
+	// an entry was cut or cleaned).
+	VolumesAltered    bool
 	ReservedLabelKeys []string // sorted, same bounds
 	// HasReservedLabel is true if the image has any serverdock.* label,
 	// computed before ReservedLabelKeys is capped: a policy decision must not
@@ -341,7 +345,9 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 	info := ImageInfo{ID: r.ID, RepoDigests: capList(r.RepoDigests)}
 	if r.Config != nil {
 		info.ExposedPorts = capList(sortedKeys(r.Config.ExposedPorts))
-		info.Volumes = capList(sortedKeys(r.Config.Volumes))
+		volumes := sortedKeys(r.Config.Volumes)
+		info.Volumes = capList(volumes)
+		info.VolumesAltered = !slices.Equal(info.Volumes, volumes)
 		var reserved []string
 		for k := range r.Config.Labels {
 			if policy.IsReservedLabelKey(k) {

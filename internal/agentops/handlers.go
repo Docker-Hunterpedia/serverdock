@@ -55,6 +55,9 @@ type Deps struct {
 	Data string
 	// AppIPv6 is --app-ipv6=on (plan 0043, E).
 	AppIPv6 bool
+	// OnIPv6, on the panel's own server, gets the app network's IPv6 state whenever it was
+	// looked at; nil means none. It must not block or call back.
+	OnIPv6 func(*agent.IPv6Status)
 	// DatabaseAccess says whether a database of this server may be reached from outside
 	// (plan 0043, D); the server's own agent only.
 	DatabaseAccess func(context.Context) (bool, error)
@@ -279,9 +282,7 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpDockerPrunePreview: h.dockerPrunePreview,
 		agent.OpDockerRemove:       h.dockerRemoveForeign,
 	}
-	for _, ops := range []map[string]agent.Handler{h.siteOps(), h.portOps()} { // plan 0043, local-only
-		maps.Copy(table, ops)
-	}
+	maps.Copy(table, h.portOps()) // plan 0043, local-only
 	h.initIPv6()
 	if d.Remote && d.Upgrade != nil {
 		table[agent.OpAgentUpgrade] = h.agentUpgrade
@@ -321,6 +322,13 @@ func opErr(code, format string, a ...any) *agent.OpError {
 	return &agent.OpError{Code: code, Msg: fmt.Sprintf(format, a...)}
 }
 
+// quietDocker in a context makes fail keep Docker's own words out of the answer: in a volume
+// copy they may name a file of the app, and the answer is stored and alerted.
+type quietDocker struct{}
+
+// msgDockerFailed is what is said instead.
+const msgDockerFailed = "Docker failed; see ServerDock's log"
+
 // fail maps an error from the Docker client or the context to a protocol error.
 // Docker's own message (already cleaned and capped) is kept for an API error;
 // anything else (a dial error naming the socket, say) is logged here and sent
@@ -330,6 +338,13 @@ func (h *handlers) fail(ctx context.Context, op string, err error) error {
 	switch {
 	case errors.As(err, &oe):
 		return oe
+	case ctx.Value(quietDocker{}) != nil && !errors.Is(err, dockerapi.ErrDiskFull) && !errors.Is(err, dockerapi.ErrNotFound) &&
+		!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled):
+		h.Log.Warn("docker call failed", "op", op, "err", opLogText(ctx, err))
+		if errors.Is(err, dockerapi.ErrConflict) {
+			return opErr(agent.CodeConflict, msgDockerFailed)
+		}
+		return opErr(agent.CodeDocker, msgDockerFailed)
 	case errors.Is(err, dockerapi.ErrDiskFull):
 		return opErr(agent.CodeDiskFull, "no space left on device")
 	case errors.Is(err, dockerapi.ErrNotFound):
@@ -1066,7 +1081,7 @@ func (h *handlers) networkEnsure(ctx context.Context, raw json.RawMessage, _ *ag
 		}
 		a.Subnet = picked
 	}
-	n, err := h.Docker.NetworkEnsure(ctx, dockerapi.NetworkSpec{
+	n, err := h.ensureAppNetwork(ctx, dockerapi.NetworkSpec{
 		Name: a.Name, Subnet: a.Subnet, Labels: map[string]string{LabelInstance: h.Instance},
 	})
 	if err != nil {

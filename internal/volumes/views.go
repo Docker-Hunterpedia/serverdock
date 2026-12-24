@@ -418,6 +418,9 @@ func (d *Deps) scheduleSet(ctx context.Context, in ScheduleIn) (VolumeOut, error
 	return d.volumeOut(ctx, id, in.Volume)
 }
 
+// tokenGap is the least time between two copies of a volume that tokens ask for.
+const tokenGap = 10 * time.Minute
+
 // tokenStopEvery is how often an API token may stop an app for a copy.
 const tokenStopEvery = 6 * time.Hour
 
@@ -471,13 +474,30 @@ func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in BackupIn) (Qu
 			return QueuedOut{}, actions.Conflict("%s is running: wait for its end, or stop it", name)
 		}
 	}
-	var waiting int
-	if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE kind = ? AND lock_key = ? AND state IN ('queued', 'running') AND json_extract(payload_json, '$.volume') = ?`,
-		jobs.KindVolumeBackup, jobs.LockKey(id), in.Volume).Scan(&waiting); err != nil {
+	// A person is not refused because a token's copy waits: it would keep them out for good.
+	var waiting, tokens int
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE json_extract(payload_json, '$.token')) FROM jobs
+		WHERE kind = ?1 AND lock_key = ?2 AND json_extract(payload_json, '$.volume') = ?3
+		AND (state = 'running' OR (state = 'queued' AND (?4 OR json_extract(payload_json, '$.token') IS NOT 1)))`,
+		jobs.KindVolumeBackup, jobs.LockKey(id), in.Volume, token).Scan(&waiting, &tokens); err != nil {
 		return QueuedOut{}, err
 	}
-	if waiting > 0 {
+	switch {
+	case waiting > 0 && tokens == waiting && !token:
+		return QueuedOut{}, actions.Conflict("a copy of this volume that an API token asked for is running; try again when it has ended")
+	case waiting > 0:
 		return QueuedOut{}, actions.Conflict("a copy of this volume is queued or running already")
+	}
+	if token && in.Mode != ModeStop {
+		// Counted by the jobs, so that a failed one counts, whenever it failed.
+		var recent int
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE kind = ? AND lock_key = ? AND json_extract(payload_json, '$.volume') = ? AND json_extract(payload_json, '$.token') AND enqueued_at > ?`,
+			jobs.KindVolumeBackup, jobs.LockKey(id), in.Volume, jobs.FormatTime(d.Now().Add(-tokenGap))).Scan(&recent); err != nil {
+			return QueuedOut{}, err
+		}
+		if recent > 0 {
+			return QueuedOut{}, actions.Conflict("an API token may copy a volume once in 10 minutes")
+		}
 	}
 	payload, _ := json.Marshal(jobPayload{Service: id, Volume: in.Volume, Mode: in.Mode, Token: token})
 	job, err := d.Jobs.Enqueue(ctx, jobs.NewJob{Kind: jobs.KindVolumeBackup, LockKey: jobs.LockKey(id), Actor: jobs.ActorOf(c.Actor), Payload: payload, TimeoutS: jobs.BackupJobTimeoutS})

@@ -696,6 +696,7 @@ jobs:
       # registry:2, pinned by digest (the multi-arch index).
       REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
       SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+      SD_IPV6_REQUIRED: "1" # plan 0043 E: a runner without IPv6 fails these tests, never skips them
       PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
       CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
     steps:
@@ -728,8 +729,39 @@ jobs:
         # Only packages that have integration-tagged tests; add new ones here.
         # internal/deploy: its Docker tests run first, alone and in order; the others in parts after them.
         run: |
-          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/...
+          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/siteops
           .github/scripts/split-tests.sh ./internal/deploy 4 integration
+      - name: app network isolation over IPv6, checked to have run (plan 0043)
+        # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          docker version
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationAppNetworkIPv6(Isolation|RealDecision)$' ./internal/agentops 2>&1 | grep -v '^{' | tee ipv6.log
+          .github/scripts/pass-check.sh ipv6.log TestIntegrationAppNetworkIPv6Isolation TestIntegrationAppNetworkIPv6RealDecision
+      - name: app network isolation over IPv6 on Docker 27 (plan 0043)
+        # The oldest Engine ServerDock makes IPv6 networks on, in a container of its own; only this test,
+        # which restarts that Docker once and probes again.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/dind27"; mkdir -p "$d"
+          docker run -d --privileged --name sd-dind27 -v "$d:/run/sd" -e DOCKER_TLS_CERTDIR= \
+            docker:27-dind@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce dockerd -H unix:///run/sd/docker.sock >/dev/null
+          for i in $(seq 1 60); do
+            docker exec sd-dind27 docker -H unix:///run/sd/docker.sock version >/dev/null 2>&1 && break
+            [ "$i" = 60 ] && { echo "Docker 27 did not start"; docker logs sd-dind27; exit 1; }
+            sleep 1
+          done
+          sudo chmod 0666 "$d/docker.sock"
+          DOCKER_HOST="unix://$d/docker.sock" docker version
+          server=$(DOCKER_HOST="unix://$d/docker.sock" docker version --format '{{.Server.Version}}')
+          [[ "$server" == 27.* ]] || { echo "this is Docker $server, not 27"; exit 1; }
+          docker save "$SD_TEST_APP_IMAGE" | DOCKER_HOST="unix://$d/docker.sock" docker load
+          DOCKER_HOST="unix://$d/docker.sock" DOCKER_SOCK="$d/docker.sock" SD_IPV6_DOCKER_CONTAINER=sd-dind27 \
+            go test -race -tags integration -count=1 -timeout 5m -v -run '^TestIntegrationAppNetworkIPv6Isolation$' ./internal/agentops 2>&1 | grep -v '^{' | tee ipv6-27.log
+          .github/scripts/pass-check.sh ipv6-27.log TestIntegrationAppNetworkIPv6Isolation
+          docker rm -f -v sd-dind27 >/dev/null
       - name: go test -race -tags integration, the kill -9 suite (plan 0004 step 10)
         # The real binary (built with the test hooks by internal/testbin) is killed with
         # SIGKILL at every blue-green and stop-first stage and started again; -v prints
@@ -930,6 +962,7 @@ jobs:
   # KEEP THE STEPS FROM "start a local registry" ON IN STEP WITH `integration` ABOVE (the M10b steps too).
   # One exception (plan 0046 E6): "the certificate renewal and re-key tests" and the upload of its log run
   # in `integration` only; they test ServerDock's own programs, not the Docker Engine.
+  # So does the Docker 27 IPv6 step (plan 0043): it brings its own Engine.
   # Rule 11 (never pull_request_target) applies: nothing here sees a secret.
   integration-rc:
     needs: [changes]
@@ -943,6 +976,7 @@ jobs:
       # registry:2, pinned by digest (the same multi-arch index as the integration job).
       REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
       SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+      SD_IPV6_REQUIRED: "1" # plan 0043 E: a runner without IPv6 fails these tests, never skips them
       PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
       CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
       # Docker's apt signing key ("Docker Release (CE deb) <docker@docker.com>"). The key
@@ -1048,8 +1082,16 @@ jobs:
         # integration_m3b_test.go and its record tests are in these packages: the first RC run
         # records what the newest engine does (plan 0005 Revision 3).
         run: |
-          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/build/...
+          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/build/... ./internal/siteops
           .github/scripts/split-tests.sh ./internal/deploy 4 integration
+      - name: app network isolation over IPv6, checked to have run (plan 0043)
+        # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          docker version
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationAppNetworkIPv6(Isolation|RealDecision)$' ./internal/agentops 2>&1 | grep -v '^{' | tee ipv6.log
+          .github/scripts/pass-check.sh ipv6.log TestIntegrationAppNetworkIPv6Isolation TestIntegrationAppNetworkIPv6RealDecision
       - name: go test -race -tags integration, the kill -9 suite
         run: go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock
       - name: start a TLS registry on the Docker bridge for the remote-agent tests

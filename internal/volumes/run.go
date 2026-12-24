@@ -96,7 +96,8 @@ func (d *Deps) runJob(ctx context.Context, job int64, kind string) (runOut, erro
 	if errors.As(err, &s) {
 		msg, limit, down = s.msg, s.limit, s.down
 	}
-	if limit && set.cron != "" {
+	// A token's copy must not end the schedule of the others.
+	if limit && set.cron != "" && !p.Token {
 		// One outage, not one every night.
 		if _, uerr := d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE volume_schedules SET paused_reason = ? WHERE service_id = ? AND volume = ?`,
 			"Paused: "+msg+". Choose a longer time, another target or Keep it running, and save.", p.Service, p.Volume); uerr != nil {
@@ -245,7 +246,7 @@ func (d *Deps) backup(ctx context.Context, job int64, kind string, p jobPayload,
 		maxS = set.maxHoldMin * 60
 		// Refused before the app is touched: the last copy says it cannot fit.
 		var last sql.NullInt64
-		if err := d.DB.R.QueryRowContext(ctx, `SELECT copy_ms FROM volume_backups WHERE service_id = ? AND volume = ? AND state IN ('verified', 'deleted') ORDER BY id DESC LIMIT 1`, p.Service, p.Volume).Scan(&last); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT copy_ms FROM volume_backups WHERE service_id = ? AND volume = ? AND kind <> 'token' AND state IN ('verified', 'deleted') ORDER BY id DESC LIMIT 1`, p.Service, p.Volume).Scan(&last); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return id, "", err
 		}
 		if last.Int64 > int64(maxS)*1000 {
@@ -330,10 +331,11 @@ func (d *Deps) andDown(ctx context.Context, p jobPayload, err, down error) error
 	return &said{msg: msg, limit: limit, down: down.Error()}
 }
 
-// shrunk compares a copy with the newest one without a warning.
+// shrunk compares a copy with the newest one without a warning that no token asked for: copies
+// that shrink step by step must not move what the next one is compared with.
 func (d *Deps) shrunk(ctx context.Context, service int64, volume string, got copied) (string, error) {
 	var entries, bytes int64
-	err := d.DB.R.QueryRowContext(ctx, `SELECT entries, raw_bytes FROM volume_backups WHERE service_id = ? AND volume = ? AND state = 'verified' AND warning IS NULL ORDER BY id DESC LIMIT 1`, service, volume).Scan(&entries, &bytes)
+	err := d.DB.R.QueryRowContext(ctx, `SELECT entries, raw_bytes FROM volume_backups WHERE service_id = ? AND volume = ? AND state = 'verified' AND warning IS NULL AND kind <> 'token' ORDER BY id DESC LIMIT 1`, service, volume).Scan(&entries, &bytes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

@@ -48,6 +48,8 @@ type Deps struct {
 	// Forget drops the in-memory state kept for a server (its bundle, status and gate) when it is
 	// revoked. Nil: nothing to drop.
 	Forget func(name string)
+	// LocalIPv6 is this server's own app network (plan 0043, E); nil or a nil answer: none.
+	LocalIPv6 func() *agent.IPv6Status
 	// Tunnel says what a revoked server's Cloudflare tunnel still does, and raises its alert
 	// ("": it had none). Nil: no tunnels.
 	Tunnel func(ctx context.Context, name string) string
@@ -131,8 +133,10 @@ type ServerOut struct {
 	DockerVersion       string   `json:"docker_version,omitempty" doc:"text from the remote server"`
 	ClockOffsetS        *float64 `json:"clock_offset_s,omitempty" doc:"the agent's clock minus the hub's, in seconds, as of the last sync"`
 	DockerRootFreeBytes int64    `json:"docker_root_free_bytes,omitempty"`
-	LastSeenAt          string   `json:"last_seen_at,omitempty"`
-	Attention           string   `json:"attention,omitempty" doc:"why the server needs attention, when it does"`
+	// AppIPv6 is the app network's IPv6 (plan 0043, E).
+	AppIPv6    *AppIPv6Out `json:"app_ipv6,omitempty" doc:"IPv6 for apps on this server; absent: off, because --app-ipv6 is not on there (or its agent is older, or it was not checked yet)"`
+	LastSeenAt string      `json:"last_seen_at,omitempty"`
+	Attention  string      `json:"attention,omitempty" doc:"why the server needs attention, when it does"`
 	// UpgradingUntil is set while the server's agent is upgrading (status upgrading).
 	UpgradingUntil string `json:"upgrading_until,omitempty" doc:"while the agent upgrades itself: until when the hub waits for it"`
 	// LastUpgrade is the agent's last self-upgrade, as it reported it (text from the remote server).
@@ -144,6 +148,27 @@ type ServerOut struct {
 	Renewal      *RenewalOut `json:"renewal,omitempty" doc:"what the certificate renewal is doing"`
 	// AddressChangedAt is information only: the server last reconnected from a new address then.
 	AddressChangedAt string `json:"address_changed_at,omitempty" doc:"when the server last reconnected from a new address (information only; it never pauses a renewal)"`
+}
+
+// AppIPv6Out is IPv6 for apps on one server.
+type AppIPv6Out struct {
+	On      bool   `json:"on" doc:"the app network has outgoing IPv6"`
+	Reason  string `json:"reason,omitempty" doc:"when off although asked for: why, as a sentence"`
+	Warning string `json:"warning,omitempty" doc:"when on: a check of this start failed; it ends when a later start passes"`
+}
+
+// appIPv6 is what an agent reported, as shown; the text of a remote one is cleaned again.
+func appIPv6(st *agent.IPv6Status) *AppIPv6Out {
+	if st == nil {
+		return nil
+	}
+	o := &AppIPv6Out{On: st.On}
+	if text := agent.CleanText(st.Reason, 200); st.On {
+		o.Warning = text
+	} else {
+		o.Reason = text
+	}
+	return o
 }
 
 // RenewalOut is the state of a server's certificate renewal.

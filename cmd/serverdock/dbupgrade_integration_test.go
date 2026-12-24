@@ -89,7 +89,7 @@ type upRig struct {
 	env      []string
 	instance string
 	root     *testing.T // the server lives as long as this test, not as the subtest that restarts it
-	hooks    string // SERVERDOCK_TESTHOOK_DIR
+	hooks    string     // SERVERDOCK_TESTHOOK_DIR
 }
 
 func newUpRig(t *testing.T, subnet int) *upRig {

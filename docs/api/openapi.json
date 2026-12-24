@@ -6565,6 +6565,10 @@
                 "description": "present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to)",
                 "type": "string"
               },
+              "schema_ahead": {
+                "description": "present where rollback is: how many later deploys ran a command that may have changed the database; a rollback does not undo them",
+                "type": "integer"
+              },
               "stage": {
                 "type": "string"
               },
@@ -6758,6 +6762,10 @@
                 "rollback": {
                   "description": "present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to)",
                   "type": "string"
+                },
+                "schema_ahead": {
+                  "description": "present where rollback is: how many later deploys ran a command that may have changed the database; a rollback does not undo them",
+                  "type": "integer"
                 },
                 "stage": {
                   "type": "string"
@@ -18270,6 +18278,31 @@
           "agent_version": {
             "type": "string"
           },
+          "app_ipv6": {
+            "additionalProperties": false,
+            "description": "IPv6 for apps on this server; absent: off, because --app-ipv6 is not on there (or its agent is older, or it was not checked yet)",
+            "properties": {
+              "on": {
+                "description": "the app network has outgoing IPv6",
+                "type": "boolean"
+              },
+              "reason": {
+                "description": "when off although asked for: why, as a sentence",
+                "type": "string"
+              },
+              "warning": {
+                "description": "when on: a check of this start failed; it ends when a later start passes",
+                "type": "string"
+              }
+            },
+            "required": [
+              "on"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "app_subnet": {
             "type": "string"
           },
@@ -18485,6 +18518,31 @@
                 },
                 "agent_version": {
                   "type": "string"
+                },
+                "app_ipv6": {
+                  "additionalProperties": false,
+                  "description": "IPv6 for apps on this server; absent: off, because --app-ipv6 is not on there (or its agent is older, or it was not checked yet)",
+                  "properties": {
+                    "on": {
+                      "description": "the app network has outgoing IPv6",
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "description": "when off although asked for: why, as a sentence",
+                      "type": "string"
+                    },
+                    "warning": {
+                      "description": "when on: a check of this start failed; it ends when a later start passes",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "on"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "attention": {
                   "description": "why the server needs attention, when it does",
@@ -19951,6 +20009,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -20959,6 +21021,10 @@
           },
           "superseded": {
             "type": "integer"
+          },
+          "warning": {
+            "description": "of a rollback: later deploys ran a command that may have changed the database",
+            "type": "string"
           }
         },
         "required": [
@@ -23172,6 +23238,10 @@
           },
           "superseded": {
             "type": "integer"
+          },
+          "warning": {
+            "description": "of a rollback: later deploys ran a command that may have changed the database",
+            "type": "string"
           }
         },
         "required": [
@@ -23478,6 +23548,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -24390,6 +24464,10 @@
           },
           "superseded": {
             "type": "integer"
+          },
+          "warning": {
+            "description": "of a rollback: later deploys ran a command that may have changed the database",
+            "type": "string"
           }
         },
         "required": [
@@ -24677,6 +24755,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -25670,6 +25752,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -26668,6 +26754,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -27853,6 +27943,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -28949,6 +29043,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -29899,6 +29997,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -30878,6 +30980,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -31981,6 +32087,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -32922,6 +33032,10 @@
                 "rollback": {
                   "description": "the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target",
                   "type": "string"
+                },
+                "schema_ahead": {
+                  "description": "how many later deploys ran a command that may have changed the database; a rollback to this version does not undo them. Left out for the live version",
+                  "type": "integer"
                 },
                 "shared_with": {
                   "description": "other services with a deploy of this image that was live",
@@ -79285,7 +79399,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and with stop at most once in 6 hours.",
+        "summary": "Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, at most once in 10 minutes, and with stop at most once in 6 hours.",
         "tags": [
           "volumes"
         ],

@@ -667,6 +667,15 @@ func (c *Cron) adopt(ctx context.Context, left []leftRun) {
 	}); err != nil {
 		c.cfg.Log.Error("the interrupted deploy commands could not be settled", "err", err.Error())
 	}
+	// A deploy that stopped with ServerDock says when its command had started (plan 0043, B).
+	if err := r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		// A command without an exit code did not end by itself.
+		_, err := tx.ExecContext(ctx, `UPDATE deploys SET reason = reason || CASE WHEN EXISTS (SELECT 1 FROM task_runs t WHERE t.deploy_id = deploys.id AND t.kind = 'before_deploy' AND t.exit_code IS NULL)
+			THEN ? ELSE ? END WHERE release_ran = 1 AND reason_code = 'interrupted' AND reason = 'interrupted by restart'`, releaseStoppedText, releaseNoteText)
+		return err
+	}); err != nil {
+		c.cfg.Log.Error("the interrupted deploys could not be marked", "err", err.Error())
+	}
 }
 
 // leftRun is a run that an earlier process left going.

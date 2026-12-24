@@ -28,6 +28,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/localops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/siteops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/tunnel"
 )
@@ -70,8 +71,8 @@ func loadInstallID(ctx context.Context, st *store.Store) (string, error) {
 //
 // bindCheck is the bind-source hook, asked once per create (policy.BindRules.Checker:
 // Docker's data root is read once, not once per mount); nil keeps bind mounts off.
-func localOps(docker *dockerapi.Client, instance, data string, appIPv6, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), bindCheck func() func(string) error, s3Dial func(bool) stream.DialFunc, dirs targets.Dirs, guard agentops.Guard, databaseAccess func(context.Context) (bool, error), log *slog.Logger) (map[string]agent.Handler, error) {
-	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, BindCheck: bindCheck, S3Dial: s3Dial, Log: log, Data: data, AppIPv6: appIPv6, DatabaseAccess: databaseAccess,
+func localOps(docker *dockerapi.Client, instance, data string, appIPv6, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), bindCheck func() func(string) error, s3Dial func(bool) stream.DialFunc, dirs targets.Dirs, guard agentops.Guard, databaseAccess func(context.Context) (bool, error), onIPv6 func(*agent.IPv6Status), log *slog.Logger) (map[string]agent.Handler, error) {
+	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, BindCheck: bindCheck, S3Dial: s3Dial, Log: log, Data: data, AppIPv6: appIPv6, OnIPv6: onIPv6, DatabaseAccess: databaseAccess,
 		OpenTarget: func(t agentops.TargetArgs) (stream.Target, error) {
 			return targets.Open(t, targets.Env{Dial: s3Dial, CheckDir: dirs.Check})
 		}}
@@ -86,6 +87,9 @@ func localOps(docker *dockerapi.Client, instance, data string, appIPv6, allowLoo
 	}
 	// The ops only this server's agent has (plan 0042).
 	maps.Copy(ops, localops.Handlers(localops.Deps{Docker: docker, Instance: instance, Helpers: &localops.Helpers{Docker: docker, Dumps: agentops.NewDumps(d)}}))
+	sites := siteops.New(siteops.Deps{Docker: docker, Instance: instance, Data: data, Log: log}) // plan 0043
+	maps.Copy(ops, sites.Handlers())
+	go sites.Sweep(context.Background()) // once: what a stopped publish left; bounded by its own time limit
 	return ops, nil
 }
 
