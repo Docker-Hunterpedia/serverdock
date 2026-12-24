@@ -52,14 +52,8 @@ const (
 	remoteStaleAge = 48 * time.Hour
 )
 
-// offsiteS3 is what the upload uses of an S3 client (*stream.S3).
-type offsiteS3 interface {
-	NewUpload(ctx context.Context, key string) (*stream.Upload, error)
-	GetObject(ctx context.Context, key string) (io.ReadCloser, int64, error)
-	DeleteObject(ctx context.Context, key string) error
-	HeadObject(ctx context.Context, key string) (bool, error)
-	Close()
-}
+// offsiteS3 is what the upload uses of a target.
+type offsiteS3 = stream.Target
 
 // offsiteSource gives the saved S3 target: its identity, and a client for it.
 type offsiteSource interface {
@@ -82,7 +76,7 @@ func (b backupOffsite) Open(ctx context.Context) (offsiteS3, backup.TargetInfo, 
 	if !ok {
 		return nil, backup.TargetInfo{}, nil, errors.New("no S3 target is saved")
 	}
-	return o.S3, o.Info, o.Scrub, nil
+	return o.Target, o.Info, o.Scrub, nil
 }
 
 // remoteEntry is one recorded copy.

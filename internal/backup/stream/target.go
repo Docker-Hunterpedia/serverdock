@@ -29,4 +29,7 @@ type ObjectWriter interface {
 	Abort()
 }
 
-var _ ObjectWriter = (*Upload)(nil)
+var (
+	_ Target       = (*S3)(nil)
+	_ ObjectWriter = (*Upload)(nil)
+)

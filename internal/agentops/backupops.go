@@ -140,7 +140,7 @@ func (h *handlers) ownContainer(ctx context.Context, id string, service int64) (
 	return info, nil
 }
 
-func (h *handlers) s3(t S3Target) (*stream.S3, error) {
+func (h *handlers) s3(t S3Target) (stream.Target, error) {
 	if h.S3Dial == nil {
 		return nil, opErr(agent.CodePolicy, "backups to S3 are not available on this agent")
 	}

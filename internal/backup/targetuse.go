@@ -50,7 +50,7 @@ func (d *Deps) SettleInterrupted(ctx context.Context, since time.Time) {
 	if err != nil || !ok {
 		return
 	}
-	s, err := stream.NewS3(stream.S3Config{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: t.AccessKey, SecretKey: t.SecretKey, PathStyle: t.PathStyle, AllowHTTP: t.AllowHTTP}, d.S3Dial(t.AllowPrivate))
+	s, err := d.openTarget(t)
 	if err != nil {
 		return
 	}
@@ -82,7 +82,7 @@ func (r *Runner) deleteObject(ctx context.Context, t target, key string) {
 	if r.d.S3Dial == nil {
 		return
 	}
-	s, err := stream.NewS3(stream.S3Config{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: t.AccessKey, SecretKey: t.SecretKey, PathStyle: t.PathStyle, AllowHTTP: t.AllowHTTP}, r.d.S3Dial(t.AllowPrivate))
+	s, err := r.d.openTarget(t)
 	if err != nil {
 		return
 	}
@@ -106,9 +106,13 @@ var headPassLimit = 60 * time.Second
 // MissingNotice is what a restore says about a copy that is no longer in the bucket.
 const MissingNotice = "This backup is no longer in the S3 target (removed outside ServerDock, or the target changed)."
 
-// s3For opens a client for the target (nil when S3 is not wired).
-func (r *Runner) s3For(t target) (*stream.S3, error) {
-	return stream.NewS3(stream.S3Config{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: t.AccessKey, SecretKey: t.SecretKey, PathStyle: t.PathStyle, AllowHTTP: t.AllowHTTP}, r.d.S3Dial(t.AllowPrivate))
+// openTarget opens the saved target as a place backups are kept (only S3 so far).
+func (d *Deps) openTarget(t target) (stream.Target, error) {
+	s, err := stream.NewS3(stream.S3Config{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: t.AccessKey, SecretKey: t.SecretKey, PathStyle: t.PathStyle, AllowHTTP: t.AllowHTTP}, d.S3Dial(t.AllowPrivate))
+	if err != nil {
+		return nil, err // never a typed nil in the interface
+	}
+	return s, nil
 }
 
 // markMissing sets state = 'deleted' and missing_at in one write, only for a verified row.
@@ -163,7 +167,7 @@ func (r *Runner) checkMissing(ctx context.Context, service, newID int64) {
 	if err != nil || !ok {
 		return
 	}
-	s, err := r.s3For(t)
+	s, err := d.openTarget(t)
 	if err != nil {
 		return
 	}
@@ -204,7 +208,7 @@ func (r *Runner) copyGone(ctx context.Context, key string) bool {
 	if err != nil || !ok {
 		return false
 	}
-	s, err := r.s3For(t)
+	s, err := d.openTarget(t)
 	if err != nil {
 		return false
 	}

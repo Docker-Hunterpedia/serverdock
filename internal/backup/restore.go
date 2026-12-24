@@ -158,7 +158,7 @@ func (r *Runner) openKey(ctx context.Context, t target, key string) ([]byte, err
 	if r.d.S3Dial == nil || r.d.Box == nil {
 		return nil, errors.New("S3 or the master key is not available")
 	}
-	s, err := stream.NewS3(stream.S3Config{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: t.AccessKey, SecretKey: t.SecretKey, PathStyle: t.PathStyle, AllowHTTP: t.AllowHTTP}, r.d.S3Dial(t.AllowPrivate))
+	s, err := r.d.openTarget(t)
 	if err != nil {
 		return nil, err
 	}

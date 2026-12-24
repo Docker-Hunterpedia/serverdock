@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 )
 
@@ -56,7 +55,7 @@ func (r *Runner) prune(ctx context.Context, service int64) {
 	if err != nil || !ok {
 		return
 	}
-	s, err := stream.NewS3(stream.S3Config{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: t.AccessKey, SecretKey: t.SecretKey, PathStyle: t.PathStyle, AllowHTTP: t.AllowHTTP}, d.S3Dial(t.AllowPrivate))
+	s, err := d.openTarget(t)
 	if err != nil {
 		return
 	}
