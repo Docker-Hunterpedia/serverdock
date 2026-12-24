@@ -58,7 +58,7 @@ type Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
 
 // check is one question on a connection of its own: nil when the database is closed in it.
 // random is a fresh word nobody knows.
-type check func(c net.Conn, a Access, random string) error
+type check func(c net.Conn, a Access, random string, dial func() (net.Conn, error)) error
 
 var refusals = map[string][3]check{
 	"postgres":   {postgresNoSignIn, postgresWrongPassword, postgresRules},
@@ -90,17 +90,31 @@ func CheckRefused(ctx context.Context, dial Dialer, a Access) error {
 			return err
 		}
 		if err := func() error {
-			conn, err := dial(ctx, "tcp", a.Addr)
-			if err != nil {
-				return fmt.Errorf("%w: it cannot be reached", errUnclear)
+			var opened []net.Conn
+			defer func() {
+				for _, c := range opened {
+					c.Close()
+				}
+			}()
+			// Every connection ends with the checks.
+			again := func() (net.Conn, error) {
+				conn, err := dial(ctx, "tcp", a.Addr)
+				if err != nil {
+					return nil, fmt.Errorf("%w: it cannot be reached", errUnclear)
+				}
+				opened = append(opened, conn)
+				deadline, _ := ctx.Deadline()
+				if err := conn.SetDeadline(deadline); err != nil {
+					return nil, err
+				}
+				context.AfterFunc(ctx, func() { conn.Close() })
+				return conn, nil
 			}
-			defer conn.Close()
-			deadline, _ := ctx.Deadline()
-			if err := conn.SetDeadline(deadline); err != nil {
+			conn, err := again()
+			if err != nil {
 				return err
 			}
-			defer context.AfterFunc(ctx, func() { conn.Close() })()
-			return checks[i](conn, a, base64.RawURLEncoding.EncodeToString(b[:]))
+			return checks[i](conn, a, base64.RawURLEncoding.EncodeToString(b[:]), again)
 		}(); err != nil {
 			return fmt.Errorf("%s: %w", what, err)
 		}
@@ -175,13 +189,13 @@ func pgStart(c net.Conn, a Access) (int, []byte, error) {
 	return 0, nil, errUnclear
 }
 
-func postgresNoSignIn(c net.Conn, a Access, _ string) error {
+func postgresNoSignIn(c net.Conn, a Access, _ string, _ func() (net.Conn, error)) error {
 	// Being asked for a password is the refusal: the server takes no query before it.
 	_, _, err := pgStart(c, a)
 	return err
 }
 
-func postgresWrongPassword(c net.Conn, a Access, wrong string) error {
+func postgresWrongPassword(c net.Conn, a Access, wrong string, _ func() (net.Conn, error)) error {
 	code, data, err := pgStart(c, a)
 	if err != nil || code == -1 {
 		return err
@@ -221,8 +235,19 @@ func postgresWrongPassword(c net.Conn, a Access, wrong string) error {
 
 // pgOpenRules counts the rules a client from outside could meet that do not ask for a
 // scram-sha-256 password, and all rules. Loopback and the socket are not reachable.
-const pgOpenRules = `SELECT concat(count(*) FILTER (WHERE error IS NOT NULL OR (type <> 'local' AND auth_method NOT IN ('scram-sha-256','reject')
- AND NOT coalesce(address IN ('localhost','samehost') OR (address LIKE '127.%' AND netmask LIKE '255.%') OR (address = '::1' AND netmask = 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'), false))), ' ', count(*)) FROM pg_hba_file_rules`
+// It also says whether the file was changed since the server last read it (the view shows
+// the file, the server uses what it loaded) and whether the file includes others, which this
+// cannot check the same way. pg_stat_file tells whole seconds, so a change in the second of
+// a reload counts as after it. Not in the second of the server's own start: the image writes
+// the file just before it starts the server.
+const pgOpenRules = `SELECT concat_ws(' ',
+ count(*) FILTER (WHERE error IS NOT NULL OR (type <> 'local' AND auth_method NOT IN ('scram-sha-256','reject')
+ AND NOT coalesce(address IN ('localhost','samehost') OR (address LIKE '127.%' AND netmask LIKE '255.%') OR (address = '::1' AND netmask = 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'), false))),
+ count(*),
+ (SELECT (m > t OR (m = t AND pg_conf_load_time() - pg_postmaster_start_time() > interval '1 second'))::int
+ FROM (SELECT (pg_stat_file(current_setting('hba_file'))).modification AS m, date_trunc('second', pg_conf_load_time()) AS t) x),
+ (SELECT count(*) FROM unnest(string_to_array(pg_read_file(current_setting('hba_file')), E'\n')) l WHERE l ~ '^\s*include(_dir|_if_exists)?\s'))
+ FROM pg_hba_file_rules`
 
 // pgSignIn signs in with the stored password and leaves the connection ready for a query.
 func pgSignIn(c net.Conn, a Access, random string) error {
@@ -260,7 +285,7 @@ func pgSignIn(c net.Conn, a Access, random string) error {
 	return errUnclear
 }
 
-func postgresRules(c net.Conn, a Access, random string) error {
+func postgresRules(c net.Conn, a Access, random string, _ func() (net.Conn, error)) error {
 	if err := pgSignIn(c, a, random); err != nil {
 		return err
 	}
@@ -276,12 +301,16 @@ func postgresRules(c net.Conn, a Access, random string) error {
 		case kind == 'D' && len(body) >= 6 && int(binary.BigEndian.Uint32(body[2:])) == len(body)-6:
 			answer = string(body[6:])
 		case kind == 'Z':
-			open, all, ok := strings.Cut(answer, " ")
+			f := strings.Fields(answer) // open rules, all rules, changed since the load, includes
 			switch {
-			case !ok || all == "0":
+			case len(f) != 4 || f[1] == "0":
 				return errNoList
-			case open != "0":
+			case f[0] != "0":
 				return fmt.Errorf("%w: pg_hba.conf has a rule that lets a client in without a scram-sha-256 password", ErrNotRefused)
+			case f[2] != "0":
+				return errors.New("pg_hba.conf was changed after the server last read it, so the rules in use are not known: reload the settings, then try again")
+			case f[3] != "0":
+				return errors.New("pg_hba.conf includes other files, whose rules in use cannot be checked: put the rules into it, reload the settings, then try again")
 			}
 			return nil
 		}
@@ -367,7 +396,7 @@ func redisAsk(c net.Conn, args ...string) (string, error) {
 	return line, nil
 }
 
-func redisNoSignIn(c net.Conn, _ Access, _ string) error {
+func redisNoSignIn(c net.Conn, _ Access, _ string, _ func() (net.Conn, error)) error {
 	line, err := redisAsk(c, "DBSIZE")
 	switch {
 	case err != nil:
@@ -380,7 +409,7 @@ func redisNoSignIn(c net.Conn, _ Access, _ string) error {
 	return errUnclear
 }
 
-func redisWrongPassword(c net.Conn, _ Access, wrong string) error {
+func redisWrongPassword(c net.Conn, _ Access, wrong string, _ func() (net.Conn, error)) error {
 	line, err := redisAsk(c, "AUTH", wrong)
 	switch {
 	case err != nil:
@@ -393,8 +422,10 @@ func redisWrongPassword(c net.Conn, _ Access, wrong string) error {
 	return errUnclear
 }
 
+var redisEmptyHash = fmt.Sprintf("#%x", sha256.Sum256(nil))
+
 // redisUsers signs in and reads ACL LIST: a user that is on and needs no password is a way in.
-func redisUsers(c net.Conn, a Access, _ string) error {
+func redisUsers(c net.Conn, a Access, _ string, _ func() (net.Conn, error)) error {
 	r := bufio.NewReader(io.LimitReader(c, 256<<10))
 	line := func() (string, bool) {
 		l, err := r.ReadString('\n')
@@ -427,7 +458,8 @@ func redisUsers(c net.Conn, a Access, _ string) error {
 			return errNoList
 		}
 		words := strings.Fields(string(b))
-		if slices.Contains(words, "on") && slices.Contains(words, "nopass") {
+		// "#…" is a password's hash; this one is the empty password's.
+		if slices.Contains(words, "on") && (slices.Contains(words, "nopass") || slices.Contains(words, redisEmptyHash)) {
 			return fmt.Errorf("%w: a user of its ACL needs no password", ErrNotRefused)
 		}
 	}
@@ -589,7 +621,7 @@ const (
 	mongoAuthFailed   = 18
 )
 
-func mongoNoSignIn(c net.Conn, _ Access, _ string) error {
+func mongoNoSignIn(c net.Conn, _ Access, _ string, _ func() (net.Conn, error)) error {
 	r, err := mongoAsk(c, bsonDoc("listDatabases", int32(1), "$db", "admin"))
 	switch {
 	case err != nil:
@@ -602,7 +634,7 @@ func mongoNoSignIn(c net.Conn, _ Access, _ string) error {
 	return errUnclear
 }
 
-func mongoWrongPassword(c net.Conn, a Access, wrong string) error {
+func mongoWrongPassword(c net.Conn, a Access, wrong string, _ func() (net.Conn, error)) error {
 	first := "n,,n=" + strings.NewReplacer("=", "=3D", ",", "=2C").Replace(a.User) + ",r=" + wrong[:24]
 	r, err := mongoAsk(c, bsonDoc("saslStart", int32(1), "mechanism", "SCRAM-SHA-256", "payload", []byte(first), "$db", "admin"))
 	switch {
@@ -631,7 +663,7 @@ func mongoWrongPassword(c net.Conn, a Access, wrong string) error {
 
 // mongoAuthorization signs in and asks how the server was started: without authorization
 // every client that signs in as nobody may do everything.
-func mongoAuthorization(c net.Conn, a Access, random string) error {
+func mongoAuthorization(c net.Conn, a Access, random string, _ func() (net.Conn, error)) error {
 	bare := "n=" + strings.NewReplacer("=", "=3D", ",", "=2C").Replace(a.User) + ",r=" + random[:24]
 	r, err := mongoAsk(c, bsonDoc("saslStart", int32(1), "mechanism", "SCRAM-SHA-256", "payload", []byte("n,,"+bare), "$db", "admin"))
 	if err != nil || !r.ok {
@@ -820,12 +852,15 @@ func clickhouseQuery(c net.Conn, r *chReader, query string) (string, error) {
 }
 
 // clickhouseOpenUsers counts the users that need no password and may come from elsewhere
-// than the server itself, and all users.
+// than the server itself, all users, and names them.
 const clickhouseOpenUsers = `SELECT concat(toString(countIf(has(arrayMap(t -> toString(t), auth_type), 'no_password') AND NOT (
  arrayAll(i -> i IN ('::1', '127.0.0.1', '::1/128', '127.0.0.1/32', '127.0.0.0/8'), host_ip) AND arrayAll(n -> n = 'localhost', host_names)
- AND empty(host_names_regexp) AND empty(host_names_like)))), ' ', toString(count())) FROM system.users`
+ AND empty(host_names_regexp) AND empty(host_names_like)))), '\x01', toString(count()), '\x01', arrayStringConcat(groupArray(name), '\x02')) FROM system.users`
 
-func clickhouseUsers(c net.Conn, a Access, _ string) error {
+// maxUsersTried bounds the sign-ins with an empty password.
+const maxUsersTried = 100
+
+func clickhouseUsers(c net.Conn, a Access, _ string, dial func() (net.Conn, error)) error {
 	r, refused, err := clickhouseHello(c, a.User, a.Password, a.DBName)
 	if err != nil || refused {
 		return errStoredPassword
@@ -834,22 +869,39 @@ func clickhouseUsers(c net.Conn, a Access, _ string) error {
 	if err != nil {
 		return err
 	}
-	open, all, ok := strings.Cut(answer, " ")
-	switch {
-	case !ok || all == "0":
+	f := strings.SplitN(answer, "\x01", 3)
+	if len(f) != 3 || f[1] == "0" {
 		return errNoList
-	case open != "0":
+	}
+	if f[0] != "0" {
 		return fmt.Errorf("%w: a user needs no password", ErrNotRefused)
+	}
+	names := strings.Split(f[2], "\x02")
+	if n, err := strconv.Atoi(f[1]); err != nil || n != len(names) {
+		return errNoList
+	}
+	if len(names) > maxUsersTried {
+		return fmt.Errorf("it has more than %d users, too many to check, so it stays closed", maxUsersTried)
+	}
+	// An empty password looks like any other in the list: it is tried.
+	for _, name := range names {
+		conn, err := dial()
+		if err != nil {
+			return err
+		}
+		if err := clickhouseRefuses(conn, name, "", "", "a user signs in with an empty password"); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
 // ClickHouse takes no command before a sign-in: the nearest thing is the user that every
 // server has, without a password.
-func clickhouseNoSignIn(c net.Conn, _ Access, _ string) error {
+func clickhouseNoSignIn(c net.Conn, _ Access, _ string, _ func() (net.Conn, error)) error {
 	return clickhouseRefuses(c, "default", "", "default", "the default user needs no password")
 }
 
-func clickhouseWrongPassword(c net.Conn, a Access, wrong string) error {
+func clickhouseWrongPassword(c net.Conn, a Access, wrong string, _ func() (net.Conn, error)) error {
 	return clickhouseRefuses(c, a.User, wrong, a.DBName, "it took a wrong password")
 }

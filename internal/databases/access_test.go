@@ -233,6 +233,7 @@ func TestCheckRefused(t *testing.T) {
 		on         = optsReply("enabled")
 		userOK     = "user default on sanitize-payload #abc ~* &* +@all"
 		userOff    = "user old off nopass ~* +@all"
+		userEmpty  = "user empty on " + redisEmptyHash + " ~* +@all"
 		ch516      = chException(516)
 	)
 	const open, unclear, refused = "open", "unclear", ""
@@ -241,34 +242,38 @@ func TestCheckRefused(t *testing.T) {
 		script func(net.Conn)
 		want   string
 	}{
-		"postgres asks and refuses (SCRAM)": {"postgres", fakePostgres(10, pgDenied, "0 6"), refused},
-		"postgres with md5":                 {"postgres", fakePostgres(5, pgDenied, "0 6"), open},
-		"postgres asks in cleartext":        {"postgres", fakePostgres(3, pgDenied, "0 6"), open},
-		"postgres with trust":               {"postgres", fakePostgres(0, nil, ""), open},
-		"postgres takes any SCRAM proof":    {"postgres", fakePostgres(10, auth(12, "v=x"), "0 6"), open},
-		"postgres has an open rule":         {"postgres", fakePostgres(10, pgDenied, "1 7"), open},
-		"postgres rules cannot be read":     {"postgres", fakePostgres(10, pgDenied, ""), unclear},
-		"postgres lists no rule":            {"postgres", fakePostgres(10, pgDenied, "0 0"), unclear},
-		"postgres fails for another reason": {"postgres", fakePostgres(10, pg('E', "SFATAL\x00C53300\x00Mtoo many C28\x00\x00"), "0 6"), unclear},
-		"postgres says nothing":             {"postgres", func(c net.Conn) { recv(c) }, unclear},
-		"redis with a password":             {"redis", fakeRedis("-NOAUTH Authentication required.", "-WRONGPASS invalid", []string{userOK, userOff}), refused},
-		"redis without a password":          {"redis", fakeRedis(":0", "-ERR AUTH <password> called without any password configured", nil), open},
-		"redis takes any password":          {"redis", fakeRedis("-NOAUTH Authentication required.", "+OK", nil), open},
-		"redis has a user without one":      {"redis", fakeRedis("-NOAUTH x", "-WRONGPASS x", []string{userOK, "user guest on nopass ~* +@all"}), open},
-		"redis without ACL LIST":            {"redis", fakeRedis("-NOAUTH x", "-WRONGPASS x", nil), unclear},
-		"redis is loading":                  {"redis", fakeRedis("-LOADING", "-LOADING", nil), unclear},
-		"mongodb with sign-in":              {"mongodb", fakeMongo(mongoNo, mongoWrong, on), refused},
-		"mongodb without":                   {"mongodb", fakeMongo(mongoYes, mongoWrong, on), open},
-		"mongodb takes any proof":           {"mongodb", fakeMongo(mongoNo, mongoYes, on), open},
-		"mongodb without authorization":     {"mongodb", fakeMongo(mongoNo, mongoWrong, optsReply("disabled")), open},
-		"mongodb options cannot be read":    {"mongodb", fakeMongo(mongoNo, mongoWrong, mongoNo), unclear},
-		"mongodb answers nonsense":          {"mongodb", fakeMongo([]byte{255, 255, 255, 255, 9, 0}, nil, nil), unclear},
-		"clickhouse with sign-in":           {"clickhouse", fakeClickHouse(ch516, ch516, "0 1"), refused},
-		"clickhouse open default user":      {"clickhouse", fakeClickHouse(chHello(), ch516, "0 1"), open},
-		"clickhouse takes any password":     {"clickhouse", fakeClickHouse(ch516, chHello(), "0 1"), open},
-		"clickhouse has a user without one": {"clickhouse", fakeClickHouse(ch516, ch516, "1 2"), open},
-		"clickhouse users cannot be read":   {"clickhouse", fakeClickHouse(ch516, ch516, ""), unclear},
-		"clickhouse fails otherwise":        {"clickhouse", fakeClickHouse(chException(210), chException(210), "0 1"), unclear},
+		"postgres asks and refuses (SCRAM)":  {"postgres", fakePostgres(10, pgDenied, "0 6 0 0"), refused},
+		"postgres with md5":                  {"postgres", fakePostgres(5, pgDenied, "0 6 0 0"), open},
+		"postgres asks in cleartext":         {"postgres", fakePostgres(3, pgDenied, "0 6 0 0"), open},
+		"postgres with trust":                {"postgres", fakePostgres(0, nil, ""), open},
+		"postgres takes any SCRAM proof":     {"postgres", fakePostgres(10, auth(12, "v=x"), "0 6 0 0"), open},
+		"postgres has an open rule":          {"postgres", fakePostgres(10, pgDenied, "1 7 0 0"), open},
+		"postgres rules cannot be read":      {"postgres", fakePostgres(10, pgDenied, ""), unclear},
+		"postgres changed since the load":    {"postgres", fakePostgres(10, pgDenied, "0 6 1 0"), unclear},
+		"postgres includes a file":           {"postgres", fakePostgres(10, pgDenied, "0 6 0 1"), unclear},
+		"postgres lists no rule":             {"postgres", fakePostgres(10, pgDenied, "0 0 0 0"), unclear},
+		"postgres fails for another reason":  {"postgres", fakePostgres(10, pg('E', "SFATAL\x00C53300\x00Mtoo many C28\x00\x00"), "0 6 0 0"), unclear},
+		"postgres says nothing":              {"postgres", func(c net.Conn) { recv(c) }, unclear},
+		"redis with a password":              {"redis", fakeRedis("-NOAUTH Authentication required.", "-WRONGPASS invalid", []string{userOK, userOff}), refused},
+		"redis without a password":           {"redis", fakeRedis(":0", "-ERR AUTH <password> called without any password configured", nil), open},
+		"redis takes any password":           {"redis", fakeRedis("-NOAUTH Authentication required.", "+OK", nil), open},
+		"redis has a user without one":       {"redis", fakeRedis("-NOAUTH x", "-WRONGPASS x", []string{userOK, "user guest on nopass ~* +@all"}), open},
+		"redis has an empty password":        {"redis", fakeRedis("-NOAUTH x", "-WRONGPASS x", []string{userOK, userEmpty}), open},
+		"redis without ACL LIST":             {"redis", fakeRedis("-NOAUTH x", "-WRONGPASS x", nil), unclear},
+		"redis is loading":                   {"redis", fakeRedis("-LOADING", "-LOADING", nil), unclear},
+		"mongodb with sign-in":               {"mongodb", fakeMongo(mongoNo, mongoWrong, on), refused},
+		"mongodb without":                    {"mongodb", fakeMongo(mongoYes, mongoWrong, on), open},
+		"mongodb takes any proof":            {"mongodb", fakeMongo(mongoNo, mongoYes, on), open},
+		"mongodb without authorization":      {"mongodb", fakeMongo(mongoNo, mongoWrong, optsReply("disabled")), open},
+		"mongodb options cannot be read":     {"mongodb", fakeMongo(mongoNo, mongoWrong, mongoNo), unclear},
+		"mongodb answers nonsense":           {"mongodb", fakeMongo([]byte{255, 255, 255, 255, 9, 0}, nil, nil), unclear},
+		"clickhouse with sign-in":            {"clickhouse", fakeClickHouse(ch516, ch516, "0\x011\x01app"), refused},
+		"clickhouse open default user":       {"clickhouse", fakeClickHouse(chHello(), ch516, "0\x011\x01app"), open},
+		"clickhouse takes any password":      {"clickhouse", fakeClickHouse(ch516, chHello(), "0\x011\x01app"), open},
+		"clickhouse has a user without one":  {"clickhouse", fakeClickHouse(ch516, ch516, "1\x012\x01app\x02guest"), open},
+		"clickhouse takes an empty password": {"clickhouse", fakeClickHouse(ch516, ch516, "0\x012\x01app\x02guest"), refused},
+		"clickhouse users cannot be read":    {"clickhouse", fakeClickHouse(ch516, ch516, ""), unclear},
+		"clickhouse fails otherwise":         {"clickhouse", fakeClickHouse(chException(210), chException(210), "0\x011\x01app"), unclear},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -314,7 +319,7 @@ func TestCheckRefusedIsNeverAGuess(t *testing.T) {
 // printed.
 func TestCheckRefusedNeedsTheStoredPassword(t *testing.T) {
 	var d net.Dialer
-	a := Access{Engine: "postgres", Addr: served(t, fakePostgres(10, pgDenied, "0 6")), User: "nobody", DBName: "app", Password: "another-password-0123456789"}
+	a := Access{Engine: "postgres", Addr: served(t, fakePostgres(10, pgDenied, "0 6 0 0")), User: "nobody", DBName: "app", Password: "another-password-0123456789"}
 	err := CheckRefused(context.Background(), d.DialContext, a)
 	if err == nil || !strings.Contains(err.Error(), "stored password") {
 		t.Error(err)

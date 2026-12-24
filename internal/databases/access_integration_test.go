@@ -164,7 +164,7 @@ func TestIntegrationRefusalsAndTLSClients(t *testing.T) {
 		}
 		hba := func(edit string) error {
 			t.Helper()
-			sh("cp -n $PGDATA/pg_hba.conf /tmp/hba && cp /tmp/hba $PGDATA/pg_hba.conf && " + edit + " && chown postgres:postgres $PGDATA/pg_hba.conf && psql -U app -d app -c 'select pg_reload_conf()'")
+			sh("cp -n $PGDATA/pg_hba.conf /tmp/hba && cp /tmp/hba $PGDATA/pg_hba.conf && " + edit + " && chown postgres:postgres $PGDATA/pg_hba.conf && sleep 1.1 && psql -U app -d app -c 'select pg_reload_conf()'")
 			time.Sleep(time.Second)
 			var d net.Dialer
 			return CheckRefused(context.Background(), d.DialContext, a)
@@ -180,9 +180,26 @@ func TestIntegrationRefusalsAndTLSClients(t *testing.T) {
 		if err := hba("true"); err != nil {
 			t.Fatal("restored:", err)
 		}
+		// The file says one thing and the server, not yet reloaded, another.
+		if err := hba("sed -i '1i host all boss all trust' $PGDATA/pg_hba.conf"); !errors.Is(err, ErrNotRefused) {
+			t.Fatal(err)
+		}
+		sh("cat /tmp/hba > $PGDATA/pg_hba.conf")
+		var d net.Dialer
+		if err := CheckRefused(context.Background(), d.DialContext, a); err == nil || !strings.Contains(err.Error(), "reload the settings") {
+			t.Error("removed without a reload:", err)
+		}
+		if err := hba("true"); err != nil {
+			t.Fatal("after the reload:", err)
+		}
+		if err := hba("echo 'include_if_exists more.conf' >> $PGDATA/pg_hba.conf"); err == nil || !strings.Contains(err.Error(), "includes other files") {
+			t.Error("an include:", err)
+		}
+		if err := hba("true"); err != nil {
+			t.Fatal(err)
+		}
 		unknown := a
 		unknown.User = "nobody"
-		var d net.Dialer
 		if err := CheckRefused(context.Background(), d.DialContext, unknown); err == nil {
 			t.Error("a user that does not exist passed")
 		}
@@ -224,6 +241,14 @@ func TestIntegrationRefusalsAndTLSClients(t *testing.T) {
 		var d net.Dialer
 		if err := CheckRefused(context.Background(), d.DialContext, Access{Engine: "redis", Addr: addr, Password: pw}); !errors.Is(err, ErrNotRefused) {
 			t.Error("a user without a password:", err)
+		}
+		for _, args := range [][]string{{"deluser", "guest"}, {"setuser", "empty", "on", ">", "+@all"}} {
+			if out, err := docker(t, append([]string{"exec", "-e", "REDISCLI_AUTH=" + pw, "sd-43d3-redis", "redis-cli", "acl"}, args...)...); err != nil {
+				t.Fatal(out, err)
+			}
+		}
+		if err := CheckRefused(context.Background(), d.DialContext, Access{Engine: "redis", Addr: addr, Password: pw}); !errors.Is(err, ErrNotRefused) {
+			t.Error("a user with an empty password:", err)
 		}
 		port := relay(t, plainTLS, addr)
 		if out, err := client(redisImage, "REDISCLI_AUTH="+pw, "redis-cli", "--tls", "--cacert", "/sd/ca.pem", "-p", port, "ping"); err != nil || out != "PONG" {
@@ -285,6 +310,18 @@ func TestIntegrationRefusalsAndTLSClients(t *testing.T) {
 		var d net.Dialer
 		if err := CheckRefused(context.Background(), d.DialContext, a); !errors.Is(err, ErrNotRefused) {
 			t.Error("a user without a password:", err)
+		}
+		if out, err := docker(t, "exec", "sd-43d3-ch", "rm", "/etc/clickhouse-server/users.d/guest.xml"); err != nil {
+			t.Fatal(out, err)
+		}
+		time.Sleep(5 * time.Second)
+		empty := strings.Replace(guest, "<no_password/>", "<password></password>", 1)
+		if out, err := docker(t, "exec", "sd-43d3-ch", "sh", "-c", "echo '"+empty+"' > /etc/clickhouse-server/users.d/guest.xml"); err != nil {
+			t.Fatal(out, err)
+		}
+		time.Sleep(5 * time.Second)
+		if err := CheckRefused(context.Background(), d.DialContext, a); !errors.Is(err, ErrNotRefused) {
+			t.Error("a user with an empty password:", err)
 		}
 		if out, err := docker(t, "exec", "sd-43d3-ch", "rm", "/etc/clickhouse-server/users.d/guest.xml"); err != nil {
 			t.Fatal(out, err)
