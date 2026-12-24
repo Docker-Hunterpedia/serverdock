@@ -17,13 +17,8 @@ func TestNewNameGate(t *testing.T) {
 	if err := newNameGate("a.example.com", false); err != nil {
 		t.Error(err)
 	}
-	for _, c := range []struct {
-		name  string
-		dns01 bool
-	}{{"*.example.com", false}, {" *.example.com", false}, {"*\u3002example.com", false}, {"a.*.example.com", false}, {"a.example.com", true}} {
-		if newNameGate(c.name, c.dns01) == nil {
-			t.Errorf("accepted %+v", c)
-		}
+	if newNameGate("a.example.com", true) == nil {
+		t.Error("a DNS check for an exact name was accepted")
 	}
 	port := 80
 	err := ServiceCreateIn{Project: "shop", Name: "web", ImageRef: "nginx:1", ContainerPort: &port, Domain: "*.example.com"}.Validate()

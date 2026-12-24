@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"slices"
 	"sort"
+	"strings"
 )
 
 // CertStatus reads present and trusted per host (D6) and describes the certificate
@@ -18,7 +20,9 @@ func CertStatus(hostNames []string) []HostStatus {
 		if c := uploadedCert(h); c != nil {
 			st.Source, leaf = SourceUpload, c.Leaf
 			st.Present = true
-		} else if cs := managedCerts(h); len(cs) > 0 && !isUploadName(h) {
+		} else if cs, covered := ownCerts(h); len(cs) == 0 {
+			st.CoveredBy = covered
+		} else if !isUploadName(h) {
 			sort.Slice(cs, func(i, j int) bool { return cs[i].NotAfter.After(cs[j].NotAfter) })
 			st.Source, leaf, st.Present = SourceManaged, cs[0], true
 			st.Trusted = trusted(h)
@@ -32,6 +36,23 @@ func CertStatus(hostNames []string) []HostStatus {
 		out = append(out, st)
 	}
 	return out
+}
+
+// ownCerts are the managed certificates that name h itself. A wildcard's certificate also
+// serves h, but a name that waits for its own would then look healthy (plan 0041): it is named
+// instead, when h has none.
+func ownCerts(h string) (own []*x509.Certificate, coveredBy string) {
+	for _, c := range managedCerts(h) {
+		if slices.ContainsFunc(c.DNSNames, func(n string) bool { return strings.EqualFold(n, h) }) {
+			own = append(own, c)
+		} else if w := wildcardOf(h); w != "" && slices.Contains(c.DNSNames, w) {
+			coveredBy = w
+		}
+	}
+	if len(own) > 0 {
+		coveredBy = ""
+	}
+	return own, coveredBy
 }
 
 // safeIssuer keeps an issuer name to letters, digits, space and a few marks, at most

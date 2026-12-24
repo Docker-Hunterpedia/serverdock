@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,8 @@ import (
 	_ "github.com/caddyserver/caddy/v2/modules/caddyhttp"
 	_ "github.com/caddyserver/caddy/v2/modules/caddyhttp/reverseproxy"
 	_ "github.com/caddyserver/caddy/v2/modules/filestorage"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 )
 
 // GracePeriod bounds how long Caddy waits for in-flight requests on shutdown
@@ -461,6 +464,21 @@ func logLevel(l string) string {
 // noCacheTag is a certificate tag no certificate in the cache has.
 const noCacheTag = "serverdock-uploaded"
 
+// panelNames are the names the panel answers to: the --panel-host names and its domain.
+func (c Config) panelNames() []string {
+	var out []string
+	if c.Panel != nil {
+		for k := range panelSet(c.Panel.Hosts) {
+			out = append(out, k)
+		}
+	}
+	if c.TLS.PanelDomain != "" && !slices.Contains(out, c.TLS.PanelDomain) {
+		out = append(out, c.TLS.PanelDomain)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // connectionPolicies is the HTTPS server's TLS connection policies. With uploaded names
 // the first policy matches exactly those names and selects only certificates tagged
 // noCacheTag: none is, so certmagic finds nothing in its cache for them and asks the
@@ -477,12 +495,44 @@ func (c Config) connectionPolicies() []m {
 			"fallback_sni": SNI, // SNI that matches no loaded certificate
 		}
 	}
+	var exact, wild []string
+	for _, u := range c.TLS.UploadedNames(panelSet(c.Panel.Hosts)) {
+		if domains.IsWildcard(u) {
+			wild = append(wild, u)
+		} else {
+			exact = append(exact, u)
+		}
+	}
 	policies := []m{}
-	if up := c.TLS.UploadedNames(panelSet(c.Panel.Hosts)); len(up) > 0 {
+	uploads := func(names []string) {
 		p := base()
-		p["match"] = m{"sni": up}
+		p["match"] = m{"sni": names}
 		p["certificate_selection"] = m{"any_tag": []string{noCacheTag}}
 		policies = append(policies, p)
+	}
+	if len(exact) > 0 {
+		uploads(exact)
+	}
+	if len(wild) > 0 {
+		// The SNI matcher takes wildcards: every other exact name is matched first, so it keeps
+		// its own certificate (plan 0041).
+		var others []string
+		for _, d := range c.TLS.Domains {
+			if !d.Block && !domains.IsWildcard(d.Host) && !slices.Contains(exact, d.Host) {
+				others = append(others, d.Host)
+			}
+		}
+		// The panel's names are never an uploaded wildcard's either: an app's upload must not
+		// take over (or, expired, lock) the panel.
+		others = append(others, c.panelNames()...)
+		if len(others) > 0 {
+			sort.Strings(others)
+			others = slices.Compact(others)
+			p := base()
+			p["match"] = m{"sni": others}
+			policies = append(policies, p)
+		}
+		uploads(wild)
 	}
 	return append(policies, base())
 }
