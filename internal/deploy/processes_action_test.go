@@ -87,8 +87,8 @@ func TestSetProcessesWarnsAboutTheSumOfMemory(t *testing.T) {
 		replicas, memory int
 		want             string
 	}{
-		{3, 800, "2400 MB and the server has 2048 MB"},
-		{3, 400, "2400 MB and the server has 2048 MB"}, // 1200 once, 2400 while blue-green runs two
+		{3, 800, "2400 MB, 4800 MB while a blue-green deploy"},
+		{3, 400, "1200 MB, 2400 MB while a blue-green deploy"},
 		{2, 400, ""},
 	} {
 		out, err := c.setProcesses(m{"service": "p/web", "processes": []m{worker(tc.replicas, tc.memory)}})

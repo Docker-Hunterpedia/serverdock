@@ -609,3 +609,23 @@ func TestARollbackRunsTodaysProcesses(t *testing.T) {
 		})
 	}
 }
+
+// Memory limits that add up to more than the server has are said at the check stage, with
+// both numbers, and the deploy goes on.
+func TestTheCheckStageSaysWhatTheContainersMayUse(t *testing.T) {
+	g := newRRig(t)
+	g.routes.px = &poolProxy{fakeProxy: g.px}
+	g.runner.cfg.Host = &fakeFacts{facts: dockerapi.HostFacts{MemTotal: 1 << 30, NCPU: 4}}
+	g.start(false)
+	d, job := g.deploy(g.svc, web3, func(s *Snapshot) { s.MemoryMB = 512 })
+	if s := g.wait(job); s != jobs.StateSucceeded {
+		t.Fatal(s, g.row(d))
+	}
+	var detail string
+	if err := g.st.R.QueryRow(`SELECT detail FROM deploy_stages WHERE deploy_id = ? AND stage = ?`, d, StageCheck).Scan(&detail); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(detail, "1536 MB, 3072 MB while a blue-green deploy") || !strings.Contains(detail, "1024 MB; a stop-first deploy") {
+		t.Error(detail)
+	}
+}

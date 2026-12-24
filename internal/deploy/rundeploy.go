@@ -194,6 +194,7 @@ type run struct {
 	createSent   bool   // a create was sent: candidates may exist that no id is known of
 	cands        []*member
 	failedOne    *member // the container a failure is about, nil: none in particular
+	memoryNote   string  // memoryWarning, for the check stage's detail
 	started      bool
 	failedDB     bool // a database write failed (logged once)
 	stopFirst    bool // the snapshot's strategy is stop_first (stopfirst.go)
@@ -1137,6 +1138,9 @@ func (rn *run) check(ctx context.Context) *failure {
 	if len(rep.Warnings) > 0 {
 		detail += "; " + rep.Warnings[0]
 	}
+	if rn.memoryNote != "" {
+		detail += "; " + rn.memoryNote
+	}
 	return rn.leave(ctx, StageCheck, detail)
 }
 
@@ -1224,6 +1228,7 @@ func (rn *run) checkHostLimits(ctx context.Context) *failure {
 	}
 	if w := memoryWarning(rn.snap.Replicas, rn.snap.MemoryMB, rn.snap.Processes, rn.snap.Strategy, f.MemTotal); w != "" {
 		rn.warn(w)
+		rn.memoryNote = w
 	}
 	return nil
 }

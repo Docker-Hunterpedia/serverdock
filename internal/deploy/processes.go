@@ -124,11 +124,16 @@ func memoryWarning(replicas, memoryMB int, processes []Process, strategy string,
 		return ""
 	}
 	host := hostBytes >> 20
-	switch {
-	case sum > host:
-		return fmt.Sprintf("the memory limits of the %d containers add up to %d MB and the server has %d MB", containers, sum, host)
-	case strategy != jobs.StrategyStopFirst && 2*sum > host:
-		return fmt.Sprintf("a blue-green deploy runs two versions for a while: the memory limits of their containers add up to %d MB and the server has %d MB", 2*sum, host)
+	// Limits are ceilings, not memory in use: both numbers are said, nothing is refused.
+	if strategy == jobs.StrategyStopFirst {
+		if sum > host {
+			return fmt.Sprintf("the memory limits of the %d containers add up to %d MB and the server has %d MB", containers, sum, host)
+		}
+		return ""
+	}
+	if 2*sum > host {
+		return fmt.Sprintf("the memory limits of the %d containers add up to %d MB, %d MB while a blue-green deploy runs two versions, and the server has %d MB; a stop-first deploy needs them once",
+			containers, sum, 2*sum, host)
 	}
 	return ""
 }
