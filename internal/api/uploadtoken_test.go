@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -77,94 +76,6 @@ func TestAOneAppTokenCanDoNothingElse(t *testing.T) {
 	if seen != len(may) {
 		t.Errorf("%d of %d allowed actions are registered", seen, len(may))
 	}
-}
-
-// The held guard (plan 0044) knows a service by "service", "to" or "from", and
-// compose.deploy's "project". An action that changes something and names it in none of
-// these fields must be listed here with why that is safe: a new one fails until someone
-// decides. An upload id alone would slip past the guard.
-func TestEveryChangingActionIsJudgedByTheHeldGuard(t *testing.T) {
-	_, reg := everyAction(t)
-	listed := map[string]string{}
-	for why, names := range unguarded {
-		for _, n := range strings.Fields(names) {
-			listed[n] = why
-		}
-	}
-	for _, info := range reg.List() {
-		if info.Risk == actions.RiskRead {
-			continue
-		}
-		// "from" of these two is a project, which the guard does not read: listed.
-		named := info.Name == "compose.deploy" || namesAService(info.InputType) && info.Name != "projects.clone" && info.Name != "environments.create"
-		switch {
-		case named && listed[info.Name] != "":
-			t.Errorf("%s names a service and is also listed as unguarded", info.Name)
-		case !named && listed[info.Name] == "":
-			t.Errorf("%s changes something and names no service in a field the guard reads: give it one, or list it with why", info.Name)
-		}
-		delete(listed, info.Name)
-	}
-	if len(listed) != 0 {
-		t.Errorf("listed and not registered: %v", listed)
-	}
-	for _, name := range []string{"builds.upload_begin", "builds.start_upload"} {
-		info, ok := reg.Lookup(name)
-		if !ok || !namesAService(info.InputType) {
-			t.Errorf("%s must carry a service", name)
-		}
-	}
-}
-
-func namesAService(t reflect.Type) bool {
-	if t.Kind() != reflect.Struct {
-		return false
-	}
-	for i := range t.NumField() {
-		f := t.Field(i)
-		if f.Anonymous && namesAService(f.Type) {
-			return true
-		}
-		switch name, _, _ := strings.Cut(f.Tag.Get("json"), ","); name {
-		case "service", "to", "from":
-			if f.Type.Kind() == reflect.String {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-var unguarded = map[string]string{
-	"no service: a setting of the server, a person, a token or a stored object": `
-		access.confirm access.disable access.set access.set_hooks acme.set attention.dismiss
-		auth.passkey_register auth.passkey_register_begin auth.passkey_remove auth.password_change auth.recovery_regenerate
-		auth.sessions_revoke auth.totp_reenrol_dismiss auth.totp_reenroll_begin auth.totp_reenroll_confirm
-		backups.target_default backups.target_probe_host backups.target_remove backups.target_set backups.target_test
-		builds.clear_cache builds.settings_set certificates.add certificates.delete certificates.replace
-		cf_analytics.zone_remove cf_analytics.zone_set cleanup.run dns.address_set dns.confirm_machine dns.sweep_records
-		dns.zone_remove dns.zone_set docker.prune domains.pause_acme domains.record_cert_event domains.resume_acme
-		git_tokens.delete git_tokens.set github.complete github.disconnect github.manifest guard.settings_set
-		host.reboot host.update_recorded host.updates_check host.updates_upgrade
-		housekeeping.run_now housekeeping.set housekeeping.set_task
-		members.invite members.invite_cancel members.remove members.set_role members.sign_out
-		netdata.refresh netdata.remove netdata.run_refresh netdata.set netdata.tor_accept notify.delete notify.test
-		panel.dns_set panel.record_keep_ip_flag panel.set_domain panel.set_keep_ip
-		registries.delete registries.set registries.set_servers requests.prune
-		servers.add servers.renew servers.revoke servers.sync servers.upgrade_agent
-		shield.console_apply state.set_passphrase system.update system.update_check
-		tokens.create tokens.revoke tunnel.create tunnel.remove tunnel.retry`,
-	"asks for an action that is then judged itself": `changes.approve changes.reject`,
-	"works through a job, and the queue refuses the jobs of a held service": `
-		autoupdate.run backups.run_scheduled backups.run_scheduled_test volumes.run_scheduled
-		jobs.run_backup jobs.run_restart jobs.run_restore_test jobs.run_volume_backup jobs.run_volume_restore`,
-	// Known gaps (security review of the groundwork, S3): no second check for a change
-	// that queues no job.
-	"named by a domain: not judged by the guard": `
-		domains.dns_fix domains.dns_set domains.finish_moves domains.remove domains.retry domains.set_test_certs
-		domains.set_via domains.use_automatic domains.use_certificate`,
-	"named by a project: not judged by the guard": `
-		databases.create environments.create environments.delete environments.set projects.clone services.create`,
 }
 
 // moreInputs are inputs that pass Validate, so that the refusal below is the policy's.

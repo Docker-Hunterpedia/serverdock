@@ -272,6 +272,19 @@ func TestAReturnThatDoesNotSucceed(t *testing.T) {
 			t.Fatal("revoking a session:", err)
 		}
 	})
+	// A return that ends as done and set no state must not leave the services held by a job
+	// that is over.
+	t.Run("done with no state set", func(t *testing.T) {
+		r := person(t)
+		id := returnJob(t, r)
+		r.run(t)
+		if err := r.js.Finish(ctx, id, StateSucceeded, ""); err != nil {
+			t.Fatal(err)
+		}
+		if state, _ := r.adoption(t); state != AdoptionAttention {
+			t.Fatal(state)
+		}
+	})
 	t.Run("failed", func(t *testing.T) {
 		r := person(t)
 		id := returnJob(t, r)
@@ -290,6 +303,31 @@ func TestAReturnThatDoesNotSucceed(t *testing.T) {
 			t.Fatal(state)
 		}
 	})
+}
+
+// The queued scheduled backups of the services stay: Pick refuses them while the service is
+// held, and a return that is cancelled leaves the schedule as it was.
+func TestAReturnLeavesScheduledBackupsQueued(t *testing.T) {
+	ctx := context.Background()
+	r := newAdoption(t, AdoptionAdopted)
+	r.exec(t, `UPDATE jobs SET state = 'succeeded' WHERE id = ?`, r.job)
+	var ids []int64
+	for _, kind := range []string{KindBackupScheduled, KindVolumeBackupScheduled} {
+		id, err := r.js.Enqueue(ctx, NewJob{Kind: KindRestart, LockKey: LockKey(r.web), Actor: testActor, Payload: json.RawMessage(`{}`), TimeoutS: 60})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.exec(t, `UPDATE jobs SET kind = ?, run_after = '2099-01-01T00:00:00Z' WHERE id = ?`, kind, id)
+		ids = append(ids, id)
+	}
+	if err := r.st.WriteTx(ctx, func(tx *sql.Tx) error { _, err := ReturnTx(ctx, tx, r.id, testActor, time.Now()); return err }); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if got := r.state(t, id); got != StateQueued {
+			t.Errorf("job %d: %s", id, got)
+		}
+	}
 }
 
 func TestAReturnRunsFirst(t *testing.T) {

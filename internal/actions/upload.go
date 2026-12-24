@@ -54,6 +54,10 @@ func (r *Registry) hideOthers(ctx context.Context, a Actor, res Result, err erro
 	hidden := func() (Result, error) { return Result{}, Unavailable("the answer could not be prepared") }
 	l := r.uploadLimit.Load()
 	if l == nil {
+		// Then every such call was refused, in words that name nothing.
+		if err != nil && res.Out == nil {
+			return Result{}, err
+		}
 		return hidden()
 	}
 	names, lerr := (*l).Others(ctx, a.uploadService)

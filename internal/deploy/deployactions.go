@@ -223,6 +223,8 @@ func (d *svcDeps) queueDeploy(ctx context.Context, c actions.Call, r svcRow, ima
 	switch {
 	case errors.As(err, &waits):
 		return DeployOut{}, actions.Conflict("%s", waits.Error())
+	case errors.Is(err, jobs.ErrHeld):
+		return DeployOut{}, actions.Conflict("%s", err.Error())
 	case errors.Is(err, jobs.ErrServiceDeleting):
 		return DeployOut{}, actions.Conflict("the service is being deleted")
 	case errors.Is(err, jobs.ErrDataSwitching):
@@ -385,6 +387,8 @@ func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind 
 		},
 	})
 	switch {
+	case errors.Is(err, jobs.ErrHeld):
+		return DeployOut{}, actions.Conflict("%s", err.Error())
 	case errors.Is(err, jobs.ErrServiceDeleting):
 		return DeployOut{}, actions.Conflict("the service is being deleted")
 	case errors.Is(err, jobs.ErrDataSwitching):

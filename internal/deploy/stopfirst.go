@@ -129,7 +129,7 @@ func (rn *run) findOld(ctx context.Context) (*oldVersion, *failure) {
 		}
 		return nil, &failure{code: CodeDocker, msg: "Docker could not look for the running version: " + rn.opText(err, "no answer")}
 	}
-	o := &oldVersion{port: rn.snap.ContainerPort, health: rn.snap.Health, addr: map[string]string{}, extra: map[string]bool{}}
+	o := &oldVersion{port: rn.snap.ContainerPort, health: rn.snap.gated(), addr: map[string]string{}, extra: map[string]bool{}}
 	extraAt, perr := rn.extraAddresses(ctx, rn.svc.activeDeploy)
 	if perr != nil {
 		return nil, rn.dbFailure(ctx, perr)
@@ -139,7 +139,7 @@ func (rn *run) findOld(ctx context.Context) (*oldVersion, *failure) {
 	if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT ip, snapshot_json FROM deploys WHERE id = ?`, rn.svc.activeDeploy).Scan(&ip, &raw); err == nil {
 		o.ip = ip.String
 		if s, perr := ParseSnapshot(raw); perr == nil {
-			o.port, o.health = s.ContainerPort, s.Health // what the old container was built for
+			o.port, o.health = s.ContainerPort, s.gated() // what the old container was built for
 		}
 	}
 	for _, id := range ids {
@@ -272,7 +272,7 @@ func (rn *run) trackOld(ctx context.Context) {
 // proxy could not confirm the routes.
 func (rn *run) restoreOld(f *failure) *failure {
 	// The time the previous version needs, which is its own health timeout, not the new one's.
-	timeoutS := rn.snap.Health.TimeoutS
+	timeoutS := rn.snap.gated().TimeoutS
 	if rn.old != nil && rn.old.health.TimeoutS > 0 {
 		timeoutS = rn.old.health.TimeoutS
 	}

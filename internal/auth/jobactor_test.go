@@ -536,3 +536,22 @@ func TestRefreshJobActorWebhook(t *testing.T) {
 		t.Fatal("a deleted webhook still owns its job")
 	}
 }
+
+// A token that may only upload keeps that limit into a job: what it was queued for is
+// refused if the limit does not cover it (plan 0044).
+func TestAnUploadOnlyTokensJobKeepsTheLimit(t *testing.T) {
+	r := newJobRig(t)
+	tok := r.a.createToken("write", 30)
+	id := r.queue(tokenActor(tok, actions.ScopeWrite), "t.job_run", "")
+	if _, err := r.a.st.W.Exec(`UPDATE api_tokens SET upload_only = 1 WHERE id = ?`, tok.ID); err != nil {
+		t.Fatal(err)
+	}
+	c, err := r.a.s.VerifyToken(context.Background(), tok.Token)
+	if err != nil || !c.UploadOnly || c.UploadService != 0 {
+		t.Fatalf("a request: %+v %v", c, err)
+	}
+	deniedWith(t, r.finish(id), "only upload to one app")
+	if r.runs.Load() != 0 {
+		t.Error("the job ran")
+	}
+}

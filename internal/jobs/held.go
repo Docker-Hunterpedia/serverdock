@@ -165,20 +165,20 @@ func ReturnTx(ctx context.Context, tx *sql.Tx, adoption int64, by Actor, now tim
 	if _, err := tx.ExecContext(ctx, `UPDATE adoptions SET state = 'returning', step_job_id = NULL, job_id = ? WHERE id = ?`, job, adoption); err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, state FROM jobs WHERE state IN ('queued', 'running') AND (id = ?1 OR lock_key IN
+	rows, err := tx.QueryContext(ctx, `SELECT id, state, kind FROM jobs WHERE state IN ('queued', 'running') AND (id = ?1 OR lock_key IN
 		(SELECT 'service:' || service_id FROM adoption_containers WHERE adoption_id = ?2 AND service_id IS NOT NULL)) ORDER BY id`, old.Int64, adoption)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	type found struct {
-		id    int64
-		state string
+		id          int64
+		state, kind string
 	}
 	var jobs []found
 	for rows.Next() {
 		var f found
-		if err := rows.Scan(&f.id, &f.state); err != nil {
+		if err := rows.Scan(&f.id, &f.state, &f.kind); err != nil {
 			return nil, err
 		}
 		jobs = append(jobs, f)
@@ -194,6 +194,11 @@ func ReturnTx(ctx context.Context, tx *sql.Tx, adoption int64, by Actor, now tim
 				return nil, err
 			}
 			running = append(running, f.id)
+			continue
+		}
+		// A queued scheduled backup stays: Pick refuses it while the service is held, and
+		// cancelling it would switch the schedule off until the next start.
+		if f.kind == KindBackupScheduled || f.kind == KindVolumeBackupScheduled {
 			continue
 		}
 		// One may have ended as the follower of an earlier one.
@@ -242,9 +247,10 @@ func ReturnWorkingTx(ctx context.Context, tx *sql.Tx, now time.Time) error {
 // it, however it ends: an error, a panic, the limit, a cancel while queued.
 //
 //   - adopt, leaving a working state: the adoption goes back.
-//   - adopt_return without success: attention, and the services stay held. One a person
+//   - adopt_return that ends with the adoption still returning, however it ends (one that
+//     succeeded has set returned first): attention, and the services stay held. One a person
 //     asked for that never ran gives the adoption its earlier state again.
-func endAdoptionJobTx(ctx context.Context, tx *sql.Tx, job int64, end string, now time.Time) ([]int64, error) {
+func endAdoptionJobTx(ctx context.Context, tx *sql.Tx, job int64, now time.Time) ([]int64, error) {
 	var kind, actor, payload, state string
 	var attempt int
 	var adoption int64
@@ -259,7 +265,7 @@ func endAdoptionJobTx(ctx context.Context, tx *sql.Tx, job int64, end string, no
 	switch {
 	case kind == KindAdopt && workingAdoption(state):
 		return ReturnTx(ctx, tx, adoption, Actor{}, now)
-	case kind == KindAdoptReturn && end != StateSucceeded && state == AdoptionReturning:
+	case kind == KindAdoptReturn && state == AdoptionReturning:
 		to := AdoptionAttention
 		var p ReturnPayload
 		// Never ran: still its first attempt and no start.

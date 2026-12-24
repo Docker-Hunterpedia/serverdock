@@ -162,6 +162,10 @@ func checkDatabaseDeploy(ctx context.Context, q rowQuerier, box *secretbox.Box, 
 	if err := CheckDatabaseImage(engine, snap.ImageRef); err != nil {
 		return actions.Conflict("%v", err)
 	}
+	// An entrypoint can ignore the command and the variables that are judged here.
+	if snap.Run != nil && len(snap.Run.Entrypoint) > 0 {
+		return actions.Conflict("this database has its own entrypoint in the run options, which could start it without a password, so it is not deployed: the running version stays")
+	}
 	if engine == "redis" && !redisAsksForPassword(snap.Command) {
 		return actions.Conflict("the command of this database no longer asks for a password, so it is not deployed: the running version stays. The command must hold --requirepass $(REDIS_PASSWORD)")
 	}

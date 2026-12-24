@@ -4,7 +4,10 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -76,5 +79,100 @@ func TestAScheduledJobOfAHeldService(t *testing.T) {
 	holdService(t, r.st, r.svc, "returned")
 	if _, _, skip, err := r.c.spec(context.Background(), cronJob{service: r.svc}); err != nil || !strings.Contains(skip, "given back") {
 		t.Fatalf("%q %v", skip, err)
+	}
+}
+
+// What names a project or a domain is held too.
+func TestChangesThatNameAHeldAppAnotherWay(t *testing.T) {
+	c := newCfgRig(t)
+	mustExec(t, c.st, `INSERT INTO domains(name, kind, service_id, created_at) VALUES ('a.example.com', 'app', ?, 'x')`, c.svc)
+	holdService(t, c.st, c.svc, "starting")
+	for action, in := range map[string]m{
+		"projects.clone":           {"from": "p", "to": "p2", "secrets": "copy"},
+		"services.create":          {"project": "p", "name": "more", "image_ref": "nginx:1"},
+		"environments.create":      {"project": "p", "name": "staging", "secrets": "names"},
+		"domains.remove":           {"name": "A.Example.com"},
+		"domains.retry":            {"name": "a.example.com"},
+		"domains.set_test_certs":   {"name": "a.example.com", "on": true},
+		"domains.use_automatic":    {"name": "a.example.com"},
+		"services.set_maintenance": {"service": "p/web", "on": true},
+	} {
+		_, err := c.invoke(adminActor(), action, in)
+		if err == nil || !strings.Contains(err.Error(), "adoption of shop") {
+			t.Errorf("%s: %v", action, err)
+		}
+	}
+	if n := c.rows(`SELECT count(*) FROM services`); n != 1 {
+		t.Error("a refused call made a service:", n)
+	}
+}
+
+// A returned app can be deleted, and the job of the delete runs to its end.
+func TestAReturnedAppCanBeDeleted(t *testing.T) {
+	for _, way := range []string{"services.delete", "environments.delete"} {
+		t.Run(way, func(t *testing.T) {
+			g := newRRig(t)
+			g.liveViaStore()
+			g.start(false)
+			g.services()
+			service, ref := g.svc, "p/web"
+			if way == "environments.delete" {
+				mustExec(t, g.st, `INSERT INTO projects(name, environment, environment_of, created_at) VALUES ('p-staging', 'staging', 'p', 'x')`)
+				var pid int64
+				g.st.R.QueryRow(`SELECT id FROM projects WHERE name = 'p-staging'`).Scan(&pid)
+				service, ref = addServiceTo(t, g.st, pid, "web"), "p-staging/web"
+			}
+			holdService(t, g.st, service, "returned")
+			a := g.adminSession("sess-del", time.Now().Add(time.Minute))
+			var job int64
+			if way == "services.delete" {
+				out, err := g.deleteAs(a, ref, ref)
+				if err != nil {
+					t.Fatal(err)
+				}
+				job = out.Job
+			} else {
+				res, err := g.reg.Invoke(context.Background(), a, way, []byte(`{"project":"p-staging","services":["web"]}`), actions.Options{Confirm: "p-staging"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				job = res.Out.(EnvironmentDeleteOut).Queued[0].Job
+			}
+			if s := g.wait(job); s != jobs.StateSucceeded {
+				t.Fatal(s, g.jobError(job))
+			}
+			if n := g.rows(`SELECT count(*) FROM services WHERE id = ?`, service); n != 0 {
+				t.Error("the service is still there")
+			}
+		})
+	}
+}
+
+// heldQueue answers as the job queue does when an adoption took the app between a request's
+// checks and its enqueue.
+type heldQueue struct{ DeployQueue }
+
+var takenMeanwhile = &jobs.HeldError{Adoption: 1, State: jobs.AdoptionStarting, Source: "shop"}
+
+func (heldQueue) EnqueueDeploy(context.Context, jobs.NewDeploy) (jobs.Enqueued, error) {
+	return jobs.Enqueued{}, takenMeanwhile
+}
+
+func (heldQueue) EnqueueAutoUpdateDeploy(context.Context, jobs.NewAutoUpdateDeploy) (jobs.Enqueued, error) {
+	return jobs.Enqueued{}, takenMeanwhile
+}
+
+func TestAHeldAppAtTheEnqueueIsAPlainRefusal(t *testing.T) {
+	g := newSvcRig(t, withJobs, func(d *ServiceDeps) { d.Box, d.Jobs = testBox(t, 7), heldQueue{d.Jobs} })
+	open(t, g.r)
+	g.create("shop", "web", nil)
+	_, err := g.reg.Invoke(context.Background(), adminActor(), "services.deploy", []byte(`{"service":"shop/web"}`), actions.Options{})
+	refusedWith(t, "deploy", err, "adoption of shop")
+
+	r := newAURun(t)
+	r.hk.Queue = heldQueue{}
+	out := r.run()
+	if len(out.Services) != 1 || out.Services[0].Outcome != "skipped" || !strings.Contains(out.Services[0].Detail, "adoption") {
+		t.Fatalf("%+v", out.Services)
 	}
 }

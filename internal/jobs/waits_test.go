@@ -219,3 +219,79 @@ func TestADataDeployTakesNoFollowers(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+// A new file turns a dependency round: the queued follower must not end up waiting for a
+// deploy that waits for it. The newer file wins.
+func TestASupersedeNeverClosesACircle(t *testing.T) {
+	for name, chain := range map[string]bool{"two services": false, "three services": true} {
+		t.Run(name, func(t *testing.T) {
+			w := newWaits(t) // db <- web <- app
+			ctx := context.Background()
+			behind := w.web.JobID
+			if chain {
+				behind = w.app.JobID // db now names app, which waits for web, which waits for db
+			}
+			newer := w.queue(t, w.sdb, behind)
+			if got := w.waitsOf(t, w.web.JobID); got != "" {
+				t.Fatalf("web still waits for %s", got)
+			}
+			var order []int64
+			for i := 0; i < 6; i++ {
+				got := w.picked(t)
+				for _, id := range got {
+					order = append(order, id)
+					if err := w.js.Finish(ctx, id, StateSucceeded, ""); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			for _, id := range []int64{w.web.JobID, w.app.JobID, newer.JobID} {
+				if got := w.state(t, id); got != StateSucceeded {
+					t.Errorf("job %d: %s (ran %v)", id, got, order)
+				}
+			}
+		})
+	}
+}
+
+// While a replaced job still runs, a follower of it stands for the newer deploy at once.
+func TestQueuingBehindAJobThatIsBeingReplaced(t *testing.T) {
+	w := newWaits(t)
+	ctx := context.Background()
+	w.picked(t)
+	newer := w.queue(t, w.sdb)
+	late := w.queue(t, w.service(t, "late"), w.db.JobID)
+	if got := w.waitsOf(t, late.JobID); got != itoa(newer.JobID) {
+		t.Fatalf("late waits for %s, want %d", got, newer.JobID)
+	}
+	if err := w.js.Finish(ctx, w.db.JobID, StateCancelled, ReasonSuperseded); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.state(t, late.JobID); got != StateQueued {
+		t.Fatal(got)
+	}
+}
+
+// Two applies that overlap and name each other the other way round: the order that once left
+// two deploys waiting for each other.
+func TestOverlappingAppliesDoNotWaitForEachOther(t *testing.T) {
+	w := &waits{env: newEnv(t)}
+	ctx := context.Background()
+	a, b := w.service(t, "a"), w.service(t, "b")
+	b1 := w.queue(t, b)
+	a2 := w.queue(t, a)
+	a1 := w.queue(t, a, b1.JobID)
+	b2 := w.queue(t, b, a2.JobID)
+	for range 4 {
+		for _, id := range w.picked(t) {
+			if err := w.js.Finish(ctx, id, StateSucceeded, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, id := range []int64{a1.JobID, b2.JobID} {
+		if got := w.state(t, id); got != StateSucceeded {
+			t.Errorf("job %d: %s", id, got)
+		}
+	}
+}
