@@ -129,7 +129,9 @@ func it6RestartDocker(t *testing.T, container string) {
 		cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "DOCKER_HOST=") })
 		return cmd.CombinedOutput()
 	}
-	if out, err := outer("restart", container); err != nil {
+	// Docker gives its containers 10 seconds to stop. The usual limit of a restart is 10 seconds
+	// as well: it killed that Docker halfway, which then found its old pid file and did not start.
+	if out, err := outer("restart", "-t", "60", container); err != nil {
 		t.Fatalf("docker restart %s: %v %s", container, err, out)
 	}
 	var out []byte
@@ -142,7 +144,8 @@ func it6RestartDocker(t *testing.T, container string) {
 			}
 		}
 	}
-	t.Fatalf("Docker did not come back: %v %s", err, out)
+	logs, _ := outer("logs", "--tail", "20", container)
+	t.Fatalf("Docker did not come back: %v %s\n%s", err, out, logs)
 }
 
 // Apps cannot reach each other over IPv6, by their global or link-local address, and an app of
