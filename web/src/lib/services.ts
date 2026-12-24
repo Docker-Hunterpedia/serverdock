@@ -159,7 +159,7 @@ export function attentionOf(s: Service): Attention[] {
 			out.push({ icon: 'warn', text: 'A delete did not finish. Delete the service again to finish it.' });
 			break;
 		case 'versions_kept':
-			out.push({ icon: 'warn', text: 'Two versions may be running after an unfinished stop-first deploy. ServerDock settles this by itself; try again once the service has settled.' });
+			out.push({ icon: 'warn', text: 'A deploy or an upgrade was left unfinished: two versions may be running, or a database helper could not be removed. ServerDock settles this by itself; try again once the service has settled.' });
 			break;
 		case 'database_open':
 			out.push({ icon: 'error', text: 'This database accepted a wrong password over the network: its own access rules let others in. Correct them inside the database, then deploy it again.' });
@@ -186,8 +186,10 @@ export const VERSIONS_KEPT_FRAGMENT = 'two versions of this service may be runni
 /** A refused action's message; the versions_kept refusal gets the next step added. */
 export function actionMessage(message: string): string {
 	if (!message.includes(VERSIONS_KEPT_FRAGMENT)) return message;
-	// The server ends with "try again afterwards": say it once, with the next step.
-	return `${message.replace(/[;,.]?\s*try again afterwards\.?\s*$/i, '').replace(/[.\s]+$/, '')}. Try again once the service has settled.`;
+	// An older message ends with "try again afterwards": say it once, with the next step. A newer one says its own.
+	const rest = message.replace(/[;,.]?\s*try again afterwards\.?\s*$/i, '');
+	if (/try again/i.test(rest)) return rest;
+	return `${rest.replace(/[.\s]+$/, '')}. Try again once the service has settled.`;
 }
 
 /** Maps a load error to the page's message; a 401 goes to the Signed-out screen and returns undefined. */

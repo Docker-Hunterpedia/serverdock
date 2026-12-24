@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, expireStepUp, nextCode, signIn, tabToElement, test } from './fixtures';
+import { callAction, countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, expireStepUp, nextCode, signIn, tabToElement, test, expectDialogStart } from './fixtures';
 import { attentionKind, deployFixture, deployGetFixture, mockAction, mockChecks, mockServiceDetail, mockServices, seedHistory, seedService, serviceFixture, stageRows } from './seed';
 import { startServer, type TestServer } from './server';
 
@@ -246,7 +246,7 @@ test.describe('Delete service with volumes', () => {
 		await page.getByRole('button', { name: 'Delete service' }).click();
 		const plain = dialog(page, 'Delete shop/api?');
 		await expect(plain).not.toContainText('This service has volumes');
-		await expect(plain.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(plain);
 		await expect(plain.getByRole('button', { name: 'Delete service' })).toHaveClass(/danger-confirm/);
 		await page.keyboard.press('Escape');
 		await expect(plain).toBeHidden();
