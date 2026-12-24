@@ -123,6 +123,7 @@ func (h *handlers) startHelper(ctx context.Context, a helperSpec) (string, error
 			NetworkMode:   "none", PidsLimit: policy.PidsLimit, Memory: mem, MemorySwap: mem,
 			Mounts:      []dockerapi.Mount{{Type: "volume", Source: a.volume, Target: dir}},
 			SecurityOpt: []string{"no-new-privileges:true"},
+			CapDrop:     []string{policy.NetRaw}, // as every database container (plan 0043)
 		},
 		NetworkingConfig: dockerapi.NetworkingConfig{EndpointsConfig: map[string]dockerapi.EndpointConfig{}},
 	}

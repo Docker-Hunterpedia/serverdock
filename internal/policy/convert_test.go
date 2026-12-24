@@ -17,7 +17,7 @@ func TestCheckConvert(t *testing.T) {
 			"Labels":           map[string]any{LabelManaged: "1", LabelInstance: exp.Instance, LabelConvert: "3", LabelConvertService: "7"},
 			"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{}},
 			"HostConfig": map[string]any{"RestartPolicy": map[string]any{"Name": "no"}, "LogConfig": map[string]any{"Type": "none", "Config": map[string]any{}},
-				"NetworkMode": "none", "PidsLimit": json.Number(strconv.Itoa(PidsLimit)), "Memory": mem, "MemorySwap": mem, "SecurityOpt": []any{noNewPrivileges},
+				"NetworkMode": "none", "PidsLimit": json.Number(strconv.Itoa(PidsLimit)), "Memory": mem, "MemorySwap": mem, "SecurityOpt": []any{noNewPrivileges}, "CapDrop": []any{NetRaw},
 				"Mounts": []any{map[string]any{"Type": "volume", "Source": exp.Volume, "Target": "/data"}}}}
 	}
 	check := func(m map[string]any, e ConvertExpect) error {
@@ -47,12 +47,13 @@ func TestCheckConvert(t *testing.T) {
 		"endpoint": func(m map[string]any) {
 			m["NetworkingConfig"] = map[string]any{"EndpointsConfig": map[string]any{"x": map[string]any{}}}
 		},
-		"restart":    host("RestartPolicy", map[string]any{"Name": "always"}),
-		"logs":       host("LogConfig", map[string]any{"Type": "json-file", "Config": map[string]any{}}),
-		"privileged": host("Privileged", true),
-		"ports":      host("PortBindings", map[string]any{}),
-		"no limit":   host("Memory", json.Number("0")),
-		"security":   host("SecurityOpt", []any{"seccomp=unconfined"}),
+		"restart":     host("RestartPolicy", map[string]any{"Name": "always"}),
+		"logs":        host("LogConfig", map[string]any{"Type": "json-file", "Config": map[string]any{}}),
+		"privileged":  host("Privileged", true),
+		"ports":       host("PortBindings", map[string]any{}),
+		"no limit":    host("Memory", json.Number("0")),
+		"security":    host("SecurityOpt", []any{"seccomp=unconfined"}),
+		"raw sockets": host("CapDrop", []any{}),
 		"two mounts": host("Mounts", []any{map[string]any{"Type": "volume", "Source": exp.Volume, "Target": "/data"},
 			map[string]any{"Type": "volume", "Source": "x", "Target": "/x"}}),
 		"bind":         mount("Type", "bind"),
