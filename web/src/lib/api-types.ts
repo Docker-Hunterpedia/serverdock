@@ -6018,7 +6018,7 @@ export interface components {
             unrecorded?: number;
         };
         ComposeCheckInput: {
-            /** @description compose.deploy: one for each conflict compose.check listed */
+            /** @description compose.deploy: one for each conflict compose.check listed, and one for a kept setting that offers the file when the file is wanted */
             choices?: {
                 /** @description the service's name in the file */
                 service: string;
@@ -6069,7 +6069,7 @@ export interface components {
             /** @description published ports that are not opened by themselves */
             ports: {
                 container_port: number;
-                /** @description a port to use instead, when the file's cannot be had */
+                /** @description a port to try instead, when the file's cannot be had; other programs on the server are not checked */
                 free?: number;
                 /** @description the single address the file binds it to */
                 host_ip?: string;
@@ -6096,7 +6096,7 @@ export interface components {
                     /** @description change: the file's value is taken; keep: the app's stays; conflict: choose */
                     kind: string;
                     note?: string;
-                    /** @description of a conflict: keep, file (of "service": keep leaves it out, file creates it again, empty) */
+                    /** @description keep, file: a conflict needs one of them; a kept setting that has them keeps the app's unless file is chosen (of "service": keep leaves it out, file creates it again, empty) */
                     options?: string[];
                     /** @description the values differ and are not shown */
                     secret?: boolean;
@@ -6131,7 +6131,7 @@ export interface components {
             }[];
         };
         ComposeDeployInput: {
-            /** @description compose.deploy: one for each conflict compose.check listed */
+            /** @description compose.deploy: one for each conflict compose.check listed, and one for a kept setting that offers the file when the file is wanted */
             choices?: {
                 /** @description the service's name in the file */
                 service: string;

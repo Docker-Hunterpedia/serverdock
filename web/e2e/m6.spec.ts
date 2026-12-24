@@ -204,4 +204,25 @@ test.describe('Compose stack', () => {
 		const got = await callAction<{ command: string[] }>(page, server, 'services.get', { service: 'shop/web' });
 		expect(got.command).toEqual(['nginx', '-g']);
 	});
+
+	test('a variable left out keeps the value and says so; a chosen web port does not stick to another file', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		const file = 'services:\n  app:\n    image: nginx:1.27\n    ports: ["8092:80", "9444:443"]\n    environment: [MODE]\n';
+		await callAction(page, server, 'compose.deploy', { project: 'shop', file, variables: [{ name: 'MODE', value: 'fast', secret: false }] });
+		await page.goto(`${server.baseURL}/compose`);
+		await page.getByLabel('Stack name (project)').fill('shop');
+		await page.getByLabel('Compose file').fill(file);
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('radio', { name: "Keep the app's" })).toBeChecked();
+		await expect(page.getByRole('radio', { name: 'Leave it empty' })).not.toBeChecked();
+		await expect(page.getByText('no value was given; the app keeps its own')).toBeVisible();
+		await expectNoAxeViolations(page, 'compose, a variable left out');
+		await noHorizontalScroll(page);
+		await page.getByLabel('Web port of shop/app').selectOption('443');
+		await expect(page.getByLabel('Web port of shop/app')).toHaveValue('443');
+		await page.getByLabel('Compose file').fill(file.replace('  app:', '  site:').replace('8092', '8093').replace('9444', '9445'));
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('heading', { name: 'Ready to deploy' })).toBeFocused();
+		await expect(page.getByLabel('Web port of shop/site')).toHaveValue('80');
+	});
 });

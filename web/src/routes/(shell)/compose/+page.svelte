@@ -31,11 +31,12 @@
 	// The answers to the conflicts of the last check, and the web ports chosen for services that publish several.
 	let choices: Record<string, string> = $state({});
 	let webPorts: Record<string, number> = $state({});
+	let portsOf = $state(''); // the file they were chosen for: in another one they may name nothing
 
 	onMount(() => setStepUpHandler(() => stepUp!.ask(`to deploy the stack ${project.trim()}`, 'Deploy')));
 	onDestroy(() => setStepUpHandler(undefined));
 
-	const input = () => ({ project: project.trim(), file, variables: vars.filter((v) => v.name.trim()).map((v) => ({ name: v.name.trim(), value: v.value, secret: v.secret })), web_ports: Object.entries(webPorts).map(([service, container_port]) => ({ service, container_port })) });
+	const input = () => ({ project: project.trim(), file, variables: vars.filter((v) => v.name.trim()).map((v) => ({ name: v.name.trim(), value: v.value, secret: v.secret })), web_ports: Object.entries(portsOf === file ? webPorts : {}).map(([service, container_port]) => ({ service, container_port })) });
 	const fingerprint = () => JSON.stringify({ ...input(), variables: input().variables.map((v) => [v.name, v.secret]) });
 
 	async function addVar() {
@@ -80,8 +81,8 @@
 		try {
 			check = await runAction<StackCheck>('compose.check', input());
 			checkedFor = fingerprint();
-			choices = {};
-			const asked = conflicts.length;
+			choices = Object.fromEntries(choosable.filter((c) => !c.conflict).map((c) => [c.key, 'keep']));
+			const asked = choosable.filter((c) => c.conflict).length;
 			status = check.ok ? `The file can be deployed: ${check.services.length} ${check.services.length === 1 ? 'service' : 'services'}${asked ? `, ${asked} ${asked === 1 ? 'choice' : 'choices'} to make` : ''}.` : `${check.problems.length} ${check.problems.length === 1 ? 'problem' : 'problems'} found. Nothing was changed.`;
 			await tick();
 			document.getElementById('result-title')?.focus();
@@ -97,7 +98,7 @@
 
 	async function deploy() {
 		if (busy || !check?.ok || checkedFor !== fingerprint()) return;
-		const open = conflicts.find((c) => !choices[c.key]);
+		const open = choosable.find((c) => !choices[c.key]);
 		if (open) {
 			alert = `Choose what to keep for ${open.service}, ${settingWords(open.setting)}. Nothing was changed.`;
 			await tick();
@@ -108,7 +109,7 @@
 		alert = null;
 		status = 'Deploying…';
 		try {
-			const out = await withStepUp(() => runAction<StackDeploy>('compose.deploy', { ...input(), deploy: deployNow, digest: check!.digest, choices: conflicts.map((c) => ({ service: c.service, setting: c.setting, use: choices[c.key] })) }));
+			const out = await withStepUp(() => runAction<StackDeploy>('compose.deploy', { ...input(), deploy: deployNow, digest: check!.digest, choices: choosable.map((c) => ({ service: c.service, setting: c.setting, use: choices[c.key] })) }));
 			const notes = out.services.filter((s) => s.note).map((s) => `${s.service}: ${s.note}.`);
 			listNotice.message = [`Stack ${project.trim()}: ${out.notice}`, ...notes].join(' ');
 			await goto('/services');
@@ -126,12 +127,19 @@
 		}
 	}
 	const short = (service: string) => service.slice(service.indexOf('/') + 1);
-	const conflicts = $derived(
-		(check?.services ?? []).flatMap((s) => s.changes.filter((c) => c.kind === 'conflict').map((c) => ({ key: `${short(s.service)}-${c.setting}`, service: short(s.service), setting: c.setting, options: c.options ?? [] })))
+	// What the person can decide: every conflict, and a kept setting that the file could still take.
+	const choosable = $derived(
+		(check?.services ?? []).flatMap((s) => s.changes.filter((c) => c.options?.length).map((c) => ({ key: `${short(s.service)}-${c.setting}`, service: short(s.service), setting: c.setting, options: c.options ?? [], conflict: c.kind === 'conflict' })))
 	);
 	function chooseWebPort(service: string, port: number) {
-		webPorts = { ...webPorts, [service]: port };
+		webPorts = { ...(portsOf === file ? webPorts : {}), [service]: port };
+		portsOf = file;
 		void runCheck();
+	}
+	function stateWords(s: StackCheck['services'][number]) {
+		if (s.exists) return s.changes.length ? 'exists, compared below' : 'unchanged';
+		const gone = s.changes.find((c) => c.setting === 'service');
+		return !gone ? 'created' : gone.kind === 'keep' ? 'left out' : 'was deleted';
 	}
 	const stale = $derived(check !== undefined && checkedFor !== fingerprint());
 </script>
@@ -191,7 +199,7 @@
 				{#if stale}<p><StatusIcon name="warn" /> The stack changed since this check. Check it again before deploying.</p>{/if}
 				{#if !check.ok}
 					<ul class="rows" role="list">
-						{#each check.problems as p (p.path + p.reason)}
+						{#each check.problems as p, i (i)}
 							<li><span aria-hidden="true">✕</span> <code>{p.path}</code>: {p.reason}</li>
 						{/each}
 					</ul>
@@ -200,7 +208,7 @@
 						{#each check.services as s (s.service)}
 							{@const name = short(s.service)}
 							<li>
-								<strong>{s.service}</strong> ({s.exists ? (s.changes.length ? 'exists, compared below' : 'unchanged') : 'created'}): <code>{s.image}</code>{#if s.container_port}, port {s.container_port}{/if}{#if s.public_port}, published on {s.public_port}{/if}{#if s.volumes?.length}, volumes {s.volumes.join(', ')}{/if}{#if s.env?.length}, variables {s.env.join(', ')}{/if}{#if s.command?.length}, command <code>{s.command.join(' ')}</code>{/if}{#if s.entrypoint?.length}, entrypoint <code>{s.entrypoint.join(' ')}</code>{/if}{#if s.user}, user {s.user}{/if}{#if s.working_dir}, in {s.working_dir}{/if}{#if s.init}, with an init process{/if}{#if s.shm_mb}, shared memory {s.shm_mb} MB{/if}{#if s.replicas}, {s.replicas} copies{/if}{#if s.healthcheck}, waits for the health check <code>{s.healthcheck}</code>{/if}
+								<strong>{s.service}</strong> ({stateWords(s)}): <code>{s.image}</code>{#if s.container_port}, port {s.container_port}{/if}{#if s.public_port}, published on {s.public_port}{/if}{#if s.volumes?.length}, volumes {s.volumes.join(', ')}{/if}{#if s.env?.length}, variables {s.env.join(', ')}{/if}{#if s.command?.length}, command <code>{JSON.stringify(s.command)}</code>{/if}{#if s.entrypoint?.length}, entrypoint <code>{JSON.stringify(s.entrypoint)}</code>{/if}{#if s.user}, user {s.user}{/if}{#if s.working_dir}, in {s.working_dir}{/if}{#if s.init}, with an init process{/if}{#if s.shm_mb}, shared memory {s.shm_mb} MB{/if}{#if s.replicas}, {s.replicas} copies{/if}{#if s.healthcheck}, waits for the health check <code>{s.healthcheck}</code>{/if}
 								{#if s.published && s.published.length > 1}
 									<div class="field">
 										<label for="web-{name}">Web port of {s.service}</label>
@@ -215,14 +223,14 @@
 											{@const key = `${name}-${c.setting}`}
 											<li>
 												{#snippet values()}
-													{#if c.secret}the value differs (not shown){:else if c.setting !== 'service' && c.setting !== 'source'}on the app: <code>{c.app || 'not set'}</code>, in the file: <code>{c.file || 'not set'}</code>{/if}
+													{#if c.secret}{c.note}{c.note === 'the value differs' ? ' (not shown)' : ''}{:else if c.setting !== 'service' && c.setting !== 'source'}on the app: <code>{c.app || 'not set'}</code>, in the file: <code>{c.file || 'not set'}</code>{/if}
 												{/snippet}
-												{#if c.kind === 'conflict'}
+												{#if c.options?.length}
 													<fieldset>
 														<legend>{s.service}, {settingWords(c.setting)}: choose</legend>
 														<p>{@render values()} {c.note && !c.secret ? c.note : ''}</p>
 														{#each c.options ?? [] as use (use)}
-															<label class="chk"><input type="radio" id="ch-{key}-{use}" name="ch-{key}" value={use} bind:group={choices[key]} /> {choiceWords(c.setting, use)}</label>
+															<label class="chk"><input type="radio" id="ch-{key}-{use}" name="ch-{key}" value={use} bind:group={choices[key]} /> {choiceWords(c.setting, use, c.note)}</label>
 														{/each}
 													</fieldset>
 												{:else}

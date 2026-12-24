@@ -94,7 +94,17 @@ ServerDock does not run `docker compose`. It reads the Compose file with its own
 - Running `docker compose up` by hand would start a second copy of every service that ServerDock does not manage.
 - To see everything a project runs, use `docker ps --filter 'name=^sd-<project>-'` (on the service's General tab, Runtime › Commands for the server has it ready to copy).
 
-The rules the reader enforces are in [ADR 0014](../decisions/0014-compose.md).
+### Applying a file again
+
+A second apply of a stack first compares. **Check the file** lists, for every service, each setting where the app and the file differ, and what becomes of it:
+
+- **The file's value is used** when only the file changed it since it was last applied.
+- **It stays as it is** when you changed it on the service page and the file still says what it said before.
+- **You choose** when both changed it, or when ServerDock does not know what the file said before. Nothing is applied until every such question has an answer.
+
+A variable the file uses and you do not give is listed. The app keeps its own value unless you choose to leave it empty. Secret values are never shown. A file never deletes a service, a volume or data.
+
+What a file may hold is on [the support page](../compose-support.md). The rules are in [ADR 0014](../decisions/0014-compose.md) and [ADR 0041](../decisions/0041-compose-what-wins.md).
 
 ## Next steps
 

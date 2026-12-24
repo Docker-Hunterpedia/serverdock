@@ -4304,7 +4304,7 @@
         "additionalProperties": false,
         "properties": {
           "choices": {
-            "description": "compose.deploy: one for each conflict compose.check listed",
+            "description": "compose.deploy: one for each conflict compose.check listed, and one for a kept setting that offers the file when the file is wanted",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -4448,7 +4448,7 @@
                   "type": "integer"
                 },
                 "free": {
-                  "description": "a port to use instead, when the file's cannot be had",
+                  "description": "a port to try instead, when the file's cannot be had; other programs on the server are not checked",
                   "type": "integer"
                 },
                 "host_ip": {
@@ -4526,7 +4526,7 @@
                         "type": "string"
                       },
                       "options": {
-                        "description": "of a conflict: keep, file (of \"service\": keep leaves it out, file creates it again, empty)",
+                        "description": "keep, file: a conflict needs one of them; a kept setting that has them keeps the app's unless file is chosen (of \"service\": keep leaves it out, file creates it again, empty)",
                         "items": {
                           "type": "string"
                         },
@@ -4657,7 +4657,7 @@
         "additionalProperties": false,
         "properties": {
           "choices": {
-            "description": "compose.deploy: one for each conflict compose.check listed",
+            "description": "compose.deploy: one for each conflict compose.check listed, and one for a kept setting that offers the file when the file is wanted",
             "items": {
               "additionalProperties": false,
               "properties": {

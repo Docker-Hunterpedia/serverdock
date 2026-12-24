@@ -684,11 +684,6 @@ jobs:
           fi
           grep -E '^(bench|go|web|reason|scope|docker_rc|docker_rc_reason|upgrades|upgrades_reason)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
 
-  # Docker integration tests (-tags integration): the real Docker on the runner
-  # and a local registry:2 on loopback, with the test app image built from
-  # internal/agent/dockerapi/testdata/app and pushed to it. Runs when `changes`
-  # says code changed (the bench decision, and go), so a docs-only, web-only or
-  # site/-only PR skips it; a skipped job is not a failure. Not needed by the bench jobs.
   # The Compose suite against Docker (plan 0044 B): the Compose CLI reads every accepted case as
   # ServerDock does, and six stacks applied by a real server have, by docker inspect, the command,
   # variables, mounts, limits, user and health check of their file. The cases themselves and
@@ -726,6 +721,11 @@ jobs:
           go test -tags integration -count=1 -timeout 12m -v -run '^TestIntegrationComposeSame(Reading|Effect)$' ./internal/compose ./cmd/serverdock 2>&1 | grep -v '^{' | tee compose.log
           .github/scripts/pass-check.sh compose.log TestIntegrationComposeSameReading TestIntegrationComposeSameEffect
 
+  # Docker integration tests (-tags integration): the real Docker on the runner
+  # and a local registry:2 on loopback, with the test app image built from
+  # internal/agent/dockerapi/testdata/app and pushed to it. Runs when `changes`
+  # says code changed (the bench decision, and go), so a docs-only, web-only or
+  # site/-only PR skips it; a skipped job is not a failure. Not needed by the bench jobs.
   integration:
     needs: [changes]
     if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'

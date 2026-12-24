@@ -40,7 +40,7 @@ type StackIn struct {
 	Deploy bool `json:"deploy,omitempty" doc:"compose.deploy: queue a deploy of every service once its settings are saved"`
 	// Digest and Choices carry what compose.check saw and what the person chose.
 	Digest  string   `json:"digest,omitempty" doc:"compose.deploy: the digest compose.check returned; needed when an existing stack changes, and refused when the app or the file changed since"`
-	Choices []Choice `json:"choices,omitempty" doc:"compose.deploy: one for each conflict compose.check listed"`
+	Choices []Choice `json:"choices,omitempty" doc:"compose.deploy: one for each conflict compose.check listed, and one for a kept setting that offers the file when the file is wanted"`
 	// WebPorts picks the web port of a service that publishes several.
 	WebPorts []WebPort `json:"web_ports,omitempty" doc:"of a service with several published TCP ports, the one the web address serves (default: the first, or the one chosen last time)"`
 }
