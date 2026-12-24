@@ -5497,11 +5497,27 @@
               "timezone": {
                 "type": "string"
               },
+              "undo_since": {
+                "description": "when the version last changed: what was written since is not in the volume of undo_to",
+                "type": "string"
+              },
+              "undo_to": {
+                "description": "the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back",
+                "type": "string"
+              },
+              "upgrade_to": {
+                "description": "the version databases.upgrade would move it to; left out when there is none",
+                "type": "string"
+              },
               "url": {
                 "description": "the connection string with the password left as \u003cpassword\u003e",
                 "type": "string"
               },
               "user": {
+                "type": "string"
+              },
+              "version": {
+                "description": "the major version of the data; left out when it is not known",
                 "type": "string"
               }
             },
@@ -5598,11 +5614,27 @@
                 "timezone": {
                   "type": "string"
                 },
+                "undo_since": {
+                  "description": "when the version last changed: what was written since is not in the volume of undo_to",
+                  "type": "string"
+                },
+                "undo_to": {
+                  "description": "the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back",
+                  "type": "string"
+                },
+                "upgrade_to": {
+                  "description": "the version databases.upgrade would move it to; left out when there is none",
+                  "type": "string"
+                },
                 "url": {
                   "description": "the connection string with the password left as \u003cpassword\u003e",
                   "type": "string"
                 },
                 "user": {
+                  "type": "string"
+                },
+                "version": {
+                  "description": "the major version of the data; left out when it is not known",
                   "type": "string"
                 }
               },
