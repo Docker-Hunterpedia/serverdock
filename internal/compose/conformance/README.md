@@ -10,3 +10,6 @@ Counted once, after plan 0044 step B3 (2026-12-24): `docker/awesome-compose` at 
 variable. **4 of 35 load unchanged** (gitea-postgres, nextcloud-postgres, postgresql-pgadmin,
 wordpress-mysql). Most of the others build an image or mount a folder of their repository; further
 refusals are networks of their own, `secrets`, `platform`, `stop_signal` and other restart rules.
+
+Counted again after anonymous volumes and the new notes: still 4 of 35. A second sample, the files of 29
+ready-made self-hosted apps: 3 of 29 load without variables, 4 once they are filled.

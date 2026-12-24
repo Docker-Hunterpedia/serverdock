@@ -310,6 +310,9 @@ A deploy job gets rows in `job_waits` **only for the services it names in `depen
 | `deploy.replicas` | `replicas`. On an existing service never above the panel's number; the check says so |
 | Volume names with `_` or capitals | `db_data` becomes `db-data`, with a note; two names that meet are refused |
 | `labels`, `container_name`, `logging`, `pull_policy` | **Noted, without effect.** `serverdock.*` labels stay refused |
+| A volume without a name | Named from the service and the path, the same at every apply, with a note; two names that meet are refused |
+| `hostname` equal to the service's name, `stdin_open`, `tty` | Noted, without effect. Another `hostname` is refused |
+| `restart: "no"`, `on-failure` | Noted with what really happens: ServerDock starts the service again when it ends. The note says that a one-time task belongs into the command before a deploy or a scheduled job |
 
 **Ports.** One published TCP port is the web port, as today. With several, it is the first one listed; the check shows it and the person can pick another. Every other one, UDP included, is **a suggestion with its exact address and port** that a person opens on the Ports card. `22:22` and others below 1024 are named as not possible, with a free port suggested. `app_protocol` stays accepted without effect.
 
@@ -325,7 +328,9 @@ A deploy job gets rows in `job_waits` **only for the services it names in `depen
 1. **No key can be forgotten.** The Compose schema is stored at a pinned commit (Apache-2.0 [1]). A test fails for each key without a case.
 2. **Same reading as Docker.** For each case that works, CI compares our result with `docker compose config --format json`.
 3. **Same effect, for six cases** that cover command, variables, mounts, limits, user and health check: started by us, read back with `inspect`.
-4. **Real files.** `docker/awesome-compose` (CC0 [7]) at a pinned commit: how many load unchanged, counted once, after B3.
+4. **Real files.** `docker/awesome-compose` (CC0 [7]) at a pinned commit: how many load unchanged, counted after B3.
+   - That sample: **4 of 35** without any variable. 27 of the 31 others build an image.
+   - A second sample, Compose files of 29 ready-made self-hosted apps from their own repositories, as people paste them: **3 of 29** without any variable, **4 of 29** once variables are filled. Named most: a project folder mounted (18), a variable without a value (16), `env_file` (14), a command as one string with quotes (7), a volume shared by two services (6). A network of the file's own: 4 (not built; security decides).
 
 **`docs/compose-support.md` is made from the cases.** CI fails when it is out of date, and the website shows it.
 
