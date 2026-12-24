@@ -32,6 +32,11 @@ func Open(t agentops.TargetArgs, env Env) (stream.Target, error) {
 			return nil, errors.New("local backup targets are not available here")
 		}
 		return NewLocal(t.Local.Dir, t.Local.Marker, env.CheckDir), nil
+	case agentops.TargetSFTP:
+		if env.Dial == nil {
+			return nil, errors.New("SFTP targets are not available here")
+		}
+		return NewSFTP(*t.SFTP, env.Dial(t.SFTP.AllowPrivate))
 	default:
 		if env.Dial == nil {
 			return nil, errors.New("backups to S3 are not available on this server")

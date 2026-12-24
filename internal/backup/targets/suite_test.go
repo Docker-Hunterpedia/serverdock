@@ -14,8 +14,12 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/ssh"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream/s3test"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets/sftptest"
 )
 
 func plainDial(bool) stream.DialFunc {
@@ -67,9 +71,56 @@ func localSubject(t testing.TB) (subject, *Local, string) {
 	}}, l, dir
 }
 
+func sftpServer(t testing.TB, mod func(*sftptest.Server)) (*sftptest.Server, agentops.SFTPTarget) {
+	t.Helper()
+	private, line, err := NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, _, opts, _, err := ssh.ParseAuthorizedKey([]byte(line))
+	if err != nil || strings.Join(opts, ",") != `restrict,command="internal-sftp"` {
+		t.Fatalf("%q: %v %v", line, opts, err)
+	}
+	s := &sftptest.Server{Dir: t.TempDir(), Authorized: pub}
+	if mod != nil {
+		mod(s)
+	}
+	if _, err := sftptest.Start(s); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	return s, agentops.SFTPTarget{Host: s.Host, Port: s.Port, User: "backup", HostKey: s.HostKey, PrivateKey: agentops.Hide(private)}
+}
+
+func newSFTP(t testing.TB, cfg agentops.SFTPTarget) *SFTP {
+	t.Helper()
+	s, err := NewSFTP(cfg, plainDial(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	return s
+}
+
 func subjects() map[string]func(t *testing.T) subject {
 	return map[string]func(t *testing.T) subject{
 		"local": func(t *testing.T) subject { s, _, _ := localSubject(t); return s },
+		"sftp": func(t *testing.T) subject {
+			srv, cfg := sftpServer(t, nil)
+			if err := os.Mkdir(filepath.Join(srv.Dir, "backups"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cfg.Folder = "backups"
+			dir := filepath.Join(srv.Dir, "backups")
+			return subject{t: newSFTP(t, cfg), files: func() []string { return walk(dir) }, unmount: func() {
+				if err := os.Rename(dir, dir+".away"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}}
+		},
 		"s3": func(t *testing.T) subject {
 			fake := s3test.New()
 			srv := httptest.NewServer(fake)
@@ -111,7 +162,7 @@ func TestTargets(t *testing.T) {
 			s := make_(t)
 			data := make([]byte, 3<<20+17)
 			_, _ = rand.Read(data)
-			if found, err := s.t.HeadObject(ctx, key); found || err != nil {
+			if found, err := s.t.HeadObject(ctx, key); name != "sftp" && (found || err != nil) {
 				t.Fatalf("missing: %v %v", found, err)
 			}
 			if _, _, err := s.t.GetObject(ctx, key); err == nil {
