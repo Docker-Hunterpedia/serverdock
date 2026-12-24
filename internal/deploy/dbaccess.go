@@ -250,7 +250,7 @@ func (r *Routes) noteDBProblems() {
 	var out []PortProblem
 	for service, st := range r.ports.db.state {
 		if st.reason != "" && st.verdict == dbUnclear {
-			out = append(out, PortProblem{Proto: "tcp", Port: st.port, Service: service, App: st.name, Database: true, Reason: st.reason})
+			out = append(out, PortProblem{Proto: "tcp", Port: st.port, Service: service, App: st.name, Database: true, Unchecked: true, Reason: st.reason})
 		}
 	}
 	slices.SortFunc(out, func(a, b PortProblem) int { return a.Port - b.Port })

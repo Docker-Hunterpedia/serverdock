@@ -28,6 +28,19 @@ func TestPortAlertsAndAttention(t *testing.T) {
 	if len(got) != 2 || got[0].Severity != "warning" || !strings.Contains(got[0].Text, "tcp port 5000 of p/web") || got[1].Code != "port_unconfirmed" || got[0].DismissKey != "" {
 		t.Errorf("%+v", got)
 	}
+	// Each line leads to the page where it can be put right.
+	links := []string{}
+	for _, a := range portAttention([]deploy.PortProblem{
+		{Proto: "tcp", Port: 5000, App: "p/web"}, {Proto: "tcp", Port: 6000, App: "p/db", Database: true},
+		{Proto: "tcp", Port: 6001, App: "p/db2", Database: true, Unchecked: true}, {Reason: "x"}, {Proto: "tcp", Port: 7000},
+	}) {
+		links = append(links, a.Code+" "+a.Link)
+	}
+	want := []string{"port_closed /services/p/web/settings#ports", "port_closed /databases/p/db#access",
+		"database_unchecked /databases/p/db2#access", "port_unconfirmed /services", "port_closed /services"}
+	if !slices.Equal(links, want) {
+		t.Errorf("%q", links)
+	}
 }
 
 // Port problems are lines of Needs attention for an admin, and for nobody else.

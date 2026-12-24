@@ -49,13 +49,19 @@ func refusalAlert(proto string, port int) alerts.Alert {
 func portAttention(problems []deploy.PortProblem) []housekeeping.AttentionOut {
 	out := []housekeeping.AttentionOut{}
 	for _, p := range problems {
-		a := housekeeping.AttentionOut{Code: "port_unconfirmed", Severity: "warning", Link: "/", Text: "A change of the public ports is not confirmed by the server. It is tried again."}
-		if p.Database {
+		a := housekeeping.AttentionOut{Code: "port_unconfirmed", Severity: "warning", Link: "/services", Text: "A change of the public ports is not confirmed by the server. It is tried again."}
+		switch {
+		case p.Unchecked:
 			a.Code, a.Text = "database_unchecked", fmt.Sprintf("Access to %s from outside is closed: it could not be checked (%s). It is checked again.", p.App, p.Reason)
-		} else if p.Port != 0 {
+			a.Link = "/databases/" + p.App + "#access"
+		case p.Port != 0:
 			of := ""
 			if p.App != "" {
 				of = " of " + p.App
+				a.Link = "/services/" + p.App + "/settings#ports"
+				if p.Database {
+					a.Link = "/databases/" + p.App + "#access"
+				}
 			}
 			a.Code, a.Text = "port_closed", fmt.Sprintf("Public %s port %d%s could not be opened: %s. Set it again to retry.", p.Proto, p.Port, of, p.Reason)
 		}

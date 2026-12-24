@@ -104,13 +104,14 @@ type portsState struct {
 
 // PortProblem is a public port that needs a person. Port 0: a change is not confirmed.
 type PortProblem struct {
-	Proto   string
-	Port    int
-	Service int64
-	App     string // "<project>/<service>"
-	Reason  string
-	// Database marks a database whose port is closed because it could not be checked.
-	Database bool
+	Proto    string
+	Port     int
+	Service  int64
+	App      string // "<project>/<service>"
+	Reason   string
+	Database bool // a database's port
+	// Unchecked: the port is closed because the database could not be checked.
+	Unchecked bool
 }
 
 // PortProblems are the ports that could not be opened, or one entry for a change the
@@ -303,7 +304,7 @@ func (r *Routes) applyForwards(ctx context.Context, list []agentops.PortForward,
 			r.ports.resend = true // tried again at the next apply
 		}
 		if (s.State == agentops.PortFailed || s.State == agentops.PortRefused) && i < len(list) {
-			p := PortProblem{Proto: s.Proto, Port: s.Port, Service: list[i].Service, Reason: s.Error}
+			p := PortProblem{Proto: s.Proto, Port: s.Port, Service: list[i].Service, Database: list[i].Mode != "", Reason: s.Error}
 			// Without the name the line still tells the port.
 			_ = r.db.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, p.Service).Scan(&p.App)
 			problems = append(problems, p)

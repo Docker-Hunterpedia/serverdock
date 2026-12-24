@@ -1177,6 +1177,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/databases.access_ca": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The certificate authority that clients of an opened database check it with. */
+        post: operations["databases.access_ca"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/databases.close_access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close a database to the outside. Open connections are cut. */
+        post: operations["databases.close_access"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/databases.create": {
         parameters: {
             query?: never;
@@ -1205,6 +1239,23 @@ export interface paths {
         put?: never;
         /** The databases created with databases.create: engine, connection details (never a password) and backup schedule. */
         post: operations["databases.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/databases.open_access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let a Postgres, Redis, MongoDB or ClickHouse database be reached from outside over TLS, from a list of addresses; also changes the port, the addresses or the names. Needs a signed-in administrator with fresh two-factor confirmation; API tokens are always denied. Run it dry first and accept its steps. */
+        post: operations["databases.open_access"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4766,7 +4817,7 @@ export interface components {
                 count?: number;
                 /** @description deploy only: deploy, redeploy or rollback */
                 deploy_kind?: string;
-                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed */
+                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, database_access_opened, database_access_closed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed */
                 kind: string;
                 /** @description deploy only: the deploy's number */
                 number?: number;
@@ -6360,6 +6411,20 @@ export interface components {
             };
             notice?: string;
         };
+        DatabasesAccessCaInput: Record<string, never>;
+        DatabasesAccessCaOutput: {
+            /** @description the certificate clients check the databases with; it holds no key */
+            pem: string;
+        };
+        DatabasesCloseAccessInput: {
+            /** @description <project>/<service> of a database */
+            service: string;
+        };
+        DatabasesCloseAccessOutput: {
+            /** @description the server confirmed that the port is closed */
+            applied: boolean;
+            notice?: string;
+        };
         DatabasesCreateInput: {
             /** @description postgres, mysql and mongodb: the database to create (default: app); a lowercase letter, then lowercase letters, digits and _ (31 at most) */
             db_name?: string;
@@ -6501,6 +6566,46 @@ export interface components {
                 version?: string;
                 warnings?: string[];
             }[];
+        };
+        DatabasesOpenAccessInput: {
+            /** @description every step of the dry run: the commands that already run with the database's password */
+            accept?: string[];
+            /** @description 1 to 50 ranges or addresses that may connect, none wider than IPv4 /16 or IPv6 /32 */
+            allow: string[];
+            /** @description 1 to 10 host names or IP addresses that clients connect to; the certificate is made for them */
+            names: string[];
+            /** @description 1024 to 65535, never a port ServerDock or SSH uses */
+            public_port: number;
+            /** @description <project>/<service> of a database */
+            service: string;
+        };
+        DatabasesOpenAccessOutput: {
+            /** @description the server confirmed the change */
+            applied: boolean;
+            notice?: string;
+            port: {
+                allow: string[];
+                container_port: number;
+                database?: {
+                    db_name?: string;
+                    engine: string;
+                    /** @description the names of its certificate; connect to one of them */
+                    names: string[];
+                    /** @description the secret variable of the database service that holds the password */
+                    password_variable: string;
+                    /** @description the connection string with the password left as <password> */
+                    url: string;
+                    user?: string;
+                } | null;
+                proto: string;
+                public: boolean;
+                public_port: number;
+                /** @description why it is not open */
+                reason?: string;
+                service: string;
+                /** @description open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked) */
+                state: string;
+            };
         };
         DatabasesPoolerGetInput: {
             /** @description <project>/<service> of the Postgres database */
@@ -10207,13 +10312,24 @@ export interface components {
             port: {
                 allow: string[];
                 container_port: number;
+                database?: {
+                    db_name?: string;
+                    engine: string;
+                    /** @description the names of its certificate; connect to one of them */
+                    names: string[];
+                    /** @description the secret variable of the database service that holds the password */
+                    password_variable: string;
+                    /** @description the connection string with the password left as <password> */
+                    url: string;
+                    user?: string;
+                } | null;
                 proto: string;
                 public: boolean;
                 public_port: number;
                 /** @description why it is not open */
                 reason?: string;
                 service: string;
-                /** @description open (the listener accepts), closed, held (closed since a state restore) or unknown (the server could not be asked) */
+                /** @description open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked) */
                 state: string;
             };
         };
@@ -10232,13 +10348,24 @@ export interface components {
             port: {
                 allow: string[];
                 container_port: number;
+                database?: {
+                    db_name?: string;
+                    engine: string;
+                    /** @description the names of its certificate; connect to one of them */
+                    names: string[];
+                    /** @description the secret variable of the database service that holds the password */
+                    password_variable: string;
+                    /** @description the connection string with the password left as <password> */
+                    url: string;
+                    user?: string;
+                } | null;
                 proto: string;
                 public: boolean;
                 public_port: number;
                 /** @description why it is not open */
                 reason?: string;
                 service: string;
-                /** @description open (the listener accepts), closed, held (closed since a state restore) or unknown (the server could not be asked) */
+                /** @description open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked) */
                 state: string;
             };
         };
@@ -10250,13 +10377,24 @@ export interface components {
             ports: {
                 allow: string[];
                 container_port: number;
+                database?: {
+                    db_name?: string;
+                    engine: string;
+                    /** @description the names of its certificate; connect to one of them */
+                    names: string[];
+                    /** @description the secret variable of the database service that holds the password */
+                    password_variable: string;
+                    /** @description the connection string with the password left as <password> */
+                    url: string;
+                    user?: string;
+                } | null;
                 proto: string;
                 public: boolean;
                 public_port: number;
                 /** @description why it is not open */
                 reason?: string;
                 service: string;
-                /** @description open (the listener accepts), closed, held (closed since a state restore) or unknown (the server could not be asked) */
+                /** @description open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked) */
                 state: string;
             }[];
         };
@@ -10281,13 +10419,24 @@ export interface components {
             port: {
                 allow: string[];
                 container_port: number;
+                database?: {
+                    db_name?: string;
+                    engine: string;
+                    /** @description the names of its certificate; connect to one of them */
+                    names: string[];
+                    /** @description the secret variable of the database service that holds the password */
+                    password_variable: string;
+                    /** @description the connection string with the password left as <password> */
+                    url: string;
+                    user?: string;
+                } | null;
                 proto: string;
                 public: boolean;
                 public_port: number;
                 /** @description why it is not open */
                 reason?: string;
                 service: string;
-                /** @description open (the listener accepts), closed, held (closed since a state restore) or unknown (the server could not be asked) */
+                /** @description open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked) */
                 state: string;
             };
         };
@@ -25473,6 +25622,240 @@ export interface operations {
             };
         };
     };
+    "databases.access_ca": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabasesAccessCaInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DatabasesAccessCaOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "databases.close_access": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabasesCloseAccessInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DatabasesCloseAccessOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "databases.create": {
         parameters: {
             query?: never;
@@ -25616,6 +25999,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["DatabasesListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "databases.open_access": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabasesOpenAccessInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DatabasesOpenAccessOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

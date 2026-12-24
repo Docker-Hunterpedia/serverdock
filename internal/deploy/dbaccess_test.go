@@ -338,7 +338,7 @@ func TestAnUncheckedDatabaseStaysClosedAndIsTriedAgain(t *testing.T) {
 	if a.target() != "" || a.rows() != 1 {
 		t.Fatal(a.target(), a.rows())
 	}
-	if p := a.r.PortProblems(); len(p) != 1 || !p[0].Database || p[0].App != "p/db" {
+	if p := a.r.PortProblems(); len(p) != 1 || !p[0].Database || !p[0].Unchecked || p[0].App != "p/db" {
 		t.Fatalf("%+v", p)
 	}
 	if l := a.list(); l[0].State != "closed" && l[0].State != "checking" {
