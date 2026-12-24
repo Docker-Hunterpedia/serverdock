@@ -419,7 +419,7 @@ func TestHelloResultOverCapIsRefused(t *testing.T) {
 		}
 		io.WriteString(st, okLine(`{"v":1,"agent":"`+strings.Repeat("a", 300)+`"}`))
 	})
-	_, err := f.s.call(context.Background(), agent.OpHello, agent.HelloArgs{HubMaxV: 1}, nil, true)
+	_, err := f.s.call(context.Background(), agent.OpHello, agent.HelloArgs{HubMaxV: 1}, nil, true, nil)
 	if !errors.Is(err, ErrAgentProtocol) {
 		t.Errorf("hello over 256 B: %v", err)
 	}

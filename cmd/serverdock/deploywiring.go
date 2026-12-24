@@ -71,7 +71,14 @@ func localOps(docker *dockerapi.Client, instance, data string, allowLoopbackRegi
 		d.Tunnel = tunnel.New(docker, instance, data, log)
 		d.Guard = guard
 	}
-	return agentops.Handlers(d)
+	ops, err := agentops.Handlers(d)
+	if err == nil {
+		// Plan 0042: once, for a volume copy that the last end of this process cut off.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		agentops.RecoverVolumeCopies(ctx, d)
+	}
+	return ops, err
 }
 
 // recordAppSubnet picks (first start) or reads (later starts) the app subnet and

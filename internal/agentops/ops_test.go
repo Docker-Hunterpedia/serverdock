@@ -70,7 +70,7 @@ func TestEveryLocalOpHasAHandlerAndNoRemoteOpDoes(t *testing.T) {
 			if has {
 				t.Errorf("%s is served with nothing to answer it", sp.Name)
 			}
-		case slices.Contains(dataOps, sp.Name):
+		case sp.Name != agent.OpVolumeOut && slices.Contains(dataOps, sp.Name):
 			// Served by volumecopy.go and internal/localops (plan 0042), not by Handlers yet.
 			if has {
 				t.Errorf("%s has a handler before its track", sp.Name)

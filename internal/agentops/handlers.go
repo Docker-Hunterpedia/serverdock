@@ -233,6 +233,7 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpTaskBegin:  h.taskBegin,
 
 		agent.OpVolumeEnsure:         h.volumeEnsure,
+		agent.OpVolumeOut:            h.volumeOut,
 		agent.OpVolumeRemove:         h.volumeRemove,
 		agent.OpProjectNetworkEnsure: h.projectNetworkEnsure,
 		agent.OpNetworkRemove:        h.networkRemove,

@@ -140,7 +140,9 @@ type OpSpec struct {
 	// security review (TestEnrolledAllowlistPinned).
 	EnrolledOK bool
 	// MaxRequest bounds the request line when the op needs more than MaxRequestLine (0: not).
-	MaxRequest       int
+	MaxRequest int
+	// Data marks an op whose handler writes raw frames before its result line (Out.Data).
+	Data             bool
 	MaxResult        int
 	MaxProgressLines int
 	Timeout          time.Duration
@@ -248,7 +250,7 @@ var opSpecs = []OpSpec{
 	{Name: OpDockerRemove, Timeout: 6 * time.Minute},
 	// Plan 0042. A Stop copy runs at most 6 hours and a running one 6 hours; the dump and load
 	// of an upgrade are bounded like a backup.
-	{Name: OpVolumeOut, Timeout: volumeStreamOpTimeout},
+	{Name: OpVolumeOut, Timeout: volumeStreamOpTimeout, Data: true},
 	{Name: OpVolumeIn, Timeout: volumeStreamOpTimeout},
 	{Name: OpDBReady, Timeout: shortOpTimeout},
 	{Name: OpDBSetPassword, Timeout: helperOpTimeout},

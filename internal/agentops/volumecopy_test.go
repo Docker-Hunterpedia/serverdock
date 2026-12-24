@@ -1,0 +1,295 @@
+package agentops_test
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+)
+
+const vcInstance = "0123456789abcdef0123456789abcdef"
+
+var (
+	vcVolume = "sd-01234567-s7-data"
+	vcApp    = strings.Repeat("a", 64)
+	vcHelper = strings.Repeat("b", 64)
+	vcImage  = "sha256:" + strings.Repeat("c", 64)
+)
+
+// volDocker is the little of Docker that a volume copy uses.
+type volDocker struct {
+	mu      sync.Mutex
+	calls   []string
+	running bool
+	archive []byte
+	stall   chan struct{} // when set, the archive hangs after its bytes until this closes
+	left    []any         // the helpers a list by label finds
+}
+
+func (f *volDocker) log(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
+
+func (f *volDocker) seen() []string { f.mu.Lock(); defer f.mu.Unlock(); return slices.Clone(f.calls) }
+
+func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/_ping" {
+		w.Header().Set("API-Version", "1.45")
+		return
+	}
+	_, p, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v"), "/")
+	reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
+	switch {
+	case p == "volumes/"+vcVolume:
+		reply(map[string]any{"Name": vcVolume, "Driver": "local", "Labels": map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: vcInstance, agentops.LabelService: "7"}})
+	case p == "images/serverdock.local/volume-helper:1/json":
+		reply(map[string]any{"Id": vcImage})
+	case p == "containers/create":
+		f.log("create")
+		w.WriteHeader(http.StatusCreated)
+		reply(map[string]any{"Id": vcHelper})
+	case p == "containers/"+vcApp+"/json":
+		f.mu.Lock()
+		running := f.running
+		f.mu.Unlock()
+		reply(map[string]any{"Id": vcApp, "Name": "/app", "State": map[string]any{"Status": "running", "Running": running},
+			"Config": map[string]any{"Labels": map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: vcInstance, agentops.LabelService: "7",
+				agentops.LabelProject: "3", agentops.LabelDeploy: "1", agentops.LabelAttempt: "1"}},
+			"Mounts": []any{map[string]any{"Type": "volume", "Name": vcVolume, "Destination": "/data"}}})
+	case p == "containers/json":
+		if strings.Contains(r.URL.Query().Get("filters"), policy.LabelVolumeCopy) {
+			reply(f.left)
+		} else {
+			reply([]any{})
+		}
+	case p == "containers/"+vcApp+"/stop":
+		f.log("stop")
+		f.mu.Lock()
+		f.running = false
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	case p == "containers/"+vcApp+"/start":
+		f.log("start")
+		f.mu.Lock()
+		f.running = true
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	case p == "containers/"+vcHelper+"/archive":
+		f.log("archive")
+		w.Header().Set("Content-Type", "application/x-tar")
+		_, _ = w.Write(f.archive)
+		if f.stall != nil {
+			w.(http.Flusher).Flush()
+			select {
+			case <-f.stall:
+			case <-r.Context().Done():
+			}
+		}
+	case p == "containers/"+vcHelper && r.Method == http.MethodDelete:
+		f.log("remove")
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		f.log("unexpected " + r.Method + " " + p)
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+// volumeRig is a hub and a local agent with the real handlers, over a pipe.
+func volumeRig(t *testing.T, f *volDocker) *agentops.Client {
+	t.Helper()
+	quiet := slog.New(slog.DiscardHandler)
+	sock := filepath.Join(t.TempDir(), "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: f}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	docker := dockerapi.New(sock)
+	t.Cleanup(docker.Close)
+	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: vcInstance, CheckCreate: policy.CheckCreateAgent, Log: quiet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hubClient(t, ops)
+}
+
+func hubClient(t *testing.T, ops map[string]agent.Handler) *agentops.Client {
+	t.Helper()
+	quiet := slog.New(slog.DiscardHandler)
+	ctx, cancel := context.WithCancel(context.Background())
+	h := hub.New(ctx, quiet)
+	a, b := net.Pipe()
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = h.Attach(ctx, hub.LocalID, a, 0) })
+	wg.Go(func() {
+		_ = agent.Serve(ctx, b, agent.Config{Version: "1.0.0", Mode: agent.ModeLocal, Ops: ops}, 0, quiet)
+	})
+	t.Cleanup(func() { cancel(); wg.Wait() })
+	for range 1000 {
+		if s, ok := h.Get(hub.LocalID); ok {
+			<-s.HelloDone()
+			return agentops.NewClient(s)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no session")
+	return nil
+}
+
+func volumeTarBytes(t *testing.T, size int) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	for _, h := range []*tar.Header{{Name: "./", Typeflag: tar.TypeDir, Mode: 0o700, Uid: 999}, {Name: "./f", Typeflag: tar.TypeReg, Mode: 0o4750, Size: int64(size)}, {Name: "./dev", Typeflag: tar.TypeChar}} {
+		if err := w.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Size > 0 {
+			if _, err := w.Write(bytes.Repeat([]byte("x"), size)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func readAll(into *[]string) func(io.Reader) error {
+	return func(r io.Reader) error {
+		vt := agentops.NewVolumeTar(r, agentops.TarOptions{})
+		for {
+			h, err := vt.Next()
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			*into = append(*into, h.Name)
+		}
+	}
+}
+
+func TestVolumeOutStopsCopiesAndStarts(t *testing.T) {
+	f := &volDocker{running: true, archive: volumeTarBytes(t, 300<<10)}
+	c := volumeRig(t, f)
+	var names []string
+	res, err := c.VolumeOut(context.Background(), agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, Hold: vcApp, Grace: 1, MaxS: 60}, readAll(&names))
+	if err != nil {
+		t.Fatal(err, f.seen())
+	}
+	if res.Entries != 2 || res.Skipped != 1 || res.Bytes != 300<<10 || !slices.Equal(names, []string{"./", "./f"}) {
+		t.Fatalf("%+v %v", res, names)
+	}
+	if got := f.seen(); !slices.Equal(got, []string{"create", "stop", "archive", "start", "remove"}) {
+		t.Fatal(got)
+	}
+}
+
+func TestVolumeOutFailuresStartTheAppAgain(t *testing.T) {
+	whole := volumeTarBytes(t, 300<<10)
+	args := agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, Hold: vcApp, MaxS: 60}
+	wantStarted := func(f *volDocker, name string) {
+		t.Helper()
+		for range 500 {
+			if got := f.seen(); slices.Contains(got, "start") && slices.Contains(got, "remove") {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal(name, "the app was not started again:", f.seen())
+	}
+
+	// A stream that Docker cut off: a file changed, or could not be read.
+	f := &volDocker{running: true, archive: whole[:200<<10]}
+	var names []string
+	_, err := volumeRig(t, f).VolumeOut(context.Background(), args, readAll(&names))
+	if err == nil || !strings.Contains(err.Error(), "could not be read to its end") {
+		t.Fatal(err)
+	}
+	wantStarted(f, "cut")
+
+	// The reader of the copy gives up.
+	f = &volDocker{running: true, archive: whole}
+	boom := errors.New("the upload failed")
+	if _, err = volumeRig(t, f).VolumeOut(context.Background(), args, func(io.Reader) error { return boom }); !errors.Is(err, boom) {
+		t.Fatal(err)
+	}
+	wantStarted(f, "reader")
+
+	// The caller cancels while Docker hangs.
+	f = &volDocker{running: true, archive: whole[:100<<10], stall: make(chan struct{})}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err = volumeRig(t, f).VolumeOut(ctx, args, readAll(&names)); err == nil {
+		t.Fatal("a cancelled copy succeeded")
+	}
+	wantStarted(f, "cancel")
+
+	// The longest time is up.
+	f = &volDocker{running: true, archive: whole[:100<<10], stall: make(chan struct{})}
+	a := args
+	a.MaxS = 1
+	if _, err = volumeRig(t, f).VolumeOut(context.Background(), a, readAll(&names)); !agentops.IsCode(err, agent.CodeTimeout) {
+		t.Fatal(err)
+	}
+	wantStarted(f, "limit")
+}
+
+func TestVolumeOutRefusals(t *testing.T) {
+	f := &volDocker{running: true, archive: volumeTarBytes(t, 1)}
+	c := volumeRig(t, f)
+	ignore := func(io.Reader) error { t.Error("no data was expected"); return nil }
+	// Another service's volume name, and a volume the container does not use.
+	for _, a := range []agentops.VolumeOutArgs{
+		{Service: 8, Volume: vcVolume, MaxS: 60},
+		{Service: 7, Volume: "sd-ffffffff-s7-data", MaxS: 60},
+		{Service: 7, Volume: vcVolume + "x", Hold: vcApp, MaxS: 60},
+	} {
+		if _, err := c.VolumeOut(context.Background(), a, ignore); err == nil {
+			t.Error(a, "passed")
+		}
+	}
+	if got := f.seen(); slices.Contains(got, "stop") || slices.Contains(got, "create") {
+		t.Fatal(got)
+	}
+}
+
+// An agent that ended during a copy starts the app it had stopped, and removes the helper.
+func TestRecoverVolumeCopies(t *testing.T) {
+	f := &volDocker{left: []any{map[string]any{"Id": vcHelper, "State": "created",
+		"Labels": map[string]string{agentops.LabelInstance: vcInstance, policy.LabelVolumeCopy: vcApp}}}}
+	sock := filepath.Join(t.TempDir(), "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: f}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+	docker := dockerapi.New(sock)
+	defer docker.Close()
+	agentops.RecoverVolumeCopies(context.Background(), agentops.Deps{Docker: docker, Instance: vcInstance, Log: slog.New(slog.DiscardHandler)})
+	if got := f.seen(); !slices.Equal(got, []string{"start", "remove"}) {
+		t.Fatal(got)
+	}
+}

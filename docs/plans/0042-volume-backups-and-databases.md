@@ -194,6 +194,8 @@ The user's name of a volume (`data`) never changes. **What changes at a switch i
 - **Limits on the stream, fixed in step 0:** a frame is at most 64 KiB, checked before memory is taken, on both sides. The panel refuses sparse entries. Limits count logical bytes as well as bytes received. The frame reader and the tar reader have fuzz targets. Otherwise a hostile server could claim a 4 GiB frame or an entry of exabytes and take the panel down.
 - **Kept:** contents, owners by number, modes, times, symlinks, hard links. **Skipped and counted:** devices and sockets. **Not kept, said in the guide:** ACLs, most extended attributes; sparse files are written out in full.
 
+**B1 result** (Docker 25.0.5 and 29.10.1): the empty image and the never-started helper work; the app's inspect, exec, stop and start are not delayed, but an inspect of the helper waits until its archive is read, so nothing inspects it meanwhile. A file that cannot be read, or grows while it is read, cuts the archive off before its end mark, so the copy fails. A directory that cannot be read is left out without any sign (the size comparison below is what catches it). The root directory's owner and mode, setuid bits and links that point above the volume survive only when the archive is put at `/` with the names under `sd-volume-<random>/`: a put at the mount path loses the first two and refuses such a link (B4 uses the former). Sockets are not in Docker's archive. A sender that cannot complete the data writes the frame length `0xfffffffe` and then its result line.
+
 ### Rules for Docker's archive endpoint
 
 ServerDock accepts Docker 25 and later, where three known flaws exist. Each rule closes one [5][6][7]:

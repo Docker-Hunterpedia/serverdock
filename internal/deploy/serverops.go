@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -240,10 +241,28 @@ type localCaller struct {
 }
 
 func (l localCaller) Call(ctx context.Context, op string, args any, onLine func(agent.Line)) (json.RawMessage, error) {
+	s, err := l.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.Call(ctx, op, args, onLine)
+}
+
+// CallData runs a data op on the local agent (agentops.DataCaller).
+func (l localCaller) CallData(ctx context.Context, op string, args any, read func(data *bufio.Reader, result func() (json.RawMessage, error)) error) error {
+	s, err := l.session(ctx)
+	if err != nil {
+		return err
+	}
+	return s.CallData(ctx, op, args, read)
+}
+
+// session is the local agent's, waiting up to l.wait for it to attach.
+func (l localCaller) session(ctx context.Context) (*hub.Session, error) {
 	steps := int(l.wait / (10 * time.Millisecond))
 	for i := 0; ; i++ {
 		if s, ok := l.h.Get(hub.LocalID); ok {
-			return s.Call(ctx, op, args, onLine)
+			return s, nil
 		}
 		if i >= steps {
 			return nil, ErrAgentDown

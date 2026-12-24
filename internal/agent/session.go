@@ -361,6 +361,30 @@ type Out struct {
 // ErrOutLimit is returned by Out when a line would break the protocol caps.
 var ErrOutLimit = errors.New("agent: progress line over the op's limits")
 
+// DataWriteTimeout is the write limit of an op's raw data: above the limit of one part of an
+// upload (5 minutes), since the hub reads no faster than the target takes it.
+const DataWriteTimeout = 6 * time.Minute
+
+// Data is where the handler of a data op writes its frames; no progress line may be sent
+// between them.
+func (o *Out) Data() (io.Writer, error) {
+	if !o.spec.Data {
+		return nil, ErrOutLimit
+	}
+	return dataWriter{o}, nil
+}
+
+type dataWriter struct{ o *Out }
+
+func (d dataWriter) Write(p []byte) (int, error) {
+	_ = d.o.st.SetWriteDeadline(time.Now().Add(DataWriteTimeout))
+	n, err := d.o.st.Write(p)
+	if err != nil {
+		d.o.cancel()
+	}
+	return n, err
+}
+
 // Progress sends one progress line (at most MaxProgressLine bytes, at most the
 // op's MaxProgressLines lines).
 func (o *Out) Progress(p any) error {

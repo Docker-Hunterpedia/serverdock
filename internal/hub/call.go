@@ -37,14 +37,29 @@ func (s *Session) Call(ctx context.Context, op string, args any, onLine func(age
 	if op == agent.OpHello {
 		return nil, errors.New("hub: hello is run once by the session itself")
 	}
-	return s.call(ctx, op, args, onLine, false)
+	return s.call(ctx, op, args, onLine, false, nil)
+}
+
+// DataFunc reads the raw data an op sends before its result line, from data, exactly up to its
+// end, and then takes the result. It calls result once: the payload, or why the op failed.
+type DataFunc = func(data *bufio.Reader, result func() (json.RawMessage, error)) error
+
+// CallData runs a data op (OpSpec.Data). Nothing the data says counts before result answered
+// without an error. When read returns early with an error the stream is closed, which ends the
+// op on the agent.
+func (s *Session) CallData(ctx context.Context, op string, args any, read DataFunc) error {
+	if spec, ok := s.specFor(op); !ok || !spec.Data || read == nil {
+		return ErrUnknownOp
+	}
+	_, err := s.call(ctx, op, args, nil, false, read)
+	return err
 }
 
 // ErrOpTimeout is returned when an op ran past its own timeout (as opposed to
 // the caller's context ending).
 var ErrOpTimeout = errors.New("hub: the operation timed out")
 
-func (s *Session) call(ctx context.Context, op string, args any, onLine func(agent.Line), quiet bool) (json.RawMessage, error) {
+func (s *Session) call(ctx context.Context, op string, args any, onLine func(agent.Line), quiet bool, read DataFunc) (json.RawMessage, error) {
 	spec, ok := s.specFor(op)
 	if !ok {
 		return nil, ErrUnknownOp
@@ -79,6 +94,9 @@ func (s *Session) call(ctx context.Context, op string, args any, onLine func(age
 		return nil, err
 	}
 	defer st.Close()
+	if spec.Data && read == nil { // after openStream: what may not be called at all says that first
+		return nil, errors.New("hub: this op sends data: use CallData")
+	}
 	if spec.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeoutCause(ctx, spec.Timeout, ErrOpTimeout)
@@ -94,7 +112,20 @@ func (s *Session) call(ctx context.Context, op string, args any, onLine func(age
 	if _, err := st.Write(req); err != nil {
 		return nil, ctxOr(ctx, err)
 	}
-	raw, err := s.readResult(ctx, st, spec, onLine)
+	br := bufio.NewReaderSize(st, 4096)
+	var raw json.RawMessage
+	if read == nil {
+		raw, err = s.readResult(ctx, st, br, spec, onLine)
+	} else {
+		var answered bool
+		err = read(br, func() (json.RawMessage, error) {
+			answered = true
+			return s.readResult(ctx, st, br, spec, onLine)
+		})
+		if err == nil && !answered {
+			err = protoErr("the data was not followed to its result")
+		}
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)
@@ -114,8 +145,7 @@ func ctxOr(ctx context.Context, err error) error {
 	return err
 }
 
-func (s *Session) readResult(ctx context.Context, st *stream, spec agent.OpSpec, onLine func(agent.Line)) (json.RawMessage, error) {
-	br := bufio.NewReaderSize(st, 4096)
+func (s *Session) readResult(ctx context.Context, st *stream, br *bufio.Reader, spec agent.OpSpec, onLine func(agent.Line)) (json.RawMessage, error) {
 	limit := spec.MaxLineBytes()
 	var total, progress int
 	for {

@@ -1,0 +1,318 @@
+package agentops
+
+import (
+	"archive/tar"
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+)
+
+// Volume copies (plan 0042): the volume is read through the archive endpoint of a helper
+// container that is never started, and its tar goes to the control plane in frames.
+
+const (
+	volumeHelperRepo = "serverdock.local/volume-helper"
+	volumeHelperTag  = "1"
+	heldNone         = "none"
+	// copyCleanupBound bounds the app's start and the helper's removal, which run whatever
+	// happened to the copy.
+	copyCleanupBound = 2 * time.Minute
+
+	msgCopyCutOff = "the volume could not be read to its end: a file changed while it was read, or could not be read"
+)
+
+// helperImage is the image of a volume copy's helper: an empty one imported here, so that no
+// foreign file system is involved, or fallback when that cannot be made.
+func (h *handlers) helperImage(ctx context.Context, fallback string) (string, error) {
+	ref := volumeHelperRepo + ":" + volumeHelperTag
+	info, err := h.Docker.ImageInspect(ctx, ref)
+	if errors.Is(err, dockerapi.ErrNotFound) {
+		if err = h.Docker.ImageImportEmpty(ctx, volumeHelperRepo, volumeHelperTag); err == nil {
+			info, err = h.Docker.ImageInspect(ctx, ref)
+		}
+	}
+	if err == nil && len(info.Volumes) == 0 {
+		return info.ID, nil
+	}
+	if fallback != "" {
+		return fallback, nil
+	}
+	if err == nil {
+		err = errors.New("the helper image's name is taken by another image")
+	}
+	return "", err
+}
+
+// volumeHelper creates the never-started container through which the volume is reached. It
+// returns the container and where the volume is mounted in it.
+func (h *handlers) volumeHelper(ctx context.Context, service int64, volume, fallback, held string, readOnly bool) (id, target string, err error) {
+	img, err := h.helperImage(ctx, fallback)
+	if err != nil {
+		return "", "", err
+	}
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", "", err
+	}
+	nonce := hex.EncodeToString(b[:])
+	target = "/sd-volume-" + nonce
+	spec := dockerapi.CreateSpec{
+		Image:  img,
+		Cmd:    []string{policy.VolumeHelperCmd},
+		Labels: map[string]string{LabelManaged: "1", LabelInstance: h.Instance, policy.LabelVolumeCopy: held},
+		HostConfig: dockerapi.HostConfig{
+			RestartPolicy: dockerapi.RestartPolicy{Name: "no"},
+			LogConfig:     dockerapi.LogConfig{Type: "none", Config: map[string]string{}},
+			NetworkMode:   "none", PidsLimit: policy.PidsLimit,
+			Mounts:      []dockerapi.Mount{{Type: "volume", Source: volume, Target: target, ReadOnly: readOnly, VolumeOptions: &dockerapi.VolumeOptions{NoCopy: true}}},
+			SecurityOpt: []string{"no-new-privileges:true"},
+		},
+		NetworkingConfig: dockerapi.NetworkingConfig{EndpointsConfig: map[string]dockerapi.EndpointConfig{}},
+	}
+	exp := policy.VolumeHelperExpect{Instance: h.Instance, ImageID: img, Volume: volume, Target: target, Held: held, ReadOnly: readOnly}
+	id, err = h.Docker.ContainerCreate(ctx, "sd-"+h.Instance[:8]+"-volume-copy-s"+strconv.FormatInt(service, 10)+"-"+nonce, spec, func(body []byte) error {
+		return policy.CheckVolumeHelper(body, exp)
+	})
+	return id, target, err
+}
+
+// holdTarget is the container to stop for a copy: the service's own, with this volume. A
+// stopped one is not held, so that the copy does not start what someone stopped.
+func (h *handlers) holdTarget(ctx context.Context, op, id string, service int64, volume string) (*dockerapi.ContainerInfo, error) {
+	info, err := h.owned(ctx, op, id)
+	if err != nil {
+		return nil, err
+	}
+	if info.Labels[LabelService] != strconv.FormatInt(service, 10) ||
+		!slices.ContainsFunc(info.Mounts, func(m dockerapi.ContainerMount) bool { return m.Name == volume }) {
+		return nil, opErr(agent.CodeConflict, "the container to stop does not use this volume")
+	}
+	if !info.State.Running && !info.State.Restarting {
+		return nil, nil
+	}
+	return &info, nil
+}
+
+// startHeld starts the container that was stopped for a copy.
+func (h *handlers) startHeld(ctx context.Context, info dockerapi.ContainerInfo) error {
+	if err := h.noHelper(ctx, agent.OpVolumeOut, info); err != nil {
+		return err
+	}
+	if err := h.Docker.ContainerStart(ctx, info.ID); err != nil && !errors.Is(err, dockerapi.ErrNotModified) {
+		return err
+	}
+	return nil
+}
+
+func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+	var a VolumeOutArgs
+	if err := decode(raw, &a); err != nil {
+		return nil, err
+	}
+	if err := a.Check(); err != nil {
+		return nil, opErr(agent.CodeInvalid, "%v", err)
+	}
+	if err := h.checkVolumeName(VolumeArgs{Name: a.Volume, Service: a.Service}); err != nil {
+		return nil, err
+	}
+	v, err := h.Docker.VolumeInspect(ctx, a.Volume)
+	if err != nil {
+		return nil, h.fail(ctx, agent.OpVolumeOut, err)
+	}
+	if err := h.checkOurVolume(v, a.Service); err != nil {
+		return nil, err
+	}
+	data, err := out.Data()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(a.MaxS)*time.Second)
+	defer cancel()
+	var hold *dockerapi.ContainerInfo
+	if a.Hold != "" {
+		if hold, err = h.holdTarget(ctx, agent.OpVolumeOut, a.Hold, a.Service, a.Volume); err != nil {
+			return nil, err
+		}
+	}
+	held := heldNone
+	if hold != nil {
+		held = hold.ID
+	}
+	helper, target, err := h.volumeHelper(ctx, a.Service, a.Volume, a.Image, held, true)
+	if err != nil {
+		return nil, h.fail(ctx, agent.OpVolumeOut, err)
+	}
+
+	// The app comes back when the copy is read, and at once when the op is cancelled, the
+	// connection is lost or the time is up, even while a write to the hub still hangs. The
+	// helper stays while the app could not be started: an agent that starts again tries then.
+	var once sync.Once
+	var stopped time.Time
+	var holdMS int64
+	started := true
+	restart := func() {
+		once.Do(func() {
+			if hold == nil {
+				return
+			}
+			cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), copyCleanupBound)
+			defer ccancel()
+			if err := h.startHeld(cctx, *hold); err != nil {
+				started = false
+				h.Log.Error("the app could not be started again after its volume was copied", "id", hold.ID[:12], "err", opLogText(cctx, err))
+			}
+			holdMS = time.Since(stopped).Milliseconds()
+		})
+	}
+	defer func() {
+		restart()
+		if !started {
+			return
+		}
+		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), copyCleanupBound)
+		defer ccancel()
+		if err := h.Docker.ContainerRemove(cctx, helper); err != nil {
+			h.Log.Warn("a volume copy's helper could not be removed", "id", helper[:12], "err", opLogText(cctx, err))
+		}
+	}()
+	if hold != nil {
+		stopped = time.Now()
+		if err := h.Docker.Stop(ctx, hold.ID, a.Grace); err != nil {
+			return nil, h.fail(ctx, agent.OpVolumeOut, err)
+		}
+		release := context.AfterFunc(ctx, restart)
+		defer release()
+	}
+
+	fw := NewFrameWriter(data)
+	res, err := h.copyOut(ctx, helper, target, fw)
+	if err != nil {
+		_ = fw.Abort()
+		return nil, err
+	}
+	restart()
+	res.HoldMS = holdMS
+	if err := fw.Close(); err != nil {
+		return nil, opErr(agent.CodeCancelled, "the copy could not be sent")
+	}
+	return res, nil
+}
+
+// copyOut reads the helper's volume and writes its tar, checked and written again, to w.
+func (h *handlers) copyOut(ctx context.Context, helper, target string, w io.Writer) (VolumeStreamResult, error) {
+	var res VolumeStreamResult
+	failed := func(err error) (VolumeStreamResult, error) {
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			return res, opErr(agent.CodeTimeout, "the copy took longer than its limit")
+		case ctx.Err() != nil:
+			return res, opErr(agent.CodeCancelled, "cancelled")
+		case errors.Is(err, ErrTarTooLarge):
+			return res, opErr(agent.CodeConflict, "the volume is over the size limit of a copy")
+		case errors.Is(err, ErrTarRefused):
+			return res, opErr(agent.CodeConflict, "%v", err)
+		case errors.Is(err, ErrTarTruncated), errors.Is(err, io.ErrUnexpectedEOF):
+			return res, opErr(agent.CodeDocker, msgCopyCutOff)
+		}
+		return res, h.fail(ctx, agent.OpVolumeOut, err)
+	}
+	body, err := h.Docker.ArchiveGet(ctx, helper, target+"/.")
+	if err != nil {
+		return failed(err)
+	}
+	defer body.Close()
+	bw := bufio.NewWriterSize(w, MaxFrame)
+	tw := tar.NewWriter(bw)
+	vt := NewVolumeTar(body, TarOptions{SkipDevices: true})
+	for {
+		hdr, err := vt.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return failed(err)
+		}
+		hdr.Format, hdr.Uname, hdr.Gname = tar.FormatPAX, "", ""
+		if err := tw.WriteHeader(hdr); err != nil {
+			return failed(err)
+		}
+		if _, err := io.Copy(tw, vt); err != nil {
+			return failed(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return failed(err)
+	}
+	if err := bw.Flush(); err != nil {
+		return failed(err)
+	}
+	res.Entries, res.Bytes, res.Skipped = vt.Entries(), vt.Bytes(), vt.Skipped()
+	return res, nil
+}
+
+// RecoverVolumeCopies runs once when the agent starts: a copy that was cut off by the agent's
+// end left its helper, which names the container it had stopped. That container is started,
+// unless another running container mounts the volume or a database helper of the service
+// exists (the resync settles it then, so that an old version never starts beside a newer one).
+func RecoverVolumeCopies(ctx context.Context, d Deps) {
+	h := &handlers{Deps: d, labels: []string{LabelInstance + "=" + d.Instance}}
+	all, err := h.Docker.ContainerList(ctx, dockerapi.ListOptions{All: true, Labels: []string{h.labels[0], policy.LabelVolumeCopy}})
+	if err != nil {
+		h.Log.Warn("the helpers of volume copies could not be listed", "err", opLogText(ctx, err))
+		return
+	}
+	for _, c := range all {
+		held := c.Labels[policy.LabelVolumeCopy]
+		if c.Labels[LabelInstance] != h.Instance || held == "" { // the filter is Docker's; check anyway
+			continue
+		}
+		if held != heldNone && dockerapi.ValidFullID(held) {
+			if err := h.recoverHeld(ctx, held); err != nil {
+				h.Log.Warn("an app stopped for a volume copy was not started; the next resync looks at it", "id", held[:12], "err", opLogText(ctx, err))
+			}
+		}
+		if err := h.Docker.ContainerRemove(ctx, c.ID); err != nil {
+			h.Log.Warn("a volume copy's helper could not be removed", "id", c.ID[:12], "err", opLogText(ctx, err))
+		}
+	}
+}
+
+func (h *handlers) recoverHeld(ctx context.Context, held string) error {
+	info, err := h.owned(ctx, agent.OpVolumeOut, held)
+	if err != nil || info.State.Running || info.State.Restarting {
+		return err
+	}
+	running, err := h.Docker.ContainerList(ctx, dockerapi.ListOptions{Labels: h.labels})
+	if err != nil {
+		return err
+	}
+	for _, c := range running {
+		if c.ID == held || c.State != "running" {
+			continue
+		}
+		other, err := h.Docker.ContainerInspect(ctx, c.ID)
+		if errors.Is(err, dockerapi.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		for _, m := range other.Mounts {
+			if m.Name != "" && slices.ContainsFunc(info.Mounts, func(o dockerapi.ContainerMount) bool { return o.Name == m.Name && !o.Anonymous }) {
+				return errors.New("another running container mounts its volume")
+			}
+		}
+	}
+	return h.startHeld(ctx, info)
+}
