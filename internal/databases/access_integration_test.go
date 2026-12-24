@@ -145,7 +145,7 @@ func TestIntegrationRefusalsAndTLSClients(t *testing.T) {
 	t.Run("postgres", func(t *testing.T) {
 		env := []string{"POSTGRES_USER=app", "POSTGRES_DB=app", "POSTGRES_PASSWORD=" + pw}
 		addr := start(t, "pg", pgImage, "5432", env)
-		a := Access{Engine: "postgres", Addr: addr, User: "app", DBName: "app"}
+		a := Access{Engine: "postgres", Addr: addr, User: "app", DBName: "app", Password: pw}
 		if err := ready(t, a); err != nil {
 			t.Fatal(err)
 		}
@@ -154,6 +154,45 @@ func TestIntegrationRefusalsAndTLSClients(t *testing.T) {
 		if err := ready(t, a); !errors.Is(err, ErrNotRefused) {
 			t.Fatal("trust:", err)
 		}
+		// Ways in the two refusals cannot see (security review).
+		a.Addr = addr
+		sh := func(script string) {
+			t.Helper()
+			if out, err := docker(t, "exec", "sd-43d3-pg", "sh", "-c", script); err != nil {
+				t.Fatal(script, out, err)
+			}
+		}
+		hba := func(edit string) error {
+			t.Helper()
+			sh("cp -n $PGDATA/pg_hba.conf /tmp/hba && cp /tmp/hba $PGDATA/pg_hba.conf && " + edit + " && chown postgres:postgres $PGDATA/pg_hba.conf && psql -U app -d app -c 'select pg_reload_conf()'")
+			time.Sleep(time.Second)
+			var d net.Dialer
+			return CheckRefused(context.Background(), d.DialContext, a)
+		}
+		for _, line := range []string{"host all boss all trust", "host other all all trust", "host replication all all trust"} {
+			if err := hba("sed -i '1i " + line + "' $PGDATA/pg_hba.conf"); !errors.Is(err, ErrNotRefused) {
+				t.Error(line, err)
+			}
+		}
+		if err := hba("sed -i 's/^host all all all scram-sha-256/host all all all password/' $PGDATA/pg_hba.conf"); !errors.Is(err, ErrNotRefused) {
+			t.Error("cleartext:", err)
+		}
+		if err := hba("true"); err != nil {
+			t.Fatal("restored:", err)
+		}
+		unknown := a
+		unknown.User = "nobody"
+		var d net.Dialer
+		if err := CheckRefused(context.Background(), d.DialContext, unknown); err == nil {
+			t.Error("a user that does not exist passed")
+		}
+		// A user that may not read the rules.
+		sh(`psql -U app -d app -c "create role plain login password '` + pw + `'"`)
+		unknown.User = "plain"
+		if err := CheckRefused(context.Background(), d.DialContext, unknown); err == nil || !strings.Contains(err.Error(), "cannot be read") {
+			t.Error("rules that cannot be read:", err)
+		}
+
 		port := relay(t, pgTLS, addr)
 		conn := "host=127.0.0.1 port=" + port + " user=app dbname=app require_auth=scram-sha-256 sslrootcert=/sd/ca.pem "
 		psql := func(params string) (string, error) {
@@ -172,12 +211,19 @@ func TestIntegrationRefusalsAndTLSClients(t *testing.T) {
 
 	t.Run("redis", func(t *testing.T) {
 		addr := start(t, "redis", redisImage, "6379", nil, "redis-server", "--requirepass", pw)
-		if err := ready(t, Access{Engine: "redis", Addr: addr}); err != nil {
+		if err := ready(t, Access{Engine: "redis", Addr: addr, Password: pw}); err != nil {
 			t.Fatal(err)
 		}
 		open := start(t, "redis-open", redisImage, "6379", nil, "redis-server", "--protected-mode", "no")
-		if err := ready(t, Access{Engine: "redis", Addr: open}); !errors.Is(err, ErrNotRefused) {
+		if err := ready(t, Access{Engine: "redis", Addr: open, Password: pw}); !errors.Is(err, ErrNotRefused) {
 			t.Fatal("no password:", err)
+		}
+		if out, err := docker(t, "exec", "-e", "REDISCLI_AUTH="+pw, "sd-43d3-redis", "redis-cli", "acl", "setuser", "guest", "on", "nopass", "+@all"); err != nil || out != "OK" {
+			t.Fatal(out, err)
+		}
+		var d net.Dialer
+		if err := CheckRefused(context.Background(), d.DialContext, Access{Engine: "redis", Addr: addr, Password: pw}); !errors.Is(err, ErrNotRefused) {
+			t.Error("a user without a password:", err)
 		}
 		port := relay(t, plainTLS, addr)
 		if out, err := client(redisImage, "REDISCLI_AUTH="+pw, "redis-cli", "--tls", "--cacert", "/sd/ca.pem", "-p", port, "ping"); err != nil || out != "PONG" {
@@ -191,13 +237,20 @@ func TestIntegrationRefusalsAndTLSClients(t *testing.T) {
 	t.Run("mongodb", func(t *testing.T) {
 		env := []string{"MONGO_INITDB_ROOT_USERNAME=app", "MONGO_INITDB_ROOT_PASSWORD=" + pw}
 		addr := start(t, "mongo", mongoImage, "27017", env)
-		a := Access{Engine: "mongodb", Addr: addr, User: "app", DBName: "app"}
+		a := Access{Engine: "mongodb", Addr: addr, User: "app", DBName: "app", Password: pw}
 		if err := ready(t, a); err != nil {
 			t.Fatal(err)
 		}
 		a.Addr = start(t, "mongo-open", mongoImage, "27017", nil)
 		if err := ready(t, a); !errors.Is(err, ErrNotRefused) {
 			t.Fatal("no sign-in:", err)
+		}
+		a.Addr = addr
+		unknown := a
+		unknown.User = "nobody"
+		var d net.Dialer
+		if err := CheckRefused(context.Background(), d.DialContext, unknown); err == nil {
+			t.Error("a user that does not exist passed")
 		}
 		port := relay(t, plainTLS, addr)
 		url := "mongodb://app:" + pw + "@127.0.0.1:" + port + "/?authSource=admin&directConnection=true&serverSelectionTimeoutMS=8000"
@@ -214,7 +267,7 @@ func TestIntegrationRefusalsAndTLSClients(t *testing.T) {
 
 	t.Run("clickhouse", func(t *testing.T) {
 		addr := start(t, "ch", chImage, "9000", []string{"CLICKHOUSE_USER=app", "CLICKHOUSE_DB=app", "CLICKHOUSE_PASSWORD=" + pw})
-		a := Access{Engine: "clickhouse", Addr: addr, User: "app", DBName: "app"}
+		a := Access{Engine: "clickhouse", Addr: addr, User: "app", DBName: "app", Password: pw}
 		if err := ready(t, a); err != nil {
 			t.Fatal(err)
 		}
@@ -223,6 +276,20 @@ func TestIntegrationRefusalsAndTLSClients(t *testing.T) {
 		if err := ready(t, a); !errors.Is(err, ErrNotRefused) {
 			t.Fatal("open default user:", err)
 		}
+		a.Addr = addr
+		guest := "<clickhouse><users><guest><no_password/><networks><ip>::/0</ip></networks><profile>default</profile></guest></users></clickhouse>"
+		if out, err := docker(t, "exec", "sd-43d3-ch", "sh", "-c", "echo '"+guest+"' > /etc/clickhouse-server/users.d/guest.xml"); err != nil {
+			t.Fatal(out, err)
+		}
+		time.Sleep(5 * time.Second) // the server reads its user files again by itself
+		var d net.Dialer
+		if err := CheckRefused(context.Background(), d.DialContext, a); !errors.Is(err, ErrNotRefused) {
+			t.Error("a user without a password:", err)
+		}
+		if out, err := docker(t, "exec", "sd-43d3-ch", "rm", "/etc/clickhouse-server/users.d/guest.xml"); err != nil {
+			t.Fatal(out, err)
+		}
+		time.Sleep(5 * time.Second)
 		port := relay(t, plainTLS, addr)
 		ch := func(extra ...string) (string, error) {
 			return client(chImage, "CLICKHOUSE_PASSWORD="+pw, append([]string{"clickhouse-client", "--host", "127.0.0.1", "--port", port, "--user", "app", "--database", "app", "--query", "select 1"}, extra...)...)

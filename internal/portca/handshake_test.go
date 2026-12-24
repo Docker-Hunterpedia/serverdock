@@ -286,3 +286,30 @@ func (s *scripted) SetReadDeadline(time.Time) error {
 func (s *scripted) SetWriteDeadline(time.Time) error { return nil }
 func (s *scripted) LocalAddr() net.Addr              { return &net.TCPAddr{} }
 func (s *scripted) RemoteAddr() net.Addr             { return &net.TCPAddr{} }
+
+// A client that says nothing ends with the context, whatever deadline the socket had.
+func TestPostgresEndsWithTheContext(t *testing.T) {
+	ca, _ := newCA(t)
+	h, err := ca.Postgres(testNames)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, ctx := range map[string]func() (context.Context, context.CancelFunc){
+		"a deadline": func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 100*time.Millisecond)
+		},
+		"a cancel": func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			time.AfterFunc(100*time.Millisecond, cancel)
+			return ctx, cancel
+		},
+	} {
+		_, server := pair(t)
+		c, cancel := ctx()
+		start := time.Now()
+		if _, err := h(c, server); err == nil || time.Since(start) > 3*time.Second {
+			t.Error(name, err, time.Since(start))
+		}
+		cancel()
+	}
+}

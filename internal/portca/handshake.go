@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"time"
 )
 
 // Handshake ends TLS on a connection a forwarder accepted (forward.Forward.Handshake). The
@@ -63,6 +64,13 @@ func (c *CA) Postgres(names []string) (Handshake, error) {
 }
 
 func postgres(ctx context.Context, conn net.Conn, cfg *tls.Config) (net.Conn, error) {
+	// The bytes before TLS are read without a context: end them with it.
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := conn.SetDeadline(deadline); err != nil {
+			return nil, err
+		}
+	}
+	defer context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })()
 	var first [1]byte
 	if _, err := io.ReadFull(conn, first[:]); err != nil {
 		return nil, err
