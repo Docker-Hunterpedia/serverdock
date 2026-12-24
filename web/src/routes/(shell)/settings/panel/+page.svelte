@@ -11,11 +11,14 @@
 	import DomainMessage from '../../../../lib/DomainMessage.svelte';
 	import DomainState from '../../../../lib/DomainState.svelte';
 	import Field from '../../../../lib/Field.svelte';
+	import RecordList from '../../../../lib/RecordList.svelte';
+	import RecordResult from '../../../../lib/RecordResult.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { ApiError, Cancelled, giveUpAfter, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import { Poller } from '../../../../lib/domainwatch.svelte';
 	import { checkDomain, checkFailure, dnsAnnouncement, panelStatus, recordsHint, rememberAddrs, type DnsCheck, type KeepIPSet, type PanelSet, type PanelStatus } from '../../../../lib/domains';
+	import { listZones, removalLines, zoneFor, type RecordResultOut, type Schemas, type Zone } from '../../../../lib/dns';
 	import { mutationMessage, notDone } from '../../../../lib/services';
 
 	let st: PanelStatus | undefined = $state();
@@ -30,6 +33,9 @@
 	let result: DnsCheck | undefined = $state();
 	let stale = $state(false); // a poll failed: what is shown may be out of date
 	let keepOn = $state(false);
+	let zones: Zone[] = $state([]);
+	/** What the last change did to the panel's own DNS record. */
+	let record: RecordResultOut | undefined = $state();
 	let alerts: Alerts | undefined = $state();
 	let confirm: ConfirmDialog | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
@@ -143,6 +149,11 @@
 		setStepUpHandler(() => stepUp!.ask(stepWhy, stepVerb));
 		poller.start();
 		void load(false);
+		// Without them the page offers no record; everything else works.
+		listZones().then(
+			(z) => (zones = z.zones),
+			() => {}
+		);
 	});
 	onDestroy(() => {
 		destroyed = true;
@@ -218,6 +229,7 @@
 				'Your first visit to the domain needs a new sign-in.',
 				'Then you set up your authenticator again at the domain (a checklist shows in Settings › Security).',
 				...(st?.domain && st.domain !== n ? [signOutLine(st.domain)] : []),
+				...(st?.domain && st.domain !== n ? removalLines(st.records ?? []) : []),
 				...(st?.domain && st.domain !== n ? [`Passkeys made for ${st.domain} stop working at ${n}. They work again only if you set ${st.domain} back. Add new passkeys at ${n}.`] : []),
 				'You will be asked for a fresh code from your authenticator app.'
 			],
@@ -233,6 +245,7 @@
 			editing = false;
 			result = undefined;
 			domain = '';
+			record = out.record_result ?? undefined;
 			await restart();
 			await say(out.applied ? `Saved. ServerDock is getting a certificate for ${n}. The IP address keeps working until it arrives.` : `Saved. ${out.notice ?? ''}`.trim());
 			await focusHeading();
@@ -251,7 +264,7 @@
 		const n = st.domain;
 		const ok = await confirm?.ask({
 			title: `Stop using ${n} for the panel?`,
-			lines: [`The panel is only reachable at https://${location.hostname === n ? 'the IP address of this server' : here} again, with its self-signed certificate. Signing in on the IP address works again. ServerDock keeps the stored certificate for ${n}.`, `Passkeys made for ${n} stop working until you set it back; sign in with your password and authenticator app.`, signOutLine(n), 'You will be asked for a fresh code from your authenticator app.'],
+			lines: [`The panel is only reachable at https://${location.hostname === n ? 'the IP address of this server' : here} again, with its self-signed certificate. Signing in on the IP address works again. ServerDock keeps the stored certificate for ${n}.`, `Passkeys made for ${n} stop working until you set it back; sign in with your password and authenticator app.`, ...removalLines(st.records ?? []), signOutLine(n), 'You will be asked for a fresh code from your authenticator app.'],
 			confirm: `Stop using ${n}`,
 			danger: true
 		});
@@ -261,13 +274,45 @@
 		stepWhy = `to stop using ${n} as the panel address`;
 		stepVerb = `Stop using ${n}`;
 		try {
-			await withStepUp(() => runAction<PanelSet>('panel.set_domain', {}));
+			const out = await withStepUp(() => runAction<PanelSet>('panel.set_domain', {}));
+			record = out.record_result ?? undefined;
 			editing = false;
 			await load(false);
 			await say(`The panel no longer uses ${n}.`);
 			await focusHeading();
 		} catch (err) {
 			await fail(err, 'The panel domain was not changed: ');
+		} finally {
+			busy = false;
+		}
+	}
+
+	const zone = $derived(st?.domain ? zoneFor(st.domain, zones) : undefined);
+
+	async function setRecord() {
+		if (!st?.domain || !zone || busy) return;
+		const n = st.domain;
+		const own = !!st.records?.length;
+		const ok = await confirm?.ask({
+			title: own ? `Fix the DNS record of ${n}?` : `Create the DNS record of ${n}?`,
+			lines: [`ServerDock ${own ? 'creates or corrects its own' : 'creates'} A and AAAA records of ${n} in the zone ${zone.zone}, with this server's entered address. The panel's record is always DNS only, never through Cloudflare's proxy. Records it did not make are not changed.`, 'You will be asked for a fresh code from your authenticator app.'],
+			confirm: own ? 'Fix the record' : 'Create the record'
+		});
+		if (!ok) return;
+		busy = true;
+		record = undefined;
+		await say(`Asking Cloudflare about the record of ${n}…`);
+		stepWhy = `to change the DNS record of ${n}`;
+		stepVerb = 'Confirm';
+		try {
+			const out = await withStepUp(() => runAction<Schemas['PanelDnsSetOutput']>('panel.dns_set', {}, giveUpAfter(60_000)));
+			record = out.record_result;
+			if (out.check) result = out.check;
+			await load(false);
+			await say(out.record_result.done ? `The DNS record of ${n} is right.` : `The DNS record of ${n} was not changed as asked: see below.`);
+		} catch (e) {
+			if (e instanceof ApiError && e.code === 'network') await load(false);
+			await fail(e, 'The record was not changed: ');
 		} finally {
 			busy = false;
 		}
@@ -309,6 +354,7 @@
 <SettingsSection section="Panel address" />
 
 <Alerts {error} {links} {status} bind:this={alerts} />
+{#if record}<RecordResult result={record} />{/if}
 
 {#if !st}
 	{#if !error}<p class="note">Loading…</p>{:else}<div class="actions"><button type="button" onclick={() => load(false)}>Try again</button></div>{/if}
@@ -335,6 +381,10 @@
 				<p class="note" data-testid="domains-unknown"><span aria-hidden="true">◌</span> Status unknown: could not check again. What is shown may be out of date.</p>
 			{:else if poller.stopped}
 				<p class="note" data-testid="polling-stopped">Not checking any more. The domain is still setting up, so this may be out of date.</p>
+			{/if}
+			{#if st.records?.length}<RecordList records={st.records} />{/if}
+			{#if zone && !showForm}
+				<div class="actions"><button type="button" onclick={setRecord} aria-disabled={busy ? 'true' : undefined}>{st.records?.length ? 'Fix the DNS record' : 'Create the DNS record'}</button></div>
 			{/if}
 			{#if stale || poller.stopped}
 				<div class="actions"><button type="button" onclick={restart}>Refresh</button></div>

@@ -743,6 +743,7 @@ test.describe('Service detail: keyboard only', () => {
 		await open(page, server.baseURL, 'shop/api', '/settings');
 		const opener = page.getByRole('button', { name: 'Delete service' });
 		await opener.click();
+		await expect(dialog(page, 'Delete shop/api?')).toBeVisible();
 		await page.keyboard.press('Escape');
 		await expect(page.getByRole('status').filter({ hasText: 'Cancelled. Nothing was deleted.' })).toBeVisible();
 		await expect(opener).toBeFocused();

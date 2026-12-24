@@ -158,6 +158,11 @@ export const JS_TRACKS = {
 	// Plan 0039 track E (people, the join page, a member's view): measured +13,283 B (380,242 -> 393,525 B) with the review fixes, rounded up to
 	// 13,300 B; the maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
 	people: 13_300,
+	// Plan 0041, 41-F: Settings > DNS, the record parts of the domain, panel, server and delete pages (about 13 KB gzip measured).
+	dns: 13_300,
+	// Plan 0041, 41-F round 2: the wildcard parts, the tunnel card, the move between the tunnel and a direct record and the
+	// review fixes; the merged build measured 460,443 B with both 41-F rows, 43 B over 8,300, so rounded up to 8,400 B.
+	dnsTunnel: 8_400,
 	// Plan 0040 G2-G4 (a service's Protection and Requests tabs, ShieldDock's app protection, bans, network data and Cloudflare
 	// pages): measured +36,865 B (393,700 -> 430,565 B) with the review fixes, rounded up to 36,900 B; the plan estimated 18 KB. The
 	// screens' own modules have a chunk of their own (vite.config.ts), which only their pages load. The maintainer approved higher
@@ -175,7 +180,10 @@ export const JS_TRACKS = {
 	databasePooler: 2_700,
 	// Plan 0042 B6 (volume backups under a service's Settings): measured +6,056 B (442,904 -> 448,960 B), rounded up to
 	// 6,100 B. Lazy route chunks.
-	volumeBackups: 6_100
+	volumeBackups: 6_100,
+	// Large text on a small screen (cards, usage rows and tables wrap instead of overflowing): under 50 B over the allowance, rounded
+	// up to 100 B; the maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
+	largeText: 100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

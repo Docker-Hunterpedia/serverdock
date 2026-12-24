@@ -311,7 +311,7 @@ func TestNamesUnderAnotherServersCheck(t *testing.T) {
 		for _, sent := range [][]string{nil, names[:1], append([]string{"more.example.com"}, names...)} {
 			err := g.add("shop/api", "*.example.com", sent...)
 			var ue *actions.UserError
-			if !errors.As(err, &ue) || ue.Code != "names_covered" || !strings.Contains(ue.Msg, "a.example.com, x.y.z.example.com") {
+			if !errors.As(err, &ue) || ue.Code != "names_covered" || !strings.Contains(ue.Msg, "a.example.com, x.y.z.example.com") || strings.Join(ue.Names, " ") != "a.example.com x.y.z.example.com" {
 				t.Fatalf("sent %v: %v", sent, err)
 			}
 		}

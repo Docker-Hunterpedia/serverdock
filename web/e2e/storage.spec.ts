@@ -128,7 +128,7 @@ test('a folder and a bucket: warnings, default, state archives, change and remov
 	await expect(page.getByRole('heading', { name: 'Change Disk' })).toHaveCount(0);
 });
 
-test('SFTP: nothing is saved before the key was read and its fingerprint confirmed', async ({ page, server, admin }) => {
+test('SFTP: nothing is saved before the key was read and its fingerprint confirmed', async ({ page, server, admin, browserName }) => {
 	const first = hostKey();
 	const probe = { key_type: 'ssh-ed25519', fingerprint: 'SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', host_key: first };
 	await mockAction(page, 'backups.target_probe_host', probe);
@@ -165,7 +165,7 @@ test('SFTP: nothing is saved before the key was read and its fingerprint confirm
 	expect(sent[0]).toMatchObject({ kind: 'sftp', host: '203.0.113.6', port: 22, auth: 'key', host_key: first });
 	await expect(card(page, 'Box')).toContainText('restrict,command="internal-sftp" ssh-ed25519');
 	await expect(card(page, 'Box')).toContainText(/SHA256:/);
-	await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+	if (browserName === 'chromium') await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
 	await page.getByRole('button', { name: 'Copy public key of Box' }).click();
 	await expect(status(page)).toContainText(/Public key copied|Could not copy/);
 	await sound(page, 'an SFTP target');

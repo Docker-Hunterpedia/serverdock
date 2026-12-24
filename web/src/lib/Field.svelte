@@ -19,8 +19,10 @@
 		/** Ids of extra paragraphs that describe the field (e.g. an expiry sentence). */
 		describedby?: string;
 		el?: HTMLInputElement;
+		/** A token that is not a password of this site: password managers are told to leave it. */
+		noManager?: boolean;
 	};
-	let { id, label, value = $bindable(), type = 'text', hint, error, autocomplete, inputmode, maxlength, readonly, list, describedby: extra, el = $bindable() }: Props = $props();
+	let { id, label, value = $bindable(), type = 'text', hint, error, autocomplete, inputmode, maxlength, readonly, list, describedby: extra, el = $bindable(), noManager = false }: Props = $props();
 	const describedBy = $derived([hint ? `${id}-hint` : '', extra ?? '', error ? `${id}-error` : ''].filter(Boolean).join(' ') || undefined);
 </script>
 
@@ -32,7 +34,11 @@
 		{type}
 		{value}
 		oninput={(e) => (value = e.currentTarget.value)}
-		{autocomplete}
+		autocomplete={noManager ? 'off' : autocomplete}
+		data-1p-ignore={noManager ? '' : undefined}
+		data-lpignore={noManager ? 'true' : undefined}
+		data-bwignore={noManager ? '' : undefined}
+		data-form-type={noManager ? 'other' : undefined}
 		{inputmode}
 		{maxlength}
 		{readonly}

@@ -17,6 +17,7 @@
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import type { components } from '../../../../lib/api-types';
+	import { deletionRecords } from '../../../../lib/dns';
 	import { PRODUCTION, adoptable, environmentNameError, onlyChannels, type ProjectRef } from '../../../../lib/environments';
 	import { promoteFlow, type Promoted } from '../../../../lib/promote';
 	import { deployPath, listServices, loadErrorMessage, mutationMessage, servicePath, type Service } from '../../../../lib/services';
@@ -308,8 +309,10 @@
 		const lock = begin('Reading what the delete touches…');
 		if (!lock) return;
 		let after: string[];
+		let dns: Awaited<ReturnType<typeof deletionRecords>>;
 		try {
 			after = await channelLines(name);
+			dns = await deletionRecords(list.map((s) => `${name}/${s}`));
 		} catch (e) {
 			return void (await failure(e, 'Nothing was deleted.'));
 		} finally {
@@ -322,8 +325,10 @@
 			title: `Delete the ${env.environment} environment?`,
 			lines: [
 				`This deletes every service of ${name}: ${list.join(', ')}. Their containers stop, and their deploy history and logs go. Databases are deleted last. This cannot be undone.`,
-				`The environment goes with its last service. A service created in ${name} again makes a project that stands alone, with SD_ENV=production.`
+				`The environment goes with its last service. A service created in ${name} again makes a project that stands alone, with SD_ENV=production.`,
+				...dns.lines
 			],
+			option: dns.option,
 			...(volumes.length ? { list: { heading: 'Volumes of these services:', items: volumes } } : {}),
 			check: {
 				label: 'Also delete their volumes and data',
@@ -347,7 +352,7 @@
 		if (!end) return;
 		try {
 			const out = await withStepUp(
-				() => runAction<Schemas['EnvironmentsDeleteOutput']>('environments.delete', { project: name, services: list, ...(r.checked ? { delete_volumes: true } : {}) }, undefined, name),
+				() => runAction<Schemas['EnvironmentsDeleteOutput']>('environments.delete', { project: name, services: list, ...(r.checked ? { delete_volumes: true } : {}), ...(r.option ? { keep_dns: true } : {}) }, undefined, name),
 				`to delete ${name}`,
 				'Delete'
 			);
@@ -578,6 +583,7 @@
 	/* In the card layout each environment's name sits above its cell: beside it, a narrow phone leaves the version and the
 	   promote button a sliver. */
 	.envtable :global(.cards dl div) {
+		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: 0.25rem;
 		padding: 0.5rem 0;
