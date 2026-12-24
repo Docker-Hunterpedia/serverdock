@@ -192,18 +192,6 @@ func (d Deps) engines() []EngineOffer {
 	return add(out, ClickHouse, "", templates[ClickHouse].Image, clickhouseLicence)
 }
 
-// settingsFiles are the files a new database of the engine gets; nil for none.
-func settingsFiles(engine string) []map[string]any {
-	switch engine {
-	case ClickHouse:
-		return clickhouseFiles()
-	case MongoDB:
-		// mongosh, which the image and ServerDock run, asks its maker for updates.
-		return []map[string]any{{"path": "/etc/mongosh.conf", "secret": false, "content": "mongosh:\n  updateURL: \"\"\n  enableTelemetry: false\n"}}
-	}
-	return nil
-}
-
 // CloneCheck judges a clone of a project: the copy's databases run beside the originals. It
 // refuses MongoDB and ClickHouse where this server's kernel or memory would not take them,
 // as databases.create does.
@@ -270,55 +258,4 @@ func sumText(sum, total int64, without []string) string {
 		text += " Not counted, having no limit: " + strings.Join(without, ", ") + "."
 	}
 	return text
-}
-
-// clickhouseFiles are the two settings files of a new ClickHouse: the ports nobody uses are
-// closed, it is set as its maker advises for under 16 GB (measured in step C1), it sends
-// no reports to its maker, and its logs are bounded: the server's to 3 files of 10 MB at
-// warnings, the query log to 3 days, and the other logs that grow are off.
-func clickhouseFiles() []map[string]any {
-	return []map[string]any{
-		{"path": "/etc/clickhouse-server/config.d/serverdock.xml", "secret": false, "content": `<clickhouse>
-  <mysql_port remove="1"/>
-  <postgresql_port remove="1"/>
-  <interserver_http_port remove="1"/>
-  <mark_cache_size>268435456</mark_cache_size>
-  <send_crash_reports>
-    <enabled>false</enabled>
-    <send_logical_errors>false</send_logical_errors>
-  </send_crash_reports>
-  <logger>
-    <level>warning</level>
-    <size>10M</size>
-    <count>3</count>
-  </logger>
-  <query_log>
-    <ttl>event_date + INTERVAL 3 DAY DELETE</ttl>
-  </query_log>
-  <asynchronous_metric_log remove="1"/>
-  <background_schedule_pool_log remove="1"/>
-  <error_log remove="1"/>
-  <metric_log remove="1"/>
-  <part_log remove="1"/>
-  <processors_profile_log remove="1"/>
-  <query_metric_log remove="1"/>
-  <query_thread_log remove="1"/>
-  <query_views_log remove="1"/>
-  <text_log remove="1"/>
-  <trace_log remove="1"/>
-</clickhouse>
-`},
-		{"path": "/etc/clickhouse-server/users.d/serverdock.xml", "secret": false, "content": `<clickhouse>
-  <profiles>
-    <default>
-      <max_threads>1</max_threads>
-      <max_block_size>8192</max_block_size>
-      <max_download_threads>1</max_download_threads>
-      <input_format_parallel_parsing>0</input_format_parallel_parsing>
-      <output_format_parallel_formatting>0</output_format_parallel_formatting>
-    </default>
-  </profiles>
-</clickhouse>
-`},
-	}
 }

@@ -289,3 +289,35 @@ func TestCloneAsksWhetherItsDatabasesFit(t *testing.T) {
 		t.Error("asked for", asked)
 	}
 }
+
+// After a lost master key (admin reset) a managed database is repaired and deployed: the
+// variables are set again, and an empty files_set writes ServerDock's own settings files.
+func TestLostDatabaseFilesAreRepaired(t *testing.T) {
+	c := dbCfgRig(t)
+	mustExec(t, c.st, `UPDATE services SET env_version_id = NULL, env_lost = 1, file_version_id = NULL, files_lost = 1 WHERE id = ?`, c.svc)
+	mustExec(t, c.st, `DELETE FROM service_env_versions`)
+	set := func(files []any) error {
+		_, err := c.invoke(adminTok, "services.files_set", m{"service": "p/web", "base_version": 0, "files": files})
+		return err
+	}
+	refused(t, "a file of its own", set([]any{m{"path": "/etc/mongosh.conf", "content": "x", "secret": false}}), "managed database")
+	vars := []any{m{"name": "MONGO_INITDB_ROOT_PASSWORD", "value": "a-password-of-some-length", "secret": true}, m{"name": "MONGO_INITDB_ROOT_USERNAME", "value": "app", "secret": false}}
+	if _, err := c.invoke(adminTok, "services.env_set", m{"service": "p/web", "base_version": 0, "vars": vars}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := c.invoke(adminTok, "services.deploy", m{"service": "p/web"})
+	refused(t, "deploy before the repair", err, "ServerDock writes its own")
+	if err := set([]any{}); err != nil {
+		t.Fatal(err)
+	}
+	var lost int
+	var paths string
+	if err := c.st.R.QueryRow(`SELECT s.files_lost, v.paths_json FROM services s JOIN service_file_versions v ON v.id = s.file_version_id WHERE s.id = ?`, c.svc).Scan(&lost, &paths); err != nil || lost != 0 || !strings.Contains(paths, "/etc/mongosh.conf") {
+		t.Fatal(lost, paths, err)
+	}
+	out := c.deployVia(adminTok)
+	c.sched.OpenGate()
+	if s := c.wait(out.Job); s != jobs.StateSucceeded {
+		t.Fatalf("job %s: %+v", s, c.ops.names())
+	}
+}

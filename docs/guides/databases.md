@@ -34,4 +34,4 @@ Passwords are secret variables of the service. Someone with root on the server c
 - Its query log is kept for 3 days. The part, query metric, metric, text, trace, error, processors profile, query thread, query views, background pool and asynchronous metric logs are off.
 - MongoDB's shell does not ask its maker for updates.
 
-These files cannot be changed. A restore of a ClickHouse needs free disk space of twice the backup's size.
+These files cannot be changed. After a lost master key, save the service's config files with an empty list (`services.files_set`) and ServerDock writes them again. The variables were lost too: Postgres, MySQL and MongoDB keep their password in the data, so set the password variable to the one the database was made with. A restore of a ClickHouse needs free disk space of twice the backup's size.

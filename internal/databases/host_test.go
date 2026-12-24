@@ -193,8 +193,8 @@ func TestListNamesTheKernel(t *testing.T) {
 // for no updates.
 func TestSettingsFiles(t *testing.T) {
 	text := func(engine string) (all string) {
-		for _, f := range settingsFiles(engine) {
-			all += f["content"].(string)
+		for _, f := range deploy.DatabaseSettingsFiles(engine) {
+			all += f.Content
 		}
 		return all
 	}
@@ -204,7 +204,7 @@ func TestSettingsFiles(t *testing.T) {
 			t.Error("clickhouse:", want)
 		}
 	}
-	if !strings.Contains(text(MongoDB), `updateURL: ""`) || settingsFiles(Postgres) != nil {
+	if !strings.Contains(text(MongoDB), `updateURL: ""`) || deploy.DatabaseSettingsFiles(Postgres) != nil {
 		t.Error(text(MongoDB))
 	}
 }

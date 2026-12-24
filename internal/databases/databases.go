@@ -280,7 +280,7 @@ func (d Deps) create(ctx context.Context, c actions.Call, in CreateIn) (CreateOu
 	if _, err := d.call(ctx, c, "services.set_resources", resources); err != nil {
 		return fail("setting no-new-privileges and the memory limit", err)
 	}
-	if files := settingsFiles(in.Engine); files != nil {
+	if files := deploy.DatabaseSettingsFiles(in.Engine); files != nil {
 		if _, err := d.call(ctx, c, "services.files_set", map[string]any{"service": ref, "base_version": 0, "files": files}); err != nil {
 			return fail("writing its settings", err)
 		}
