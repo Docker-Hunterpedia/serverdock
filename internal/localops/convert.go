@@ -295,8 +295,13 @@ SELECT 'membership', roleid::regrole::text, member::regrole::text, admin_option 
 SELECT 'database', datname::text COLLATE "C", datdba::regrole::text, datacl::text, datallowconn FROM pg_database ORDER BY 2;
 SELECT 'setting', setdatabase, setrole, setconfig::text FROM pg_db_role_setting ORDER BY 2, 3;
 SELECT 'server setting', name::text, setting FROM pg_file_settings WHERE sourcefile LIKE '%postgresql.auto.conf' ORDER BY 2, 3;
+SELECT 'configuration', f, md5(pg_read_binary_file(f)) FROM (SELECT sourcefile FROM pg_file_settings UNION SELECT file_name FROM pg_hba_file_rules
+ UNION SELECT current_setting(n) FROM unnest(ARRAY['config_file', 'hba_file', 'ident_file']) n) q(f) WHERE f IS NOT NULL ORDER BY 2;
 SDEOF
-sed -n 's/^[^#]/pg_hba.conf|&/p' "$PGDATA/pg_hba.conf"`
+sed -n 's/^[^#]/pg_hba.conf|&/p' "$PGDATA/pg_hba.conf"
+md5sum "$PGDATA"/*.conf | sed 's/^/configuration file|/'
+if [ -d "$PGDATA/conf.d" ]; then find "$PGDATA/conf.d" -type f -exec md5sum {} + | sed 's/^/configuration file|/'; fi
+ls -A "$PGDATA" | sed 's/^/file in the data directory|/'`
 	mysqlState = `exec mysql -uroot -N <<'SDEOF'
 SELECT 'user', user, host, plugin, SHA2(authentication_string, 256), account_locked, Super_priv, Grant_priv FROM mysql.user ORDER BY 2, 3;
 SELECT 'global grant', grantee, privilege_type, is_grantable FROM information_schema.user_privileges ORDER BY 2, 3;
@@ -408,6 +413,11 @@ func (h *handlers) convertDump(ctx context.Context, raw json.RawMessage, _ *agen
 	id, err := h.helper(ctx, a.Service, a.Deploy)
 	if err != nil {
 		return nil, err
+	}
+	if dump.Engine == "postgres" {
+		if err := h.otherOwners(ctx, id, dump.Env); err != nil {
+			return nil, err
+		}
 	}
 	var res agentops.ConvertDumpResult
 	if dump.Engine != "redis" {

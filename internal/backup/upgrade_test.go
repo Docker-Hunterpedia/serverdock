@@ -89,8 +89,8 @@ func TestUpgradeCheckProblems(t *testing.T) {
 	}{
 		"wrong password": {func(_ *rig, o *upgradeOps) { o.check = agentops.DBCheckResult{Detail: "refused"} }, "stored password does not work"},
 		"code of another role": {func(_ *rig, o *upgradeOps) {
-			o.check = agentops.DBCheckResult{OK: true, Blockers: []string{"chk(integer) (owner low)"}}
-		}, "with all rights"},
+			o.check = agentops.DBCheckResult{OK: true, Blockers: []string{"low owns function public.chk(integer)"}}
+		}, "REASSIGN OWNED BY low TO app"},
 		"a removed function in a table": {func(_ *rig, o *upgradeOps) {
 			o.check = agentops.DBCheckResult{OK: true, NoLoad: []string{"column t.g"}}
 		}, "cannot be loaded into MySQL 9.7: column t.g"},

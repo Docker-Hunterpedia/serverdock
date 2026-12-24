@@ -131,7 +131,7 @@ func TestIntegrationPostgresCheckAndSecret(t *testing.T) {
 	contains(t, "grants", res.Grants, "reader on t")
 	contains(t, "settings", res.Settings, "server: work_mem", "role reader: statement_timeout")
 	contains(t, "definers", res.Definers, "v")
-	contains(t, "blockers", res.Blockers, "lowf() (owner reader)")
+	contains(t, "blockers", res.Blockers, "reader owns function public.lowf(), view public.v")
 	contains(t, "security definers", res.SecurityDefiners, "adminonly()")
 	contains(t, "restrictions", res.Grants, "PUBLIC may not run adminonly()", "PUBLIC on column t.a", "PUBLIC may not connect", "default privileges of app in schema public", "reader on schema s2")
 

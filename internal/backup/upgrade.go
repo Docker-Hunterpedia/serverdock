@@ -176,7 +176,9 @@ func (d *Deps) upgradeCheck(ctx context.Context, in UpgradeCheckIn) (UpgradeChec
 				problem("cannot be loaded into MySQL 9.7: %s uses MD5(), SHA1() or SHA(), which it does not allow there. Change it first (SHA2() stays)", n)
 			}
 			for _, b := range res.Blockers {
-				problem("the function %s belongs to another role than the database's user: loading the data would run its code with all rights. Read it, then change its owner (ALTER FUNCTION ... OWNER TO) or drop it", b)
+				role, _, _ := strings.Cut(b, " owns ")
+				// Longer than the others: what helps, and what it means, must not be cut off.
+				out.Problems = append(out.Problems, agent.CleanText(fmt.Sprintf("the role %s: loading the data would run its code with all rights. Upgrade by hand, or read what it owns and then run REASSIGN OWNED BY %s TO %s in each database named. That does not make the code safe: it becomes the database user's own, and a SECURITY DEFINER function then runs with all rights for whoever may call it", b, role, info.User), 600))
 			}
 		}
 	}

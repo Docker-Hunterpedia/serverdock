@@ -139,7 +139,7 @@ var pgQueries = sync.OnceValue(func() []string {
 		` UNION SELECT 'server: ' || name FROM pg_file_settings WHERE sourcefile LIKE '%postgresql.auto.conf'`) + `,` +
 		`'definers', ` + pgList(`SELECT c.oid::regclass::text AS n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('v', 'm') AND `+pgOwnSchemas+` AND pg_get_userbyid(c.relowner) <> current_user`) + `,` +
 		// A dump is loaded by a superuser, so another role's code would run with all rights.
-		`'blockers', ` + pgList(`SELECT p.oid::regprocedure::text || ' (owner ' || pg_get_userbyid(p.proowner) || ')' AS n FROM `+ownCode+` AND pg_get_userbyid(p.proowner) <> current_user`) + `,` +
+		`'blockers', ` + pgList(postgresOwners) + `,` +
 		`'security_definers', ` + pgList(`SELECT p.oid::regprocedure::text AS n FROM `+ownCode+` AND p.prosecdef AND pg_get_userbyid(p.proowner) = current_user`) + `,` +
 		`'max_connections', current_setting('max_connections')::int)`}
 })

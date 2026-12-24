@@ -376,7 +376,7 @@ type DBCheckResult struct {
 	Grants    []string `json:"grants,omitempty"`
 	Settings  []string `json:"settings,omitempty"` // changed by ALTER SYSTEM, ALTER DATABASE/ROLE or SET PERSIST
 	Definers  []string `json:"definers,omitempty"` // views, routines, triggers and events of another definer
-	// Blockers is code of Postgres that another role owns: it stops an upgrade.
+	// Blockers are Postgres roles without all rights that own something: they stop an upgrade.
 	Blockers []string `json:"blockers,omitempty"`
 	// SecurityDefiners are the service user's own functions that run with their owner's rights.
 	SecurityDefiners []string `json:"security_definers,omitempty"`
