@@ -3,6 +3,7 @@ package volumes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -199,8 +200,7 @@ func TestAnOverdueStopCopyWaitsForItsNextTime(t *testing.T) {
 	}
 }
 
-// Copies from a token never delete the others: they are counted by themselves. Without Stop
-// there is no other limit: a job may copy before every deploy.
+// Copies from a token never delete the others: they are counted by themselves.
 func TestATokensCopiesNeverPushOutOthers(t *testing.T) {
 	g := newRig(t)
 	g.target()
@@ -213,6 +213,7 @@ func TestATokensCopiesNeverPushOutOthers(t *testing.T) {
 	token := actions.TokenActor("9", actions.RoleAdmin, actions.ScopeAdmin)
 	in := map[string]any{"service": svc, "volume": "data", "mode": "live"}
 	for range 3 {
+		g.now = g.now.Add(11 * time.Minute)
 		if err := g.run(g.must(token, "volumes.backup", in).(QueuedOut).Job); err != nil {
 			t.Fatal(err)
 		}
@@ -433,5 +434,133 @@ func TestAVolumeKeepsAppDownAfterALaterCopy(t *testing.T) {
 	up = true
 	if v := volume(); v.AppDown != "" {
 		t.Fatal(v.AppDown)
+	}
+}
+
+// tokenCopy is one copy that a token asked for, ten minutes after the one before.
+func (g *rig) tokenCopy() error {
+	g.t.Helper()
+	g.now = g.now.Add(11 * time.Minute)
+	token := actions.TokenActor("9", actions.RoleAdmin, actions.ScopeAdmin)
+	return g.run(g.must(token, "volumes.backup", map[string]any{"service": svc, "volume": "data", "mode": "live"}).(QueuedOut).Job)
+}
+
+func (g *rig) count(where string) (n int) {
+	g.t.Helper()
+	if err := g.d.DB.R.QueryRow(`SELECT count(*) FROM volume_backups WHERE state = 'verified' AND ` + where).Scan(&n); err != nil {
+		g.t.Fatal(err)
+	}
+	return n
+}
+
+// filesOf is a volume of n files.
+func filesOf(n int) map[string]string {
+	m := map[string]string{}
+	for i := range n {
+		m[fmt.Sprintf("f%02d", i)] = "0123456789"
+	}
+	return m
+}
+
+func TestTokenCopiesDoNotPileUpWhileAWarningIsOpen(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	g.schedule(map[string]any{"mode": "live", "keep": 2})
+	for _, n := range []int{20, 2} { // the second is much smaller
+		g.agent.files = filesOf(n)
+		if err := g.copyNow("live"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 6 {
+		if err := g.tokenCopy(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tok, rest := g.count(`kind = 'token'`), g.count(`kind <> 'token'`); tok != 2 || rest != 2 {
+		t.Fatal(tok, "token copies,", rest, "others")
+	}
+}
+
+func TestShrinkingTokenCopiesDoNotHideTheWarning(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	g.schedule(map[string]any{"mode": "live", "keep": 2})
+	g.agent.files = filesOf(20)
+	for range 2 {
+		if err := g.copyNow("live"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []int{12, 8} {
+		g.agent.files = filesOf(n)
+		if err := g.tokenCopy(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.agent.files = filesOf(5)
+	for range 2 {
+		if err := g.copyNow("live"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c := g.copies()[0]; c.Warning == "" {
+		t.Fatalf("the copy was not warned: %+v", c)
+	}
+	if n := g.count(`kind <> 'token' AND entries > 15`); n != 2 {
+		t.Fatal(n, "full copies are left")
+	}
+}
+
+func TestALimitHitByATokensCopyDoesNotPauseTheSchedule(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	g.schedule(map[string]any{"mode": "live"})
+	g.agent.err = &agent.OpError{Code: agent.CodeTimeout, Msg: "the copy took longer than its limit"}
+	if err := g.tokenCopy(); err == nil || strings.Contains(err.Error(), "paused") {
+		t.Fatal(err)
+	}
+	v := g.must(admin(), "volumes.list", map[string]any{"service": svc}).(ListOut).Volumes[0]
+	if v.Paused != "" || v.NextRun == "" {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestAPersonIsNotRefusedForATokensWaitingCopy(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	g.schedule(map[string]any{"mode": "live"})
+	token := actions.TokenActor("9", actions.RoleAdmin, actions.ScopeAdmin)
+	in := map[string]any{"service": svc, "volume": "data", "mode": "live"}
+	job := g.must(token, "volumes.backup", in).(QueuedOut).Job
+	person := g.must(admin(), "volumes.backup", in).(QueuedOut).Job
+	if _, err := g.d.DB.W.Exec(`UPDATE jobs SET state = 'cancelled' WHERE id = ?`, person); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.d.DB.W.Exec(`UPDATE jobs SET state = 'running' WHERE id = ?`, job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.call(admin(), "volumes.backup", in); err == nil || !strings.Contains(err.Error(), "API token asked for is running") {
+		t.Fatal(err)
+	}
+}
+
+func TestATokensCopiesAreTenMinutesApart(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	g.schedule(map[string]any{"mode": "live"})
+	g.agent.err = errors.New("no")
+	if err := g.tokenCopy(); err == nil {
+		t.Fatal("the copy did not fail")
+	}
+	g.agent.err = nil
+	g.now = g.now.Add(8 * time.Minute)
+	token := actions.TokenActor("9", actions.RoleAdmin, actions.ScopeAdmin)
+	in := map[string]any{"service": svc, "volume": "data", "mode": "live"}
+	if _, err := g.call(token, "volumes.backup", in); err == nil || !strings.Contains(err.Error(), "once in 10 minutes") {
+		t.Fatal(err)
+	}
+	if err := g.tokenCopy(); err != nil {
+		t.Fatal(err)
 	}
 }

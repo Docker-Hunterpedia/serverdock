@@ -319,6 +319,13 @@ func opErr(code, format string, a ...any) *agent.OpError {
 	return &agent.OpError{Code: code, Msg: fmt.Sprintf(format, a...)}
 }
 
+// quietDocker in a context makes fail keep Docker's own words out of the answer: in a volume
+// copy they may name a file of the app, and the answer is stored and alerted.
+type quietDocker struct{}
+
+// msgDockerFailed is what is said instead.
+const msgDockerFailed = "Docker failed; see ServerDock's log"
+
 // fail maps an error from the Docker client or the context to a protocol error.
 // Docker's own message (already cleaned and capped) is kept for an API error;
 // anything else (a dial error naming the socket, say) is logged here and sent
@@ -328,6 +335,13 @@ func (h *handlers) fail(ctx context.Context, op string, err error) error {
 	switch {
 	case errors.As(err, &oe):
 		return oe
+	case ctx.Value(quietDocker{}) != nil && !errors.Is(err, dockerapi.ErrDiskFull) && !errors.Is(err, dockerapi.ErrNotFound) &&
+		!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled):
+		h.Log.Warn("docker call failed", "op", op, "err", opLogText(ctx, err))
+		if errors.Is(err, dockerapi.ErrConflict) {
+			return opErr(agent.CodeConflict, msgDockerFailed)
+		}
+		return opErr(agent.CodeDocker, msgDockerFailed)
 	case errors.Is(err, dockerapi.ErrDiskFull):
 		return opErr(agent.CodeDiskFull, "no space left on device")
 	case errors.Is(err, dockerapi.ErrNotFound):

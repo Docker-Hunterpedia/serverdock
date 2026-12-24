@@ -3991,7 +3991,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and with stop at most once in 6 hours. */
+        /** Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, at most once in 10 minutes, and with stop at most once in 6 hours. */
         post: operations["volumes.backup"];
         delete?: never;
         options?: never;

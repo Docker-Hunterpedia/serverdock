@@ -36,6 +36,7 @@ var readStall = time.Minute
 var errReadStalled = errors.New("agentops: the reading of the volume stands still")
 
 func (h *handlers) volumeIn(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+	ctx = context.WithValue(ctx, quietDocker{}, true)
 	var a VolumeInArgs
 	if err := decode(raw, &a); err != nil {
 		return nil, err
