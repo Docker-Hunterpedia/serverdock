@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -295,5 +296,25 @@ func TestStackShapeRules(t *testing.T) {
 	refused(t, "services:\n  a:\n    image: nginx:1\n    depends_on: {b: {condition: service_healthy}}\n  b:\n    image: nginx:1\n", "services.a.depends_on", "service_started")
 	if _, err := Load(Inline(good), "Bad Name", nil); err == nil {
 		t.Fatal("a bad project name was accepted")
+	}
+}
+
+// A list or mapping that holds itself is refused, not walked for ever: it ended the process.
+func TestSelfReferencingAliasIsRefused(t *testing.T) {
+	debug.SetMaxStack(64 << 20)
+	for _, f := range []string{
+		"include: &a [*a]\nservices: {a: {image: nginx}}\n",
+		"services: {a: {image: nginx, env_file: &a [*a, *a]}}\n",
+		"services: {a: {image: nginx, extends: &a {path: *a}}}\n",
+		"services: {a: &a {image: nginx, <<: *a}}\n",
+		"services: {a: {image: nginx, command: &a [*a]}}\n",
+		"services: {a: {image: nginx, expose: &a [*a]}}\n",
+		"services: {a: {image: nginx, ports: &a [*a]}}\n",
+		"services: {a: {image: nginx, volumes: &a [*a]}}\n",
+		"services: &a {a: *a}\n",
+	} {
+		if _, err := load(t, f); err == nil {
+			t.Error("accepted:", f)
+		}
 	}
 }

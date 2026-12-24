@@ -246,6 +246,7 @@ type ServiceOut struct {
 	Instances         []InstanceStatus `json:"instances,omitempty" doc:"each container of the live version, when it has several"`
 	RestartEstimateS  int              `json:"restart_estimate_s,omitempty" doc:"about how many seconds a restart of several containers takes, one at a time"`
 	Restart           *RestartStatus   `json:"restart,omitempty" doc:"set while a restart of several containers runs"`
+	LastRestart       *LastRestart     `json:"last_restart,omitempty" doc:"services.get only: how the last restart ended; left out while one is queued or runs, and when there was none"`
 	Replicas          int              `json:"replicas,omitempty" doc:"the saved copies of the web process; left out when it is 1"`
 	Processes         []Process        `json:"processes,omitempty" doc:"the saved extra processes; left out when there are none"`
 	// PendingChanges names what was changed since the live deploy and applies at the
@@ -755,7 +756,12 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 			if err != nil {
 				return ServiceOut{}, err
 			}
-			return d.out(ctx, row)
+			o, err := d.out(ctx, row)
+			if err != nil || o.Restart != nil {
+				return o, err
+			}
+			o.LastRestart, err = d.lastRestart(ctx, row.id)
+			return o, err
 		},
 	})
 	d.registerAutoUpdate(r)

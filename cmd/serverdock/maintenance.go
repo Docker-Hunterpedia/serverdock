@@ -19,6 +19,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
@@ -54,6 +55,7 @@ type maintenance struct {
 	backupRoots []targets.UnusableRoot
 	// portProblems are the public ports that need a person (plan 0043).
 	portProblems func() []deploy.PortProblem
+	bindRoots    []policy.UnusableRoot // the same for --bind-root
 	data         string
 	version      string
 	st           *store.Store
@@ -520,6 +522,7 @@ func (m *maintenance) statusRaw(ctx context.Context) (housekeeping.MaintenanceOu
 	if st := m.appIPv6.Load(); st != nil && st.On && st.Reason != "" {
 		out.Attention = append(out.Attention, housekeeping.AttentionOut{Code: "app_ipv6", Severity: "warning", Text: st.Reason})
 	}
+	out.Attention = append(out.Attention, bindRootAttention(m.bindRoots)...)
 	out.Attention = append(out.Attention, backupRootAttention(m.backupRoots)...)
 	return out, nil
 }
