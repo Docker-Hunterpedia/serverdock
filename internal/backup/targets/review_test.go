@@ -163,7 +163,6 @@ func hang(t *testing.T, kind string) (release func()) {
 func TestLocalHungDisk(t *testing.T) {
 	old := lookLimit
 	t.Cleanup(func() { lookLimit = old })
-	lookLimit = 100 * time.Millisecond
 	ctx := context.Background()
 	const short = 100 * time.Millisecond
 	other := strings.Replace(key, "0011", "0022", 1)
@@ -213,9 +212,15 @@ func TestLocalHungDisk(t *testing.T) {
 		},
 	} {
 		t.Run(kind, func(t *testing.T) {
+			// The short bounds hold for the hung call alone: a busy disk may take longer over the rest.
+			lookLimit = old
 			_, l, dir := localSubject(t)
 			put(t, l, key, []byte("copy"))
-			l.stall, l.finish = short, short
+			looks := kind == "look" || kind == "mark" || kind == "mkdir"
+			lookLimit = short
+			if !looks {
+				l.stall, l.finish = short, short
+			}
 			release := hang(t, kind)
 			start := time.Now()
 			if err := call(l, dir); !errors.Is(err, errHung) {
@@ -223,7 +228,6 @@ func TestLocalHungDisk(t *testing.T) {
 			}
 			// A hung look refuses the next look at once and no job; a hung call of a job
 			// refuses both.
-			looks := kind == "look" || kind == "mark" || kind == "mkdir"
 			if _, err := Look(ctx, dir, dir, allowDir); !errors.Is(err, errHung) {
 				t.Error("a look while one hangs:", err)
 			}
@@ -244,11 +248,11 @@ func TestLocalHungDisk(t *testing.T) {
 // What a late write cleans up is its own: a file of a newer attempt stays.
 func TestLocalLateWriteLeavesANewerFile(t *testing.T) {
 	_, l, dir := localSubject(t)
-	l.stall = 100 * time.Millisecond
 	up, err := l.NewUpload(context.Background(), key)
 	if err != nil {
 		t.Fatal(err)
 	}
+	l.stall = 100 * time.Millisecond // for the hung write alone
 	release := hang(t, "write")
 	if _, err := up.Write([]byte("old")); !errors.Is(err, errHung) {
 		t.Fatal(err)
@@ -277,12 +281,13 @@ func TestLooksDoNotFailAnUpload(t *testing.T) {
 		want   error
 	}{"slow": {50 * time.Millisecond, false, errHung}, "cancelled": {time.Minute, true, context.Canceled}} {
 		t.Run(name, func(t *testing.T) {
-			lookLimit = c.limit
+			lookLimit = old
 			_, l, dir := localSubject(t)
 			up, err := l.NewUpload(context.Background(), key)
 			if err != nil {
 				t.Fatal(err)
 			}
+			lookLimit = c.limit // for the look alone
 			release := hang(t, "look")
 			defer release()
 			ctx, cancel := context.WithCancel(context.Background())

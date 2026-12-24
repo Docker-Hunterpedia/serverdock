@@ -114,7 +114,7 @@ func stopFirstUnderLoadMounts(t *testing.T, failing bool, mounts []SnapMount) {
 		}
 		return fmt.Sprintf("%d %q retry-after %q", s, b, h.Get("Retry-After"))
 	}
-	load := startLoad([]itTarget{
+	load := startLoad(t, []itTarget{
 		{name: "deploying app", url: "http://127.0.0.1:" + strconv.Itoa(portA) + "/cgi-bin/id", checkResp: deploying},
 		{name: "second app", url: "http://127.0.0.1:" + strconv.Itoa(portB) + "/cgi-bin/id", check: only("app-B")},
 		{name: "panel", url: "https://127.0.0.1:" + strconv.Itoa(g.panelPort) + "/", check: only("panel")},

@@ -6144,6 +6144,10 @@
                 "description": "present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to)",
                 "type": "string"
               },
+              "schema_ahead": {
+                "description": "present where rollback is: how many later deploys ran a command that may have changed the database; a rollback does not undo them",
+                "type": "integer"
+              },
               "stage": {
                 "type": "string"
               },
@@ -6337,6 +6341,10 @@
                 "rollback": {
                   "description": "present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to)",
                   "type": "string"
+                },
+                "schema_ahead": {
+                  "description": "present where rollback is: how many later deploys ran a command that may have changed the database; a rollback does not undo them",
+                  "type": "integer"
                 },
                 "stage": {
                   "type": "string"
@@ -19530,6 +19538,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -20538,6 +20550,10 @@
           },
           "superseded": {
             "type": "integer"
+          },
+          "warning": {
+            "description": "of a rollback: later deploys ran a command that may have changed the database",
+            "type": "string"
           }
         },
         "required": [
@@ -22751,6 +22767,10 @@
           },
           "superseded": {
             "type": "integer"
+          },
+          "warning": {
+            "description": "of a rollback: later deploys ran a command that may have changed the database",
+            "type": "string"
           }
         },
         "required": [
@@ -23057,6 +23077,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -23969,6 +23993,10 @@
           },
           "superseded": {
             "type": "integer"
+          },
+          "warning": {
+            "description": "of a rollback: later deploys ran a command that may have changed the database",
+            "type": "string"
           }
         },
         "required": [
@@ -24256,6 +24284,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -25249,6 +25281,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -26247,6 +26283,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -27432,6 +27472,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -28528,6 +28572,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -29478,6 +29526,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -30457,6 +30509,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -31560,6 +31616,10 @@
               },
               "superseded": {
                 "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
               }
             },
             "required": [
@@ -32501,6 +32561,10 @@
                 "rollback": {
                   "description": "the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target",
                   "type": "string"
+                },
+                "schema_ahead": {
+                  "description": "how many later deploys ran a command that may have changed the database; a rollback to this version does not undo them. Left out for the live version",
+                  "type": "integer"
                 },
                 "shared_with": {
                   "description": "other services with a deploy of this image that was live",
