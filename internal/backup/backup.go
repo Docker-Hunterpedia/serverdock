@@ -115,7 +115,7 @@ func Register(r *actions.Registry, d *Deps) *Runner {
 		Execute: func(ctx context.Context, _ actions.Call, in ListIn) (ListOut, error) { return d.list(ctx, in) },
 	})
 	actions.Register(r, actions.Def[RunIn, QueuedOut]{
-		Name: "backups.run", Summary: "Queue a backup of a database now. It runs when the database has no other job; poll backups.list.",
+		Name: "backups.run", Summary: "Queue a backup of a database now (an API token: at most once in 6 hours). It runs when the database has no other job; poll backups.list.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in RunIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in RunIn) (QueuedOut, error) {
 			return d.queueBackup(ctx, c, in)
@@ -392,6 +392,9 @@ func (d *Deps) list(ctx context.Context, in ListIn) (ListOut, error) {
 	return out, rows.Err()
 }
 
+// tokenBackupEvery is how often an API token may queue a backup of a database.
+const tokenBackupEvery = 6 * time.Hour
+
 func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in RunIn) (QueuedOut, error) {
 	info, err := d.db(ctx, in.Service)
 	if err != nil {
@@ -399,6 +402,18 @@ func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in RunIn) (Queue
 	}
 	if err := d.needTarget(ctx, info.ServiceID); err != nil {
 		return QueuedOut{}, err
+	}
+	if c.Actor.Kind() == actions.KindToken {
+		// Once in 6 hours, so that a token cannot push the older copies out of the retention.
+		var recent int
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM backups WHERE service_id = ?1 AND kind = 'manual' AND started_at > ?2)
+			+ (SELECT count(*) FROM jobs WHERE kind = ?3 AND lock_key = ?4 AND state IN ('queued', 'running'))`,
+			info.ServiceID, d.Now().Add(-tokenBackupEvery).UTC().Format(timeLayout), jobs.KindBackup, jobs.LockKey(info.ServiceID)).Scan(&recent); err != nil {
+			return QueuedOut{}, err
+		}
+		if recent > 0 {
+			return QueuedOut{}, actions.Conflict("an API token may back up a database once in 6 hours")
+		}
 	}
 	payload, _ := json.Marshal(jobPayload{Service: info.ServiceID})
 	id, err := d.Jobs.Enqueue(ctx, jobs.NewJob{Kind: jobs.KindBackup, LockKey: jobs.LockKey(info.ServiceID), Actor: jobs.ActorOf(c.Actor),

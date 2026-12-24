@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -21,6 +22,18 @@ import (
 
 // drainMax bounds what may follow the tar's end mark in the data.
 const drainMax = 1 << 20
+
+const (
+	// blockBytes is what the smallest file takes on disk.
+	blockBytes = 4 << 10
+	// minFreeInodes is kept free for everything else on Docker's disk.
+	minFreeInodes = 100_000
+)
+
+// readStall is how long a reading of a volume may give nothing before it is given up.
+var readStall = time.Minute
+
+var errReadStalled = errors.New("agentops: the reading of the volume stands still")
 
 func (h *handlers) volumeIn(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
 	var a VolumeInArgs
@@ -41,7 +54,7 @@ func (h *handlers) volumeIn(ctx context.Context, raw json.RawMessage, out *agent
 		return nil, err
 	}
 	if a.Bytes > 0 {
-		if err := h.checkRestoreDisk(ctx, a.Bytes); err != nil {
+		if err := h.checkRestoreDisk(ctx, a.Bytes, a.Entries); err != nil {
 			return nil, err
 		}
 	}
@@ -72,36 +85,71 @@ func (h *handlers) volumeIn(ctx context.Context, raw json.RawMessage, out *agent
 		return nil, opErr(agent.CodeConflict, "the volume is not empty, so nothing was written")
 	}
 
-	fr := NewFrameReader(in)
-	want, err := h.putTar(ctx, helper, target, fr)
-	if err != nil {
-		return nil, h.copyInError(ctx, err)
-	}
-	if _, err := io.CopyN(io.Discard, fr, drainMax+1); !errors.Is(err, io.EOF) {
-		if err == nil {
-			err = opErr(agent.CodeInvalid, "data after the end of the archive")
+	// How much the volume takes on disk is only known once it is there, and the apps write to
+	// the same disk.
+	var got TreeSum
+	full, err := h.watchDisk(ctx, func(ctx context.Context) error {
+		fr := NewFrameReader(in)
+		want, err := h.putTar(ctx, helper, target, fr)
+		if err != nil {
+			return h.copyInError(ctx, err)
 		}
-		return nil, h.copyInError(ctx, err)
-	}
-	done()
+		if _, err := io.CopyN(io.Discard, fr, drainMax+1); !errors.Is(err, io.EOF) {
+			if err == nil {
+				err = opErr(agent.CodeInvalid, "data after the end of the archive")
+			}
+			return h.copyInError(ctx, err)
+		}
+		done()
 
-	got, err := h.sumVolume(ctx, helper, target)
-	if err != nil {
-		return nil, h.copyInError(ctx, err)
+		if got, err = h.sumVolume(ctx, helper, target); err != nil {
+			return h.copyInError(ctx, err)
+		}
+		if got != want {
+			return opErr(agent.CodeConflict, "the volume that was written is not what the copy holds")
+		}
+		return nil
+	})
+	if full {
+		h.Log.Warn("a restore was stopped for lack of disk space", "volume", a.Volume)
 	}
-	if got != want {
-		return nil, opErr(agent.CodeConflict, "the volume that was written is not what the copy holds")
+	if err != nil {
+		return nil, err
 	}
 	return VolumeStreamResult{Entries: got.Entries, Bytes: got.Bytes, TreeSHA256: got.SHA256}, nil
 }
 
 func (h *handlers) sumVolume(ctx context.Context, helper, target string) (TreeSum, error) {
-	body, err := h.Docker.ArchiveGet(ctx, helper, target+"/.")
-	if err != nil {
-		return TreeSum{}, err
+	rctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	quiet := time.AfterFunc(readStall, func() { cancel(errReadStalled) })
+	defer quiet.Stop()
+	sum, err := func() (TreeSum, error) {
+		body, err := h.Docker.ArchiveGet(rctx, helper, target+"/.")
+		if err != nil {
+			return TreeSum{}, err
+		}
+		defer func() { _ = body.Close() }()
+		return SumTree(NewVolumeTar(&aliveReader{body, quiet}, TarOptions{SkipDevices: true}))
+	}()
+	if err != nil && errors.Is(context.Cause(rctx), errReadStalled) {
+		return sum, opErr(agent.CodeTimeout, "reading the volume back made no progress for %s", readStall)
 	}
-	defer body.Close()
-	return SumTree(NewVolumeTar(body, TarOptions{SkipDevices: true}))
+	return sum, err
+}
+
+// aliveReader puts off the end of a stalled reading with every byte.
+type aliveReader struct {
+	r     io.Reader
+	quiet *time.Timer
+}
+
+func (a *aliveReader) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if n > 0 {
+		a.quiet.Reset(readStall)
+	}
+	return n, err
 }
 
 // putTar checks the tar from r, writes it again under the volume's mount path and gives that to
@@ -181,7 +229,7 @@ func (h *handlers) copyInError(ctx context.Context, err error) error {
 
 // checkRestoreDisk refuses a restore that would leave Docker's disk full. A figure that cannot
 // be read refuses too: how large the volume gets is known, the room for it is not.
-func (h *handlers) checkRestoreDisk(ctx context.Context, need int64) error {
+func (h *handlers) checkRestoreDisk(ctx context.Context, bytes, entries int64) error {
 	root, err := h.Docker.DataRoot(ctx)
 	if err != nil {
 		return h.fail(ctx, agent.OpVolumeIn, err)
@@ -193,8 +241,11 @@ func (h *handlers) checkRestoreDisk(ctx context.Context, need int64) error {
 	if ferr != nil {
 		return opErr(agent.CodeDiskFull, "the free disk space cannot be read, so nothing was restored")
 	}
-	if total := uint64(need) + policy.MinFreeBytes; free < total {
+	if total := uint64(bytes) + uint64(entries)*blockBytes + policy.MinFreeBytes; free < total {
 		return opErr(agent.CodeDiskFull, "not enough free disk space: the restore needs %d MB and %d MB are free", (total+1<<20-1)>>20, free>>20)
+	}
+	if inodes, ok := h.freeInodes(root); ok && inodes < uint64(entries)+minFreeInodes {
+		return opErr(agent.CodeDiskFull, "not enough free inodes on Docker's disk: the restore needs %d and %d are free", uint64(entries)+minFreeInodes, inodes)
 	}
 	return nil
 }

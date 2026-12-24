@@ -40,6 +40,10 @@ func wireVolumes(t *tracks, d trackDeps) {
 			}
 			return r.RunningCommand(ctx, service)
 		},
+		Answers: func(ctx context.Context, service int64) bool {
+			r, err := runner()
+			return err == nil && r.AppAnswers(ctx, service)
+		},
 		Lock: func(ctx context.Context, service int64) (func(), error) {
 			if d.Locks == nil || d.Locks() == nil {
 				return nil, errors.New("ServerDock is still starting")

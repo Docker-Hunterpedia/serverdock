@@ -66,6 +66,14 @@ func (d *Deps) copyToRestore(ctx context.Context, service, backup int64) (stored
 	return c, nil
 }
 
+// settleDeadRestores ends the rows of restores whose job is over and whose outcome could not be
+// written (a full disk): left filling, they would refuse every later restore.
+func (d *Deps) settleDeadRestores(ctx context.Context, service int64) error {
+	_, err := d.DB.W.ExecContext(ctx, `UPDATE spare_volumes SET state = 'failed', error = 'the restore did not finish', since = ? WHERE service_id = ? AND state = 'filling' AND reason = 'restore'
+		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = spare_volumes.job_id AND j.state IN ('queued', 'running'))`, d.Now().UTC().Format(timeLayout), service)
+	return err
+}
+
 // restorable is what has to hold when a restore is asked for and again when it runs.
 func (d *Deps) restorable(ctx context.Context, service, backup int64) (storedCopy, volume, error) {
 	c, err := d.copyToRestore(ctx, service, backup)
@@ -74,6 +82,9 @@ func (d *Deps) restorable(ctx context.Context, service, backup int64) (storedCop
 	}
 	v, err := d.load(ctx, d.DB.R, service, c.volume)
 	if err != nil {
+		return c, v, err
+	}
+	if err := d.settleDeadRestores(ctx, service); err != nil {
 		return c, v, err
 	}
 	var waiting int
@@ -114,7 +125,7 @@ func (d *Deps) queueRestore(ctx context.Context, a actions.Call, in RestoreIn) (
 	if err != nil {
 		return QueuedOut{}, err
 	}
-	return QueuedOut{Service: in.Service, Job: job, Status: "queued"}, nil
+	return QueuedOut{Service: in.Service, Job: job, Status: "queued: the job checks the free disk space of the server first and refuses, writing nothing, if it is not enough"}, nil
 }
 
 // runRestore runs one queued restore.
@@ -178,9 +189,19 @@ func (d *Deps) restore(ctx context.Context, job int64, p jobPayload) (err error)
 		_, err := d.DB.W.ExecContext(context.WithoutCancel(ctx), q, args...)
 		return err
 	}
+	made := false // this job made the volume, so nothing but this restore is in it
 	defer func() {
 		if err == nil {
 			return
+		}
+		// The half-filled volume goes first: it may be what fills the disk that the row is
+		// written to.
+		if made {
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deploy.VolumeRemoveBound)
+			if rerr := d.Ops.VolumeRemove(rctx, name, p.Service); rerr != nil && !agentops.IsCode(rerr, agent.CodeNotFound) {
+				d.Log.Warn("the volume of a failed restore could not be removed yet", "service", p.Service, "err", agent.CleanText(rerr.Error(), 160))
+			}
+			cancel()
 		}
 		msg := "cancelled"
 		if ctx.Err() == nil {
@@ -204,6 +225,7 @@ func (d *Deps) restore(ctx context.Context, job int64, p jobPayload) (err error)
 		}
 		return failf("the new volume could not be made: %s", opMessage(err))
 	}
+	made = true
 	if err := d.fill(ctx, c, name); err != nil {
 		return err
 	}
@@ -224,6 +246,7 @@ func (d *Deps) fill(parent context.Context, c storedCopy, name string) error {
 	defer cancel(nil)
 	var progress atomic.Int64
 	var armed atomic.Bool
+	armed.Store(true) // the read from the target can stand still from its first byte
 	go d.watch(ctx, cancel, &progress, &armed)
 
 	place, err := d.Open(ctx, c.target, 0, func(int) {})
@@ -232,6 +255,9 @@ func (d *Deps) fill(parent context.Context, c storedCopy, name string) error {
 	}
 	defer place.Close()
 	bad := func(err error) error {
+		if errors.Is(context.Cause(ctx), errStalled) {
+			return failf("the restore made no progress for %s", d.stall)
+		}
 		d.Log.Warn("a volume copy could not be read from the backup target", "backup", c.id, "err", place.Scrub(err))
 		return failf("the copy could not be read from the backup target")
 	}
@@ -240,7 +266,7 @@ func (d *Deps) fill(parent context.Context, c storedCopy, name string) error {
 		return bad(err)
 	}
 	defer body.Close()
-	wrapped, rest, digest, err := stream.ReadHeader(body)
+	wrapped, rest, digest, err := stream.ReadHeader(progressReader{body, &progress})
 	if err != nil {
 		return bad(err)
 	}
@@ -263,7 +289,8 @@ func (d *Deps) fill(parent context.Context, c storedCopy, name string) error {
 		return bad(err)
 	}
 	var source error
-	res, err := d.Ops.VolumeIn(ctx, agentops.VolumeInArgs{Service: c.service, Volume: name, Bytes: c.rawBytes}, func(w io.Writer) error {
+	armed.Store(false) // until the agent takes the data: it prepares the volume first
+	res, err := d.Ops.VolumeIn(ctx, agentops.VolumeInArgs{Service: c.service, Volume: name, Bytes: c.rawBytes, Entries: c.entries}, func(w io.Writer) error {
 		armed.Store(true)
 		source = func() error {
 			if _, err := io.Copy(progressWriter{w, &progress}, gz); err != nil {
@@ -276,6 +303,8 @@ func (d *Deps) fill(parent context.Context, c storedCopy, name string) error {
 			if dump.n != c.dumpBytes || hex.EncodeToString(dump.h.Sum(nil)) != c.dumpSHA {
 				return errors.New("the stored copy is not the one that was verified")
 			}
+			// All is sent. The agent reads the volume back and bounds that reading itself.
+			armed.Store(false)
 			return nil
 		}()
 		return source

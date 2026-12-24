@@ -194,6 +194,9 @@ type VolumeInArgs struct {
 	Image   string `json:"image,omitempty"`
 	// Bytes is what the files are expected to take, for the check of the free disk space.
 	Bytes int64 `json:"bytes,omitempty"`
+	// Entries is how many files, directories and links there are: each takes an inode and at
+	// least a block.
+	Entries int64 `json:"entries,omitempty"`
 }
 
 // Check validates the request.
@@ -203,6 +206,9 @@ func (a VolumeInArgs) Check() error {
 	}
 	if a.Bytes < 0 || a.Bytes > MaxVolumeBytes {
 		return fmt.Errorf("%w: bytes", errArgs)
+	}
+	if a.Entries < 0 || a.Entries > MaxVolumeEntries {
+		return fmt.Errorf("%w: entries", errArgs)
 	}
 	if a.Image != "" {
 		return checkImage(a.Image)

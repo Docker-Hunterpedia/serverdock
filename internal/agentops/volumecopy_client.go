@@ -82,6 +82,9 @@ type dataReader struct {
 	err    error // set once; io.EOF means complete
 }
 
+// OnAlive has f called while the agent works without sending (FrameReader.OnAlive).
+func (d *dataReader) OnAlive(f func()) { d.fr.OnAlive = f }
+
 func (d *dataReader) Read(p []byte) (int, error) {
 	if d.err != nil {
 		return 0, d.err
