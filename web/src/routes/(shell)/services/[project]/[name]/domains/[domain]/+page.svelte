@@ -15,6 +15,7 @@
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
 	import RecordList from '../../../../../../../lib/RecordList.svelte';
 	import RecordResult from '../../../../../../../lib/RecordResult.svelte';
+	import RouteCard from '../../../../../../../lib/RouteCard.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, giveUpAfter, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../lib/api';
 	import { isAdmin } from '../../../../../../../lib/me.svelte';
@@ -192,7 +193,7 @@
 	}
 
 	const dnsCode = $derived(checked?.code ?? d?.dns?.code ?? '');
-	const fixable = $derived(!!d?.zone && (FIXABLE.includes(dnsCode) || (d.records ?? []).some((r) => r.state === 'missing' || r.state === 'creating')));
+	const fixable = $derived(!!d?.zone && !d.via && (FIXABLE.includes(dnsCode) || (d.records ?? []).some((r) => r.state === 'missing' || r.state === 'creating')));
 
 	/** A result, said and focused: the button that asked may be gone. */
 	async function done(t: string) {
@@ -511,7 +512,27 @@
 			</Card>
 		</div>
 
-		{#if may && !d.name.startsWith('*.')}
+		{#if may && svc}
+			<div class="stack">
+				<Card id="route" title="How visitors reach it" landmark={false}>
+					<RouteCard
+						domain={d}
+						server={enrolled(svc.server)}
+						problem={checked?.move_problem}
+						ask={async (spec) => !!(await confirm?.ask(spec))}
+						onsay={done}
+						onfail={(e) => fail(e)}
+						onchanged={() => watch.changed()}
+						onwarnings={(w) => {
+							result = undefined;
+							warnings = w;
+						}}
+					/>
+				</Card>
+			</div>
+		{/if}
+
+		{#if may && !d.name.startsWith('*.') && !d.via}
 			<div class="stack">
 				<Card id="proxy" title="Cloudflare proxy" landmark={false}>
 					<div class="cardtext">
@@ -586,6 +607,11 @@
 	.head :global(h1),
 	.stack button {
 		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	/* A domain name has no space to break at: in a card's sentence it breaks anywhere rather than widen the page. */
+	.stack,
+	.row {
 		overflow-wrap: anywhere;
 	}
 	.sw {

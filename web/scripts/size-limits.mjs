@@ -159,7 +159,10 @@ export const JS_TRACKS = {
 	// 13,300 B; the maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
 	people: 13_300,
 	// Plan 0041, 41-F: Settings > DNS, the record parts of the domain, panel, server and delete pages (about 13 KB gzip measured).
-	dns: 13_300
+	dns: 13_300,
+	// Plan 0041, 41-F round 2: the wildcard parts, the tunnel card, the move between the tunnel and a direct record and the
+	// review fixes; measured about 8.1 KB gzip, rounded up.
+	dnsTunnel: 8_300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

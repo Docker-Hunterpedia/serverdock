@@ -130,3 +130,23 @@ export const namesQuestion = (names: string[], confirm: string) => ({
 	lines: [`A DNS check lets its server get certificates for every name below it, also for these names of apps on other servers: ${names.join(', ')}.`],
 	confirm
 });
+
+/** The part of the guide that limits what a tunnel can reach. */
+export const TUNNEL_GUIDE = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/cloudflare.md#close-it-with-firewall-rules';
+const TUNNEL_STATUS: Record<string, string> = { connected: 'Connected', starting: 'Starting', not_connected: 'Not connected' };
+export const tunnelStatus = (s: string | undefined) => (s ? (TUNNEL_STATUS[s] ?? s) : 'Not known');
+const TUNNEL_STATE: Record<string, string> = { on: 'On', removing: 'Being removed, until the server has stopped cloudflared', lost: 'Its secret is gone: remove it and create a new one' };
+export const tunnelState = (s: string | undefined) => (s ? (TUNNEL_STATE[s] ?? s) : 'Not known');
+
+/** An address that visitors on the internet could reach: not loopback, private, shared or link-local. */
+export const publicAddress = (a: string) => !/^(0\.|10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1$|::$|f[cd]|fe80:)/i.test(a);
+
+/** The server's words about a move, with its action and field names replaced by this page's buttons. */
+export const moveText = (m: string) =>
+	m
+		.replace('domains.set_via tries now', '“Try again” does it now')
+		.replace('domains.set_via changes it now', '“Update the record now” changes it now')
+		.replace('finish with switch_now closes it anyway', '“Close the direct way anyway” does that')
+		.replace('Set switch_now to change the record.', '“Switch now” changes the record.')
+		.replace('switch_now does not wait', '“Switch now” does not wait')
+		.replace('Finish closes it now', '“Finish now” closes it now');

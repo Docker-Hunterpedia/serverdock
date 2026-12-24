@@ -8,6 +8,9 @@
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import AddressForm from '../../../../lib/AddressForm.svelte';
+	import { isAdmin } from '../../../../lib/me.svelte';
+	import TunnelCard from '../../../../lib/TunnelCard.svelte';
+	import { serverAddrs } from '../../../../lib/domainflow.svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Badge from '../../../../lib/Badge.svelte';
 	import Card from '../../../../lib/Card.svelte';
@@ -437,14 +440,18 @@
 			<Card id="address" title="Public address" landmark={false}>
 				<p class="hint">What ServerDock's DNS records of this server's domains point at.</p>
 				{#if local}
-					<AddressForm ipv4={zones.address.ipv4} ipv6={zones.address.ipv6} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
+					<AddressForm ipv4={zones.address.ipv4} ipv6={zones.address.ipv6} known={{ addrs: serverAddrs.list, from: 'what the last Check DNS saw' }} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
 				{:else}
 					{@const a = zones.server_addresses.find((x) => x.server === s?.name)}
-					<AddressForm server={s.name} ipv4={a?.ipv4} ipv6={a?.ipv6} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
+					<AddressForm server={s.name} ipv4={a?.ipv4} ipv6={a?.ipv6} known={{ addrs: s.enrolled_from ? [s.enrolled_from] : [], from: 'the address it enrolled from' }} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
 				{/if}
 			</Card>
 		{/if}
-		<!-- Plan 0041, 41-E: the server's tunnel card goes here once the tunnel exists. -->
+		{#if isAdmin()}
+			<Card id="tunnel" title="Cloudflare tunnel" landmark={false}>
+				{#key s.name}<TunnelCard server={local ? undefined : s.name} onsay={(t) => void said(t)} />{/key}
+			</Card>
+		{/if}
 
 		<Card id="apps" title="Projects and services on this server" testid="server-apps" landmark={false}>
 			{#if services === undefined}

@@ -6,7 +6,7 @@
 	import Field from './Field.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	import { ApiError, Cancelled, giveUpAfter, runAction, signedOutReason, unknownOutcome, withStepUp } from './api';
-	import { recordText, type AddressChange } from './dns';
+	import { publicAddress, recordText, type AddressChange } from './dns';
 	import { mutationMessage } from './services';
 
 	type Props = {
@@ -14,12 +14,16 @@
 		server?: string;
 		ipv4?: string;
 		ipv6?: string;
+		/** Addresses the panel already knows, offered in the dialog while none is entered, with where they come from. */
+		known?: { addrs: string[]; from: string };
 		/** Said in the page's status region. */
 		onsay: (text: string) => void;
 		/** The address was saved: the page reads it again. */
 		onsaved: () => Promise<unknown>;
 	};
-	let { server, ipv4 = '', ipv6 = '', onsay, onsaved }: Props = $props();
+	let { server, ipv4 = '', ipv6 = '', known, onsay, onsaved }: Props = $props();
+	/** Set when the dialog opened with a known address filled in. */
+	let filled = $state('');
 	const where = $derived(server ?? 'this server');
 
 	let dialog: Dialog | undefined = $state();
@@ -46,6 +50,13 @@
 	function open() {
 		v4 = ipv4;
 		v6 = ipv6;
+		filled = '';
+		if (!ipv4 && !ipv6) {
+			const addrs = (known?.addrs ?? []).filter(publicAddress);
+			v4 = addrs.find((a) => !a.includes(':')) ?? '';
+			v6 = addrs.find((a) => a.includes(':')) ?? '';
+			if (v4 || v6) filled = known?.from ?? '';
+		}
 		error = '';
 		dialog?.open();
 	}
@@ -122,6 +133,7 @@
 <Dialog bind:this={dialog} title="Address of {where}" dismissable={!busy}>
 	<form novalidate onsubmit={save} aria-busy={busy}>
 		<p>ServerDock's DNS records point at this public address. Saving changes no record: records that hold another address are listed, and you choose. Leave both empty to forget the address.</p>
+		<p class="hint">{filled ? `Filled in with ${filled}: check it before you save.` : ''} Your hosting provider's control panel shows the public address of a server.</p>
 		<Field id="addr-v4-{server ?? ''}" label="Public IPv4 address" bind:value={v4} autocomplete="off" />
 		<Field id="addr-v6-{server ?? ''}" label="Public IPv6 address" bind:value={v6} autocomplete="off" />
 		<p role="alert" class="error">{error}</p>
