@@ -54,6 +54,8 @@ type volDocker struct {
 	// says, when set, is Docker's answer to every archive request.
 	says     string
 	saysCode int
+	// more is further containers of the same app, by id: whether each runs.
+	more map[string]bool
 }
 
 // sent is the last PUT's body: a handler of a cut upload may still be running.
@@ -70,6 +72,9 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	_, p, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v"), "/")
 	reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
+	if f.another(w, p) {
+		return
+	}
 	switch {
 	case p == "info":
 		reply(map[string]any{"DockerRootDir": "/var/lib/docker"})
@@ -93,7 +98,7 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Query().Get("filters"), policy.LabelVolumeCopy) {
 			reply(f.left)
 		} else {
-			reply([]any{})
+			reply(f.running2())
 		}
 	case p == "containers/"+vcApp+"/stop":
 		f.log("stop")
@@ -162,6 +167,47 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.log("unexpected " + r.Method + " " + p)
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+// running2 lists the further containers that run.
+func (f *volDocker) running2() []any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []any{}
+	for id, on := range f.more {
+		if on {
+			out = append(out, map[string]any{"Id": id, "State": "running"})
+		}
+	}
+	return out
+}
+
+// another serves the further containers of the app.
+func (f *volDocker) another(w http.ResponseWriter, p string) bool {
+	rest, ok := strings.CutPrefix(p, "containers/")
+	id, verb, _ := strings.Cut(rest, "/")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	running, known := f.more[id]
+	if !ok || !known {
+		return false
+	}
+	short := id[:1]
+	switch verb {
+	case "json":
+		_ = json.NewEncoder(w).Encode(map[string]any{"Id": id, "Name": "/app-" + short, "State": map[string]any{"Status": "running", "Running": running},
+			"Config": map[string]any{"Labels": map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: vcInstance, agentops.LabelService: "7",
+				agentops.LabelProject: "3", agentops.LabelDeploy: "1", agentops.LabelAttempt: "1"}},
+			"Mounts": []any{map[string]any{"Type": "volume", "Name": vcVolume, "Destination": "/data"}}})
+		return true
+	case "stop":
+		f.more[id] = false
+	case "start":
+		f.more[id] = true
+	}
+	f.calls = append(f.calls, verb+" "+short)
+	w.WriteHeader(http.StatusNoContent)
+	return true
 }
 
 // volumeRig is a hub and a local agent with the real handlers, over a pipe.
@@ -728,5 +774,43 @@ func TestDockersWordsStayOutOfACopysAnswer(t *testing.T) {
 				t.Error(code, err)
 			}
 		}
+	}
+}
+
+// Every container named for a copy is stopped, and each that ran runs again; a stopped one is
+// left stopped.
+func TestVolumeOutHoldsEveryContainer(t *testing.T) {
+	d, e := strings.Repeat("d", 64), strings.Repeat("e", 64)
+	f := &volDocker{running: true, archive: volumeTarBytes(t, 1), more: map[string]bool{d: true, e: false}}
+	c := volumeRig(t, f)
+	var names []string
+	seen := func() []string {
+		got := f.seen()
+		slices.Sort(got)
+		return got
+	}
+	if _, err := c.VolumeOut(context.Background(), agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, Hold: vcApp, Also: []string{d, e}, Grace: 1, MaxS: 60}, readAll(&names)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := seen(), []string{"archive", "create", "remove", "start", "start d", "stop", "stop d"}; !slices.Equal(got, want) {
+		t.Fatalf("%q", got)
+	}
+}
+
+// An agent that ended while several containers were stopped starts every one of them, also
+// though the first one it starts mounts the same volume as the next, and no other.
+func TestRecoverVolumeCopiesOfSeveralContainers(t *testing.T) {
+	d, e, g := strings.Repeat("d", 64), strings.Repeat("e", 64), strings.Repeat("f", 64)
+	f := &volDocker{more: map[string]bool{d: false, e: true, g: false}, left: []any{map[string]any{"Id": vcHelper, "State": "created",
+		"Labels": map[string]string{agentops.LabelInstance: vcInstance, policy.LabelVolumeCopy: vcApp + "," + d + "," + e}}}}
+	c := volumeRig(t, f)
+	if _, err := c.ContainerList(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := f.seen()
+	slices.Sort(got)
+	// e still ran (the stop had not reached it), f was stopped before the copy.
+	if !slices.Equal(got, []string{"remove", "start", "start d"}) {
+		t.Fatalf("%q", got)
 	}
 }

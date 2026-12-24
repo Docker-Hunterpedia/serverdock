@@ -266,8 +266,8 @@ func (d *Deps) backup(ctx context.Context, job int64, kind string, p jobPayload,
 		}
 	}
 	args := agentops.VolumeOutArgs{Service: p.Service, Volume: v.docker, MaxS: maxS, Live: p.Mode == ModeLive}
-	if hold != nil && hold.Container != "" {
-		args.Hold, args.Grace = hold.Container, hold.Grace
+	if hold != nil && len(hold.Containers) > 0 {
+		args.Hold, args.Also, args.Grace = hold.Containers[0], hold.Containers[1:], hold.Grace
 	}
 	start := d.Now()
 	got, cerr := d.copyOut(ctx, key, place.ID, estimate, args)
