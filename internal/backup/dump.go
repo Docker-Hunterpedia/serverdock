@@ -147,6 +147,44 @@ func (r *Runner) prepare(ctx context.Context, service, backup int64) (prepared, 
 	return p, nil
 }
 
+// The scripts of MongoDB and ClickHouse (plan 0042). They are constants: what differs comes
+// from the arguments and the exec environment, and no password is ever in an argument list.
+const (
+	// mongoConfig runs a MongoDB tool ($0 and its arguments) with the password in a config
+	// file that only exists as a pipe, quoted as JSON and written by a bash builtin.
+	mongoConfig = `p=${MONGO_INITDB_ROOT_PASSWORD//\\/\\\\}; p=${p//\"/\\\"}
+exec "$0" --config <(printf 'password: "%s"\n' "$p") "$@"`
+	// mongoDrop drops the database before a restore. It must not read the archive on stdin.
+	mongoDrop = `mongosh --quiet --nodb --eval 'const c = connect("mongodb://127.0.0.1:27017/admin"); c.auth(process.env.SD_USER, process.env.MONGO_INITDB_ROOT_PASSWORD); c.getSiblingDB(process.env.SD_DB).dropDatabase()' </dev/null >/dev/null || exit 1`
+	// clickhouseDump backs the database up into a file, streams it and deletes it. The file
+	// takes about the size of the data, which is checked first.
+	clickhouseDump = `set -e
+f=/var/lib/clickhouse/backups/sd-backup.tar
+# ClickHouse's lock file too: a server killed during a BACKUP leaves it, and refuses the
+# name from then on.
+rm -f "$f" "$f.lock"
+trap 'rm -f "$f" "$f.lock"' EXIT
+need=$(du -sk /var/lib/clickhouse/store 2>/dev/null | cut -f1)
+free=$(df -Pk /var/lib/clickhouse | awk 'NR==2 {print $4}')
+if [ "${need:-0}" -gt "${free:-0}" ]; then
+	echo "not enough free disk space: the backup needs about $((need / 1024)) MB and $((free / 1024)) MB are free" >&2
+	exit 1
+fi
+# Before a restore only: one that was cut after the drop left no database to back up.
+[ -z "${SD_CREATE:-}" ] || clickhouse-client -q "CREATE DATABASE IF NOT EXISTS $SD_DB"
+clickhouse-client -q "BACKUP DATABASE $SD_DB TO File('sd-backup.tar')" >/dev/null
+cat "$f"`
+	clickhouseRestore = `set -e
+clickhouse-client -q "DROP DATABASE IF EXISTS $SD_DB SYNC"
+clickhouse-client -q "RESTORE DATABASE $SD_DB FROM File('sd-restore.tar')" >/dev/null`
+)
+
+// The raw size of the two, so that it is known before the first copy.
+const (
+	mongoSize      = `const c = connect("mongodb://127.0.0.1:27017/admin"); c.auth(process.env.SD_USER, process.env.MONGO_INITDB_ROOT_PASSWORD); print(Number(c.getSiblingDB(process.env.SD_DB).stats().dataSize))`
+	clickhouseSize = `clickhouse-client -q "SELECT sum(bytes_on_disk) FROM system.parts WHERE active AND database = '$SD_DB'"`
+)
+
 // dumpSpec is the argv and environment of a dump (restore false) or a restore.
 func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 	t, _ := databases.TemplateFor(p.info.Engine)
@@ -176,7 +214,7 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 			s.Cmd = []string{"mysql", "-uroot", p.info.DBName}
 		} else {
 			s.SizeCmd = []string{"mysql", "-uroot", "-N", "-B", "-e", "SELECT SUM(data_length + index_length) FROM information_schema.tables WHERE table_schema = DATABASE()", p.info.DBName}
-			s.Cmd = []string{"mysqldump", "--single-transaction", "--routines", "--triggers", "--no-tablespaces", "-uroot", "--databases", p.info.DBName}
+			s.Cmd = []string{"mysqldump", "--single-transaction", "--routines", "--triggers", "--events", "--no-tablespaces", "-uroot", "--databases", p.info.DBName}
 		}
 	case databases.Redis:
 		if pw := p.env[t.PassVar]; pw != "" {
@@ -185,6 +223,35 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 		if !restore {
 			s.Cmd = []string{"redis-cli", "--no-auth-warning", "--rdb", "-"}
 			s.SizeCmd = []string{"redis-cli", "--no-auth-warning", "INFO", "memory"}
+		}
+	case databases.MongoDB:
+		pw := p.env[t.PassVar]
+		if pw == "" {
+			return s, errors.New("the database's password variable is missing")
+		}
+		s.Env = []string{"MONGO_INITDB_ROOT_PASSWORD=" + pw, "SD_USER=" + p.info.User, "SD_DB=" + p.info.DBName}
+		if restore {
+			// The database is dropped first: a restore over it would keep what was made
+			// since the backup. The archive arrives on stdin.
+			s.Cmd = []string{"bash", "-c", mongoDrop + "\n" + mongoConfig, "mongorestore", "--username", p.info.User, "--authenticationDatabase", "admin",
+				"--archive", "--nsInclude", p.info.DBName + ".*"}
+		} else {
+			s.Cmd = []string{"bash", "-c", mongoConfig, "mongodump", "--username", p.info.User, "--authenticationDatabase", "admin",
+				"--archive", "--db", p.info.DBName}
+			s.SizeCmd = []string{"mongosh", "--quiet", "--nodb", "--eval", mongoSize}
+		}
+	case databases.ClickHouse:
+		pw := p.env[t.PassVar]
+		if pw == "" {
+			return s, errors.New("the database's password variable is missing")
+		}
+		s.Env = []string{"CLICKHOUSE_USER=" + p.info.User, "CLICKHOUSE_PASSWORD=" + pw, "SD_DB=" + p.info.DBName}
+		if restore {
+			// The agent puts the file in place first, and only a whole one gets here.
+			s.Cmd = []string{"bash", "-c", clickhouseRestore}
+		} else {
+			s.Cmd = []string{"bash", "-c", clickhouseDump}
+			s.SizeCmd = []string{"bash", "-c", clickhouseSize}
 		}
 	default:
 		return s, errors.New("unknown engine")
@@ -221,11 +288,15 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	if job > 0 {
 		jobID = job
 	}
+	version, err := d.engineVersion(ctx, service)
+	if err != nil {
+		return 0, err
+	}
 	// The row comes first and names its target in the same statement, so that a target
 	// that is removed or moved now sees this copy.
-	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at, target_id) VALUES (?, ?, ?, ?, 'running', ?, ?, ?,
-		COALESCE((SELECT target_id FROM databases WHERE service_id = ?), (SELECT id FROM backup_targets WHERE is_default = 1)))`,
-		service, ref, engine, kind, key, jobID, now.UTC().Format(timeLayout), service)
+	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at, target_id, engine_version) VALUES (?, ?, ?, ?, 'running', ?, ?, ?,
+		COALESCE((SELECT target_id FROM databases WHERE service_id = ?), (SELECT id FROM backup_targets WHERE is_default = 1)), NULLIF(?, ''))`,
+		service, ref, engine, kind, key, jobID, now.UTC().Format(timeLayout), service, version)
 	if err != nil {
 		return 0, err
 	}
@@ -247,6 +318,9 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	spec, err := dumpSpec(p, false)
 	if err != nil {
 		return fail(err.Error())
+	}
+	if kind == "pre_restore" && p.info.Engine == databases.ClickHouse {
+		spec.Env = append(spec.Env, "SD_CREATE=1")
 	}
 	var dataKey [32]byte
 	if _, err := rand.Read(dataKey[:]); err != nil {

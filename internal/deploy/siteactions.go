@@ -227,7 +227,7 @@ func (d *svcDeps) changeSite(ctx context.Context, ref string, tightens bool, wri
 	if err != nil {
 		return SiteChangeOut{}, err
 	}
-	if tightens && !r.containerPort.Valid {
+	if tightens && !r.containerPort.Valid && !isStatic(ctx, d.DB.R, r.id) {
 		return SiteChangeOut{}, actions.InvalidInput("this service has no container port, so it has no site; set a port first")
 	}
 	ctx, server, err := d.onServer(ctx, r.id, tightens)

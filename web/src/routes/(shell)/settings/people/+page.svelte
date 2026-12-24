@@ -372,6 +372,7 @@
 	/* The card view on a narrow phone: the label above its value, so that the buttons have the card's width. */
 	@media (max-width: 30rem) {
 		.stack :global(.cards dl div) {
+			display: grid;
 			grid-template-columns: minmax(0, 1fr);
 		}
 	}

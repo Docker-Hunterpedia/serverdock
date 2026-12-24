@@ -25,13 +25,22 @@ export const DATABASES_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverd
 export const COMPOSE_APPLIED_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/first-deploy.md#how-compose-files-are-applied';
 export const COMPOSE_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/decisions/0014-compose.md';
 
+export type DatabaseList = Schemas['DatabasesListOutput'];
+/** MongoDB or ClickHouse as this server can have it (plan 0042, C): what it needs, and why not where it cannot. */
+export type EngineOffer = DatabaseList['engines'][number];
+export const listEngines = (signal?: AbortSignal) => runAction<DatabaseList>('databases.list', {}, signal).then((r) => r.engines);
+
 export const listDatabases = (signal?: AbortSignal) => runAction<{ databases: Database[] }>('databases.list', {}, signal).then((r) => r.databases);
 
-export const ENGINES: { id: 'postgres' | 'mysql' | 'redis'; label: string }[] = [
+export const ENGINES: { id: string; label: string }[] = [
 	{ id: 'postgres', label: 'PostgreSQL' },
 	{ id: 'mysql', label: 'MySQL' },
-	{ id: 'redis', label: 'Redis' }
+	{ id: 'redis', label: 'Redis' },
+	{ id: 'mongodb', label: 'MongoDB' },
+	{ id: 'clickhouse', label: 'ClickHouse' }
 ];
+/** The engines every server can have; the others are asked for, with their conditions. */
+export const PLAIN_ENGINES = ENGINES.slice(0, 3);
 
 export const engineLabel = (e: string) => ENGINES.find((x) => x.id === e)?.label ?? e;
 

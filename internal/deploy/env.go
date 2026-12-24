@@ -407,6 +407,9 @@ func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvS
 		if err := policy.ValidateEnvSet(pv); err != nil {
 			return actions.InvalidInput("%v", err)
 		}
+		if err := checkDatabaseVars(ctx, tx, st.id, next); err != nil {
+			return err
+		}
 		out = EnvSetOut{Service: in.Service}
 		stamp := e.Now().UTC().Format(timeLayout)
 
@@ -414,6 +417,9 @@ func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvS
 		if (st.curID != 0 && sameVars(cur.Vars, next)) || (st.curID == 0 && len(next) == 0 && !st.lost) {
 			out.Version, out.Applied, out.Notice = st.curNumber, st.applied(), "No changes."
 			return nil
+		}
+		if err := accessGate(ctx, tx, c, st.id, e.Now()); err != nil {
+			return err
 		}
 		// Rule 2: it equals the live deploy's version (or the live deploy has no
 		// variables and the set is empty): point back at it, write no version.

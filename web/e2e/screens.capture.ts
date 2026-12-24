@@ -128,7 +128,7 @@ const TOP = {
 		{ service: `${DEMO.project}/worker`, cpu_pct: 0.3, mem_bytes: 48 * 1024 ** 2 }
 	]
 } satisfies Schemas['MetricsTopOutput'];
-const DATABASES = { databases: [] } satisfies Schemas['DatabasesListOutput'];
+const DATABASES = { databases: [], engines: [] } satisfies Schemas['DatabasesListOutput'];
 const PANEL_CERT = { fingerprint: 'demo', created: '2026-11-01T00:00:00Z', not_after: '2027-02-11T00:00:00Z', renew_soon: false } satisfies Schemas['SystemPanelCertOutput'];
 const DOCKER = { available: true, engine: '29.7.2', api: '1.50', ncpu: 4, mem_total_mb: 4096, binds_enabled: false, containers_running: 3, containers_total: 3 } satisfies Schemas['SystemDockerOutput'];
 const CHECKS = {

@@ -81,6 +81,7 @@ type ExactCreate struct {
 	MemoryMB        int           // Memory and MemorySwap = MemoryMB MiB; 0: both absent
 	CPUsMilli       int           // NanoCpus = CPUsMilli x 10^6; 0: absent
 	NoNewPrivileges bool          // SecurityOpt = ["no-new-privileges:true"]; false: absent
+	NoRaw           bool          // CapDrop = ["NET_RAW"]; false: absent
 	ProjectNetwork  string        // the second endpoint's network name; "": none
 	Alias           string        // that endpoint's one alias (the service name)
 	// Cmd is the expanded argv (plan 0008); empty: Cmd absent (the image's own command).
@@ -339,7 +340,7 @@ func checkHostConfig(v any, exp CreateExpect, ids labelIDs, task bool) error {
 		return errors.New("HostConfig must be an object")
 	}
 	if err := keysOf(hc, "HostConfig", []string{"RestartPolicy", "LogConfig", "NetworkMode", "PidsLimit"},
-		[]string{"Mounts", "Memory", "MemorySwap", "NanoCpus", "SecurityOpt"}); err != nil {
+		[]string{"Mounts", "Memory", "MemorySwap", "NanoCpus", "SecurityOpt", "CapDrop"}); err != nil {
 		return err
 	}
 	rp, ok := hc["RestartPolicy"].(map[string]any)
@@ -389,6 +390,9 @@ func checkHostConfig(v any, exp CreateExpect, ids labelIDs, task bool) error {
 		return err
 	}
 	if err := checkLimits(hc, exp.Exact); err != nil {
+		return err
+	}
+	if err := checkCapDrop(hc, exp.Exact); err != nil {
 		return err
 	}
 	return checkSecurityOpt(hc, exp.Exact)

@@ -361,7 +361,7 @@ func TestManualBackupRecordsAVerifiedBackup(t *testing.T) {
 	}
 	a := g.ops.runs[0]
 	// The dump is argv only; the root password goes in the exec environment.
-	if strings.Join(a.Dump.Cmd, " ") != "mysqldump --single-transaction --routines --triggers --no-tablespaces -uroot --databases app" ||
+	if strings.Join(a.Dump.Cmd, " ") != "mysqldump --single-transaction --routines --triggers --events --no-tablespaces -uroot --databases app" ||
 		len(a.Dump.Env) != 1 || !strings.HasPrefix(a.Dump.Env[0], "MYSQL_PWD=") || len(a.Dump.Env[0]) < 20 {
 		t.Fatalf("%v %d", a.Dump.Cmd, len(a.Dump.Env))
 	}

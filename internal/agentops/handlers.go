@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -49,6 +50,14 @@ type Deps struct {
 	// --https-listen (the proxy knows those two): today --agent-listen's. An app
 	// route may not use them.
 	ReservedPorts []int
+	// Data is the data folder, for what the server's own agent keeps there (plan 0043: the
+	// published static sites and the ports CA). Empty on an enrolled server.
+	Data string
+	// AppIPv6 is --app-ipv6=on (plan 0043, E).
+	AppIPv6 bool
+	// DatabaseAccess says whether a database of this server may be reached from outside
+	// (plan 0043, D); the server's own agent only.
+	DatabaseAccess func(context.Context) (bool, error)
 	// AppSubnet returns the recorded app subnet (meta.app_subnet), or "" while
 	// none is recorded. proxy_apply calls it on every request that carries an
 	// upstream and checks the upstreams against it, with no Docker call. It must
@@ -158,6 +167,10 @@ type handlers struct {
 	// leftHelpers are the ids of volume copy helpers whose removal failed; the next container
 	// list tries them again.
 	leftHelpers sync.Map
+
+	// ports and ipv6 are the state of plan 0043's tracks D (ports.go) and E (network6.go).
+	forwarder forwarderState
+	ipv6      ipv6State
 }
 
 // Handlers builds the agent-side handlers of the local-only ops (everything in
@@ -266,6 +279,10 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpDockerPrunePreview: h.dockerPrunePreview,
 		agent.OpDockerRemove:       h.dockerRemoveForeign,
 	}
+	for _, ops := range []map[string]agent.Handler{h.siteOps(), h.portOps()} { // plan 0043, local-only
+		maps.Copy(table, ops)
+	}
+	h.initIPv6()
 	if d.Remote && d.Upgrade != nil {
 		table[agent.OpAgentUpgrade] = h.agentUpgrade
 	}
@@ -338,6 +355,20 @@ func (h *handlers) fail(ctx context.Context, op string, err error) error {
 	// cut like the error the serving wrapper returns.
 	h.Log.Warn("docker call failed", "op", op, "err", opLogText(ctx, err))
 	return opErr(agent.CodeDocker, "the Docker request failed")
+}
+
+// noRawHint is added when a program cannot start because of the dropped capability: the
+// kernel refuses to run a file that asks for one the container does not have.
+const noRawHint = " (ServerDock makes containers without the NET_RAW capability: a program file that asks for it, as some ping builds do, cannot start)"
+
+// startFail is fail for a start or a restart of a container made without capDrop.
+func (h *handlers) startFail(ctx context.Context, op string, capDrop []string, err error) error {
+	out := h.fail(ctx, op, err)
+	var oe *agent.OpError
+	if len(capDrop) != 0 && strings.Contains(err.Error(), "operation not permitted") && errors.As(out, &oe) {
+		return opErr(oe.Code, "%s%s", oe.Msg, noRawHint)
+	}
+	return out
 }
 
 func decode(raw json.RawMessage, dst any) error {
@@ -764,9 +795,12 @@ func (h *handlers) start(ctx context.Context, raw json.RawMessage, _ *agent.Out)
 	if err := h.noHelper(ctx, agent.OpContainerStart, info); err != nil {
 		return nil, err
 	}
+	if err := h.portsMayStart(ctx, info); err != nil {
+		return nil, err
+	}
 	// Already running (304) is the state the caller wanted.
 	if err := h.Docker.ContainerStart(ctx, info.ID); err != nil && !errors.Is(err, dockerapi.ErrNotModified) {
-		return nil, h.fail(ctx, agent.OpContainerStart, err)
+		return nil, h.startFail(ctx, agent.OpContainerStart, info.CapDrop, err)
 	}
 	return Empty{}, nil
 }
@@ -793,8 +827,11 @@ func (h *handlers) restart(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 	if err := h.noHelper(ctx, agent.OpContainerRestart, info); err != nil {
 		return nil, err
 	}
+	if err := h.portsMayStart(ctx, info); err != nil {
+		return nil, err
+	}
 	if err := h.Docker.ContainerRestart(ctx, info.ID, a.Grace); err != nil {
-		return nil, h.fail(ctx, agent.OpContainerRestart, err)
+		return nil, h.startFail(ctx, agent.OpContainerRestart, info.CapDrop, err)
 	}
 	return Empty{}, nil
 }

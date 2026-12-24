@@ -41,7 +41,7 @@ type rig struct {
 	reg *actions.Registry
 }
 
-func newRig(t *testing.T) *rig {
+func newRig(t *testing.T, host ...func() Host) *rig {
 	t.Helper()
 	st, err := store.Open(context.Background(), t.TempDir())
 	if err != nil {
@@ -61,7 +61,11 @@ func newRig(t *testing.T) *rig {
 	}
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, nopProxy{}, log), Box: box, Jobs: sched, Host: hostFacts{}, Log: log})
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
-	Register(reg, Deps{DB: st, Registry: reg})
+	// A server with room for every engine, unless the test says otherwise.
+	if len(host) == 0 {
+		host = []func() Host{func() Host { return server(8000, "6.18.0", newCPU) }}
+	}
+	Register(reg, Deps{DB: st, Registry: reg, Host: host[0]})
 	return &rig{t: t, st: st, reg: reg}
 }
 

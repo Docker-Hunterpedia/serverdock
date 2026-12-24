@@ -19,6 +19,9 @@ const (
 func lockTaken(lockKind, any, int64)    {}
 func lockReleased(lockKind, any, int64) {}
 
+// lockPermit: see the testhooks build.
+func lockPermit(any, int64, int64) func() { return func() {} }
+
 // lockOrderReport is "" in a shipped build.
 func lockOrderReport() string { return "" }
 

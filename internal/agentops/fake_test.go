@@ -627,7 +627,9 @@ func newRigMode(t *testing.T, mode agent.Mode, mods ...func(*Deps)) *rig {
 
 	deps := Deps{Docker: docker, Instance: testInstance, CheckCreate: policy.CheckCreateAgent, Log: quiet,
 		freeBytes: func(string) (uint64, error) { return 100 << 30, nil },
-		AppSubnet: func(context.Context) (string, error) { return testSubnet, nil }}
+		AppSubnet: func(context.Context) (string, error) { return testSubnet, nil },
+		// As on this server: the hook is wired, and no database is open.
+		DatabaseAccess: func(context.Context) (bool, error) { return false, nil }}
 	for _, m := range mods {
 		m(&deps)
 	}
