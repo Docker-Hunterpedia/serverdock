@@ -162,7 +162,7 @@ func TestACutLeavesNothingQueued(t *testing.T) {
 // A finished connection stays counted until its last bytes have left, and is aborted only
 // after a time without progress.
 func TestAFinishedConnectionIsCountedUntilDrained(t *testing.T) {
-	msg := bytes.Repeat([]byte("x"), 24<<10) // fits the forwarder's buffer, not the reader's
+	msg := bytes.Repeat([]byte("x"), 24<<10) // more than the reader's buffer holds
 	g := newTarget(t, func(c *net.TCPConn) {
 		_, _ = c.Write(msg)
 		_ = c.CloseWrite()
@@ -186,11 +186,41 @@ func TestAFinishedConnectionIsCountedUntilDrained(t *testing.T) {
 
 	c = slowReader(t, port, 1)
 	_ = c.CloseWrite()
+	// The limit starts when the forwarder has handed the kernel everything. Whether that fits
+	// its small send buffer depends on how the kernel packs it, so the reader takes a little
+	// until it has.
+	little := make([]byte, 512)
+	for end := time.Now().Add(10 * time.Second); !sentItsEnd(t, port, c); time.Sleep(50 * time.Millisecond) {
+		if _, err := io.ReadFull(c, little); err != nil || time.Now().After(end) {
+			t.Fatal("the forwarder did not hand everything over:", err)
+		}
+	}
 	began := time.Now()
+	if s, _ := unsent(t, port); s == 0 {
+		t.Fatal("nothing is left to drain")
+	}
 	eventually(t, "the drain limit", func() bool { return active(m) == 0 && time.Since(began) > 6*time.Second })
 	if s, n := unsent(t, port); s != 0 {
 		t.Fatalf("after the limit %d sockets hold %d bytes", s, n)
 	}
+}
+
+// sentItsEnd reports whether the forwarder's socket to c has queued its end of data: states
+// FIN_WAIT1, LAST_ACK and CLOSING.
+func sentItsEnd(t *testing.T, port uint16, c net.Conn) bool {
+	t.Helper()
+	b, err := os.ReadFile("/proc/net/tcp")
+	if err != nil {
+		t.Skip("no /proc/net/tcp")
+	}
+	local, remote := fmt.Sprintf(":%04X", port), fmt.Sprintf(":%04X", c.LocalAddr().(*net.TCPAddr).Port)
+	for line := range strings.Lines(string(b)) {
+		f := strings.Fields(line)
+		if len(f) > 3 && strings.HasSuffix(f[1], local) && strings.HasSuffix(f[2], remote) {
+			return f[3] == "04" || f[3] == "09" || f[3] == "0B"
+		}
+	}
+	return false
 }
 
 // slowReader connects from 127.4.0.host with a small window and small segments, so that
