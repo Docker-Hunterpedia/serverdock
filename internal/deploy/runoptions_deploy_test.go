@@ -92,10 +92,12 @@ func TestMajorOK(t *testing.T) {
 		{"no leave", false, false, jobs.StateFailed, "new major version"},
 		{"leave", true, false, jobs.StateSucceeded, ""},
 		{"a database never", true, true, jobs.StateFailed, "new major version"},
+		{"a database image nobody registered", true, false, jobs.StateFailed, "new major version"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := newRRig(t)
 			g.ops.version = "2.0.0"
+			g.ops.noEngines = c.name != "a database image nobody registered"
 			if c.database {
 				mustExec(t, g.st, `INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (?, 'mysql', 'a', 'a', 'x')`, g.svc)
 			}
