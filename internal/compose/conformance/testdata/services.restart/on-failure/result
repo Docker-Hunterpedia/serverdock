@@ -1,0 +1,2 @@
+noted
+services.web.restart: ServerDock starts it again when it ends, also after a success and with no limit: a one-time task (its command ends) belongs into the command before a deploy or a scheduled job

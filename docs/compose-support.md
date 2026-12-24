@@ -109,7 +109,8 @@ A key below a refused one is not listed.
 | `services.healthcheck.test` | ok | works |  |
 | `services.healthcheck.test` | unknown-variable | refused | services.web.healthcheck.test: the health check uses $(MISSING), which is not in the service's environment |
 | `services.healthcheck.timeout` | ok | works |  |
-| `services.hostname` | refused | refused | services.web.hostname: not supported by ServerDock |
+| `services.hostname` | own-name | noted | services.web.hostname: not set inside the container: other services of the stack reach it by this name already |
+| `services.hostname` | refused | refused | services.web.hostname: a hostname other than the service's name is not supported: other services reach it by the service's name |
 | `services.image` | ok | works |  |
 | `services.init` | ok | works |  |
 | `services.ipc` | refused | refused | services.web.ipc: a service cannot share the host's or another container's IPC namespace |
@@ -172,7 +173,9 @@ A key below a refused one is not listed.
 | `services.pull_refresh_after` | refused | refused | services.web.pull_refresh_after: not supported by ServerDock |
 | `services.read_only` | refused | refused | services.web.read_only: not supported by ServerDock |
 | `services.restart` | always | noted | services.web.restart: ServerDock restarts every service unless it is stopped |
-| `services.restart` | no | refused | services.web.restart: ServerDock restarts every service unless it is stopped: use unless-stopped or always |
+| `services.restart` | no | noted | services.web.restart: ServerDock starts it again when it ends: a one-time task (its command ends) belongs into the command before a deploy or a scheduled job |
+| `services.restart` | on-failure | noted | services.web.restart: ServerDock starts it again when it ends, also after a success and with no limit: a one-time task (its command ends) belongs into the command before a deploy or a scheduled job |
+| `services.restart` | refused | refused | services.web.restart: not a restart rule: use no, always, on-failure or unless-stopped |
 | `services.restart` | unless-stopped | noted | services.web.restart: ServerDock restarts every service unless it is stopped |
 | `services.runtime` | refused | refused | services.web.runtime: the container runtime cannot be chosen from a stack |
 | `services.scale` | refused | refused | services.web.scale: not supported by ServerDock |
@@ -180,19 +183,20 @@ A key below a refused one is not listed.
 | `services.security_opt` | no-new-privileges | works |  |
 | `services.security_opt` | unconfined | refused | services.web.security_opt: security options (seccomp, AppArmor, SELinux, unconfined) cannot be changed; only no-new-privileges:true is allowed |
 | `services.shm_size` | ok | works |  |
-| `services.stdin_open` | refused | refused | services.web.stdin_open: not supported by ServerDock |
+| `services.stdin_open` | ok | noted | services.web.stdin_open: no effect: nothing is connected to the program's input, so a program that waits for input may end |
 | `services.stop_grace_period` | ok | works |  |
 | `services.stop_signal` | refused | refused | services.web.stop_signal: not supported by ServerDock |
 | `services.storage_opt` | refused | refused | services.web.storage_opt: not supported by ServerDock |
 | `services.sysctls` | refused | refused | services.web.sysctls: kernel parameters cannot be set from a stack |
 | `services.tmpfs` | refused | refused | services.web.tmpfs: not supported by ServerDock |
-| `services.tty` | refused | refused | services.web.tty: not supported by ServerDock |
+| `services.tty` | ok | noted | services.web.tty: no effect: the program gets no terminal |
 | `services.ulimits` | refused | refused | services.web.ulimits: not supported by ServerDock |
 | `services.umask` | refused | refused | services.web.umask: not supported by ServerDock |
 | `services.use_api_socket` | refused | refused | services.web.use_api_socket: not supported by ServerDock |
 | `services.user` | ok | works |  |
 | `services.userns_mode` | refused | refused | services.web.userns_mode: a service cannot leave the user namespace setting of the daemon |
 | `services.uts` | refused | refused | services.web.uts: a service cannot share the host's UTS namespace |
+| `services.volumes` | anonymous | works | services.web.volumes[0]: a volume without a name: it is called web-var-cache-nginx here, and is kept between applies |
 | `services.volumes` | bind | refused | services.web.volumes[0]: bind mounts are not allowed in a stack: a host path can take over the host (use a named volume) |
 | `services.volumes` | named | works |  |
 | `services.volumes` | socket | refused | services.web.volumes[0]: the Docker socket cannot be mounted: it gives full control of the host |

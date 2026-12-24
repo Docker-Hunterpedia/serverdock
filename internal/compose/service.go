@@ -1,6 +1,8 @@
 package compose
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"net/netip"
@@ -128,10 +130,26 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 			svc.DependsOn = l.dependsOn(path, v)
 		case "restart":
 			if s, ok := l.plain(path, v); ok {
-				if s != "unless-stopped" && s != "always" {
-					l.bad(path, "ServerDock restarts every service unless it is stopped: use unless-stopped or always")
+				l.restart(path, s)
+			}
+		case "hostname":
+			if s, ok := l.plain(path, v); ok {
+				if s != name {
+					l.bad(path, "a hostname other than the service's name is not supported: other services reach it by the service's name")
 				}
-				l.note(path, "ServerDock restarts every service unless it is stopped")
+				l.note(path, "not set inside the container: other services of the stack reach it by this name already")
+			}
+		case "stdin_open":
+			if l.boolean(path, v) {
+				l.note(path, "no effect: nothing is connected to the program's input, so a program that waits for input may end")
+			} else {
+				l.note(path, "no effect: this is what a service is without it")
+			}
+		case "tty":
+			if l.boolean(path, v) {
+				l.note(path, "no effect: the program gets no terminal")
+			} else {
+				l.note(path, "no effect: this is what a service is without it")
 			}
 		case "networks":
 			l.serviceNetworks(path, v)
@@ -222,6 +240,25 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 		l.bad(base+".deploy.replicas", "a service with a writable volume runs one copy: two containers must not write to it")
 	}
 	return svc, len(l.problems) == before
+}
+
+// oneTime is added to the note of a restart rule that lets a program stay ended.
+const oneTime = "a one-time task (its command ends) belongs into the command before a deploy or a scheduled job"
+
+// restart notes what really happens: every service is started again unless it is stopped.
+func (l *loader) restart(path, s string) {
+	rule, limit, limited := strings.Cut(s, ":")
+	_, err := strconv.ParseUint(limit, 10, 31)
+	switch {
+	case s == "always" || s == "unless-stopped":
+		l.note(path, "ServerDock restarts every service unless it is stopped")
+	case s == "no":
+		l.note(path, "ServerDock starts it again when it ends: %s", oneTime)
+	case rule == "on-failure" && (!limited || err == nil):
+		l.note(path, "ServerDock starts it again when it ends, also after a success and with no limit: %s", oneTime)
+	default:
+		l.bad(path, "not a restart rule: use no, always, on-failure or unless-stopped")
+	}
 }
 
 // refs checks an argv and that every $(NAME) in it is one of the service's variables.
@@ -534,8 +571,8 @@ func shortPort(s string) (Port, error) {
 	return p, nil
 }
 
-// mounts reads a service's volumes: only named volumes of the stack, each used by one
-// service. A bind mount, the Docker socket, tmpfs and anonymous volumes are refused.
+// mounts reads a service's volumes: volumes of the stack, each used by one service; one
+// without a name gets one. A bind mount, the Docker socket and tmpfs are refused.
 func (l *loader) mounts(path, svc string, n *yaml.Node) []Volume {
 	n = l.deref(n)
 	if n.Kind != yaml.SequenceNode {
@@ -612,15 +649,18 @@ func (l *loader) mounts(path, svc string, n *yaml.Node) []Volume {
 		case typ != "volume":
 			l.bad(p, "%s mounts are not supported: use a named volume", clip(typ, 20))
 			continue
-		case source == "":
-			l.bad(p, "anonymous volumes are not supported: name the volume and declare it under the top-level volumes")
-			continue
-		case l.volumes[source] == "":
+		case source != "" && l.volumes[source] == "":
 			l.bad(p, "the volume %s is not declared under the top-level volumes", clip(source, 40))
 			continue
 		}
 		if err := policy.ValidateMountTarget(target); err != nil {
 			l.bad(p, "the target: %v", err)
+			continue
+		}
+		if source == "" {
+			if v, ok := l.anonymous(p, svc, target); ok {
+				out = append(out, Volume{Name: v, Target: target, ReadOnly: ro})
+			}
 			continue
 		}
 		if other, ok := l.volUser[source]; ok && other != svc {
@@ -631,6 +671,45 @@ func (l *loader) mounts(path, svc string, n *yaml.Node) []Volume {
 		out = append(out, Volume{Name: l.volumes[source], Target: target, ReadOnly: ro})
 	}
 	return out
+}
+
+// anonymousName is the name of a volume the file does not name: the service and the path,
+// so it is the same at every apply. A long one ends in a hash of both instead.
+func anonymousName(svc, target string) string {
+	s := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '-'
+	}, strings.ToLower(svc+target))
+	if len(s) <= maxVolumeName {
+		return s
+	}
+	sum := sha256.Sum256([]byte(svc + "\x00" + target))
+	return s[:maxVolumeName-9] + "-" + hex.EncodeToString(sum[:4])
+}
+
+const maxVolumeName = 30 // policy.ValidateVolumeName
+
+func (l *loader) anonymous(path, svc, target string) (string, bool) {
+	name := anonymousName(svc, target)
+	if err := policy.ValidateVolumeName(name); err != nil {
+		l.bad(path, "the volume has no name, and none can be made from the service's: %v", err)
+		return "", false
+	}
+	for _, taken := range l.volumes {
+		if taken == name {
+			l.bad(path, "the volume has no name, and %s, its name here, is a volume of the file: name it", name)
+			return "", false
+		}
+	}
+	if l.anon[name] {
+		l.bad(path, "two volumes without a name would both be called %s: name them", name)
+		return "", false
+	}
+	l.anon[name] = true
+	l.note(path, "a volume without a name: it is called %s here, and is kept between applies", name)
+	return name, true
 }
 
 func (l *loader) dependsOn(path string, n *yaml.Node) []string {

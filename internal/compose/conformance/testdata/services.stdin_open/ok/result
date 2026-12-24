@@ -1,0 +1,2 @@
+noted
+services.web.stdin_open: no effect: nothing is connected to the program's input, so a program that waits for input may end

@@ -182,7 +182,11 @@ func TestIntegrationComposeSameReading(t *testing.T) {
 				mounts[v.Target] = fmt.Sprint(v.Name, v.ReadOnly)
 			}
 			for _, v := range d.Volumes {
-				dmounts[v.Target] = fmt.Sprint(volumeName(v.Source), v.ReadOnly)
+				source := volumeName(v.Source)
+				if v.Source == "" { // Docker names it at random; ServerDock from the service and path
+					source = anonymousName(s.Name, v.Target)
+				}
+				dmounts[v.Target] = fmt.Sprint(source, v.ReadOnly)
 			}
 			same("volumes", mounts, dmounts)
 			same("memory", int64(s.MemoryMB)<<20, int64(max(d.MemLimit.float(), d.Deploy.Resources.Limits.Memory.float())))

@@ -123,7 +123,7 @@ func TestDenyListFixtures(t *testing.T) {
 		{"serverdock label list", svc("    labels: [\"SERVERDOCK.project=1\"]\n"), "services.app.labels", "reserved"},
 		{"volumes_from", svc("    volumes_from: [db]\n"), "services.app.volumes_from", "another container"},
 		{"build", svc("    build: .\n"), "services.app.build", "from Git"},
-		{"unknown key", svc("    tty: true\n"), "services.app.tty", "not supported"},
+		{"unknown key", svc("    dns: 1.1.1.1\n"), "services.app.dns", "not supported"},
 		{"unknown top key", "foo: 1\n" + svc(""), "foo", "not supported"},
 	}
 	for _, c := range cases {
@@ -133,7 +133,7 @@ func TestDenyListFixtures(t *testing.T) {
 
 // Every refused key is listed, not just the first.
 func TestEveryProblemIsListed(t *testing.T) {
-	_, err := load(t, "services:\n  app:\n    image: nginx:1\n    privileged: true\n    cap_add: [ALL]\n    tty: true\n")
+	_, err := load(t, "services:\n  app:\n    image: nginx:1\n    privileged: true\n    cap_add: [ALL]\n    dns: 1.1.1.1\n")
 	var ce *Error
 	if !errors.As(err, &ce) || len(ce.Problems) != 3 {
 		t.Fatalf("%v", err)
@@ -149,7 +149,7 @@ func TestPolicyRunsOnTheResolvedModel(t *testing.T) {
 		t.Fatalf("%+v %+v", a, bound.Suggestions)
 	}
 	refused(t, "services:\n  app:\n    image: nginx:1\n    volumes: [\"${SRC}:/s\"]\n", "services.app.volumes", "Docker socket", Var{Name: "SRC", Value: "/var/run/docker.sock"})
-	refused(t, "services:\n  app:\n    image: nginx:1\n    restart: ${R}\n", "services.app.restart", "unless-stopped", Var{Name: "R", Value: "no"})
+	refused(t, "services:\n  app:\n    image: nginx:1\n    restart: ${R}\n", "services.app.restart", "not a restart rule", Var{Name: "R", Value: "never"})
 }
 
 // Interpolation never reads the process environment.

@@ -141,6 +141,7 @@ type loader struct {
 	nodes    int
 	volumes  map[string]string // top-level volumes: the name in the file -> ServerDock's
 	volUser  map[string]string // volume -> the service that mounts it
+	anon     map[string]bool   // names given to volumes the file does not name
 }
 
 func (l *loader) bad(path, format string, a ...any) {
@@ -330,7 +331,7 @@ func (l *loader) top(root *yaml.Node, project string) *Stack {
 		l.bad("services", "at most %d services in one stack", MaxServices)
 		return st
 	}
-	l.volUser = map[string]string{}
+	l.volUser, l.anon = map[string]string{}, map[string]bool{}
 	for _, p := range sps {
 		if svc, ok := l.service(p[0].Value, p[1]); ok {
 			st.Services = append(st.Services, svc)
