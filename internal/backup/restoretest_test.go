@@ -108,7 +108,7 @@ func TestRestoreTestPasses(t *testing.T) {
 		count int64
 		want  string
 		mem   int
-	}{"postgres": {42, "42 tables", 256}, "mysql": {1, "1 table", 768}, "redis": {0, "0 keys", 128}} {
+	}{"postgres": {42, "42 tables", 256}, "mysql": {1, "1 table", 768}, "redis": {0, "0 keys", 128}, "mongodb": {2, "2 collections", 768}, "clickhouse": {3, "3 tables", 1280}} {
 		t.Run(engine, func(t *testing.T) {
 			g, heard := testRig(t, engine)
 			if l := g.lastTest(); l.State != "" {

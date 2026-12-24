@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -290,14 +291,29 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 	if b.state != "verified" {
 		return "", fmt.Errorf("backup %d is %s: only a verified backup can be tested", p.Backup, b.state)
 	}
-	var image sql.NullString
-	if err := d.DB.R.QueryRowContext(ctx, `SELECT d.image_id FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, p.Service).Scan(&image); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var image, imageRef sql.NullString
+	var limitMB sql.NullInt64
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT d.image_id, json_extract(d.snapshot_json, '$.image_ref'), s.memory_mb
+		FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, p.Service).Scan(&image, &imageRef, &limitMB); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", notRunf("the database's image cannot be read")
 	}
 	if image.String == "" {
 		return "", notRunf("the database has no live version: deploy it first")
 	}
+	if info.Engine == databases.MongoDB {
+		if err := databases.CheckImage(info.Engine, imageRef.String); err != nil {
+			return "", notRunf("%s", err)
+		}
+		release := kernelRelease()
+		if v, _ := databases.ImageVersion(info.Engine, imageRef.String); v != "7.0" && checks.MongoDBKernel(release) == checks.MongoKernelBroken {
+			return "", notRunf("%s", checks.MongoDBKernelText(release))
+		}
+	}
 	mem := testMemoryMB(info.Engine, b.raw)
+	if info.Engine == databases.ClickHouse {
+		// A raised limit is what its data was loaded under.
+		mem = max(mem, int(limitMB.Int64)+256)
+	}
 	if d.MemAvailable == nil {
 		return "", memUnknown()
 	}
@@ -377,8 +393,11 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 		return "", errors.New(r.clean(pp, err))
 	}
 	what := "table"
-	if info.Engine == databases.Redis {
+	switch info.Engine {
+	case databases.Redis:
 		what = "key"
+	case databases.MongoDB:
+		what = "collection"
 	}
 	if n != 1 {
 		what += "s"
@@ -390,6 +409,9 @@ func memUnknown() error {
 	return notRunf("the server's free memory cannot be read, so nothing was restored")
 }
 
+// kernelRelease is this server's, asked when a MongoDB is to be tested.
+var kernelRelease = func() string { return databases.ThisHost().Kernel }
+
 // testMemoryMB is the memory limit of a test's container: what the engine needs to start and
 // load a dump with its default settings, and for Redis, which keeps everything in memory, the
 // data as well.
@@ -399,6 +421,10 @@ func testMemoryMB(engine string, raw int64) int {
 		return 768
 	case databases.Redis:
 		return 128 + int(3*raw>>20)
+	case databases.MongoDB:
+		return 768
+	case databases.ClickHouse:
+		return databases.MemoryLimitMB(databases.ClickHouse) + 256
 	}
 	return 256
 }

@@ -131,10 +131,19 @@ func TestReadyClickHouse(t *testing.T) {
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
 	}
-	d := Deps{Docker: &fake{info: owned()}, Instance: instance, Dial: dial}
+	f := &fake{info: owned()}
+	d := Deps{Docker: f, Instance: instance, Dial: dial}
 	if r, err := ask(t, d, "clickhouse", 7); err != nil || !r.Ready {
 		t.Fatal(r, err)
 	}
+	if len(f.argv) != 1 || strings.Join(f.argv[0], " ") != "clickhouse-client -q CREATE DATABASE IF NOT EXISTS app" {
+		t.Fatal(f.argv)
+	}
+	f.code = 1
+	if r, err := ask(t, d, "clickhouse", 7); err != nil || r.Ready {
+		t.Fatal("ready without its database", r, err)
+	}
+	f.code = 0
 	status = http.StatusServiceUnavailable
 	if r, err := ask(t, d, "clickhouse", 7); err != nil || r.Ready {
 		t.Fatal(r, err)

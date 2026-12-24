@@ -111,7 +111,14 @@ func (d Deps) answers(ctx context.Context, engine, id, ip string) bool {
 		code, out := d.exec(ctx, id, "mongosh", "--quiet", "mongodb://"+net.JoinHostPort(ip, "27017")+"/", "--eval", "db.runCommand({ping:1}).ok")
 		return code == 0 && strings.TrimSpace(out) == "1"
 	case "clickhouse":
-		return d.ping(ctx, "http://"+net.JoinHostPort(ip, "8123")+"/ping")
+		if !d.ping(ctx, "http://"+net.JoinHostPort(ip, "8123")+"/ping") {
+			return false
+		}
+		// The image is not asked to make the database (it would put the password on a
+		// command line), so it is made here. The client signs in with the container's own
+		// variables.
+		code, _ := d.exec(ctx, id, "clickhouse-client", "-q", "CREATE DATABASE IF NOT EXISTS app")
+		return code == 0
 	}
 	return false
 }

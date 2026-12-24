@@ -34,7 +34,7 @@ func TestReadyRealImages(t *testing.T) {
 		"mysql":      {"mysql:8.4.6", []string{"MYSQL_ROOT_PASSWORD"}, nil},
 		"redis":      {"redis:7.4.5-alpine", nil, []string{"redis-server", "--requirepass", "integration-only"}},
 		"mongodb":    {"mongo:8.0.40", []string{"MONGO_INITDB_ROOT_USERNAME", "MONGO_INITDB_ROOT_PASSWORD"}, []string{"mongod", "--auth"}},
-		"clickhouse": {"clickhouse/clickhouse-server:26.8.73-alpine", []string{"CLICKHOUSE_PASSWORD"}, nil},
+		"clickhouse": {"clickhouse/clickhouse-server:26.8.73-alpine", []string{"CLICKHOUSE_PASSWORD", "CLICKHOUSE_USER"}, nil},
 	} {
 		t.Run(engine, func(t *testing.T) {
 			if exec.Command("docker", "image", "inspect", c.image).Run() != nil {
@@ -57,6 +57,9 @@ func TestReadyRealImages(t *testing.T) {
 					t.Fatal(err)
 				}
 				if r.Ready {
+					if engine == "clickhouse" && run("exec", id, "clickhouse-client", "-q", "EXISTS DATABASE app") != "1" {
+						t.Fatal("the database app was not made")
+					}
 					return
 				}
 				if time.Since(start) > 10*time.Minute {

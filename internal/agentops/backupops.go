@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
@@ -114,7 +115,7 @@ func (a BackupArgs) check(needContainer bool) ([]byte, error) {
 		return nil, opErr(agent.CodeInvalid, "bad object key")
 	}
 	switch a.Dump.Engine {
-	case "postgres", "mysql", "redis":
+	case "postgres", "mysql", "redis", "mongodb", "clickhouse":
 	default:
 		return nil, opErr(agent.CodeInvalid, "bad engine")
 	}
@@ -406,8 +407,13 @@ func (h *handlers) restoreInto(ctx context.Context, a BackupArgs, key []byte, li
 		}
 		return BackupResult{DumpBytes: dump.n, DumpSHA256: a.DumpSHA256, RawBytes: counted.n}, nil
 	}
-	// Postgres and MySQL: the dump is streamed into the restore command's stdin; no
-	// file is written in the container.
+	if a.Dump.Engine == "clickhouse" {
+		return h.restoreClickHouse(ctx, a, checked, func() BackupResult {
+			return BackupResult{DumpBytes: dump.n, DumpSHA256: a.DumpSHA256, RawBytes: counted.n}
+		}, live)
+	}
+	// Postgres, MySQL and MongoDB: the dump is streamed into the restore command's stdin;
+	// no file is written in the container.
 	execID, err := h.Docker.ExecCreateStdin(ctx, a.Container, a.Dump.Cmd, a.Dump.Env)
 	if err != nil {
 		return nil, h.fail(ctx, "exec_create", err)
@@ -432,6 +438,107 @@ func (h *handlers) restoreInto(ctx context.Context, a BackupArgs, key []byte, li
 		return nil, opErr(agent.CodeDocker, "the restore command failed (exit %d): %s", code, execText(stderr.String()))
 	}
 	return BackupResult{DumpBytes: dump.n, DumpSHA256: a.DumpSHA256, RawBytes: counted.n}, nil
+}
+
+// Where a ClickHouse restore puts its file.
+const (
+	clickhouseDir  = "/var/lib/clickhouse"
+	clickhouseFile = clickhouseDir + "/backups/sd-restore.tar"
+	// clickhouseSpare stays free beside the restored data.
+	clickhouseSpare = 256 << 20
+)
+
+// restoreClickHouse puts the backup file into the container, and only when all of it has
+// arrived and is what was uploaded does it run the command that drops the database and
+// restores it. A cut or changed file never reaches that command. The file is removed.
+func (h *handlers) restoreClickHouse(ctx context.Context, a BackupArgs, in io.Reader, result func() BackupResult, live bool) (any, error) {
+	exec := func(stdin io.Reader, stdout io.Writer, argv, env []string) (int, string, error) {
+		var stderr stderrTail
+		var id string
+		var err error
+		if stdin == nil {
+			if id, err = h.Docker.ExecCreate(ctx, a.Container, argv, env); err != nil {
+				return -1, "", h.fail(ctx, "exec_create", err)
+			}
+			code, err := h.Docker.ExecStart(ctx, id, stdout, &stderr)
+			if err != nil {
+				return -1, "", h.fail(ctx, "exec", err)
+			}
+			return code, stderr.String(), nil
+		}
+		if id, err = h.Docker.ExecCreateStdin(ctx, a.Container, argv, env); err != nil {
+			return -1, "", h.fail(ctx, "exec_create", err)
+		}
+		if err := h.Docker.ExecStdin(ctx, id, stdin, stdout, &stderr); err != nil {
+			return -1, "", restoreErr(err)
+		}
+		code, err := h.Docker.ExecExitCode(ctx, id)
+		if err != nil {
+			return -1, "", h.fail(ctx, "exec_inspect", err)
+		}
+		return code, stderr.String(), nil
+	}
+	failed := func(what string, code int, stderr string) error {
+		if !live {
+			return opErr(agent.CodeDocker, "%s (exit %d)", what, code)
+		}
+		return opErr(agent.CodeDocker, "%s (exit %d): %s", what, code, execText(stderr))
+	}
+	out := &firstBytes{max: 1024}
+	code, stderr, err := exec(nil, out, []string{"df", "-Pk", clickhouseDir}, nil)
+	if err != nil {
+		return nil, err
+	}
+	free, ok := dfFree(string(out.b))
+	if code != 0 || !ok {
+		return nil, failed("the free disk space cannot be read, so nothing was restored", code, stderr)
+	}
+	if need := a.RawBytes + clickhouseSpare; free < need {
+		return nil, opErr(agent.CodeDiskFull, "not enough free disk space: the restore needs %d MB and %d MB are free", need>>20, free>>20)
+	}
+	if code, stderr, err = exec(nil, io.Discard, []string{"install", "-d", "-o", "clickhouse", "-g", "clickhouse", clickhouseDir + "/backups"}, nil); err != nil {
+		return nil, err
+	} else if code != 0 {
+		return nil, failed("the backup folder could not be made", code, stderr)
+	}
+	defer func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if id, err := h.Docker.ExecCreate(cctx, a.Container, []string{"rm", "-f", clickhouseFile}, nil); err == nil {
+			_, _ = h.Docker.ExecStart(cctx, id, io.Discard, io.Discard)
+		}
+	}()
+	code, stderr, err = exec(in, io.Discard, []string{"dd", "of=" + clickhouseFile, "status=none"}, nil)
+	if err != nil {
+		return nil, err
+	}
+	if code != 0 {
+		return nil, failed("the backup file could not be written", code, stderr)
+	}
+	// The end of the stream must have authenticated, whatever the program read.
+	if _, err := io.Copy(io.Discard, in); err != nil {
+		return nil, restoreErr(err)
+	}
+	if code, stderr, err = exec(nil, io.Discard, a.Dump.Cmd, a.Dump.Env); err != nil {
+		return nil, err
+	} else if code != 0 {
+		return nil, failed("the restore command failed", code, stderr)
+	}
+	return result(), nil
+}
+
+// dfFree reads the available bytes from `df -Pk <path>`.
+func dfFree(out string) (int64, bool) {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	f := strings.Fields(lines[len(lines)-1])
+	if len(lines) < 2 || len(f) < 4 {
+		return 0, false
+	}
+	kb, err := strconv.ParseInt(f[3], 10, 64)
+	if err != nil || kb < 0 || kb > 1<<50 {
+		return 0, false
+	}
+	return kb << 10, true
 }
 
 // checkedReader runs done at the end of r: io.EOF is returned only when done says the
