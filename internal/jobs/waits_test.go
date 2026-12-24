@@ -271,3 +271,27 @@ func TestQueuingBehindAJobThatIsBeingReplaced(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Two applies that overlap and name each other the other way round: the order that once left
+// two deploys waiting for each other.
+func TestOverlappingAppliesDoNotWaitForEachOther(t *testing.T) {
+	w := &waits{env: newEnv(t)}
+	ctx := context.Background()
+	a, b := w.service(t, "a"), w.service(t, "b")
+	b1 := w.queue(t, b)
+	a2 := w.queue(t, a)
+	a1 := w.queue(t, a, b1.JobID)
+	b2 := w.queue(t, b, a2.JobID)
+	for range 4 {
+		for _, id := range w.picked(t) {
+			if err := w.js.Finish(ctx, id, StateSucceeded, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, id := range []int64{a1.JobID, b2.JobID} {
+		if got := w.state(t, id); got != StateSucceeded {
+			t.Errorf("job %d: %s", id, got)
+		}
+	}
+}
