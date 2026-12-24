@@ -227,6 +227,10 @@ func (s *DNS) removeChallenge(ctx context.Context, row domainstore.Challenge) er
 // younger row is never touched, since an order may still wait for its record.
 func (s *DNS) SweepChallenges(ctx context.Context) { s.sweepChallenges(ctx, `1`) }
 
+// zoneAnswers leaves out the rows of a zone whose token is dead: they would fill every pass,
+// and the others would never be reached. A new token brings it back.
+const zoneAnswers = `zone_id IN (SELECT id FROM dns_zones WHERE token IS NOT NULL AND state <> '` + domainstore.ZoneRefused + `')`
+
 // sweepChallenges is SweepChallenges for the rows that match where, a trusted SQL condition.
 func (s *DNS) sweepChallenges(ctx context.Context, where string, args ...any) {
 	if s == nil || s.DB == nil {
@@ -235,10 +239,8 @@ func (s *DNS) sweepChallenges(ctx context.Context, where string, args ...any) {
 	if held, err := s.Held(ctx); held || err != nil {
 		return
 	}
-	// A zone whose token is dead is left out: its rows would fill every pass, and the others
-	// would never be reached. A new token brings it back.
-	rows, err := domainstore.Challenges(ctx, s.DB.R, `created_at < ? AND zone_id IN (SELECT id FROM dns_zones WHERE token IS NOT NULL AND state <> ?) AND (`+where+`)`,
-		append([]any{s.now().Add(-challengeStale).UTC().Format(domainstore.TimeLayout), domainstore.ZoneRefused}, args...)...)
+	rows, err := domainstore.Challenges(ctx, s.DB.R, `created_at < ? AND `+zoneAnswers+` AND (`+where+`)`,
+		append([]any{s.now().Add(-challengeStale).UTC().Format(domainstore.TimeLayout)}, args...)...)
 	if err != nil {
 		return
 	}

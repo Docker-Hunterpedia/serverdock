@@ -459,9 +459,9 @@ func (ss *ServerSync) dns01Room(ctx context.Context, server, base string, req pr
 		return domains.CodeDNSAPIDown
 	}
 	stale := s.now().Add(-challengeStale).UTC().Format(domainstore.TimeLayout)
-	var all, young, old, inZone int
+	var all, young, old, inZone int // old: what a sweep would try, and so pays for
 	count := func() error {
-		return ss.cfg.DB.R.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE created_at >= ?1), count(*) FILTER (WHERE created_at < ?1),
+		return ss.cfg.DB.R.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE created_at >= ?1), count(*) FILTER (WHERE created_at < ?1 AND `+zoneAnswers+`),
 			count(*) FILTER (WHERE zone_id = ?2)
 			FROM dns_records WHERE kind = 'challenge' AND server_name = ?3 COLLATE NOCASE AND NOT (name = ?4 AND content = ?5)`,
 			stale, zone, server, req.Name, req.Value).Scan(&all, &young, &old, &inZone)

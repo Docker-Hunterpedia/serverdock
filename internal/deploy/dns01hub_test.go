@@ -721,6 +721,22 @@ func TestUnsweptRowsBlockOnlyTheirZone(t *testing.T) {
 	if got := ask(askName); got != domains.CodeDNSAPIDown {
 		t.Errorf("the broken zone: %q", got)
 	}
+	// Once its token is refused, no sweep tries its rows, so none is paid for: the other zone
+	// has the server's whole share.
+	mustExec(t, g.DB, `UPDATE dns_zones SET state = ? WHERE name = 'example.com'`, domainstore.ZoneRefused)
+	for i := range 20 {
+		mustExec(t, g.DB, `INSERT INTO dns_records(zone_id, kind, server_name, type, name, content, state, created_at, updated_at)
+			SELECT id, 'challenge', 'web1', 'TXT', ?, ?, 'creating', ?, ? FROM dns_zones WHERE name = 'example.com'`, askName, fmt.Sprintf("r%042d", i), old, old)
+	}
+	g.ss.dns01.mu.Lock() // a new window
+	g.ss.dns01.calls, g.ss.dns01.swept = nil, nil
+	g.ss.dns01.mu.Unlock()
+	if got := ask("_acme-challenge.example.net"); got != "" {
+		t.Errorf("the other zone: %q", got)
+	}
+	if left := g.ss.dns01.pay("web1", time.Now(), dns01Share-dns01NameCalls, "rest"); !left {
+		t.Error("rows that no sweep tries were paid for")
+	}
 }
 
 func TestOneZonesRowsStopAt32(t *testing.T) {
