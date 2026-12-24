@@ -23,6 +23,13 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Changed
 - **`serverdock state restore` signs everyone out,** revokes every API token, cancels queued jobs, deletes open invitations and clears unused server enrolment tokens. It then lists who can sign in and which servers are enrolled. Passwords, two-factor setups, recovery codes and stored secrets are those of the backup's date: make later changes again. People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts.
 
+### Cloudflare DNS, wildcards and tunnel (plan 0041)
+Not yet tried against a real Cloudflare account.
+- **Add a Cloudflare zone** with a token limited to it, stored encrypted. ServerDock creates, fixes and removes the records of your domains, and only the ones it made. After a restore nothing changes at Cloudflare until you confirm the machine. [Guide](docs/guides/dns-cloudflare.md).
+- **Wildcard domains** (`*.example.com`), with certificates by DNS check, on enrolled servers too.
+- **Behind Cloudflare,** names marked as proxied show the visitor's address to logins and apps, and site logins limit guessing across changing Cloudflare addresses.
+- **Cloudflare Tunnel** for a server with no public IP or open port. [Guide](docs/guides/cloudflare-tunnel.md).
+
 ### App protection and request logs (plan 0040)
 - **Protection for each app,** off until you switch it on: limits, rules by address, country, path or kind of network, blocking of the paths scanners ask for, timed bans, and security headers. The panel says "Enforcing" only when the app's server has confirmed it. [Guide](docs/guides/app-protection.md).
 - **A browser check and an "Under attack" switch** for each app. They stop only simple scripts; a bot that drives a real browser passes.
@@ -45,6 +52,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Sign-in slows down each unknown user name on its own,** as it does a real one.
 - **Restoring a state backup brings back people you removed since** (see Changed).
 - **Apps no longer receive `CF-Connecting-IP`, `CF-Connecting-IPv6`, `True-Client-IP`, `CF-IPCountry` or `Cf-Ray` from a direct connection from a public address.** This affects your own proxy on another public machine, and other CDNs that send `True-Client-IP`. You can name your own proxy on the app's Protection tab, under "The way in", but only after the upgrade, so expect a gap. ServerDock then takes the visitor's address from the proxy's `X-Forwarded-For` or `X-Real-IP`. Connections from Cloudflare and from private addresses keep the headers. A proxy on the same machine that connects to a public address the machine only has through your provider's 1:1 NAT counts as public: point it at the loopback or private address.
+- **Wildcards, certificates by DNS check and tunnels need upgraded agents on enrolled servers.** An older agent is refused with that advice.
 - **App protection and request logs need upgraded agents on enrolled servers.** An older agent is refused with that advice.
 - **Going back to an older version** means restoring a backup from before the upgrade. Read [Downgrade](docs/install.md#downgrade) first: apps made since are removed, and their volumes stay. Apps that are "Only these" or "Only through Cloudflare" are then open to everyone; the command lists them and asks you to type `open`.
 

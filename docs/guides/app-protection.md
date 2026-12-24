@@ -142,7 +142,7 @@ You can add `nosniff`, `Referrer-Policy`, who may frame the app, `Permissions-Po
 ServerDock has to know who the visitor is. Behind a proxy it first sees only the proxy's address.
 
 - **Cloudflare with the orange cloud.** The domain has to be marked as behind Cloudflare. Until it is, the state says "Partly enforced", and rules by address, country and ban do not match. Open the service's **Domains** tab, choose the domain and press **Mark as proxied**, or **Turn on Cloudflare's proxy** if ServerDock manages the zone. It needs a signed-in administrator with a fresh code; API tokens are refused.
-- **A Cloudflare tunnel** made by ServerDock needs no mark. See [Cloudflare Tunnel](cloudflare.md).
+- **A Cloudflare tunnel** made by ServerDock needs no mark. See [Cloudflare Tunnel](cloudflare-tunnel.md).
 - **A proxy of your own:** under **The way in**, choose the header it sends (`X-Forwarded-For` or `X-Real-IP`) and enter its addresses, at most 16. Keep the ranges small: everyone who has an address in them can pretend to be any visitor.
 
 **An address that Cloudflare names is a claim, not a proof.** Anyone with a Cloudflare account can send requests to your server and name any address. So for a name behind Cloudflare or a tunnel:
