@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -179,6 +180,28 @@ func TestUpgradeConvertsBetweenStopAndStart(t *testing.T) {
 		if !fail && (r.status != StatusSucceeded || s.part() != newPart || upgrades != 1) {
 			t.Fatalf("%+v", r)
 		}
+	}
+}
+
+// The new version is converted and then does not start: the old one runs again on its volume
+// and nothing of the upgrade is recorded.
+func TestUpgradeWhoseNewVersionDoesNotStart(t *testing.T) {
+	s := newDataRig(t)
+	upgrades := 0
+	s.runner.cfg.Hooks.Convert = func(context.Context, DataDeploy) error {
+		s.ops.startErrFn = func(string) error {
+			s.ops.startErrFn = nil // the new version only
+			return opErr(agent.CodeDocker, "it does not start")
+		}
+		return nil
+	}
+	s.runner.cfg.Hooks.CommitUpgrade = func(context.Context, *sql.Tx, DataDeploy) error { upgrades++; return nil }
+	s.runner.cfg.Hooks.HelpersGone = func(context.Context, int64) error { return nil }
+	starts := countPrefix(s.ops.names(), "start:")
+	out := s.queueSwitch(SwitchUpgrade)
+	s.wait(out.JobID)
+	if r := s.row(out.DeployID); r.status != StatusFailed || r.appSafe != AppSafeYes || s.part() != "" || upgrades != 0 || countPrefix(s.ops.names(), "start:") != starts+2 {
+		t.Fatalf("%+v %v", r, s.ops.names())
 	}
 }
 
