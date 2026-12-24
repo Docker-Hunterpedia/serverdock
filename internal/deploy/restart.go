@@ -191,6 +191,17 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 		return out, errors.New("Docker could not look for the container: " + rn.opText(lerr, "no answer"))
 	}
 	o := &oldVersion{ip: ip.String, port: snap.ContainerPort, health: snap.Health, addr: map[string]string{}, extra: map[string]bool{}}
+	// A web copy that is down goes first: that adds a copy before one is taken away.
+	rank := func(c liveContainer) int {
+		switch {
+		case c.Process != "":
+			return 2
+		case c.Running:
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(live, func(a, b liveContainer) int { return rank(a) - rank(b) })
 	for _, c := range live {
 		o.ids = append(o.ids, c.ID)
 		o.addr[c.ID], o.extra[c.ID] = c.IP, c.Process != ""

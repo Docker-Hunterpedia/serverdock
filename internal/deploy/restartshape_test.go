@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,5 +28,37 @@ func TestACancelEndsTheDrainOfARestart(t *testing.T) {
 	_ = g.sched.Cancel(context.Background(), job, "cancelled by the user")
 	if s := g.wait(job); s != jobs.StateCancelled || restarted != 0 || time.Since(start) > 3*time.Second {
 		t.Fatal(s, restarted, time.Since(start), g.jobError(job))
+	}
+}
+
+// With a web copy down, it is restarted first, so the app is never without one.
+func TestARestartStartsTheCopyThatIsDownFirst(t *testing.T) {
+	g := newRRig(t)
+	g.deployedFour()
+	byName := map[string]string{}
+	for name, c := range g.containersOfLive(g.svc) {
+		byName[name] = c.id
+	}
+	var second string
+	for name, id := range byName {
+		if strings.HasSuffix(name, "-i2") {
+			second = id
+		}
+	}
+	g.ops.mu.Lock()
+	g.ops.cs[second].running = false
+	g.ops.mu.Unlock()
+	var order []string
+	g.ops.restartFn = func(c *fcont, _ int) error {
+		order = append(order, c.id)
+		c.running = true
+		return nil
+	}
+	job := g.restartJob()
+	if s := g.wait(job); s != jobs.StateSucceeded {
+		t.Fatal(s, g.jobError(job))
+	}
+	if len(order) != 4 || order[0] != second {
+		t.Error("web.2 was not first:", order)
 	}
 }
