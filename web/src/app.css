@@ -641,6 +641,11 @@ button:disabled:hover {
 	display: inline-block;
 	padding: 0.1875rem 0;
 }
+.alerts,
+dialog {
+	/* a long name has nowhere to break */
+	overflow-wrap: anywhere;
+}
 .alerts .status:not(:empty) {
 	margin: 0 0 1rem;
 	padding: 0.5rem 0.75rem;

@@ -64,7 +64,7 @@ func backupRig(t *testing.T, mods ...func(*Deps)) (*rig, *s3test.Fake, BackupArg
 	c := r.fd.add(&fakeContainer{Name: "sd-shop-db-d1-a1", Labels: ours(nil)})
 	key := bytes.Repeat([]byte{9}, 32)
 	args := BackupArgs{Container: c.ID, Service: 7, Key: "p/serverdock/shop-db/x.sdbk",
-		Target:  S3Target{Endpoint: srv.URL, Region: "us-east-1", Bucket: "b", AccessKey: "AK", SecretKey: s3Secret, PathStyle: true, AllowHTTP: true},
+		Target:  TargetArgs{Kind: TargetS3, S3: Hide(S3Target{Endpoint: srv.URL, Region: "us-east-1", Bucket: "b", AccessKey: "AK", SecretKey: s3Secret, PathStyle: true, AllowHTTP: true})},
 		DataKey: base64.StdEncoding.EncodeToString(key), Wrapped: base64.StdEncoding.EncodeToString([]byte("sealed-by-master-key")),
 		Dump: DumpSpec{Engine: "postgres", Cmd: []string{"pg_dump", "-Fc", "-U", "app", "-d", "app"}, Env: []string{"PGPASSWORD=db-secret-value"}}}
 	return r, bucket, args

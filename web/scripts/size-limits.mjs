@@ -162,7 +162,11 @@ export const JS_TRACKS = {
 	// pages): measured +36,865 B (393,700 -> 430,565 B) with the review fixes, rounded up to 36,900 B; the plan estimated 18 KB. The
 	// screens' own modules have a chunk of their own (vite.config.ts), which only their pages load. The maintainer approved higher
 	// ceilings for Phase 2 in writing (2026-12-23).
-	appProtection: 36_900
+	appProtection: 36_900,
+	// Plan 0042 A5 (backup targets under Settings > Backups > Storage, a database's target): measured +8,151 B (430,565 -> 438,716 B),
+	// rounded up to 8,200 B; the plan estimated 5 KB. All in lazy route chunks. The maintainer approved higher ceilings for Phase 2
+	// (2026-12-23, relayed by the coordinator).
+	backupTargets: 8_200
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
