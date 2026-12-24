@@ -490,12 +490,12 @@ func TestSecretNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, n := range table.Secret {
-		if !secretName.MatchString(n) {
+		if !secretName().MatchString(n) {
 			t.Error("not taken for a secret:", n)
 		}
 	}
 	for _, n := range table.Plain {
-		if secretName.MatchString(n) {
+		if secretName().MatchString(n) {
 			t.Error("taken for a secret:", n)
 		}
 	}

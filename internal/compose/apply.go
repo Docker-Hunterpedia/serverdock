@@ -932,7 +932,9 @@ func takenPorts(ctx context.Context, d Deps) (map[string]string, error) {
 }
 
 // secretName is what the web's environment import takes for a secret by its name.
-var secretName = regexp.MustCompile(`(?i)PASS|PWD|SECRET|TOKEN|KEY|CREDENTIAL|PRIVATE|DSN|DATABASE_URL|REDIS_URL`)
+var secretName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)PASS|PWD|SECRET|TOKEN|KEY|CREDENTIAL|PRIVATE|DSN|DATABASE_URL|REDIS_URL`)
+})
 
 // problems are what would stop an apply or leave an app without a secret it needs: said
 // by the check, before anything is saved. A web port that is taken is one; where the person
@@ -956,7 +958,7 @@ func (sp *stackPlan) problems(project string, owners map[string]string) []Proble
 				continue
 			}
 			for _, v := range slices.Compact(slices.Sorted(slices.Values(s.svc.Unset[k]))) {
-				if secretName.MatchString(v) || secretName.MatchString(env) {
+				if secretName().MatchString(v) || secretName().MatchString(env) {
 					out = append(out, Problem{Path: "variables." + clip(v, 60), Reason: fmt.Sprintf("no value was given, and %s of %s looks like a secret: give it a value, or add it empty, without Secret, to leave it empty", clip(env, 60), name)})
 				}
 			}
