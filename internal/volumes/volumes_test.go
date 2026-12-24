@@ -33,6 +33,42 @@ type fakeAgent struct {
 	res   func(*agentops.VolumeStreamResult)
 	err   error
 	stall bool
+
+	volumes map[string]bool // that exist
+	removed []string
+	taken   bool // the next new name exists already
+	inErr   error
+	in      []agentops.VolumeInArgs
+}
+
+func (f *fakeAgent) VolumeCreateNew(_ context.Context, name string, _ int64) error {
+	if f.taken {
+		return &agent.OpError{Code: agent.CodeConflict, Msg: "the volume already exists"}
+	}
+	if f.volumes == nil {
+		f.volumes = map[string]bool{}
+	}
+	f.volumes[name] = true
+	return nil
+}
+
+func (f *fakeAgent) VolumeRemove(_ context.Context, name string, _ int64) error {
+	f.removed = append(f.removed, name)
+	delete(f.volumes, name)
+	return nil
+}
+
+func (f *fakeAgent) VolumeIn(_ context.Context, a agentops.VolumeInArgs, produce func(io.Writer) error) (agentops.VolumeStreamResult, error) {
+	f.in = append(f.in, a)
+	var b bytes.Buffer
+	if err := produce(&b); err != nil {
+		return agentops.VolumeStreamResult{}, err
+	}
+	if f.inErr != nil {
+		return agentops.VolumeStreamResult{}, f.inErr
+	}
+	sum, err := agentops.SumTree(agentops.NewVolumeTar(&b, agentops.TarOptions{}))
+	return agentops.VolumeStreamResult{Entries: sum.Entries, Bytes: sum.Bytes, TreeSHA256: sum.SHA256}, err
 }
 
 func (f *fakeAgent) VolumeOut(ctx context.Context, a agentops.VolumeOutArgs, consume func(io.Reader) error) (agentops.VolumeStreamResult, error) {
@@ -402,6 +438,68 @@ func TestCopyRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := g.run(job); err == nil || !strings.Contains(err.Error(), "no longer has") {
+		t.Fatal(err)
+	}
+}
+
+func TestRestoreFillsANewVolumeBesideTheOld(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	if err := g.copyNow("stop"); err != nil {
+		t.Fatal(err)
+	}
+	in := map[string]any{"service": svc, "backup": g.copies()[0].ID}
+	restore := func() error {
+		t.Helper()
+		return g.run(g.must(admin(), "volumes.restore", in).(QueuedOut).Job)
+	}
+	spares := func() []SpareOut {
+		t.Helper()
+		return g.must(admin(), "volumes.list", map[string]any{"service": svc}).(ListOut).Volumes[0].Spares
+	}
+	if _, err := g.call(admin(), "volumes.restore", map[string]any{"service": svc, "backup": 99}); err == nil {
+		t.Fatal("a copy that does not exist was taken")
+	}
+
+	// A name that exists already leaves no row: a failed one would have the volume removed.
+	g.agent.taken = true
+	if err := restore(); err == nil || len(spares()) != 0 {
+		t.Fatal(err, spares())
+	}
+	g.agent.taken = false
+
+	g.agent.inErr = &agent.OpError{Code: agent.CodeDiskFull, Msg: "not enough free disk space"}
+	if err := restore(); err == nil || !strings.Contains(err.Error(), "free disk space") {
+		t.Fatal(err)
+	}
+	if s := spares(); len(s) != 1 || s[0].State != "failed" {
+		t.Fatal(s)
+	}
+	g.agent.inErr = nil
+
+	// The next restore removes what the failed one made, and fills its own.
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	s := spares()
+	if len(s) != 1 || s[0].State != "ready" || s[0].Reason != "restore" || len(g.agent.removed) != 1 || len(g.agent.volumes) != 1 {
+		t.Fatal(s, g.agent.removed, g.agent.volumes)
+	}
+	a := g.agent.in[len(g.agent.in)-1]
+	if !strings.HasPrefix(a.Volume, "sd-01234567-s1-data.") || a.Bytes != 10 {
+		t.Fatalf("%+v", a)
+	}
+	if _, err := g.call(admin(), "volumes.restore", in); err == nil || !strings.Contains(err.Error(), "waits already") {
+		t.Fatal(err)
+	}
+
+	// An object that is not the verified one is refused.
+	for _, q := range []string{`DELETE FROM spare_volumes`, `UPDATE volume_backups SET dump_sha256 = 'x'`} {
+		if _, err := g.d.DB.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := restore(); err == nil || spares()[0].State != "failed" {
 		t.Fatal(err)
 	}
 }

@@ -37,6 +37,9 @@ const (
 // Ops is what a copy asks the local agent: *agentops.Client.
 type Ops interface {
 	VolumeOut(ctx context.Context, a agentops.VolumeOutArgs, consume func(io.Reader) error) (agentops.VolumeStreamResult, error)
+	VolumeIn(ctx context.Context, a agentops.VolumeInArgs, produce func(io.Writer) error) (agentops.VolumeStreamResult, error)
+	VolumeCreateNew(ctx context.Context, name string, service int64) error
+	VolumeRemove(ctx context.Context, name string, service int64) error
 }
 
 // Queue is *jobs.Scheduler.
@@ -304,6 +307,7 @@ type jobPayload struct {
 	Service int64  `json:"service"`
 	Volume  string `json:"volume"`
 	Mode    string `json:"mode,omitempty"`
+	Backup  int64  `json:"backup,omitempty"` // a restore's copy
 }
 
 // Register registers the volume actions.
@@ -340,6 +344,18 @@ func Register(r *actions.Registry, d *Deps) {
 			return d.acceptCopy(ctx, in)
 		},
 	})
+	actions.Register(r, actions.Def[RestoreIn, QueuedOut]{
+		Name: "volumes.restore", Summary: "Fill a new volume from a verified copy, beside the one in use. The app keeps running; volumes.switch puts the new volume in use.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in RestoreIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in RestoreIn) (QueuedOut, error) {
+			return d.queueRestore(ctx, c, in)
+		},
+	})
+	actions.Register(r, actions.Def[jobIn, runOut]{
+		Name: "jobs.run_volume_restore", Summary: "Run a queued volume restore (only the job runner can invoke this, as the actor that queued it).",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, JobOnly: true, Target: func(in jobIn) string { return fmt.Sprintf("job:%d", in.Job) },
+		Execute: func(ctx context.Context, _ actions.Call, in jobIn) (runOut, error) { return d.runRestore(ctx, in.Job) },
+	})
 	actions.Register(r, actions.Def[jobIn, runOut]{
 		Name: "jobs.run_volume_backup", Summary: "Run a queued volume copy (only the job runner can invoke this, as the actor that queued it).",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, JobOnly: true, Target: func(in jobIn) string { return fmt.Sprintf("job:%d", in.Job) },
@@ -372,8 +388,11 @@ func (d *Deps) Run(ctx context.Context, j jobs.Job) error {
 		defer d.requeue(context.WithoutCancel(ctx), p.Service, p.Volume)
 		_, err := d.inv.Invoke(ctx, "volumes.run_scheduled", raw, actions.Options{RequestID: reqID})
 		return err
-	case jobs.KindVolumeBackup:
-		const name = "jobs.run_volume_backup"
+	case jobs.KindVolumeBackup, jobs.KindVolumeRestore:
+		name := "jobs.run_volume_backup"
+		if j.Kind == jobs.KindVolumeRestore {
+			name = "jobs.run_volume_restore"
+		}
 		rebuilt, err := j.RebuildActor(d.inv)
 		if err != nil {
 			_ = d.inv.RecordDenied(ctx, actions.Actor{}, name, raw, "the job's stored actor is not valid", reqID)
