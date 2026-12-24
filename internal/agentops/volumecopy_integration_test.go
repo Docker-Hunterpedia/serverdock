@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os/exec"
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -60,6 +61,43 @@ func TestIntegrationVolumeOut(t *testing.T) {
 	}
 	if got := docker("ps", "-aq", "--filter", "label="+policy.LabelVolumeCopy, "--filter", "label="+agentops.LabelInstance+"="+vcInstance); got != "" {
 		t.Fatal("a helper is left:", got)
+	}
+
+	// A container started by hand, without our labels, that can write to the volume: a copy
+	// with Stop is refused and the app is not stopped. Read-only, it is fine.
+	hand := "sd-43a-by-hand"
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", hand).Run() })
+	_ = exec.Command("docker", "rm", "-f", hand).Run()
+	docker("run", "-d", "--name", hand, "--network", "none", "-v", vol+":/d", "alpine", "sleep", "600")
+	started := docker("inspect", "-f", "{{.State.StartedAt}}", app)
+	args := agentops.VolumeOutArgs{Service: 7, Volume: vol, Hold: id, Grace: 1, MaxS: 120}
+	if _, err := c.VolumeOut(context.Background(), args, readAll(&names)); err == nil || !strings.Contains(err.Error(), "can write to this volume") {
+		t.Fatal(err)
+	}
+	if got := docker("inspect", "-f", "{{.State.StartedAt}}", app); got != started {
+		t.Fatal("the app was stopped")
+	}
+	docker("rm", "-f", hand)
+	docker("run", "-d", "--name", hand, "--network", "none", "-v", vol+":/d:ro", "alpine", "sleep", "600")
+	if _, err := c.VolumeOut(context.Background(), args, readAll(&names)); err != nil {
+		t.Fatal(err)
+	}
+
+	// A writable bind of the volume's folder writes to it as well; one of the folder above
+	// does not count.
+	folder := docker("volume", "inspect", "-f", "{{.Mountpoint}}", vol)
+	for bind, refused := range map[string]bool{folder: true, folder + ":ro": false, path.Dir(folder): false} {
+		source, mode, _ := strings.Cut(bind, ":")
+		target := source + ":/d"
+		if mode != "" {
+			target += ":" + mode
+		}
+		docker("rm", "-f", hand)
+		docker("run", "-d", "--name", hand, "--network", "none", "-v", target, "alpine", "sleep", "600")
+		_, err := c.VolumeOut(context.Background(), args, readAll(&names))
+		if refused != (err != nil) || refused && !strings.Contains(err.Error(), "can write to this volume") {
+			t.Errorf("%s: %v", bind, err)
+		}
 	}
 }
 

@@ -8,7 +8,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -106,6 +108,49 @@ func (h *handlers) holdTarget(ctx context.Context, op, id string, service int64,
 	return &info, nil
 }
 
+// noOtherWriter refuses a copy of a stopped app while another container can write to the
+// volume: the copy would pass as a whole one. Every running container counts, whoever made it,
+// but those in holds.
+func (h *handlers) noOtherWriter(ctx context.Context, v dockerapi.VolumeInfo, holds []dockerapi.ContainerInfo) error {
+	running, err := h.Docker.ContainerList(ctx, dockerapi.ListOptions{})
+	if err != nil {
+		return h.fail(ctx, agent.OpVolumeOut, err)
+	}
+	for _, c := range running {
+		if slices.ContainsFunc(holds, func(i dockerapi.ContainerInfo) bool { return i.ID == c.ID }) {
+			continue
+		}
+		other, err := h.Docker.ContainerInspect(ctx, c.ID)
+		if errors.Is(err, dockerapi.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return h.fail(ctx, agent.OpVolumeOut, err)
+		}
+		if (other.State.Running || other.State.Restarting) && slices.ContainsFunc(other.Mounts, func(m dockerapi.ContainerMount) bool { return writesTo(m, v) }) {
+			return opErr(agent.CodeConflict, "another running container can write to this volume, so the copy could not be trusted: stop that container, or copy while the app runs")
+		}
+	}
+	return nil
+}
+
+// writesTo reports whether a container can write to the volume through this mount: the volume
+// itself, or a bind of its folder or of a folder inside it. A bind of a folder above it is what
+// backup and monitoring tools have, and does not count. A path given through a symbolic link is
+// not recognised.
+func writesTo(m dockerapi.ContainerMount, v dockerapi.VolumeInfo) bool {
+	if !m.Writable {
+		return false
+	}
+	if m.Name == v.Name {
+		return true
+	}
+	if m.Source == "" || v.Mountpoint == "" {
+		return false
+	}
+	source, folder := path.Clean(m.Source), path.Clean(v.Mountpoint)
+	return source == folder || strings.HasPrefix(source, folder+"/")
+}
+
 // startHeld starts the container that was stopped for a copy.
 func (h *handlers) startHeld(ctx context.Context, info dockerapi.ContainerInfo) error {
 	if err := h.noHelper(ctx, agent.OpVolumeOut, info); err != nil {
@@ -115,6 +160,36 @@ func (h *handlers) startHeld(ctx context.Context, info dockerapi.ContainerInfo) 
 		return err
 	}
 	return nil
+}
+
+// startAllHeld starts every one of them; one that cannot does not keep the others down.
+func (h *handlers) startAllHeld(ctx context.Context, infos []dockerapi.ContainerInfo) error {
+	errs := make([]error, len(infos))
+	eachHeld(len(infos), startsAtOnce, func(i int) {
+		if err := h.startHeld(ctx, infos[i]); err != nil {
+			errs[i] = fmt.Errorf("%s: %w", infos[i].ID[:12], err)
+		}
+	})
+	return errors.Join(errs...)
+}
+
+// startsAtOnce is how many containers are started side by side: a small server starts five
+// together at most. They are stopped all at once, since each stop takes up to the app's grace
+// time, which one after the other would add to the time the app is down.
+const startsAtOnce = 5
+
+// eachHeld runs fn(0..n-1), at most limit at a time, and waits.
+func eachHeld(n, limit int, fn func(i int)) {
+	var wg sync.WaitGroup
+	gate := make(chan struct{}, limit)
+	for i := range n {
+		gate <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-gate }()
+			fn(i)
+		})
+	}
+	wg.Wait()
 }
 
 func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
@@ -143,15 +218,30 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 		return nil, err
 	}
 	defer release()
-	var hold *dockerapi.ContainerInfo
+	var holds []dockerapi.ContainerInfo // the ones that run: a stopped one stays stopped
 	if a.Hold != "" {
-		if hold, err = h.holdTarget(ctx, agent.OpVolumeOut, a.Hold, a.Service, a.Volume); err != nil {
+		for _, id := range append([]string{a.Hold}, a.Also...) {
+			info, err := h.holdTarget(ctx, agent.OpVolumeOut, id, a.Service, a.Volume)
+			if err != nil {
+				return nil, err
+			}
+			if info != nil {
+				holds = append(holds, *info)
+			}
+		}
+	}
+	if !a.Live {
+		if err := h.noOtherWriter(ctx, v, holds); err != nil {
 			return nil, err
 		}
 	}
 	held := heldNone
-	if hold != nil {
-		held = hold.ID
+	if len(holds) > 0 {
+		ids := make([]string, len(holds))
+		for i, c := range holds {
+			ids[i] = c.ID
+		}
+		held = strings.Join(ids, ",")
 	}
 	h.recoverCopies(ctx, true)
 	helper, target, err := h.volumeHelper(ctx, a.Service, a.Volume, a.Image, held, true)
@@ -168,14 +258,14 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 	started := true
 	restart := func() {
 		once.Do(func() {
-			if hold == nil {
+			if len(holds) == 0 {
 				return
 			}
 			cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), copyCleanupBound)
 			defer ccancel()
-			if err := h.startHeld(cctx, *hold); err != nil {
+			if err := h.startAllHeld(cctx, holds); err != nil {
 				started = false
-				h.Log.Error("the app could not be started again after its volume was copied", "id", hold.ID[:12], "err", opLogText(cctx, err))
+				h.Log.Error("the app could not be started again after its volume was copied", "err", opLogText(cctx, err))
 			}
 			holdMS = time.Since(stopped).Milliseconds()
 		})
@@ -189,15 +279,16 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 		defer ccancel()
 		h.removeHelper(cctx, helper)
 	}()
-	if hold != nil {
+	if len(holds) > 0 {
 		stopped = time.Now()
 		// A stop that Docker has begun goes on when its request is cancelled: a start sent
 		// meanwhile would find the app "already running", and it would stop afterwards. So the
 		// stop is waited for, whatever happens to the copy.
 		sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(a.Grace)*time.Second+copyCleanupBound)
-		err := h.Docker.Stop(sctx, hold.ID, a.Grace)
+		errs := make([]error, len(holds))
+		eachHeld(len(holds), len(holds), func(i int) { errs[i] = h.Docker.Stop(sctx, holds[i].ID, a.Grace) })
 		scancel()
-		if err != nil {
+		if err := errors.Join(errs...); err != nil {
 			return nil, h.fail(ctx, agent.OpVolumeOut, err)
 		}
 		if ctx.Err() != nil {
@@ -212,6 +303,14 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 	if err != nil {
 		_ = fw.Abort()
 		return nil, err
+	}
+	// Looked again while the app is still stopped: a container started during the stop or the
+	// reading, one of the app's own started by hand too, would have written unseen.
+	if !a.Live {
+		if err := h.noOtherWriter(ctx, v, nil); err != nil {
+			_ = fw.Abort()
+			return nil, err
+		}
 	}
 	restart()
 	res.HoldMS = holdMS
@@ -468,20 +567,30 @@ func (h *handlers) recoverCopies(ctx context.Context, starting bool) {
 	}
 	h.recovered = true
 	for _, c := range all {
-		held := c.Labels[policy.LabelVolumeCopy]
-		if c.Labels[LabelInstance] != h.Instance || held == "" { // the filter is Docker's; check anyway
+		if c.Labels[LabelInstance] != h.Instance { // the filter is Docker's; check anyway
 			continue
 		}
-		if held != heldNone && dockerapi.ValidFullID(held) {
-			if err := h.recoverHeld(ctx, held); err != nil {
-				h.Log.Warn("an app stopped for a volume copy was not started; the next resync looks at it", "id", held[:12], "err", opLogText(ctx, err))
+		held := c.Labels[policy.LabelVolumeCopy]
+		ids := strings.Split(held, ",")
+		if held != heldNone && slices.ContainsFunc(ids, func(id string) bool { return !dockerapi.ValidFullID(id) }) {
+			// The helper stays: it is what says that an app may still be down.
+			h.Log.Error("a volume copy was interrupted and its helper does not say which containers it had stopped: none was started by it; check that the app runs, redeploy it if not, and remove the helper", "helper", c.ID[:12])
+			continue
+		}
+		if held != heldNone {
+			for _, id := range ids {
+				if err := h.recoverHeld(ctx, id, ids); err != nil {
+					h.Log.Warn("an app stopped for a volume copy was not started; the next resync looks at it", "id", id[:12], "err", opLogText(ctx, err))
+				}
 			}
 		}
 		h.removeHelper(ctx, c.ID)
 	}
 }
 
-func (h *handlers) recoverHeld(ctx context.Context, held string) error {
+// recoverHeld starts held, one of together: the containers one copy had stopped, which mount
+// the same volume by design.
+func (h *handlers) recoverHeld(ctx context.Context, held string, together []string) error {
 	info, err := h.owned(ctx, agent.OpVolumeOut, held)
 	if err != nil || info.State.Running || info.State.Restarting {
 		return err
@@ -491,7 +600,7 @@ func (h *handlers) recoverHeld(ctx context.Context, held string) error {
 		return err
 	}
 	for _, c := range running {
-		if c.ID == held || c.State != "running" {
+		if slices.Contains(together, c.ID) || c.State != "running" {
 			continue
 		}
 		other, err := h.Docker.ContainerInspect(ctx, c.ID)

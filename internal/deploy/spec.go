@@ -17,6 +17,8 @@ type CreateInput struct {
 	ProjectID, ServiceID     int64
 	DeployID                 int64
 	Attempt                  int
+	// K is which container of the deploy this is (plan 0043); 0 and 1 are the first.
+	K int
 
 	ImageID       string // the resolved sha256:<64 hex> image id (never a tag)
 	IP            string // the address allocated at this stage
@@ -46,6 +48,10 @@ type CreateInput struct {
 	// ProjectNetwork joins the project network (policy.ProjectNetworkName) with
 	// the service name as its one alias.
 	ProjectNetwork bool
+	// Process is the extra process this container runs ("": the main one). It joins the
+	// project network without the service's name, so it reaches the project but is not
+	// reached by name (plan 0043).
+	Process string
 	// Command is the service's stored argv (plan 0008): its $(NAME) references are
 	// expanded here from Env, and the result is the body's Cmd. Empty: the image's own.
 	Command []string
@@ -59,7 +65,17 @@ func ContainerName(project, service string, deploy int64, attempt int) string {
 	return "sd-" + project + "-" + service + "-d" + strconv.FormatInt(deploy, 10) + "-a" + strconv.Itoa(attempt)
 }
 
-// BuildCreate builds the one container the plan allows (Image = the image id,
+// instanceContainerName is ContainerName for container k of a deploy: the first keeps the
+// name, the others end in -i<k>. An agent without instances/1 refuses that ending.
+func instanceContainerName(project, service string, deploy int64, attempt, k int) string {
+	name := ContainerName(project, service, deploy, attempt)
+	if k > 1 {
+		name += "-i" + strconv.Itoa(k)
+	}
+	return name
+}
+
+// BuildCreate builds one container the plan allows (Image = the image id,
 // restart unless-stopped, the local log driver with its two options, the PID
 // cap, our network and static address, five labels, the container port) and
 // runs it through policy.CheckCreateControlPlane before anything is sent. The
@@ -105,6 +121,9 @@ func BuildCreate(in CreateInput) (agentops.CreateArgs, error) {
 	if err != nil {
 		return agentops.CreateArgs{}, err
 	}
+	if in.Process != "" {
+		spec.Labels[policy.LabelProcess], ex.Process = in.Process, in.Process
+	}
 	body, err := spec.Marshal()
 	if err != nil {
 		return agentops.CreateArgs{}, err
@@ -120,7 +139,7 @@ func BuildCreate(in CreateInput) (agentops.CreateArgs, error) {
 		return agentops.CreateArgs{}, fmt.Errorf("the create request was refused by policy: %w", err)
 	}
 	return agentops.CreateArgs{
-		Name: ContainerName(in.ProjectName, in.ServiceName, in.DeployID, in.Attempt),
+		Name: instanceContainerName(in.ProjectName, in.ServiceName, in.DeployID, in.Attempt, in.K),
 		Spec: spec, IP: in.IP, ImageID: in.ImageID,
 	}, nil
 }
@@ -195,8 +214,12 @@ func (in CreateInput) applyM3b(spec *dockerapi.CreateSpec) (*policy.ExactCreate,
 			return nil, errors.New("the install id is needed to name the project network")
 		}
 		name := policy.ProjectNetworkName(in.Instance, in.ProjectID)
-		spec.NetworkingConfig.EndpointsConfig[name] = dockerapi.EndpointConfig{Aliases: []string{in.ServiceName}}
+		ep := dockerapi.EndpointConfig{Aliases: []string{in.ServiceName}}
 		ex.ProjectNetwork, ex.Alias = name, in.ServiceName
+		if in.Process != "" {
+			ep, ex.Alias = dockerapi.EndpointConfig{}, ""
+		}
+		spec.NetworkingConfig.EndpointsConfig[name] = ep
 	}
 	return ex, nil
 }

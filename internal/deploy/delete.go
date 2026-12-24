@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -375,26 +376,22 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		return fail("Docker could not list the containers: " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, err, "no answer"))
 	}
 	svc := strconv.FormatInt(p.Service, 10)
-	for _, c := range list.Containers {
-		if c.Unowned || c.Labels.Service != svc {
+	ids := containersOfService(list, svc)
+	whys, errs := make([]string, len(ids)), make([]error, len(ids))
+	inParallel(len(ids), func(i int) { whys[i], errs[i] = r.stopAndRemove(step, ids[i], grace) })
+	failed := -1
+	for i, id := range ids {
+		if errs[i] != nil {
+			if failed < 0 {
+				failed = i
+			}
 			continue
 		}
-		sctx, cancel := step(time.Duration(grace)*time.Second + StopExtra)
-		err := r.cfg.Ops.ContainerStop(sctx, c.ID, grace)
-		cancel()
-		if err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
-			return fail("a container of the service could not be stopped: " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, err, "Docker did not answer"))
-		}
-		if !agentops.IsCode(err, agent.CodeNotFound) {
-			rctx, rcancel := step(RemoveBound)
-			err = r.cfg.Ops.ContainerRemove(rctx, c.ID)
-			rcancel()
-			if err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
-				return fail("a container of the service could not be removed: " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, err, "Docker did not answer"))
-			}
-		}
-		r.cfg.Tracker.Untrack(c.ID)
+		r.cfg.Tracker.Untrack(id)
 		out.Containers++
+	}
+	if failed >= 0 {
+		return fail("a container of the service could not be " + whys[failed] + ": " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, errs[failed], "Docker did not answer"))
 	}
 	r.cfg.Tracker.State().ClearUnknown(p.Service)
 
@@ -531,25 +528,19 @@ func (r *Runner) removeFirst(ctx context.Context, held, service int64) error {
 		return errors.New("Docker could not list the containers")
 	}
 	svc := strconv.FormatInt(service, 10)
-	for _, c := range list.Containers {
-		if c.Unowned || c.Labels.Service != svc {
+	ids := containersOfService(list, svc)
+	whys, errs := make([]string, len(ids)), make([]error, len(ids))
+	inParallel(len(ids), func(i int) { whys[i], errs[i] = r.stopAndRemove(step, ids[i], grace) })
+	var failed error
+	for i, id := range ids {
+		if errs[i] != nil {
+			failed = cmp.Or(failed, errors.New("its container could not be "+whys[i]))
 			continue
 		}
-		sctx, cancel := step(time.Duration(grace)*time.Second + StopExtra)
-		err := r.cfg.Ops.ContainerStop(sctx, c.ID, grace)
-		cancel()
-		if err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
-			return errors.New("its container could not be stopped")
-		}
-		if !agentops.IsCode(err, agent.CodeNotFound) {
-			sctx, cancel = step(RemoveBound)
-			err = r.cfg.Ops.ContainerRemove(sctx, c.ID)
-			cancel()
-			if err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
-				return errors.New("its container could not be removed")
-			}
-		}
-		r.cfg.Tracker.Untrack(c.ID)
+		r.cfg.Tracker.Untrack(id)
+	}
+	if failed != nil {
+		return failed
 	}
 	if err := removeLogs(r.cfg.LogRoot, service); err != nil {
 		return errors.New("its deploy logs could not be removed")
@@ -929,4 +920,35 @@ func (r *Runner) sweepRecords(ctx context.Context) {
 	if _, err := r.cfg.Inv.Invoke(sctx, "dns.sweep_records", []byte(`{}`), actions.Options{}); err != nil {
 		r.cfg.Log.Warn("DNS records of a deleted service wait for the daily run", "err", agent.CleanText(err.Error(), 200))
 	}
+}
+
+// containersOfService are the listed containers that are ours and belong to the service.
+func containersOfService(list agentops.ListResult, service string) []string {
+	var ids []string
+	for _, c := range list.Containers {
+		if !c.Unowned && c.Labels.Service == service {
+			ids = append(ids, c.ID)
+		}
+	}
+	return ids
+}
+
+// stopAndRemove stops one container and removes it; one that is already gone is done. what
+// is the step that failed: stopped or removed.
+func (r *Runner) stopAndRemove(step func(time.Duration) (context.Context, context.CancelFunc), id string, grace int) (what string, err error) {
+	sctx, cancel := step(time.Duration(grace)*time.Second + StopExtra)
+	defer cancel()
+	err = r.cfg.Ops.ContainerStop(sctx, id, grace)
+	if agentops.IsCode(err, agent.CodeNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "stopped", err
+	}
+	rctx, rcancel := step(RemoveBound)
+	defer rcancel()
+	if err = r.cfg.Ops.ContainerRemove(rctx, id); err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
+		return "removed", err
+	}
+	return "", nil
 }

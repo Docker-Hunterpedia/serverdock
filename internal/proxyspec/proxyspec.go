@@ -397,6 +397,9 @@ func (p TLSPart) Validate() error {
 				return err
 			}
 		}
+		if err := CheckPool(d.Upstream, d.Pool); err != nil {
+			return err
+		}
 		if d.Static != nil {
 			if err := checkStatic(d.Static); err != nil {
 				return err
@@ -436,6 +439,28 @@ func (p TLSPart) Validate() error {
 			return fmt.Errorf("an uploaded name appears twice")
 		}
 		up[h] = true
+	}
+	return nil
+}
+
+// MaxPool is the most addresses one pool holds (the most containers of a service).
+const MaxPool = 20
+
+// CheckPool checks the addresses requests are shared between: only with an upstream, each
+// like it, at most MaxPool.
+func CheckPool(upstream string, pool []string) error {
+	switch {
+	case len(pool) == 0:
+		return nil
+	case upstream == "":
+		return fmt.Errorf("a pool needs an upstream")
+	case len(pool) > MaxPool:
+		return fmt.Errorf("a pool holds at most %d addresses", MaxPool)
+	}
+	for _, u := range pool {
+		if err := checkUpstream(u); err != nil {
+			return err
+		}
 	}
 	return nil
 }

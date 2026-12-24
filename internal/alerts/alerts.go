@@ -839,27 +839,31 @@ func (e *Engine) ShieldEpisodeWith(episode, title, detail string, quiet, handled
 
 // ContainerChanged is the reconciler's hook, called after it updated its state map for
 // a container event (it must not block: it only queues). state is Docker's word
-// (running, restarting, exited, created, dead, ...).
-func (e *Engine) ContainerChanged(service, deploy int64, state string) {
+// (running, restarting, exited, created, dead, ...). live is given for a version that has
+// several containers.
+func (e *Engine) ContainerChanged(service, deploy int64, state string, live ...Live) {
 	if e == nil || service < 1 || deploy < 1 {
 		return
 	}
-	e.enqueue(func(ctx context.Context) { e.containerChanged(ctx, service, deploy, state) })
+	e.enqueue(func(ctx context.Context) { e.containerChanged(ctx, service, deploy, state, live...) })
 }
 
-func (e *Engine) containerChanged(ctx context.Context, service, deploy int64, state string) {
+func (e *Engine) containerChanged(ctx context.Context, service, deploy int64, state string, live ...Live) {
 	key := fmt.Sprintf("%s:%d", KindUnhealthy, service)
 	ref, active, ok := e.serviceRef(ctx, service)
 	if !ok || active != deploy {
 		return // not the live version (a candidate, an old version being stopped)
 	}
-	if state == "running" {
-		e.resolve(ctx, key)
+	if len(live) == 1 && live[0].Wanted > 1 {
+		e.severalChanged(ctx, service, ref, state, live[0])
 		return
 	}
-	// Outside a job only: a deploy, restart or delete stops containers on purpose.
-	var busy int
-	if err := e.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE lock_key = ? AND state IN ('running', 'queued')`, fmt.Sprintf("service:%d", service)).Scan(&busy); err != nil || busy > 0 {
+	if state == "running" {
+		e.resolve(ctx, key)
+		e.resolve(ctx, partKey(service)) // left by a version that had several containers
+		return
+	}
+	if e.busy(ctx, service) {
 		return
 	}
 	var title, d string
@@ -872,6 +876,14 @@ func (e *Engine) containerChanged(ctx context.Context, service, deploy int64, st
 		d = "The live version of " + ref + " is " + state + " and was not stopped by ServerDock. Its logs are in the panel."
 	}
 	e.raise(ctx, Alert{Key: key, Kind: KindUnhealthy, Service: service, ServiceRef: ref, Title: title, Detail: d})
+}
+
+// busy reports whether a job of the service is queued or runs: a deploy, restart or delete
+// stops containers on purpose. A count that cannot be read counts as busy.
+func (e *Engine) busy(ctx context.Context, service int64) bool {
+	var n int
+	err := e.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE lock_key = ? AND state IN ('running', 'queued')`, fmt.Sprintf("service:%d", service)).Scan(&n)
+	return err != nil || n > 0
 }
 
 // Usage is one service's 10-minute average. CPU is % of one core (NaN: unknown); Mem
@@ -901,18 +913,29 @@ func (e *Engine) rollup(ctx context.Context, us []Usage) {
 	for _, u := range us {
 		var memMB, cpusMilli sql.NullInt64
 		var p, n string
-		if err := e.DB.R.QueryRowContext(ctx, `SELECT p.name, s.name, s.memory_mb, s.cpus_milli FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, u.Service).
-			Scan(&p, &n, &memMB, &cpusMilli); err != nil {
+		var snapshot sql.NullString
+		if err := e.DB.R.QueryRowContext(ctx, `SELECT p.name, s.name, s.memory_mb, s.cpus_milli, d.snapshot_json FROM services s JOIN projects p ON p.id = s.project_id
+			LEFT JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, u.Service).
+			Scan(&p, &n, &memMB, &cpusMilli, &snapshot); err != nil {
 			continue
 		}
 		ref := p + "/" + n
+		memOf, noMem := "its memory limit", "the host's memory (it has no limit)"
+		cpuOf, noCPU := "its CPU limit", "the host's CPUs (it has no limit)"
+		// The usage is the sum over the containers, so it is compared with the sum of their limits.
+		if mem, cpus, containers := VersionLimits(snapshot.String); containers > 1 {
+			memMB = sql.NullInt64{Int64: mem, Valid: mem > 0}
+			cpusMilli = sql.NullInt64{Int64: cpus, Valid: cpus > 0}
+			memOf, noMem = "the memory limits of its containers together", "the host's memory (not every container has a limit)"
+			cpuOf, noCPU = "the CPU limits of its containers together", "the host's CPUs (not every container has a limit)"
+		}
 		if u.Mem >= 0 {
 			limit, of := int64(0), ""
 			switch {
 			case memMB.Valid:
-				limit, of = memMB.Int64<<20, "its memory limit"
+				limit, of = memMB.Int64<<20, memOf
 			case hostOK && hostMem > 0:
-				limit, of = hostMem, "the host's memory (it has no limit)"
+				limit, of = hostMem, noMem
 			}
 			if limit > 0 {
 				pct := float64(u.Mem) * 100 / float64(limit)
@@ -930,9 +953,9 @@ func (e *Engine) rollup(ctx context.Context, us []Usage) {
 			cores, of := 0.0, ""
 			switch {
 			case cpusMilli.Valid:
-				cores, of = float64(cpusMilli.Int64)/1000, "its CPU limit"
+				cores, of = float64(cpusMilli.Int64)/1000, cpuOf
 			case hostOK && ncpu > 0:
-				cores, of = float64(ncpu), "the host's CPUs (it has no limit)"
+				cores, of = float64(ncpu), noCPU
 			}
 			if cores > 0 {
 				pct := u.CPU / cores

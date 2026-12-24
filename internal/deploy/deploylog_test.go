@@ -1309,3 +1309,21 @@ func TestDeployLogHeaderCannotForgeTheContainerOutputSeparator(t *testing.T) {
 
 // noSecrets is the Secrets hook of a rig whose deploys hold no secret.
 func noSecrets(context.Context, int64) (*redact.Redactor, error) { return redact.ForSecrets(), nil }
+
+func (f *fakeLogSrc) ContainerInspect(ctx context.Context, id string) (agentops.ContainerState, error) {
+	return f.ops.ContainerInspect(ctx, id)
+}
+
+// The kept log of a version of several containers says which one it is from.
+func TestKeptLogNamesTheContainer(t *testing.T) {
+	g := newLogRig(t)
+	d, ids := g.liveFour(g.svc)
+	g.src.set(ids[3], "boom\n")
+	if err := g.dl.Keep(context.Background(), d, ids[3]); err != nil {
+		t.Fatal(err)
+	}
+	text, _, err := g.dl.readUnredacted(g.svc, d)
+	if err != nil || !strings.Contains(text, "container: "+ids[3][:12]+" (worker.1)\n") {
+		t.Fatal(err, text)
+	}
+}

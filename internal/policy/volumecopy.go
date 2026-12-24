@@ -10,8 +10,8 @@ import (
 // The helper of a volume copy (plan 0042) is a container that is never started: Docker reads and
 // writes its volume through the archive endpoint. No program runs in it.
 
-// LabelVolumeCopy marks the helper of a volume copy. Its value is the full id of the container
-// the agent stopped for the copy, or "none": an agent that starts again finds it there.
+// LabelVolumeCopy marks the helper of a volume copy. Its value is the full ids of the containers
+// the agent stopped for the copy, joined by commas, or "none": an agent that starts again finds it there.
 const LabelVolumeCopy = "serverdock.volume_copy"
 
 // VolumeHelperCmd is the helper's command. It does not exist, so starting the helper fails.

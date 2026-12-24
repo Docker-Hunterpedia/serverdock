@@ -426,6 +426,8 @@ func validInput(name string) string {
 		return `{"service":"p/x"}`
 	case "services.set_resources":
 		return `{"service":"p/x","no_new_privileges":false}`
+	case "services.set_processes":
+		return `{"service":"p/x","replicas":2}`
 	case "services.set_command":
 		return `{"service":"p/x","command":["app"]}`
 	// Scheduled jobs, deploy commands and site rules (plan 0037).

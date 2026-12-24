@@ -41,6 +41,7 @@ const (
 	LabelService  = policy.LabelService
 	LabelDeploy   = policy.LabelDeploy
 	LabelAttempt  = policy.LabelAttempt
+	LabelProcess  = policy.LabelProcess
 )
 
 // CreateExpect is what the agent hands the create check (see policy).
@@ -423,6 +424,9 @@ type ApplyResult struct {
 	// loads the apply made.
 	ConfigError string `json:"config_error,omitempty"`
 	Loads       int    `json:"loads,omitempty"`
+	// LeftOut is how many members of pools were left out as not running (remote servers
+	// only, plan 0043): the hub then sends the list again with its next change of state.
+	LeftOut int `json:"left_out,omitempty"`
 	// Saved and SaveReason (remote servers only, plan 0031 D7) say whether the applied
 	// state was written to DATA/proxy-state.json, and why not. Nil: no state file is kept.
 	Saved      *bool  `json:"saved,omitempty"`

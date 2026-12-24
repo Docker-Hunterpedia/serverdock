@@ -146,6 +146,10 @@ func checkObject(key, dataKey string) error {
 	return nil
 }
 
+// maxHeld is how many containers one copy stops: as many as a service may have
+// (deploy.MaxContainersPerService).
+const maxHeld = 20
+
 // VolumeOutArgs is the volume_out request. The agent sends the volume's tar in frames over the
 // op's stream (FrameWriter), then the result line.
 type VolumeOutArgs struct {
@@ -154,8 +158,10 @@ type VolumeOutArgs struct {
 	Image   string `json:"image,omitempty"` // the helper's image when no empty one can be made
 	// Hold is the live container the agent stops for the copy and starts again whatever
 	// happens (the Stop choice); "" copies beside the running app.
-	Hold  string `json:"hold,omitempty"`
-	Grace int    `json:"grace,omitempty"`
+	Hold string `json:"hold,omitempty"`
+	// Also is the app's further containers, stopped and started again with Hold (plan 0043).
+	Also  []string `json:"also,omitempty"`
+	Grace int      `json:"grace,omitempty"`
 	// Live is "Keep it running": a file that changes while it is read is padded or left out
 	// and counted, instead of failing the copy.
 	Live bool `json:"live,omitempty"`
@@ -174,6 +180,14 @@ func (a VolumeOutArgs) Check() error {
 	}
 	if a.Hold != "" {
 		if err := checkContainer(a.Hold); err != nil {
+			return err
+		}
+	}
+	if len(a.Also) > 0 && (a.Hold == "" || len(a.Also) >= maxHeld) {
+		return fmt.Errorf("%w: containers to stop", errArgs)
+	}
+	for _, id := range a.Also {
+		if err := checkContainer(id); err != nil {
 			return err
 		}
 	}

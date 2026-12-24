@@ -4,26 +4,31 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"net"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 )
 
 // A volume copy with "Stop the app" (plan 0042). The control plane keeps the app's commands
-// and its page; the agent stops and starts the container itself, inside volume_out, so that the
+// and its page; the agent stops and starts the containers itself, inside volume_out, so that the
 // app comes back even when ServerDock is gone.
 
 // AppHold is an app that is ready to be stopped for a copy.
 type AppHold struct {
-	Container string // the running live container; "" when the app does not run
-	Grace     int
-	release   func(ctx context.Context) error
+	// Containers are the live version's running containers, the web copies first; none when
+	// the app does not run.
+	Containers []string
+	Grace      int
+	release    func(ctx context.Context) error
 }
 
-// Release checks that the app answers again, takes the maintenance page down and lets the
+// Release checks that the app answers again (every web copy, and the other containers that
+// were stopped run), takes the maintenance page down and lets the
 // commands run. It does all three whatever happens; the error says the app did not answer.
 func (h *AppHold) Release(ctx context.Context) error {
 	if h.release == nil {
@@ -82,26 +87,27 @@ func (r *Runner) HoldApp(ctx context.Context, service int64) (*AppHold, error) {
 		commands()
 		return nil, err
 	}
-	ids, ip, err := r.liveContainers(ctx, service, active.Int64)
+	live, err := r.liveVersion(ctx, service, active.Int64)
 	if err != nil {
 		commands()
 		return nil, err
 	}
-	switch len(ids) {
-	case 0: // nothing runs, so there is nothing to stop and no page to put up
+	// What runs now is stopped for the copy and comes back. One that somebody had stopped is left
+	// alone by the copy; the resync after the job starts it, as it does for any live version.
+	held := slices.DeleteFunc(live, func(c liveContainer) bool { return !c.Running })
+	if len(held) == 0 { // nothing runs, so there is nothing to stop and no page to put up
 		return h, nil
-	case 1:
-	default:
-		commands()
-		return nil, errors.New("more than one container of the app is running, so it cannot be stopped for a copy")
 	}
-	h.Container, h.Grace = ids[0], snap.StopGraceS
+	for _, c := range held {
+		h.Containers = append(h.Containers, c.ID)
+	}
+	h.Grace = snap.StopGraceS
 	if err := r.cfg.Routes.SetOverride(ctx, service, Override{Kind: OverrideMaintenance}); err != nil && !errors.Is(err, ErrRoutesNotReady) {
 		r.cfg.Log.Warn("the maintenance page could not be put up for a volume copy", "service", service, "err", err.Error())
 	}
 	h.release = func(ctx context.Context) error {
 		defer commands()
-		err := r.awaitHealthy(ctx, ids[0], ip, snap)
+		err := r.awaitHealthy(ctx, service, active.Int64, held, snap)
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBound)
 		defer cancel()
 		if cerr := r.cfg.Routes.ClearOverride(cctx, service); cerr != nil && !errors.Is(cerr, ErrRoutesNotReady) {
@@ -110,30 +116,6 @@ func (r *Runner) HoldApp(ctx context.Context, service int64) (*AppHold, error) {
 		return err
 	}
 	return h, nil
-}
-
-// liveContainers are the running containers of the deploy, and the first one's address.
-func (r *Runner) liveContainers(ctx context.Context, service, deploy int64) (ids []string, ip string, err error) {
-	lctx, cancel := context.WithTimeout(ctx, RemoveBound)
-	defer cancel()
-	list, err := r.cfg.Ops.ContainerList(lctx)
-	if err != nil {
-		return nil, "", fmt.Errorf("Docker could not look for the running version: %w", err)
-	}
-	svc, dep := strconv.FormatInt(service, 10), strconv.FormatInt(deploy, 10)
-	for _, c := range list.Containers {
-		if c.Unowned || c.Labels.Service != svc || c.Labels.Deploy != dep {
-			continue
-		}
-		st, err := r.cfg.Ops.ContainerInspect(lctx, c.ID)
-		if err != nil {
-			return nil, "", fmt.Errorf("Docker could not inspect the running version: %w", err)
-		}
-		if st.Owned && (st.Running || st.Restarting) {
-			ids, ip = append(ids, c.ID), st.ConfiguredIP
-		}
-	}
-	return ids, ip, nil
 }
 
 // answers is one look at whether the container runs and passes its health check.
@@ -154,8 +136,9 @@ func (r *Runner) answers(ctx context.Context, id, target string, snap Snapshot) 
 	return err == nil && res.OK
 }
 
-// AppAnswers is one look at whether the service's live version runs and passes its health
-// check: false for anything that cannot be seen.
+// AppAnswers is one look at whether the app is back: a web copy of the live version runs, and
+// each that runs passes its health check. False for anything that cannot be seen. The other
+// processes are not asked: a stopped worker does not mean that the app is down.
 func (r *Runner) AppAnswers(ctx context.Context, service int64) bool {
 	ctx, cancel := context.WithTimeout(ctx, appAnswersBound)
 	defer cancel()
@@ -168,31 +151,70 @@ func (r *Runner) AppAnswers(ctx context.Context, service int64) bool {
 	if err != nil {
 		return false
 	}
-	ids, ip, err := r.liveContainers(ctx, service, active)
-	return err == nil && len(ids) == 1 && r.answers(ctx, ids[0], net.JoinHostPort(ip, strconv.Itoa(snap.ContainerPort)), snap)
+	live, err := r.liveVersion(ctx, service, active)
+	if err != nil {
+		return false
+	}
+	web := 0
+	for _, c := range live {
+		if c.Process != "" || !c.Running {
+			continue
+		}
+		if web++; !r.answersAs(ctx, c, snap) {
+			return false
+		}
+	}
+	return web > 0
+}
+
+// answersAs is answers for one container of the version: a web copy is asked at its address,
+// an extra process only has to run.
+func (r *Runner) answersAs(ctx context.Context, c liveContainer, snap Snapshot) bool {
+	if c.Process != "" {
+		snap.Health.Kind = "running"
+	}
+	return r.answers(ctx, c.ID, net.JoinHostPort(c.IP, strconv.Itoa(snap.ContainerPort)), snap)
 }
 
 // appAnswersBound is how long a list waits for that look.
 const appAnswersBound = 3 * time.Second
 
-// awaitHealthy waits until the started app answers its health check.
-func (r *Runner) awaitHealthy(ctx context.Context, id, ip string, snap Snapshot) error {
-	h := snap.Health
-	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(h.TimeoutS)*time.Second)
+// awaitHealthy waits until the containers that were stopped are back, with the rule of the
+// previous version's gate: every web copy that runs answers, the other processes run, and one
+// that does not run counts at once, so that it keeps the page up only when no web copy is
+// left. The error names the ones that did not come back.
+func (r *Runner) awaitHealthy(ctx context.Context, service, deploy int64, held []liveContainer, snap Snapshot) error {
+	ctx = context.WithoutCancel(ctx)
+	o := &oldVersion{port: snap.ContainerPort, health: snap.Health, addr: map[string]string{}, extra: map[string]bool{}, down: map[string]string{}}
+	for _, c := range held {
+		o.ids = append(o.ids, c.ID)
+		o.addr[c.ID], o.extra[c.ID] = c.IP, c.Process != ""
+	}
+	rn := &run{r: r, jobCtx: ctx, snap: snap, old: o, svc: svcInfo{id: service}}
+	reason, unverified := rn.gateOld(ctx)
+	if reason == "" && !unverified && len(o.down) == 0 {
+		return nil
+	}
+	msg := "the app did not answer after it was started again"
+	lctx, cancel := context.WithTimeout(ctx, recordBound)
 	defer cancel()
-	target := net.JoinHostPort(ip, strconv.Itoa(snap.ContainerPort))
-	for passes := 0; ; {
-		if r.answers(hctx, id, target, snap) {
-			if passes++; passes >= max(h.Passes, 1) {
-				return nil
+	wanted, err := versionInstances(lctx, r.cfg.DB.R, deploy)
+	if err != nil || len(wanted) < 2 {
+		return errors.New(msg)
+	}
+	var down []string
+	for _, w := range wanted {
+		for _, c := range held {
+			if why, ok := o.down[c.ID]; ok && c.IP == w.ip {
+				down = append(down, w.label()+": "+agent.CleanText(why, 160))
 			}
-		} else {
-			passes = 0
-		}
-		select {
-		case <-hctx.Done():
-			return errors.New("the app did not answer after it was started again")
-		case <-time.After(r.cfg.HealthInterval):
 		}
 	}
+	if len(down) == 0 {
+		return errors.New(msg)
+	}
+	if reason == "" { // a web copy answers: the app is up, without these
+		msg = "not every container came back after it was started again"
+	}
+	return errors.New(msg + " (" + strings.Join(down, "; ") + ")")
 }

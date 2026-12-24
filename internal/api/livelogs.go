@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
 
 // Live logs (plan 0011, M8): GET /api/v1/services/{project}/{name}/logs/live is a
@@ -27,7 +28,7 @@ import (
 
 // LiveLogOpener opens a service's live output (*deploy.LiveLogs).
 type LiveLogOpener interface {
-	Open(ctx context.Context, ref string, tail int) (io.ReadCloser, func(string) string, error)
+	Open(ctx context.Context, ref, instance string, tail int) (io.ReadCloser, func(string) string, error)
 }
 
 // Live stream limits.
@@ -71,7 +72,8 @@ func (s *Server) liveLogs(w http.ResponseWriter, r *http.Request) {
 		}
 		tail = n
 	}
-	raw, _ := json.Marshal(map[string]string{"service": ref})
+	instance := r.URL.Query().Get("instance") // checked by logs.live
+	raw, _ := json.Marshal(deploy.LiveIn{Service: ref, Instance: instance})
 	res, err := s.cfg.Actions.Invoke(r.Context(), actor, "logs.live", raw, actions.Options{RequestID: reqID})
 	if err != nil && !(errors.Is(err, audit.ErrAuditOutcome) && res.Out != nil) {
 		s.actionError(w, reqID, err)
@@ -98,7 +100,7 @@ func (s *Server) liveLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), LiveStreamMax)
 	defer cancel()
-	rc, clean, err := s.cfg.LiveLogs.Open(ctx, ref, tail)
+	rc, clean, err := s.cfg.LiveLogs.Open(ctx, ref, instance, tail)
 	if err != nil {
 		s.actionError(w, reqID, err)
 		return

@@ -51,7 +51,7 @@ func TestRemoteLogsUseThatServersSessionAndState(t *testing.T) {
 	fs := &fakeLogServers{routes: remote, src: &recLogSrc{}}
 	l := &LiveLogs{DB: st, Routes: NewRoutes(st, &fakeProxy{}, nil), Src: local, Servers: fs}
 
-	rc, _, err := l.Open(context.Background(), "p/api", 10)
+	rc, _, err := l.Open(context.Background(), "p/api", "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,14 +67,14 @@ func TestRemoteLogsUseThatServersSessionAndState(t *testing.T) {
 	}
 	// Offline: a stated refusal, nothing asked of this server's agent.
 	fs.err = serr("web1", ErrServerOffline)
-	_, _, err = l.Open(context.Background(), "p/api", 10)
+	_, _, err = l.Open(context.Background(), "p/api", "", 10)
 	var ue *actions.UserError
 	if !errors.As(err, &ue) || !strings.Contains(err.Error(), "web1") || len(local.asked) != 0 {
 		t.Fatalf("%v", err)
 	}
 	// No Servers wired: refused, not read locally.
 	l.Servers = nil
-	if _, _, err := l.Open(context.Background(), "p/api", 10); err == nil || len(local.asked) != 0 {
+	if _, _, err := l.Open(context.Background(), "p/api", "", 10); err == nil || len(local.asked) != 0 {
 		t.Fatalf("%v", err)
 	}
 }

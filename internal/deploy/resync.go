@@ -315,9 +315,11 @@ func (rc *Reconciler) removeOrphanNetworks(ctx context.Context) {
 func (rc *Reconciler) serviceResync(ctx context.Context, service int64) error {
 	unlock, ok := rc.cfg.Locks.TryLock(service)
 	if !ok {
+		rc.lateBusy(service)
 		return nil // another job holds it: that job's own resync follows
 	}
 	defer unlock()
+	rc.lateDone(service)
 	items, err := rc.collect(ctx, service)
 	if err != nil {
 		return err
@@ -569,8 +571,8 @@ func (p *pass) orphans(sv *rsvc, mine []*rcItem, running *runningJob) bool {
 		return false
 	}
 	startPending := p.startPending(sv, mine)
-	clean := true
-	for _, it := range out {
+	graces := make([]int, len(out))
+	for i, it := range out {
 		grace := sv.graceS
 		if !sv.exists {
 			grace = 10
@@ -578,11 +580,12 @@ func (p *pass) orphans(sv *rsvc, mine []*rcItem, running *runningJob) bool {
 		if startPending && p.uncommitted(it.deploy) {
 			grace = min(grace, orphanGraceCap)
 		}
-		if !p.remove(it, grace) {
-			clean = false
-		}
+		graces[i] = grace
 	}
-	return clean
+	// A few at a time: containers that ignore SIGTERM must not hold up the other services.
+	removed := make([]bool, len(out))
+	inParallel(len(out), func(i int) { removed[i] = p.remove(out[i], graces[i]) })
+	return !slices.Contains(removed, false)
 }
 
 // orphanGraceCap is the longest stop grace of a container of an uncommitted deploy that
@@ -653,9 +656,9 @@ func (p *pass) noteErr(service int64, err error) {
 
 // ---- rule 3 of the plan: a stopped active container ----
 
-// startStopped starts the active deploy's container when it exists and none of its
-// containers runs (a crash during stop-first, a Docker restart, a manual stop), once
-// no other version is left. A service flagged delete_interrupted, or whose delete
+// startStopped starts every stopped container of the active deploy (a crash during
+// stop-first or a restart, a Docker restart, a manual stop), once no other version is
+// left. A missing one is not made again. A service flagged delete_interrupted, or whose delete
 // failed in memory, is left alone: its delete is finishing. The flags
 // previous_version_down and versions_kept are cleared when it runs, and
 // previous_version_down is set when it does not come up (or is gone) after versions_kept.
@@ -677,30 +680,47 @@ func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
 		return
 	}
 	p.refresh(act) // a fresh look: nothing is invoked (and nothing audited) when there is nothing to start
-	up := func() bool {
+	isUp := func(it *rcItem) bool {
+		return it.c.State == StateRunning || it.c.State == StateRestarting || it.c.State == "paused"
+	}
+	recorded, err := recordedContainers(p.ctx, p.rc.cfg.DB.R, sv.active)
+	if err != nil {
+		p.rc.cfg.Log.Warn("the containers the version should have could not be read; its flag is left", "service", sv.id, "err", err.Error())
+	}
+	running := func() map[string]bool {
+		out := map[string]bool{}
 		for _, it := range act {
-			if !it.gone && (it.c.State == StateRunning || it.c.State == StateRestarting || it.c.State == "paused") {
-				return true
+			if !it.gone && isUp(it) {
+				out[it.c.IP] = true
 			}
 		}
-		return false
+		return out
 	}
-	if up() {
+	// up: the app is serving (a copy of the web process runs); down: one still has to start.
+	up := func() bool { return err == nil && webServes(recorded, running()) }
+	// all: every container the version should have is up. Only then is a flag stale.
+	all := func() bool { return err == nil && allRun(recorded, running()) }
+	down := slices.ContainsFunc(act, func(it *rcItem) bool { return !it.gone && !isUp(it) })
+	if len(running()) > 0 {
 		p.rc.cfg.Routes.State().ClearUnknown(sv.id)
-		if flagged {
-			p.setAttention(sv, "") // it is up and nothing else runs: the flag is stale
-		}
-		return
 	}
-	if !p.start(sv) {
-		if sv.attention == AttentionVersionsKept {
+	if !down { // nothing to start, so no action and no audit row
+		switch {
+		case flagged && all():
+			p.setAttention(sv, "") // it is up and nothing else runs: the flag is stale
+		case !up() && sv.attention == AttentionVersionsKept:
 			p.setAttention(sv, AttentionPreviousDown)
 		}
 		return
 	}
+	// A failed start may still have started some (one that cannot does not stop the others),
+	// so the containers are looked at again either way.
+	if _, blocked := p.start(sv); blocked {
+		return
+	}
 	p.refresh(act)
 	if up() {
-		if flagged {
+		if flagged && all() {
 			p.setAttention(sv, "")
 		}
 		for _, it := range act {
@@ -719,8 +739,9 @@ func (rc *Reconciler) routeAfterStart(ctx context.Context, c Container) {
 	rc.routeErr(rc.cfg.Routes.SetContainer(ctx, c))
 }
 
-// start runs reconciler.finish_deploy for the service's active deploy.
-func (p *pass) start(sv *rsvc) bool {
+// start runs reconciler.finish_deploy for the service's active deploy. blocked: nothing
+// was tried, because a database helper may have the data open (the flag says so).
+func (p *pass) start(sv *rsvc) (ok, blocked bool) {
 	// Nothing is started beside a database helper that may have the data open (plan 0042).
 	if err := p.rc.cfg.Hooks.helpersGone(p.ctx, sv.id); err != nil {
 		p.rc.cfg.Log.Warn("an upgrade's helper could not be stopped; the service is not started", "service", sv.id, "err", agent.CleanText(err.Error(), 160))
@@ -732,15 +753,15 @@ func (p *pass) start(sv *rsvc) bool {
 			p.rc.cfg.Log.Warn("the service's attention flag could not be written", "service", sv.id, "err", err.Error())
 		}
 		sv.attention = "" // the caller must not replace the flag just written
-		return false
+		return false, true
 	}
 	raw, _ := json.Marshal(FinishDeployIn{Service: sv.id, Deploy: sv.active})
 	if _, err := p.rc.cfg.Act.Invoke(p.ctx, ActionFinishDeploy, raw, actions.Options{}); err != nil {
 		p.noteErr(sv.id, err)
 		p.rc.cfg.Log.Warn("a stopped container could not be started; the next resync tries again", "service", sv.id, "err", agent.CleanText(err.Error(), 200))
-		return false
+		return false, false
 	}
-	return true
+	return true, false
 }
 
 // refresh re-inspects items after an action changed them.
@@ -791,16 +812,17 @@ func (p *pass) raiseAppSafe(sv *rsvc, mine []*rcItem) {
 	if sv.active < 1 {
 		return
 	}
-	serving := false
+	running := map[string]bool{}
 	for _, it := range mine {
 		if !it.gone && it.deploy == sv.active && (it.c.State == StateRunning || it.c.State == StateRestarting) {
-			serving = true
+			running[it.c.IP] = true
 		}
 	}
-	if !serving {
+	ctx := p.ctx
+	recorded, err := recordedContainers(ctx, p.rc.cfg.DB.R, sv.active)
+	if err != nil || !webServes(recorded, running) {
 		return
 	}
-	ctx := p.ctx
 	where := `id = (SELECT MAX(id) FROM deploys WHERE service_id = ?) AND id > ?
 		AND status = 'failed' AND committed_at IS NULL AND app_safe = 'unknown' AND reason_code IN ('interrupted', 'job_failed')`
 	args := []any{sv.id, sv.active}
@@ -812,7 +834,7 @@ func (p *pass) raiseAppSafe(sv *rsvc, mine []*rcItem) {
 	if err := p.rc.cfg.DB.R.QueryRowContext(ctx, `SELECT 1 FROM deploys WHERE `+where, args...).Scan(&one); err != nil {
 		return // nothing to raise (or unreadable: the next pass looks again)
 	}
-	err := p.rc.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+	err = p.rc.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE deploys SET app_safe = 'yes' WHERE `+where, args...)
 		return err
 	})

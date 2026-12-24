@@ -6,9 +6,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -103,6 +105,7 @@ type failure struct {
 	by        int64  // superseded_by
 	noRecord  bool   // the deploy had already ended: write nothing (the end state is the store's)
 	keep      bool   // do not remove the candidate: the routes may still point at it (a failed re-apply), or the commit's outcome is unknown
+	left      bool   // a candidate could not be removed (stop-first: the previous version stays stopped)
 }
 
 func (f *failure) Error() string { return f.msg }
@@ -156,6 +159,7 @@ type NetControl interface {
 // AddressAllocator is the allocator: *Allocator.
 type AddressAllocator interface {
 	Allocate(ctx context.Context, deployID int64) (netip.Addr, error)
+	AllocateAll(ctx context.Context, deployID int64, slots []slot) ([]netip.Addr, error)
 }
 
 // svcInfo is the service and project a deploy belongs to.
@@ -181,13 +185,16 @@ type run struct {
 	attempt int
 
 	stage        string // the stage in progress ("" before the first)
-	ip           string
+	ip           string // container 1's address
 	imageID      string
 	digest       string
 	subnet       string
-	cid          string // the candidate's container id, once known
-	reused       bool   // the create found this attempt's container
-	createSent   bool   // a create was sent: the candidate may exist even if cid is ""
+	cid          string // the container being worked on, once known (putFiles)
+	reused       bool   // a create found this attempt's container
+	createSent   bool   // a create was sent: candidates may exist that no id is known of
+	cands        []*member
+	failedOne    *member // the container a failure is about, nil: none in particular
+	memoryNote   string  // memoryWarning, for the check stage's detail
 	started      bool
 	failedDB     bool // a database write failed (logged once)
 	stopFirst    bool // the snapshot's strategy is stop_first (stopfirst.go)
@@ -207,15 +214,7 @@ type run struct {
 	rd           *redact.Redactor // the deploy's secrets, loaded on first use (redactor)
 	rdLoaded     bool
 	rdFailed     bool
-	create       agentops.CreateArgs
-	input        CreateInput // what create was built from: a command around the deploy runs in the same
-
-	// The candidate's restart count when its health gate began (plan 0005 step 10): with
-	// unless-stopped Docker restarts an OOM-killed container within about 100 ms and
-	// clears OOMKilled, so a count that grows is how the gate sees it.
-	restartBase  int
-	restartKnown bool
-	grewAt       time.Time // when the gate first saw a restart with no oom event yet (zero: not seen)
+	input        CreateInput // what container 1 was built from: a command around the deploy runs in the same
 
 	// srvErr is the last resolver refusal an op returned (the server dropped or was revoked).
 	srvErr error
@@ -382,12 +381,20 @@ func (rn *run) activeServing() bool {
 	if !rn.svc.hasActive {
 		return false
 	}
+	running := map[string]bool{}
 	for _, c := range rn.r.cfg.Tracker.State().snapshot() {
 		if c.Service == rn.svc.id && c.Deploy == rn.svc.activeDeploy && (c.State == StateRunning || c.State == StateRestarting) {
-			return true
+			running[c.IP] = true
 		}
 	}
-	return false
+	if len(running) == 0 {
+		return false
+	}
+	// A worker that runs serves no visitor.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(rn.jobCtx), ApplyBound)
+	defer cancel()
+	recorded, err := recordedContainers(ctx, rn.r.cfg.DB.R, rn.svc.activeDeploy)
+	return err == nil && webServes(recorded, running)
 }
 
 func (rn *run) statusOf(f *failure) string {
@@ -443,7 +450,7 @@ func (rn *run) execute(ctx context.Context) *failure {
 	}
 	bound := rn.r.cfg.PreSwitchBound
 	if rn.stopFirst {
-		bound += time.Duration(rn.snap.StopGraceS)*time.Second + StopExtra
+		bound += time.Duration(rn.stopBatches(ctx)) * (time.Duration(rn.snap.StopGraceS)*time.Second + StopExtra)
 	}
 	sctx, cancelS := context.WithTimeoutCause(pctx, bound, errPreSwitch)
 	defer cancelS()
@@ -457,6 +464,9 @@ func (rn *run) execute(ctx context.Context) *failure {
 	if f := rn.needEnvironment(sctx); f != nil {
 		return f
 	}
+	if f := rn.needInstances(); f != nil {
+		return f
+	}
 
 	// A deploy that records a bind mount while no bind root is configured is refused
 	// before anything is pulled.
@@ -466,7 +476,7 @@ func (rn *run) execute(ctx context.Context) *failure {
 		}
 	}
 	// A shape that nothing serves yet fails here, with the old version untouched.
-	if err := unservedShape(rn.snap.Replicas, rn.snap.Processes, rn.snap.Static); err != nil {
+	if err := unservedStatic(rn.snap.Static); err != nil {
 		return &failure{code: CodePolicy, msg: err.Error()}
 	}
 	pausePoint("pull:before")
@@ -1073,12 +1083,26 @@ func (rn *run) check(ctx context.Context) *failure {
 		return f
 	}
 
-	// The address, under the allocator's lock, from a fresh container_list plus the DB.
-	addr, f := rn.allocate(ctx)
+	slots := slotsOf(rn.snap.Replicas, rn.snap.Processes)
+	if len(slots) > 1 { // the limits may have been passed since the deploy was queued
+		if err := containerLimits(ctx, rn.r.cfg.DB.R, rn.svc.id, len(slots)); err != nil {
+			if ctx.Err() != nil {
+				return rn.ctxFailure(ctx)
+			}
+			var ae *actions.UserError
+			if !errors.As(err, &ae) {
+				return rn.dbFailure(ctx, err)
+			}
+			return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
+		}
+	}
+
+	// The addresses, under the allocator's lock, from a fresh container_list plus the DB.
+	addrs, f := rn.allocate(ctx, slots)
 	if f != nil {
 		return f
 	}
-	rn.ip = addr.String()
+	rn.ip = addrs[0].String()
 	fqdn := rn.fqdn(ctx)
 	rn.input = CreateInput{
 		ProjectName: rn.svc.project, ServiceName: rn.svc.name, ProjectID: rn.svc.projectID, ServiceID: rn.svc.id,
@@ -1089,14 +1113,33 @@ func (rn *run) check(ctx context.Context) *failure {
 		NoRaw:   rn.r.dropsNetRaw(),
 		Command: rn.snap.Command, Files: files, Environment: environment,
 	}
-	args, err := BuildCreate(rn.input)
-	if err != nil {
-		return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
+	rn.cands = nil
+	ips := make([]string, len(slots))
+	for i, sl := range slots {
+		in := rn.input
+		in.K, in.IP, ips[i] = sl.k, addrs[i].String(), addrs[i].String()
+		health := rn.snap.Health
+		if sl.process != "" {
+			// An extra process: its own command and limits, no port, no DNS name.
+			p := rn.process(sl.process)
+			in.Command, in.MemoryMB, in.CPUsMilli, in.ContainerPort, in.Process = p.Command, p.MemoryMB, p.CPUsMilli, 0, p.Name
+			health = SnapHealth{Kind: p.Health.Kind, TimeoutS: p.Health.TimeoutS, Passes: p.Health.Passes}
+		}
+		args, err := BuildCreate(in)
+		if err != nil {
+			return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
+		}
+		rn.cands = append(rn.cands, &member{slot: sl, name: args.Name, ip: in.IP, create: args, health: health, port: in.ContainerPort, memory: in.MemoryMB})
 	}
-	rn.create = args
 	detail := "address " + rn.ip
+	if len(ips) > 1 {
+		detail = "addresses " + strings.Join(ips, ", ")
+	}
 	if len(rep.Warnings) > 0 {
 		detail += "; " + rep.Warnings[0]
+	}
+	if rn.memoryNote != "" {
+		detail += "; " + rn.memoryNote
 	}
 	return rn.leave(ctx, StageCheck, detail)
 }
@@ -1152,8 +1195,13 @@ func (rn *run) fqdn(ctx context.Context) string {
 // the deploy fails closed: a transient Docker trouble is retried, a server with no
 // source is a policy failure.
 func (rn *run) checkHostLimits(ctx context.Context) *failure {
-	mem, cpus := rn.snap.MemoryMB, rn.snap.CPUsMilli
-	if mem == 0 && cpus == 0 {
+	type limit struct{ mem, cpus int }
+	limits := []limit{{rn.snap.MemoryMB, rn.snap.CPUsMilli}}
+	for _, p := range rn.snap.Processes {
+		limits = append(limits, limit{p.MemoryMB, p.CPUsMilli})
+	}
+	limits = slices.DeleteFunc(limits, func(l limit) bool { return l == limit{} })
+	if len(limits) == 0 {
 		return nil
 	}
 	if rn.r.cfg.Host == nil {
@@ -1166,17 +1214,61 @@ func (rn *run) checkHostLimits(ctx context.Context) *failure {
 		}
 		return &failure{code: CodeDocker, msg: "Docker did not answer, so the memory and CPU limits could not be checked against the host", retry: rn.canRetry()}
 	}
-	if mem != 0 {
-		if err := policy.ValidateMemoryAgainstHost(mem, f.MemTotal); err != nil {
-			return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
+	for _, l := range limits {
+		if l.mem != 0 {
+			if err := policy.ValidateMemoryAgainstHost(l.mem, f.MemTotal); err != nil {
+				return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
+			}
+		}
+		if l.cpus != 0 {
+			if err := policy.ValidateCPUsAgainstHost(l.cpus, f.NCPU); err != nil {
+				return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
+			}
 		}
 	}
-	if cpus != 0 {
-		if err := policy.ValidateCPUsAgainstHost(cpus, f.NCPU); err != nil {
-			return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
-		}
+	if w := memoryWarning(rn.snap.Replicas, rn.snap.MemoryMB, rn.snap.Processes, rn.snap.Strategy, f.MemTotal); w != "" {
+		rn.warn(w)
+		rn.memoryNote = w
 	}
 	return nil
+}
+
+// process is the snapshot's extra process of that name.
+func (rn *run) process(name string) Process {
+	for _, p := range rn.snap.Processes {
+		if p.Name == name {
+			return p
+		}
+	}
+	return Process{}
+}
+
+// needInstances refuses, before anything is pulled, several containers on a server whose agent
+// is too old to make them.
+func (rn *run) needInstances() *failure {
+	if len(slotsOf(rn.snap.Replicas, rn.snap.Processes)) == 1 || rn.r.canRunInstances() {
+		return nil
+	}
+	return &failure{code: CodeAgentTooOld, msg: "this app has several containers, and the agent on " + rn.r.server.String() + " is too old to run them: upgrade it on the Servers page"}
+}
+
+// canRunInstances: the server's agent makes several containers of a deploy and shares requests
+// between them.
+func (r *Runner) canRunInstances() bool {
+	return !r.bundled || r.server.Local || r.lease == nil || r.lease.HasCap(agent.CapInstances)
+}
+
+// stopBatches is how many rounds of stops a stop-first deploy may need: containers are
+// stopped up to parallelContainers at a time.
+func (rn *run) stopBatches(ctx context.Context) int {
+	n := len(slotsOf(rn.snap.Replicas, rn.snap.Processes))
+	var old int
+	if rn.svc.hasActive {
+		if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM deploy_instances WHERE deploy_id = ?`, rn.svc.activeDeploy).Scan(&old); err == nil {
+			n = max(n, old)
+		}
+	}
+	return (n + parallelContainers - 1) / parallelContainers
 }
 
 // loadEnv decrypts the env version the snapshot froze. It fails closed: a service
@@ -1241,17 +1333,17 @@ func (rn *run) networkReady(ctx context.Context) *failure {
 	return nil
 }
 
-// allocate takes the deploy's address. A network that was pruned after ServerDock
+// allocate takes the deploy's addresses. A network that was pruned after ServerDock
 // created it is ensured again once.
-func (rn *run) allocate(ctx context.Context) (netip.Addr, *failure) {
+func (rn *run) allocate(ctx context.Context, slots []slot) ([]netip.Addr, *failure) {
 	for try := 0; ; try++ {
-		addr, err := rn.r.cfg.Alloc.Allocate(ctx, rn.deploy)
+		addrs, err := rn.r.cfg.Alloc.AllocateAll(ctx, rn.deploy, slots)
 		if err == nil {
 			rn.op(ctx, nil)
-			return addr, nil
+			return addrs, nil
 		}
 		if ctx.Err() != nil {
-			return netip.Addr{}, rn.ctxFailure(ctx)
+			return nil, rn.ctxFailure(ctx)
 		}
 		if agentops.IsNetworkMissing(err) && try == 0 {
 			rn.r.cfg.Net.NetworkGone()
@@ -1262,19 +1354,19 @@ func (rn *run) allocate(ctx context.Context) (netip.Addr, *failure) {
 		if errors.As(err, &de) {
 			switch de.Code {
 			case CodeIPPoolExhausted:
-				return netip.Addr{}, &failure{code: CodeIPPoolExhausted, msg: de.Msg}
+				return nil, &failure{code: CodeIPPoolExhausted, msg: de.Msg}
 			case CodeAppSubnet:
-				return netip.Addr{}, &failure{code: CodeNetwork, msg: agent.CleanText(de.Msg, 400)}
+				return nil, &failure{code: CodeNetwork, msg: agent.CleanText(de.Msg, 400)}
 			case CodeDocker:
 				rn.op(ctx, de.Err)
-				return netip.Addr{}, &failure{code: CodeDocker, msg: de.Msg, retry: rn.canRetry()}
+				return nil, &failure{code: CodeDocker, msg: de.Msg, retry: rn.canRetry()}
 			}
 		}
 		rn.op(ctx, err)
 		if isDockerTrouble(err) {
-			return netip.Addr{}, &failure{code: CodeDocker, msg: "Docker could not allocate an address: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
+			return nil, &failure{code: CodeDocker, msg: "Docker could not allocate an address: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
 		}
-		return netip.Addr{}, &failure{code: CodeDB, msg: "an address could not be recorded"}
+		return nil, &failure{code: CodeDB, msg: "an address could not be recorded"}
 	}
 }
 
@@ -1284,72 +1376,109 @@ func (rn *run) start(ctx context.Context) *failure {
 	if f := rn.enter(ctx, StageStart); f != nil {
 		return f
 	}
-	if rn.cid == "" { // a stop-first app with files has its container already (goLive)
-		if f := rn.createWithFiles(ctx); f != nil {
-			return f
-		}
-	}
-	if err := rn.r.cfg.Ops.ContainerStart(ctx, rn.cid); err != nil {
-		rn.op(ctx, err)
-		if ctx.Err() != nil {
-			return rn.ctxFailure(ctx)
-		}
-		return &failure{code: CodeStartFailed, msg: "the new version could not be started: " + rn.opText(err, "Docker did not answer")}
-	}
-	rn.op(ctx, nil)
-	if f := rn.confirm(ctx); f != nil {
+	// A stop-first app with files has its containers already (goLive).
+	if f := rn.createWithFiles(ctx); f != nil {
 		return f
+	}
+	for _, c := range rn.cands {
+		if err := rn.r.cfg.Ops.ContainerStart(ctx, c.cid); err != nil {
+			rn.op(ctx, err)
+			if ctx.Err() != nil {
+				return rn.ctxFailure(ctx)
+			}
+			return rn.about(c, &failure{code: CodeStartFailed, msg: "the new version could not be started: " + rn.opText(err, "Docker did not answer")})
+		}
+		rn.op(ctx, nil)
+		// Right away: the restart count the health gate starts from must not already hold the
+		// crashes of the time the other containers took to start.
+		if f := rn.confirm(ctx, c); f != nil {
+			return rn.about(c, f)
+		}
 	}
 	detail := "started at " + rn.ip
 	if rn.reused {
 		detail = "reused this attempt's container, started at " + rn.ip
 	}
+	if n := len(rn.cands); n > 1 {
+		detail = fmt.Sprintf("started %d containers, the first at %s", n, rn.ip)
+	}
 	return rn.leave(ctx, StageStart, detail)
 }
 
-// createWithFiles creates this attempt's container and writes the config files into it. It
-// does not start it.
+// deployKindRollback is deploys.kind of a rollback.
+const deployKindRollback = "rollback"
+
+// about marks f as being about container c: its log is the one kept, and with several
+// containers the message names it. A failure that is the job's own (a cancel, a shutdown)
+// is about no container.
+func (rn *run) about(c *member, f *failure) *failure {
+	if f.code == CodeCancelled || f.code == CodeSuperseded || f.code == CodeShutdown {
+		return f
+	}
+	rn.failedOne = c
+	if len(rn.cands) > 1 {
+		f.msg = c.label() + ": " + f.msg
+	}
+	// A rollback runs today's processes on the old image.
+	if rn.svc.kind == deployKindRollback && c.process != "" {
+		f.msg += "; this version may not have the command of " + c.process + ": remove the process or set another command, then roll back again"
+	}
+	return f
+}
+
+// createWithFiles creates this attempt's containers that do not exist yet and writes the
+// config files into each. It does not start them.
 func (rn *run) createWithFiles(ctx context.Context) *failure {
 	ops := rn.r.cfg.Ops
-	var res agentops.CreateResult
-	var err error
 	projectTried := false
-	for try := 0; ; try++ {
-		rn.createSent = true
-		res, err = ops.ContainerCreate(ctx, rn.create.Name, rn.create.Spec, rn.create.IP, rn.create.ImageID)
-		rn.op(ctx, err)
-		if err == nil {
-			break
-		}
-		if agentops.IsNetworkMissing(err) && try == 0 && ctx.Err() == nil {
-			rn.r.cfg.Net.NetworkGone()
-			if rn.r.cfg.Net.Run(ctx); rn.r.cfg.Net.NetworkStatus().State == NetOK {
-				continue
-			}
-		}
-		// The agent inspected the project network and it is gone (a prune, or someone
-		// removed it since the check stage): ensure it again, once, and create once more.
-		// The shared project lock is still held, so ServerDock itself did not remove it.
-		if agentops.IsProjectNetworkMissing(err) && rn.r.cfg.Projects != nil && !projectTried && ctx.Err() == nil {
-			projectTried = true
-			if f := rn.ensureProjectNetwork(ctx); f != nil {
-				if rn.stopSent || rn.gap {
-					// The old version was stopped for the gap: a retry would run the whole
-					// job again over a service that is down. The failure ends the deploy, and
-					// finish starts the old container again (restoreOld).
-					f.retry = false
-				}
-				return f
-			}
+	for i, c := range rn.cands {
+		if c.cid != "" {
 			continue
 		}
-		return rn.createFailure(ctx, err)
+		var res agentops.CreateResult
+		var err error
+		for try := 0; ; try++ {
+			rn.createSent, c.sent = true, true
+			res, err = ops.ContainerCreate(ctx, c.create.Name, c.create.Spec, c.create.IP, c.create.ImageID)
+			rn.op(ctx, err)
+			if err == nil {
+				break
+			}
+			if agentops.IsNetworkMissing(err) && try == 0 && ctx.Err() == nil {
+				rn.r.cfg.Net.NetworkGone()
+				if rn.r.cfg.Net.Run(ctx); rn.r.cfg.Net.NetworkStatus().State == NetOK {
+					continue
+				}
+			}
+			// The agent inspected the project network and it is gone (a prune, or someone
+			// removed it since the check stage): ensure it again, once, and create once more.
+			// The shared project lock is still held, so ServerDock itself did not remove it.
+			if agentops.IsProjectNetworkMissing(err) && rn.r.cfg.Projects != nil && !projectTried && ctx.Err() == nil {
+				projectTried = true
+				if f := rn.ensureProjectNetwork(ctx); f != nil {
+					if rn.stopSent || rn.gap {
+						// The old version was stopped for the gap: a retry would run the whole
+						// job again over a service that is down. The failure ends the deploy, and
+						// finish starts the old container again (restoreOld).
+						f.retry = false
+					}
+					return f
+				}
+				continue
+			}
+			return rn.about(c, rn.createFailure(ctx, err))
+		}
+		// With the last container made, a network that is removed would be refused by the
+		// agent (a project's network is never removed while one of its containers exists).
+		if i == len(rn.cands)-1 {
+			rn.releaseProject()
+		}
+		rn.cid, c.cid, rn.reused = res.ID, res.ID, rn.reused || res.Existed
+		if f := rn.putFiles(ctx); f != nil {
+			return rn.about(c, f)
+		}
 	}
-	// The container exists: from here a network that is removed would be refused by the
-	// agent (a project's network is never removed while one of its containers exists).
-	rn.releaseProject()
-	rn.cid, rn.reused = res.ID, res.Existed
-	return rn.putFiles(ctx)
+	return nil
 }
 
 func (rn *run) createFailure(ctx context.Context, err error) *failure {
@@ -1376,12 +1505,12 @@ func (rn *run) createFailure(ctx context.Context, err error) *failure {
 	return &failure{code: CodeStartFailed, msg: "the new version could not be created: " + rn.opText(err, "Docker did not answer")}
 }
 
-// confirm is the runner's own inspect of its candidate: it trusts the answer only
+// confirm is the runner's own inspect of a candidate: it trusts the answer only
 // when the agent says the container is ours AND its labels are this service, deploy
 // and attempt; then it checks the address and records the container in the state
 // map itself (it does not wait for the watcher).
-func (rn *run) confirm(ctx context.Context) *failure {
-	st, err := rn.r.cfg.Ops.ContainerInspect(ctx, rn.cid)
+func (rn *run) confirm(ctx context.Context, c *member) *failure {
+	st, err := rn.r.cfg.Ops.ContainerInspect(ctx, c.cid)
 	rn.op(ctx, err)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -1389,28 +1518,28 @@ func (rn *run) confirm(ctx context.Context) *failure {
 		}
 		return &failure{code: CodeStartFailed, msg: "the new version could not be inspected: " + rn.opText(err, "Docker did not answer")}
 	}
-	if !rn.ours(st) {
-		rn.cid = "" // not trusted: the clean-up goes by labels, never by this id
+	if !rn.ours(st, c) {
+		c.cid = "" // not trusted: the clean-up goes by labels, never by this id
 		return &failure{code: CodeStartFailed, msg: "the container that was started is not the one this deploy created"}
 	}
-	if st.ConfiguredIP != rn.ip || (st.IP != "" && st.IP != rn.ip) {
-		return &failure{code: CodeStartFailed, msg: fmt.Sprintf("the new version is at %s, not at its allocated address %s", shownAddr(st.ConfiguredIP, st.IP), rn.ip)}
+	if st.ConfiguredIP != c.ip || (st.IP != "" && st.IP != c.ip) {
+		return &failure{code: CodeStartFailed, msg: fmt.Sprintf("the new version is at %s, not at its allocated address %s", shownAddr(st.ConfiguredIP, st.IP), c.ip)}
 	}
-	c, ok := ContainerFromInspect(st)
-	if !ok || c.Service != rn.svc.id || c.Deploy != rn.deploy {
-		rn.cid = ""
+	tracked, ok := ContainerFromInspect(st)
+	if !ok || tracked.Service != rn.svc.id || tracked.Deploy != rn.deploy {
+		c.cid = ""
 		return &failure{code: CodeStartFailed, msg: "the container that was started is not the one this deploy created"}
 	}
-	if rn.restartKnown {
+	if c.restartKnown {
 		// A second look (right before the switch): the baseline from the first one stands, so
 		// a restart since the gate began is a failure, never forgotten.
-		if st.RestartCount > rn.restartBase {
-			return rn.restarted(ctx, st, true)
+		if st.RestartCount > c.restartBase {
+			return rn.restarted(ctx, c, st, true)
 		}
 	} else {
-		rn.restartBase, rn.restartKnown = st.RestartCount, true // the health gate begins here
+		c.restartBase, c.restartKnown = st.RestartCount, true // the health gate begins here
 	}
-	rn.r.cfg.Tracker.Track(c)
+	rn.r.cfg.Tracker.Track(tracked)
 	rn.started = true
 	return nil
 }
@@ -1419,9 +1548,9 @@ func (rn *run) confirm(ctx context.Context) *failure {
 // deadline passes or ctx ends. Docker sends the event before its restart, but the stream
 // can deliver it well after (a loaded host, the agent channel), so a restart is only
 // called a crash once this wait is over.
-func (rn *run) waitOOMEvent(ctx context.Context, deadline time.Time) {
+func (rn *run) waitOOMEvent(ctx context.Context, cid string, deadline time.Time) {
 	step := min(rn.r.cfg.HealthInterval, 50*time.Millisecond)
-	for !rn.r.cfg.OOM.Seen(rn.cid) {
+	for !rn.r.cfg.OOM.Seen(cid) {
 		left := time.Until(deadline)
 		if left <= 0 {
 			return
@@ -1440,14 +1569,14 @@ func (rn *run) waitOOMEvent(ctx context.Context, deadline time.Time) {
 // naming the limit, when the events stream saw an oom event for the container, else a
 // crash. wait gives the event one health interval to arrive when it has not yet (the
 // event leaves Docker before the restart, so this is the slow-pipe case).
-func (rn *run) restarted(ctx context.Context, st agentops.ContainerState, wait bool) *failure {
+func (rn *run) restarted(ctx context.Context, c *member, st agentops.ContainerState, wait bool) *failure {
 	if wait && !st.OOMKilled {
-		rn.waitOOMEvent(ctx, time.Now().Add(rn.r.cfg.OOMEventWait))
+		rn.waitOOMEvent(ctx, c.cid, time.Now().Add(rn.r.cfg.OOMEventWait))
 	}
-	if st.OOMKilled || rn.r.cfg.OOM.Seen(rn.cid) {
-		return &failure{code: CodeOOM, msg: oomReason(rn.snap.MemoryMB)}
+	if st.OOMKilled || rn.r.cfg.OOM.Seen(c.cid) {
+		return &failure{code: CodeOOM, msg: oomReason(c.memory)}
 	}
-	return &failure{code: CodeExited, msg: fmt.Sprintf("the new version keeps crashing (it restarted %d time(s); the last exit code was %d)", st.RestartCount-rn.restartBase, st.ExitCode)}
+	return &failure{code: CodeExited, msg: fmt.Sprintf("the new version keeps crashing (it restarted %d time(s); the last exit code was %d)", st.RestartCount-c.restartBase, st.ExitCode)}
 }
 
 func shownAddr(cfg, live string) string {
@@ -1462,8 +1591,8 @@ func shownAddr(cfg, live string) string {
 
 // ours is the trust rule for an inspect result: owned AND the labels name this
 // service, deploy and attempt.
-func (rn *run) ours(st agentops.ContainerState) bool {
-	return st.Owned && st.ID == rn.cid &&
+func (rn *run) ours(st agentops.ContainerState, c *member) bool {
+	return st.Owned && st.ID == c.cid &&
 		st.Labels[agentops.LabelService] == strconv.FormatInt(rn.svc.id, 10) &&
 		st.Labels[agentops.LabelDeploy] == strconv.FormatInt(rn.deploy, 10) &&
 		st.Labels[agentops.LabelAttempt] == strconv.Itoa(rn.attempt)
@@ -1471,38 +1600,90 @@ func (rn *run) ours(st agentops.ContainerState) bool {
 
 // ---- stage 4: health ----
 
+// health is the gate: one loop asks every container that has not passed, once per
+// interval, until each had its passes in a row or the longest timeout ran out. All must
+// pass.
 func (rn *run) health(ctx context.Context) *failure {
 	if f := rn.enter(ctx, StageHealth); f != nil {
 		return f
 	}
-	h := rn.snap.Health
-	hctx, cancel := context.WithTimeout(ctx, time.Duration(h.TimeoutS)*time.Second)
+	timeout := rn.snap.Settings().HealthTimeoutS
+	hctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
-	target := net.JoinHostPort(rn.ip, strconv.Itoa(rn.snap.ContainerPort))
-	passes, lastErr := 0, ""
+	for _, c := range rn.cands {
+		c.passes, c.passed, c.lastErr = 0, false, ""
+	}
 	for {
-		f, inspected := rn.unhealthy(hctx, ctx, &lastErr)
-		if f != nil {
-			return f
-		}
-		ok := false
-		if inspected {
-			var f *failure
-			if ok, f = rn.probe(hctx, ctx, target, rn.snap.Health, &lastErr); f != nil {
-				return f
+		var ask []*member // inspected fine, to be probed
+		ok := map[*member]bool{}
+		for _, c := range rn.cands {
+			if c.passed {
+				continue
+			}
+			f, inspected := rn.unhealthy(hctx, ctx, c)
+			if f != nil {
+				if ctx.Err() != nil {
+					return f
+				}
+				return rn.about(c, f)
+			}
+			switch {
+			case !inspected:
+			case c.health.Kind == "running":
+				ok[c] = true // unhealthy() just saw it running
+			default:
+				ask = append(ask, c)
 			}
 		}
-		answers := ok && rn.databaseAnswers(hctx, &lastErr)
-		if rn.gate.refused { // plan 0042: waiting does not change a password
-			return &failure{code: CodeHealthTimeout, msg: agent.CleanText(lastErr, 400)}
-		}
-		if answers {
-			passes++
-			if passes >= h.Passes {
-				return rn.leave(ctx, StageHealth, fmt.Sprintf("healthy: %d consecutive checks passed", passes))
+		if len(ask) > 0 {
+			// The checks run beside each other, so one that hangs does not hold up the
+			// others; their answers are judged in order.
+			results, errs := make([]agentops.HealthResult, len(ask)), make([]error, len(ask))
+			inParallel(len(ask), func(i int) {
+				results[i], errs[i] = rn.healthCall(hctx, net.JoinHostPort(ask[i].ip, strconv.Itoa(ask[i].port)), ask[i].health)
+			})
+			for i, c := range ask {
+				good, f := rn.judge(hctx, ctx, results[i], errs[i], &c.lastErr)
+				if f != nil {
+					if ctx.Err() != nil {
+						return f
+					}
+					return rn.about(c, f)
+				}
+				ok[c] = good
 			}
-		} else {
-			passes = 0
+		}
+		// A database (always one container) has to answer on its network address too.
+		for _, c := range rn.cands {
+			if c.passed || !ok[c] {
+				continue
+			}
+			ok[c] = rn.databaseAnswers(hctx, c.cid, &c.lastErr)
+			if rn.gate.refused { // plan 0042: waiting does not change a password
+				return &failure{code: CodeHealthTimeout, msg: agent.CleanText(c.lastErr, 400)}
+			}
+		}
+		var waiting *member
+		for _, c := range rn.cands {
+			switch {
+			case c.passed:
+				continue
+			case ok[c]:
+				c.passes++
+				c.passed = c.passes >= c.health.Passes
+			default:
+				c.passes = 0
+			}
+			if !c.passed && waiting == nil {
+				waiting = c
+			}
+		}
+		if waiting == nil {
+			detail := fmt.Sprintf("healthy: %d consecutive checks passed", rn.snap.Health.Passes)
+			if len(rn.cands) > 1 {
+				detail = fmt.Sprintf("healthy: all %d containers passed their checks", len(rn.cands))
+			}
+			return rn.leave(ctx, StageHealth, detail)
 		}
 		t := time.NewTimer(rn.r.cfg.HealthInterval)
 		select {
@@ -1511,11 +1692,11 @@ func (rn *run) health(ctx context.Context) *failure {
 			if ctx.Err() != nil {
 				return rn.unhealthyBy(rn.ctxFailure(ctx))
 			}
-			msg := fmt.Sprintf("the new version was not healthy within %d seconds", h.TimeoutS)
-			if lastErr != "" {
-				msg += " (" + lastErr + ")"
+			msg := fmt.Sprintf("the new version was not healthy within %d seconds", timeout)
+			if waiting.lastErr != "" {
+				msg += " (" + waiting.lastErr + ")"
 			}
-			return &failure{code: CodeHealthTimeout, msg: agent.CleanText(msg, 400)}
+			return rn.about(waiting, &failure{code: CodeHealthTimeout, msg: agent.CleanText(msg, 400)})
 		case <-t.C:
 		}
 	}
@@ -1530,13 +1711,14 @@ func (rn *run) unhealthyBy(f *failure) *failure {
 	return f
 }
 
-// unhealthy is the fail-fast check of the candidate: an inspect showing it exited,
+// unhealthy is the fail-fast check of a candidate: an inspect showing it exited,
 // is restarting or was killed for memory fails the gate at once.
-func (rn *run) unhealthy(hctx, ctx context.Context, lastErr *string) (f *failure, inspected bool) {
+func (rn *run) unhealthy(hctx, ctx context.Context, c *member) (f *failure, inspected bool) {
+	lastErr := &c.lastErr
 	if ctx.Err() != nil {
 		return rn.unhealthyBy(rn.ctxFailure(ctx)), false
 	}
-	st, err := rn.r.cfg.Ops.ContainerInspect(hctx, rn.cid)
+	st, err := rn.r.cfg.Ops.ContainerInspect(hctx, c.cid)
 	rn.op(hctx, err)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -1550,7 +1732,7 @@ func (rn *run) unhealthy(hctx, ctx context.Context, lastErr *string) (f *failure
 		}
 		if agentops.IsCode(err, agent.CodeNotFound) {
 			// The candidate is gone (removed by hand): waiting out the timeout helps nobody.
-			rn.cid = ""
+			c.cid = ""
 			return &failure{code: CodeStartFailed, msg: "the new version's container disappeared while it was being checked (it was removed)"}, true
 		}
 		// One failed inspect is one failed check, not the end of the gate: Docker
@@ -1562,22 +1744,22 @@ func (rn *run) unhealthy(hctx, ctx context.Context, lastErr *string) (f *failure
 		}
 		return nil, false
 	}
-	if !rn.ours(st) {
-		rn.cid = ""
+	if !rn.ours(st, c) {
+		c.cid = ""
 		return &failure{code: CodeStartFailed, msg: "the container is not the one this deploy created"}, true
 	}
-	if !rn.restartKnown {
-		rn.restartBase, rn.restartKnown = st.RestartCount, true
+	if !c.restartKnown {
+		c.restartBase, c.restartKnown = st.RestartCount, true
 	}
-	grew := st.RestartCount > rn.restartBase
-	if grew && !st.OOMKilled && !rn.r.cfg.OOM.Seen(rn.cid) {
+	grew := st.RestartCount > c.restartBase
+	if grew && !st.OOMKilled && !rn.r.cfg.OOM.Seen(c.cid) {
 		// The count grew and no oom event has arrived: the event left Docker before the
 		// restart, so it may be on its way. Keep waiting (no check these rounds) until
 		// OOMEventWait has passed since the restart was first seen, then decide.
-		if rn.grewAt.IsZero() {
-			rn.grewAt = time.Now()
+		if c.grewAt.IsZero() {
+			c.grewAt = time.Now()
 		}
-		if time.Since(rn.grewAt) < rn.r.cfg.OOMEventWait {
+		if time.Since(c.grewAt) < rn.r.cfg.OOMEventWait {
 			return nil, false
 		}
 	}
@@ -1586,7 +1768,7 @@ func (rn *run) unhealthy(hctx, ctx context.Context, lastErr *string) (f *failure
 		// Docker restarts an OOM-killed candidate and clears OOMKilled, so the reason is
 		// oom only when the events stream saw the event for this container (or the
 		// inspect still shows the flag, the backstop). The reason names the limit.
-		return rn.restarted(ctx, st, false), true
+		return rn.restarted(ctx, c, st, false), true
 	case st.Restarting:
 		return &failure{code: CodeExited, msg: fmt.Sprintf("the new version keeps crashing (it restarted after exit code %d)", st.ExitCode)}, true
 	case !st.Running:
@@ -1613,13 +1795,23 @@ func (rn *run) gateSessionGone(err error) *failure {
 
 func (rn *run) probe(hctx, ctx context.Context, target string, h SnapHealth, lastErr *string) (bool, *failure) {
 	if h.Kind == "running" {
-		return true, nil // unhealthy() just saw it running
+		return true, nil // the caller just saw it running
 	}
+	res, err := rn.healthCall(hctx, target, h)
+	return rn.judge(hctx, ctx, res, err, lastErr)
+}
+
+// healthCall asks the agent to check one target.
+func (rn *run) healthCall(hctx context.Context, target string, h SnapHealth) (agentops.HealthResult, error) {
 	kind := agentops.KindTCP
 	if h.Kind == "http" {
 		kind = agentops.KindHTTP
 	}
-	res, err := rn.r.cfg.Ops.HealthCheck(hctx, agentops.HealthArgs{Target: target, Kind: kind, Path: h.Path, TimeoutMS: agentops.MaxHealthMS})
+	return rn.r.cfg.Ops.HealthCheck(hctx, agentops.HealthArgs{Target: target, Kind: kind, Path: h.Path, TimeoutMS: agentops.MaxHealthMS})
+}
+
+// judge reads the answer of one health check.
+func (rn *run) judge(hctx, ctx context.Context, res agentops.HealthResult, err error, lastErr *string) (bool, *failure) {
 	rn.op(ctx, err)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -1685,8 +1877,13 @@ func (rn *run) finish(f *failure) error {
 	}
 	fctx, cancel := context.WithTimeout(context.WithoutCancel(rn.jobCtx), bound)
 	defer cancel()
+	// Stop-first starts the previous version again only when no candidate is left.
+	left := false
 	if !f.keep {
-		rn.removeCandidate(fctx, f)
+		left = rn.removeCandidates(fctx, f)
+	}
+	if left && (rn.gap || rn.stopSent) {
+		f.keep, f.left = true, true
 	}
 	if rn.gap || rn.stopSent {
 		// Stop-first. If the candidate is KEPT (the proxy may still point at it, or the
@@ -1728,44 +1925,54 @@ func (rn *run) finish(f *failure) error {
 // gathered. The same rule as the deploy's own reason.
 func (rn *run) errText(f *failure) string { return rn.safeMsg(context.Background(), f.msg) }
 
-// removeCandidate stops and removes this attempt's container: the one it knows by
-// id, and, when a create was sent whose answer never arrived (a timeout) or the
-// inspect of the container was not trusted, every container of this install
-// carrying this service, deploy and attempt in its labels. A candidate the
-// switch never reached never served traffic and is stopped with no grace; one the
-// routes pointed at (rn.switched) may have, and gets stop_grace_s. It is forgotten (Untrack) only
-// after its removal succeeded.
-func (rn *run) removeCandidate(ctx context.Context, f *failure) {
+// removeCandidates stops and removes this attempt's containers, beside each other: those
+// known by id and, when a create was sent, every container of this install carrying this
+// service, deploy and attempt in its labels (a create whose answer never arrived leaves one
+// that no id is known of). A candidate the switch never reached never served traffic and is
+// stopped with no grace; one the routes pointed at (rn.switched) may have, and gets
+// stop_grace_s. Each is forgotten (Untrack) only after its removal succeeded. It reports
+// whether one may still be running.
+func (rn *run) removeCandidates(ctx context.Context, f *failure) (left bool) {
 	ops := rn.r.cfg.Ops
-	ids := map[string]bool{}
-	if rn.cid != "" {
-		ids[rn.cid] = true
+	names := map[string]string{} // id -> container name
+	for _, c := range rn.cands {
+		if c.cid != "" {
+			names[c.cid] = c.name
+		}
 	}
-	if rn.createSent && rn.cid == "" {
+	if rn.createSent {
 		if list, err := ops.ContainerList(ctx); err == nil {
 			rn.op(ctx, nil)
 			for _, c := range list.Containers {
 				if !c.Unowned && c.Labels.Service == strconv.FormatInt(rn.svc.id, 10) && c.Labels.Deploy == strconv.FormatInt(rn.deploy, 10) &&
 					c.Labels.Attempt == strconv.Itoa(rn.attempt) {
-					ids[c.ID] = true
+					names[c.ID] = c.Name
 				}
 			}
 		} else {
 			rn.op(ctx, err)
 			rn.r.cfg.Log.Warn("could not look for a candidate by its labels; the next resync removes it", "deploy", rn.deploy)
+			// A container made by a create with no answer would not be seen.
+			left = slices.ContainsFunc(rn.cands, func(c *member) bool { return c.sent && c.cid == "" })
 		}
 	}
-	for id := range ids {
-		rn.keepCandidateLog(ctx, id, f)
-		stopErr := rn.stopCandidate(ctx, id)
-		gone := agentops.IsCode(stopErr, agent.CodeNotFound)
-		if stopErr != nil && !gone {
-			rn.op(ctx, stopErr)
-			rn.r.cfg.Log.Warn("the candidate could not be stopped; the next resync removes it", "deploy", rn.deploy)
-		}
-		if gone {
-			rn.r.cfg.Tracker.Untrack(id)
-			continue
+	if len(names) == 0 {
+		return left
+	}
+	want := ""
+	switch {
+	case rn.failedOne != nil:
+		want = rn.failedOne.name
+	case len(rn.cands) > 0:
+		want = rn.cands[0].name
+	}
+	rn.keepCandidateLog(ctx, logContainer(names, want), f)
+	ids := slices.Sorted(maps.Keys(names))
+	stops, removals := make([]error, len(ids)), make([]error, len(ids))
+	inParallel(len(ids), func(i int) {
+		stops[i] = rn.stopCandidate(ctx, ids[i])
+		if agentops.IsCode(stops[i], agent.CodeNotFound) {
+			return
 		}
 		// The removal has its own bound: a switched candidate stopped with a long
 		// grace must not be left behind because the clean-up context ran out.
@@ -1774,8 +1981,19 @@ func (rn *run) removeCandidate(ctx context.Context, f *failure) {
 			rcancel()
 			rctx, rcancel = context.WithTimeout(context.WithoutCancel(ctx), rn.r.cfg.ShutdownCleanupBound)
 		}
-		rmErr := ops.ContainerRemove(rctx, id)
-		rcancel()
+		defer rcancel()
+		removals[i] = ops.ContainerRemove(rctx, ids[i])
+	})
+	for i, id := range ids {
+		stopErr, rmErr := stops[i], removals[i]
+		if agentops.IsCode(stopErr, agent.CodeNotFound) {
+			rn.r.cfg.Tracker.Untrack(id)
+			continue
+		}
+		if stopErr != nil {
+			rn.op(ctx, stopErr)
+			rn.r.cfg.Log.Warn("the candidate could not be stopped; the next resync removes it", "deploy", rn.deploy)
+		}
 		switch {
 		case rmErr == nil || agentops.IsCode(rmErr, agent.CodeNotFound):
 			if stopErr == nil {
@@ -1785,8 +2003,10 @@ func (rn *run) removeCandidate(ctx context.Context, f *failure) {
 		default:
 			rn.op(ctx, rmErr)
 			rn.r.cfg.Log.Warn("the candidate could not be removed; the next resync removes it", "deploy", rn.deploy)
+			left = left || stopErr != nil
 		}
 	}
+	return left
 }
 
 // safeMsg removes the deploy's secrets from a failure message. It runs BEFORE the

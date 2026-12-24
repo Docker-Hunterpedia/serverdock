@@ -28,6 +28,7 @@ type hostEntry struct {
 	test       bool   // the domain asks for test certificates
 	rules      *siteRules
 	redirect   *HostRedirect
+	pool       *pool    // as in appEntry
 	site       *SiteRef // a static site (plan 0043)
 	proxied    bool     // the name is marked as behind Cloudflare
 	via        string   // "" direct, "tunnel" or "moving" (plan 0041)
@@ -67,7 +68,7 @@ func newHostTable(ds []Domain, panelDomain string, keepIP bool) *hostTable {
 		case d.Site != nil:
 			e.site = d.Site
 		case d.Upstream != "":
-			e.upstream = d.Upstream
+			e.upstream, e.pool = d.Upstream, newPool(d.Pool)
 		case d.Static != nil:
 			e.status, e.body = d.Static.Status, []byte(d.Static.Body)
 			if d.Static.RetryAfter > 0 {
@@ -199,7 +200,7 @@ func answerHost(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, 
 		writePage(w, e.status, e.body, e.retryAfter)
 		return nil
 	}
-	caddyhttp.SetVar(r.Context(), upstreamVar, e.upstream)
+	caddyhttp.SetVar(r.Context(), upstreamVar, e.pool.next(e.upstream))
 	StripForged(r, visit)
 	return next.ServeHTTP(w, r)
 }

@@ -289,7 +289,7 @@ type ImageInfo struct {
 	// an entry was cut or cleaned).
 	VolumesAltered    bool
 	ReservedLabelKeys []string // sorted, same bounds
-	// HasReservedLabel is true if the image has any serverdock.* label,
+	// HasReservedLabel is true if the image has any serverdock.* or io.serverdock.* label,
 	// computed before ReservedLabelKeys is capped: a policy decision must not
 	// depend on the cap.
 	HasReservedLabel bool
@@ -339,7 +339,7 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 		info.VolumesAltered = !slices.Equal(info.Volumes, volumes)
 		var reserved []string
 		for k := range r.Config.Labels {
-			if policy.IsReservedLabelKey(k) {
+			if policy.IsReservedImageLabelKey(k) {
 				reserved = append(reserved, k)
 			}
 		}

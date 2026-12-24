@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -107,7 +108,7 @@ type ReconcilerConfig struct {
 	// OnContainer, if set, is told each container the event handler put in the state
 	// map: its service, deploy and Docker state (plan 0011, M8: the "service stopped
 	// outside a deploy" alert). It runs on the reconciler's goroutine and must not block.
-	OnContainer func(service, deploy int64, state string)
+	OnContainer func(service, deploy int64, state string, live ...alerts.Live)
 	// OnConnected, if set, is called once per successful events connection, right after
 	// Engine.Observe, on the reconciler's goroutine under a 5 s context (plan 0023 D6). first
 	// is true on the first connection of this process. dockerEnded is true when, since the
@@ -123,6 +124,10 @@ type ReconcilerConfig struct {
 	Instance string
 	// Hooks are plan 0042's (the Runner's too).
 	Hooks *DataHooks
+	// Late is the services looked at once more that long after the first resync
+	// (InterruptedStops); LateRetry is for a look that found the lock held (3 s).
+	Late      map[int64]time.Duration
+	LateRetry time.Duration
 
 	// Tunables (zero means the default; tests shorten them).
 	BackoffMin time.Duration // 1 s
@@ -161,6 +166,7 @@ type Reconciler struct {
 	svcMu   sync.Mutex
 	svcWant map[int64]struct{} // services whose per-service resync is requested
 	svcWake chan struct{}      // capacity 1
+	late    lateLooks
 }
 
 // NewReconciler returns a Reconciler; it panics on a missing dependency (a wiring bug).
@@ -176,6 +182,9 @@ func NewReconciler(cfg ReconcilerConfig) *Reconciler {
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.LateRetry == 0 {
+		cfg.LateRetry = lateRetry
 	}
 	if cfg.BackoffMin == 0 {
 		cfg.BackoffMin = time.Second
@@ -401,6 +410,7 @@ func (q *eventQueue) reset() { q.take() }
 // only while the stream is down. It returns when ctx ends, after the events call
 // has been joined.
 func (rc *Reconciler) Run(ctx context.Context) {
+	defer rc.stopLate()
 	if rc.cfg.PanelUp != nil {
 		select {
 		case <-rc.cfg.PanelUp:
@@ -487,6 +497,7 @@ func (rc *Reconciler) session(ctx context.Context) (reached bool, err error) {
 		join()
 		return false, errRoutesNotApplied
 	}
+	rc.armLate()
 	// Events buffered during the list and the rules: re-inspect them one by one.
 	if err := rc.drain(cctx); err != nil {
 		join()
@@ -606,10 +617,40 @@ func (rc *Reconciler) handle(ctx context.Context, e queued) error {
 	}
 	rc.routeErr(rc.cfg.Routes.SetContainer(ctx, c))
 	rc.cfg.Routes.State().ClearUnknown(c.Service)
-	if rc.cfg.OnContainer != nil {
-		rc.cfg.OnContainer(c.Service, c.Deploy, c.State)
-	}
+	rc.tellContainer(ctx, c)
 	return nil
+}
+
+// tellContainer hands a container event to OnContainer; for a version with several containers
+// also how all of them are, from the state map. Nothing is told when that cannot be read: one
+// container's word must not stand for all.
+func (rc *Reconciler) tellContainer(ctx context.Context, c Container) {
+	if rc.cfg.OnContainer == nil {
+		return
+	}
+	wanted, err := versionInstances(ctx, rc.cfg.DB.R, c.Deploy)
+	if err != nil {
+		rc.cfg.Log.Warn("the containers of a version could not be read; no alert is decided for this event", "deploy", c.Deploy, "err", err.Error())
+		return
+	}
+	if len(wanted) < 2 {
+		rc.cfg.OnContainer(c.Service, c.Deploy, c.State)
+		return
+	}
+	live := alerts.Live{Wanted: len(wanted)}
+	for _, i := range instanceStatuses(rc.cfg.Routes.State().snapshot(), c.Service, c.Deploy, wanted) {
+		switch i.State {
+		case ServiceRunning:
+			if i.Process == mainProcess {
+				live.MainRunning++
+			}
+			continue
+		case ServiceRestarting:
+			live.Restarting++
+		}
+		live.Down = append(live.Down, i.Name)
+	}
+	rc.cfg.OnContainer(c.Service, c.Deploy, c.State, live)
 }
 
 // routeErr logs a route apply error that is not "not yet": Routes marks itself stale

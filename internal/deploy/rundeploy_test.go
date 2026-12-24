@@ -75,6 +75,7 @@ type fakeOps struct {
 	inspectFn    func(ctx context.Context, id string) (agentops.ContainerState, error, bool)
 	listErr      error
 	removeErr    error
+	removeFn     func(id string) error                // an error for a removal of this container id
 	restartAfter []error                              // ctx.Err() of each restart after its hook ran
 	stopAfter    []error                              // ctx.Err() of each stop after its hook ran
 	startWait    func(ctx context.Context, id string) // blocks inside container_start (a slow start)
@@ -83,6 +84,7 @@ type fakeOps struct {
 	stopErrFn    func(id string) error // an error for a stop of this container id
 	startErrFn   func(id string) error // an error for a start of this container id
 	imagesGone   atomic.Bool           // the local image store has no image (inspect by id says not found)
+	imageLabels  []string              // reserved label keys the image reports
 	netMissing   atomic.Bool           // the app network is "pruned": create and network_inspect say so
 	labelsSeen   []map[string]string
 	specs        []dockerapi.CreateSpec // every create the runner sent
@@ -184,7 +186,7 @@ func (f *fakeOps) ImageInspect(ctx context.Context, ref string, byID bool) (agen
 	if byID && f.imagesGone.Load() {
 		return agentops.ImageInfo{}, &agent.OpError{Code: agent.CodeNotFound, Msg: "no such image"}
 	}
-	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}}, nil
+	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}, ReservedLabelKeys: f.imageLabels}, nil
 }
 
 func (f *fakeOps) ContainerCreate(ctx context.Context, name string, spec dockerapi.CreateSpec, ip, _ string) (agentops.CreateResult, error) {
@@ -360,6 +362,11 @@ func (f *fakeOps) ContainerRemove(ctx context.Context, id string) error {
 	defer f.mu.Unlock()
 	if f.removeErr != nil {
 		return f.removeErr
+	}
+	if f.removeFn != nil {
+		if err := f.removeFn(id); err != nil {
+			return err
+		}
 	}
 	if f.cs[id] == nil {
 		return &agent.OpError{Code: agent.CodeNotFound, Msg: "not found"}

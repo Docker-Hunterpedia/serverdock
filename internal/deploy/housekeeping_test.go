@@ -364,7 +364,7 @@ func TestLogSearchRedactsBeforeMatchingAndIsBounded(t *testing.T) {
 	if err != nil || !lv.Ready {
 		t.Fatalf("live %+v %v", lv, err)
 	}
-	rc, clean, err := l.Open(context.Background(), "shop/api", 10)
+	rc, clean, err := l.Open(context.Background(), "shop/api", "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}

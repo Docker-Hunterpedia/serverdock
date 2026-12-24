@@ -180,7 +180,7 @@ func newRig(t *testing.T) *rig {
 			if g.running != "" {
 				return nil, &deploy.CommandRunningError{Name: g.running}
 			}
-			return &deploy.AppHold{Container: strings.Repeat("c", 64), Grace: 7}, nil
+			return &deploy.AppHold{Containers: []string{strings.Repeat("c", 64)}, Grace: 7}, nil
 		},
 		Running: func(context.Context, int64) (string, error) { return g.running, nil },
 		Lock:    locks.Lock,

@@ -597,7 +597,7 @@ func (g *GuardDeps) traceOutput(ctx context.Context, project string, at time.Tim
 }
 
 func (g *GuardDeps) traceService(ctx context.Context, ref string, out *TraceOut) error {
-	tg, err := g.Live.target(ctx, ref)
+	tg, err := g.Live.target(ctx, ref, "")
 	if err != nil {
 		return err
 	}
