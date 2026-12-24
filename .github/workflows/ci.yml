@@ -66,8 +66,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # internal/deploy alone takes 330 to 600 s under -race on a runner (none slow, no hang), so the 10 min
-      # default of go test is too close; the integration steps use 20 min for the same reason.
+      # internal/deploy has over 1200 tests and came to 1000 to 1200 s under -race in one process, so
+      # split-tests.sh runs it in parts at the same time and checks that every test gave a result.
       # testhooks: the tag build with the lock-order checker, which only internal/testbin and this part use. The
       # whole package, so the checker sees every runner, resync, watcher and delete test: any lock taken out of
       # order fails the run (TestMain).
@@ -77,14 +77,17 @@ jobs:
         run: |
           set -euo pipefail
           case "$PART" in
-          deploy) go test -race -timeout 20m ./internal/deploy ;;
+          deploy) .github/scripts/split-tests.sh ./internal/deploy 4 ;;
           cmd) go test -race -timeout 20m ./cmd/serverdock ;;
           rest)
             all=$(go list ./...)
             mapfile -t pkgs < <(grep -vE '^[^/]+/[^/]+/[^/]+/(internal/deploy|cmd/serverdock)$' <<<"$all")
             go test -race -timeout 20m "${pkgs[@]}"
             ;;
-          testhooks) go test -race -tags testhooks -count=1 -timeout 20m ./internal/deploy ./internal/agentops ;;
+          testhooks)
+            .github/scripts/split-tests.sh ./internal/deploy 4 testhooks
+            go test -race -tags testhooks -count=1 -timeout 20m ./internal/agentops
+            ;;
           *) echo "unknown part $PART"; exit 1 ;;
           esac
 
@@ -128,6 +131,7 @@ jobs:
           .github/scripts/docker-rc-needed_test.sh
           .github/scripts/binary-size_test.sh
           .github/scripts/agent-legs_test.sh
+          .github/scripts/split-tests_test.sh
       - name: govulncheck, with the narrow accepted list (.github/vuln-accepted.json, maintainer accepted 2026-12-11)
         # JSON mode exits 0 with findings, so the filter decides: it fails on any called finding that is not
         # accepted, on a stale, fixed or expired entry, and on an empty stream; pipefail catches a failed scan.
@@ -682,7 +686,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 50 # the integration go test has its own 20 min limit (internal/deploy takes 330 to 600 s under -race)
+    timeout-minutes: 50 # the integration go test has its own 20 min limit per package or part
     permissions:
       contents: read
     env:
@@ -719,7 +723,10 @@ jobs:
           fi
       - name: go test -race -tags integration
         # Only packages that have integration-tagged tests; add new ones here.
-        run: go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/deploy/... ./internal/build/...
+        # internal/deploy: its Docker tests are one part, in order; the others run beside them.
+        run: |
+          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/...
+          .github/scripts/split-tests.sh ./internal/deploy 4 integration
       - name: go test -race -tags integration, the kill -9 suite (plan 0004 step 10)
         # The real binary (built with the test hooks by internal/testbin) is killed with
         # SIGKILL at every blue-green and stop-first stage and started again; -v prints
@@ -953,7 +960,9 @@ jobs:
       - name: go test -race -tags integration
         # integration_m3b_test.go and its record tests are in these packages: the first RC run
         # records what the newest engine does (plan 0005 Revision 3).
-        run: go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/deploy/... ./internal/build/...
+        run: |
+          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/build/...
+          .github/scripts/split-tests.sh ./internal/deploy 4 integration
       - name: go test -race -tags integration, the kill -9 suite
         run: go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock
       - name: start a TLS registry on the Docker bridge for the remote-agent tests
