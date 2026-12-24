@@ -169,6 +169,9 @@ func (d *svcDeps) setDeployCommands(ctx context.Context, c actions.Call, in SetD
 		if err := d.bindGate(ctx, tx, c, cur.id); err != nil { // a command reads the bind mounts too
 			return err
 		}
+		if err := accessGate(ctx, tx, c, cur.id, d.Now()); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE services SET before_deploy_json = ?, after_deploy_json = ?, updated_at = ? WHERE id = ?`, val(in.Before), val(in.After), d.stamp(), cur.id)
 		return err
 	})

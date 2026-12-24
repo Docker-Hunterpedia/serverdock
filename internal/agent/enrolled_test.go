@@ -90,7 +90,8 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 	}
 	// None of the local-only ops became enrolled.
 	for _, n := range []string{OpEvents, OpContainerPorts, OpTLSCertPut, OpTLSCertDrop, OpTLSCertList, OpBackupRun, OpBackupVerify, OpBackupRestore,
-		OpImageList, OpImageRemove, OpImageDistribution, OpDiskUsage, OpDockerInventory, OpDockerVolumeSizes, OpDockerPrunePreview, OpDockerRemove} {
+		OpImageList, OpImageRemove, OpImageDistribution, OpDiskUsage, OpDockerInventory, OpDockerVolumeSizes, OpDockerPrunePreview, OpDockerRemove,
+		OpSitePut, OpSiteRemove, OpSiteList, OpPortsApply, OpPortsRead, OpDBCaRead} {
 		if s, ok := SpecFor(n); !ok || s.EnrolledOK || s.RemoteOK {
 			t.Errorf("%s must stay local-only: %+v", n, s)
 		}

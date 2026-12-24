@@ -427,9 +427,9 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 	// A service that builds from git starts without an image, like a new one: the images of the
 	// original belong to the original.
 	res, err := tx.ExecContext(ctx, `INSERT INTO services(project_id, name, image_ref, container_port, health_kind, health_path, health_timeout_s, health_passes,
-			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, keep_versions, before_deploy_json, after_deploy_json, created_at, updated_at)
+			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, keep_versions, before_deploy_json, after_deploy_json, replicas, processes_json, static_json, created_at, updated_at)
 		SELECT ?1, name, CASE WHEN ?2 THEN ?3 ELSE image_ref END, container_port, health_kind, health_path, health_timeout_s, health_passes,
-			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, keep_versions, before_deploy_json, after_deploy_json, ?4, ?4
+			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, keep_versions, before_deploy_json, after_deploy_json, replicas, processes_json, static_json, ?4, ?4
 		FROM services WHERE id = ?5`, project, s.git, placeholderImage, now, s.id)
 	if err != nil {
 		return err
@@ -447,8 +447,8 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 		args []any
 	}{
 		// Automatic deploys off, no token for commit statuses; the webhook is another table.
-		{`INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, auto_deploy, created_at, updated_at)
-			SELECT ?, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, 0, ?, ? FROM git_sources WHERE service_id = ?`, []any{id, now, now, s.id}},
+		{`INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, auto_deploy, static_folder, created_at, updated_at)
+			SELECT ?, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, 0, static_folder, ?, ? FROM git_sources WHERE service_id = ?`, []any{id, now, now, s.id}},
 		{`INSERT INTO service_volumes(service_id, kind, name, target, read_only, created_at)
 			SELECT ?, kind, name, target, read_only, ? FROM service_volumes WHERE service_id = ? AND kind = 'volume' AND detached_at IS NULL ORDER BY id`, []any{id, now, s.id}},
 		{`INSERT INTO cron_jobs(service_id, name, schedule, timezone, command_json, timeout_s, enabled, next_at, created_at, updated_at)
@@ -567,6 +567,7 @@ func (d *svcDeps) cloneNotes(ctx context.Context, tx *sql.Tx, s cloneSource, clo
 		{`SELECT schedule_cron FROM databases WHERE service_id = ?1 AND schedule_cron IS NOT NULL`, "the backup schedule (%s) is not copied"},
 		{`SELECT restore_test_days FROM databases WHERE service_id = ?1 AND restore_test_days > 0`, "the restore test (every %s days) is not copied"},
 		{`SELECT c.name FROM git_sources g JOIN git_credentials c ON c.id = g.status_credential_id WHERE g.service_id = ?1`, "commit statuses are not sent: choose the token %s again"},
+		{`SELECT upper(proto) || ' ' || public_port FROM port_forwards WHERE service_id = ?1 ORDER BY public_port`, "port %s is not copied: the copy has no public ports"},
 	} {
 		rows, err := tx.QueryContext(ctx, q.sql, s.id, clone)
 		if err != nil {

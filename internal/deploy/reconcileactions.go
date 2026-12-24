@@ -144,6 +144,10 @@ func (rc *Reconciler) removeContainer(ctx context.Context, in RemoveContainerIn)
 	if active.Valid && active.Int64 == in.Deploy {
 		return out, errors.New("the container belongs to the service's live deploy")
 	}
+	// The freed address is given out again first, so no public port may still name it.
+	if err := rc.cfg.Routes.portsConfirm(ctx, in.Service); err != nil {
+		return out, errors.New("a public port of the service could not be moved away from the container, so it is kept")
+	}
 	sctx, cancel := context.WithTimeout(ctx, time.Duration(in.Grace)*time.Second+StopExtra)
 	stopErr := rc.cfg.Ops.ContainerStop(sctx, in.Container, in.Grace)
 	cancel()

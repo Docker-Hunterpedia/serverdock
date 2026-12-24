@@ -49,6 +49,8 @@ type HostConfig struct {
 	MemorySwap  int64    `json:"MemorySwap,omitempty"` // bytes; equal to Memory, so no swap
 	NanoCpus    int64    `json:"NanoCpus,omitempty"`
 	SecurityOpt []string `json:"SecurityOpt,omitempty"`
+	// CapDrop is ["NET_RAW"] on every app, task and database container (plan 0043, D).
+	CapDrop []string `json:"CapDrop,omitempty"`
 
 	// A restore test only: it gets little CPU while others want it, and goes first when memory runs out.
 	CPUShares   int64 `json:"CpuShares,omitempty"`
@@ -284,6 +286,8 @@ type ContainerInfo struct {
 	User string
 	// Mounts are the paths that are not the container's own files.
 	Mounts []ContainerMount
+	// CapDrop is the capabilities the container was made without.
+	CapDrop []string
 }
 
 // ContainerMount is one mount of a container.
@@ -326,8 +330,11 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 			User   string
 		}
 		Mounts     []struct{ Type, Name, Destination string }
-		HostConfig struct{ NetworkMode string }
-		Network    struct {
+		HostConfig struct {
+			NetworkMode string
+			CapDrop     []string
+		}
+		Network struct {
 			Networks map[string]struct {
 				IPAddress  string
 				IPAMConfig *struct{ IPv4Address string }
@@ -348,6 +355,7 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 			ExitCode: r.State.ExitCode, OOMKilled: r.State.OOMKilled},
 		Networks: map[string]ContainerNet{},
 		User:     r.Config.User,
+		CapDrop:  r.HostConfig.CapDrop,
 	}
 	for _, m := range r.Mounts {
 		cm := ContainerMount{Target: m.Destination, Anonymous: m.Type == "volume" && isHex64(m.Name)}

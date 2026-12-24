@@ -238,6 +238,12 @@ func (c Config) validateApps() error {
 			return fmt.Errorf("proxy: app port %d appears twice", a.Port)
 		}
 		seen[a.Port] = true
+		if a.Site != nil {
+			if a.Upstream != "" || a.Static != nil {
+				return fmt.Errorf("proxy: app port %d: a site has no upstream and no page", a.Port)
+			}
+			continue
+		}
 		if (a.Upstream == "") == (a.Static == nil) {
 			return fmt.Errorf("proxy: app port %d needs exactly one of an upstream and a static page", a.Port)
 		}

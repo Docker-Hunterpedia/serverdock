@@ -160,3 +160,13 @@ func TestActorAdmin(t *testing.T) {
 		}
 	}
 }
+
+// Plan 0043: none of its actions is a member's, when its tracks register them.
+func TestAppShapeActionsAreNotForMembers(t *testing.T) {
+	for _, name := range []string{"services.set_processes", "services.set_static", "ports.list", "ports.set", "ports.close", "ports.confirm",
+		"ports.activity", "databases.open_access", "databases.close_access", "databases.access_ca"} {
+		if MemberMay(name) {
+			t.Errorf("%s is listed", name)
+		}
+	}
+}
