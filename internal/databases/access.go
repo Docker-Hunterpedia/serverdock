@@ -428,8 +428,6 @@ func redisWrongPassword(c net.Conn, _ Access, wrong string, _ func() (net.Conn, 
 	return errUnclear
 }
 
-var redisEmptyHash = fmt.Sprintf("#%x", sha256.Sum256(nil))
-
 // redisUsers signs in and reads ACL LIST: a user that is on and needs no password is a way in.
 func redisUsers(c net.Conn, a Access, _ string, _ func() (net.Conn, error)) error {
 	r := bufio.NewReader(io.LimitReader(c, 256<<10))
@@ -452,6 +450,8 @@ func redisUsers(c net.Conn, a Access, _ string, _ func() (net.Conn, error)) erro
 	if !ok || !found || err != nil || n < 1 || n > 1000 {
 		return errNoList
 	}
+	// "#…" is a password's hash in the list; this one is the empty password's.
+	empty := fmt.Sprintf("#%x", sha256.Sum256(nil))
 	for range n {
 		head, ok := line()
 		length, found := strings.CutPrefix(head, "$")
@@ -464,8 +464,7 @@ func redisUsers(c net.Conn, a Access, _ string, _ func() (net.Conn, error)) erro
 			return errNoList
 		}
 		words := strings.Fields(string(b))
-		// "#…" is a password's hash; this one is the empty password's.
-		if slices.Contains(words, "on") && (slices.Contains(words, "nopass") || slices.Contains(words, redisEmptyHash)) {
+		if slices.Contains(words, "on") && (slices.Contains(words, "nopass") || slices.Contains(words, empty)) {
 			return fmt.Errorf("%w: a user of its ACL needs no password", ErrNotRefused)
 		}
 	}

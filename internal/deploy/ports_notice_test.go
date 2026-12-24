@@ -4,6 +4,7 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -45,8 +46,8 @@ func TestWhatATokenOpensOrWidensIsTold(t *testing.T) {
 		who  m
 		told int
 	}{
-		{"two halves are everyone", 5001, m{"allow": []string{"0.0.0.0/1", "128.0.0.0/1"}}, 1},
-		{"the same again", 5001, m{"allow": []string{"0.0.0.0/1", "128.0.0.0/1"}}, 0},
+		{"three quarters of everyone", 5001, m{"allow": []string{"0.0.0.0/1", "128.0.0.0/2"}}, 1},
+		{"the same again", 5001, m{"allow": []string{"0.0.0.0/1", "128.0.0.0/2"}}, 0},
 		{"narrower", 5001, m{"allow": []string{"10.0.0.0/8"}}, 0},
 		{"inside what was allowed", 5001, m{"allow": []string{"10.1.0.0/16"}}, 0},
 		{"another range", 5001, m{"allow": []string{"10.1.0.0/16", "192.0.2.0/24"}}, 1},
@@ -59,6 +60,10 @@ func TestWhatATokenOpensOrWidensIsTold(t *testing.T) {
 		if want += c.told; al.opened() != want {
 			t.Fatal(c.why, ":", al.opened(), "notices, want", want)
 		}
+	}
+	// Everyone is said with public, never as ranges that add up to it.
+	if err := tokenSet(g, t.Context(), 5003, m{"allow": []string{"0.0.0.0/1", "128.0.0.0/1"}}); !errors.Is(err, actions.ErrInvalidInput) || al.opened() != want {
+		t.Fatal("two halves:", err, al.opened())
 	}
 	for _, a := range al.raised {
 		if a.Kind == alerts.KindPortOpenedByToken && (!a.Every || !a.Event || a.ServiceRef != "p/web") {
