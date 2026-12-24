@@ -121,3 +121,17 @@ func TestAProcessContainerIsMadeOnceAndStaysOurs(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// An image may not bring the process mark with it: no container is made from it.
+func TestAnImageWithTheProcessMarkIsRefused(t *testing.T) {
+	r := newRig(t)
+	r.fd.mu.Lock()
+	r.fd.images[imgID] = `{"Id":"` + imgID + `","Config":{"Labels":{"` + LabelProcess + `":"worker"}}}`
+	r.fd.mu.Unlock()
+	if _, err := r.create(goodCreate()); !IsCode(err, agent.CodePolicy) {
+		t.Fatal(err)
+	}
+	if r.fd.called("POST /containers/create") != 0 {
+		t.Fatal("a create reached Docker")
+	}
+}

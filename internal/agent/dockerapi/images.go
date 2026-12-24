@@ -285,7 +285,7 @@ type ImageInfo struct {
 	ExposedPorts      []string // "8080/tcp", sorted, same bounds
 	Volumes           []string // sorted, same bounds
 	ReservedLabelKeys []string // sorted, same bounds
-	// HasReservedLabel is true if the image has any serverdock.* label,
+	// HasReservedLabel is true if the image has any serverdock.* or io.serverdock.* label,
 	// computed before ReservedLabelKeys is capped: a policy decision must not
 	// depend on the cap.
 	HasReservedLabel bool
@@ -333,7 +333,8 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 		info.Volumes = capList(sortedKeys(r.Config.Volumes))
 		var reserved []string
 		for k := range r.Config.Labels {
-			if policy.IsReservedLabelKey(k) {
+			// io.serverdock.* too (plan 0043: the process mark): an image must not bring one.
+			if policy.IsReservedLabelKey(k) || len(k) > 3 && strings.EqualFold(k[:3], "io.") && policy.IsReservedLabelKey(k[3:]) {
 				reserved = append(reserved, k)
 			}
 		}

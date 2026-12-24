@@ -1009,6 +1009,19 @@ func TestImageInspectBoundsAndCleansItsLists(t *testing.T) {
 			t.Errorf("accepted image id %q", bad)
 		}
 	}
+	// The io.serverdock.* namespace is ours too, whatever the case.
+	for _, key := range []string{"io.serverdock.process", "IO.ServerDock.anything"} {
+		c4, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{"Labels":{"`+key+`":"worker"}}}`))
+		if i, err := c4.ImageInspect(context.Background(), "x:1"); err != nil || !i.HasReservedLabel {
+			t.Errorf("%s: flag not set (%v)", key, err)
+		}
+	}
+	for _, key := range []string{"io.serverdockx.process", "com.serverdock.process"} {
+		c5, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{"Labels":{"`+key+`":"v"}}}`))
+		if i, _ := c5.ImageInspect(context.Background(), "x:1"); i.HasReservedLabel {
+			t.Errorf("%s: flag set", key)
+		}
+	}
 	// No labels at all: the flag is false.
 	c3, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{"Labels":{"a":"b"}}}`))
 	if i, _ := c3.ImageInspect(context.Background(), "x:1"); i.HasReservedLabel {
