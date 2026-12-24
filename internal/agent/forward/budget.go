@@ -2,6 +2,7 @@ package forward
 
 import (
 	"net"
+	"net/netip"
 	"time"
 )
 
@@ -52,23 +53,60 @@ func shrink(c *net.TCPConn) {
 	_ = c.SetWriteBuffer(smallBuffer)
 }
 
-// grow gives the client side of c a large buffer for one direction, upload or download, if
-// the budget and its address's share have room.
-func (m *Manager) grow(c *conn, upload bool) bool {
+// direction indexes conn.big.
+func direction(upload bool) int {
+	if upload {
+		return 1
+	}
+	return 0
+}
+
+// grow gives the client side of c a large buffer for one direction, if the budget and its
+// address's share have room, or idle connections can be made to give it back.
+func (m *Manager) grow(c *conn, upload bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	addr := group(c.peer)
-	if c.dead || m.spent+growCost > m.budget || m.spentBy[addr]+growCost > m.share {
-		return false
+	if c.dead || c.big[direction(upload)].Load() || !m.room(addr) && !m.takeBack(addr) {
+		return
 	}
 	m.spent += growCost
 	m.spentBy[addr] += growCost
-	c.took += growCost
+	c.big[direction(upload)].Store(true)
 	if upload {
 		_ = c.raw.SetReadBuffer(largeBuffer)
 		openWindow(c.raw, 2*largeBuffer)
 	} else {
 		_ = c.raw.SetWriteBuffer(largeBuffer)
+	}
+}
+
+func (m *Manager) room(addr netip.Addr) bool {
+	return m.spent+growCost <= m.budget && m.spentBy[addr]+growCost <= m.share
+}
+
+// takeBack makes connections that have been idle longest small again until addr has room;
+// only its own when its share is what is full. A connection with data still queued holds
+// its memory and keeps its buffers. Manager.mu is held.
+func (m *Manager) takeBack(addr netip.Addr) bool {
+	own := m.spentBy[addr]+growCost > m.share
+	before := time.Now().Add(-m.t.idle).UnixNano()
+	for !m.room(addr) {
+		var oldest *conn
+		for _, p := range m.ports {
+			for c := range p.conns {
+				at := c.moved.Load()
+				if (c.big[0].Load() || c.big[1].Load()) && at < before && (!own || group(c.peer) == addr) &&
+					(oldest == nil || at < oldest.moved.Load()) && queued(c.raw) == 0 && unread(c.raw) == 0 {
+					oldest = c
+				}
+			}
+		}
+		if oldest == nil {
+			return false
+		}
+		shrink(oldest.raw)
+		m.giveBack(oldest)
 	}
 	return true
 }
@@ -76,33 +114,43 @@ func (m *Manager) grow(c *conn, upload bool) bool {
 // giveBack returns what c took. Manager.mu is held.
 func (m *Manager) giveBack(c *conn) {
 	addr := group(c.peer)
-	m.spent -= c.took
-	if m.spentBy[addr] -= c.took; m.spentBy[addr] <= 0 {
+	for i := range c.big {
+		if c.big[i].Swap(false) {
+			m.spent -= growCost
+			m.spentBy[addr] -= growCost
+		}
+	}
+	if m.spentBy[addr] <= 0 {
 		delete(m.spentBy, addr)
 	}
-	c.took = 0
 }
 
-// pace watches one direction of a connection until it has been given its large buffer.
+// pace watches one direction of a connection for when it is worth a large buffer.
 type pace struct {
 	m      *Manager
 	c      *conn
 	upload bool
-	moved  int
+	n      int
 	since  time.Time
-	grown  bool
 }
 
 func (g *pace) add(n int) {
-	if g == nil || g.grown {
+	if g == nil {
 		return
 	}
-	if g.moved == 0 {
-		g.since = time.Now()
-	}
-	if g.moved += n; g.moved < fast {
+	now := time.Now()
+	g.c.moved.Store(now.UnixNano())
+	if g.c.big[direction(g.upload)].Load() {
 		return
 	}
-	g.grown = time.Since(g.since) <= fastWithin && g.m.grow(g.c, g.upload)
-	g.moved = 0
+	if g.n == 0 {
+		g.since = now
+	}
+	if g.n += n; g.n < fast {
+		return
+	}
+	if now.Sub(g.since) <= fastWithin {
+		g.m.grow(g.c, g.upload)
+	}
+	g.n = 0
 }

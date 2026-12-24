@@ -107,6 +107,7 @@ type timeouts struct {
 	udpNew     time.Duration // a UDP client that never answered back
 	udpSilence time.Duration // one that did
 	drain      time.Duration // how long a finished connection's last bytes may stand still
+	idle       time.Duration // without a byte for this long, a large buffer may be taken back
 	// keepalive finds an idle peer that is gone, on both sides of a connection.
 	keepalive net.KeepAliveConfig
 }
@@ -114,7 +115,7 @@ type timeouts struct {
 var defaultTimeouts = timeouts{
 	handshake: 10 * time.Second, firstByte: 10 * time.Second, dial: 10 * time.Second,
 	udpNew: 5 * time.Second, udpSilence: time.Minute,
-	drain: 30 * time.Second,
+	drain: 30 * time.Second, idle: 10 * time.Second,
 	// Gone after 1 minute of silence and 8 probes 30 s apart: 5 minutes.
 	keepalive: net.KeepAliveConfig{Enable: true, Idle: time.Minute, Interval: 30 * time.Second, Count: 8},
 }
@@ -134,6 +135,7 @@ type Manager struct {
 	// UDP has a table of its own: its senders can be forged, and must not push TCP's
 	// addresses into the shared entry.
 	table, udpTable addrTable
+	byAddr          map[netip.Addr]int // TCP connections of an address, over all ports
 	budget, share   int                // of large buffers, in all and of one address (budget.go)
 	spent           int                // of the budget
 	spentBy         map[netip.Addr]int // of it, by address
@@ -179,7 +181,7 @@ func New(opt Options) *Manager {
 	}
 	all, share := budgetFor(totalMemory())
 	return &Manager{budget: all, share: share, opt: opt, t: defaultTimeouts, ports: map[portKey]*port{}, send: (*datagramConn).reply,
-		udpTable: addrTable{quiet: time.Second}, table: addrTable{quiet: time.Minute}, spentBy: map[netip.Addr]int{}}
+		udpTable: addrTable{quiet: time.Second}, table: addrTable{quiet: time.Minute}, spentBy: map[netip.Addr]int{}, byAddr: map[netip.Addr]int{}}
 }
 
 func interfaceAddrs() ([]netip.Addr, error) {

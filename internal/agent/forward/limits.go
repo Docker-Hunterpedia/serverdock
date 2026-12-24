@@ -22,9 +22,18 @@ var (
 )
 
 const (
-	maxAppConns     = 300 // with maxDBConns, what keeps the worst case under 150 MB (plan 0043)
-	maxDBConns      = 100 // counted on their own, so that busy app ports cannot block them
-	maxUDPClients   = 1024
+	maxAppConns   = 300 // with maxDBConns, what keeps the worst case under 150 MB (plan 0043)
+	maxDBConns    = 100 // counted on their own, so that busy app ports cannot block them
+	maxUDPClients = 1024
+	// What keeps one visitor, or a few ports, from taking every place of the others: an
+	// address (IPv6: /64) over all TCP ports, and the last places of the app ports, which
+	// only a port holding fewer than smallPort takes.
+	maxAddrConns = 64
+	keptPlaces   = 100
+	smallPort    = 32
+	// udpShare is the clients above which a UDP port gives a place to a port with fewer
+	// when all are taken.
+	udpShare        = 64
 	handshakesPort  = 5
 	handshakesAddr  = 2
 	firstBlock      = time.Minute
@@ -101,6 +110,7 @@ func (t *addrTable) entry(p *port, peer netip.Addr, now time.Time) *entry {
 
 // ticket is what one connection or UDP client holds of the limits, given back once.
 type ticket struct {
+	addr             netip.Addr // the address counted over all ports (TCP)
 	p                *port
 	e                *entry
 	database, shakes bool
@@ -155,6 +165,15 @@ func (m *Manager) take(p *port, peer netip.Addr) (ticket, result) {
 		return ticket{}, refusedRate
 	}
 	e.n++
+	who, tcp := group(peer), p.f.Proto != UDP
+	switch {
+	case tcp && (m.byAddr[who] >= maxAddrConns || !p.f.Database && open >= smallPort && m.appConns >= maxAppConns-keptPlaces):
+		return ticket{}, refusedLimit
+	case !tcp && e.conns < cl.perAddr && (open >= cl.perPort || *total >= most):
+		// Forged senders must not hold the places: the one longest silent gives its own.
+		m.replace(p)
+		open = len(p.clients)
+	}
 	if open >= cl.perPort || e.conns >= cl.perAddr || *total >= most {
 		return ticket{}, refusedLimit
 	}
@@ -167,7 +186,12 @@ func (m *Manager) take(p *port, peer netip.Addr) (ticket, result) {
 	}
 	e.conns++
 	*total++
-	return ticket{p: p, e: e, database: p.f.Database, shakes: p.f.Database}, accepted
+	if tcp {
+		m.byAddr[who]++
+	} else {
+		who = netip.Addr{}
+	}
+	return ticket{p: p, e: e, addr: who, database: p.f.Database, shakes: p.f.Database}, accepted
 }
 
 // handshaken gives back the place among the unfinished handshakes. Manager.mu is held.
@@ -186,6 +210,11 @@ func (m *Manager) give(t *ticket) {
 	}
 	m.handshaken(t)
 	t.e.conns--
+	if t.addr.IsValid() {
+		if m.byAddr[t.addr]--; m.byAddr[t.addr] <= 0 {
+			delete(m.byAddr, t.addr)
+		}
+	}
 	switch {
 	case t.p.f.Proto == UDP:
 		m.udpClients--
@@ -195,4 +224,36 @@ func (m *Manager) give(t *ticket) {
 		m.appConns--
 	}
 	t.e = nil
+}
+
+// replace drops the UDP client longest silent, to make a place for a new one of p: of p
+// itself when p has all it may or holds its share, else of a port that holds more than its
+// share. Manager.mu is held.
+func (m *Manager) replace(p *port) {
+	from := []*port{p}
+	if len(p.clients) < udpShare {
+		from = from[:0]
+		for _, x := range m.ports {
+			if len(x.clients) >= udpShare {
+				from = append(from, x)
+			}
+		}
+		if len(from) == 0 { // many ports, none over its share
+			for _, x := range m.ports {
+				from = append(from, x)
+			}
+		}
+	}
+	var of *port
+	var oldest *udpClient
+	for _, x := range from {
+		for _, c := range x.clients {
+			if oldest == nil || c.last.Before(oldest.last) {
+				of, oldest = x, c
+			}
+		}
+	}
+	if oldest != nil {
+		m.dropClient(of, oldest)
+	}
 }

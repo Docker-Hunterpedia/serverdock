@@ -14,3 +14,5 @@ func acknowledged(*net.TCPConn) (uint64, bool) { return 0, false }
 func openWindow(*net.TCPConn, int) {}
 
 func totalMemory() uint64 { return 0 }
+
+func unread(*net.TCPConn) int { return 0 }

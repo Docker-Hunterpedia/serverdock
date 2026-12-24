@@ -59,9 +59,9 @@ func TestWorstCaseMemory(t *testing.T) {
 	m := rig(t, clock())
 	m.budget, m.share = budgetFor(980 << 20) // a 1 GB server
 	var cfg Config
-	for i := range 9 {
+	for i := range 15 {
 		f := plain(freePort(t), g.addr, local)
-		if i >= 4 {
+		if i >= 10 {
 			f.Database, f.Handshake, f.Allow = true, hs, []netip.Prefix{netip.MustParsePrefix("127.1.0.0/16")}
 		}
 		cfg.Forwards = append(cfg.Forwards, f)
@@ -99,10 +99,10 @@ func TestWorstCaseMemory(t *testing.T) {
 		clients.Go(func() { push(c) })
 	}
 	for i := range maxAppConns {
-		dial(cfg.Forwards[i%4], net.IPv4(127, 7, byte(i/16), 1))
+		dial(cfg.Forwards[i%10], net.IPv4(127, 7, byte(i/16), 1))
 	}
 	for i := range maxDBConns {
-		dial(cfg.Forwards[4+i%5], net.IPv4(127, 1, byte(i/8), 1))
+		dial(cfg.Forwards[10+i%5], net.IPv4(127, 1, byte(i/8), 1))
 	}
 	time.Sleep(5 * time.Second)
 	// The test's own clients and target are not the forwarder's: their stacks and buffers are

@@ -484,3 +484,121 @@ func TestTheBudgetFollowsTheServersMemory(t *testing.T) {
 		}
 	}
 }
+
+// dialFrom connects to a forwarded port from 127.net.0.host.
+func dialFrom(t *testing.T, port uint16, net2, host byte) *net.TCPConn {
+	t.Helper()
+	d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, net2, 0, host)}}
+	c, err := d.Dial("tcp", "127.0.0.1:"+strconv.Itoa(int(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	return c.(*net.TCPConn)
+}
+
+func served(c net.Conn) bool {
+	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+	return works(c)
+}
+
+// Idle connections of a few addresses on a few ports do not lock the other apps out.
+func TestIdleConnectionsLeaveRoomForOtherApps(t *testing.T) {
+	g := newTarget(t, echo)
+	one := func(addresses, ports int) {
+		m := rig(t, clock())
+		var cfg Config
+		for range 11 {
+			cfg.Forwards = append(cfg.Forwards, plain(freePort(t), g.addr, local))
+		}
+		apply(t, m, cfg)
+		for a := range addresses {
+			for k := range ports {
+				for range appClass.perAddr {
+					dialFrom(t, cfg.Forwards[(a+k)%ports].Port, 8, byte(1+a))
+				}
+			}
+		}
+		if !served(dialFrom(t, cfg.Forwards[10].Port, 8, 200)) {
+			t.Errorf("%d addresses on %d ports lock out another app", addresses, ports)
+		}
+		m.Close()
+	}
+	one(1, 10)
+	one(4, 3)
+	one(6, 3) // the per-address cap alone would let these take every place
+}
+
+// With every UDP place taken, a new visitor of another port still gets one.
+func TestAFullUDPForwarderStillServesAnotherPort(t *testing.T) {
+	m := rig(t, clock())
+	to := udpTarget(t, nil)
+	var cfg Config
+	for range 5 {
+		cfg.Forwards = append(cfg.Forwards, Forward{Proto: UDP, Port: freePort(t), Target: to, Allow: []netip.Prefix{local}})
+	}
+	apply(t, m, cfg)
+	clients := 0
+	for p := range 4 {
+		for i := range udpLimit.perPort {
+			c, err := net.DialUDP("udp", &net.UDPAddr{IP: net.IPv4(127, byte(20+p), byte(i), 1)}, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(cfg.Forwards[p].Port)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = c.Write([]byte("x"))
+			c.Close()
+			if clients++; clients%64 == 0 { // not faster than the socket is read
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+	}
+	count := func() (n int) {
+		for _, s := range m.Stats() {
+			n += s.Active
+		}
+		return n
+	}
+	eventually(t, "the places to fill", func() bool { return count() > maxUDPClients*9/10 })
+	for _, f := range []Forward{cfg.Forwards[4], cfg.Forwards[0]} {
+		if got := ask(udpOpen(t, f.Port), []byte("hello"), 3*time.Second); string(got) != "hello" {
+			t.Fatalf("a visitor of port %d got %q", f.Port, got)
+		}
+	}
+	if n := count(); n > maxUDPClients {
+		t.Fatal(n, "clients")
+	}
+}
+
+// Idle connections give their large buffers back to one that moves.
+func TestIdleConnectionsGiveBuffersBack(t *testing.T) {
+	msg := make([]byte, 4<<20)
+	g := newTarget(t, func(c *net.TCPConn) {
+		_, _ = c.Write(msg)
+		_, _ = io.Copy(io.Discard, c) // then nothing more, and open
+	})
+	m, port := rig(t, clock()), freePort(t)
+	m.t.idle = 500 * time.Millisecond
+	m.budget, m.share = 2*growCost, 2*growCost
+	apply(t, m, Config{Forwards: []Forward{plain(port, g.addr, local)}})
+	of := func(host byte) int {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.spentBy[netip.AddrFrom4([4]byte{127, 9, 0, host})]
+	}
+	download := func(host byte) {
+		c := dialFrom(t, port, 9, host)
+		_ = c.SetDeadline(time.Now().Add(30 * time.Second))
+		if _, err := io.CopyN(io.Discard, c, int64(len(msg))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	download(1)
+	download(1)
+	eventually(t, "the budget to be taken", func() bool { return of(1) == 2*growCost })
+	time.Sleep(time.Second)
+	download(2)
+	eventually(t, "a buffer for the one that moves", func() bool { return of(2) == growCost })
+	if of(1) != growCost || active(m) != 3 {
+		t.Fatal("the idle one holds", of(1), "and", active(m), "are connected")
+	}
+}

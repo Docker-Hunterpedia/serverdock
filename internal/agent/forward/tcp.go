@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -21,7 +22,7 @@ const (
 var busyReads = sync.Pool{New: func() any { return new([busyRead]byte) }}
 
 // conn is one accepted connection. peer, raw, cancel and ticket are set before it is
-// shared; up, dead and took are under Manager.mu.
+// shared; up and dead are under Manager.mu, and big is written under it.
 type conn struct {
 	peer   netip.Addr
 	raw    *net.TCPConn
@@ -29,7 +30,8 @@ type conn struct {
 	ticket ticket
 	up     *net.TCPConn
 	dead   bool
-	took   int // of the buffer budget
+	big    [2]atomic.Bool // a large buffer for download, upload (budget.go)
+	moved  atomic.Int64   // when a byte last went through, unix nanoseconds
 }
 
 // cut ends both sides at once: what the kernel still holds for them is thrown away (linger

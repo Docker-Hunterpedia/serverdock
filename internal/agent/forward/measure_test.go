@@ -99,11 +99,11 @@ func TestMemory(t *testing.T) {
 	m := rig(t, Options{})
 	m.t.udpNew = time.Minute // before any goroutine reads it
 	var cfg Config
-	ports := make([]uint16, 10)
+	ports := make([]uint16, 15)
 	for i := range ports {
 		ports[i] = freePort(t)
 		f := plain(ports[i], to, local)
-		if i >= 5 { // database ports
+		if i >= 10 { // database ports
 			f.Database, f.Handshake, f.Allow = true, hs, []netip.Prefix{netip.MustParsePrefix("127.1.0.0/16")}
 		}
 		cfg.Forwards = append(cfg.Forwards, f)
@@ -113,9 +113,9 @@ func TestMemory(t *testing.T) {
 	// attempts connections, each from an address of its own, spread over five ports.
 	dial := func(net2, attempts int, database bool) (held int) {
 		for i := range attempts {
-			p := ports[i%5]
+			p := ports[i%10]
 			if database {
-				p = ports[5+i%5]
+				p = ports[10+i%5]
 			}
 			fmt.Fprintf(in, "127.%d.%d.%d %d %t\n", net2, i/250, 1+i%250, p, database)
 			if !lines.Scan() {

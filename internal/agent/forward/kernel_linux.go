@@ -37,6 +37,16 @@ func queued(c *net.TCPConn) (n int) {
 	return n
 }
 
+// unread is what c has received and the forwarder not yet read (SIOCINQ).
+func unread(c *net.TCPConn) (n int) {
+	onFD(c, func(fd int) {
+		if q, err := unix.IoctlGetInt(fd, unix.SIOCINQ); err == nil {
+			n = q
+		}
+	})
+	return n
+}
+
 // acknowledged is how many bytes c's peer has acknowledged.
 func acknowledged(c *net.TCPConn) (n uint64, known bool) {
 	onFD(c, func(fd int) {
