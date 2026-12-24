@@ -19837,6 +19837,17 @@
                   "null"
                 ]
               },
+              "containers_running": {
+                "description": "how many of them run now: 2 of 3 running",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "containers_wanted": {
+                "description": "how many containers the live version has, when it has several and their state is known",
+                "type": "integer"
+              },
               "cpus_milli": {
                 "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
                 "type": "integer"
@@ -20212,6 +20223,42 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "instances": {
+                "description": "each container of the live version, when it has several",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "web.2, worker.1",
+                      "type": "string"
+                    },
+                    "number": {
+                      "description": "the copy of that process, from 1",
+                      "type": "integer"
+                    },
+                    "process": {
+                      "description": "web, or the extra process's name",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "running, restarting, exited (it is there and does not run) or missing (the container is gone)",
+                      "type": "string"
+                    },
+                    "visitors": {
+                      "description": "a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "process",
+                    "number",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "keep_versions": {
                 "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
                 "type": "integer"
@@ -20325,6 +20372,60 @@
                 },
                 "type": "array"
               },
+              "processes": {
+                "description": "the saved extra processes; left out when there are none",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "command": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "cpus_milli": {
+                      "type": "integer"
+                    },
+                    "health": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "passes": {
+                          "type": "integer"
+                        },
+                        "timeout_s": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "timeout_s",
+                        "passes"
+                      ],
+                      "type": "object"
+                    },
+                    "memory_mb": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "replicas": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "command",
+                    "replicas",
+                    "health"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "project": {
                 "type": "string"
               },
@@ -20338,6 +20439,36 @@
                   "integer",
                   "null"
                 ]
+              },
+              "replicas": {
+                "description": "the saved copies of the web process; left out when it is 1",
+                "type": "integer"
+              },
+              "restart": {
+                "additionalProperties": false,
+                "description": "set while a restart of several containers runs",
+                "properties": {
+                  "container": {
+                    "description": "the container being restarted, from 1",
+                    "type": "integer"
+                  },
+                  "of": {
+                    "description": "how many the restart goes through",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "container",
+                  "of"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "restart_estimate_s": {
+                "description": "about how many seconds a restart of several containers takes, one at a time",
+                "type": "integer"
               },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
@@ -21237,6 +21368,17 @@
               "null"
             ]
           },
+          "containers_running": {
+            "description": "how many of them run now: 2 of 3 running",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "containers_wanted": {
+            "description": "how many containers the live version has, when it has several and their state is known",
+            "type": "integer"
+          },
           "cpus_milli": {
             "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
             "type": "integer"
@@ -21612,6 +21754,42 @@
             "description": "the image the next deploy uses",
             "type": "string"
           },
+          "instances": {
+            "description": "each container of the live version, when it has several",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "description": "web.2, worker.1",
+                  "type": "string"
+                },
+                "number": {
+                  "description": "the copy of that process, from 1",
+                  "type": "integer"
+                },
+                "process": {
+                  "description": "web, or the extra process's name",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "running, restarting, exited (it is there and does not run) or missing (the container is gone)",
+                  "type": "string"
+                },
+                "visitors": {
+                  "description": "a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run)",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "process",
+                "number",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "keep_versions": {
             "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
             "type": "integer"
@@ -21725,6 +21903,60 @@
             },
             "type": "array"
           },
+          "processes": {
+            "description": "the saved extra processes; left out when there are none",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "command": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "cpus_milli": {
+                  "type": "integer"
+                },
+                "health": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "passes": {
+                      "type": "integer"
+                    },
+                    "timeout_s": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "timeout_s",
+                    "passes"
+                  ],
+                  "type": "object"
+                },
+                "memory_mb": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "replicas": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "name",
+                "command",
+                "replicas",
+                "health"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "project": {
             "type": "string"
           },
@@ -21738,6 +21970,36 @@
               "integer",
               "null"
             ]
+          },
+          "replicas": {
+            "description": "the saved copies of the web process; left out when it is 1",
+            "type": "integer"
+          },
+          "restart": {
+            "additionalProperties": false,
+            "description": "set while a restart of several containers runs",
+            "properties": {
+              "container": {
+                "description": "the container being restarted, from 1",
+                "type": "integer"
+              },
+              "of": {
+                "description": "how many the restart goes through",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "container",
+              "of"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "restart_estimate_s": {
+            "description": "about how many seconds a restart of several containers takes, one at a time",
+            "type": "integer"
           },
           "route_error": {
             "description": "set when the proxy could not open the public port",
@@ -22096,6 +22358,17 @@
                     "integer",
                     "null"
                   ]
+                },
+                "containers_running": {
+                  "description": "how many of them run now: 2 of 3 running",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "containers_wanted": {
+                  "description": "how many containers the live version has, when it has several and their state is known",
+                  "type": "integer"
                 },
                 "cpus_milli": {
                   "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
@@ -22472,6 +22745,42 @@
                   "description": "the image the next deploy uses",
                   "type": "string"
                 },
+                "instances": {
+                  "description": "each container of the live version, when it has several",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "description": "web.2, worker.1",
+                        "type": "string"
+                      },
+                      "number": {
+                        "description": "the copy of that process, from 1",
+                        "type": "integer"
+                      },
+                      "process": {
+                        "description": "web, or the extra process's name",
+                        "type": "string"
+                      },
+                      "state": {
+                        "description": "running, restarting, exited (it is there and does not run) or missing (the container is gone)",
+                        "type": "string"
+                      },
+                      "visitors": {
+                        "description": "a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run)",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "process",
+                      "number",
+                      "state"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "keep_versions": {
                   "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
                   "type": "integer"
@@ -22585,6 +22894,60 @@
                   },
                   "type": "array"
                 },
+                "processes": {
+                  "description": "the saved extra processes; left out when there are none",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "command": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "cpus_milli": {
+                        "type": "integer"
+                      },
+                      "health": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "passes": {
+                            "type": "integer"
+                          },
+                          "timeout_s": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "timeout_s",
+                          "passes"
+                        ],
+                        "type": "object"
+                      },
+                      "memory_mb": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "replicas": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "command",
+                      "replicas",
+                      "health"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "project": {
                   "type": "string"
                 },
@@ -22598,6 +22961,36 @@
                     "integer",
                     "null"
                   ]
+                },
+                "replicas": {
+                  "description": "the saved copies of the web process; left out when it is 1",
+                  "type": "integer"
+                },
+                "restart": {
+                  "additionalProperties": false,
+                  "description": "set while a restart of several containers runs",
+                  "properties": {
+                    "container": {
+                      "description": "the container being restarted, from 1",
+                      "type": "integer"
+                    },
+                    "of": {
+                      "description": "how many the restart goes through",
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "container",
+                    "of"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "restart_estimate_s": {
+                  "description": "about how many seconds a restart of several containers takes, one at a time",
+                  "type": "integer"
                 },
                 "route_error": {
                   "description": "set when the proxy could not open the public port",
@@ -23376,6 +23769,17 @@
                   "null"
                 ]
               },
+              "containers_running": {
+                "description": "how many of them run now: 2 of 3 running",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "containers_wanted": {
+                "description": "how many containers the live version has, when it has several and their state is known",
+                "type": "integer"
+              },
               "cpus_milli": {
                 "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
                 "type": "integer"
@@ -23751,6 +24155,42 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "instances": {
+                "description": "each container of the live version, when it has several",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "web.2, worker.1",
+                      "type": "string"
+                    },
+                    "number": {
+                      "description": "the copy of that process, from 1",
+                      "type": "integer"
+                    },
+                    "process": {
+                      "description": "web, or the extra process's name",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "running, restarting, exited (it is there and does not run) or missing (the container is gone)",
+                      "type": "string"
+                    },
+                    "visitors": {
+                      "description": "a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "process",
+                    "number",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "keep_versions": {
                 "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
                 "type": "integer"
@@ -23864,6 +24304,60 @@
                 },
                 "type": "array"
               },
+              "processes": {
+                "description": "the saved extra processes; left out when there are none",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "command": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "cpus_milli": {
+                      "type": "integer"
+                    },
+                    "health": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "passes": {
+                          "type": "integer"
+                        },
+                        "timeout_s": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "timeout_s",
+                        "passes"
+                      ],
+                      "type": "object"
+                    },
+                    "memory_mb": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "replicas": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "command",
+                    "replicas",
+                    "health"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "project": {
                 "type": "string"
               },
@@ -23877,6 +24371,36 @@
                   "integer",
                   "null"
                 ]
+              },
+              "replicas": {
+                "description": "the saved copies of the web process; left out when it is 1",
+                "type": "integer"
+              },
+              "restart": {
+                "additionalProperties": false,
+                "description": "set while a restart of several containers runs",
+                "properties": {
+                  "container": {
+                    "description": "the container being restarted, from 1",
+                    "type": "integer"
+                  },
+                  "of": {
+                    "description": "how many the restart goes through",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "container",
+                  "of"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "restart_estimate_s": {
+                "description": "about how many seconds a restart of several containers takes, one at a time",
+                "type": "integer"
               },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
@@ -24583,6 +25107,17 @@
                   "null"
                 ]
               },
+              "containers_running": {
+                "description": "how many of them run now: 2 of 3 running",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "containers_wanted": {
+                "description": "how many containers the live version has, when it has several and their state is known",
+                "type": "integer"
+              },
               "cpus_milli": {
                 "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
                 "type": "integer"
@@ -24958,6 +25493,42 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "instances": {
+                "description": "each container of the live version, when it has several",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "web.2, worker.1",
+                      "type": "string"
+                    },
+                    "number": {
+                      "description": "the copy of that process, from 1",
+                      "type": "integer"
+                    },
+                    "process": {
+                      "description": "web, or the extra process's name",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "running, restarting, exited (it is there and does not run) or missing (the container is gone)",
+                      "type": "string"
+                    },
+                    "visitors": {
+                      "description": "a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "process",
+                    "number",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "keep_versions": {
                 "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
                 "type": "integer"
@@ -25071,6 +25642,60 @@
                 },
                 "type": "array"
               },
+              "processes": {
+                "description": "the saved extra processes; left out when there are none",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "command": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "cpus_milli": {
+                      "type": "integer"
+                    },
+                    "health": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "passes": {
+                          "type": "integer"
+                        },
+                        "timeout_s": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "timeout_s",
+                        "passes"
+                      ],
+                      "type": "object"
+                    },
+                    "memory_mb": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "replicas": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "command",
+                    "replicas",
+                    "health"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "project": {
                 "type": "string"
               },
@@ -25084,6 +25709,36 @@
                   "integer",
                   "null"
                 ]
+              },
+              "replicas": {
+                "description": "the saved copies of the web process; left out when it is 1",
+                "type": "integer"
+              },
+              "restart": {
+                "additionalProperties": false,
+                "description": "set while a restart of several containers runs",
+                "properties": {
+                  "container": {
+                    "description": "the container being restarted, from 1",
+                    "type": "integer"
+                  },
+                  "of": {
+                    "description": "how many the restart goes through",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "container",
+                  "of"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "restart_estimate_s": {
+                "description": "about how many seconds a restart of several containers takes, one at a time",
+                "type": "integer"
               },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
@@ -25580,6 +26235,17 @@
                   "null"
                 ]
               },
+              "containers_running": {
+                "description": "how many of them run now: 2 of 3 running",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "containers_wanted": {
+                "description": "how many containers the live version has, when it has several and their state is known",
+                "type": "integer"
+              },
               "cpus_milli": {
                 "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
                 "type": "integer"
@@ -25955,6 +26621,42 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "instances": {
+                "description": "each container of the live version, when it has several",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "web.2, worker.1",
+                      "type": "string"
+                    },
+                    "number": {
+                      "description": "the copy of that process, from 1",
+                      "type": "integer"
+                    },
+                    "process": {
+                      "description": "web, or the extra process's name",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "running, restarting, exited (it is there and does not run) or missing (the container is gone)",
+                      "type": "string"
+                    },
+                    "visitors": {
+                      "description": "a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "process",
+                    "number",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "keep_versions": {
                 "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
                 "type": "integer"
@@ -26068,6 +26770,60 @@
                 },
                 "type": "array"
               },
+              "processes": {
+                "description": "the saved extra processes; left out when there are none",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "command": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "cpus_milli": {
+                      "type": "integer"
+                    },
+                    "health": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "passes": {
+                          "type": "integer"
+                        },
+                        "timeout_s": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "timeout_s",
+                        "passes"
+                      ],
+                      "type": "object"
+                    },
+                    "memory_mb": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "replicas": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "command",
+                    "replicas",
+                    "health"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "project": {
                 "type": "string"
               },
@@ -26081,6 +26837,36 @@
                   "integer",
                   "null"
                 ]
+              },
+              "replicas": {
+                "description": "the saved copies of the web process; left out when it is 1",
+                "type": "integer"
+              },
+              "restart": {
+                "additionalProperties": false,
+                "description": "set while a restart of several containers runs",
+                "properties": {
+                  "container": {
+                    "description": "the container being restarted, from 1",
+                    "type": "integer"
+                  },
+                  "of": {
+                    "description": "how many the restart goes through",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "container",
+                  "of"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "restart_estimate_s": {
+                "description": "about how many seconds a restart of several containers takes, one at a time",
+                "type": "integer"
               },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
@@ -26582,6 +27368,17 @@
                   "null"
                 ]
               },
+              "containers_running": {
+                "description": "how many of them run now: 2 of 3 running",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "containers_wanted": {
+                "description": "how many containers the live version has, when it has several and their state is known",
+                "type": "integer"
+              },
               "cpus_milli": {
                 "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
                 "type": "integer"
@@ -26957,6 +27754,42 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "instances": {
+                "description": "each container of the live version, when it has several",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "web.2, worker.1",
+                      "type": "string"
+                    },
+                    "number": {
+                      "description": "the copy of that process, from 1",
+                      "type": "integer"
+                    },
+                    "process": {
+                      "description": "web, or the extra process's name",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "running, restarting, exited (it is there and does not run) or missing (the container is gone)",
+                      "type": "string"
+                    },
+                    "visitors": {
+                      "description": "a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "process",
+                    "number",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "keep_versions": {
                 "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
                 "type": "integer"
@@ -27070,6 +27903,60 @@
                 },
                 "type": "array"
               },
+              "processes": {
+                "description": "the saved extra processes; left out when there are none",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "command": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "cpus_milli": {
+                      "type": "integer"
+                    },
+                    "health": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "passes": {
+                          "type": "integer"
+                        },
+                        "timeout_s": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "timeout_s",
+                        "passes"
+                      ],
+                      "type": "object"
+                    },
+                    "memory_mb": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "replicas": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "command",
+                    "replicas",
+                    "health"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "project": {
                 "type": "string"
               },
@@ -27083,6 +27970,36 @@
                   "integer",
                   "null"
                 ]
+              },
+              "replicas": {
+                "description": "the saved copies of the web process; left out when it is 1",
+                "type": "integer"
+              },
+              "restart": {
+                "additionalProperties": false,
+                "description": "set while a restart of several containers runs",
+                "properties": {
+                  "container": {
+                    "description": "the container being restarted, from 1",
+                    "type": "integer"
+                  },
+                  "of": {
+                    "description": "how many the restart goes through",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "container",
+                  "of"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "restart_estimate_s": {
+                "description": "about how many seconds a restart of several containers takes, one at a time",
+                "type": "integer"
               },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
@@ -27440,15 +28357,68 @@
         ],
         "type": "object"
       },
-      "ServicesSetPublicPortInput": {
+      "ServicesSetProcessesInput": {
         "additionalProperties": false,
         "properties": {
-          "clear": {
-            "description": "true stops exposing the service",
-            "type": "boolean"
+          "processes": {
+            "description": "the extra processes, the complete list ([] removes them all); omit to keep",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "command": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "cpus_milli": {
+                  "type": "integer"
+                },
+                "health": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "passes": {
+                      "type": "integer"
+                    },
+                    "timeout_s": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "timeout_s",
+                    "passes"
+                  ],
+                  "type": "object"
+                },
+                "memory_mb": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "replicas": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "name",
+                "command",
+                "replicas",
+                "health"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
-          "public_port": {
-            "description": "1024 to 65535, never 80, 443 or one of ServerDock's own ports",
+          "replicas": {
+            "description": "copies of the web process, 1 to 10; omit to keep",
             "type": [
               "integer",
               "null"
@@ -27464,7 +28434,7 @@
         ],
         "type": "object"
       },
-      "ServicesSetPublicPortOutput": {
+      "ServicesSetProcessesOutput": {
         "additionalProperties": false,
         "properties": {
           "applied": {
@@ -27770,6 +28740,17 @@
                   "integer",
                   "null"
                 ]
+              },
+              "containers_running": {
+                "description": "how many of them run now: 2 of 3 running",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "containers_wanted": {
+                "description": "how many containers the live version has, when it has several and their state is known",
+                "type": "integer"
               },
               "cpus_milli": {
                 "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
@@ -28146,6 +29127,42 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "instances": {
+                "description": "each container of the live version, when it has several",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "web.2, worker.1",
+                      "type": "string"
+                    },
+                    "number": {
+                      "description": "the copy of that process, from 1",
+                      "type": "integer"
+                    },
+                    "process": {
+                      "description": "web, or the extra process's name",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "running, restarting, exited (it is there and does not run) or missing (the container is gone)",
+                      "type": "string"
+                    },
+                    "visitors": {
+                      "description": "a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "process",
+                    "number",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "keep_versions": {
                 "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
                 "type": "integer"
@@ -28259,6 +29276,60 @@
                 },
                 "type": "array"
               },
+              "processes": {
+                "description": "the saved extra processes; left out when there are none",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "command": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "cpus_milli": {
+                      "type": "integer"
+                    },
+                    "health": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "passes": {
+                          "type": "integer"
+                        },
+                        "timeout_s": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "timeout_s",
+                        "passes"
+                      ],
+                      "type": "object"
+                    },
+                    "memory_mb": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "replicas": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "command",
+                    "replicas",
+                    "health"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "project": {
                 "type": "string"
               },
@@ -28272,6 +29343,1127 @@
                   "integer",
                   "null"
                 ]
+              },
+              "replicas": {
+                "description": "the saved copies of the web process; left out when it is 1",
+                "type": "integer"
+              },
+              "restart": {
+                "additionalProperties": false,
+                "description": "set while a restart of several containers runs",
+                "properties": {
+                  "container": {
+                    "description": "the container being restarted, from 1",
+                    "type": "integer"
+                  },
+                  "of": {
+                    "description": "how many the restart goes through",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "container",
+                  "of"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "restart_estimate_s": {
+                "description": "about how many seconds a restart of several containers takes, one at a time",
+                "type": "integer"
+              },
+              "route_error": {
+                "description": "set when the proxy could not open the public port",
+                "type": "string"
+              },
+              "routes_ready": {
+                "description": "false until the first container list has finished: no app route is served before that",
+                "type": "boolean"
+              },
+              "routes_stale": {
+                "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
+                "type": "boolean"
+              },
+              "server": {
+                "description": "the server the service runs on: local, or the name of an enrolled server",
+                "type": "string"
+              },
+              "server_status": {
+                "description": "for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now",
+                "type": "string"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
+                "type": "string"
+              },
+              "state": {
+                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
+                "type": "string"
+              },
+              "state_age_s": {
+                "description": "how many seconds ago that last state was read (the server's last check)",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "stop_grace_s": {
+                "type": "integer"
+              },
+              "strategy": {
+                "description": "blue_green or stop_first",
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "volumes": {
+                "description": "the mounts the next deploy uses (volumes and bind mounts)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "description": "volume or bind",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "volume: the short name; Docker's name is sd-\u003cinstall\u003e-s\u003cservice\u003e-\u003cname\u003e",
+                      "type": "string"
+                    },
+                    "path": {
+                      "description": "bind: the host path as saved",
+                      "type": "string"
+                    },
+                    "read_only": {
+                      "type": "boolean"
+                    },
+                    "target": {
+                      "description": "where it appears inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "warnings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "service",
+              "project",
+              "name",
+              "environment",
+              "environment_of",
+              "image_ref",
+              "health",
+              "strategy",
+              "drain_s",
+              "stop_grace_s",
+              "keep_versions",
+              "state",
+              "routes_stale",
+              "routes_ready",
+              "warnings",
+              "server",
+              "created_at",
+              "updated_at"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "service",
+          "applied"
+        ],
+        "type": "object"
+      },
+      "ServicesSetPublicPortInput": {
+        "additionalProperties": false,
+        "properties": {
+          "clear": {
+            "description": "true stops exposing the service",
+            "type": "boolean"
+          },
+          "public_port": {
+            "description": "1024 to 65535, never 80, 443 or one of ServerDock's own ports",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "ServicesSetPublicPortOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy's routes reflect this change (nothing route-related is waiting)",
+            "type": "boolean"
+          },
+          "build": {
+            "additionalProperties": false,
+            "properties": {
+              "build": {
+                "description": "the build's number within the service",
+                "type": "integer"
+              },
+              "job": {
+                "type": "integer"
+              },
+              "service": {
+                "type": "string"
+              },
+              "status": {
+                "description": "queued; or duplicate when that commit was already built or queued",
+                "type": "string"
+              },
+              "superseded": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "service",
+              "build",
+              "status"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "deploy": {
+            "additionalProperties": false,
+            "properties": {
+              "deploy": {
+                "description": "the deploy's number within the service",
+                "type": "integer"
+              },
+              "job": {
+                "type": "integer"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              },
+              "status": {
+                "description": "queued: the deploy runs when the scheduler picks it; poll deploys.get",
+                "type": "string"
+              },
+              "superseded": {
+                "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
+              }
+            },
+            "required": [
+              "service",
+              "deploy",
+              "job",
+              "status"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "notice": {
+            "type": "string"
+          },
+          "service": {
+            "additionalProperties": false,
+            "properties": {
+              "active_deploy": {
+                "description": "the number of the live deploy, if any",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "after_deploy": {
+                "additionalProperties": false,
+                "description": "the command that runs once the new version is live; when it fails the version stays and you get an alert",
+                "properties": {
+                  "command": {
+                    "description": "the program and its arguments, one string each. There is no shell: for one, use /bin/sh, -c and your line",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "timeout_s": {
+                    "description": "how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "command"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "auto_update": {
+                "additionalProperties": false,
+                "description": "the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result",
+                "properties": {
+                  "approved_repo": {
+                    "description": "the image repository the policy was turned on for",
+                    "type": "string"
+                  },
+                  "available": {
+                    "description": "false when the service cannot have a policy; why_not says why",
+                    "type": "boolean"
+                  },
+                  "candidate": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "detail": {
+                        "type": "string"
+                      },
+                      "digest": {
+                        "description": "its image digest",
+                        "type": "string"
+                      },
+                      "due_at": {
+                        "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                        "type": "string"
+                      },
+                      "ref": {
+                        "description": "the tag that would be deployed",
+                        "type": "string"
+                      },
+                      "seen_at": {
+                        "description": "when it was first seen (the 24-hour settle period starts here)",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ref",
+                      "digest",
+                      "seen_at"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "last": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "at": {
+                        "type": "string"
+                      },
+                      "deploy": {
+                        "description": "the deploy's number",
+                        "type": "integer"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "at",
+                      "outcome"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "level": {
+                    "description": "patch or minor",
+                    "type": "string"
+                  },
+                  "level_hint": {
+                    "type": "string"
+                  },
+                  "levels": {
+                    "description": "the levels that fit the service's tag",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "notify": {
+                    "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                    "type": "string"
+                  },
+                  "off_reason": {
+                    "description": "why ServerDock turned the policy off, when it did",
+                    "type": "string"
+                  },
+                  "paused": {
+                    "type": "boolean"
+                  },
+                  "paused_reason": {
+                    "type": "string"
+                  },
+                  "set_by": {
+                    "description": "the admin who approved the policy",
+                    "type": "string"
+                  },
+                  "waiting": {
+                    "description": "why nothing happens now (the daily update check is off)",
+                    "type": "string"
+                  },
+                  "why_not": {
+                    "type": "string"
+                  },
+                  "window": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "description": "minutes after midnight; before start means the window crosses midnight",
+                        "type": "integer"
+                      },
+                      "start": {
+                        "description": "minutes after midnight (0 to 1439) in tz",
+                        "type": "integer"
+                      },
+                      "tz": {
+                        "description": "an IANA time zone name",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end",
+                      "tz"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "available",
+                  "paused"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "before_deploy": {
+                "additionalProperties": false,
+                "description": "the command that runs in the new version before it takes traffic; when it fails the deploy stops",
+                "properties": {
+                  "command": {
+                    "description": "the program and its arguments, one string each. There is no shell: for one, use /bin/sh, -c and your line",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "timeout_s": {
+                    "description": "how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "command"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "command": {
+                "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "container_port": {
+                "description": "the port the app listens on; null for a worker",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "containers_running": {
+                "description": "how many of them run now: 2 of 3 running",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "containers_wanted": {
+                "description": "how many containers the live version has, when it has several and their state is known",
+                "type": "integer"
+              },
+              "cpus_milli": {
+                "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
+                "type": "integer"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "database": {
+                "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "dns_name": {
+                "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
+                "type": "string"
+              },
+              "domains": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "certificate_id": {
+                      "description": "upload: the stored certificate the domain uses",
+                      "type": "integer"
+                    },
+                    "certificate_name": {
+                      "type": "string"
+                    },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                      "type": "string"
+                    },
+                    "cloudflare_origin": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "description": "the row of the diagnostics table that explains the state",
+                      "type": "string"
+                    },
+                    "days_left": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "description": "the CA's cleaned problem text for the last failure",
+                      "type": "string"
+                    },
+                    "dns": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "checked_at": {
+                          "description": "when the check ran (UTC)",
+                          "type": "string"
+                        },
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "happened": {
+                              "type": "string"
+                            },
+                            "heading": {
+                              "description": "the state symbol and word",
+                              "type": "string"
+                            },
+                            "todo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "heading",
+                            "happened",
+                            "todo"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "checked_at",
+                        "code",
+                        "message"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "happened": {
+                          "type": "string"
+                        },
+                        "heading": {
+                          "description": "the state symbol and word",
+                          "type": "string"
+                        },
+                        "todo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "heading",
+                        "happened",
+                        "todo"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "description": "the ASCII name",
+                      "type": "string"
+                    },
+                    "not_after": {
+                      "type": "string"
+                    },
+                    "not_before": {
+                      "type": "string"
+                    },
+                    "obtained_at": {
+                      "type": "string"
+                    },
+                    "paused_until": {
+                      "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                      "type": "string"
+                    },
+                    "primary": {
+                      "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
+                      "type": "boolean"
+                    },
+                    "proxied": {
+                      "description": "marked as behind Cloudflare's proxy",
+                      "type": "boolean"
+                    },
+                    "records": {
+                      "description": "ServerDock's DNS records of this name, as last seen",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "checked_at": {
+                            "description": "when the state was last read or written",
+                            "type": "string"
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "proxied": {
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name",
+                          "content",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "redirect_permanent": {
+                      "type": "boolean"
+                    },
+                    "redirect_to": {
+                      "description": "the domain of the same service this one sends its visitors to; absent: it serves the app",
+                      "type": "string"
+                    },
+                    "retry_available_at": {
+                      "description": "when Try again now becomes available, if it is not available now",
+                      "type": "string"
+                    },
+                    "route_error": {
+                      "description": "why the proxy leaves this name out",
+                      "type": "string"
+                    },
+                    "service": {
+                      "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "automatic or upload",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                      "type": "string"
+                    },
+                    "test_certs": {
+                      "description": "uses Let's Encrypt's test service",
+                      "type": "boolean"
+                    },
+                    "unicode": {
+                      "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "via": {
+                      "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                      "type": "string"
+                    },
+                    "via_to": {
+                      "description": "where a moving name is going: tunnel or direct",
+                      "type": "string"
+                    },
+                    "zone": {
+                      "description": "the stored Cloudflare zone this name is in",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "service",
+                    "source",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "drain_s": {
+                "type": "integer"
+              },
+              "effective_strategy": {
+                "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                "type": "string"
+              },
+              "env_lost": {
+                "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                "type": "boolean"
+              },
+              "environment": {
+                "description": "production, or the name of the environment its project is",
+                "type": "string"
+              },
+              "environment_of": {
+                "description": "the production project its project is an environment of; empty for production",
+                "type": "string"
+              },
+              "files_lost": {
+                "description": "the service's config files were lost with the master key; save them again before deploying",
+                "type": "boolean"
+              },
+              "git": {
+                "additionalProperties": false,
+                "description": "set when the service builds from a git repository (services.get only)",
+                "properties": {
+                  "auto_deploy": {
+                    "type": "boolean"
+                  },
+                  "branch": {
+                    "type": "string"
+                  },
+                  "context_dir": {
+                    "type": "string"
+                  },
+                  "credential": {
+                    "description": "the name of the git token used, if any",
+                    "type": "string"
+                  },
+                  "dockerfile": {
+                    "type": "string"
+                  },
+                  "github_repo": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "git (any https repository) or github (through the GitHub App)",
+                    "type": "string"
+                  },
+                  "repo_url": {
+                    "type": "string"
+                  },
+                  "status_credential": {
+                    "description": "the name of the git token that sends them",
+                    "type": "string"
+                  },
+                  "status_provider": {
+                    "description": "where commit statuses are sent: gitlab, gitea or bitbucket",
+                    "type": "string"
+                  },
+                  "status_token_lost": {
+                    "type": "boolean"
+                  },
+                  "token_lost": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "repo_url",
+                  "branch",
+                  "dockerfile",
+                  "auto_deploy"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "health": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "passes": {
+                    "type": "integer"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "timeout_s": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "timeout_s",
+                  "passes"
+                ],
+                "type": "object"
+              },
+              "image_ref": {
+                "description": "the image the next deploy uses",
+                "type": "string"
+              },
+              "instances": {
+                "description": "each container of the live version, when it has several",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "web.2, worker.1",
+                      "type": "string"
+                    },
+                    "number": {
+                      "description": "the copy of that process, from 1",
+                      "type": "integer"
+                    },
+                    "process": {
+                      "description": "web, or the extra process's name",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "running, restarting, exited (it is there and does not run) or missing (the container is gone)",
+                      "type": "string"
+                    },
+                    "visitors": {
+                      "description": "a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "process",
+                    "number",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "keep_versions": {
+                "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
+                "type": "integer"
+              },
+              "last_deploy": {
+                "additionalProperties": false,
+                "description": "the newest deploy of any kind and result; null when the service was never deployed",
+                "properties": {
+                  "app_safe": {
+                    "description": "yes, no or unknown: did the previous version keep serving?",
+                    "type": "string"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "finished_at": {
+                    "type": "string"
+                  },
+                  "image_ref": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "deploy, redeploy, rollback or auto_update",
+                    "type": "string"
+                  },
+                  "number": {
+                    "type": "integer"
+                  },
+                  "reason_code": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "queued, running, succeeded, failed, cancelled or superseded",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "number",
+                  "kind",
+                  "status",
+                  "created_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "last_known_state": {
+                "description": "for a service on another server whose state is unknown: the last state ServerDock saw there",
+                "type": "string"
+              },
+              "last_oom_at": {
+                "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
+                "type": "string"
+              },
+              "maintenance": {
+                "description": "maintenance mode is on: visitors see the maintenance page",
+                "type": "boolean"
+              },
+              "memory_mb": {
+                "description": "the memory limit the next deploy uses, in MB; absent when there is none",
+                "type": "integer"
+              },
+              "metrics": {
+                "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "needs_attention": {
+                "type": "string"
+              },
+              "no_new_privileges": {
+                "description": "the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with",
+                "type": "boolean"
+              },
+              "oom": {
+                "additionalProperties": false,
+                "description": "set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours",
+                "properties": {
+                  "at": {
+                    "description": "when the process ran out of memory (UTC)",
+                    "type": "string"
+                  },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
+                  "memory_mb": {
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "pending_changes": {
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "processes": {
+                "description": "the saved extra processes; left out when there are none",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "command": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "cpus_milli": {
+                      "type": "integer"
+                    },
+                    "health": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "passes": {
+                          "type": "integer"
+                        },
+                        "timeout_s": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "timeout_s",
+                        "passes"
+                      ],
+                      "type": "object"
+                    },
+                    "memory_mb": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "replicas": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "command",
+                    "replicas",
+                    "health"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "project": {
+                "type": "string"
+              },
+              "protected": {
+                "description": "visitors must sign in to open the app",
+                "type": "boolean"
+              },
+              "public_port": {
+                "description": "the host port the proxy serves; null when not exposed",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "replicas": {
+                "description": "the saved copies of the web process; left out when it is 1",
+                "type": "integer"
+              },
+              "restart": {
+                "additionalProperties": false,
+                "description": "set while a restart of several containers runs",
+                "properties": {
+                  "container": {
+                    "description": "the container being restarted, from 1",
+                    "type": "integer"
+                  },
+                  "of": {
+                    "description": "how many the restart goes through",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "container",
+                  "of"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "restart_estimate_s": {
+                "description": "about how many seconds a restart of several containers takes, one at a time",
+                "type": "integer"
               },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
@@ -28871,6 +31063,17 @@
                   "null"
                 ]
               },
+              "containers_running": {
+                "description": "how many of them run now: 2 of 3 running",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "containers_wanted": {
+                "description": "how many containers the live version has, when it has several and their state is known",
+                "type": "integer"
+              },
               "cpus_milli": {
                 "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
                 "type": "integer"
@@ -29246,6 +31449,42 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "instances": {
+                "description": "each container of the live version, when it has several",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "web.2, worker.1",
+                      "type": "string"
+                    },
+                    "number": {
+                      "description": "the copy of that process, from 1",
+                      "type": "integer"
+                    },
+                    "process": {
+                      "description": "web, or the extra process's name",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "running, restarting, exited (it is there and does not run) or missing (the container is gone)",
+                      "type": "string"
+                    },
+                    "visitors": {
+                      "description": "a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "process",
+                    "number",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "keep_versions": {
                 "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
                 "type": "integer"
@@ -29359,6 +31598,60 @@
                 },
                 "type": "array"
               },
+              "processes": {
+                "description": "the saved extra processes; left out when there are none",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "command": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "cpus_milli": {
+                      "type": "integer"
+                    },
+                    "health": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "passes": {
+                          "type": "integer"
+                        },
+                        "timeout_s": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "timeout_s",
+                        "passes"
+                      ],
+                      "type": "object"
+                    },
+                    "memory_mb": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "replicas": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "command",
+                    "replicas",
+                    "health"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "project": {
                 "type": "string"
               },
@@ -29372,6 +31665,36 @@
                   "integer",
                   "null"
                 ]
+              },
+              "replicas": {
+                "description": "the saved copies of the web process; left out when it is 1",
+                "type": "integer"
+              },
+              "restart": {
+                "additionalProperties": false,
+                "description": "set while a restart of several containers runs",
+                "properties": {
+                  "container": {
+                    "description": "the container being restarted, from 1",
+                    "type": "integer"
+                  },
+                  "of": {
+                    "description": "how many the restart goes through",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "container",
+                  "of"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "restart_estimate_s": {
+                "description": "about how many seconds a restart of several containers takes, one at a time",
+                "type": "integer"
               },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
@@ -29825,6 +32148,17 @@
                   "null"
                 ]
               },
+              "containers_running": {
+                "description": "how many of them run now: 2 of 3 running",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "containers_wanted": {
+                "description": "how many containers the live version has, when it has several and their state is known",
+                "type": "integer"
+              },
               "cpus_milli": {
                 "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
                 "type": "integer"
@@ -30200,6 +32534,42 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "instances": {
+                "description": "each container of the live version, when it has several",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "web.2, worker.1",
+                      "type": "string"
+                    },
+                    "number": {
+                      "description": "the copy of that process, from 1",
+                      "type": "integer"
+                    },
+                    "process": {
+                      "description": "web, or the extra process's name",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "running, restarting, exited (it is there and does not run) or missing (the container is gone)",
+                      "type": "string"
+                    },
+                    "visitors": {
+                      "description": "a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "process",
+                    "number",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "keep_versions": {
                 "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
                 "type": "integer"
@@ -30313,6 +32683,60 @@
                 },
                 "type": "array"
               },
+              "processes": {
+                "description": "the saved extra processes; left out when there are none",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "command": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "cpus_milli": {
+                      "type": "integer"
+                    },
+                    "health": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "passes": {
+                          "type": "integer"
+                        },
+                        "timeout_s": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "timeout_s",
+                        "passes"
+                      ],
+                      "type": "object"
+                    },
+                    "memory_mb": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "replicas": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "command",
+                    "replicas",
+                    "health"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "project": {
                 "type": "string"
               },
@@ -30326,6 +32750,36 @@
                   "integer",
                   "null"
                 ]
+              },
+              "replicas": {
+                "description": "the saved copies of the web process; left out when it is 1",
+                "type": "integer"
+              },
+              "restart": {
+                "additionalProperties": false,
+                "description": "set while a restart of several containers runs",
+                "properties": {
+                  "container": {
+                    "description": "the container being restarted, from 1",
+                    "type": "integer"
+                  },
+                  "of": {
+                    "description": "how many the restart goes through",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "container",
+                  "of"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "restart_estimate_s": {
+                "description": "about how many seconds a restart of several containers takes, one at a time",
+                "type": "integer"
               },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
@@ -30808,6 +33262,17 @@
                   "null"
                 ]
               },
+              "containers_running": {
+                "description": "how many of them run now: 2 of 3 running",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "containers_wanted": {
+                "description": "how many containers the live version has, when it has several and their state is known",
+                "type": "integer"
+              },
               "cpus_milli": {
                 "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
                 "type": "integer"
@@ -31183,6 +33648,42 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "instances": {
+                "description": "each container of the live version, when it has several",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "web.2, worker.1",
+                      "type": "string"
+                    },
+                    "number": {
+                      "description": "the copy of that process, from 1",
+                      "type": "integer"
+                    },
+                    "process": {
+                      "description": "web, or the extra process's name",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "running, restarting, exited (it is there and does not run) or missing (the container is gone)",
+                      "type": "string"
+                    },
+                    "visitors": {
+                      "description": "a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "process",
+                    "number",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "keep_versions": {
                 "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
                 "type": "integer"
@@ -31296,6 +33797,60 @@
                 },
                 "type": "array"
               },
+              "processes": {
+                "description": "the saved extra processes; left out when there are none",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "command": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "cpus_milli": {
+                      "type": "integer"
+                    },
+                    "health": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "passes": {
+                          "type": "integer"
+                        },
+                        "timeout_s": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "timeout_s",
+                        "passes"
+                      ],
+                      "type": "object"
+                    },
+                    "memory_mb": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "replicas": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "command",
+                    "replicas",
+                    "health"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "project": {
                 "type": "string"
               },
@@ -31309,6 +33864,36 @@
                   "integer",
                   "null"
                 ]
+              },
+              "replicas": {
+                "description": "the saved copies of the web process; left out when it is 1",
+                "type": "integer"
+              },
+              "restart": {
+                "additionalProperties": false,
+                "description": "set while a restart of several containers runs",
+                "properties": {
+                  "container": {
+                    "description": "the container being restarted, from 1",
+                    "type": "integer"
+                  },
+                  "of": {
+                    "description": "how many the restart goes through",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "container",
+                  "of"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "restart_estimate_s": {
+                "description": "about how many seconds a restart of several containers takes, one at a time",
+                "type": "integer"
               },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
@@ -31915,6 +34500,17 @@
                   "null"
                 ]
               },
+              "containers_running": {
+                "description": "how many of them run now: 2 of 3 running",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "containers_wanted": {
+                "description": "how many containers the live version has, when it has several and their state is known",
+                "type": "integer"
+              },
               "cpus_milli": {
                 "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
                 "type": "integer"
@@ -32290,6 +34886,42 @@
                 "description": "the image the next deploy uses",
                 "type": "string"
               },
+              "instances": {
+                "description": "each container of the live version, when it has several",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "web.2, worker.1",
+                      "type": "string"
+                    },
+                    "number": {
+                      "description": "the copy of that process, from 1",
+                      "type": "integer"
+                    },
+                    "process": {
+                      "description": "web, or the extra process's name",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "running, restarting, exited (it is there and does not run) or missing (the container is gone)",
+                      "type": "string"
+                    },
+                    "visitors": {
+                      "description": "a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "process",
+                    "number",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "keep_versions": {
                 "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
                 "type": "integer"
@@ -32403,6 +35035,60 @@
                 },
                 "type": "array"
               },
+              "processes": {
+                "description": "the saved extra processes; left out when there are none",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "command": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "cpus_milli": {
+                      "type": "integer"
+                    },
+                    "health": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "passes": {
+                          "type": "integer"
+                        },
+                        "timeout_s": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "timeout_s",
+                        "passes"
+                      ],
+                      "type": "object"
+                    },
+                    "memory_mb": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "replicas": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "command",
+                    "replicas",
+                    "health"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "project": {
                 "type": "string"
               },
@@ -32416,6 +35102,36 @@
                   "integer",
                   "null"
                 ]
+              },
+              "replicas": {
+                "description": "the saved copies of the web process; left out when it is 1",
+                "type": "integer"
+              },
+              "restart": {
+                "additionalProperties": false,
+                "description": "set while a restart of several containers runs",
+                "properties": {
+                  "container": {
+                    "description": "the container being restarted, from 1",
+                    "type": "integer"
+                  },
+                  "of": {
+                    "description": "how many the restart goes through",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "container",
+                  "of"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "restart_estimate_s": {
+                "description": "about how many seconds a restart of several containers takes, one at a time",
+                "type": "integer"
               },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
@@ -72605,6 +75321,188 @@
         "x-sd-removes-access": false,
         "x-sd-risk": "mutate",
         "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.set_processes": {
+      "post": {
+        "operationId": "services.set_processes",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesSetProcessesInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesSetProcessesOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Set how many copies of a service's web process run, and its extra processes (workers): the same image, variables, files and mounts with their own command, copies and limits. A field left out is kept. Takes effect at the next deploy.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }

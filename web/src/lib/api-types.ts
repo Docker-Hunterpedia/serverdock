@@ -3472,6 +3472,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/services.set_processes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set how many copies of a service's web process run, and its extra processes (workers): the same image, variables, files and mounts with their own command, copies and limits. A field left out is kept. Takes effect at the next deploy. */
+        post: operations["services.set_processes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/services.set_public_port": {
         parameters: {
             query?: never;
@@ -10768,6 +10785,10 @@ export interface components {
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description how many of them run now: 2 of 3 running */
+                containers_running?: number | null;
+                /** @description how many containers the live version has, when it has several and their state is known */
+                containers_wanted?: number;
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
@@ -10900,6 +10921,19 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description each container of the live version, when it has several */
+                instances?: {
+                    /** @description web.2, worker.1 */
+                    name: string;
+                    /** @description the copy of that process, from 1 */
+                    number: number;
+                    /** @description web, or the extra process's name */
+                    process: string;
+                    /** @description running, restarting, exited (it is there and does not run) or missing (the container is gone) */
+                    state: string;
+                    /** @description a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run) */
+                    visitors?: string;
+                }[];
                 /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
                 keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
@@ -10943,11 +10977,35 @@ export interface components {
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
+                /** @description the saved extra processes; left out when there are none */
+                processes?: {
+                    command: string[];
+                    cpus_milli?: number;
+                    health: {
+                        kind: string;
+                        passes: number;
+                        timeout_s: number;
+                    };
+                    memory_mb?: number;
+                    name: string;
+                    replicas: number;
+                }[];
                 project: string;
                 /** @description visitors must sign in to open the app */
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the saved copies of the web process; left out when it is 1 */
+                replicas?: number;
+                /** @description set while a restart of several containers runs */
+                restart?: {
+                    /** @description the container being restarted, from 1 */
+                    container: number;
+                    /** @description how many the restart goes through */
+                    of: number;
+                } | null;
+                /** @description about how many seconds a restart of several containers takes, one at a time */
+                restart_estimate_s?: number;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -11232,6 +11290,10 @@ export interface components {
             command?: string[];
             /** @description the port the app listens on; null for a worker */
             container_port?: number | null;
+            /** @description how many of them run now: 2 of 3 running */
+            containers_running?: number | null;
+            /** @description how many containers the live version has, when it has several and their state is known */
+            containers_wanted?: number;
             /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
             cpus_milli?: number;
             created_at: string;
@@ -11364,6 +11426,19 @@ export interface components {
             };
             /** @description the image the next deploy uses */
             image_ref: string;
+            /** @description each container of the live version, when it has several */
+            instances?: {
+                /** @description web.2, worker.1 */
+                name: string;
+                /** @description the copy of that process, from 1 */
+                number: number;
+                /** @description web, or the extra process's name */
+                process: string;
+                /** @description running, restarting, exited (it is there and does not run) or missing (the container is gone) */
+                state: string;
+                /** @description a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run) */
+                visitors?: string;
+            }[];
             /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
             keep_versions: number;
             /** @description the newest deploy of any kind and result; null when the service was never deployed */
@@ -11407,11 +11482,35 @@ export interface components {
             } | null;
             /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
             pending_changes?: string[];
+            /** @description the saved extra processes; left out when there are none */
+            processes?: {
+                command: string[];
+                cpus_milli?: number;
+                health: {
+                    kind: string;
+                    passes: number;
+                    timeout_s: number;
+                };
+                memory_mb?: number;
+                name: string;
+                replicas: number;
+            }[];
             project: string;
             /** @description visitors must sign in to open the app */
             protected?: boolean;
             /** @description the host port the proxy serves; null when not exposed */
             public_port?: number | null;
+            /** @description the saved copies of the web process; left out when it is 1 */
+            replicas?: number;
+            /** @description set while a restart of several containers runs */
+            restart?: {
+                /** @description the container being restarted, from 1 */
+                container: number;
+                /** @description how many the restart goes through */
+                of: number;
+            } | null;
+            /** @description about how many seconds a restart of several containers takes, one at a time */
+            restart_estimate_s?: number;
             /** @description set when the proxy could not open the public port */
             route_error?: string;
             /** @description false until the first container list has finished: no app route is served before that */
@@ -11525,6 +11624,10 @@ export interface components {
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description how many of them run now: 2 of 3 running */
+                containers_running?: number | null;
+                /** @description how many containers the live version has, when it has several and their state is known */
+                containers_wanted?: number;
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
@@ -11657,6 +11760,19 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description each container of the live version, when it has several */
+                instances?: {
+                    /** @description web.2, worker.1 */
+                    name: string;
+                    /** @description the copy of that process, from 1 */
+                    number: number;
+                    /** @description web, or the extra process's name */
+                    process: string;
+                    /** @description running, restarting, exited (it is there and does not run) or missing (the container is gone) */
+                    state: string;
+                    /** @description a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run) */
+                    visitors?: string;
+                }[];
                 /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
                 keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
@@ -11700,11 +11816,35 @@ export interface components {
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
+                /** @description the saved extra processes; left out when there are none */
+                processes?: {
+                    command: string[];
+                    cpus_milli?: number;
+                    health: {
+                        kind: string;
+                        passes: number;
+                        timeout_s: number;
+                    };
+                    memory_mb?: number;
+                    name: string;
+                    replicas: number;
+                }[];
                 project: string;
                 /** @description visitors must sign in to open the app */
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the saved copies of the web process; left out when it is 1 */
+                replicas?: number;
+                /** @description set while a restart of several containers runs */
+                restart?: {
+                    /** @description the container being restarted, from 1 */
+                    container: number;
+                    /** @description how many the restart goes through */
+                    of: number;
+                } | null;
+                /** @description about how many seconds a restart of several containers takes, one at a time */
+                restart_estimate_s?: number;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -11948,6 +12088,10 @@ export interface components {
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description how many of them run now: 2 of 3 running */
+                containers_running?: number | null;
+                /** @description how many containers the live version has, when it has several and their state is known */
+                containers_wanted?: number;
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
@@ -12080,6 +12224,19 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description each container of the live version, when it has several */
+                instances?: {
+                    /** @description web.2, worker.1 */
+                    name: string;
+                    /** @description the copy of that process, from 1 */
+                    number: number;
+                    /** @description web, or the extra process's name */
+                    process: string;
+                    /** @description running, restarting, exited (it is there and does not run) or missing (the container is gone) */
+                    state: string;
+                    /** @description a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run) */
+                    visitors?: string;
+                }[];
                 /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
                 keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
@@ -12123,11 +12280,35 @@ export interface components {
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
+                /** @description the saved extra processes; left out when there are none */
+                processes?: {
+                    command: string[];
+                    cpus_milli?: number;
+                    health: {
+                        kind: string;
+                        passes: number;
+                        timeout_s: number;
+                    };
+                    memory_mb?: number;
+                    name: string;
+                    replicas: number;
+                }[];
                 project: string;
                 /** @description visitors must sign in to open the app */
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the saved copies of the web process; left out when it is 1 */
+                replicas?: number;
+                /** @description set while a restart of several containers runs */
+                restart?: {
+                    /** @description the container being restarted, from 1 */
+                    container: number;
+                    /** @description how many the restart goes through */
+                    of: number;
+                } | null;
+                /** @description about how many seconds a restart of several containers takes, one at a time */
+                restart_estimate_s?: number;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -12357,6 +12538,10 @@ export interface components {
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description how many of them run now: 2 of 3 running */
+                containers_running?: number | null;
+                /** @description how many containers the live version has, when it has several and their state is known */
+                containers_wanted?: number;
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
@@ -12489,6 +12674,19 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description each container of the live version, when it has several */
+                instances?: {
+                    /** @description web.2, worker.1 */
+                    name: string;
+                    /** @description the copy of that process, from 1 */
+                    number: number;
+                    /** @description web, or the extra process's name */
+                    process: string;
+                    /** @description running, restarting, exited (it is there and does not run) or missing (the container is gone) */
+                    state: string;
+                    /** @description a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run) */
+                    visitors?: string;
+                }[];
                 /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
                 keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
@@ -12532,11 +12730,35 @@ export interface components {
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
+                /** @description the saved extra processes; left out when there are none */
+                processes?: {
+                    command: string[];
+                    cpus_milli?: number;
+                    health: {
+                        kind: string;
+                        passes: number;
+                        timeout_s: number;
+                    };
+                    memory_mb?: number;
+                    name: string;
+                    replicas: number;
+                }[];
                 project: string;
                 /** @description visitors must sign in to open the app */
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the saved copies of the web process; left out when it is 1 */
+                replicas?: number;
+                /** @description set while a restart of several containers runs */
+                restart?: {
+                    /** @description the container being restarted, from 1 */
+                    container: number;
+                    /** @description how many the restart goes through */
+                    of: number;
+                } | null;
+                /** @description about how many seconds a restart of several containers takes, one at a time */
+                restart_estimate_s?: number;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -12692,6 +12914,10 @@ export interface components {
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description how many of them run now: 2 of 3 running */
+                containers_running?: number | null;
+                /** @description how many containers the live version has, when it has several and their state is known */
+                containers_wanted?: number;
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
@@ -12824,6 +13050,19 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description each container of the live version, when it has several */
+                instances?: {
+                    /** @description web.2, worker.1 */
+                    name: string;
+                    /** @description the copy of that process, from 1 */
+                    number: number;
+                    /** @description web, or the extra process's name */
+                    process: string;
+                    /** @description running, restarting, exited (it is there and does not run) or missing (the container is gone) */
+                    state: string;
+                    /** @description a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run) */
+                    visitors?: string;
+                }[];
                 /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
                 keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
@@ -12867,11 +13106,35 @@ export interface components {
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
+                /** @description the saved extra processes; left out when there are none */
+                processes?: {
+                    command: string[];
+                    cpus_milli?: number;
+                    health: {
+                        kind: string;
+                        passes: number;
+                        timeout_s: number;
+                    };
+                    memory_mb?: number;
+                    name: string;
+                    replicas: number;
+                }[];
                 project: string;
                 /** @description visitors must sign in to open the app */
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the saved copies of the web process; left out when it is 1 */
+                replicas?: number;
+                /** @description set while a restart of several containers runs */
+                restart?: {
+                    /** @description the container being restarted, from 1 */
+                    container: number;
+                    /** @description how many the restart goes through */
+                    of: number;
+                } | null;
+                /** @description about how many seconds a restart of several containers takes, one at a time */
+                restart_estimate_s?: number;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -13033,6 +13296,10 @@ export interface components {
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description how many of them run now: 2 of 3 running */
+                containers_running?: number | null;
+                /** @description how many containers the live version has, when it has several and their state is known */
+                containers_wanted?: number;
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
@@ -13165,6 +13432,19 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description each container of the live version, when it has several */
+                instances?: {
+                    /** @description web.2, worker.1 */
+                    name: string;
+                    /** @description the copy of that process, from 1 */
+                    number: number;
+                    /** @description web, or the extra process's name */
+                    process: string;
+                    /** @description running, restarting, exited (it is there and does not run) or missing (the container is gone) */
+                    state: string;
+                    /** @description a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run) */
+                    visitors?: string;
+                }[];
                 /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
                 keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
@@ -13208,11 +13488,35 @@ export interface components {
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
+                /** @description the saved extra processes; left out when there are none */
+                processes?: {
+                    command: string[];
+                    cpus_milli?: number;
+                    health: {
+                        kind: string;
+                        passes: number;
+                        timeout_s: number;
+                    };
+                    memory_mb?: number;
+                    name: string;
+                    replicas: number;
+                }[];
                 project: string;
                 /** @description visitors must sign in to open the app */
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the saved copies of the web process; left out when it is 1 */
+                replicas?: number;
+                /** @description set while a restart of several containers runs */
+                restart?: {
+                    /** @description the container being restarted, from 1 */
+                    container: number;
+                    /** @description how many the restart goes through */
+                    of: number;
+                } | null;
+                /** @description about how many seconds a restart of several containers takes, one at a time */
+                restart_estimate_s?: number;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -13325,15 +13629,26 @@ export interface components {
                 service: string;
             };
         };
-        ServicesSetPublicPortInput: {
-            /** @description true stops exposing the service */
-            clear?: boolean;
-            /** @description 1024 to 65535, never 80, 443 or one of ServerDock's own ports */
-            public_port?: number | null;
+        ServicesSetProcessesInput: {
+            /** @description the extra processes, the complete list ([] removes them all); omit to keep */
+            processes?: {
+                command: string[];
+                cpus_milli?: number;
+                health: {
+                    kind: string;
+                    passes: number;
+                    timeout_s: number;
+                };
+                memory_mb?: number;
+                name: string;
+                replicas: number;
+            }[] | null;
+            /** @description copies of the web process, 1 to 10; omit to keep */
+            replicas?: number | null;
             /** @description <project>/<service> */
             service: string;
         };
-        ServicesSetPublicPortOutput: {
+        ServicesSetProcessesOutput: {
             /** @description the proxy's routes reflect this change (nothing route-related is waiting) */
             applied: boolean;
             build?: {
@@ -13432,6 +13747,10 @@ export interface components {
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description how many of them run now: 2 of 3 running */
+                containers_running?: number | null;
+                /** @description how many containers the live version has, when it has several and their state is known */
+                containers_wanted?: number;
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
@@ -13564,6 +13883,19 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description each container of the live version, when it has several */
+                instances?: {
+                    /** @description web.2, worker.1 */
+                    name: string;
+                    /** @description the copy of that process, from 1 */
+                    number: number;
+                    /** @description web, or the extra process's name */
+                    process: string;
+                    /** @description running, restarting, exited (it is there and does not run) or missing (the container is gone) */
+                    state: string;
+                    /** @description a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run) */
+                    visitors?: string;
+                }[];
                 /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
                 keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
@@ -13607,11 +13939,401 @@ export interface components {
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
+                /** @description the saved extra processes; left out when there are none */
+                processes?: {
+                    command: string[];
+                    cpus_milli?: number;
+                    health: {
+                        kind: string;
+                        passes: number;
+                        timeout_s: number;
+                    };
+                    memory_mb?: number;
+                    name: string;
+                    replicas: number;
+                }[];
                 project: string;
                 /** @description visitors must sign in to open the app */
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the saved copies of the web process; left out when it is 1 */
+                replicas?: number;
+                /** @description set while a restart of several containers runs */
+                restart?: {
+                    /** @description the container being restarted, from 1 */
+                    container: number;
+                    /** @description how many the restart goes through */
+                    of: number;
+                } | null;
+                /** @description about how many seconds a restart of several containers takes, one at a time */
+                restart_estimate_s?: number;
+                /** @description set when the proxy could not open the public port */
+                route_error?: string;
+                /** @description false until the first container list has finished: no app route is served before that */
+                routes_ready: boolean;
+                /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
+                routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
+                /** @description <project>/<service>: the name every service action takes */
+                service: string;
+                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
+                state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
+                stop_grace_s: number;
+                /** @description blue_green or stop_first */
+                strategy: string;
+                updated_at: string;
+                /** @description the mounts the next deploy uses (volumes and bind mounts) */
+                volumes?: {
+                    /** @description volume or bind */
+                    kind: string;
+                    /** @description volume: the short name; Docker's name is sd-<install>-s<service>-<name> */
+                    name?: string;
+                    /** @description bind: the host path as saved */
+                    path?: string;
+                    read_only?: boolean;
+                    /** @description where it appears inside the container */
+                    target: string;
+                }[];
+                warnings: {
+                    code: string;
+                    message: string;
+                }[];
+            };
+        };
+        ServicesSetPublicPortInput: {
+            /** @description true stops exposing the service */
+            clear?: boolean;
+            /** @description 1024 to 65535, never 80, 443 or one of ServerDock's own ports */
+            public_port?: number | null;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesSetPublicPortOutput: {
+            /** @description the proxy's routes reflect this change (nothing route-related is waiting) */
+            applied: boolean;
+            build?: {
+                /** @description the build's number within the service */
+                build: number;
+                job?: number;
+                service: string;
+                /** @description queued; or duplicate when that commit was already built or queued */
+                status: string;
+                superseded?: number;
+            } | null;
+            deploy?: {
+                /** @description the deploy's number within the service */
+                deploy: number;
+                job: number;
+                /** @description <project>/<service> */
+                service: string;
+                /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
+                status: string;
+                superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
+            } | null;
+            notice?: string;
+            service: {
+                /** @description the number of the live deploy, if any */
+                active_deploy?: number | null;
+                /** @description the command that runs once the new version is live; when it fails the version stays and you get an alert */
+                after_deploy?: {
+                    /** @description the program and its arguments, one string each. There is no shell: for one, use /bin/sh, -c and your line */
+                    command: string[];
+                    /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
+                    timeout_s?: number;
+                } | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
+                /** @description the command that runs in the new version before it takes traffic; when it fails the deploy stops */
+                before_deploy?: {
+                    /** @description the program and its arguments, one string each. There is no shell: for one, use /bin/sh, -c and your line */
+                    command: string[];
+                    /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
+                    timeout_s?: number;
+                } | null;
+                /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
+                command?: string[];
+                /** @description the port the app listens on; null for a worker */
+                container_port?: number | null;
+                /** @description how many of them run now: 2 of 3 running */
+                containers_running?: number | null;
+                /** @description how many containers the live version has, when it has several and their state is known */
+                containers_wanted?: number;
+                /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
+                cpus_milli?: number;
+                created_at: string;
+                /** @description the service is a database that ServerDock manages (databases.list) */
+                database?: boolean;
+                /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
+                detached_volumes?: {
+                    /** @description the volume's short name */
+                    name: string;
+                    /** @description where it appeared inside the container */
+                    target: string;
+                }[];
+                /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
+                dns_name?: string;
+                domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
+                    /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                    challenge?: string;
+                    cloudflare_origin?: boolean;
+                    /** @description the row of the diagnostics table that explains the state */
+                    code?: string;
+                    days_left?: number;
+                    /** @description the CA's cleaned problem text for the last failure */
+                    detail?: string;
+                    dns?: {
+                        /** @description when the check ran (UTC) */
+                        checked_at: string;
+                        code: string;
+                        message: {
+                            code: string;
+                            happened: string;
+                            /** @description the state symbol and word */
+                            heading: string;
+                            todo: string;
+                        };
+                    } | null;
+                    issuer?: string;
+                    message?: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    } | null;
+                    /** @description the ASCII name */
+                    name: string;
+                    not_after?: string;
+                    not_before?: string;
+                    obtained_at?: string;
+                    /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
+                    paused_until?: string;
+                    /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
+                    primary?: boolean;
+                    /** @description marked as behind Cloudflare's proxy */
+                    proxied?: boolean;
+                    /** @description ServerDock's DNS records of this name, as last seen */
+                    records?: {
+                        /** @description when the state was last read or written */
+                        checked_at?: string;
+                        content: string;
+                        detail?: string;
+                        name: string;
+                        proxied?: boolean;
+                        /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                        state: string;
+                        type: string;
+                    }[];
+                    redirect_permanent?: boolean;
+                    /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
+                    redirect_to?: string;
+                    /** @description when Try again now becomes available, if it is not available now */
+                    retry_available_at?: string;
+                    /** @description why the proxy leaves this name out */
+                    route_error?: string;
+                    /** @description <project>/<service> the domain belongs to */
+                    service: string;
+                    sha256?: string;
+                    /** @description automatic or upload */
+                    source: string;
+                    /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
+                    state: string;
+                    /** @description uses Let's Encrypt's test service */
+                    test_certs?: boolean;
+                    /** @description the Unicode form, when it differs from the ASCII one */
+                    unicode?: string;
+                    /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                    via?: string;
+                    /** @description where a moving name is going: tunnel or direct */
+                    via_to?: string;
+                    /** @description the stored Cloudflare zone this name is in */
+                    zone?: string;
+                }[];
+                drain_s: number;
+                /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
+                effective_strategy?: string;
+                /** @description the service's environment variables were lost with the master key; save them again before deploying */
+                env_lost?: boolean;
+                /** @description production, or the name of the environment its project is */
+                environment: string;
+                /** @description the production project its project is an environment of; empty for production */
+                environment_of: string;
+                /** @description the service's config files were lost with the master key; save them again before deploying */
+                files_lost?: boolean;
+                /** @description set when the service builds from a git repository (services.get only) */
+                git?: {
+                    auto_deploy: boolean;
+                    branch: string;
+                    context_dir?: string;
+                    /** @description the name of the git token used, if any */
+                    credential?: string;
+                    dockerfile: string;
+                    github_repo?: string;
+                    /** @description git (any https repository) or github (through the GitHub App) */
+                    kind: string;
+                    repo_url: string;
+                    /** @description the name of the git token that sends them */
+                    status_credential?: string;
+                    /** @description where commit statuses are sent: gitlab, gitea or bitbucket */
+                    status_provider?: string;
+                    status_token_lost?: boolean;
+                    token_lost?: boolean;
+                } | null;
+                health: {
+                    kind: string;
+                    passes: number;
+                    path?: string;
+                    timeout_s: number;
+                };
+                /** @description the image the next deploy uses */
+                image_ref: string;
+                /** @description each container of the live version, when it has several */
+                instances?: {
+                    /** @description web.2, worker.1 */
+                    name: string;
+                    /** @description the copy of that process, from 1 */
+                    number: number;
+                    /** @description web, or the extra process's name */
+                    process: string;
+                    /** @description running, restarting, exited (it is there and does not run) or missing (the container is gone) */
+                    state: string;
+                    /** @description a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run) */
+                    visitors?: string;
+                }[];
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
+                /** @description the newest deploy of any kind and result; null when the service was never deployed */
+                last_deploy?: {
+                    /** @description yes, no or unknown: did the previous version keep serving? */
+                    app_safe?: string;
+                    created_at: string;
+                    finished_at?: string;
+                    image_ref?: string;
+                    /** @description deploy, redeploy, rollback or auto_update */
+                    kind: string;
+                    number: number;
+                    reason_code?: string;
+                    /** @description queued, running, succeeded, failed, cancelled or superseded */
+                    status: string;
+                } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
+                /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
+                last_oom_at?: string;
+                /** @description maintenance mode is on: visitors see the maintenance page */
+                maintenance?: boolean;
+                /** @description the memory limit the next deploy uses, in MB; absent when there is none */
+                memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
+                name: string;
+                needs_attention?: string;
+                /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
+                no_new_privileges?: boolean;
+                /** @description set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours */
+                oom?: {
+                    /** @description when the process ran out of memory (UTC) */
+                    at: string;
+                    /** @description the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit */
+                    deploy?: number;
+                    /** @description that deploy is the service's live version (false: a candidate or an older version) */
+                    live?: boolean;
+                    /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
+                    memory_mb?: number;
+                } | null;
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
+                pending_changes?: string[];
+                /** @description the saved extra processes; left out when there are none */
+                processes?: {
+                    command: string[];
+                    cpus_milli?: number;
+                    health: {
+                        kind: string;
+                        passes: number;
+                        timeout_s: number;
+                    };
+                    memory_mb?: number;
+                    name: string;
+                    replicas: number;
+                }[];
+                project: string;
+                /** @description visitors must sign in to open the app */
+                protected?: boolean;
+                /** @description the host port the proxy serves; null when not exposed */
+                public_port?: number | null;
+                /** @description the saved copies of the web process; left out when it is 1 */
+                replicas?: number;
+                /** @description set while a restart of several containers runs */
+                restart?: {
+                    /** @description the container being restarted, from 1 */
+                    container: number;
+                    /** @description how many the restart goes through */
+                    of: number;
+                } | null;
+                /** @description about how many seconds a restart of several containers takes, one at a time */
+                restart_estimate_s?: number;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -13800,6 +14522,10 @@ export interface components {
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description how many of them run now: 2 of 3 running */
+                containers_running?: number | null;
+                /** @description how many containers the live version has, when it has several and their state is known */
+                containers_wanted?: number;
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
@@ -13932,6 +14658,19 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description each container of the live version, when it has several */
+                instances?: {
+                    /** @description web.2, worker.1 */
+                    name: string;
+                    /** @description the copy of that process, from 1 */
+                    number: number;
+                    /** @description web, or the extra process's name */
+                    process: string;
+                    /** @description running, restarting, exited (it is there and does not run) or missing (the container is gone) */
+                    state: string;
+                    /** @description a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run) */
+                    visitors?: string;
+                }[];
                 /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
                 keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
@@ -13975,11 +14714,35 @@ export interface components {
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
+                /** @description the saved extra processes; left out when there are none */
+                processes?: {
+                    command: string[];
+                    cpus_milli?: number;
+                    health: {
+                        kind: string;
+                        passes: number;
+                        timeout_s: number;
+                    };
+                    memory_mb?: number;
+                    name: string;
+                    replicas: number;
+                }[];
                 project: string;
                 /** @description visitors must sign in to open the app */
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the saved copies of the web process; left out when it is 1 */
+                replicas?: number;
+                /** @description set while a restart of several containers runs */
+                restart?: {
+                    /** @description the container being restarted, from 1 */
+                    container: number;
+                    /** @description how many the restart goes through */
+                    of: number;
+                } | null;
+                /** @description about how many seconds a restart of several containers takes, one at a time */
+                restart_estimate_s?: number;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -14123,6 +14886,10 @@ export interface components {
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description how many of them run now: 2 of 3 running */
+                containers_running?: number | null;
+                /** @description how many containers the live version has, when it has several and their state is known */
+                containers_wanted?: number;
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
@@ -14255,6 +15022,19 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description each container of the live version, when it has several */
+                instances?: {
+                    /** @description web.2, worker.1 */
+                    name: string;
+                    /** @description the copy of that process, from 1 */
+                    number: number;
+                    /** @description web, or the extra process's name */
+                    process: string;
+                    /** @description running, restarting, exited (it is there and does not run) or missing (the container is gone) */
+                    state: string;
+                    /** @description a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run) */
+                    visitors?: string;
+                }[];
                 /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
                 keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
@@ -14298,11 +15078,35 @@ export interface components {
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
+                /** @description the saved extra processes; left out when there are none */
+                processes?: {
+                    command: string[];
+                    cpus_milli?: number;
+                    health: {
+                        kind: string;
+                        passes: number;
+                        timeout_s: number;
+                    };
+                    memory_mb?: number;
+                    name: string;
+                    replicas: number;
+                }[];
                 project: string;
                 /** @description visitors must sign in to open the app */
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the saved copies of the web process; left out when it is 1 */
+                replicas?: number;
+                /** @description set while a restart of several containers runs */
+                restart?: {
+                    /** @description the container being restarted, from 1 */
+                    container: number;
+                    /** @description how many the restart goes through */
+                    of: number;
+                } | null;
+                /** @description about how many seconds a restart of several containers takes, one at a time */
+                restart_estimate_s?: number;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -14456,6 +15260,10 @@ export interface components {
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description how many of them run now: 2 of 3 running */
+                containers_running?: number | null;
+                /** @description how many containers the live version has, when it has several and their state is known */
+                containers_wanted?: number;
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
@@ -14588,6 +15396,19 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description each container of the live version, when it has several */
+                instances?: {
+                    /** @description web.2, worker.1 */
+                    name: string;
+                    /** @description the copy of that process, from 1 */
+                    number: number;
+                    /** @description web, or the extra process's name */
+                    process: string;
+                    /** @description running, restarting, exited (it is there and does not run) or missing (the container is gone) */
+                    state: string;
+                    /** @description a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run) */
+                    visitors?: string;
+                }[];
                 /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
                 keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
@@ -14631,11 +15452,35 @@ export interface components {
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
+                /** @description the saved extra processes; left out when there are none */
+                processes?: {
+                    command: string[];
+                    cpus_milli?: number;
+                    health: {
+                        kind: string;
+                        passes: number;
+                        timeout_s: number;
+                    };
+                    memory_mb?: number;
+                    name: string;
+                    replicas: number;
+                }[];
                 project: string;
                 /** @description visitors must sign in to open the app */
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the saved copies of the web process; left out when it is 1 */
+                replicas?: number;
+                /** @description set while a restart of several containers runs */
+                restart?: {
+                    /** @description the container being restarted, from 1 */
+                    container: number;
+                    /** @description how many the restart goes through */
+                    of: number;
+                } | null;
+                /** @description about how many seconds a restart of several containers takes, one at a time */
+                restart_estimate_s?: number;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -14822,6 +15667,10 @@ export interface components {
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
                 container_port?: number | null;
+                /** @description how many of them run now: 2 of 3 running */
+                containers_running?: number | null;
+                /** @description how many containers the live version has, when it has several and their state is known */
+                containers_wanted?: number;
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
@@ -14954,6 +15803,19 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description each container of the live version, when it has several */
+                instances?: {
+                    /** @description web.2, worker.1 */
+                    name: string;
+                    /** @description the copy of that process, from 1 */
+                    number: number;
+                    /** @description web, or the extra process's name */
+                    process: string;
+                    /** @description running, restarting, exited (it is there and does not run) or missing (the container is gone) */
+                    state: string;
+                    /** @description a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run) */
+                    visitors?: string;
+                }[];
                 /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
                 keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
@@ -14997,11 +15859,35 @@ export interface components {
                 } | null;
                 /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
+                /** @description the saved extra processes; left out when there are none */
+                processes?: {
+                    command: string[];
+                    cpus_milli?: number;
+                    health: {
+                        kind: string;
+                        passes: number;
+                        timeout_s: number;
+                    };
+                    memory_mb?: number;
+                    name: string;
+                    replicas: number;
+                }[];
                 project: string;
                 /** @description visitors must sign in to open the app */
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the saved copies of the web process; left out when it is 1 */
+                replicas?: number;
+                /** @description set while a restart of several containers runs */
+                restart?: {
+                    /** @description the container being restarted, from 1 */
+                    container: number;
+                    /** @description how many the restart goes through */
+                    of: number;
+                } | null;
+                /** @description about how many seconds a restart of several containers takes, one at a time */
+                restart_estimate_s?: number;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -39851,6 +40737,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServicesSetMaintenanceOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.set_processes": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesSetProcessesInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesSetProcessesOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
