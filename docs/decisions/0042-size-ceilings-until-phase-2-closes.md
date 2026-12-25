@@ -39,4 +39,6 @@ Together that ends near 25.6 MB, which is above the ceiling of ADR 0039. It is w
 3. The size check prints both numbers and their sum. It fails when either is over, and when xterm.js's code is anywhere but in that one chunk, loaded on demand.
 4. The CSS ceiling is raised by 1.5 KB for xterm.js's stylesheet.
 
+**Who decided.** The coordinator, under the maintainer's written approval of higher size limits for Phase 2 (2026-12-23). The 646 KB does not include the steps F3 and F4 of plan 0045.
+
 **Consequences.** The sum a browser can download is at most 710 KB. A page that imported the terminal statically, or a build setting that moved xterm.js into a shared chunk, fails the build.
