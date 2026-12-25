@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
@@ -220,6 +221,18 @@ func TestReadCorrectedPath(t *testing.T) {
 	s.exec(`UPDATE previews SET updated_at = '2000-01-01T00:00:00.000Z'`)
 	s.exec(`UPDATE jobs SET finished_at = '2001-01-01T00:00:00.000Z'`)
 	s.save(m{"compose_path": "other.yaml"})
+	s.settle()
+	if got := s.pending(); got != "preview_read" {
+		t.Fatal(got, s.state())
+	}
+}
+
+// The path is corrected while the old read runs, which then fails: the new path is read.
+func TestReadCorrectedWhileItRuns(t *testing.T) {
+	s, _ := readRig(t)
+	s.now = s.now.Add(time.Second)
+	s.save(m{"compose_path": "other.yaml"})
+	s.end("preview_read", failed)
 	s.settle()
 	if got := s.pending(); got != "preview_read" {
 		t.Fatal(got, s.state())

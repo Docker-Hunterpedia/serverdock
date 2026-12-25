@@ -1083,13 +1083,13 @@ func (s *settling) step(kind, want, what string) error {
 		return s.show("creating", "")
 	}
 	var state, text string
-	// A read's outcome counts until the row is touched: Rebuild and a change of the settings
-	// ask for the file again.
-	column, since := "created_at", s.appliedAt
+	// A read queued before the row was last touched does not count: Rebuild and a change of
+	// the settings ask for the file again, also while the old read still runs.
+	since := s.appliedAt
 	if kind == jobs.KindPreviewRead {
-		column, since = "finished_at", s.updated
+		since = s.updated
 	}
-	err := s.tx.QueryRowContext(s.ctx, `SELECT state, ifnull(error, '') FROM jobs WHERE lock_key = ? AND kind = ? AND json_extract(payload_json, '$.commit') = ? AND `+column+` >= ?
+	err := s.tx.QueryRowContext(s.ctx, `SELECT state, ifnull(error, '') FROM jobs WHERE lock_key = ? AND kind = ? AND json_extract(payload_json, '$.commit') = ? AND created_at >= ?
 		ORDER BY id DESC LIMIT 1`, jobs.PreviewLockKey(s.id), kind, want, since).Scan(&state, &text)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):

@@ -534,6 +534,6 @@ test('[mocked previews] a changed login that the proxy lacks is not called open'
 	await mock(page, [preview(19, { state: 'active', addresses: ['pr-19-web-shop.preview.example.com'], login_pending: true, preview: 'shop-pr-19' })], SETTINGS);
 	await goto(page, server);
 	const card = page.getByTestId('card-previews');
-	await expect(card.getByText('A changed login has not reached the proxy yet').filter({ visible: true })).toBeVisible();
+	await expect(card.getByText('A changed login has not reached the proxy yet. Until then the old login counts, or none if there was none.').filter({ visible: true })).toBeVisible();
 	await expect(card).not.toContainText('Open to everyone who knows the address');
 });
