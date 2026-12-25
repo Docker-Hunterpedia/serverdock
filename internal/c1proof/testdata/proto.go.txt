@@ -1,0 +1,305 @@
+// Prototype handlers of plan 0045 step C1. NOT product code: internal/c1proof adds this file
+// to internal/agentops with `go build -overlay`, only into the proof's own agent binaries.
+// It has the shape of build_run and image_in (what is linked, what is buffered), not their
+// checks: C2 writes those.
+
+package agentops
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+)
+
+func (h *handlers) c1proof(table map[string]agent.Handler) {
+	table[agent.OpBuildRun] = h.c1BuildRun
+	table[agent.OpImageIn] = h.c1ImageIn
+}
+
+type c1BuildArgs struct {
+	Ref    string `json:"ref"`
+	Filler string `json:"filler"` // a static program on this machine that writes random bytes
+	MB     int    `json:"mb"`
+}
+
+// c1NoLoad is the builder's Docker: the archive goes to the hub instead of into Docker.
+type c1NoLoad struct {
+	*dockerapi.Client
+	ref string
+	w   io.Writer
+}
+
+func (d c1NoLoad) ImageLoad(_ context.Context, r io.Reader) (dockerapi.LoadedImage, error) {
+	_, err := io.Copy(d.w, r)
+	return dockerapi.LoadedImage{Names: []string{d.ref}}, err
+}
+
+func (d c1NoLoad) ImageInspect(ctx context.Context, ref string) (dockerapi.ImageInfo, error) {
+	if ref == d.ref {
+		return dockerapi.ImageInfo{ID: "sha256:" + strings.Repeat("0", 64)}, nil
+	}
+	return d.Client.ImageInspect(ctx, ref)
+}
+
+type c1Source struct{ filler, mb string }
+
+func (s c1Source) Open(context.Context) (io.ReadCloser, error) {
+	bin, err := os.ReadFile(s.filler)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, 8)
+	_, _ = rand.Read(nonce)
+	df := "FROM scratch\nCOPY filler /filler\nRUN [\"/filler\", \"" + s.mb + "\", \"" + hex.EncodeToString(nonce) + "\"]\n"
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	for _, f := range []struct {
+		name string
+		mode int64
+		body []byte
+	}{{"Dockerfile", 0o644, []byte(df)}, {"filler", 0o755, bin}} {
+		if err := tw.WriteHeader(&tar.Header{Name: f.name, Mode: f.mode, Size: int64(len(f.body))}); err != nil {
+			return nil, err
+		}
+		if _, err := tw.Write(f.body); err != nil {
+			return nil, err
+		}
+	}
+	return io.NopCloser(&b), tw.Close()
+}
+
+type c1Frames struct {
+	mu sync.Mutex
+	fw *FrameWriter
+}
+
+func (f *c1Frames) Write(p []byte) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.fw.Write(p)
+}
+
+func (h *handlers) c1BuildRun(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+	var a c1BuildArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, err
+	}
+	w, release, err := out.Data(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	frames := &c1Frames{fw: NewFrameWriter(w)}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() { // the heartbeat: a build is silent on the data stream until its end
+		defer close(stopped)
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				frames.mu.Lock()
+				_ = frames.fw.Alive()
+				frames.mu.Unlock()
+			}
+		}
+	}()
+	b := build.New(build.Config{Docker: c1NoLoad{h.Docker, a.Ref, frames}, Instance: "sd45c" + h.Instance})
+	log := build.NewLogBuffer(nil)
+	_, err = b.Run(ctx, build.Request{Tag: a.Ref, Dockerfile: "Dockerfile", Source: c1Source{a.Filler, fmt.Sprint(a.MB)}}, log, nil)
+	close(stop)
+	<-stopped
+	if err != nil {
+		_ = frames.fw.Abort()
+		return nil, opErr(agent.CodeDocker, "build: %v", err)
+	}
+	if err := frames.fw.Close(); err != nil {
+		return nil, err
+	}
+	// The result line is written first; the stream is closed only after the hub closed its side,
+	// or yamux resets it 10 s later and the panel loses the result (TestDataStreamAndABusyPanel).
+	return agent.WithAfter{Value: Empty{}, After: func() {
+		select {
+		case <-ctx.Done():
+		case <-time.After(agent.DataWriteTimeout):
+		}
+	}}, nil
+}
+
+type c1InArgs struct {
+	Ref   string `json:"ref"`
+	HoldS int    `json:"hold_s"` // silence after the load, to stand for a long unpack
+}
+
+type c1InResult struct {
+	ID      string   `json:"id"`
+	Entries []string `json:"entries"` // the first 12 characters of each entry, in order
+	Bytes   int64    `json:"bytes"`
+	SendMS  int64    `json:"send_ms"`
+	AfterMS int64    `json:"after_ms"`
+	// What BuildKit wrote, for the allow-list of C2.
+	Index    string `json:"index"`
+	Manifest string `json:"manifest"`
+}
+
+// c1Relay copies the archive as C2 would: every blob hashed while it streams, the three
+// metadata files and the small JSON blobs held, and the metadata written only after the set
+// was checked.
+func c1Relay(dst io.Writer, src io.Reader, res *c1InResult) error {
+	tr, tw := tar.NewReader(src), tar.NewWriter(dst)
+	sizes, meta, jsonBlobs := map[string]int64{}, map[string][]byte{}, map[string][]byte{}
+	var held []*tar.Header
+	for {
+		hd, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		short := hd.Name
+		if i := strings.LastIndex(short, "/"); i >= 0 && len(short) > i+13 {
+			short = short[:i+13]
+		}
+		res.Entries = append(res.Entries, fmt.Sprintf("%s %d", short, hd.Size))
+		if hd.Name == "index.json" || hd.Name == "manifest.json" || hd.Name == "oci-layout" {
+			body, err := io.ReadAll(io.LimitReader(tr, 1<<20))
+			if err != nil {
+				return err
+			}
+			meta[hd.Name], held = body, append(held, hd)
+			continue
+		}
+		if err := tw.WriteHeader(hd); err != nil {
+			return err
+		}
+		digest, isBlob := strings.CutPrefix(hd.Name, "blobs/sha256/")
+		if !isBlob || hd.Typeflag != tar.TypeReg {
+			continue
+		}
+		sum, head := sha256.New(), &bytes.Buffer{}
+		var w io.Writer = io.MultiWriter(tw, sum)
+		var first [1]byte
+		if _, err := io.ReadFull(tr, first[:]); err != nil {
+			return err
+		}
+		if first[0] == '{' && hd.Size <= 1<<20 && len(jsonBlobs) < 4 {
+			w = io.MultiWriter(tw, sum, head)
+		}
+		if _, err := io.Copy(w, io.MultiReader(bytes.NewReader(first[:]), tr)); err != nil {
+			return err
+		}
+		if hex.EncodeToString(sum.Sum(nil)) != digest {
+			return errors.New("a blob is not what its name says")
+		}
+		sizes[digest] = hd.Size
+		if head.Len() > 0 {
+			jsonBlobs[digest] = head.Bytes()
+		}
+	}
+	res.Index = string(meta["index.json"])
+	type desc struct {
+		Digest string `json:"digest"`
+		Size   int64  `json:"size"`
+	}
+	var index struct {
+		Manifests []desc `json:"manifests"`
+	}
+	if err := json.Unmarshal(meta["index.json"], &index); err != nil || len(index.Manifests) != 1 {
+		return errors.New("index.json")
+	}
+	res.Manifest = string(jsonBlobs[strings.TrimPrefix(index.Manifests[0].Digest, "sha256:")])
+	var manifest struct {
+		Config desc   `json:"config"`
+		Layers []desc `json:"layers"`
+	}
+	if err := json.Unmarshal(jsonBlobs[strings.TrimPrefix(index.Manifests[0].Digest, "sha256:")], &manifest); err != nil {
+		return errors.New("the manifest is not in the archive")
+	}
+	for _, d := range append(append([]desc{index.Manifests[0], manifest.Config}, manifest.Layers...), desc{}) {
+		if d.Digest != "" && sizes[strings.TrimPrefix(d.Digest, "sha256:")] != d.Size {
+			return errors.New("a named blob is not in the archive")
+		}
+	}
+	for _, hd := range held {
+		if err := tw.WriteHeader(hd); err != nil {
+			return err
+		}
+		if _, err := tw.Write(meta[hd.Name]); err != nil {
+			return err
+		}
+	}
+	return tw.Close()
+}
+
+type c1Count struct {
+	r io.Reader
+	n int64
+}
+
+func (c *c1Count) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+func (h *handlers) c1ImageIn(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+	var a c1InArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, err
+	}
+	in, done, release, err := out.Input(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	res := c1InResult{}
+	start := time.Now()
+	var sent time.Time
+	pr, pw := io.Pipe()
+	relayed := make(chan error, 1)
+	go func() {
+		src := &c1Count{r: NewFrameReader(in)}
+		err := c1Relay(pw, src, &res)
+		if err == nil {
+			_, err = io.Copy(io.Discard, src)
+		}
+		res.Bytes, sent = src.n, time.Now()
+		pw.CloseWithError(err)
+		relayed <- err
+	}()
+	_, lerr := h.Docker.ImageLoad(ctx, pr)
+	pr.CloseWithError(errors.New("load ended"))
+	if err := errors.Join(<-relayed, lerr); err != nil {
+		return nil, opErr(agent.CodeDocker, "load: %v", err)
+	}
+	done()
+	select {
+	case <-time.After(time.Duration(a.HoldS) * time.Second):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	info, err := h.Docker.ImageInspect(ctx, a.Ref)
+	if err != nil {
+		return nil, opErr(agent.CodeDocker, "inspect: %v", err)
+	}
+	res.ID, res.SendMS, res.AfterMS = info.ID, sent.Sub(start).Milliseconds(), time.Since(sent).Milliseconds()
+	return res, nil
+}
