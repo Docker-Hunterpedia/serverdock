@@ -110,7 +110,9 @@ jobs:
       - name: go test -race -tags integration, internal/build, checked to have run
         run: |
           set -euo pipefail
-          go test -race -tags integration,testhooks -count=1 -timeout 20m -v ./internal/build 2>&1 | grep -v '^{' | tee build.log
+          # Some of the package's tests skip without their own setup, so the whole run is not checked; the named ones are, alone.
+          go test -race -tags integration -count=1 -timeout 20m ./internal/build
+          go test -race -tags integration,testhooks -count=1 -timeout 15m -v -run '^TestReal(BuildsOfTwoAppsShareNothing|UploadsNeverShareTheirFiles|UploadsShareNoCacheWithGitBuilds|CancelledGitBuildStops|PreviewCachesAndSource|PreviewBuildsOnlyItsRefsCommit)$' ./internal/build 2>&1 | grep -v '^{' | tee build.log
           .github/scripts/pass-check.sh build.log TestRealBuildsOfTwoAppsShareNothing TestRealUploadsNeverShareTheirFiles TestRealUploadsShareNoCacheWithGitBuilds TestRealCancelledGitBuildStops TestRealPreviewCachesAndSource TestRealPreviewBuildsOnlyItsRefsCommit
       - name: start a TLS registry on the Docker bridge for the remote-agent tests
         if: ${{ !cancelled() }}
@@ -166,6 +168,7 @@ jobs:
             go test -race -tags integration -count=1 -timeout 25m -v -run '^TestPreview(OfABranch|OnAnEnrolledServer)$' ./cmd/serverdock 2>&1 | grep -v '^{' | tee preview.log
           .github/scripts/pass-check.sh preview.log TestPreviewOfABranch TestPreviewOnAnEnrolledServer
       - name: pull the pinned images
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           while read -r image digest; do
