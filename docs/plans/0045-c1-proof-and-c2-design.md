@@ -16,6 +16,7 @@ Run again (real Docker, root, the pinned BuildKit image, about 3 GB of disk):
 | 2 | **Docker fills a missing layer from another image** (29.10.1, containerd store). An archive for a new name that names another image's layer and leaves the blob out loads, and a container of it holds that image's file | Condition 2 is needed, and also **today**: `relayImage` does not check it, so a build that had taken over buildkitd could take a layer of another app's image whose digest it knows |
 | 3 | **A load that fails to unpack answers 200 with no `error`**: `{"stream":"Loaded image: …"}` and then `{"stream":"Error unpacking image …"}`. The name stays, and `image inspect` succeeds | `dockerapi.ImageLoad` reports success today (builds too; a full disk during unpacking is such a case, not tried). Needs the rule under "After the load" |
 | 4 | **A data op loses its end if the panel is busy.** The agent closes its stream after the result; yamux resets it 10 s later (`StreamCloseTimeout`) and the panel loses what it had not read, the result line included (`TestDataStreamAndABusyPanel`) | `build_run` must keep its stream until the panel closes it. The same holds for every data op, `volume_out` included (not tried there) |
+| 6 | **Docker takes a claimed layer ID's files from its store** (29.10.1 containerd store and 25.0.5): see "Who checks what" | The relay unpacks every layer and compares. Fixed on `w2/relay-checks` |
 | 5 | The builder's `buildctl` writes the archive while the panel sends it on, so **the sending counts against the build's time limit** (1800 s by default), not only against the 60 minutes. From the code (`run.go`, `bctx`), not run | C3 must end the build's own clock at the first byte of the archive |
 
 ## Measurements
@@ -67,7 +68,7 @@ The panel records the id the target reports (8), and cleans and redacts the buil
 
 Holding the metadata back is what makes "before the archive ends" simple: until the last check has passed, Docker holds content with nothing that names it.
 
-The config's `diff_ids` are not checked against the unpacked layers: that would unpack everything twice. A wrong one fails Docker's unpacking, which the answer rule catches.
+**The config's `diff_ids` must be checked too** (corrected after the first version of this text, which said Docker would catch a wrong one). Docker, on both image stores, keeps the files it already has for a claimed layer ID and never looks at the carried blob: an archive whose own layer is present and rightly named, with another image's ID in its config, gets that image's files. So every layer is unpacked (gzip, zstd) as it passes and its digest compared. The relay does this since the fix on branch `w2/relay-checks`, which also holds findings 2 and the exact-name rule; C2 builds on that function.
 
 ### Limits (agent's own, condition 10)
 
