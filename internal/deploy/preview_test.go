@@ -230,3 +230,27 @@ func previewBuildJob(st *store.Store, s *jobs.Scheduler, step jobs.PreviewStep, 
 	}
 	return out, err
 }
+
+// A build that gets no credential asks for none (security L1).
+func TestForkBuildAsksForNoGitToken(t *testing.T) {
+	for _, none := range []bool{true, false} {
+		g := newBuildRig(t)
+		sess := seedSession(t, g.svcRig, "sess-hook")
+		if _, err := g.e.gitTokenSet(context.Background(), GitTokenSetIn{Name: "ci", Host: "gitlab.example.com", Username: "u", Token: "read-token-value"}); err != nil {
+			t.Fatal(err)
+		}
+		must[any](g.svcRig, "services.create", m{"project": "p", "name": "web", "container_port": 8080,
+			"git": m{"repo_url": "https://gitlab.example.com/g/app.git", "branch": "main"}})
+		mustExec(t, g.st, `UPDATE git_sources SET credential_id = (SELECT id FROM git_credentials WHERE name = 'ci')`)
+		q, err := callAs[BuildStartOut](g.svcRig, sess, "builds.start", m{"service": "p/web", "commit": previewSHA})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.e.Preview = &PreviewHooks{BeforeBuild: func(context.Context, int64, *build.Request) error { return nil },
+			NoGitCredential: func(context.Context, int64) (bool, error) { return none, nil }}
+		_ = g.runJob(q.Job)
+		if len(g.fb.reqs) != 1 || (g.fb.reqs[0].Token == "") != none {
+			t.Fatalf("none %t: %d requests", none, len(g.fb.reqs))
+		}
+	}
+}

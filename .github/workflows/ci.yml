@@ -891,6 +891,14 @@ jobs:
           echo "PEBBLE_CERTS=$certs" >> "$GITHUB_ENV"
           echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
           echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
+      - name: a preview of a branch from its event to its removal, checked to have run (plan 0045)
+        if: ${{ !cancelled() }}
+        # Pebble (above) issues the previews' certificates; the second run uses the remote-agent rig.
+        run: |
+          set -euo pipefail
+          SD_PEBBLE_REQUIRED=1 PEBBLE_VA_NOSLEEP=1 PEBBLE_WFE_NONCEREJECT=0 \
+            go test -race -tags integration -count=1 -timeout 25m -v -run '^TestPreview(OfABranch|OnAnEnrolledServer)$' ./cmd/serverdock 2>&1 | grep -v '^{' | tee preview.log
+          .github/scripts/pass-check.sh preview.log TestPreviewOfABranch TestPreviewOnAnEnrolledServer
       - name: the M10b remote integration tests (plan 0036)
         if: ${{ !cancelled() }}
         # -v prints the PASS lines the next step checks. No test-hook variable is set here: the tests pass
@@ -1006,14 +1014,14 @@ jobs:
           go test -race -tags integration -count=1 -timeout 15m -v -run '^TestIntegration' ./internal/databases 2>&1 | grep -v '^{' | tee -a db.log
           mapfile -t names < <(grep -hoE '^func TestIntegration[A-Za-z0-9_]+' internal/localops/*_integration_test.go internal/databases/*_integration_test.go | awk '{print $2}')
           .github/scripts/pass-check.sh db.log TestIntegrationDumpScripts "${names[@]}"
-      - name: go test -race -tags integration, MongoDB, ClickHouse and PgBouncer end to end
+      - name: go test -race -tags integration, MongoDB, ClickHouse and PgBouncer end to end, and a preview's copy of data
         if: ${{ !cancelled() }}
         env:
           SD_TEST_DATABASES: "1"
         run: |
           set -euo pipefail
-          go test -race -tags integration -count=1 -timeout 20m -v -run '^TestIntegration(DocumentAndColumnDatabases|Pooler|DatabaseAccessFromOutside)$' ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee e2e.log
-          .github/scripts/pass-check.sh e2e.log TestIntegrationDocumentAndColumnDatabases TestIntegrationPooler TestIntegrationDatabaseAccessFromOutside
+          go test -race -tags integration -count=1 -timeout 20m -v -run '^TestIntegration(DocumentAndColumnDatabases|Pooler|DatabaseAccessFromOutside|PreviewDatabaseCopy|PreviewRedisCopy|PreviewMongoCopy)$' ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee e2e.log
+          .github/scripts/pass-check.sh e2e.log TestIntegrationDocumentAndColumnDatabases TestIntegrationPooler TestIntegrationDatabaseAccessFromOutside TestIntegrationPreviewDatabaseCopy TestIntegrationPreviewRedisCopy TestIntegrationPreviewMongoCopy
 
   # Major-version upgrades of databases, end to end: the built binary, both versions' real images, kill -9 at
   # every step (plan 0042, D). Its own job: it takes about half an hour, and runs as root, as some failures are

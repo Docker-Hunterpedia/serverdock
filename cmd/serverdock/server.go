@@ -1004,7 +1004,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		VolumeAlert: alertEngine.VolumeCopyFinished})
 	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
 	builds.engine.Servers = resolver
-	createEnv := deploy.RegisterServiceActions(reg, deploy.ServiceDeps{TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
+	previewKit := &deploy.PreviewKit{}
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{PreviewKit: previewKit, TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Images: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
@@ -1015,8 +1016,37 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved})
 	deploy.RegisterPreviewGuard(reg, st) // plan 0045: previews and the servers of forks
-	// Previews (plan 0045): 45-A's event and 45-B's hooks call its Settle.
-	_ = &previews.Previews{DB: st, Jobs: sched, CreateEnvironment: createEnv, Log: log}
+	// Previews (plan 0045): their event and the preview hooks call Settle.
+	previewRows := &previews.Previews{Ctx: ctx, DB: st, Jobs: sched, Kit: previewKit, Box: box, Log: log, Resolve: alertEngine.Resolve,
+		Status: builds.engine.SendPreviewStatus, Caches: builds.builder,
+		Images: docker,
+		// backupRunner is made below: it is looked at when a copy is asked for.
+		CopyData: func(ctx context.Context, source, target, id int64) error {
+			return backupRunner.CopyInto(ctx, source, target, id)
+		},
+		NewestBackup: func(ctx context.Context, source int64) (int64, error) {
+			return backupRunner.NewestReadBack(ctx, source)
+		},
+		HostMemory: func() int64 {
+			n, _ := memTotal()
+			return int64(n)
+		},
+		PanelDockerID: func(ctx context.Context) (string, error) {
+			f, err := docker.Facts(ctx)
+			return f.ID, err
+		},
+		Alert: func(key, title, detail string) {
+			alertEngine.Raise(alerts.Alert{Key: key, Kind: alerts.KindTaskFailed, Title: title, Detail: detail})
+		}}
+	previewRows.Hooks(previewHooks)
+	previews.Register(reg, previews.Deps{DB: st, Box: box, Log: log, Settle: previewRows.Settle,
+		Installation: builds.github.InstallationFor, PanelDockerID: previewRows.PanelDockerID,
+		HostMemory: func() int64 {
+			n, _ := memTotal()
+			return int64(n)
+		}})
+	// Previews that a restart or an earlier day left behind (the scheduler has not started).
+	previewRows.Boot(ctx)
 	// Templates and adoption (plan 0044): their actions.
 	templateWork := templates.NewBackground()
 	defer templateWork.Stop() // before the store's close
@@ -1035,6 +1065,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		OnTested: alertEngine.RestoreTestFinished, HoldDatabase: routes.HoldDatabase, MemAvailable: memAvailable, MemTotal: memTotal,
 		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) }}
 	backupDeps.Replacing, backupDeps.Restored = templates.Restoring(templateDeps)
+	lowest := uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot)
+	backupDeps.FreeDisk = func() (uint64, error) { return lowest(cfg.Data) }
 	backupRunner = backup.Register(reg, backupDeps)
 	// The one system invoker serves the job runner (it runs each job as the actor that
 	// queued it) and the reconciler (its two system-only actions).
@@ -1187,6 +1219,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Tags: &registry.Client{Creds: registries, AllowLoopback: cfg.AllowLoopbackRegistry}, AutoUpdate: autoHub, Backups: backupRunner, Sched: sched, Queue: sched,
 		Daily: dailyWithBuildSweep(dailyWithRestartCheck(dailyWithDNS(dailyHook(alertEngine, routes, st, domStore, dailyCerts, log), dnsSide, log), shieldDeps), builds.builder.Sweep, builds.engine.UntagLateImages, builds.engine.CleanBuiltImages), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
 	dailyHK.ServerCerts = ss.DailyServerCerts
+	restOfDaily := dailyHK.Daily
+	dailyHK.Daily = func(ctx context.Context) {
+		previewRows.Daily(ctx)
+		restOfDaily(ctx)
+	}
 	dailyHK.SiteCerts = ss.CertStatus
 	afterAutoUpdate = dailyHK.AfterAutoUpdate
 	deploy.RegisterHousekeepingActions(reg, dailyHK)

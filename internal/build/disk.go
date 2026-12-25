@@ -22,12 +22,26 @@ const (
 // a full disk: it holds what was fetched, and would keep the disk full. Never production's; a
 // fork's is removed by endFork. It runs after the builder is given back.
 func (b *Builder) dropFilledCache(ctx context.Context, project int64, log *LogBuffer) {
-	if _, err := b.RemoveCache(ctx, project); err != nil {
+	if err := b.removeCache(ctx, project); err != nil {
 		b.cfg.Log.Warn("the cache of a preview that filled the disk could not be removed", "err", err.Error())
 		log.Line("== note: the cache of this project's previews could not be removed; Clear build cache removes it")
 		return
 	}
 	log.Line("== the cache of this project's previews was removed, to give the disk back")
+}
+
+// removeCache removes the cache of one project's previews, unless a build runs.
+func (b *Builder) removeCache(ctx context.Context, project int64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.active > 0 {
+		return ErrBuildActive
+	}
+	if err := b.stopForClearLocked(ctx); err != nil {
+		return err
+	}
+	_, err := b.removeCacheVolumeLocked(ctx, b.previewVolume(project))
+	return err
 }
 
 // diskMargin is what a load leaves free on a disk: 5 % of it, at least 1 GB and at most

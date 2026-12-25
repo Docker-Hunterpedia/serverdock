@@ -271,7 +271,9 @@ func (b *Builder) acquire(ctx context.Context, set Settings, log *LogBuffer, fre
 
 // acquireCache is acquire with the cache volume the container must have.
 func (b *Builder) acquireCache(ctx context.Context, set Settings, volume string, log *LogBuffer, fresh bool) (id string, release func(stopped bool) (left bool), err error) {
-	b.mu.Lock()
+	if err := b.lockCtx(ctx); err != nil {
+		return "", nil, err
+	}
 	defer b.mu.Unlock()
 	if b.idle != nil {
 		b.idle.Stop()
@@ -304,6 +306,20 @@ func (b *Builder) acquireCache(ctx context.Context, set Settings, volume string,
 		})
 		return left
 	}, nil
+}
+
+// lockCtx takes b.mu, or gives up when ctx ends: caches are removed under it, which can
+// take minutes, and a build that waits can still be cancelled. It looks again only while
+// it waits.
+func (b *Builder) lockCtx(ctx context.Context) error {
+	for !b.mu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return nil
 }
 
 // endStoppedLocked ends the builder after a stopped build and reports whether nothing of

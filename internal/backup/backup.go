@@ -71,9 +71,12 @@ type Deps struct {
 	// OpenWrapped opens a backup's wrapped data key; nil: Box.Open. The server sets it so that a backup
 	// made before a master key re-key opens with the retired key (plan 0033 D7).
 	OpenWrapped func(aad string, wrapped []byte) ([]byte, error)
-	Ops         Ops
-	Jobs        Queue
-	Locks       *deploy.ServiceLocks // the deploy runner's per-service lock
+	// FreeDisk is the free space where a preview's copy of a database is written; nil or an
+	// error: not known, and not checked.
+	FreeDisk func() (uint64, error)
+	Ops      Ops
+	Jobs     Queue
+	Locks    *deploy.ServiceLocks // the deploy runner's per-service lock
 	// S3Dial is the netpolicy-checked dialer (the same one the agent's ops use),
 	// for backups.target_test and deleting pruned objects. Nil: S3 is unavailable.
 	S3Dial func(allowPrivate bool) stream.DialFunc // also SFTP's

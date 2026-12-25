@@ -495,6 +495,14 @@ func (e *Engine) takeSlot(now time.Time, loud bool) bool {
 
 // raise runs on the worker: record, dedupe, cap, send.
 func (e *Engine) raise(ctx context.Context, a Alert) {
+	// A preview's app raises no alert (plan 0045); only a removal that fails does, and that
+	// one names no service.
+	if a.Service > 0 {
+		var preview bool
+		if err := e.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services s JOIN previews v ON v.project_id = s.project_id WHERE s.id = ?)`, a.Service).Scan(&preview); err == nil && preview {
+			return
+		}
+	}
 	now := e.now()
 	e.loadOpen(ctx)
 	var lastSent sql.NullInt64

@@ -144,7 +144,8 @@ func TestManifestFlowSealsTheSecrets(t *testing.T) {
 	ctx := context.Background()
 	m := NewManifest("panel.example.com", "abc")
 	if m.HookAttributes["url"] != "https://panel.example.com/api/v1/hooks/github" || m.DefaultPermissions["contents"] != "read" ||
-		m.DefaultPermissions["statuses"] != "write" || len(m.DefaultPermissions) != 3 || len(m.DefaultEvents) != 1 || m.DefaultEvents[0] != "push" || m.Public {
+		m.DefaultPermissions["statuses"] != "write" || m.DefaultPermissions["pull_requests"] != "read" || len(m.DefaultPermissions) != 4 ||
+		strings.Join(m.DefaultEvents, " ") != "push pull_request" || m.Public {
 		t.Fatalf("%+v", m)
 	}
 	state, err := a.BeginManifest(ctx)

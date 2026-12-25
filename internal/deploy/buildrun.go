@@ -225,7 +225,14 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		}
 		req = build.Request{Repo: repoURL, Ref: g.branch, Commit: b.commit, Dockerfile: g.dockerfile, ContextDir: g.contextDir, Folder: g.folder, Tag: build.ImageTag(b.service, b.number)}
 		b.folder = g.folder
+		var noToken bool
+		if p := e.Preview; p != nil && p.NoGitCredential != nil {
+			if noToken, err = p.NoGitCredential(ctx, b.service); err != nil {
+				return fail(build.CodeBuild, "the preview of this build could not be read")
+			}
+		}
 		switch {
+		case noToken:
 		case g.kind == "github":
 			if e.GitHub == nil {
 				return fail(build.CodeBuild, "the GitHub App is not available on this server")
@@ -585,6 +592,30 @@ func (e *BuildEngine) sendProviderStatus(buildID int64, state, desc string) {
 			return err
 		})
 	})
+}
+
+// SendPreviewStatus posts one preview's commit status (plan 0045, B6): through the GitHub
+// App of installation, otherwise with the stored token credential, which is read here, used
+// once and sent only to the host it is stored for.
+func (e *BuildEngine) SendPreviewStatus(ctx context.Context, credential, installation int64, st commitstatus.Status) error {
+	if st.Provider == "github" {
+		if e.GitHub == nil || installation == 0 {
+			return errors.New("no GitHub App to send statuses with")
+		}
+		return e.GitHub.SetNamedStatus(ctx, installation, st.Repo, st.SHA, st.Context, st.State, st.Description, st.URL)
+	}
+	if e.Statuses == nil {
+		return errors.New("statuses are not wired on this server")
+	}
+	var host string
+	if err := e.DB.R.QueryRowContext(ctx, `SELECT host FROM git_credentials WHERE id = ?`, credential).Scan(&host); err != nil || host != st.Host {
+		return errors.New("no stored status token for this host")
+	}
+	var err error
+	if _, st.Token, err = e.gitToken(ctx, credential); err != nil {
+		return errors.New("the status token could not be read")
+	}
+	return e.Statuses.Send(ctx, st)
 }
 
 // DeployDone is called (from the scheduler's done hook) when a deploy job ends: if

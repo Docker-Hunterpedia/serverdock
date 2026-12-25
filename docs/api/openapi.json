@@ -3409,6 +3409,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -9312,6 +9316,10 @@
                 "description": "why the proxy leaves this name out",
                 "type": "string"
               },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
+              },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                 "type": "string"
@@ -10251,6 +10259,10 @@
                 "description": "why the proxy leaves this name out",
                 "type": "string"
               },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
+              },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                 "type": "string"
@@ -10645,6 +10657,10 @@
                   "description": "why the proxy leaves this name out",
                   "type": "string"
                 },
+                "serves_names": {
+                  "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                  "type": "integer"
+                },
                 "service": {
                   "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                   "type": "string"
@@ -10911,6 +10927,10 @@
               "route_error": {
                 "description": "why the proxy leaves this name out",
                 "type": "string"
+              },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -11302,6 +11322,10 @@
                 "description": "why the proxy leaves this name out",
                 "type": "string"
               },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
+              },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                 "type": "string"
@@ -11687,6 +11711,10 @@
               "route_error": {
                 "description": "why the proxy leaves this name out",
                 "type": "string"
+              },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -12084,6 +12112,10 @@
                 "description": "why the proxy leaves this name out",
                 "type": "string"
               },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
+              },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                 "type": "string"
@@ -12473,6 +12505,10 @@
               "route_error": {
                 "description": "why the proxy leaves this name out",
                 "type": "string"
+              },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -12877,6 +12913,10 @@
                 "description": "why the proxy leaves this name out",
                 "type": "string"
               },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
+              },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                 "type": "string"
@@ -13262,6 +13302,10 @@
               "route_error": {
                 "description": "why the proxy leaves this name out",
                 "type": "string"
+              },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -13653,6 +13697,10 @@
               "route_error": {
                 "description": "why the proxy leaves this name out",
                 "type": "string"
+              },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -19013,6 +19061,1003 @@
         ],
         "type": "object"
       },
+      "PreviewsApproveInput": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "sha": {
+            "description": "the commit that was looked at; refused when it is no longer the newest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "number",
+          "sha"
+        ],
+        "type": "object"
+      },
+      "PreviewsApproveOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "addresses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "applied_commit": {
+            "description": "the commit the preview's settings were made from",
+            "type": "string"
+          },
+          "approved_commit": {
+            "type": "string"
+          },
+          "behind_login": {
+            "type": "boolean"
+          },
+          "branch": {
+            "description": "written by whoever opened the pull request",
+            "type": "string"
+          },
+          "closed_at": {
+            "type": "string"
+          },
+          "commit": {
+            "description": "the newest commit",
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "fork": {
+            "description": "from a fork or a bot: each commit needs an approval",
+            "type": "boolean"
+          },
+          "needs_approval": {
+            "type": "boolean"
+          },
+          "number": {
+            "description": "the pull or merge request",
+            "type": "integer"
+          },
+          "preview": {
+            "description": "the preview's own project",
+            "type": "string"
+          },
+          "project": {
+            "description": "the project that is copied",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "server": {
+            "description": "the server the preview is on, or will be made on; empty: this one",
+            "type": "string"
+          },
+          "state": {
+            "description": "waiting, limit, creating, active, failed, removing or closed",
+            "type": "string"
+          },
+          "status_error": {
+            "description": "why the last commit status could not be sent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "number",
+          "state",
+          "fork",
+          "branch",
+          "commit",
+          "needs_approval",
+          "addresses",
+          "behind_login",
+          "expires_at",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "PreviewsHookResetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "type": "object"
+      },
+      "PreviewsHookResetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "secret": {
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "project",
+          "path",
+          "secret"
+        ],
+        "type": "object"
+      },
+      "PreviewsListInput": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PreviewsListOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "previews": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "addresses": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "applied_commit": {
+                  "description": "the commit the preview's settings were made from",
+                  "type": "string"
+                },
+                "approved_commit": {
+                  "type": "string"
+                },
+                "behind_login": {
+                  "type": "boolean"
+                },
+                "branch": {
+                  "description": "written by whoever opened the pull request",
+                  "type": "string"
+                },
+                "closed_at": {
+                  "type": "string"
+                },
+                "commit": {
+                  "description": "the newest commit",
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "expires_at": {
+                  "type": "string"
+                },
+                "fork": {
+                  "description": "from a fork or a bot: each commit needs an approval",
+                  "type": "boolean"
+                },
+                "needs_approval": {
+                  "type": "boolean"
+                },
+                "number": {
+                  "description": "the pull or merge request",
+                  "type": "integer"
+                },
+                "preview": {
+                  "description": "the preview's own project",
+                  "type": "string"
+                },
+                "project": {
+                  "description": "the project that is copied",
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "reason_code": {
+                  "type": "string"
+                },
+                "server": {
+                  "description": "the server the preview is on, or will be made on; empty: this one",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "waiting, limit, creating, active, failed, removing or closed",
+                  "type": "string"
+                },
+                "status_error": {
+                  "description": "why the last commit status could not be sent",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "project",
+                "number",
+                "state",
+                "fork",
+                "branch",
+                "commit",
+                "needs_approval",
+                "addresses",
+                "behind_login",
+                "expires_at",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "previews"
+        ],
+        "type": "object"
+      },
+      "PreviewsRebuildInput": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "number"
+        ],
+        "type": "object"
+      },
+      "PreviewsRebuildOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "addresses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "applied_commit": {
+            "description": "the commit the preview's settings were made from",
+            "type": "string"
+          },
+          "approved_commit": {
+            "type": "string"
+          },
+          "behind_login": {
+            "type": "boolean"
+          },
+          "branch": {
+            "description": "written by whoever opened the pull request",
+            "type": "string"
+          },
+          "closed_at": {
+            "type": "string"
+          },
+          "commit": {
+            "description": "the newest commit",
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "fork": {
+            "description": "from a fork or a bot: each commit needs an approval",
+            "type": "boolean"
+          },
+          "needs_approval": {
+            "type": "boolean"
+          },
+          "number": {
+            "description": "the pull or merge request",
+            "type": "integer"
+          },
+          "preview": {
+            "description": "the preview's own project",
+            "type": "string"
+          },
+          "project": {
+            "description": "the project that is copied",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "server": {
+            "description": "the server the preview is on, or will be made on; empty: this one",
+            "type": "string"
+          },
+          "state": {
+            "description": "waiting, limit, creating, active, failed, removing or closed",
+            "type": "string"
+          },
+          "status_error": {
+            "description": "why the last commit status could not be sent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "number",
+          "state",
+          "fork",
+          "branch",
+          "commit",
+          "needs_approval",
+          "addresses",
+          "behind_login",
+          "expires_at",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "PreviewsRemoveInput": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "number"
+        ],
+        "type": "object"
+      },
+      "PreviewsRemoveOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "addresses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "applied_commit": {
+            "description": "the commit the preview's settings were made from",
+            "type": "string"
+          },
+          "approved_commit": {
+            "type": "string"
+          },
+          "behind_login": {
+            "type": "boolean"
+          },
+          "branch": {
+            "description": "written by whoever opened the pull request",
+            "type": "string"
+          },
+          "closed_at": {
+            "type": "string"
+          },
+          "commit": {
+            "description": "the newest commit",
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "fork": {
+            "description": "from a fork or a bot: each commit needs an approval",
+            "type": "boolean"
+          },
+          "needs_approval": {
+            "type": "boolean"
+          },
+          "number": {
+            "description": "the pull or merge request",
+            "type": "integer"
+          },
+          "preview": {
+            "description": "the preview's own project",
+            "type": "string"
+          },
+          "project": {
+            "description": "the project that is copied",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "server": {
+            "description": "the server the preview is on, or will be made on; empty: this one",
+            "type": "string"
+          },
+          "state": {
+            "description": "waiting, limit, creating, active, failed, removing or closed",
+            "type": "string"
+          },
+          "status_error": {
+            "description": "why the last commit status could not be sent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "number",
+          "state",
+          "fork",
+          "branch",
+          "commit",
+          "needs_approval",
+          "addresses",
+          "behind_login",
+          "expires_at",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "PreviewsSettingsGetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "type": "object"
+      },
+      "PreviewsSettingsGetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "base_domain": {
+            "type": "string"
+          },
+          "compose_path": {
+            "type": "string"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "cpus_milli": {
+            "type": "integer"
+          },
+          "credential": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "forks": {
+            "type": "boolean"
+          },
+          "hook": {
+            "additionalProperties": false,
+            "properties": {
+              "has_secret": {
+                "type": "boolean"
+              },
+              "last_used_at": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "has_secret"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "login_user": {
+            "type": "string"
+          },
+          "max_age_days": {
+            "type": "integer"
+          },
+          "max_open": {
+            "type": "integer"
+          },
+          "memory_mb": {
+            "type": "integer"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "open_previews": {
+            "type": "integer"
+          },
+          "preview_memory_mb": {
+            "description": "what one preview may use in all: every container's limit added up, with the floor of each database",
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "seed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "server": {
+            "type": "string"
+          },
+          "server_memory_bytes": {
+            "description": "the memory of the server previews run on, when known",
+            "type": "integer"
+          },
+          "services": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "database": {
+                  "description": "the engine of a database service",
+                  "type": "string"
+                },
+                "files": {
+                  "description": "config files, which are not copied",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "has_address": {
+                  "type": "boolean"
+                },
+                "has_login": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "variables": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "variables",
+                "files",
+                "has_address",
+                "has_login"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "shared_site_ok": {
+            "type": "boolean"
+          },
+          "status_credential": {
+            "type": "string"
+          },
+          "use_wildcard": {
+            "type": "boolean"
+          },
+          "variables": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "build": {
+                  "type": "boolean"
+                },
+                "lost": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "type": "boolean"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "name",
+                "secret",
+                "build"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "waiting_full": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project",
+          "configured",
+          "enabled",
+          "use_wildcard",
+          "shared_site_ok",
+          "forks",
+          "max_open",
+          "max_age_days",
+          "memory_mb",
+          "cpus_milli",
+          "variables",
+          "seed",
+          "services",
+          "open_previews",
+          "waiting_full"
+        ],
+        "type": "object"
+      },
+      "PreviewsSettingsSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "base_domain": {
+            "description": "preview.example.com",
+            "type": "string"
+          },
+          "compose_path": {
+            "type": "string"
+          },
+          "cpus_milli": {
+            "description": "the most a container may use, 50 to 64000 (default 500)",
+            "type": "integer"
+          },
+          "credential": {
+            "description": "gitlab, gitea: the stored git token that fetches; never used for a fork",
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "forks": {
+            "description": "previews of pull requests from forks and bots, each approved by an admin",
+            "type": "boolean"
+          },
+          "login_password": {
+            "description": "empty keeps the stored password of the same user",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "login_user": {
+            "description": "the site login of previews whose service has none",
+            "type": "string"
+          },
+          "max_age_days": {
+            "description": "1 to 90 days after the last push (default 7)",
+            "type": "integer"
+          },
+          "max_open": {
+            "description": "1 to 20 (default 3)",
+            "type": "integer"
+          },
+          "memory_mb": {
+            "description": "the most a container may use, 64 to 65536 (default 512); a database gets at least what its engine needs (MySQL and MongoDB 1024)",
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "provider": {
+            "description": "github, gitlab or gitea (also Forgejo)",
+            "type": "string"
+          },
+          "repository": {
+            "description": "https://host/owner/repo; with github also owner/name",
+            "type": "string"
+          },
+          "seed": {
+            "description": "database services that start with the newest backup that was read back",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "server": {
+            "description": "the enrolled server previews run on; empty: the panel's server",
+            "type": "string"
+          },
+          "shared_site_ok": {
+            "description": "accept that code of a preview can read and set cookies of the panel or an app under the same domain; not with forks",
+            "type": "boolean"
+          },
+          "status_credential": {
+            "description": "gitlab, gitea: another stored git token, which sends commit statuses",
+            "type": "string"
+          },
+          "use_wildcard": {
+            "description": "serve the names with the stored wildcard certificate *.\u003cbase_domain\u003e",
+            "type": "boolean"
+          },
+          "variables": {
+            "description": "the complete list: what is not listed is not set",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "build": {
+                  "description": "a secret reaches a build only when this is true",
+                  "type": "boolean"
+                },
+                "keep": {
+                  "description": "keep the stored value of this service and name (with no value)",
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "description": "a secret is never returned and never given to a fork; at least 8 bytes",
+                  "type": "boolean"
+                },
+                "service": {
+                  "description": "the service of this project that gets it in a preview",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "may hold {{db.NAME}} for a variable of the preview's own database service db; empty: not set",
+                  "format": "password",
+                  "type": "string",
+                  "writeOnly": true
+                }
+              },
+              "required": [
+                "service",
+                "name",
+                "secret"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "project",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "PreviewsSettingsSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "base_domain": {
+            "type": "string"
+          },
+          "compose_path": {
+            "type": "string"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "cpus_milli": {
+            "type": "integer"
+          },
+          "credential": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "forks": {
+            "type": "boolean"
+          },
+          "hook": {
+            "additionalProperties": false,
+            "properties": {
+              "has_secret": {
+                "type": "boolean"
+              },
+              "last_used_at": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "has_secret"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "hook_secret": {
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "login_user": {
+            "type": "string"
+          },
+          "max_age_days": {
+            "type": "integer"
+          },
+          "max_open": {
+            "type": "integer"
+          },
+          "memory_mb": {
+            "type": "integer"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "open_previews": {
+            "type": "integer"
+          },
+          "preview_memory_mb": {
+            "description": "what one preview may use in all: every container's limit added up, with the floor of each database",
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "seed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "server": {
+            "type": "string"
+          },
+          "server_memory_bytes": {
+            "description": "the memory of the server previews run on, when known",
+            "type": "integer"
+          },
+          "services": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "database": {
+                  "description": "the engine of a database service",
+                  "type": "string"
+                },
+                "files": {
+                  "description": "config files, which are not copied",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "has_address": {
+                  "type": "boolean"
+                },
+                "has_login": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "variables": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "variables",
+                "files",
+                "has_address",
+                "has_login"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "shared_site_ok": {
+            "type": "boolean"
+          },
+          "status_credential": {
+            "type": "string"
+          },
+          "use_wildcard": {
+            "type": "boolean"
+          },
+          "variables": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "build": {
+                  "type": "boolean"
+                },
+                "lost": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "type": "boolean"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "name",
+                "secret",
+                "build"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "waiting_full": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project",
+          "configured",
+          "enabled",
+          "use_wildcard",
+          "shared_site_ok",
+          "forks",
+          "max_open",
+          "max_age_days",
+          "memory_mb",
+          "cpus_milli",
+          "variables",
+          "seed",
+          "services",
+          "open_previews",
+          "waiting_full"
+        ],
+        "type": "object"
+      },
       "ProjectsCloneInput": {
         "additionalProperties": false,
         "properties": {
@@ -22202,6 +23247,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -23855,6 +24904,10 @@
                   "description": "why the proxy leaves this name out",
                   "type": "string"
                 },
+                "serves_names": {
+                  "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                  "type": "integer"
+                },
                 "service": {
                   "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                   "type": "string"
@@ -24963,6 +26016,10 @@
                       "route_error": {
                         "description": "why the proxy leaves this name out",
                         "type": "string"
+                      },
+                      "serves_names": {
+                        "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                        "type": "integer"
                       },
                       "service": {
                         "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -26500,6 +27557,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -27975,6 +29036,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -29364,6 +30429,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -30618,6 +31687,10 @@
                     "route_error": {
                       "description": "why the proxy leaves this name out",
                       "type": "string"
+                    },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
                     },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -32114,6 +33187,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -33326,6 +34403,10 @@
                     "route_error": {
                       "description": "why the proxy leaves this name out",
                       "type": "string"
+                    },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
                     },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -34680,6 +35761,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -35950,6 +37035,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -37156,6 +38245,10 @@
                     "route_error": {
                       "description": "why the proxy leaves this name out",
                       "type": "string"
+                    },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
                     },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -38372,6 +39465,10 @@
                     "route_error": {
                       "description": "why the proxy leaves this name out",
                       "type": "string"
+                    },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
                     },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -39608,6 +40705,10 @@
                     "route_error": {
                       "description": "why the proxy leaves this name out",
                       "type": "string"
+                    },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
                     },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -40968,6 +42069,10 @@
                     "route_error": {
                       "description": "why the proxy leaves this name out",
                       "type": "string"
+                    },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
                     },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -77252,6 +78357,1277 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/previews.approve": {
+      "post": {
+        "operationId": "previews.approve",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewsApproveInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PreviewsApproveOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Allow one commit of a fork's or bot's pull request to be built and run. Needs fresh two-factor confirmation.",
+        "tags": [
+          "previews"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/previews.hook_reset": {
+      "post": {
+        "operationId": "previews.hook_reset",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewsHookResetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PreviewsHookResetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Replace the secret of a project's preview webhook. The old one stops working at once.",
+        "tags": [
+          "previews"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/previews.list": {
+      "post": {
+        "operationId": "previews.list",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewsListInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PreviewsListOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The previews of pull requests: number, state, fork, commit and address.",
+        "tags": [
+          "previews"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/previews.rebuild": {
+      "post": {
+        "operationId": "previews.rebuild",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewsRebuildInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PreviewsRebuildOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Build and deploy a preview's commit again.",
+        "tags": [
+          "previews"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/previews.remove": {
+      "post": {
+        "operationId": "previews.remove",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "the exact target of the action",
+            "in": "header",
+            "name": "SD-Confirm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewsRemoveInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PreviewsRemoveOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Remove a preview with its services and volumes.",
+        "tags": [
+          "previews"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "destructive",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/previews.settings_get": {
+      "post": {
+        "operationId": "previews.settings_get",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewsSettingsGetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PreviewsSettingsGetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The preview settings of a project: names of variables, never their values.",
+        "tags": [
+          "previews"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/previews.settings_set": {
+      "post": {
+        "operationId": "previews.settings_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewsSettingsSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PreviewsSettingsSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Set up previews of a project's pull requests, or switch them off. A preview runs the code of a branch: needs fresh two-factor confirmation.",
+        "tags": [
+          "previews"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/projects.clone": {

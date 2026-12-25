@@ -137,6 +137,7 @@ CREATE TABLE previews (
 	applied_sha    TEXT,                             -- the commit the preview's settings were made from
 	applied_at     TEXT,
 	seeded_at      TEXT,                             -- the data of all chosen databases is in place; once per project
+	seed_from      TEXT,                             -- the backup each database's copy began with
 	retries        INTEGER NOT NULL DEFAULT 0 CHECK (retries BETWEEN 0 AND 2),  -- starts of ServerDock after which cut steps ran again, per commit
 	-- Where statuses go, frozen: changed settings cannot send them elsewhere.
 	provider            TEXT NOT NULL CHECK (provider IN ('github', 'gitlab', 'gitea')),
@@ -144,6 +145,7 @@ CREATE TABLE previews (
 	status_repo         TEXT NOT NULL,
 	status_installation INTEGER,
 	status_sent         TEXT,                        -- "<sha>:<state>", the last one accepted
+	status_error        TEXT CHECK (status_error IS NULL OR length(status_error) <= 512),  -- why the last status could not be sent
 	expires_at     TEXT NOT NULL,                    -- the last push plus max_age_days
 	created_at     TEXT NOT NULL,
 	updated_at     TEXT NOT NULL,
@@ -261,12 +263,14 @@ GitHub's arrive at the App's address, the others at the preview webhook of the p
 | Gitea [6][7][8] | `X-Gitea-Event: pull_request` | `opened`, `reopened`, `synchronized` | `closed` | `head.repo` missing or `repo_id` differs |
 | Forgejo | as Gitea; **not confirmed** | | | |
 
-- **A bot's pull request counts as a fork.** GitHub says so (`user.type` is `Bot` [15]). GitLab names no such field [5], so there and on Gitea the rule is: a branch under `dependabot/` or `renovate/`, or an author whose name ends in `bot`. The form says that a bot with an ordinary name is not recognised.
+- **A bot's pull request counts as a fork.** GitHub says so (`user.type` is `Bot` [15]). GitLab names no such field [5], so there and on Gitea the rule is: a branch under `dependabot/` or `renovate/`, or an author whose name ends in `bot` or is that of a GitLab access token's user (`project_<id>_bot…`, `group_<id>_bot…`). The form says that a bot with an ordinary name is not recognised.
 - **"Not a fork" is never believed.** Such a commit is fetched from `refs/heads/<branch>` of the project's own repository, with the commit as checksum. If the branch is not there or has moved, nothing is built.
 - **A fork's commit** is fetched from `refs/pull/<n>/head` (GitHub, Gitea) or `refs/merge-requests/<n>/head` (GitLab [10]), also with the checksum. BuildKit takes `?ref=…&checksum=…` [11] and compares after the fetch [12]. Commits must have 40 characters.
 - **Order** follows the provider's own time (`updated_at`), stored as `event_at` in the fixed width of 0004 before anything is compared, since GitLab writes times differently: an older event is ignored, and at the same time a close wins. A preview closed at the provider comes back only by a reopen. One that ended by age also comes back with a new commit or Rebuild; one removed by the button only by a reopen or Rebuild.
-- **Quota and writes:** proof first, then the body. `pull_request` has its own quota (5,000 per 72 h), so it can never use up the one for pushes. **Nothing is written** for an action that is not in the table, or for a fork while forks are off and no row exists. At most 20 rows per project wait; the page says when more were left out.
-- GitHub events match by installation **and** repository, as `Push` does.
+- **Quota and writes:** proof first, then the body. `pull_request` has its own quota (5,000 per 72 h), so it can never use up the one for pushes, and forks have a quota apart from the own branches'. **Nothing is written**, not even to the audit log, for an action that is not in the table, for what the settings refuse (previews or forks off) or for a delivery already received. A close of an open preview still counts when they are off. Forks switched off later: a fork's row does not start again, and a row of an own branch never takes a fork's event. At most 20 rows per project wait; the page says when more were left out.
+- GitHub events match by installation **and** repository, as `Push` does. The event carries the repository (and installation) its proof was for, and is compared with the settings again in the write's transaction. A time more than an hour ahead is refused.
+- Another repository or provider gets a new webhook secret: whoever runs the old host knows the old one.
+- **Follow-up, not in this plan:** accept GitLab's signing token (HMAC with `webhook-id` and `webhook-signature`) as an option for the push and the preview webhook together. Once one is stored, a missing or wrong signature is refused and the plain token never used instead. Until then the form asks for an `https` address with certificate checks on, because the token travels in every delivery.
 - `previews.event` writes the delivery id and the row in **one** transaction and then calls `settle`. No later step reads the payload.
 
 **The GitHub App** asks for `pull_requests: read` and the event `pull_request` from now on. Owners of existing apps have to change them on GitHub [13], and each installation has to accept [14]. The page explains both steps and says "No pull request event has arrived yet" until one has.
@@ -292,6 +296,9 @@ event ──► waiting (fork) ──approve──► creating ──► active 
 
 | Condition for 45-B (security review of 45-S) |
 |---|
+| `settle` queues nothing for a fork's row while `forks = 0` or `enabled = 0`; a row in `creating` says why |
+| An approver or enabler who was deleted (`approved_by`, `enabled_by` NULL) counts as no longer an admin |
+| `settle` asks whether an adoption holds the project before it copies it or its data |
 | `settle` sets `previews.project_id` in the transaction that creates the project, and never adopts an existing project named `…-pr-N` |
 | `BeforeBuild` clears `req.Username` and `req.Token` for a fork, and `[build] secrets` stops a fork's build (they are added after the hook: wrap `req.Config.Use`). Better: the GitHub token is not requested for a fork at all |
 | The login is checked again right before the seed; `settle` writes `auto_deploy = 0` |
@@ -302,7 +309,7 @@ event ──► waiting (fork) ──approve──► creating ──► active 
 It compares row, services and jobs, **in one write transaction**, queues what is missing and sets the state. It can run at any time and any number of times.
 
 0. **`closed`:** nothing. **Settings row gone:** set `removing`, `base_gone`. **`limit`:** nothing, until an event or Rebuild sets `creating`.
-1. **`removing`:** queue a delete for each service that has none queued or running, databases last. When the last service is gone, clear `applied_*`, `read_sha`, `compose_file`, `seeded_at` and `retries`, and set `closed`. **A reopen during `removing`** is only noted in `reason_code`; after the last delete the row becomes `creating` (a fork: `waiting`, unless that commit is approved) instead of `closed`.
+1. **`removing`:** queue a delete for each service that has none queued or running, databases last. When the last service is gone, clear `applied_*`, `read_sha`, `compose_file`, `seeded_at` and `retries`, and set `closed`. **A reopen during `removing`** is only noted in `reason_code`. The last delete also clears `approved_sha`, `approved_by` and `approved_at`: **an approval ends with its preview**. After it the row becomes `creating` (a fork: always `waiting`) instead of `closed`. A fork's preview that is reopened or rebuilt after it was closed waits for an approval too.
 2. **Which commit:** a fork's `approved_sha`, otherwise `head_sha`. None approved: `waiting`, and nothing more happens. A newer commit that waits shows as `waiting` but does not stop the approved one.
 3. **Not applied yet:** count the limits. With a Compose file, queue `preview_read` unless `read_sha` is that commit. Then make or change the project and set `applied_sha` and `applied_at`.
 4. **Databases** that are not live: queue their deploys. Then one `preview_seed` for all chosen databases, if `seeded_at` is empty. If one of them fails, `seeded_at` stays empty.
@@ -310,6 +317,10 @@ It compares row, services and jobs, **in one write transaction**, queues what is
 6. Everything live at that commit: `active`. A step that failed: `failed`, with its reason.
 
 - **What keeps it from looping.** A service with any queued or running job is left alone. A step of this commit that ended after `applied_at` in any way but `interrupted` or `superseded` is not repeated; the newest try counts. A step that ended `superseded` counts as not done. The same holds for the newest `preview_read` of a commit. A delete that failed is tried again at boot, daily or by the button, not from `OnDone`.
+- **Only one read or copy of data runs at a time** for a preview: `settle` waits for its end before it queues another.
+- **With B7, the seed job writes `seeded_at` itself** at its good end, only while `project_id` is still the project it filled.
+- **After the base project is deleted**, its previews run until the next daily run or start: no job end leads to them.
+- A service added to the project later does not reach a preview that exists, also not with Rebuild.
 - **Rebuild** clears `applied_sha`, `applied_at` and `retries`, and queues a failed `preview_read` anew. A new commit (for a fork, its approval) sets `retries` to 0.
 - **Every preview job carries the preview's id and the commit in its payload**, also the deploy that follows a build. `OnDone` uses that id, because after the last delete there is no service or project to look up, and `preview_read` never had one.
 - **Called** after an event or a button; from the scheduler's `OnDone` for every preview job; after a queued preview job was cancelled, since `OnDone` never runs for it; once at boot, after the boot pass, **for every row that is not `closed`**; and daily.
@@ -362,7 +373,7 @@ A service gets one when its original has a domain: `pr-12-web-shop` plus `base_d
 
 **Cookies.** A site can set and read cookies for every name under the same registrable domain (`example.com`, `example.co.uk`). If `base_domain` shares it with the panel or any app:
 
-- **with forks: refused.** Checked on save and at each approval. The other way round, `domains.add` and `panel.set_domain` refuse a name under that registrable domain while a fork's preview runs there: "Remove the preview of pull request 12 first";
+- **with forks: refused.** Checked on save and at each approval. A wildcard of `base_domain` counts too: it belongs to an app, so forks and `use_wildcard` cannot be had together, and own branches with a wildcard need the tick. The other way round, `domains.add` and `panel.set_domain` refuse a name under that registrable domain while a fork's preview runs there: "Remove the preview of pull request 12 first";
 - **own branches only:** a separate tick (`shared_site_ok`): "Code in a preview can read and set cookies of shop.example.com. Use a domain of its own to avoid this."
 
 The registrable domain comes from `golang.org/x/net/publicsuffix`, part of a module that is already used.
@@ -393,6 +404,7 @@ The registrable domain comes from `golang.org/x/net/publicsuffix`, part of a mod
 - **Empty** is the default; the app's command before a deploy (0037) creates the tables.
 - **"Start with the newest backup that was read back"**, per database, on the panel's server only. The dialog says: "Everyone who can push a branch can read this data. The app may write to real customers, for example by e-mail."
 - **It needs a password.** Saving is refused unless every service with an address has a site login or the preview login is set, and it is checked again when the project is made.
+- **A preview's database gets at least what its engine needs**, whatever the previews' limit: MySQL and MongoDB 1024 MB, Redis what its data needs, the others a restore test's value. The settings show what one preview may use in all; a server with less than that plus 400 MB gets no copy, with that reason.
 - `preview_seed` uses 0042's `backup/restore.go` with another container as target. It first needs free disk of three times the backup's size. **No such backup fails the preview by name; it never becomes an empty database without a word.**
 - After it, the preview's own password must work and the old one must not.
 - Once per preview, not on every commit. "Start again with fresh data" is remove and rebuild.
@@ -500,7 +512,7 @@ One call, `deploy.BuildRecorded(app A, commit, new app N, next)`: **build this r
 
 - **Memory and settings stay as they are** (1024 MB). New is only `OomScoreAdj` 1000, so that when the server runs out of memory the kernel takes the build and not an app. C5 checks that the `RUN` steps inherit it.
 - The message of an out-of-memory build names the two ways out: a builder server, GitHub Actions.
-- **Caches are kept apart.** Production keeps its volume. Each project's previews get one (2 GB, or the build cache size of Settings when that is smaller), deleted when previews are removed from it, and at most two of them are kept: the one made first goes. The daily job removes those of projects with no open preview (45-B). A fork's build gets a fresh volume and container, both removed at the end. One BuildKit container runs at a time; changing over replaces it. `Sweep`, "Clear build cache" and the disk page cover all of them by label.
+- **Caches are kept apart.** Production keeps its volume. Each project's previews get one (2 GB, or the build cache size of Settings when that is smaller), and at most two of them are kept: the one made first goes. The daily job, and nothing sooner, removes those of projects with no open preview (45-B); a build that waits meanwhile can be cancelled. A fork's build gets a fresh volume and container, both removed at the end. One BuildKit container runs at a time; changing over replaces it. `Sweep`, "Clear build cache" and the disk page cover all of them by label.
 - **The source of a preview is fetched in a run of its own**, with our constant Dockerfile and the repository as a named context, and exported into a fresh folder of the BuildKit container: at most 1 GB, deleted on every way out and by `Sweep`. The build then uses that folder and gets no token. Railpack uses the same run.
 
 ### A wrong processor at deploy time
@@ -601,7 +613,7 @@ ServerDock is killed with `SIGKILL` against real Docker, and started again. **In
 | 2 | row stored / `settle`, for a new preview and for a new commit of an `active` one | The preview is made or changed | `TestSettleAtBoot` |
 | 3 | during `preview_read` | Read again; no project yet | `TestReadInterrupted` |
 | 4 | project made / jobs queued | Cannot happen: one transaction | `TestSettleQueuesWithProject` |
-| 5 | during the seed | The preview's volume is emptied and the seed starts again; the backup is unchanged | `TestSeedCrashStartsClean` |
+| 5 | during the seed | The seed starts again and loads **the same** backup (its id is recorded before anything is loaded) over what is there: PostgreSQL in one transaction, MySQL table by table, MongoDB after a drop, Redis by replacing its file. When that backup is gone, nothing is loaded and the preview fails: removing it empties the volumes. The backup is unchanged | `TestSeedLoadsTheSameBackup`, `TestIntegrationPreviewDatabaseCopy` |
 | 6 | during a build, or built / deploy queued | The step that was cut runs again; after the second time `failed` | `TestSettleRetriesAreBounded` |
 | 7 | between two deploys | Only what is missing is deployed | `TestSettleQueuesWhatIsMissing` |
 | 8 | new fork commit during the build of the old one | The approved one may finish; the new one never starts | `TestForkBuildNeedsItsOwnApproval` |
@@ -714,6 +726,8 @@ Each is one session and ends with its tests green.
 
 **45-B**
 - **B1 (proof)** Fetch `refs/pull/N/head` with a checksum without a credential on GitHub and a Gitea container, and `refs/heads/x` of a private repository. Send a status on a fork's commit. If one fails, that provider's forks are refused and this plan is corrected.
+  - **Seen (B1, in a build session):** GitHub serves `refs/pull/89/head` of this repository, and a shallow `git fetch` of that ref gives the pull request's head commit. Nothing failed, and **the proof is not complete**: the session's proxy adds a credential to requests to GitHub (the API answered with the signed-in rate limit), so a fetch without one was not shown; pull request 89 is of the repository itself, not of a fork; BuildKit's own `checksum` comparison was not run.
+  - **Still to do, by CI or a person, before forks are offered:** (1) BuildKit fetches `refs/pull/N/head` of a fork's pull request with `checksum`, from a machine with no GitHub credential, and refuses a wrong one; (2) the same on a Gitea container, and `refs/merge-requests/N/head` on GitLab; (3) `refs/heads/x` of a private repository with its token; (4) a status on a fork's commit is accepted by GitHub, Gitea and GitLab.
 - **B2** `settle` with variables, names, limits, protection. Test: every state against every job outcome as a table; the marker test; crash points 2, 4, 6, 7; a close during `creating` and during `preview_read`; **a build, a read, a seed and a delete that fail each run once and not in a loop**; Rebuild of the same commit; a new commit while the old one builds; a queued job that is cancelled; the base project deleted; an approver who is no longer an admin.
 - **B3** Builds, approval, registry rule, images. Test: crash points 8, 10; ten pushes leave one image, here and on an enrolled server; a private image in a branch's and a fork's Compose file.
 - **B4** `served_by_id`. Test: the name is served by the wildcard and never in `automate`; all six places of 0041.

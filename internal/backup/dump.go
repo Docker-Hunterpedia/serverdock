@@ -76,29 +76,31 @@ func (r *Runner) prepare(ctx context.Context, service, backup int64) (prepared, 
 	if err != nil {
 		return p, err
 	}
+	p.container, err = r.liveContainer(ctx, service, live.Deploy)
+	return p, err
+}
+
+// liveContainer is the running container of a database's live deploy.
+func (r *Runner) liveContainer(ctx context.Context, service, deployID int64) (string, error) {
 	d := r.d
 	if d.Ops == nil {
-		return p, errors.New("the local agent is not available")
+		return "", errors.New("the local agent is not available")
 	}
 	list, err := d.Ops.ContainerList(ctx)
 	if err != nil {
-		return p, errors.New("Docker could not list the containers")
+		return "", errors.New("Docker could not list the containers")
 	}
-	svc, dep := strconv.FormatInt(service, 10), strconv.FormatInt(live.Deploy, 10)
+	svc, dep := strconv.FormatInt(service, 10), strconv.FormatInt(deployID, 10)
 	for _, c := range list.Containers {
 		if c.Unowned || c.Labels.Service != svc || c.Labels.Deploy != dep {
 			continue
 		}
 		st, err := d.Ops.ContainerInspect(ctx, c.ID)
 		if err == nil && st.Owned && st.Running && st.ID == c.ID {
-			p.container = c.ID
-			break
+			return c.ID, nil
 		}
 	}
-	if p.container == "" {
-		return p, errors.New("the database's live container is not running")
-	}
-	return p, nil
+	return "", errors.New("the database's live container is not running")
 }
 
 // prepareTarget is prepare without the live container: the database, the target and the

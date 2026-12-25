@@ -166,16 +166,32 @@ func (b *Builder) endFork(ctx context.Context, log *LogBuffer) {
 	}
 }
 
-// RemoveCache removes the cache of a project's previews, when no preview of it is left.
-// removed is false when there was none.
-func (b *Builder) RemoveCache(ctx context.Context, project int64) (removed bool, err error) {
+// RemoveUnused removes the cache of the previews of every project that is not in keep. With
+// none to remove it does nothing, and the builder is not stopped.
+func (b *Builder) RemoveUnused(ctx context.Context, keep []int64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	there, err := b.cacheVolumes(ctx, b.volume()+"-p")
+	if err != nil {
+		return errors.New("the build caches could not be listed: " + agent.CleanText(err.Error(), 200))
+	}
+	there = slices.DeleteFunc(there, func(v string) bool {
+		return slices.ContainsFunc(keep, func(project int64) bool { return v == b.previewVolume(project) })
+	})
+	if len(there) == 0 {
+		return nil
+	}
 	if b.active > 0 {
-		return false, ErrBuildActive
+		return ErrBuildActive
 	}
 	if err := b.stopForClearLocked(ctx); err != nil {
-		return false, err
+		return err
 	}
-	return b.removeCacheVolumeLocked(ctx, b.previewVolume(project))
+	var first error
+	for _, v := range there {
+		if _, err := b.removeCacheVolumeLocked(ctx, v); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }

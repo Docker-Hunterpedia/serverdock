@@ -51,6 +51,9 @@ type DomainOut struct {
 	CloudflareOrigin bool   `json:"cloudflare_origin,omitempty"`
 	CertificateID    int64  `json:"certificate_id,omitempty" doc:"upload: the stored certificate the domain uses"`
 	CertificateName  string `json:"certificate_name,omitempty"`
+	// Serves counts the preview names that this wildcard's certificate serves (plan 0045):
+	// each gets a certificate of its own when the wildcard is removed.
+	Serves           int    `json:"serves_names,omitempty" doc:"a wildcard: preview names it serves, each of which needs its own certificate once it is removed"`
 	ObtainedAt       string `json:"obtained_at,omitempty"`
 	PausedUntil      string `json:"paused_until,omitempty" doc:"when ServerDock tries again (UTC); empty for a name Let's Encrypt paused"`
 	RetryAvailableAt string `json:"retry_available_at,omitempty" doc:"when Try again now becomes available, if it is not available now"`
@@ -403,8 +406,9 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 	}
 	// The automatic names by server ("" is this one): each server is asked for its own.
 	byServer := map[string][]string{}
+	wildcards := map[string]DomainOut{} // each is looked up once
 	for _, r := range rows {
-		if r.CertSource == domainstore.SourceACME {
+		if r.CertSource == domainstore.SourceACME && r.ServedByID == 0 {
 			byServer[srvOf[r.ServiceID]] = append(byServer[srvOf[r.ServiceID]], r.Name)
 		}
 	}
@@ -542,6 +546,16 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		if r.RouteError != "" {
 			o.Message = &domains.Message{Code: s.Code, Heading: "▲ Left out of the proxy", Happened: r.RouteError}
 		}
+		if domains.IsWildcard(r.Name) {
+			if err := d.DomainStore.DB.R.QueryRowContext(ctx, `SELECT COUNT(*) FROM domains WHERE served_by_id = ?`, r.ID).Scan(&o.Serves); err != nil {
+				return nil, err
+			}
+		}
+		if r.ServedByID != 0 && r.RouteError == "" {
+			if err := d.asWildcard(ctx, &o, wildcards); err != nil {
+				return nil, err
+			}
+		}
 		if res := decodeStoredCheck(r.DNSCheckJSON); res != nil {
 			o.DNS = &DNSSummaryOut{CheckedAt: res.CheckedAt, Code: res.Code, Message: res.Message}
 		}
@@ -551,6 +565,36 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		return nil, err
 	}
 	return out, nil
+}
+
+// asWildcard gives a name that the certificate of a stored wildcard serves that
+// certificate's state: it never gets one of its own (plan 0045).
+func (d *svcDeps) asWildcard(ctx context.Context, o *DomainOut, seen map[string]DomainOut) error {
+	_, parent, _ := strings.Cut(o.Name, ".")
+	name := "*." + parent
+	w, ok := seen[name]
+	if !ok {
+		row, err := d.DomainStore.Get(ctx, name)
+		switch {
+		case errors.Is(err, domainstore.ErrNotFound): // removed just now: the name waits
+			w = DomainOut{State: domains.StateUnknown}
+		case err != nil:
+			return err
+		default:
+			outs, err := d.domainOuts(ctx, []domainstore.Domain{row})
+			if err != nil {
+				return err
+			}
+			w = outs[0]
+		}
+		seen[name] = w
+	}
+	o.State, o.Code, o.DaysLeft, o.NotAfter, o.Issuer, o.SHA256, o.Challenge = w.State, w.Code, w.DaysLeft, w.NotAfter, w.Issuer, w.SHA256, ""
+	o.Message = &domains.Message{Heading: "Served by a wildcard", Happened: "Served with the certificate of " + name + "; it has none of its own."}
+	if w.State != domains.StateSecure {
+		o.Message = &domains.Message{Code: w.Code, Heading: "… Waiting for the wildcard", Happened: "The address works when the certificate of " + name + " is there."}
+	}
+	return nil
 }
 
 // servedBy reports whether by is the stored wildcard over name. It comes from a server, so
@@ -1305,7 +1349,7 @@ func (d *svcDeps) eligibleNames(ctx context.Context) ([]string, error) {
 	}
 	var out []string
 	for _, r := range rows {
-		if !remote[r.Name] && r.Kind == domainstore.KindApp && r.CertSource == domainstore.SourceACME && !r.AcmePaused && proxyspec.NeedsCertificate(r.Via) {
+		if !remote[r.Name] && r.Kind == domainstore.KindApp && r.CertSource == domainstore.SourceACME && !r.AcmePaused && proxyspec.NeedsCertificate(r.Via) && r.ServedByID == 0 {
 			out = append(out, r.Name)
 		}
 	}

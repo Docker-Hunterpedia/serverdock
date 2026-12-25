@@ -27,6 +27,8 @@ app logs.live
 app logs.search
 app metrics.service
 app metrics.top
+app previews.list
+app previews.rebuild
 app projects.list
 app requests.search
 app requests.trace
