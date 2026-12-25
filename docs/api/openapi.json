@@ -6376,6 +6376,10 @@
                 "description": "why it is not open",
                 "type": "string"
               },
+              "removed": {
+                "description": "removed, and the server has not confirmed that it is closed: it can still be reachable",
+                "type": "boolean"
+              },
               "service": {
                 "type": "string"
               },
@@ -18355,6 +18359,10 @@
                 "description": "why it is not open",
                 "type": "string"
               },
+              "removed": {
+                "description": "removed, and the server has not confirmed that it is closed: it can still be reachable",
+                "type": "boolean"
+              },
               "service": {
                 "type": "string"
               },
@@ -18483,6 +18491,10 @@
                 "description": "why it is not open",
                 "type": "string"
               },
+              "removed": {
+                "description": "removed, and the server has not confirmed that it is closed: it can still be reachable",
+                "type": "boolean"
+              },
               "service": {
                 "type": "string"
               },
@@ -18595,6 +18607,10 @@
                 "reason": {
                   "description": "why it is not open",
                   "type": "string"
+                },
+                "removed": {
+                  "description": "removed, and the server has not confirmed that it is closed: it can still be reachable",
+                  "type": "boolean"
                 },
                 "service": {
                   "type": "string"
@@ -18741,6 +18757,10 @@
               "reason": {
                 "description": "why it is not open",
                 "type": "string"
+              },
+              "removed": {
+                "description": "removed, and the server has not confirmed that it is closed: it can still be reachable",
+                "type": "boolean"
               },
               "service": {
                 "type": "string"

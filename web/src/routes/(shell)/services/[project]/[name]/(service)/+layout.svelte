@@ -2,17 +2,16 @@
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
 	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { bar } from '../../../../../../lib/bar.svelte';
 	import Alerts from '../../../../../../lib/Alerts.svelte';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import FormDialog from '../../../../../../lib/FormDialog.svelte';
 	import Card from '../../../../../../lib/Card.svelte';
-	import StepUpDialog from '../../../../../../lib/StepUpDialog.svelte';
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
 	import { partlyBack, summary } from '../../../../../../lib/processes';
-	import { ApiError, Cancelled, runAction, setStepUpFallback, withStepUp } from '../../../../../../lib/api';
+	import { ApiError, Cancelled, runAction, withStepUp } from '../../../../../../lib/api';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
 	import {
 		DATABASE_OPEN,
@@ -46,23 +45,6 @@
 	let formDialog: FormDialog | undefined = $state();
 	ctx.focusAlert = () => alerts?.focus();
 	ctx.redeploy = () => void redeploy();
-	// Deploy is offered on every tab; a tab without a code dialog of its own uses this one.
-	// It is there only while it asks: two of them on one page would share their ids.
-	let stepUp: StepUpDialog | undefined = $state();
-	let asking = $state(false);
-	onMount(() => {
-		setStepUpFallback(async (why, verb) => {
-			asking = true;
-			await tick();
-			try {
-				return await stepUp!.ask(why, verb);
-			} finally {
-				asking = false;
-			}
-		});
-		return () => setStepUpFallback(undefined);
-	});
-
 	// Loaded when another service is opened and by Refresh; no polling. Moving between
 	// Deploys and Settings keeps the same service, so it asks nothing.
 	let loadedRef = '';
@@ -194,7 +176,7 @@
 		const end = ctx.begin('Build request sent, waiting for the answer…');
 		if (!end) return;
 		try {
-			const out = await runAction<{ build: number; status: string }>('builds.start', { service: ref });
+			const out = await withStepUp(() => runAction<{ build: number; status: string }>('builds.start', { service: ref }), `to build and deploy ${ref}`, 'Build and deploy');
 			if (ctx.ref === ref) {
 				await ctx.load(false);
 				ctx.say(out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}. See the Builds tab.` : `Build #${out.build} queued. It builds, then deploys. See the Builds tab for its log.`);
@@ -241,7 +223,7 @@
 				} catch (e) {
 					if (e instanceof Cancelled) {
 						ctx.status = '';
-						return 'No code was entered, so nothing was deployed.';
+						return { note: 'No code was entered, so nothing was deployed.' };
 					}
 					if (!(e instanceof ApiError) || e.status === 401) {
 						if (ctx.ref === ref) await ctx.fail(e);
@@ -312,7 +294,6 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 <FormDialog bind:this={formDialog} />
-{#if asking}<StepUpDialog bind:this={stepUp} />{/if}
 
 {#if ctx.notFound}
 	<PageHeading>Service not found</PageHeading>

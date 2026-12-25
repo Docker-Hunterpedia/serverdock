@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Settings of a static site (services.set_static): the folder and the single-page choice. The next deploy uses them.
 	import { untrack } from 'svelte';
-	import { ApiError, runAction } from './api';
+	import { ApiError, Cancelled, runAction, withStepUp } from './api';
 	import Alerts from './Alerts.svelte';
 	import Field from './Field.svelte';
 	import { unlessLost } from './labels';
@@ -23,10 +23,11 @@
 		status = 'Saving…';
 		const ref = ctx.ref;
 		try {
-			const out = await runAction<{ notice?: string }>('services.set_static', { service: ref, dir: dir.trim(), spa });
+			const out = await withStepUp(() => runAction<{ notice?: string }>('services.set_static', { service: ref, dir: dir.trim(), spa }), `to change what ${ref} publishes`, 'Save settings');
 			status = out.notice ?? 'Saved.';
 			await ctx.load(false);
 		} catch (err) {
+			if (err instanceof Cancelled) return void (status = 'Cancelled. Nothing was saved. What you typed is still here.');
 			if (!(err instanceof ApiError)) throw err;
 			status = '';
 			if (err.status === 401) return void (await ctx.fail(err));

@@ -160,6 +160,8 @@ type PortOut struct {
 	Public        bool     `json:"public"`
 	State         string   `json:"state" doc:"open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked)"`
 	Reason        string   `json:"reason,omitempty" doc:"why it is not open"`
+	// Removed is set for a port that is no longer saved and is not confirmed closed.
+	Removed bool `json:"removed,omitempty" doc:"removed, and the server has not confirmed that it is closed: it can still be reachable"`
 	// Database is set for access to a database from outside.
 	Database *PortDatabaseOut `json:"database,omitempty"`
 }
@@ -342,7 +344,7 @@ func (d *svcDeps) ports(ctx context.Context, service string) (list []PortOut, an
 		if saved[name] || s.State != agentops.PortOpen {
 			continue
 		}
-		x := PortOut{Proto: name.proto, PublicPort: name.port, Public: s.Public, Allow: append([]string{}, s.Allow...), State: "open",
+		x := PortOut{Proto: name.proto, PublicPort: name.port, Public: s.Public, Allow: append([]string{}, s.Allow...), State: "open", Removed: true,
 			Reason: "being closed: removed, but the server has not confirmed it; open to " + whoMay(s.Public, s.Allow)}
 		err := d.DB.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, s.Service).Scan(&x.Service)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -373,7 +375,7 @@ func (d *svcDeps) closingDatabases(ctx context.Context, service string, list []P
 	var ids []int64
 	var marks []PortOut
 	for rows.Next() {
-		x := PortOut{Proto: "tcp", Allow: []string{}, State: "unknown", Reason: "being closed: removed, but the server has not confirmed it"}
+		x := PortOut{Proto: "tcp", Allow: []string{}, State: "unknown", Removed: true, Reason: "being closed: removed, but the server has not confirmed it"}
 		var id int64
 		if err := rows.Scan(&id, &x.Service, &x.PublicPort); err != nil {
 			return nil, err

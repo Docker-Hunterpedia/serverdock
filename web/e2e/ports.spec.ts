@@ -204,7 +204,7 @@ test('an open database shows the string without a password and the CA, and is cl
 	await expect(card.getByRole('heading', { name: 'Access from outside' })).toBeFocused();
 });
 
-// After a close that the server has not confirmed, the list holds an entry with no connection string. It is never "Off".
+// After a close that the server has not confirmed, the list holds an entry marked removed. It is never "Off".
 for (const [state, reason] of [
 	['open', 'being closed: removed, but the server has not confirmed it; open to 203.0.113.7/32'],
 	['unknown', 'being closed: removed, and the server could not be asked']
@@ -213,7 +213,7 @@ for (const [state, reason] of [
 		const card = await database(page, server, admin, [opened]);
 		await mockAction(page, 'databases.close_access', { applied: false, notice: 'removed, but the server has not confirmed that the port is closed' });
 		await card.getByRole('button', { name: 'Close access' }).click();
-		const removed = { ...opened, allow: [], state, reason, database: { ...opened.database, names: [], url: '' } };
+		const removed = { ...opened, removed: true, allow: [], state, reason, database: { ...opened.database, names: [], url: '' } };
 		await mockAction(page, 'ports.list', { ports: [removed], answered: state === 'open' });
 		await page.getByRole('dialog', { name: 'Close access to shop/db?' }).getByRole('button', { name: 'Close access' }).click();
 		await expect(page.locator('main .alerts [role="status"]').first()).toHaveText('removed, but the server has not confirmed that the port is closed');
@@ -227,6 +227,16 @@ for (const [state, reason] of [
 		}
 	});
 }
+
+test('a saved port whose connection string cannot be shown keeps its buttons', async ({ page, server, admin }) => {
+	const card = await database(page, server, admin, [{ ...opened, database: { ...opened.database, url: '', password_variable: '' } }]);
+	await expect(card).toContainText('The connection string cannot be shown');
+	await expect(card).toContainText('Port 15432.');
+	await expect(card).not.toContainText('may still be reachable');
+	await expect(card.getByRole('button', { name: 'Close access' })).toBeVisible();
+	await expect(card.getByRole('button', { name: /^Copy/ })).toHaveCount(0);
+	await sound(page, 'an open database without a string');
+});
 
 test('a list of ranges that is everyone is refused in the form, and very wide ones are warned about', async ({ page, server, admin, allow5xx }) => {
 	allow5xx();
@@ -245,7 +255,7 @@ test('a list of ranges that is everyone is refused in the form, and very wide on
 	}
 	await ranges.fill('10.0.0.0/8 2001:db8::/32 64.0.0.0/2 2000::/3');
 	await card.getByRole('button', { name: 'Open port' }).click();
-	await expect(page.getByRole('dialog')).toContainText('Very wide: 64.0.0.0/2, 2000::/3 takes in a large part of the internet.');
+	await expect(page.getByRole('dialog')).toContainText('Very wide, a large part of the internet: 64.0.0.0/2, 2000::/3.');
 });
 
 test('a database is never opened to everyone', async ({ page, server, admin }) => {
@@ -253,7 +263,11 @@ test('a database is never opened to everyone', async ({ page, server, admin }) =
 	await card.getByRole('button', { name: 'Set up access' }).click();
 	await card.getByLabel('Port on this server').fill('15432');
 	await card.getByLabel('Addresses that may connect').fill('0.0.0.0/0');
+	// Said also while another field still wants something.
+	await card.getByLabel('Names your program connects to').fill('');
 	await card.getByRole('button', { name: 'Check' }).click();
+	await expect(page.getByRole('link', { name: /^Addresses that may connect: This is everyone/ })).toBeVisible();
+	await expect(page.getByRole('link', { name: /^Names your program connects to: Enter/ })).toBeVisible();
 	await expect(card.getByLabel('Addresses that may connect')).toHaveAccessibleDescription(/A database is never opened to everyone/);
 });
 

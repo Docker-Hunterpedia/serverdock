@@ -215,8 +215,9 @@ export const JS_TRACKS = {
 	// rollback, focus and announcements): measured +690 B (492,056 -> 492,746 B), rounded up to 700 B.
 	screenFindings: 700,
 	// Plan 0043 security findings on the access screens (a close that is not confirmed, ranges that are everyone, the code
-	// while a database is open) and MySQL: measured +715 B (492,764 -> 493,479 B), rounded up to 800 B.
-	accessFindings: 800
+	// while a database is open) and MySQL: measured +715 B (492,764 -> 493,479 B); then the code dialog for pages that had none, and the screens that did not ask
+	// for a code, +370 B (493,574 -> 493,944 B); the accessibility notes on them, +119 B (-> 494,063 B). Rounded up to 1,200 B.
+	accessFindings: 1_200
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

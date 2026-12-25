@@ -4,7 +4,7 @@
 // Refresh; nothing here polls and nothing runs on a timer.
 import { goto } from '$app/navigation';
 import { getContext, setContext, tick } from 'svelte';
-import { ApiError, Cancelled, runAction, signedOutReason } from './api';
+import { ApiError, Cancelled, runAction, signedOutReason, withStepUp } from './api';
 import type { components } from './api-types';
 import { restartNews } from './processes';
 import { listDeploys, getService, loadErrorMessage, mutationMessage, type DeployItem, type QueuedDeploy, type Service } from './services';
@@ -172,7 +172,7 @@ export class ServiceCtx {
 		if (!end) return;
 		try {
 			if (build) {
-				const b = await runAction<{ build: number }>('builds.start', { service: ref });
+				const b = await withStepUp(() => runAction<{ build: number }>('builds.start', { service: ref }), `to build and deploy ${ref}`, 'Build and deploy');
 				if (this.ref !== ref) return;
 				await this.load(false);
 				if (this.ref === ref) this.say(`Build #${b.build} queued. It builds, then deploys. See the Builds tab for its log.`);
