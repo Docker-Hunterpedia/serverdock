@@ -82,12 +82,39 @@ func TestStatusThatCannotBeSent(t *testing.T) {
 	if got := s.told(box); len(got) != 0 || s.text(`SELECT ifnull(status_sent, '-') FROM previews`) != "-" || s.pending() == "" {
 		t.Fatal(got, s.state())
 	}
+	// The list says why, until the provider has the preview's state.
+	why := func() string {
+		t.Helper()
+		list, err := readPreviews(context.Background(), s.st.R, "")
+		if err != nil || len(list) != 1 {
+			t.Fatal(list, err)
+		}
+		return list[0].StatusError
+	}
+	if got := why(); got != "refused" {
+		t.Fatal(got)
+	}
 	box.err = nil
+	s.settle()
+	if got := s.told(box); len(got) != 1 || why() != "" {
+		t.Fatal(got, why())
+	}
 	s.end("deploy", failed)
 	s.settle()
 	got := s.told(box)
 	if len(got) != 1 || got[0][:7] != "failure" || s.state() == "active" {
 		t.Fatal(got, s.state())
+	}
+}
+
+func TestStatusErrorOfAnOlderStateGoes(t *testing.T) {
+	s, box := statusRig(t, nil)
+	s.open()
+	s.told(box)
+	s.exec(`UPDATE previews SET status_error = 'refused'`)
+	s.settle()
+	if got := s.told(box); len(got) != 0 || s.text(`SELECT ifnull(status_error, '-') FROM previews`) != "-" {
+		t.Fatal(got)
 	}
 }
 

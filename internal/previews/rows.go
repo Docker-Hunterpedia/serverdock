@@ -41,10 +41,12 @@ type PreviewOut struct {
 	// ReasonCode says how a removing or closed preview ended.
 	ReasonCode string `json:"reason_code,omitempty"`
 	Reason     string `json:"reason,omitempty"`
-	Fork       bool   `json:"fork" doc:"from a fork or a bot: each commit needs an approval"`
-	Branch     string `json:"branch" doc:"written by whoever opened the pull request"`
-	Commit     string `json:"commit" doc:"the newest commit"`
-	Approved   string `json:"approved_commit,omitempty"`
+	// StatusError: why the provider does not know where the preview stands.
+	StatusError string `json:"status_error,omitempty" doc:"why the last commit status could not be sent"`
+	Fork        bool   `json:"fork" doc:"from a fork or a bot: each commit needs an approval"`
+	Branch      string `json:"branch" doc:"written by whoever opened the pull request"`
+	Commit      string `json:"commit" doc:"the newest commit"`
+	Approved    string `json:"approved_commit,omitempty"`
 	// NeedsApproval: the newest commit of a fork waits for one.
 	NeedsApproval bool     `json:"needs_approval"`
 	Applied       string   `json:"applied_commit,omitempty" doc:"the commit the preview's settings were made from"`
@@ -63,7 +65,8 @@ type ListOut struct {
 }
 
 const previewColumns = `v.base_project, v.number, v.state, ifnull(v.reason_code, ''), ifnull(v.reason, ''), v.fork, v.head_ref, v.head_sha,
-	ifnull(v.approved_sha, ''), ifnull(v.applied_sha, ''), ifnull(p.name, ''), ifnull(v.project_id, 0), v.expires_at, v.created_at, ifnull(v.closed_at, '')`
+	ifnull(v.approved_sha, ''), ifnull(v.applied_sha, ''), ifnull(p.name, ''), ifnull(v.project_id, 0), v.expires_at, v.created_at, ifnull(v.closed_at, ''),
+	ifnull(v.status_error, '')`
 
 // readPreviews answers the rows of where, the open ones first, then the last changed.
 func readPreviews(ctx context.Context, q querier, where string, args ...any) ([]PreviewOut, error) {
@@ -79,11 +82,12 @@ func readPreviews(ctx context.Context, q querier, where string, args ...any) ([]
 		var p PreviewOut
 		var project int64
 		if err := rows.Scan(&p.Project, &p.Number, &p.State, &p.ReasonCode, &p.Reason, &p.Fork, &p.Branch, &p.Commit,
-			&p.Approved, &p.Applied, &p.Preview, &project, &p.ExpiresAt, &p.CreatedAt, &p.ClosedAt); err != nil {
+			&p.Approved, &p.Applied, &p.Preview, &project, &p.ExpiresAt, &p.CreatedAt, &p.ClosedAt, &p.StatusError); err != nil {
 			return nil, err
 		}
 		p.Branch = agent.CleanText(p.Branch, 255)
-		p.Reason = agent.CleanText(p.Reason, 500) // it can quote names and errors
+		p.Reason = agent.CleanText(p.Reason, 500)           // it can quote names and errors
+		p.StatusError = agent.CleanText(p.StatusError, 200) // it can quote the provider
 		p.NeedsApproval = p.Fork && p.Approved != p.Commit && p.State != "closed" && p.State != "removing"
 		p.Addresses = []string{}
 		out, projects = append(out, p), append(projects, project)

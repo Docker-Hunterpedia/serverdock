@@ -39,14 +39,14 @@ func (p *Previews) report(ctx context.Context, id int64) {
 	defer p.statusMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, statusBound)
 	defer cancel()
-	var state, reason, head, approved, base, sent, ref string
+	var state, reason, head, approved, base, sent, failed, ref string
 	var fork bool
 	var project, installation, credential, maxOpen sql.NullInt64
 	var st commitstatus.Status
 	err := p.DB.R.QueryRowContext(ctx, `SELECT v.state, ifnull(v.reason, ''), v.head_sha, ifnull(v.approved_sha, ''), v.fork, v.head_ref, v.base_project,
-		v.project_id, v.provider, v.status_host, v.status_repo, v.status_installation, ifnull(v.status_sent, ''), s.status_credential_id, s.max_open
+		v.project_id, v.provider, v.status_host, v.status_repo, v.status_installation, ifnull(v.status_sent, ''), ifnull(v.status_error, ''), s.status_credential_id, s.max_open
 		FROM previews v LEFT JOIN projects b ON b.name = v.base_project LEFT JOIN preview_settings s ON s.project_id = b.id WHERE v.id = ?`, id).
-		Scan(&state, &reason, &head, &approved, &fork, &ref, &base, &project, &st.Provider, &st.Host, &st.Repo, &installation, &sent, &credential, &maxOpen)
+		Scan(&state, &reason, &head, &approved, &fork, &ref, &base, &project, &st.Provider, &st.Host, &st.Repo, &installation, &sent, &failed, &credential, &maxOpen)
 	if err != nil {
 		return
 	}
@@ -77,6 +77,9 @@ func (p *Previews) report(ctx context.Context, id int64) {
 	}
 	key := st.SHA + ":" + state
 	if key == sent {
+		if failed != "" {
+			p.recordStatus(ctx, id, key, "") // the provider has what the row says
+		}
 		return
 	}
 	st.Context, st.Ref = statusContext, ref
@@ -88,13 +91,23 @@ func (p *Previews) report(ctx context.Context, id int64) {
 		}
 	}
 	if err := p.Status(ctx, credential.Int64, installation.Int64, st); err != nil {
-		p.log().Warn("a preview's commit status could not be sent", "preview", id, "state", state, "err", agent.CleanText(err.Error(), 200))
+		why := agent.CleanText(err.Error(), 200)
+		p.log().Warn("a preview's commit status could not be sent", "preview", id, "state", state, "err", why)
+		p.recordStatus(ctx, id, sent, why)
 		return
 	}
+	p.recordStatus(ctx, id, key, "")
+}
+
+// recordStatus writes what the provider has and why it has nothing newer. It outlives the
+// send's bound, so that a provider that never answers is recorded too.
+func (p *Previews) recordStatus(ctx context.Context, id int64, sent, why string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), statusBound)
+	defer cancel()
 	if err := p.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE previews SET status_sent = ? WHERE id = ?`, key, id)
+		_, err := tx.ExecContext(ctx, `UPDATE previews SET status_sent = NULLIF(?, ''), status_error = NULLIF(?, '') WHERE id = ?`, sent, why, id)
 		return err
 	}); err != nil {
-		p.log().Warn("a sent commit status could not be recorded", "preview", id, "err", agent.CleanText(err.Error(), 200))
+		p.log().Warn("a preview's commit status could not be recorded", "preview", id, "err", agent.CleanText(err.Error(), 200))
 	}
 }

@@ -94,6 +94,7 @@ CREATE TABLE previews (
 	status_repo         TEXT NOT NULL,
 	status_installation INTEGER,
 	status_sent         TEXT,                        -- "<sha>:<state>", the last one accepted
+	status_error        TEXT CHECK (status_error IS NULL OR length(status_error) <= 512),  -- why the last status could not be sent
 	expires_at     TEXT NOT NULL,                    -- the last push plus max_age_days
 	created_at     TEXT NOT NULL,
 	updated_at     TEXT NOT NULL,
