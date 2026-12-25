@@ -46,47 +46,83 @@ func scramVerifier(password string) (string, error) {
 	return "SCRAM-SHA-256$" + strconv.Itoa(iterations) + ":" + b64(salt) + "$" + b64(stored[:]) + ":" + b64(mac(salted, "Server Key")), nil
 }
 
-// The account is removed, if it is there, and made new, so that an old one with an old
-// password is never met. A superuser of that name is not ServerDock's and is left alone.
-const pgDrop = `SET statement_timeout = '10s';
-SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity WHERE usename = 'serverdock_reader' \g /dev/null
-SELECT 'DROP OWNED BY serverdock_reader' FROM pg_catalog.pg_roles WHERE rolname = 'serverdock_reader' AND NOT rolsuper \gexec
-SELECT 'DROP ROLE serverdock_reader' FROM pg_catalog.pg_roles WHERE rolname = 'serverdock_reader' AND NOT rolsuper \gexec
+// pgRemoveReader takes the reader out of a PostgreSQL server: the one way it is removed, when
+// the explorer is switched off or made new and before an old volume goes on the network
+// (password.go). It answers one word: gone, kept (it can no longer sign in), part (the same,
+// and a database that takes connections refused: to be tried again) or super (a superuser of
+// that name is not ServerDock's and is left alone).
+//
+// What somebody gave the reader is given to the main user, database by database, before DROP
+// OWNED, which then only takes back rights: DROP OWNED alone would delete it. A database that
+// takes no connections is not opened; if the role cannot be dropped for what it has there, it
+// loses its login and its password instead.
+const pgRemoveReader = `u="${SD_USER:-$POSTGRES_USER}"
+export u PGCLIENTENCODING=UTF8
+db="${SD_DB:-postgres}"
+q() { PGDATABASE="$db" psql -X -q -At -w -v ON_ERROR_STOP=1 -U "$u" "$@"; }
+state=$(q -c "SELECT CASE WHEN rolsuper THEN 'super' ELSE 'there' END FROM pg_catalog.pg_roles WHERE rolname = 'serverdock_reader'") || exit 1
+[ "$state" = super ] && { echo super; exit 0; }
+[ "$state" = there ] || { echo gone; exit 0; }
+q -c "ALTER ROLE serverdock_reader NOLOGIN" || exit 1
+q -c "SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity WHERE usename = 'serverdock_reader'" >/dev/null || exit 1
+q -0 -c "SELECT datname FROM pg_catalog.pg_database WHERE datallowconn AND datconnlimit <> -2 ORDER BY 1" | xargs -0 -n1 sh -c 'printf "%s\n" "SET lock_timeout = 5000;" "BEGIN;" "REASSIGN OWNED BY serverdock_reader TO :\"main\";" "DROP OWNED BY serverdock_reader;" "COMMIT;" |
+	PGDATABASE="$1" psql -X -q -w -v ON_ERROR_STOP=1 -U "$u" -v main="$u"' sh >&2
+failed=$?
+if q -c "DROP ROLE serverdock_reader"; then echo gone; exit 0; fi
+q -c "ALTER ROLE serverdock_reader NOLOGIN PASSWORD NULL" || exit 1
+[ "$failed" = 0 ] && echo kept || echo part
 `
 
-const pgCreate = `\getenv verifier SD_VERIFIER
-CREATE ROLE serverdock_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 2 PASSWORD :'verifier';
+// The account is made, or, where it could not be removed, made new in its place: no
+// membership, setting or password of before stays.
+const pgCreate = `BEGIN;
+SET statement_timeout = '10s';
+\getenv verifier SD_VERIFIER
+SELECT 'CREATE ROLE serverdock_reader' WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'serverdock_reader') \gexec
+SELECT pg_catalog.format('REVOKE %I FROM serverdock_reader', g.rolname) FROM pg_catalog.pg_auth_members m
+	JOIN pg_catalog.pg_roles g ON g.oid = m.roleid JOIN pg_catalog.pg_roles r ON r.oid = m.member WHERE r.rolname = 'serverdock_reader' \gexec
+ALTER ROLE serverdock_reader RESET ALL;
+ALTER ROLE serverdock_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 2 PASSWORD :'verifier';
 GRANT pg_read_all_data TO serverdock_reader;
 ALTER ROLE serverdock_reader SET search_path = '';
 ALTER ROLE serverdock_reader SET default_transaction_read_only = on;
 ALTER ROLE serverdock_reader SET statement_timeout = '10s';
 ALTER ROLE serverdock_reader SET lock_timeout = '5s';
 ALTER ROLE serverdock_reader SET idle_in_transaction_session_timeout = '15s';
-`
+COMMIT;`
 
-func (h *handlers) pgAccount(ctx context.Context, a agentops.ExplorerAccountArgs) error {
-	script, env := pgDrop, []string(nil)
+// pgAccount reports whether an old account could only be shut and not removed.
+func (h *handlers) pgAccount(ctx context.Context, a agentops.ExplorerAccountArgs) (kept bool, err error) {
+	var verifier string
 	if a.Enable {
-		v, err := scramVerifier(a.Password.Get())
-		if err != nil {
-			return opErr(agent.CodeInvalid, "the password could not be prepared")
+		if verifier, err = scramVerifier(a.Password.Get()); err != nil {
+			return false, opErr(agent.CodeInvalid, "the password could not be prepared")
 		}
-		script, env = pgDrop+pgCreate, []string{"SD_VERIFIER=" + v}
 	}
-	// BEGIN and COMMIT: a failure leaves the account as it was.
-	run, err := h.psql(ctx, a.Container, a.Admin, a.Database, "BEGIN;\n"+script+"COMMIT;", env)
+	run, err := h.client(ctx, a.Container, []string{"sh", "-c", pgRemoveReader}, []string{"SD_USER=" + a.Admin, "SD_DB=" + a.Database})
 	if err != nil {
-		return err
+		return false, err
 	}
+	state := run.lines()[len(run.lines())-1]
+	refused := opErr(agent.CodeConflict, "the database did not change the read-only account")
 	switch {
-	case run.code == 0:
-		return nil
-	case strings.Contains(run.errText, "already exists"):
-		return opErr(agent.CodeConflict, "the database has a superuser named serverdock_reader, which ServerDock did not make: remove it first")
-	case strings.Contains(run.errText, "cannot be dropped"):
-		return opErr(agent.CodeConflict, "the role serverdock_reader owns or was granted something in another database: remove it by hand first")
+	case run.code == 0 && state == "part":
+		return false, opErr(agent.CodeConflict, "the read-only account can no longer sign in, but could not be removed from every database: try again")
+	case run.code != 0 || state != "gone" && state != "kept" && state != "super":
+		return false, refused
+	case !a.Enable:
+		return state == "kept", nil
+	case state == "super":
+		return false, opErr(agent.CodeConflict, "the database has a superuser named serverdock_reader, which ServerDock did not make: remove it first")
 	}
-	return opErr(agent.CodeConflict, "the database did not change the read-only account")
+	// BEGIN and COMMIT in the script: a failure leaves the account without its login.
+	if run, err = h.psql(ctx, a.Container, a.Admin, a.Database, pgCreate, []string{"SD_VERIFIER=" + verifier}); err != nil {
+		return false, err
+	}
+	if run.code != 0 {
+		return false, refused
+	}
+	return false, nil
 }
 
 // A view is read like a table: it runs its query, and with it whatever code of the app the

@@ -45,14 +45,20 @@ func (r *rig) sh(t *testing.T, script string, env ...string) (string, bool) {
 }
 
 func (r *rig) account(engine, database, admin, adminPassword string, enable bool) error {
+	_, err := r.accountResult(engine, database, admin, adminPassword, enable)
+	return err
+}
+
+func (r *rig) accountResult(engine, database, admin, adminPassword string, enable bool) (agentops.ExplorerAccountResult, error) {
 	a := map[string]any{"container": r.container, "service": 7, "engine": engine, "enable": enable, "database": database, "admin": admin,
 		"admin_password": adminPassword, "password": ""}
 	if enable {
 		a["password"] = readerPassword
 	}
 	raw, _ := json.Marshal(a)
-	_, err := r.h[agent.OpExplorerAccount](context.Background(), raw, nil)
-	return err
+	out, err := r.h[agent.OpExplorerAccount](context.Background(), raw, nil)
+	res, _ := out.(agentops.ExplorerAccountResult)
+	return res, err
 }
 
 func (r *rig) read(a map[string]any) (agentops.ExplorerReadResult, error) {
@@ -291,16 +297,7 @@ func explorerPostgres(t *testing.T, image string) {
 		t.Errorf("%s backends of the reader are left", n)
 	}
 
-	// The helper of plan 0042 removes it before an old volume goes on the network.
-	if out, failed := r.sh(t, postgresSet, "POSTGRES_USER=app", "POSTGRES_PASSWORD=right-pw"); failed {
-		t.Fatal(out)
-	}
-	if n := sql(`SELECT count(*) FROM pg_roles WHERE rolname = 'serverdock_reader'`); n != "0" {
-		t.Error("the password helper left the account")
-	}
-	if err := r.account("postgres", "app", "app", "", true); err != nil {
-		t.Fatal(err)
-	}
+	pgRemoval(t, r, sql)
 
 	// Disable removes it; asking then says the account is missing.
 	if err := r.account("postgres", "app", "app", "", false); err != nil {
@@ -326,6 +323,115 @@ func columns(n int) string {
 		list[i] = "c" + strconv.Itoa(i) + " int"
 	}
 	return strings.Join(list, ", ")
+}
+
+// pgRemoval gives the reader things of its own, as a person or somebody with its password
+// can, and removes it: the data stays, with the main user.
+func pgRemoval(t *testing.T, r *rig, sql func(string) string) {
+	t.Helper()
+	in := func(db, script string) string {
+		t.Helper()
+		out, failed := r.sh(t, `printf '%s\n' "$S" | PGDATABASE="$D" psql -X -q -At -v ON_ERROR_STOP=1 -U app`, "S="+script, "D="+db)
+		if failed {
+			t.Fatalf("%s: %s", script, out)
+		}
+		return strings.TrimSpace(out)
+	}
+	sql(`CREATE DATABASE "se co=nd"`)
+	sql(`CREATE DATABASE closed`)
+	give := func(db string) {
+		in(db, `CREATE TABLE given (a int); INSERT INTO given VALUES (1), (2); ALTER TABLE given OWNER TO serverdock_reader;`)
+	}
+	give("app")
+	give("se co=nd")
+	if out, failed := r.sh(t, `psql -X -q -w -v ON_ERROR_STOP=1 -U serverdock_reader -d app -c 'SET default_transaction_read_only = off' -c 'SELECT pg_catalog.lo_from_bytea(424242, decode($$00$$, $$hex$$))'`); failed {
+		t.Fatal(out)
+	}
+	sql(`ALTER DEFAULT PRIVILEGES FOR ROLE serverdock_reader GRANT SELECT ON TABLES TO app;
+		ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO serverdock_reader;
+		GRANT CONNECT ON DATABASE closed TO serverdock_reader;`)
+	stays := func(db string) {
+		t.Helper()
+		if got := in(db, `SELECT count(*) || ' ' || (SELECT tableowner FROM pg_tables WHERE tablename = 'given') FROM public.given`); got != "2 app" {
+			t.Errorf("%s: the given table: %q", db, got)
+		}
+	}
+	roles := func() string { return sql(`SELECT count(*) FROM pg_roles WHERE rolname = 'serverdock_reader'`) }
+
+	// Switched off: large object, tables in two databases, default privileges.
+	if err := r.account("postgres", "app", "app", "", false); err != nil {
+		t.Fatal(err)
+	}
+	stays("app")
+	stays("se co=nd")
+	if got := sql(`SELECT pg_get_userbyid(lomowner) FROM pg_largeobject_metadata WHERE oid = 424242`); got != "app" || roles() != "0" {
+		t.Errorf("the large object's owner %q, %s roles", got, roles())
+	}
+
+	// A database that takes connections and refuses, here for a held lock: not said to be
+	// removed, and it can no longer sign in.
+	if err := r.account("postgres", "app", "app", "", true); err != nil {
+		t.Fatal(err)
+	}
+	give2 := `CREATE TABLE held (a int); ALTER TABLE held OWNER TO serverdock_reader;`
+	in("app", give2)
+	if out, failed := r.sh(t, `PGDATABASE=app psql -X -q -U app -c 'BEGIN' -c 'LOCK TABLE held' -c 'SELECT pg_sleep(20)' >/dev/null 2>&1 &
+		sleep 2`); failed {
+		t.Fatal(out)
+	}
+	err := r.account("postgres", "app", "app", "", false)
+	wantOp(t, err, agent.CodeConflict, "try again")
+	if got := sql(`SELECT rolcanlogin::int FROM pg_roles WHERE rolname = 'serverdock_reader'`); got != "0" {
+		t.Errorf("can log in: %q", got)
+	}
+	sql(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(20)%' AND pid <> pg_backend_pid()`)
+	if err := r.account("postgres", "app", "app", "", false); err != nil || roles() != "0" {
+		t.Fatalf("again: %v, %s", err, roles())
+	}
+	sql(`DROP TABLE held`)
+
+	// Something of it in a database that takes no connections: it is shut, not removed,
+	// and the database stays closed.
+	if err := r.account("postgres", "app", "app", "", true); err != nil {
+		t.Fatal(err)
+	}
+	give("closed")
+	sql(`ALTER DATABASE closed ALLOW_CONNECTIONS false`)
+	shut := func() {
+		t.Helper()
+		if got := sql(`SELECT rolcanlogin::int || ' ' || (rolpassword IS NULL)::int FROM pg_authid WHERE rolname = 'serverdock_reader';
+			SELECT datallowconn::int FROM pg_database WHERE datname = 'closed'`); got != "0 1\n0" {
+			t.Errorf("shut: %q", got)
+		}
+	}
+	res, err := r.accountResult("postgres", "app", "app", "", false)
+	if err != nil || !res.Kept {
+		t.Fatalf("%+v %v", res, err)
+	}
+	shut()
+	// Made again in its place, and the old volume's helper removes it the same way.
+	if err := r.account("postgres", "app", "app", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := sql(`SELECT rolcanlogin::int FROM pg_authid WHERE rolname = 'serverdock_reader'`); got != "1" {
+		t.Errorf("can log in: %q", got)
+	}
+	if out, failed := r.sh(t, pgRemoveReader, "POSTGRES_USER=app"); failed || !strings.HasSuffix(strings.TrimSpace(out), "kept") {
+		t.Fatalf("the helper: %v %s", failed, out)
+	}
+	shut()
+	sql(`ALTER DATABASE closed ALLOW_CONNECTIONS true`)
+	if out, failed := r.sh(t, pgRemoveReader, "POSTGRES_USER=app"); failed || !strings.HasSuffix(strings.TrimSpace(out), "gone") {
+		t.Fatalf("the helper: %v %s", failed, out)
+	}
+	stays("closed")
+	if roles() != "0" {
+		t.Error("the helper left the account")
+	}
+	sql(`DROP TABLE given`)
+	if err := r.account("postgres", "app", "app", "", true); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // pgWrites tries, by hand and as the reader, every kind of write, with the read-only default

@@ -13,6 +13,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
@@ -25,12 +26,12 @@ type fake struct {
 	fail     error
 }
 
-func (f *fake) ExplorerAccount(_ context.Context, a agentops.ExplorerAccountArgs) error {
+func (f *fake) ExplorerAccount(_ context.Context, a agentops.ExplorerAccountArgs) (agentops.ExplorerAccountResult, error) {
 	if err := a.Check(); err != nil {
-		return err
+		return agentops.ExplorerAccountResult{}, err
 	}
 	f.accounts = append(f.accounts, a)
-	return f.fail
+	return agentops.ExplorerAccountResult{}, f.fail
 }
 
 func (f *fake) ExplorerRead(_ context.Context, a agentops.ExplorerReadArgs) (agentops.ExplorerReadResult, error) {
@@ -73,7 +74,7 @@ func newRig(t *testing.T) *rig {
 	r.e = New(Config{DB: r.st, Box: box, Agent: r.agent, Log: slog.New(slog.DiscardHandler),
 		Target: func(_ context.Context, ref string) (int64, string, error) {
 			id := map[string]int64{"shop/pg": 1, "shop/cache": 2, "shop/web": 3}[ref]
-			return id, fmt.Sprintf("sd-c%d", id), nil
+			return id, fmt.Sprintf("%064d", id), nil
 		},
 		Lock: func(context.Context, int64) (func(), error) {
 			r.locks++
@@ -109,7 +110,7 @@ func TestEnableSealsAPasswordAndDisableRemovesTheAccount(t *testing.T) {
 	r := newRig(t)
 	r.on("shop/pg")
 	a := r.agent.accounts[0]
-	if !a.Enable || a.Container != "sd-c1" || a.Admin != "app" || a.Database != "app" || len(a.Password.Get()) != 64 || r.locks != 0 || r.rows() != 1 {
+	if !a.Enable || a.Container != fmt.Sprintf("%064d", 1) || a.Admin != "app" || a.Database != "app" || len(a.Password.Get()) != 64 || r.locks != 0 || r.rows() != 1 {
 		t.Fatalf("%+v", a)
 	}
 	var sealed []byte
@@ -123,16 +124,16 @@ func TestEnableSealsAPasswordAndDisableRemovesTheAccount(t *testing.T) {
 	}
 	// A database that does not answer keeps account and record.
 	r.agent.fail = &agent.OpError{Code: agent.CodeDocker, Msg: "no"}
-	if err := r.e.disable(ctx, "shop/pg"); err == nil || r.rows() != 1 {
+	if _, err := r.e.disable(ctx, "shop/pg"); err == nil || r.rows() != 1 {
 		t.Fatalf("%v, %d rows", err, r.rows())
 	}
 	r.agent.fail = nil
-	if err := r.e.disable(ctx, "shop/pg"); err != nil || r.rows() != 0 {
+	if _, err := r.e.disable(ctx, "shop/pg"); err != nil || r.rows() != 0 {
 		t.Fatalf("%v, %d rows", err, r.rows())
 	}
 	// Without a record (after a restored backup) the account is still removed.
 	r.agent.accounts = nil
-	if err := r.e.disable(ctx, "shop/pg"); err != nil || len(r.agent.accounts) != 1 || r.agent.accounts[0].Enable {
+	if _, err := r.e.disable(ctx, "shop/pg"); err != nil || len(r.agent.accounts) != 1 || r.agent.accounts[0].Enable {
 		t.Fatalf("%v %+v", err, r.agent.accounts)
 	}
 }
@@ -149,8 +150,12 @@ func TestEnableThatFailsRecordsNothing(t *testing.T) {
 			t.Errorf("%s: %v", ref, err)
 		}
 	}
-	r.sql(`UPDATE projects SET server_name = 'far'`)
-	if err := r.e.enable(ctx, actions.Actor{}, "shop/pg"); err == nil || !strings.Contains(err.Error(), "this server only") {
+	r.sql(`INSERT INTO servers(name, state, created_at, updated_at) VALUES ('far', 'pending', 'x', 'x')`)
+	r.sql(`INSERT INTO projects(id, name, created_at, server_name) VALUES (2, 'away', 'x', 'far')`)
+	r.sql(`INSERT INTO services(id, project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		VALUES (4, 2, 'pg', 'i', 80, 'tcp', 1, 1, 'blue-green', 1, 1, 'x', 'x')`)
+	r.sql(`INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (4, 'postgres', 'app', 'app', 'x')`)
+	if err := r.e.enable(ctx, actions.Actor{}, "away/pg"); err == nil || !strings.Contains(err.Error(), "this server only") {
 		t.Errorf("another server: %v", err)
 	}
 }
@@ -213,7 +218,11 @@ func TestReadWhenOffBusyAndAfterARestartOfRedis(t *testing.T) {
 // Who may: an admin with a signed-in session, and nobody through a token or MCP.
 func TestExplorerActionsAreForASignedInAdminOnly(t *testing.T) {
 	r := newRig(t)
-	reg := actions.New(actions.NewSlogSink(slog.New(slog.DiscardHandler)), slog.New(slog.DiscardHandler))
+	sink, err := audit.New(r.st, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := actions.New(sink, slog.New(slog.DiscardHandler))
 	RegisterActions(reg, r.e)
 	n := 0
 	for _, a := range reg.List() {
@@ -224,7 +233,7 @@ func TestExplorerActionsAreForASignedInAdminOnly(t *testing.T) {
 		if !a.SessionOnly || a.Scope != actions.ScopeAdmin {
 			t.Errorf("%+v", a)
 		}
-		if _, err := reg.Invoke(ctx, a.Name, []byte(`{"service":"shop/pg"}`), actions.Options{}); err == nil {
+		if _, err := reg.Invoke(ctx, actions.Actor{}, a.Name, []byte(`{"service":"shop/pg"}`), actions.Options{}); err == nil {
 			t.Errorf("%s ran without anybody", a.Name)
 		}
 	}

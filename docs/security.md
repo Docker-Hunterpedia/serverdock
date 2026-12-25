@@ -314,6 +314,8 @@ UX polish and off-site state archives (plan 0020, ADR 0023): [evidence](security
 
 Signed-in admins only; no token and no AI client. Rows, keys and values are not stored, logged, recorded or put into errors. The account `serverdock_reader` is added to the database when the explorer is turned on, and removed when it is turned off.
 
+Removing it (turning off, and before an old volume goes on the network) never deletes data: in every PostgreSQL database that takes connections what the account owns is given to the main user, then its rights are taken back, then the role is dropped. A database that takes no connections is not opened; if the role cannot be dropped for what it has there, it loses its login and its password, and this is said.
+
 It cannot change your app's tables. ServerDock writes every query itself and runs it in a read-only transaction; the account alone could still make temporary tables, large objects and notifications.
 
 Tried by hand as the account on PostgreSQL 17 and 18, outside a read-only transaction: writing, creating, dropping, altering, granting, locking, sequences, `COPY`, server files and configuration are refused. PostgreSQL allows these to every role that can sign in, and ServerDock does not change the `PUBLIC` grants of your database: create a temporary table, create a large object, change the account's own password and settings, `pg_notify`, advisory locks and `pg_logical_emit_message`. Not tried: a `SECURITY DEFINER` function of your app that `PUBLIC` may execute could write when somebody calls it by hand with the account. In the explorer's read-only transaction such a write is refused.

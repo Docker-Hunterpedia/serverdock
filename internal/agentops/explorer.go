@@ -97,6 +97,11 @@ const (
 	ExplorerKey    = "key"
 )
 
+// ExplorerAccountResult: Kept, the old account could not be removed and can no longer sign in.
+type ExplorerAccountResult struct {
+	Kept bool `json:"kept"`
+}
+
 // ExplorerReadArgs is one read as the read-only account.
 type ExplorerReadArgs struct {
 	Container string         `json:"container"`
@@ -241,12 +246,13 @@ type ExplorerReadResult struct {
 }
 
 // ExplorerAccount runs explorer_account.
-func (c *Client) ExplorerAccount(ctx context.Context, a ExplorerAccountArgs) error {
+func (c *Client) ExplorerAccount(ctx context.Context, a ExplorerAccountArgs) (ExplorerAccountResult, error) {
+	var r ExplorerAccountResult
 	if err := a.Check(); err != nil {
-		return err
+		return r, err
 	}
-	var r Empty
-	return c.call(ctx, agent.OpExplorerAccount, a, &r, nil)
+	err := c.call(ctx, agent.OpExplorerAccount, a.wire(), &r, nil)
+	return r, err
 }
 
 // ExplorerRead runs explorer_read.

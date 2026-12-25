@@ -32,6 +32,7 @@ func (in ServiceIn) Validate() error {
 type EnabledOut struct {
 	Service string `json:"service"`
 	Enabled bool   `json:"enabled"`
+	Note    string `json:"note,omitempty" doc:"what could not be done, to be shown"`
 }
 
 // TablesOut is what explorer.tables answers. It is also how the page learns what it can show:
@@ -133,6 +134,8 @@ type KeyOut struct {
 	AccountMissing bool                    `json:"account_missing,omitempty"`
 }
 
+const keptNote = "the account serverdock_reader owns something in a database that takes no connections: it was not removed, and can no longer sign in"
+
 var errOff = "the data explorer is off for this database: turn it on first"
 
 // RegisterActions adds explorer.*. Every one is for a signed-in admin; rows, keys and values
@@ -151,7 +154,12 @@ func RegisterActions(r *actions.Registry, e *Explorer) {
 		Name: "explorer.disable", Summary: "Turn off the data explorer of a database and remove its read-only account.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: target,
 		Execute: func(ctx context.Context, _ actions.Call, in ServiceIn) (EnabledOut, error) {
-			return EnabledOut{Service: in.Service}, e.disable(ctx, in.Service)
+			kept, err := e.disable(ctx, in.Service)
+			out := EnabledOut{Service: in.Service}
+			if kept {
+				out.Note = keptNote
+			}
+			return out, err
 		},
 	})
 	actions.Register(r, actions.Def[ServiceIn, TablesOut]{

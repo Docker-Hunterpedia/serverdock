@@ -100,9 +100,10 @@ func (h *handlers) explorerAccount(ctx context.Context, raw json.RawMessage, _ *
 		return nil, err
 	}
 	var err error
+	var res agentops.ExplorerAccountResult
 	switch a.Engine {
 	case "postgres":
-		err = h.pgAccount(ctx, a)
+		res.Kept, err = h.pgAccount(ctx, a)
 	case "mysql":
 		err = h.myAccount(ctx, a)
 	case "redis":
@@ -111,7 +112,7 @@ func (h *handlers) explorerAccount(ctx context.Context, raw json.RawMessage, _ *
 	if err != nil {
 		return nil, err
 	}
-	return agentops.Empty{}, nil
+	return res, nil
 }
 
 func (h *handlers) explorerRead(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {

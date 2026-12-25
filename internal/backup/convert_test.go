@@ -75,12 +75,12 @@ func (f *convertOps) ConvertLoad(_ context.Context, a agentops.ConvertLoadArgs) 
 	return agentops.ConvertLoadResult{Compare: f.compare}, f.do("load")
 }
 
-func (f *convertOps) DBSetPassword(_ context.Context, a agentops.DBSetPasswordArgs) error {
+func (f *convertOps) DBSetPassword(_ context.Context, a agentops.DBSetPasswordArgs) (agentops.DBSetPasswordResult, error) {
 	if err := a.Check(); err != nil {
-		return err
+		return agentops.DBSetPasswordResult{}, err
 	}
 	f.passwords = append(f.passwords, a)
-	return f.do("password")
+	return agentops.DBSetPasswordResult{}, f.do("password")
 }
 
 func (f *convertOps) ConvertEnd(_ context.Context, a agentops.ConvertEndArgs) (agentops.ConvertEndResult, error) {

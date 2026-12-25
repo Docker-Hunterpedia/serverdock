@@ -74,5 +74,6 @@ Tried by hand as the account on PostgreSQL 17 and 18, outside a read-only transa
 
 - Opening a view runs its query.
 - The database's own rules (row level security) can hide rows. The page says so instead of showing an empty table.
+- What the PostgreSQL account came to own (a table somebody gave it) goes to the main user before the account is removed. If it owns something in a database that takes no connections, it cannot be removed: it loses its login and its password, and the answer says so.
 - After a restore, an upgrade or a switch to an older volume the account may be missing; the page offers to turn it on again.
-- If the database does not answer, turning off says so and changes nothing. To remove the account by hand: `DROP OWNED BY serverdock_reader; DROP ROLE serverdock_reader;` in PostgreSQL, `DROP USER 'serverdock_reader'@'localhost';` in MySQL, `ACL DELUSER serverdock_reader` in Redis.
+- If the database does not answer, turning off says so and changes nothing. To remove the account by hand: in PostgreSQL, in every database, `REASSIGN OWNED BY serverdock_reader TO app; DROP OWNED BY serverdock_reader;` (with your main user for `app`), then once `DROP ROLE serverdock_reader;`. Run `REASSIGN OWNED` first: `DROP OWNED` alone deletes what the account owns, also a table somebody gave it. Elsewhere: In MySQL `DROP USER 'serverdock_reader'@'localhost';` in MySQL, `ACL DELUSER serverdock_reader` in Redis.
