@@ -235,6 +235,9 @@ func (e *BuildEngine) runOn(ctx context.Context, builder Server, req build.Reque
 		req.TimeoutS = set.TimeoutS
 	}
 	lease, err := e.Servers.For(ctx, builder, agent.CapBuild)
+	if errors.Is(err, ErrAgentTooOld) { // turned off since it was chosen
+		return build.Result{}, &build.Failure{Code: build.CodeBuilder, Msg: notBuilder(builder.Name)}
+	}
 	if err != nil {
 		return build.Result{}, &build.Failure{Code: build.CodeBuilderOffline, Msg: builderLost(builder.Name, "cannot be used", agent.CleanText(err.Error(), 300))}
 	}

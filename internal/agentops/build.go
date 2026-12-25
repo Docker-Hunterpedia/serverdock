@@ -2,6 +2,7 @@ package agentops
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,7 @@ const (
 const (
 	buildAlive   = 15 * time.Second
 	buildBusy    = 90 * time.Second // stopping the build before may take 30 s and more
+	buildIdle    = 10 * time.Minute // after its image was delivered, a build_run is ended
 	imageBusy    = 30 * time.Second
 	maxReadFile  = 64 << 10
 	msgNoBuilder = "this server is not a builder: turn it on there with `builder on`"
@@ -280,6 +282,8 @@ var buildStages = []string{build.StagePrecheck, build.StageBuilder, build.StageC
 var (
 	errNoImage   = errors.New("the builder sent no image")
 	errSinkEnded = errors.New("the place for the image stopped taking it")
+	// errBuilderIdle ends a stream whose image was delivered buildIdle ago.
+	errBuilderIdle = errors.New("the builder went on after its image")
 )
 
 func buildSecretValues(req build.Request) []string {
@@ -302,8 +306,9 @@ func (c *Client) buildStream(ctx context.Context, a build.RemoteArgs, log *build
 	defer cancel(nil)
 	pr, pw := io.Pipe()
 	type delivery struct {
-		id  string
-		err error
+		id   string
+		err  error
+		idle *time.Timer // ends a stream that goes on after its image
 	}
 	var delivered chan delivery
 	whole := false // the builder said the archive is complete
@@ -380,15 +385,19 @@ func (c *Client) buildStream(ctx context.Context, a build.RemoteArgs, log *build
 			case kind == frameArchive && sink != nil && !whole:
 				if delivered == nil {
 					delivered = make(chan delivery, 1)
+					idle := cmp.Or(c.buildIdle, buildIdle)
 					go func() {
 						id, err := sink(sctx, pr)
+						var t *time.Timer
 						if err != nil {
 							pr.CloseWithError(err)
 							cancel(err)
 						} else {
 							_, _ = io.Copy(io.Discard, pr)
+							// A builder that only shows signs of life must not hold the build's slot.
+							t = time.AfterFunc(idle, func() { cancel(errBuilderIdle) })
 						}
-						delivered <- delivery{id, err}
+						delivered <- delivery{id, err, t}
 					}()
 				}
 				if _, err := pw.Write(p); err != nil {
@@ -399,7 +408,9 @@ func (c *Client) buildStream(ctx context.Context, a build.RemoteArgs, log *build
 			}
 		}
 	})
-	if err != nil {
+	if err != nil && whole && ctx.Err() == nil {
+		err = nil // all of the image is here: the delivery alone decides
+	} else if err != nil {
 		cancel(err) // nothing is left to deliver, unless the delivery failed first
 		pw.CloseWithError(err)
 		err = context.Cause(sctx)
@@ -413,9 +424,12 @@ func (c *Client) buildStream(ctx context.Context, a build.RemoteArgs, log *build
 		return file, found, "", err
 	}
 	d := <-delivered
+	if d.idle != nil {
+		d.idle.Stop()
+	}
 	// The image that arrived whole is delivered: losing the builder during its own tidying
 	// does not fail the build. A build that was stopped stays stopped.
-	if err == nil || whole && d.err == nil && ctx.Err() == nil || errors.Is(err, errSinkEnded) && d.err != nil {
+	if err == nil || errors.Is(err, errSinkEnded) && d.err != nil {
 		err, id = d.err, d.id
 	}
 	return file, found, id, err

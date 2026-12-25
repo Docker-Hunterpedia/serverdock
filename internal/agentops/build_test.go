@@ -317,10 +317,12 @@ func (b trimming) ReadRepoFile(context.Context, build.Request, string, *build.Lo
 }
 
 // The image is delivered when it is whole, whatever the builder still does: a long trim does
-// not fail the build, losing the builder then does not either, and `builder off` meanwhile
-// removes what it left.
+// not fail the build, losing the builder then does not either (before the delivery ended
+// neither), `builder off` meanwhile removes what it left, and a builder that never ends is
+// cut off, whether it is silent or only shows signs of life.
 func TestABuildersTidyingDoesNotCostTheBuild(t *testing.T) {
-	for name, c := range map[string]struct{ lose, off bool }{"a trim": {}, "the builder is lost in it": {lose: true}, "turned off in it": {off: true}} {
+	for name, c := range map[string]struct{ lose, early, off, silent, alive bool }{"a trim": {}, "the builder is lost in it": {lose: true}, "turned off in it": {off: true},
+		"the builder is lost before the delivery ended": {early: true}, "silent for ever after it": {silent: true}, "signs of life for ever after it": {alive: true}} {
 		t.Run(name, func(t *testing.T) {
 			data := t.TempDir()
 			if err := agentops.WriteBuilder(data, agentops.BuilderLimits{MemoryMB: 512, CPUsMilli: 500, CacheMB: 1024}); err != nil {
@@ -341,21 +343,43 @@ func TestABuildersTidyingDoesNotCostTheBuild(t *testing.T) {
 					}
 				}
 			}
+			release := make(chan struct{})
+			if c.silent || c.alive {
+				kit.trim = func() { <-release }
+			}
 			var builder agentops.BuildKit = kit
 			if c.off {
 				builder = removing{kit, removed}
 			}
-			ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: vcInstance, CheckCreate: policy.CheckCreateAgent, Log: slog.New(slog.DiscardHandler),
-				Remote: true, PulledFile: filepath.Join(t.TempDir(), "pulled.json"), Data: data, Builder: builder})
+			deps := agentops.Deps{Docker: docker, Instance: vcInstance, CheckCreate: policy.CheckCreateAgent, Log: slog.New(slog.DiscardHandler),
+				Remote: true, PulledFile: filepath.Join(t.TempDir(), "pulled.json"), Data: data, Builder: builder}
+			if c.alive {
+				agentops.SetBuildAlive(&deps, time.Millisecond)
+			}
+			ops, err := agentops.Handlers(deps)
 			if err != nil {
 				t.Fatal(err)
 			}
 			s, closeIt := buildSession(t, ops)
 			cut = closeIt
+			t.Cleanup(func() { close(release) })
+			client := agentops.NewClient(s)
+			if c.silent || c.alive {
+				agentops.SetBuildIdle(client, 200*time.Millisecond)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
 			var got []byte
-			res, err := agentops.NewClient(s).RunBuild(context.Background(), buildRequest(func(_ context.Context, r io.Reader) (string, error) {
+			res, err := client.RunBuild(ctx, buildRequest(func(ctx context.Context, r io.Reader) (string, error) {
 				var err error
 				got, err = io.ReadAll(r)
+				if c.early {
+					cut()
+					time.Sleep(100 * time.Millisecond) // the panel sees the loss
+					if err := ctx.Err(); err != nil {
+						return "", err
+					}
+				}
 				kit.delivered <- struct{}{}
 				return "sha256:x", err
 			}), build.NewLogBuffer(nil), nil)

@@ -1357,6 +1357,15 @@ func TestAServerThatIsNoBuilderIsSaidSo(t *testing.T) {
 	if !errors.As(err, &f) || f.Code != build.CodeBuilder || !strings.Contains(f.Msg, "maker is not a builder") {
 		t.Fatal(err)
 	}
+	// Turned off between the choice and the build.
+	req := sendRequest(func(context.Context, io.Reader) (string, error) { return "", nil })
+	_, err = b.e.runOn(context.Background(), RemoteServer("maker"), req, build.NewLogBuffer(nil), nil)
+	if !errors.As(err, &f) || f.Code != build.CodeBuilder || !strings.Contains(f.Msg, "maker is not a builder") {
+		t.Fatal(err)
+	}
+	if got := publicStatus(build.CodeDiskFull, "box: no room"); got != "The disk is full" || builderStatus(build.CodeDiskFull) != got {
+		t.Fatal(got)
+	}
 }
 
 type tooOld struct{}
@@ -1442,5 +1451,13 @@ func TestAQueuedJobNamesTheBuildItWaitsFor(t *testing.T) {
 		if a, err := buildAhead(ctx, b.st.R, "deploys", id); err != nil || (a != nil) != want {
 			t.Errorf("deploy %d: %+v %v", i, a, err)
 		}
+	}
+}
+
+// Nobody reads a builder's stream while the image waits for its server, so the wait ends
+// before the builder's write is given up.
+func TestSendingWaitsLessThanABuildersWriteLimit(t *testing.T) {
+	if targetWait > agent.DataWriteTimeout-time.Minute {
+		t.Fatalf("%s, the write limit is %s", targetWait, agent.DataWriteTimeout)
 	}
 }

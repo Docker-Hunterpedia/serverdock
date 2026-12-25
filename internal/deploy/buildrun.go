@@ -450,8 +450,10 @@ func (e *BuildEngine) sweepUploads() {
 // a fixed text of it leaves the panel.
 func publicStatus(code, msg string) string {
 	switch code {
-	case build.CodeLoad, build.CodeTransfer, build.CodeDiskFull:
+	case build.CodeLoad, build.CodeTransfer:
 		return "The image could not be delivered"
+	case build.CodeDiskFull: // while the build ran, or while its image was delivered
+		return "The disk is full"
 	case build.CodeBuilder, build.CodeBuilderOffline:
 		return "The builder could not run the build"
 	}

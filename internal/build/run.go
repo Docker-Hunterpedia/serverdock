@@ -245,6 +245,10 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		grace := time.AfterFunc(failedLoadGrace, lcancel)
 		lr := <-loaded
 		grace.Stop()
+		// A build that was stopped is not a failed delivery, whatever the sink said of it.
+		if ctx.Err() != nil {
+			return Result{}, b.ctxFailure(ctx, ctx.Err())
+		}
 		// What the load itself refused is the reason, not buildctl's broken pipe.
 		if f := loadFailure(lr.err, log); f != nil && (!errors.Is(lr.err, ErrLoadDocker) || req.Sink != nil && ctx.Err() == nil) {
 			return Result{}, f
@@ -271,7 +275,7 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		// A failed build leaves cache behind too: trim it while the builder still runs (not
 		// after an out-of-memory stop or a cancel, which returned above or are not CodeBuild;
 		// nor after a broken stream, where the builder is ended).
-		if f.Code == CodeBuild && err == nil {
+		if (f.Code == CodeBuild || f.Code == CodeDiskFull) && err == nil {
 			b.prune(context.WithoutCancel(ctx), id, set, log)
 		}
 		return Result{}, f
@@ -482,7 +486,8 @@ const railpackHint = "; a service built from Git can also use Railpack, which ne
 // killed by the cgroup, exit 137) or an ordinary failure with the last lines.
 func (b *Builder) classify(log *LogBuffer, code int, set Settings) *Failure {
 	if log.Contains("no space left on device") {
-		return &Failure{Code: CodeDiskFull, Msg: "the disk filled up during the build: no space left on device"}
+		// The words can come from the app's own output, so the last lines are kept.
+		return &Failure{Code: CodeDiskFull, Msg: agent.CleanText("the disk filled up during the build, most likely (no space left on device): "+strings.Join(log.Tail(3), " / "), 480)}
 	}
 	if code == 137 || log.Contains("exit code: 137") || log.Contains("signal: killed") || log.Contains("cannot allocate memory") {
 		return oomFailure("the build ran out of memory, most likely: at its limit of %d MB (Settings › Builds), or because the server had none left.", set)

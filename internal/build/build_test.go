@@ -1170,6 +1170,10 @@ func TestFailedBuildTrimsTheCache(t *testing.T) {
 	if bf := run(f, context.Background()); bf.Code != CodeBuild || f.prunes() != 1 {
 		t.Fatalf("%v prunes %d", bf, f.prunes())
 	}
+	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: "#7 write /app/x: no space left on device\n"}
+	if bf := run(f, context.Background()); bf.Code != CodeDiskFull || f.prunes() != 1 || !strings.Contains(bf.Msg, "most likely") || !strings.Contains(bf.Msg, "/app/x") {
+		t.Fatalf("%v prunes %d", bf, f.prunes())
+	}
 	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: "exit code: 137\n"}
 	if bf := run(f, context.Background()); bf.Code != CodeOOM || f.prunes() != 0 {
 		t.Fatalf("%v prunes %d", bf, f.prunes())

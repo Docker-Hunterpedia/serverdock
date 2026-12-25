@@ -31,7 +31,8 @@ const lateWait = 10 * time.Minute
 
 // targetWait is how long the first byte of an image waits for its server: an agent upgrade,
 // a certificate renewal or a reconnect takes a moment, and the build before it took long.
-const targetWait = 10 * time.Minute
+// Nobody reads a builder's stream meanwhile, so it stays below agent.DataWriteTimeout.
+const targetWait = 5 * time.Minute
 
 func (e *BuildEngine) setLate(srv Server) {
 	e.lateMu.Lock()
