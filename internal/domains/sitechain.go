@@ -4,16 +4,15 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"slices"
+	"strconv"
 	"time"
 )
 
 // SiteChain is a chain that was signed for a key made on a server (plan 0046 D).
 type SiteChain struct {
-	PEM       []byte // the leaf first, re-encoded
-	SHA256    string // of the leaf
-	Issuer    string
-	NotBefore time.Time
-	NotAfter  time.Time
+	PEM      []byte // the leaf first, re-encoded
+	SHA256   string // of the leaf
+	NotAfter time.Time
 }
 
 // CheckSiteChain checks the pasted certificate for exactly the name host: certificates only,
@@ -44,7 +43,7 @@ func CheckSiteChain(host string, chainPEM []byte, now time.Time) (*SiteChain, er
 	if len(out) > MaxChainPEM {
 		return nil, refuse(CodeChainTooLarge, "The certificate chain is too large (the limit is %d KiB).", MaxChainPEM>>10)
 	}
-	return &SiteChain{PEM: out, SHA256: fingerprint(leaf), Issuer: issuerName(leaf), NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC()}, nil
+	return &SiteChain{PEM: out, SHA256: fingerprint(leaf), NotAfter: leaf.NotAfter.UTC()}, nil
 }
 
 // IssuerOf is the issuer of a chain's first certificate as it is shown, "" when it cannot
@@ -93,9 +92,14 @@ func LeafNames(chainPEM []byte) []string {
 	for _, u := range c.URIs {
 		names = append(names, "the address "+u.String())
 	}
+	more := len(names) - maxShownNames
 	names = names[:min(len(names), maxShownNames)]
 	for i, n := range names {
 		names[i] = n[:min(len(n), maxShownName)]
+	}
+	// A cut list says so: a name that is not shown is in the certificate all the same.
+	if more > 0 {
+		names = append(names, "and "+strconv.Itoa(more)+" more")
 	}
 	return names
 }

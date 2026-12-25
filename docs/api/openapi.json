@@ -446,7 +446,7 @@
                   "type": "string"
                 },
                 "kind": {
-                  "description": "what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, database_access_opened, database_access_closed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, internal_ca_created, internal_ca_replaced, internal_ca_removed, internal_ca_server_confirmed, internal_ca_used, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed",
+                  "description": "what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, database_access_opened, database_access_closed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, internal_ca_created, internal_ca_replaced, internal_ca_removed, internal_ca_server_confirmed, internal_ca_confirmed, internal_ca_used, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed",
                   "type": "string"
                 },
                 "number": {
@@ -3521,11 +3521,11 @@
                           "type": "boolean"
                         },
                         "internal_ca": {
-                          "description": "the installed one was signed by the internal CA of this panel",
+                          "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
                         "names": {
-                          "description": "the names in the installed certificate, at most 100",
+                          "description": "the names in the installed certificate: at most 100, then how many more",
                           "items": {
                             "type": "string"
                           },
@@ -4124,11 +4124,11 @@
                     "type": "boolean"
                   },
                   "internal_ca": {
-                    "description": "the installed one was signed by the internal CA of this panel",
+                    "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
                   "names": {
-                    "description": "the names in the installed certificate, at most 100",
+                    "description": "the names in the installed certificate: at most 100, then how many more",
                     "items": {
                       "type": "string"
                     },
@@ -10235,11 +10235,11 @@
                     "type": "boolean"
                   },
                   "internal_ca": {
-                    "description": "the installed one was signed by the internal CA of this panel",
+                    "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
                   "names": {
-                    "description": "the names in the installed certificate, at most 100",
+                    "description": "the names in the installed certificate: at most 100, then how many more",
                     "items": {
                       "type": "string"
                     },
@@ -11222,11 +11222,11 @@
                     "type": "boolean"
                   },
                   "internal_ca": {
-                    "description": "the installed one was signed by the internal CA of this panel",
+                    "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
                   "names": {
-                    "description": "the names in the installed certificate, at most 100",
+                    "description": "the names in the installed certificate: at most 100, then how many more",
                     "items": {
                       "type": "string"
                     },
@@ -11664,11 +11664,11 @@
                       "type": "boolean"
                     },
                     "internal_ca": {
-                      "description": "the installed one was signed by the internal CA of this panel",
+                      "description": "the installed or lost one was signed by the internal CA of this panel",
                       "type": "boolean"
                     },
                     "names": {
-                      "description": "the names in the installed certificate, at most 100",
+                      "description": "the names in the installed certificate: at most 100, then how many more",
                       "items": {
                         "type": "string"
                       },
@@ -11979,11 +11979,11 @@
                     "type": "boolean"
                   },
                   "internal_ca": {
-                    "description": "the installed one was signed by the internal CA of this panel",
+                    "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
                   "names": {
-                    "description": "the names in the installed certificate, at most 100",
+                    "description": "the names in the installed certificate: at most 100, then how many more",
                     "items": {
                       "type": "string"
                     },
@@ -12417,11 +12417,11 @@
                     "type": "boolean"
                   },
                   "internal_ca": {
-                    "description": "the installed one was signed by the internal CA of this panel",
+                    "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
                   "names": {
-                    "description": "the names in the installed certificate, at most 100",
+                    "description": "the names in the installed certificate: at most 100, then how many more",
                     "items": {
                       "type": "string"
                     },
@@ -12851,11 +12851,11 @@
                     "type": "boolean"
                   },
                   "internal_ca": {
-                    "description": "the installed one was signed by the internal CA of this panel",
+                    "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
                   "names": {
-                    "description": "the names in the installed certificate, at most 100",
+                    "description": "the names in the installed certificate: at most 100, then how many more",
                     "items": {
                       "type": "string"
                     },
@@ -13295,11 +13295,11 @@
                     "type": "boolean"
                   },
                   "internal_ca": {
-                    "description": "the installed one was signed by the internal CA of this panel",
+                    "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
                   "names": {
-                    "description": "the names in the installed certificate, at most 100",
+                    "description": "the names in the installed certificate: at most 100, then how many more",
                     "items": {
                       "type": "string"
                     },
@@ -13733,11 +13733,11 @@
                     "type": "boolean"
                   },
                   "internal_ca": {
-                    "description": "the installed one was signed by the internal CA of this panel",
+                    "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
                   "names": {
-                    "description": "the names in the installed certificate, at most 100",
+                    "description": "the names in the installed certificate: at most 100, then how many more",
                     "items": {
                       "type": "string"
                     },
@@ -14184,11 +14184,11 @@
                     "type": "boolean"
                   },
                   "internal_ca": {
-                    "description": "the installed one was signed by the internal CA of this panel",
+                    "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
                   "names": {
-                    "description": "the names in the installed certificate, at most 100",
+                    "description": "the names in the installed certificate: at most 100, then how many more",
                     "items": {
                       "type": "string"
                     },
@@ -14618,11 +14618,11 @@
                     "type": "boolean"
                   },
                   "internal_ca": {
-                    "description": "the installed one was signed by the internal CA of this panel",
+                    "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
                   "names": {
-                    "description": "the names in the installed certificate, at most 100",
+                    "description": "the names in the installed certificate: at most 100, then how many more",
                     "items": {
                       "type": "string"
                     },
@@ -15057,11 +15057,11 @@
                     "type": "boolean"
                   },
                   "internal_ca": {
-                    "description": "the installed one was signed by the internal CA of this panel",
+                    "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
                   "names": {
-                    "description": "the names in the installed certificate, at most 100",
+                    "description": "the names in the installed certificate: at most 100, then how many more",
                     "items": {
                       "type": "string"
                     },
@@ -15496,11 +15496,11 @@
                     "type": "boolean"
                   },
                   "internal_ca": {
-                    "description": "the installed one was signed by the internal CA of this panel",
+                    "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
                   "names": {
-                    "description": "the names in the installed certificate, at most 100",
+                    "description": "the names in the installed certificate: at most 100, then how many more",
                     "items": {
                       "type": "string"
                     },
@@ -18325,15 +18325,65 @@
         ],
         "type": "object"
       },
+      "InternalCaConfirmInput": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "description": "of its root, as internal_ca.get shows it",
+            "type": "string"
+          },
+          "name": {
+            "description": "the authority",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "fingerprint"
+        ],
+        "type": "object"
+      },
+      "InternalCaConfirmOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "failed": {
+            "description": "domains where that did not work; the daily run tries them again",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "note": {
+            "type": "string"
+          },
+          "signed": {
+            "description": "domains that got a new certificate now",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "signed",
+          "note"
+        ],
+        "type": "object"
+      },
       "InternalCaConfirmServerInput": {
         "additionalProperties": false,
         "properties": {
+          "enrolled_at": {
+            "description": "of the enrollment that is confirmed, as internal_ca.get shows it",
+            "type": "string"
+          },
           "server": {
             "type": "string"
           }
         },
         "required": [
-          "server"
+          "server",
+          "enrolled_at"
         ],
         "type": "object"
       },
@@ -18347,6 +18397,9 @@
             },
             "type": "array"
           },
+          "note": {
+            "type": "string"
+          },
           "signed": {
             "description": "domains that got a new certificate now",
             "items": {
@@ -18356,7 +18409,8 @@
           }
         },
         "required": [
-          "signed"
+          "signed",
+          "note"
         ],
         "type": "object"
       },
@@ -18412,6 +18466,10 @@
           "state": {
             "description": "active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more",
             "type": "string"
+          },
+          "unconfirmed": {
+            "description": "ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority",
+            "type": "boolean"
           },
           "zones": {
             "items": {
@@ -18473,6 +18531,10 @@
                   "description": "active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more",
                   "type": "string"
                 },
+                "unconfirmed": {
+                  "description": "ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority",
+                  "type": "boolean"
+                },
                 "zones": {
                   "items": {
                     "type": "string"
@@ -18494,9 +18556,27 @@
             "type": "array"
           },
           "unconfirmed_servers": {
-            "description": "servers that were enrolled again: nothing is signed for them by itself until an admin confirms each with internal_ca.confirm_server",
+            "description": "servers that were enrolled again: nothing is signed for them until an admin confirms each with internal_ca.confirm_server",
             "items": {
-              "type": "string"
+              "additionalProperties": false,
+              "properties": {
+                "enrolled_at": {
+                  "description": "send it with the confirmation",
+                  "type": "string"
+                },
+                "enrolled_from": {
+                  "description": "the address the enrollment came from",
+                  "type": "string"
+                },
+                "server": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "server",
+                "enrolled_at"
+              ],
+              "type": "object"
             },
             "type": "array"
           }
@@ -18566,6 +18646,10 @@
                   "description": "active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more",
                   "type": "string"
                 },
+                "unconfirmed": {
+                  "description": "ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority",
+                  "type": "boolean"
+                },
                 "zones": {
                   "items": {
                     "type": "string"
@@ -18587,9 +18671,27 @@
             "type": "array"
           },
           "unconfirmed_servers": {
-            "description": "servers that were enrolled again: nothing is signed for them by itself until an admin confirms each with internal_ca.confirm_server",
+            "description": "servers that were enrolled again: nothing is signed for them until an admin confirms each with internal_ca.confirm_server",
             "items": {
-              "type": "string"
+              "additionalProperties": false,
+              "properties": {
+                "enrolled_at": {
+                  "description": "send it with the confirmation",
+                  "type": "string"
+                },
+                "enrolled_from": {
+                  "description": "the address the enrollment came from",
+                  "type": "string"
+                },
+                "server": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "server",
+                "enrolled_at"
+              ],
+              "type": "object"
             },
             "type": "array"
           }
@@ -18651,6 +18753,10 @@
           "state": {
             "description": "active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more",
             "type": "string"
+          },
+          "unconfirmed": {
+            "description": "ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority",
+            "type": "boolean"
           },
           "zones": {
             "items": {
@@ -25825,11 +25931,11 @@
                           "type": "boolean"
                         },
                         "internal_ca": {
-                          "description": "the installed one was signed by the internal CA of this panel",
+                          "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
                         "names": {
-                          "description": "the names in the installed certificate, at most 100",
+                          "description": "the names in the installed certificate: at most 100, then how many more",
                           "items": {
                             "type": "string"
                           },
@@ -27530,11 +27636,11 @@
                       "type": "boolean"
                     },
                     "internal_ca": {
-                      "description": "the installed one was signed by the internal CA of this panel",
+                      "description": "the installed or lost one was signed by the internal CA of this panel",
                       "type": "boolean"
                     },
                     "names": {
-                      "description": "the names in the installed certificate, at most 100",
+                      "description": "the names in the installed certificate: at most 100, then how many more",
                       "items": {
                         "type": "string"
                       },
@@ -28691,11 +28797,11 @@
                             "type": "boolean"
                           },
                           "internal_ca": {
-                            "description": "the installed one was signed by the internal CA of this panel",
+                            "description": "the installed or lost one was signed by the internal CA of this panel",
                             "type": "boolean"
                           },
                           "names": {
-                            "description": "the names in the installed certificate, at most 100",
+                            "description": "the names in the installed certificate: at most 100, then how many more",
                             "items": {
                               "type": "string"
                             },
@@ -30279,11 +30385,11 @@
                           "type": "boolean"
                         },
                         "internal_ca": {
-                          "description": "the installed one was signed by the internal CA of this panel",
+                          "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
                         "names": {
-                          "description": "the names in the installed certificate, at most 100",
+                          "description": "the names in the installed certificate: at most 100, then how many more",
                           "items": {
                             "type": "string"
                           },
@@ -31806,11 +31912,11 @@
                           "type": "boolean"
                         },
                         "internal_ca": {
-                          "description": "the installed one was signed by the internal CA of this panel",
+                          "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
                         "names": {
-                          "description": "the names in the installed certificate, at most 100",
+                          "description": "the names in the installed certificate: at most 100, then how many more",
                           "items": {
                             "type": "string"
                           },
@@ -33247,11 +33353,11 @@
                           "type": "boolean"
                         },
                         "internal_ca": {
-                          "description": "the installed one was signed by the internal CA of this panel",
+                          "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
                         "names": {
-                          "description": "the names in the installed certificate, at most 100",
+                          "description": "the names in the installed certificate: at most 100, then how many more",
                           "items": {
                             "type": "string"
                           },
@@ -34554,11 +34660,11 @@
                           "type": "boolean"
                         },
                         "internal_ca": {
-                          "description": "the installed one was signed by the internal CA of this panel",
+                          "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
                         "names": {
-                          "description": "the names in the installed certificate, at most 100",
+                          "description": "the names in the installed certificate: at most 100, then how many more",
                           "items": {
                             "type": "string"
                           },
@@ -36101,11 +36207,11 @@
                           "type": "boolean"
                         },
                         "internal_ca": {
-                          "description": "the installed one was signed by the internal CA of this panel",
+                          "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
                         "names": {
-                          "description": "the names in the installed certificate, at most 100",
+                          "description": "the names in the installed certificate: at most 100, then how many more",
                           "items": {
                             "type": "string"
                           },
@@ -37366,11 +37472,11 @@
                           "type": "boolean"
                         },
                         "internal_ca": {
-                          "description": "the installed one was signed by the internal CA of this panel",
+                          "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
                         "names": {
-                          "description": "the names in the installed certificate, at most 100",
+                          "description": "the names in the installed certificate: at most 100, then how many more",
                           "items": {
                             "type": "string"
                           },
@@ -38771,11 +38877,11 @@
                           "type": "boolean"
                         },
                         "internal_ca": {
-                          "description": "the installed one was signed by the internal CA of this panel",
+                          "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
                         "names": {
-                          "description": "the names in the installed certificate, at most 100",
+                          "description": "the names in the installed certificate: at most 100, then how many more",
                           "items": {
                             "type": "string"
                           },
@@ -40093,11 +40199,11 @@
                           "type": "boolean"
                         },
                         "internal_ca": {
-                          "description": "the installed one was signed by the internal CA of this panel",
+                          "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
                         "names": {
-                          "description": "the names in the installed certificate, at most 100",
+                          "description": "the names in the installed certificate: at most 100, then how many more",
                           "items": {
                             "type": "string"
                           },
@@ -41352,11 +41458,11 @@
                           "type": "boolean"
                         },
                         "internal_ca": {
-                          "description": "the installed one was signed by the internal CA of this panel",
+                          "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
                         "names": {
-                          "description": "the names in the installed certificate, at most 100",
+                          "description": "the names in the installed certificate: at most 100, then how many more",
                           "items": {
                             "type": "string"
                           },
@@ -42620,11 +42726,11 @@
                           "type": "boolean"
                         },
                         "internal_ca": {
-                          "description": "the installed one was signed by the internal CA of this panel",
+                          "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
                         "names": {
-                          "description": "the names in the installed certificate, at most 100",
+                          "description": "the names in the installed certificate: at most 100, then how many more",
                           "items": {
                             "type": "string"
                           },
@@ -43908,11 +44014,11 @@
                           "type": "boolean"
                         },
                         "internal_ca": {
-                          "description": "the installed one was signed by the internal CA of this panel",
+                          "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
                         "names": {
-                          "description": "the names in the installed certificate, at most 100",
+                          "description": "the names in the installed certificate: at most 100, then how many more",
                           "items": {
                             "type": "string"
                           },
@@ -45320,11 +45426,11 @@
                           "type": "boolean"
                         },
                         "internal_ca": {
-                          "description": "the installed one was signed by the internal CA of this panel",
+                          "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
                         "names": {
-                          "description": "the names in the installed certificate, at most 100",
+                          "description": "the names in the installed certificate: at most 100, then how many more",
                           "items": {
                             "type": "string"
                           },
@@ -77416,6 +77522,185 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/internal_ca.confirm": {
+      "post": {
+        "operationId": "internal_ca.confirm",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalCaConfirmInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/InternalCaConfirmOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "After ServerDock was restored from a backup: confirm that the internal CA is still the authority your devices trust, and sign what is due or lost. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "internal_ca"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/internal_ca.confirm_server": {

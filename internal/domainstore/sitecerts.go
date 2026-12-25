@@ -148,7 +148,8 @@ func (s *Store) ShownUploads(ctx context.Context) (map[string]UploadSummary, err
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.R.QueryContext(ctx, `SELECT d.name, s.chain_pem, s.sha256, s.not_after `+siteOf+siteInUse)
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT d.name, s.chain_pem, s.sha256, s.not_after, s.source = 'internal',
+		ifnull((SELECT name FROM internal_ca c WHERE c.id = s.ca_id AND c.state <> 'active'), '') `+siteOf+siteInUse)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +157,7 @@ func (s *Store) ShownUploads(ctx context.Context) (map[string]UploadSummary, err
 	for rows.Next() {
 		var u UploadSummary
 		var chain, na string
-		if err := rows.Scan(&u.Name, &chain, &u.SHA256, &na); err != nil {
+		if err := rows.Scan(&u.Name, &chain, &u.SHA256, &na, &u.Internal, &u.Replaced); err != nil {
 			return nil, err
 		}
 		u.NotAfter, u.Issuer, u.Site = parseT(na), domains.IssuerOf([]byte(chain)), true

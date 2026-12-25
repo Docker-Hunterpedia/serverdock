@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -37,6 +38,11 @@ func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int
 			return err
 		}
 		held, _ = res.RowsAffected()
+		// The restored state may call an authority active that was replaced since (plan 0046 G).
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) SELECT ?, id FROM internal_ca WHERE state = 'active'
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, domainstore.CAUnconfirmedKey); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', reason_code = 'restored',
 			reason = 'ServerDock was restored while this app was going back to ' || coalesce(from_server, 'this server') ||
 				'. The newer data may be there: check it before you start this one.' WHERE state = 'returning'`); err != nil {

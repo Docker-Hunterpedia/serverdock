@@ -15,6 +15,7 @@
 package alerts
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -176,10 +177,26 @@ func InternalCAEnding(id int64, name string, end time.Time) Alert {
 
 // InternalCAConfirm says that a server which was enrolled again gets no certificate of the
 // internal CA until an admin confirms it (plan 0046 G).
-func InternalCAConfirm(server string) Alert {
+func InternalCAConfirm(server, enrolledAt, enrolledFrom string) Alert {
 	return Alert{Key: KindInternalCAConfirm + ":" + strings.ToLower(server), Kind: KindInternalCAConfirm,
 		Title:  "Confirm " + server + " for the internal CA",
-		Detail: server + " was enrolled again. Certificates of the internal CA are not renewed on it until an administrator confirms it. Confirm only if this is your server."}
+		Detail: server + " was enrolled again at " + enrolledAt + " from " + cmp.Or(enrolledFrom, "an unknown address") + ". The internal CA signs nothing for it until an administrator confirms it. Confirm only if this is your server."}
+}
+
+// InternalCARestored says that after a restore the internal CA signs nothing until an admin
+// confirms it (plan 0046 G).
+func InternalCARestored(name, fingerprint string) Alert {
+	return Alert{Key: KindInternalCAConfirm + ":ca/restored", Kind: KindInternalCAConfirm,
+		Title:  "Confirm the internal CA " + name + " after the restore",
+		Detail: "ServerDock was restored from a backup. Is this still the authority your devices trust? The SHA-256 of its root is " + fingerprint + ". Nothing is signed until an administrator confirms it under Settings > Certificates, or replaces it."}
+}
+
+// InternalCAServedDiffers says that a name was not signed again, because its server serves a
+// certificate the panel does not know of.
+func InternalCAServedDiffers(domain string) Alert {
+	return Alert{Key: KindInternalCAConfirm + ":served/" + domain, Kind: KindInternalCAConfirm,
+		Title:  "Not signed again: " + domain,
+		Detail: "The server of " + domain + " serves another certificate than the one ServerDock has on record, and it is still valid. ServerDock may have been restored to an older state. To replace it, use the internal CA on the domain's Certificate page."}
 }
 
 // ServerCertsUnchecked is the line for a server whose certificates nobody could ask about
@@ -1111,6 +1128,10 @@ type Cert struct {
 	// Differs: the server serves another certificate than the recorded one; NotAfter is that of
 	// the served one (plan 0046 D).
 	Differs bool
+	// Site: its key was made on its server, so no upload replaces it; Internal: the internal
+	// CA signed it, under the name Replaced if that authority signs no more.
+	Site, Internal bool
+	Replaced       string
 }
 
 const otherCert = "serves another certificate than the one ServerDock recorded, as after restoring the server or ServerDock: install the current one again."
@@ -1194,6 +1215,12 @@ func (e *Engine) Certs(cs []Cert) {
 			}
 			if c.Differs {
 				d += " The server " + otherCert
+			} else if c.Internal && c.Replaced != "" {
+				d += " It was signed by the replaced authority " + c.Replaced + ": switch it to the internal CA again, on the domain's page."
+			} else if c.Internal {
+				d += " The daily run could not sign it again: the domain's page in the panel says why."
+			} else if c.Site {
+				d += " It was signed by your own authority: make a new signing request on the domain's page."
 			} else if c.Upload {
 				d += " It is an uploaded certificate: upload a new one in the panel."
 			} else {

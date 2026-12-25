@@ -37,7 +37,7 @@ func TestLeafNamesShowsEveryNameAndNoMoreThanAPageCan(t *testing.T) {
 	for i := range 300 {
 		many = append(many, fmt.Sprintf("n%d.%s.org", i, strings.Repeat("x", 300)))
 	}
-	if got := LeafNames(cert(x509.Certificate{DNSNames: many})); len(got) != maxShownNames || len(got[0]) != maxShownName {
+	if got := LeafNames(cert(x509.Certificate{DNSNames: many})); len(got) != maxShownNames+1 || got[maxShownNames] != "and 200 more" || len(got[0]) != maxShownName {
 		t.Error(len(got), len(got[0]))
 	}
 	if LeafNames(nil) != nil || LeafNames([]byte("hello")) != nil {

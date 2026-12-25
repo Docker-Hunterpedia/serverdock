@@ -2537,6 +2537,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/internal_ca.confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** After ServerDock was restored from a backup: confirm that the internal CA is still the authority your devices trust, and sign what is due or lost. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["internal_ca.confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/internal_ca.confirm_server": {
         parameters: {
             query?: never;
@@ -5446,7 +5463,7 @@ export interface components {
                 count?: number;
                 /** @description deploy only: deploy, redeploy or rollback */
                 deploy_kind?: string;
-                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, database_access_opened, database_access_closed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, internal_ca_created, internal_ca_replaced, internal_ca_removed, internal_ca_server_confirmed, internal_ca_used, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed */
+                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, database_access_opened, database_access_closed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, internal_ca_created, internal_ca_replaced, internal_ca_removed, internal_ca_server_confirmed, internal_ca_confirmed, internal_ca_used, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed */
                 kind: string;
                 /** @description deploy only: the deploy's number */
                 number?: number;
@@ -6460,9 +6477,9 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
-                        /** @description the installed one was signed by the internal CA of this panel */
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
-                        /** @description the names in the installed certificate, at most 100 */
+                        /** @description the names in the installed certificate: at most 100, then how many more */
                         names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
@@ -6657,9 +6674,9 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
-                    /** @description the installed one was signed by the internal CA of this panel */
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
-                    /** @description the names in the installed certificate, at most 100 */
+                    /** @description the names in the installed certificate: at most 100, then how many more */
                     names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
@@ -8594,9 +8611,9 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
-                    /** @description the installed one was signed by the internal CA of this panel */
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
-                    /** @description the names in the installed certificate, at most 100 */
+                    /** @description the names in the installed certificate: at most 100, then how many more */
                     names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
@@ -8887,9 +8904,9 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
-                    /** @description the installed one was signed by the internal CA of this panel */
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
-                    /** @description the names in the installed certificate, at most 100 */
+                    /** @description the names in the installed certificate: at most 100, then how many more */
                     names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
@@ -9033,9 +9050,9 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
-                    /** @description the installed one was signed by the internal CA of this panel */
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
-                    /** @description the names in the installed certificate, at most 100 */
+                    /** @description the names in the installed certificate: at most 100, then how many more */
                     names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
@@ -9143,9 +9160,9 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
-                    /** @description the installed one was signed by the internal CA of this panel */
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
-                    /** @description the names in the installed certificate, at most 100 */
+                    /** @description the names in the installed certificate: at most 100, then how many more */
                     names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
@@ -9288,9 +9305,9 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
-                    /** @description the installed one was signed by the internal CA of this panel */
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
-                    /** @description the names in the installed certificate, at most 100 */
+                    /** @description the names in the installed certificate: at most 100, then how many more */
                     names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
@@ -9431,9 +9448,9 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
-                    /** @description the installed one was signed by the internal CA of this panel */
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
-                    /** @description the names in the installed certificate, at most 100 */
+                    /** @description the names in the installed certificate: at most 100, then how many more */
                     names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
@@ -9579,9 +9596,9 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
-                    /** @description the installed one was signed by the internal CA of this panel */
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
-                    /** @description the names in the installed certificate, at most 100 */
+                    /** @description the names in the installed certificate: at most 100, then how many more */
                     names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
@@ -9723,9 +9740,9 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
-                    /** @description the installed one was signed by the internal CA of this panel */
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
-                    /** @description the names in the installed certificate, at most 100 */
+                    /** @description the names in the installed certificate: at most 100, then how many more */
                     names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
@@ -9874,9 +9891,9 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
-                    /** @description the installed one was signed by the internal CA of this panel */
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
-                    /** @description the names in the installed certificate, at most 100 */
+                    /** @description the names in the installed certificate: at most 100, then how many more */
                     names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
@@ -10017,9 +10034,9 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
-                    /** @description the installed one was signed by the internal CA of this panel */
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
-                    /** @description the names in the installed certificate, at most 100 */
+                    /** @description the names in the installed certificate: at most 100, then how many more */
                     names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
@@ -10162,9 +10179,9 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
-                    /** @description the installed one was signed by the internal CA of this panel */
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
-                    /** @description the names in the installed certificate, at most 100 */
+                    /** @description the names in the installed certificate: at most 100, then how many more */
                     names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
@@ -10308,9 +10325,9 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
-                    /** @description the installed one was signed by the internal CA of this panel */
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
-                    /** @description the names in the installed certificate, at most 100 */
+                    /** @description the names in the installed certificate: at most 100, then how many more */
                     names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
@@ -11205,12 +11222,28 @@ export interface components {
             repository: string;
             service: string;
         };
+        InternalCaConfirmInput: {
+            /** @description of its root, as internal_ca.get shows it */
+            fingerprint: string;
+            /** @description the authority */
+            name: string;
+        };
+        InternalCaConfirmOutput: {
+            /** @description domains where that did not work; the daily run tries them again */
+            failed?: string[];
+            note: string;
+            /** @description domains that got a new certificate now */
+            signed: string[];
+        };
         InternalCaConfirmServerInput: {
+            /** @description of the enrollment that is confirmed, as internal_ca.get shows it */
+            enrolled_at: string;
             server: string;
         };
         InternalCaConfirmServerOutput: {
             /** @description domains where that did not work; the daily run tries them again */
             failed?: string[];
+            note: string;
             /** @description domains that got a new certificate now */
             signed: string[];
         };
@@ -11233,6 +11266,8 @@ export interface components {
             root_pem: string;
             /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
             state: string;
+            /** @description ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority */
+            unconfirmed?: boolean;
             zones: string[];
         };
         InternalCaGetInput: Record<string, never>;
@@ -11251,10 +11286,18 @@ export interface components {
                 root_pem: string;
                 /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
                 state: string;
+                /** @description ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority */
+                unconfirmed?: boolean;
                 zones: string[];
             }[];
-            /** @description servers that were enrolled again: nothing is signed for them by itself until an admin confirms each with internal_ca.confirm_server */
-            unconfirmed_servers?: string[];
+            /** @description servers that were enrolled again: nothing is signed for them until an admin confirms each with internal_ca.confirm_server */
+            unconfirmed_servers?: {
+                /** @description send it with the confirmation */
+                enrolled_at: string;
+                /** @description the address the enrollment came from */
+                enrolled_from?: string;
+                server: string;
+            }[];
         };
         InternalCaRemoveInput: {
             /** @description of its root, as internal_ca.get shows it */
@@ -11279,10 +11322,18 @@ export interface components {
                 root_pem: string;
                 /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
                 state: string;
+                /** @description ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority */
+                unconfirmed?: boolean;
                 zones: string[];
             }[];
-            /** @description servers that were enrolled again: nothing is signed for them by itself until an admin confirms each with internal_ca.confirm_server */
-            unconfirmed_servers?: string[];
+            /** @description servers that were enrolled again: nothing is signed for them until an admin confirms each with internal_ca.confirm_server */
+            unconfirmed_servers?: {
+                /** @description send it with the confirmation */
+                enrolled_at: string;
+                /** @description the address the enrollment came from */
+                enrolled_from?: string;
+                server: string;
+            }[];
         };
         InternalCaReplaceInput: {
             /** @description 1 to 64 characters; devices show it */
@@ -11303,6 +11354,8 @@ export interface components {
             root_pem: string;
             /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
             state: string;
+            /** @description ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority */
+            unconfirmed?: boolean;
             zones: string[];
         };
         InvestigateChangesInput: {
@@ -13583,9 +13636,9 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
-                        /** @description the installed one was signed by the internal CA of this panel */
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
-                        /** @description the names in the installed certificate, at most 100 */
+                        /** @description the names in the installed certificate: at most 100, then how many more */
                         names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
@@ -14153,9 +14206,9 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
-                    /** @description the installed one was signed by the internal CA of this panel */
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
-                    /** @description the names in the installed certificate, at most 100 */
+                    /** @description the names in the installed certificate: at most 100, then how many more */
                     names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
@@ -14550,9 +14603,9 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
-                        /** @description the installed one was signed by the internal CA of this panel */
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
-                        /** @description the names in the installed certificate, at most 100 */
+                        /** @description the names in the installed certificate: at most 100, then how many more */
                         names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
@@ -15081,9 +15134,9 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
-                        /** @description the installed one was signed by the internal CA of this panel */
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
-                        /** @description the names in the installed certificate, at most 100 */
+                        /** @description the names in the installed certificate: at most 100, then how many more */
                         names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
@@ -15602,9 +15655,9 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
-                        /** @description the installed one was signed by the internal CA of this panel */
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
-                        /** @description the names in the installed certificate, at most 100 */
+                        /** @description the names in the installed certificate: at most 100, then how many more */
                         names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
@@ -16088,9 +16141,9 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
-                        /** @description the installed one was signed by the internal CA of this panel */
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
-                        /** @description the names in the installed certificate, at most 100 */
+                        /** @description the names in the installed certificate: at most 100, then how many more */
                         names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
@@ -16535,9 +16588,9 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
-                        /** @description the installed one was signed by the internal CA of this panel */
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
-                        /** @description the names in the installed certificate, at most 100 */
+                        /** @description the names in the installed certificate: at most 100, then how many more */
                         names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
@@ -17051,9 +17104,9 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
-                        /** @description the installed one was signed by the internal CA of this panel */
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
-                        /** @description the names in the installed certificate, at most 100 */
+                        /** @description the names in the installed certificate: at most 100, then how many more */
                         names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
@@ -17482,9 +17535,9 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
-                        /** @description the installed one was signed by the internal CA of this panel */
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
-                        /** @description the names in the installed certificate, at most 100 */
+                        /** @description the names in the installed certificate: at most 100, then how many more */
                         names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
@@ -17956,9 +18009,9 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
-                        /** @description the installed one was signed by the internal CA of this panel */
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
-                        /** @description the names in the installed certificate, at most 100 */
+                        /** @description the names in the installed certificate: at most 100, then how many more */
                         names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
@@ -18411,9 +18464,9 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
-                        /** @description the installed one was signed by the internal CA of this panel */
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
-                        /** @description the names in the installed certificate, at most 100 */
+                        /** @description the names in the installed certificate: at most 100, then how many more */
                         names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
@@ -18840,9 +18893,9 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
-                        /** @description the installed one was signed by the internal CA of this panel */
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
-                        /** @description the names in the installed certificate, at most 100 */
+                        /** @description the names in the installed certificate: at most 100, then how many more */
                         names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
@@ -19271,9 +19324,9 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
-                        /** @description the installed one was signed by the internal CA of this panel */
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
-                        /** @description the names in the installed certificate, at most 100 */
+                        /** @description the names in the installed certificate: at most 100, then how many more */
                         names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
@@ -19710,9 +19763,9 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
-                        /** @description the installed one was signed by the internal CA of this panel */
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
-                        /** @description the names in the installed certificate, at most 100 */
+                        /** @description the names in the installed certificate: at most 100, then how many more */
                         names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
@@ -20182,9 +20235,9 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
-                        /** @description the installed one was signed by the internal CA of this panel */
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
-                        /** @description the names in the installed certificate, at most 100 */
+                        /** @description the names in the installed certificate: at most 100, then how many more */
                         names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
@@ -39185,6 +39238,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ImageHooksGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.confirm": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaConfirmInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaConfirmOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

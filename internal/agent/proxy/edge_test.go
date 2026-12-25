@@ -41,6 +41,12 @@ func TestEdgeConfigGolden(t *testing.T) {
 		}
 	}
 	golden(t, "edge_nodomain.golden.json", edgeCfg(TLSPart{}))
+	// A certificate of this server: its name has a policy of its own and is never asked for.
+	golden(t, "edge_uploaded.golden.json", edgeCfg(TLSPart{
+		Domains:  []Domain{{Host: "own.example.com", Upstream: "10.200.0.2:8080"}, {Host: "app.example.com", Upstream: "10.200.0.2:8080"}},
+		Uploaded: []string{"own.example.com"},
+		ACME:     ACME{Email: "ops@example.com"},
+	}))
 }
 
 func TestEdgeConfigValidation(t *testing.T) {

@@ -1165,10 +1165,12 @@ func recordFailure(err error) string {
 // BeforeRemoveTx forgets the records of a domain that is to be removed with its records kept.
 // Without keep_dns the trigger on the delete queues them.
 func (s *DNS) BeforeRemoveTx(ctx context.Context, tx *sql.Tx, in DomainRemoveIn) error {
-	n, err := recordName(in.Name)
+	// Not recordName: a private name has no record and must still be removable.
+	parsed, err := domains.ParseDomainName(in.Name)
 	if err != nil {
-		return err
+		return actions.InvalidInput("the domain name isn't valid")
 	}
+	n := parsed.ASCII
 	// Why a move of this name waited goes with the domain.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, moveProblemKey+n); err != nil {
 		return err

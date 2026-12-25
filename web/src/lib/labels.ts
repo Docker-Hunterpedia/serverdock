@@ -54,6 +54,7 @@ const KINDS: Record<string, string> = {
 	internal_ca_replaced: 'internal CA replaced',
 	internal_ca_removed: 'old internal CA removed',
 	internal_ca_server_confirmed: 'server confirmed for the internal CA',
+	internal_ca_confirmed: 'internal CA confirmed after a restore',
 	internal_ca_used: 'domain switched to the internal CA',
 	panel_domain_changed: 'panel domain changed',
 	keep_ip_changed: 'panel address setting changed',

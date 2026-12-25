@@ -57,6 +57,7 @@ var heldRules = map[string]heldRef{
 	"internal_ca.replace":         heldNone,
 	"internal_ca.remove":          heldNone,
 	"internal_ca.confirm_server":  heldNone,
+	"internal_ca.confirm":         heldNone,
 
 	"services.promote": heldNone, // "from" and "to" are services
 
