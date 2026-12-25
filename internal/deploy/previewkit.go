@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -65,6 +68,24 @@ func (k *PreviewKit) Env(ctx context.Context, tx *sql.Tx, service int64) ([]Prev
 		out[i] = PreviewVar{Name: v.Name, Value: v.Value, Secret: v.Secret}
 	}
 	return out, nil
+}
+
+// RailpackPort adds PORT, with the container port, to the variables of a preview's service
+// that builds with Railpack and lists none: its app listens where PORT says, and a port is no
+// secret.
+func (k *PreviewKit) RailpackPort(ctx context.Context, tx *sql.Tx, service int64, vars []PreviewVar) ([]PreviewVar, error) {
+	var port sql.NullInt64
+	err := tx.QueryRowContext(ctx, `SELECT s.container_port FROM services s JOIN git_sources g ON g.service_id = s.id
+		WHERE s.id = ? AND g.method = 'railpack'`, service).Scan(&port)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return vars, nil
+	case err != nil:
+		return nil, err
+	case port.Int64 == 0 || len(vars) >= policy.MaxEnvVars || slices.ContainsFunc(vars, func(v PreviewVar) bool { return v.Name == "PORT" }):
+		return vars, nil
+	}
+	return append(vars, PreviewVar{Name: "PORT", Value: strconv.FormatInt(port.Int64, 10)}), nil
 }
 
 // SetEnv makes vars the whole of a service's variables. The same set again writes nothing.

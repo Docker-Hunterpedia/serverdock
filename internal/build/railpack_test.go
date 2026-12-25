@@ -5,6 +5,9 @@ package build
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -240,5 +243,71 @@ func TestRailpackIsNotStartedOnAFullDisk(t *testing.T) {
 		if got := failureOf(t, err); !strings.HasPrefix(got.Msg, "the build was stopped: ") || strings.Contains(got.Msg, "preview") {
 			t.Error(got.Msg)
 		}
+	}
+}
+
+// BuildKit's kept copy of one app's folder is dropped before another is read.
+func TestRailpackForgetsEarlierSources(t *testing.T) {
+	b, f := railpackRig(t, "0")
+	if err := runReq(t, b, railpackReq(t)); err != nil {
+		t.Fatal(err)
+	}
+	_, at := runsOf(f)
+	forgot := slices.IndexFunc(f.execs, func(a []string) bool { return slices.Equal(a, pruneSourcesArgv()) })
+	if forgot < 0 || forgot > at["plan"] {
+		t.Errorf("forgotten at %d, the plan run is at %d", forgot, at["plan"])
+	}
+}
+
+func TestRailpackReasonIsRedacted(t *testing.T) {
+	b, f := railpackRig(t, "1")
+	f.planInfo = `{"logs":[{"Level":"error","Msg":"bad value ` + testSecretValue + `"}]}`
+	if got := failureOf(t, runReq(t, b, railpackReq(t))); strings.Contains(got.Msg, testSecretValue) || !strings.Contains(got.Msg, "bad value") {
+		t.Error(got.Msg)
+	}
+}
+
+// The script that reads the plan run's two files, in a real shell: a link is not followed.
+func TestRailpackNeverReadsThroughALink(t *testing.T) {
+	dir := t.TempDir()
+	file, link := filepath.Join(dir, "status"), filepath.Join(dir, "linked")
+	if err := os.WriteFile(file, []byte("0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) (string, error) {
+		out, err := exec.Command("sh", "-c", readPlanned, "sh", name).Output()
+		return string(out), err
+	}
+	if got, err := read(file); err != nil || got != "0" {
+		t.Errorf("a plain file: %q %v", got, err)
+	}
+	if got, err := read(link); err == nil || got != "" {
+		t.Errorf("a link: %q %v", got, err)
+	}
+}
+
+// A second try after a passing fault runs prepare again, not BuildKit's kept step.
+func TestRailpackPlanIsNeverFromTheCache(t *testing.T) {
+	if !slices.Contains(planArgv(), "--no-cache") {
+		t.Error(planArgv())
+	}
+}
+
+func TestRailpackKilledWhilePlanningIsOutOfMemory(t *testing.T) {
+	b, _ := railpackRig(t, "137")
+	if got := failureOf(t, runReq(t, b, railpackReq(t))); got.Code != CodeOOM {
+		t.Error(got.Code, got.Msg)
+	}
+}
+
+func TestAnUploadIsNotToldOfRailpack(t *testing.T) {
+	f := &fakeDocker{buildCode: 1, buildOut: "#3 ERROR: failed to read dockerfile: open Dockerfile: no such file or directory\n"}
+	b := newTestBuilder(f, netpolicy.Policy{})
+	err := runReq(t, b, uploadRequest(bytesSource{b: tarOf(entry{name: "app/x", body: "x"})}))
+	if got := failureOf(t, err); !strings.Contains(got.Msg, "there is no Dockerfile") || strings.Contains(got.Msg, "Railpack") {
+		t.Error(got.Msg)
 	}
 }

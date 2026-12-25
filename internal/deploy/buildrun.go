@@ -275,6 +275,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 			Path: cmp.Or(g.configPath.String, path.Join(g.contextDir, appconfig.FileName)),
 			Use: func(data []byte, found bool, q *build.Request) error {
 				if !found {
+					e.notePort(ctx, b, 0)
 					return e.ownPort(ctx, b.service)
 				}
 				return e.useConfig(ctx, &b, data, q)
@@ -294,6 +295,9 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	log = build.NewLogBuffer(req.Secrets())
 	e.live.Store(b.id, log)
 	defer e.live.Delete(b.id)
+	if req.Config == nil {
+		e.notePort(ctx, b, 0)
+	}
 	// Nothing is built whose image could not be sent, or for which there is no place.
 	arch := runtime.GOARCH
 	if !b.server.Local {
@@ -730,6 +734,18 @@ func (e *BuildEngine) ownPort(ctx context.Context, service int64) error {
 	return nil
 }
 
+// notePort writes into the log of a running build that PORT is not the deploy's port.
+func (e *BuildEngine) notePort(ctx context.Context, b buildRow, port int) {
+	if b.source == "upload" {
+		return
+	}
+	if log, ok := e.live.Load(b.id); ok {
+		if drift := portDrift(ctx, e.DB.R, e.Box, b.service, port); drift != "" {
+			log.(*build.LogBuffer).Line("== note: " + drift)
+		}
+	}
+}
+
 // useConfig checks the file against the service before anything is built, so that a wrong
 // one ends the build and leaves what runs alone, keeps it, and takes what it says about the
 // build. Its error is shown: it holds no value of the file.
@@ -792,6 +808,10 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 			}
 		}
 	}
+	if req.Method == build.MethodRailpack && file.Build.Dockerfile != nil {
+		return fmt.Errorf("%s: build.dockerfile: a Railpack build uses no Dockerfile: leave it out", appconfig.FileName)
+	}
+	e.notePort(ctx, *b, snap.ContainerPort)
 	// The file's folder of the repository takes the source's place, in the build and in its record.
 	folder := b.folder
 	if folder != "" && file.Static != nil {

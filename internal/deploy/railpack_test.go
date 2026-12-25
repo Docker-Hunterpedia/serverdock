@@ -63,6 +63,9 @@ func TestSwitchingToRailpack(t *testing.T) {
 	if err := g.st.R.QueryRow(`SELECT method FROM builds WHERE number = 1`).Scan(&method); err != nil || method != "railpack" {
 		t.Fatalf("recorded %q %v", method, err)
 	}
+	if got := must[BuildGetOut](g.svcRig, "builds.get", m{"service": "p/web", "number": 1}); got.Build.Method != "railpack" {
+		t.Errorf("builds.get says %q", got.Build.Method)
+	}
 }
 
 func TestRailpackServiceKeepsItsOwnPORT(t *testing.T) {
@@ -92,5 +95,49 @@ func TestRailpackAndAStaticFolderExcludeEachOther(t *testing.T) {
 	_, err = callAs[ServiceChangeOut](g.svcRig, adminActor(), "services.set_git_source", m{"service": "p/site", "git": git})
 	if err == nil || !strings.Contains(err.Error(), "Railpack") {
 		t.Errorf("switch: %v", err)
+	}
+}
+
+// PORT is added to what a person saved, never over variables that are lost, and a worker
+// without a port gets none.
+func TestRailpackAddsNoPORTWhereThereIsNothingToAddItTo(t *testing.T) {
+	g := newBuildRig(t)
+	sess := seedSession(t, g.svcRig, "sess-rp2")
+	g.createGit("lost", nil)
+	g.createGit("worker", m{"container_port": nil, "health": m{"kind": "running"}})
+	mustExec(t, g.st, `UPDATE services SET env_lost = 1 WHERE name = 'lost'`)
+	for _, name := range []string{"lost", "worker"} {
+		git := m{"repo_url": "https://github.com/acme/app.git", "branch": "main", "method": "railpack"}
+		if _, err := callAs[ServiceChangeOut](g.svcRig, sess, "services.set_git_source", m{"service": "p/" + name, "git": git}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var n int
+		if err := g.st.R.QueryRow(`SELECT COUNT(*) FROM service_env_versions v JOIN services s ON s.id = v.service_id WHERE s.name = ?`, name).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%s: %d versions, %v", name, n, err)
+		}
+	}
+}
+
+func TestRailpackSaysWhenPORTIsNotTheAppsPort(t *testing.T) {
+	g := newBuildRig(t)
+	g.createGit("web", m{"env": []m{{"name": "PORT", "value": "80"}}, "git": m{"repo_url": "https://github.com/acme/app.git", "branch": "main", "method": "railpack"}})
+	const note = "PORT is 80, but the app's port is 3000"
+	out := must[ServiceChangeOut](g.svcRig, "services.update", m{"service": "p/web", "container_port": 3000})
+	if !strings.Contains(out.Notice, note) {
+		t.Errorf("the notice: %q", out.Notice)
+	}
+	q, err := callAs[BuildStartOut](g.svcRig, adminTok, "builds.start", m{"service": "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said string
+	g.fb.during = func() {
+		g.e.live.Range(func(_, log any) bool { said, _ = log.(*build.LogBuffer).Text(); return true })
+	}
+	if err := g.runJob(q.Job); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(said, note) {
+		t.Errorf("the log: %q", said)
 	}
 }

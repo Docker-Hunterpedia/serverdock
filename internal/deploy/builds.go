@@ -299,6 +299,7 @@ type BuildOut struct {
 	StartedAt   string `json:"started_at,omitempty"`
 	FinishedAt  string `json:"finished_at,omitempty"`
 	Builder     string `json:"builder,omitempty" doc:"the builder server it was built on; absent: the panel's server"`
+	Method      string `json:"method,omitempty" enum:"dockerfile,railpack" doc:"how it was built; absent until the build has started"`
 }
 
 // BuildsListOut is the output of builds.list.
@@ -726,13 +727,13 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 // ---- reads ----
 
 const buildCols = `b.number, b.status, COALESCE(b.stage, ''), COALESCE(b.reason_code, ''), COALESCE(b.reason, ''), b.trigger, b.actor_kind, b.ref,
-	COALESCE(b.commit_sha, ''), COALESCE(b.image_tag, ''), b.source, dd.number, b.created_at, COALESCE(b.started_at, ''), COALESCE(b.finished_at, ''), COALESCE(b.builder_name, '')`
+	COALESCE(b.commit_sha, ''), COALESCE(b.image_tag, ''), b.source, dd.number, b.created_at, COALESCE(b.started_at, ''), COALESCE(b.finished_at, ''), COALESCE(b.builder_name, ''), CASE WHEN b.started_at IS NULL THEN '' ELSE b.method END`
 
 func scanBuild(sc interface{ Scan(...any) error }) (BuildOut, error) {
 	var b BuildOut
 	var actorKind string
 	var dep sql.NullInt64
-	err := sc.Scan(&b.Number, &b.Status, &b.Stage, &b.ReasonCode, &b.Reason, &b.Trigger, &actorKind, &b.Ref, &b.Commit, &b.ImageTag, &b.Source, &dep, &b.CreatedAt, &b.StartedAt, &b.FinishedAt, &b.Builder)
+	err := sc.Scan(&b.Number, &b.Status, &b.Stage, &b.ReasonCode, &b.Reason, &b.Trigger, &actorKind, &b.Ref, &b.Commit, &b.ImageTag, &b.Source, &dep, &b.CreatedAt, &b.StartedAt, &b.FinishedAt, &b.Builder, &b.Method)
 	if dep.Valid {
 		n := int(dep.Int64)
 		b.Deploy = &n
@@ -783,7 +784,7 @@ func (e *BuildEngine) one(ctx context.Context, d *svcDeps, service string, numbe
 	var b BuildOut
 	var actorKind string
 	var dep sql.NullInt64
-	err = row.Scan(&b.Number, &b.Status, &b.Stage, &b.ReasonCode, &b.Reason, &b.Trigger, &actorKind, &b.Ref, &b.Commit, &b.ImageTag, &b.Source, &dep, &b.CreatedAt, &b.StartedAt, &b.FinishedAt, &b.Builder, &id, &job)
+	err = row.Scan(&b.Number, &b.Status, &b.Stage, &b.ReasonCode, &b.Reason, &b.Trigger, &actorKind, &b.Ref, &b.Commit, &b.ImageTag, &b.Source, &dep, &b.CreatedAt, &b.StartedAt, &b.FinishedAt, &b.Builder, &b.Method, &id, &job)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BuildOut{}, 0, job, actions.NotFound("no build #%d of %s/%s", number, project, name)
 	}

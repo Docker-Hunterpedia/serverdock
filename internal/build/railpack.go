@@ -152,6 +152,8 @@ func (b *Builder) railpackPlan(ctx context.Context, id string, req Request, log 
 		switch status := strings.TrimSpace(string(read(exitFile))); {
 		case status == "0":
 			return nil
+		case status == "137": // prepare was killed, which its own info file cannot say
+			return b.classify(log, 137, set)
 		case status == railpackTransient && try == 1:
 			log.Line("== Railpack met a passing fault: trying the plan once more")
 		default:

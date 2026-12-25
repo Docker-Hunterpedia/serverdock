@@ -168,7 +168,7 @@
 		void loadHook();
 		void loadBuilds();
 		void loadChoices();
-		void loadBuilders();
+		if (isAdmin()) void loadBuilders();
 		return () => {
 			ctx.extraRefresh = undefined;
 			setStepUpHandler(undefined);
@@ -333,8 +333,11 @@
 				<dt>Dockerfile</dt>
 				<dd><code>{git.dockerfile}</code>{#if mark(config, 'build.dockerfile')}<br />{mark(config, 'build.dockerfile')}{/if}</dd>
 			{/if}
-			<dt>Builds run on</dt>
-			<dd data-testid="builds-run-on">{runsOn} (<a href="/settings/builds">Settings, Builds</a>)</dd>
+			<!-- A member may not read the setting. -->
+			{#if isAdmin()}
+				<dt>Builds run on</dt>
+				<dd data-testid="builds-run-on">{runsOn} (<a href="/settings/builds">Settings, Builds</a>)</dd>
+			{/if}
 			<dt>Context</dt>
 			<dd>{git.context_dir ? git.context_dir : 'The repository root'}</dd>
 			<dt>Access</dt>
@@ -459,6 +462,10 @@
 							<dd><code>{b.ref}</code></dd>
 							<dt>Commit</dt>
 							<dd>{#if b.commit}<code>{b.commit}</code>{:else}<span aria-hidden="true">◌</span> Not fetched{/if}</dd>
+						{/if}
+						{#if b.method}
+							<dt>Built with</dt>
+							<dd data-testid="built-with">{b.method === 'railpack' ? 'Railpack' : 'Dockerfile'}</dd>
 						{/if}
 						<!-- The builder's name is recorded before it answers: only a good build was built there for certain. -->
 						{#if b.status === 'succeeded'}

@@ -5948,6 +5948,8 @@ export interface components {
                 deploy?: number | null;
                 finished_at?: string;
                 image_tag?: string;
+                /** @description how it was built; absent until the build has started */
+                method?: string;
                 number: number;
                 reason?: string;
                 reason_code?: string;
@@ -5980,6 +5982,8 @@ export interface components {
                 deploy?: number | null;
                 finished_at?: string;
                 image_tag?: string;
+                /** @description how it was built; absent until the build has started */
+                method?: string;
                 number: number;
                 reason?: string;
                 reason_code?: string;

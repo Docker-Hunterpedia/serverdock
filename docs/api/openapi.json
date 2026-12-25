@@ -2430,6 +2430,10 @@
               "image_tag": {
                 "type": "string"
               },
+              "method": {
+                "description": "how it was built; absent until the build has started",
+                "type": "string"
+              },
               "number": {
                 "type": "integer"
               },
@@ -2528,6 +2532,10 @@
                   "type": "string"
                 },
                 "image_tag": {
+                  "type": "string"
+                },
+                "method": {
+                  "description": "how it was built; absent until the build has started",
                   "type": "string"
                 },
                 "number": {

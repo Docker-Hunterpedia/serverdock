@@ -1825,7 +1825,11 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 	if oerr != nil {
 		return ServiceChangeOut{}, oerr
 	}
-	return ServiceChangeOut{Service: so, Applied: true, Notice: d.savedNotice(ctx, id, before, "Saved. Deploy to apply.")}, nil
+	notice := d.savedNotice(ctx, id, before, "Saved. Deploy to apply.")
+	if drift := portDrift(ctx, d.DB.R, d.Box, id, 0); drift != "" {
+		notice += " " + drift + "."
+	}
+	return ServiceChangeOut{Service: so, Applied: true, Notice: notice}, nil
 }
 
 func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourceIn) (ServiceChangeOut, error) {

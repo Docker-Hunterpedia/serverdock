@@ -184,6 +184,7 @@ test.describe('Builds tab: a git service', () => {
 		await rows.nth(1).getByRole('button', { name: /Build #1/ }).click();
 		const reason = page.getByTestId('build-reason');
 		await expect(reason).toContainText('the Dockerfile has no FROM line');
+		await expect(page.getByTestId('built-with')).toHaveText('Dockerfile');
 		const log = page.getByTestId('build-log');
 		await expect(log).toContainText('error: no FROM line');
 		await expect(log).toHaveAttribute('tabindex', '0');

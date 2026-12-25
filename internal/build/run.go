@@ -263,6 +263,10 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 			f = &Failure{Code: CodeBuild, Msg: "the build stream broke: " + log.Redact(agent.CleanText(err.Error(), 200))}
 		} else {
 			f = b.classify(log, code, set)
+			// An upload cannot use Railpack.
+			if req.Source != nil {
+				f.Msg = strings.TrimSuffix(f.Msg, railpackHint)
+			}
 		}
 		// A failed build leaves cache behind too: trim it while the builder still runs (not
 		// after an out-of-memory stop or a cancel, which returned above or are not CodeBuild;
@@ -457,6 +461,9 @@ func oomFailure(what string, set Settings) *Failure {
 	return &Failure{Code: CodeOOM, Msg: fmt.Sprintf(what, set.MemoryMB) + " If the server has free memory, raise the limit there; a build too big for this server can run on a builder server or in GitHub Actions."}
 }
 
+// railpackHint ends the message about a missing Dockerfile of a build from Git.
+const railpackHint = "; a service built from Git can also use Railpack, which needs none (the build method of its source)"
+
 // classify explains a failed buildctl from its output: out of memory (a RUN step
 // killed by the cgroup, exit 137) or an ordinary failure with the last lines.
 func (b *Builder) classify(log *LogBuffer, code int, set Settings) *Failure {
@@ -467,7 +474,7 @@ func (b *Builder) classify(log *LogBuffer, code int, set Settings) *Failure {
 		return &Failure{Code: CodeBuild, Msg: "the Dockerfile adds files from a Git repository (ADD with a Git address), which a build of an uploaded folder may not do: put the files in the folder, or build the app from Git"}
 	}
 	if log.Contains("failed to read dockerfile") && log.Contains("no such file or directory") {
-		return &Failure{Code: CodeBuild, Msg: "there is no Dockerfile at the path the service names. Add one or correct the path; a service built from Git can also use Railpack, which needs none (the build method of its source)"}
+		return &Failure{Code: CodeBuild, Msg: "there is no Dockerfile at the path the service names. Add one or correct the path" + railpackHint}
 	}
 	tail := log.Tail(3)
 	msg := "the build failed"

@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 
@@ -55,4 +56,28 @@ func addPort(ctx context.Context, tx *sql.Tx, box *secretbox.Box, service int64,
 		return 0, err
 	}
 	return int(port.Int64), pruneEnvVersions(ctx, tx, service, id)
+}
+
+// portDrift says that the plain variable PORT of a Railpack app differs from port, the port
+// its deploy asks (0: the service's own), or "". The app listens where PORT says. Only a
+// number is repeated; anything else, and whatever cannot be read, says nothing.
+func portDrift(ctx context.Context, q queryer, box *secretbox.Box, service int64, port int) string {
+	var saved, version sql.NullInt64
+	if err := q.QueryRowContext(ctx, `SELECT s.container_port, s.env_version_id FROM services s
+		JOIN git_sources g ON g.service_id = s.id WHERE s.id = ? AND g.method = 'railpack'`, service).Scan(&saved, &version); err != nil || !version.Valid {
+		return ""
+	}
+	if port == 0 {
+		port = int(saved.Int64)
+	}
+	_, doc, err := openEnvVersion(ctx, q, box, service, version.Int64)
+	if err != nil || port == 0 {
+		return ""
+	}
+	for _, v := range doc.Vars {
+		if n, err := strconv.Atoi(v.Value); v.Name == "PORT" && !v.Secret && err == nil && n != port {
+			return fmt.Sprintf("PORT is %d, but the app's port is %d", n, port)
+		}
+	}
+	return ""
 }
