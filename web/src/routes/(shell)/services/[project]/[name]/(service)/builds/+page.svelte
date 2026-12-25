@@ -438,7 +438,7 @@
 							<dd>{#if b.commit}<code>{b.commit}</code>{:else}<span aria-hidden="true">◌</span> Not fetched{/if}</dd>
 						{/if}
 						{#if b.builder}
-							<dt>Built on</dt>
+							<dt>{b.status === 'succeeded' ? 'Built on' : 'Sent to'}</dt>
 							<dd>{b.builder} (builder server)</dd>
 						{/if}
 						<dt>Started</dt>
@@ -446,6 +446,10 @@
 						<dt>Finished</dt>
 						<dd>{b.finished_at ? absolute(b.finished_at) : buildUnfinished(b.status) ? 'Not finished' : 'Unknown'}</dd>
 					</dl>
+					{#if b.status === 'queued' && detail.waits_for_build}
+						{@const ahead = detail.waits_for_build}
+						<p data-testid="waits-for-build">Waits for <a href="/services/{ahead.service.split('/').map(encodeURIComponent).join('/')}/builds">build #{ahead.build} of {ahead.service}</a>, which can be cancelled there.</p>
+					{/if}
 					{#if b.status === 'failed' || b.status === 'cancelled' || b.status === 'superseded'}
 						<p class="warn" data-testid="build-reason"><StatusIcon name="error" /> {b.reason || (b.status === 'failed' ? 'The build failed. The log below may say why.' : `The build was ${s.word.toLowerCase()}.`)}</p>
 						{#if b.source === 'upload'}<p>The uploaded files are not kept. Run <code>serverdock up</code> again to try once more.</p>{/if}

@@ -5965,6 +5965,12 @@ export interface components {
                 triggered_by: string;
             };
             cancellable: boolean;
+            /** @description while queued: the build that is running and has to end first */
+            waits_for_build?: {
+                build: number;
+                /** @description <project>/<service> */
+                service: string;
+            } | null;
         };
         BuildsListInput: {
             /** @description <project>/<service> */
@@ -7689,6 +7695,12 @@ export interface components {
             }[];
             /** @description while queued: the apps (<project>/<service>) whose deploys have to succeed first */
             waits_for?: string[];
+            /** @description while queued: the running build of this app that has to end first */
+            waits_for_build?: {
+                build: number;
+                /** @description <project>/<service> */
+                service: string;
+            } | null;
         };
         DeploysListInput: {
             /** @description how many deploys, newest first (1 to 200; default 50) */

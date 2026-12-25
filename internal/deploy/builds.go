@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -93,6 +92,8 @@ type BuildEngine struct {
 	FollowUps map[string]FollowUp
 
 	sendSilence  time.Duration // tests; 0: the default
+	targetWait   time.Duration // tests; 0: the default
+	targetEvery  time.Duration // tests
 	builderLimit time.Duration // tests; 0: the build's time limit and builderMargin
 
 	lateMu sync.Mutex
@@ -317,8 +318,35 @@ func (in BuildRefIn) Validate() error {
 
 // BuildGetOut is the output of builds.get.
 type BuildGetOut struct {
-	Build       BuildOut `json:"build"`
-	Cancellable bool     `json:"cancellable"`
+	Build       BuildOut    `json:"build"`
+	Cancellable bool        `json:"cancellable"`
+	Ahead       *BuildAhead `json:"waits_for_build,omitempty" doc:"while queued: the build that is running and has to end first"`
+}
+
+// BuildAhead names the running build a queued job waits for. A build can take hours and be
+// cancelled, so whoever waits is told which one.
+type BuildAhead struct {
+	Service string `json:"service" doc:"<project>/<service>"`
+	Build   int    `json:"build"`
+}
+
+// buildAhead is the running build that the queued job of a build (table "builds": any build
+// waits for it) or of a deploy (table "deploys": one of the same app) waits for; nil: none.
+func buildAhead(ctx context.Context, q jobs.RowQuerier, table string, id int64) (*BuildAhead, error) {
+	on := "1"
+	if table == "deploys" {
+		on = "r.lock_key = w.lock_key"
+	}
+	var a BuildAhead
+	err := q.QueryRowContext(ctx, `SELECT p.name || '/' || s.name, b.number FROM `+table+` me
+		JOIN jobs w ON w.id = me.job_id AND w.state = 'queued'
+		JOIN jobs r ON r.state = 'running' AND r.kind = ? AND `+on+`
+		JOIN builds b ON b.job_id = r.id JOIN services s ON s.id = b.service_id JOIN projects p ON p.id = s.project_id
+		WHERE me.id = ? LIMIT 1`, jobs.KindBuild, id).Scan(&a.Service, &a.Build)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &a, err
 }
 
 // BuildLogIn is the input of builds.log.
@@ -656,7 +684,7 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 		return BuildStartOut{}, err
 	}
 	nb := jobs.NewBuild{ServiceID: r.id, Ref: g.branch, Commit: in.Commit, Trigger: trigger, Actor: jobs.ActorOf(c.Actor),
-		TimeoutS: buildJobTimeout(set, r.server.Valid || buildsElsewhere(ctx, d.DB.R)), SkipSeenCommit: trigger != jobs.TriggerUser}
+		TimeoutS: BuildJobTimeout(set), SkipSeenCommit: trigger != jobs.TriggerUser}
 	if trigger == jobs.TriggerGitHub && g.kind == "github" && in.Commit != "" {
 		nb.StatusRepo, nb.StatusInstallation = g.githubRepo.String, g.installation.Int64
 	}
@@ -775,11 +803,13 @@ func (e *BuildEngine) one(ctx context.Context, d *svcDeps, service string, numbe
 }
 
 func (e *BuildEngine) get(ctx context.Context, d *svcDeps, in BuildRefIn) (BuildGetOut, error) {
-	b, _, _, err := e.one(ctx, d, in.Service, in.Number)
+	b, id, _, err := e.one(ctx, d, in.Service, in.Number)
 	if err != nil {
 		return BuildGetOut{}, err
 	}
-	return BuildGetOut{Build: b, Cancellable: b.Status == "queued" || b.Status == "running"}, nil
+	out := BuildGetOut{Build: b, Cancellable: b.Status == "queued" || b.Status == "running"}
+	out.Ahead, err = buildAhead(ctx, e.DB.R, "builds", id)
+	return out, err
 }
 
 func (e *BuildEngine) log(ctx context.Context, d *svcDeps, in BuildLogIn) (BuildLogOut, error) {
@@ -844,6 +874,13 @@ func (e *BuildEngine) setBuilders(ctx context.Context, in SetBuildersIn) (BuildS
 	chosen := map[string]string{}
 	for arch, name := range map[string]*string{"amd64": in.ServerAMD64, "arm64": in.ServerARM64} {
 		if name == nil {
+			continue
+		}
+		// What is saved already is left alone: a builder that is away must not stop the
+		// other choice from being saved.
+		if saved, err := build.DefaultBuilder(ctx, e.DB.R, arch); err != nil {
+			return BuildSettingsOut{}, err
+		} else if *name != "" && strings.EqualFold(*name, saved) {
 			continue
 		}
 		stored, err := e.chooseBuilder(ctx, arch, *name)
@@ -1057,20 +1094,9 @@ func (e *BuildEngine) clearCache(ctx context.Context) (ClearCacheOut, error) {
 	return out, nil
 }
 
-// buildsElsewhere reports that builds for this server's processor go to a builder server,
-// from where the image travels back.
-func buildsElsewhere(ctx context.Context, q build.Querier) bool {
-	name, err := build.DefaultBuilder(ctx, q, runtime.GOARCH)
-	return err != nil || name != ""
-}
-
-// buildJobTimeout bounds a build's job: the build, the load and a margin; an image that goes
-// on to another server has the transfer's own longest time too, so that a good transfer is
-// not cut by the job's limit. A stuck one ends by its limits for silence.
-func buildJobTimeout(set build.Settings, elsewhere bool) int {
-	s := set.TimeoutS + int(build.LoadMargin/time.Second) + 120
-	if elsewhere {
-		s += int(build.LoadMaxTime / time.Second)
-	}
-	return s
+// BuildJobTimeout bounds a build's job: the build, the load, the wait for a server that is
+// away, the transfer and a margin. Where the build runs and where the image goes are known
+// only when the job runs, so every job has all of it; the inner limits end a stuck one.
+func BuildJobTimeout(set build.Settings) int {
+	return set.TimeoutS + int((build.LoadMargin+targetWait+build.LoadMaxTime)/time.Second) + 120
 }

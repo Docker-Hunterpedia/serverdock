@@ -346,6 +346,20 @@ func loadFailure(err error, log *LogBuffer) *Failure {
 	return nil
 }
 
+// LocalLoadFailure words why this server could not load the image a builder sent: it is this
+// server's fault, never the builder's.
+func LocalLoadFailure(err error, log *LogBuffer) *Failure {
+	f := Failure{Code: CodeLoad, Msg: "the image could not be loaded into Docker: " + log.Redact(agent.CleanText(err.Error(), 200))}
+	if worded := loadFailure(err, log); worded != nil {
+		f = *worded
+	}
+	if errors.Is(err, ErrLoadDiskFull) {
+		f.Code = CodeDiskFull
+	}
+	f.Msg = "on this server: " + f.Msg
+	return &f
+}
+
 // unwatched lets a ServerDock that runs in a container load an image: it cannot see the
 // host's directories. Anywhere else an unreadable disk refuses the load.
 func (b *Builder) unwatched(log *LogBuffer) func() {
@@ -445,6 +459,9 @@ func oomFailure(what string, set Settings) *Failure {
 // classify explains a failed buildctl from its output: out of memory (a RUN step
 // killed by the cgroup, exit 137) or an ordinary failure with the last lines.
 func (b *Builder) classify(log *LogBuffer, code int, set Settings) *Failure {
+	if log.Contains("no space left on device") {
+		return &Failure{Code: CodeDiskFull, Msg: "the disk filled up during the build: no space left on device"}
+	}
 	if code == 137 || log.Contains("exit code: 137") || log.Contains("signal: killed") || log.Contains("cannot allocate memory") {
 		return oomFailure("the build ran out of memory, most likely: at its limit of %d MB (Settings › Builds), or because the server had none left.", set)
 	}

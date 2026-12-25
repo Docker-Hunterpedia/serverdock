@@ -290,3 +290,92 @@ func TestBuildRunKeepsItsSecretAndItsEnd(t *testing.T) {
 }
 
 func noImage(context.Context, io.Reader) (string, error) { return "", errors.New("unused") }
+
+// trimming is a builder that goes on after the archive, as one that trims its cache does.
+type trimming struct {
+	agentops.BuildKit
+	delivered chan struct{}
+	trim      func() // runs after the panel has the image
+}
+
+func (b trimming) Run(ctx context.Context, req build.Request, _ *build.LogBuffer, _ func(string)) (build.Result, error) {
+	if _, err := req.Sink(ctx, strings.NewReader("the image")); err != nil {
+		return build.Result{}, err
+	}
+	select {
+	case <-b.delivered:
+	case <-time.After(5 * time.Second):
+		return build.Result{}, &build.Failure{Code: build.CodeBuild, Msg: "the panel waited for the builder to finish"}
+	}
+	b.trim()
+	return build.Result{}, nil
+}
+
+func (b trimming) Remove(context.Context) error { b.delivered <- struct{}{}; return nil }
+func (b trimming) ReadRepoFile(context.Context, build.Request, string, *build.LogBuffer) ([]byte, bool, error) {
+	return nil, false, nil
+}
+
+// The image is delivered when it is whole, whatever the builder still does: a long trim does
+// not fail the build, losing the builder then does not either, and `builder off` meanwhile
+// removes what it left.
+func TestABuildersTidyingDoesNotCostTheBuild(t *testing.T) {
+	for name, c := range map[string]struct{ lose, off bool }{"a trim": {}, "the builder is lost in it": {lose: true}, "turned off in it": {off: true}} {
+		t.Run(name, func(t *testing.T) {
+			data := t.TempDir()
+			if err := agentops.WriteBuilder(data, agentops.BuilderLimits{MemoryMB: 512, CPUsMilli: 500, CacheMB: 1024}); err != nil {
+				t.Fatal(err)
+			}
+			docker := dockerapi.New(filepath.Join(t.TempDir(), "no.sock"))
+			t.Cleanup(docker.Close)
+			kit := trimming{delivered: make(chan struct{}, 1), trim: func() {}}
+			var cut func()
+			if c.lose {
+				kit.trim = func() { cut(); time.Sleep(50 * time.Millisecond) }
+			}
+			removed := make(chan struct{}, 1)
+			if c.off {
+				kit.trim = func() {
+					if err := agentops.DropBuilder(data); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			var builder agentops.BuildKit = kit
+			if c.off {
+				builder = removing{kit, removed}
+			}
+			ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: vcInstance, CheckCreate: policy.CheckCreateAgent, Log: slog.New(slog.DiscardHandler),
+				Remote: true, PulledFile: filepath.Join(t.TempDir(), "pulled.json"), Data: data, Builder: builder})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, closeIt := buildSession(t, ops)
+			cut = closeIt
+			var got []byte
+			res, err := agentops.NewClient(s).RunBuild(context.Background(), buildRequest(func(_ context.Context, r io.Reader) (string, error) {
+				var err error
+				got, err = io.ReadAll(r)
+				kit.delivered <- struct{}{}
+				return "sha256:x", err
+			}), build.NewLogBuffer(nil), nil)
+			if err != nil || res.ImageID != "sha256:x" || string(got) != "the image" {
+				t.Fatalf("%+v %q %v", res, got, err)
+			}
+			if c.off {
+				select {
+				case <-removed:
+				case <-time.After(time.Second):
+					t.Error("what the builder left was not removed")
+				}
+			}
+		})
+	}
+}
+
+type removing struct {
+	trimming
+	removed chan struct{}
+}
+
+func (r removing) Remove(context.Context) error { r.removed <- struct{}{}; return nil }
