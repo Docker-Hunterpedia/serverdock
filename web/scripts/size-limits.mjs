@@ -59,7 +59,9 @@
 // pages and the approval facts in the step-up dialog; first load 45.4 -> 45.5 KB). CSS stays inside its ceiling.
 // Raised to 538 KB for the review findings on those screens and on "Build in GitHub Actions" (field errors, focus kept,
 // Remove all's count, the step-up on removal): measured 537.9 KB, 1.7 KB more.
-export const BUDGET = 538_000;
+// Raised to 539 KB for the accessibility review of the preview screens (a refusal shown at its field, Remove all naming
+// its pull requests, why a box is greyed) and the processor step: measured 538.8 KB, 0.9 KB more.
+export const BUDGET = 539_000;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -246,7 +248,7 @@ export const JS_TRACKS = {
 	// Plan 0045 F: the steps of "Build in GitHub Actions" (lazy) and the deploy hook's state, measured +9.4 KB.
 	ciSteps: 9_500,
 	// Plan 0045 F1, F2: the preview screens (see BUDGET above); 12.2 KB over the allowance without this track.
-	previewScreens: 13_900
+	previewScreens: 14_900
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

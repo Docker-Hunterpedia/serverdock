@@ -3,7 +3,7 @@
 	// ever returned: a stored variable or password is kept unless a new one is typed. The webhook's secret is
 	// answered once and is held here only until it is marked as saved.
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
-	import { runAction, withStepUp } from './api';
+	import { ApiError, runAction, withStepUp } from './api';
 	import { webhookUrl, listGitTokens, type GitToken } from './builds';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
@@ -18,7 +18,7 @@
 	type Props = {
 		settings: PreviewSettings;
 		say: (message: string) => void;
-		failure: (e: unknown, nothing?: string) => Promise<void>;
+		failure: (e: unknown, nothing?: string, field?: { id: string; label: string; message: string }) => Promise<void>;
 		saved: () => Promise<void>;
 	};
 	let { settings, say, failure, saved }: Props = $props();
@@ -129,7 +129,9 @@
 		if (enabled && !baseDomain.trim()) found.push(['pv-domain', 'Enter the domain for previews.']);
 		for (const [id, key, min, max] of LIMITS) {
 			const v = values[key].trim();
-			if (!/^[0-9]+$/.test(v) || Number(v) < min || Number(v) > max) found.push([id, `Enter a whole number from ${min} to ${max}.`]);
+			// A deploy takes a processor limit only in steps of 50.
+			const step = key === 'cpus' ? 50 : 1;
+			if (!/^[0-9]+$/.test(v) || Number(v) < min || Number(v) > max || Number(v) % step) found.push([id, `Enter a whole number from ${min} to ${max}${step > 1 ? `, in steps of ${step}` : ''}.`]);
 		}
 		if (loginUser.trim() && !loginPassword && loginUser.trim() !== (settings.login_user ?? '')) found.push(['pv-password', 'Enter a password for this login.']);
 		errors = Object.fromEntries(found);
@@ -137,6 +139,30 @@
 		say('The settings were not saved. Check the marked fields.');
 		await focus(found[0][0]);
 		return false;
+	}
+
+	/** The server names the field a save was refused for ("base_domain: …", "variable NAME of service: …"). */
+	const FIELDS: Record<string, [string, string]> = {
+		repository: ['pv-repository', 'Repository'],
+		base_domain: ['pv-domain', 'Domain for previews'],
+		compose_path: ['pv-compose', 'Compose file'],
+		server: ['pv-server', 'Server'],
+		credential: ['pv-credential', 'Token that fetches'],
+		status_credential: ['pv-status', 'Token that sends commit statuses'],
+		max_open: ['pv-max', 'Previews open at once'],
+		max_age_days: ['pv-age', 'Days before removal'],
+		memory_mb: ['pv-memory', 'Memory per container'],
+		cpus_milli: ['pv-cpus', 'Processor per container'],
+		login_user: ['pv-user', 'User name'],
+		login_password: ['pv-password', 'Password']
+	};
+	function refusedField(text: string): { id: string; label: string; message: string } | undefined {
+		const v = /^variable ([A-Za-z_][A-Za-z0-9_]*) of ([a-z0-9-]+): (.*)$/.exec(text);
+		if (v && variables.some((x) => x.name === v[1] && x.service === v[2])) return { id: `pv-v-${v[2]}-${v[1]}`, label: `${v[1]} of ${v[2]}`, message: v[3] };
+		const m = /^([a-z_]+): (.*)$/.exec(text);
+		const f = m && FIELDS[m[1]];
+		// The token fields are on the page only for a host other than GitHub.
+		return f && !(provider === 'github' && f[0].endsWith('credential')) && !(provider === 'github' && f[0] === 'pv-status') ? { id: f[0], label: f[1], message: m![2] } : undefined;
 	}
 
 	/** One save at a time; each asks for a fresh code when the last one is old. */
@@ -147,7 +173,9 @@
 		try {
 			await fn();
 		} catch (e) {
-			await failure(e, 'Nothing was saved.');
+			const at = e instanceof ApiError ? refusedField(e.message) : undefined;
+			if (at) errors = { [at.id]: at.message };
+			await failure(e, 'Nothing was saved.', at);
 		} finally {
 			busy = false;
 		}
@@ -192,6 +220,7 @@
 			const out = await withStepUp(() => runAction<PreviewSettingsSaved>('previews.settings_set', body), `to save the preview settings of ${settings.project}`, 'Save settings');
 			loginPassword = '';
 			variables = rows(out);
+			[maxOpen, maxAge, memory, cpus] = [out.max_open, out.max_age_days, out.memory_mb, out.cpus_milli].map(String);
 			// The secret first: it is answered once, and the reload after it may fail.
 			if (out.hook_secret) await show(out.hook_secret);
 			await saved();
@@ -248,6 +277,7 @@
 <ConfirmDialog bind:this={confirmDialog} />
 
 <Card landmark={false} subpage id="c-pv-settings" title="Preview settings" testid="card-preview-settings">
+	<div class="brk">
 	{#if settings.notice}<p class="note">{settings.notice}</p>{/if}
 	{#if secret}
 		{#key secret}
@@ -286,24 +316,26 @@
 				{#each [['pv-credential', 'Token that fetches'], ['pv-status', 'Token that sends commit statuses (another one)']] as [id, label] (id)}
 					<div class="field">
 						<label for={id}>{label}</label>
-						<select {id} value={id === 'pv-credential' ? credential : statusCredential} onchange={(e) => (id === 'pv-credential' ? (credential = e.currentTarget.value) : (statusCredential = e.currentTarget.value))}>
+						<select {id} aria-invalid={errors[id] ? 'true' : undefined} aria-describedby={errors[id] ? `${id}-error` : undefined} value={id === 'pv-credential' ? credential : statusCredential} onchange={(e) => (id === 'pv-credential' ? (credential = e.currentTarget.value) : (statusCredential = e.currentTarget.value))}>
 							<option value="">None</option>
 							{#each tokens as t (t.name)}<option value={t.name}>{t.name}</option>{/each}
 						</select>
+						{#if errors[id]}<p id="{id}-error" class="error">{errors[id]}</p>{/if}
 					</div>
 				{/each}
 			{/if}
-			<Field id="pv-compose" label="Compose file (optional)" hint="Its path in the repository. Empty: the project's services as they are." bind:value={composePath} />
+			<Field id="pv-compose" label="Compose file (optional)" hint="Its path in the repository. Empty: the project's services as they are." error={errors['pv-compose']} bind:value={composePath} />
 		</fieldset>
 
 		<fieldset>
 			<legend>Where and at which address</legend>
 			<div class="field">
 				<label for="pv-server">Server</label>
-				<select id="pv-server" bind:value={server}>
+				<select id="pv-server" bind:value={server} aria-invalid={errors['pv-server'] ? 'true' : undefined} aria-describedby={errors['pv-server'] ? 'pv-server-error' : undefined}>
 					<option value="">This server</option>
 					{#each [...new Set([...servers, ...(server ? [server] : [])])] as name (name)}<option value={name}>{name}</option>{/each}
 				</select>
+				{#if errors['pv-server']}<p id="pv-server-error" class="error">{errors['pv-server']}</p>{/if}
 			</div>
 			<Field id="pv-domain" label="Domain for previews" hint="For example preview.example.com. Its DNS needs a wildcard record to the server." error={errors['pv-domain']} bind:value={baseDomain} />
 			<p><label class="chk"><input type="checkbox" bind:checked={forks} /> Previews for pull requests from forks and bots, each approved by an administrator</label></p>
@@ -322,7 +354,7 @@
 			<Field id="pv-max" label="Previews open at once (1 to 20)" inputmode="numeric" error={errors['pv-max']} bind:value={maxOpen} />
 			<Field id="pv-age" label="Days after the last push before removal (1 to 90)" inputmode="numeric" error={errors['pv-age']} bind:value={maxAge} />
 			<Field id="pv-memory" label="Memory per container, MB (64 to 65536)" inputmode="numeric" error={errors['pv-memory']} bind:value={memory} />
-			<Field id="pv-cpus" label="Processor per container, thousandths of a core (50 to 64000)" inputmode="numeric" error={errors['pv-cpus']} bind:value={cpus} />
+			<Field id="pv-cpus" label="Processor per container, thousandths of a core (50 to 64000, in steps of 50)" inputmode="numeric" error={errors['pv-cpus']} bind:value={cpus} />
 			<p data-testid="preview-need">
 				{maxOpen} previews × {services.length} {services.length === 1 ? 'service' : 'services'} × {memory} MB: up to {size(need)}.{#if have}{' '}This server has {size(have)}.{/if}
 				{#if have && need > have}{' '}<strong>That is more than it has.</strong>{/if}
@@ -334,11 +366,15 @@
 			<p class="hint">No value of the project is copied. A variable left empty is not set. A secret is never given to a fork. Write {'{{db.NAME}}'} for a variable of the preview's own database service db.</p>
 			<p>Commands are copied: put no secret in them.</p>
 			{#each variables as v (`${v.service}\n${v.name}`)}
+				{@const vid = `pv-v-${v.service}-${v.name}`}
+				{@const locked = v.storedSecret && v.stored && !v.value}
 				<div class="field" role="group" aria-label="{v.name} of {v.service}">
 					<p class="brk"><strong>{v.name}</strong> of {v.service}{#if v.lost}: <StatusIcon name="warn" /> the stored value was lost with the master key, give it again{:else if v.stored}: a value is stored{/if}</p>
 					<label for="pv-v-{v.service}-{v.name}">Value of {v.name} ({v.service})</label>
-					<input id="pv-v-{v.service}-{v.name}" type={v.secret ? 'password' : 'text'} autocomplete="off" data-1p-ignore data-lpignore="true" bind:value={v.value} />
-					<label class="chk"><input type="checkbox" bind:checked={v.secret} disabled={v.storedSecret && v.stored && !v.value} /> Secret<span class="sr"> ({v.name}, {v.service})</span></label>
+					<input id={vid} type={v.secret ? 'password' : 'text'} autocomplete="off" data-1p-ignore data-lpignore="true" bind:value={v.value} aria-invalid={errors[vid] ? 'true' : undefined} aria-describedby={errors[vid] ? `${vid}-error` : undefined} />
+					{#if errors[vid]}<p id="{vid}-error" class="error">{errors[vid]}</p>{/if}
+					<label class="chk"><input type="checkbox" bind:checked={v.secret} disabled={locked} aria-describedby={locked ? `${vid}-why` : undefined} /> Secret<span class="sr"> ({v.name}, {v.service})</span></label>
+					{#if locked}<p class="hint" id="{vid}-why">Stored as a secret. Type a new value to change that.</p>{/if}
 					{#if v.secret}<label class="chk"><input type="checkbox" bind:checked={v.build} /> Also for builds<span class="sr"> ({v.name}, {v.service})</span></label>{/if}
 					{#if v.stored}<label class="chk"><input type="checkbox" bind:checked={v.drop} /> Remove the stored value<span class="sr"> ({v.name}, {v.service})</span></label>{/if}
 				</div>
@@ -376,7 +412,7 @@
 		<fieldset>
 			<legend>Login</legend>
 			<p class="hint">For addresses whose service has no login of its own. Recommended.</p>
-			<Field id="pv-user" label="User name (empty: no login)" bind:value={loginUser} autocomplete="off" />
+			<Field id="pv-user" label="User name (empty: no login)" bind:value={loginUser} autocomplete="off" error={errors['pv-user']} />
 			<Field id="pv-password" label="Password" type="password" noManager hint={settings.login_user ? 'Leave empty to keep the stored one.' : undefined} error={errors['pv-password']} bind:value={loginPassword} />
 			{#if unprotected}<p data-testid="preview-open"><StatusIcon name="warn" /> Without a login, previews are open to everyone who knows the address.</p>{/if}
 		</fieldset>
@@ -386,4 +422,5 @@
 			{#if settings.configured && settings.enabled}<button type="button" onclick={switchOff} aria-disabled={busy ? 'true' : undefined}>Switch previews off</button>{/if}
 		</div>
 	</form>
+	</div>
 </Card>

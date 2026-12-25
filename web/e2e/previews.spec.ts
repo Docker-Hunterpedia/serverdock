@@ -94,9 +94,14 @@ test('empty state, set up through the real server, the webhook secret once, swit
 	await expect(max).toHaveAccessibleDescription(/Enter a whole number from 1 to 20\./);
 	await form.getByRole('button', { name: 'Add variable' }).click();
 	await expect(form.getByLabel('Its name')).toHaveAccessibleDescription('Type the name of the variable.');
+	const cpus = form.getByLabel('Processor per container');
+	await cpus.fill('75');
+	await form.getByRole('button', { name: 'Save settings' }).click();
+	await expect(cpus).toHaveAccessibleDescription(/in steps of 50\./);
 	await expectNoAxeViolations(page, 'previews, settings with errors');
 	expect(saves).toBe(0);
 	await max.fill('3');
+	await cpus.fill('100');
 	// The reload right after saving fails: the secret, answered once, is shown all the same.
 	await failList(page);
 	await expireStepUp(server);
@@ -176,8 +181,13 @@ test('[mocked previews] every state in words; rebuild and remove name what they 
 	await expect(page.getByRole('status').filter({ hasText: 'is being made again' })).toBeVisible();
 	await card.getByRole('button', { name: 'Remove pull request 14' }).focus();
 	await page.keyboard.press('Enter');
-	const ask = page.getByRole('dialog', { name: 'Remove the preview of pull request 14?' });
+	const ask = page.getByRole('dialog', { name: 'Remove the preview of shop, pull request 14?' });
 	await expect(ask).toContainText('This cannot be undone.');
+	// Escape removes nothing and gives the focus back to the button (also on a desktop with forced colours).
+	await page.keyboard.press('Escape');
+	await expect(ask).toBeHidden();
+	await expect(card.getByRole('button', { name: 'Remove pull request 14' })).toBeFocused();
+	await page.keyboard.press('Enter');
 	await ask.getByRole('button', { name: 'Remove preview' }).focus();
 	await page.keyboard.press('Enter');
 	await expect(page.getByRole('status').filter({ hasText: 'Removal of the preview' })).toBeVisible();
@@ -225,8 +235,9 @@ test('[mocked previews] switched off: Remove all; a member sees the list without
 	await goto(page, server);
 	await page.getByRole('button', { name: 'Remove all previews' }).click();
 	const ask = page.getByRole('dialog', { name: 'Remove all 6 previews of shop?' });
+	await expect(ask).toContainText('Pull requests 12, 13, 14, 15, 16, 17.');
 	await ask.getByRole('button', { name: 'Remove all' }).click();
-	await expect(page.getByRole('status').filter({ hasText: 'Removal was asked for 6 of 6.' })).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: 'Removal asked for pull requests 12, 13, 14, 15, 16, 17.' })).toBeVisible();
 	expect(calls.map((c) => c.confirm)).toEqual([12, 13, 14, 15, 16, 17].map((n) => `shop-pr-${n}`));
 
 	await page.route('**/api/v1/auth/session', async (route) => {
@@ -310,7 +321,7 @@ test('[mocked previews] Remove all says how many were taken; an approval is repo
 	await goto(page, server);
 	await page.getByRole('button', { name: 'Remove all previews' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Remove all' }).click();
-	await expect(page.getByRole('alert')).toContainText('Removal was asked for 5 of 6. Pull request 14: its server is being removed');
+	await expect(page.getByRole('alert')).toContainText('Removal asked for pull requests 12, 13, 15, 16, 17. Not for pull request 14: its server is being removed.');
 
 	await failList(page);
 	await page.getByTestId('card-previews').getByRole('button', { name: 'Approve pull request 12' }).click();
@@ -319,6 +330,30 @@ test('[mocked previews] Remove all says how many were taken; an approval is repo
 	await dialog.getByRole('button', { name: 'Approve this commit' }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Approved a1b2c3d of pull request 12.' })).toContainText('The list could not be read again.');
 	await expect(page.getByTestId('card-previews')).toBeVisible();
+});
+
+test('a refused save is said at its field; a stored secret says why its box is greyed; 200% text does not scroll sideways', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	// GitLab with its webhook: the longest hints of the form.
+	await mock(page, [], {
+		...SETTINGS, forks: false, server: '', waiting_full: false, hook: { path: '/api/v1/hooks/0123456789abcdef0123456789abcdef', has_secret: true },
+		variables: [{ service: 'web', name: 'API_KEY', secret: true, build: false }]
+	});
+	await page.route('**/api/v1/actions/previews.settings_set', (route) => route.fulfill(refuse(400, 'invalid_input', 'base_domain: another project uses it')));
+	await goto(page, server);
+	const form = page.getByTestId('card-preview-settings');
+	await expect(form.getByRole('checkbox', { name: 'Secret (API_KEY, web)' })).toHaveAccessibleDescription('Stored as a secret. Type a new value to change that.');
+	await form.getByRole('button', { name: 'Save settings' }).click();
+	const alert = page.getByRole('alert');
+	await expect(alert).toContainText('Domain for previews: another project uses it');
+	await alert.getByRole('link', { name: 'Go to the field' }).click();
+	const domain = form.getByLabel('Domain for previews');
+	await expect(domain).toBeFocused();
+	await expect(domain).toHaveAttribute('aria-invalid', 'true');
+	await expect(domain).toHaveAccessibleDescription(/another project uses it/);
+	await expectNoAxeViolations(page, 'previews, a refused save');
+	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+	await noHScroll(page);
 });
 
 test('[mocked previews] the line at the top of a preview project', async ({ page, server, admin }) => {

@@ -26,6 +26,8 @@
 	let loadFailed = $state(false);
 	let error: string | null = $state(null);
 	let status = $state('');
+	/** The field a refusal named, as a link beside the message. */
+	let links: { id: string; text: string }[] = $state([]);
 	let busy = $state(false);
 	let settingUp = $state(false);
 	/** The preview whose approval is asked for: the dialog says what its code can reach. */
@@ -99,18 +101,21 @@
 
 	function say(message: string) {
 		error = null;
+		links = [];
 		status = message;
 	}
-	async function fail(message: string) {
+	async function fail(message: string, at: typeof links = []) {
+		links = at;
 		status = '';
 		error = message;
 		await tick();
 		alerts?.focus();
 	}
-	async function failure(e: unknown, nothing = 'Nothing was changed.') {
+	async function failure(e: unknown, nothing = 'Nothing was changed.', field?: { id: string; label: string; message: string }) {
 		if (e instanceof Cancelled) return say(`Cancelled. ${nothing}`);
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
+		if (field) return void (await fail(`${field.label}: ${field.message}`, [{ id: field.id, text: 'Go to the field' }]));
 		await fail(mutationMessage(e));
 	}
 
@@ -175,9 +180,10 @@
 	/** A removal needs a fresh code: asked for when the last one is old. */
 	const ask = (p: Preview) =>
 		withStepUp(() => runAction('previews.remove', { project: p.project, number: p.number }, undefined, typed(p)), `to remove the preview of ${name(p)}`, 'Remove preview');
+	const numbers = (n: number[]) => `pull request${n.length === 1 ? '' : 's'} ${n.join(', ')}`;
 	const removeLines = 'Its services are deleted with their volumes and data. This cannot be undone. A push does not bring it back: only reopening the pull request, or Rebuild.';
 	async function remove(p: Preview) {
-		const ok = await confirmDialog?.ask({ title: `Remove the preview of ${name(p)}?`, lines: [removeLines], confirm: 'Remove preview', danger: true });
+		const ok = await confirmDialog?.ask({ title: `Remove the preview of ${p.project}, ${name(p)}?`, lines: [removeLines], confirm: 'Remove preview', danger: true });
 		if (!ok) return say('Cancelled. Nothing was removed.');
 		await change('Asking for the removal…', `Removal of the preview of ${name(p)} was asked for. It is gone when this page says Closed.`, () => ask(p));
 	}
@@ -186,44 +192,46 @@
 		const list = open;
 		const ok = await confirmDialog?.ask({
 			title: `Remove all ${list.length} previews of ${project}?`,
-			lines: [removeLines],
+			lines: [`${numbers(list.map((p) => p.number))}.`.replace(/^p/, 'P'), removeLines],
 			confirm: 'Remove all',
 			danger: true
 		});
 		if (!ok) return say('Cancelled. Nothing was removed.');
 		await removeEach(list);
 	}
-	/** Each is asked for, also after one is refused; the end says how many were taken and which were not. */
+	/** Each is asked for, also after one is refused; the end names those that were taken and those that were not, and why. */
 	async function removeEach(list: Preview[]) {
 		if (busy) return say('Another action is running. Try again when it finishes.');
 		const at = shown;
 		busy = true;
 		say('Asking for the removals…');
-		let asked = 0;
-		const refused: string[] = [];
-		let stop: unknown;
+		const taken: number[] = [];
+		/** reason -> the pull requests it kept back */
+		const refused = new Map<string, number[]>();
+		const keep = (why: string, ...n: number[]) => refused.set(why, [...(refused.get(why) ?? []), ...n]);
+		let signedOut: ApiError | undefined;
 		try {
-			for (const p of list) {
+			for (const [i, p] of list.entries()) {
 				try {
 					await ask(p);
-					asked++;
+					taken.push(p.number);
 				} catch (e) {
+					if (!(e instanceof Cancelled || e instanceof ApiError)) throw e;
+					if (e instanceof ApiError && e.status === 401) signedOut = e;
 					// No code, no session or no connection: the rest would end the same way.
-					if (e instanceof Cancelled || (e instanceof ApiError && (e.status === 401 || e.status === 0))) {
-						stop = e;
+					if (e instanceof Cancelled || e.status === 401 || e.status === 0) {
+						keep(e instanceof Cancelled ? 'cancelled' : mutationMessage(e), ...list.slice(i).map((x) => x.number));
 						break;
 					}
-					if (!(e instanceof ApiError)) throw e;
-					refused.push(`Pull request ${p.number}: ${mutationMessage(e)}`);
+					keep(mutationMessage(e), p.number);
 				}
 				if (shown !== at) return;
 			}
+			if (signedOut) return await failure(signedOut);
 			const read = await load(false);
-			const count = `Removal was asked for ${asked} of ${list.length}.`;
-			if (stop instanceof ApiError && stop.status === 401) await failure(stop);
-			else if (stop) await fail(`${count} ${stop instanceof Cancelled ? 'Cancelled, so the rest were not asked for.' : mutationMessage(stop as ApiError)}`);
-			else if (refused.length) await fail(`${count} ${refused.join(' ')}`);
-			else say(`${count} Each is gone when this page says Closed.${read ? '' : ' The list could not be read again.'}`);
+			const done = taken.length ? `Removal asked for ${numbers(taken)}.` : 'No removal was asked for.';
+			if (refused.size) await fail([done, ...[...refused].map(([why, n]) => `Not for ${numbers(n)}: ${why}.`.replace(/\.\.$/, '.'))].join(' '));
+			else say(`${done} Each is gone when this page says Closed.${read ? '' : ' The list could not be read again.'}`);
 			await keepFocus();
 		} finally {
 			busy = false;
@@ -280,7 +288,7 @@
 	{#if project}<button type="button" onclick={() => void load(true)}>Refresh</button>{/if}
 </div>
 
-<Alerts bind:this={alerts} {status} {error} links={[]} />
+<Alerts bind:this={alerts} {status} {error} {links} />
 
 {#if !project}
 	<p>Open the previews of a project from <a href="/services">Services</a>.</p>
