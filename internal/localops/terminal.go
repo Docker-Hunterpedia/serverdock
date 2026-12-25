@@ -150,6 +150,8 @@ func (h *handlers) execTTY(ctx context.Context, raw json.RawMessage, o *agent.Ou
 		now, err = h.Docker.ContainerInspect(ictx, a.Container)
 	}
 	res.ContainerStopped = errors.Is(err, dockerapi.ErrNotFound) || err == nil && !now.State.Running
+	// Nothing runs in a stopped container, also when it was still up at the first look.
+	res.Ended = res.Ended || res.ContainerStopped
 	// Stopped and started again meanwhile: nothing of the terminal is left (systems S3).
 	if err == nil && !info.State.StartedAt.IsZero() && !now.State.StartedAt.Equal(info.State.StartedAt) {
 		res.Ended, res.ContainerStopped = true, true
