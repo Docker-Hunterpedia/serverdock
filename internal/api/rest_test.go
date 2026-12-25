@@ -34,6 +34,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
+	"github.com/Docker-Hunterpedia/serverdock/internal/explorer"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
@@ -205,6 +206,11 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 		Target: func(context.Context, string, string) (int64, string, error) {
 			return 0, "", actions.NotFound("no such service")
 		}}))
+	explorer.RegisterActions(reg, explorer.New(explorer.Config{DB: st, Box: box, Log: slogDiscard(),
+		Target: func(context.Context, string) (int64, string, error) {
+			return 0, "", actions.NotFound("no such service")
+		},
+		Lock: func(context.Context, int64) (func(), error) { return func() {}, nil }}))
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box})
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg, Now: now})
 	databases.RegisterRegistration(reg, databases.Deps{DB: st, Registry: reg, Now: now})
@@ -361,6 +367,12 @@ func validInput(name string) string {
 		return `{"service":"p/x","backup":1}`
 	case "volumes.accept_copy":
 		return `{"service":"p/x","backup":1}`
+	case "explorer.enable", "explorer.disable", "explorer.tables", "explorer.keys":
+		return `{"service":"p/x"}`
+	case "explorer.rows":
+		return `{"service":"p/x","schema":"public","table":"t"}`
+	case "explorer.key":
+		return `{"service":"p/x","key":"YQ=="}`
 	case "terminal.open":
 		return `{"service":"p/x"}`
 	case "terminal.end":
@@ -664,6 +676,10 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 503 // the fixture has no checker or domain store: an authorised call says "unavailable"
 					case "terminal.open", "terminal.end":
 						want = 404 // the fixture's target finds no container, and there is no such terminal
+					case "explorer.enable", "explorer.disable":
+						want = 404 // the fixture's target finds no container
+					case "explorer.rows", "explorer.keys", "explorer.key":
+						want = 409 // the explorer is off for the fixture's database, which has no keys
 					case "ports.activity":
 						want = 404 // the fixture has no forwarded port
 					case "certificates.inspect":
