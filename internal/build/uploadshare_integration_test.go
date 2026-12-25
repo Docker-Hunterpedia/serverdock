@@ -195,7 +195,7 @@ func (r *shareRig) gitLike(service int64, dockerfile string) string {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	defer release()
+	defer release(false)
 	exec := func(argv ...string) string {
 		var stdout bytes.Buffer
 		code, err := r.b.exec(r.ctx, id, argv, nil, &stdout, log)
@@ -267,8 +267,7 @@ func TestRealUploadsNeverShareTheirFiles(t *testing.T) {
 		}
 	}
 
-	// A build that is cancelled leaves its process in the builder; the next upload does not
-	// run beside it.
+	// A build that is cancelled ends what it started before it returns.
 	running := func() bool {
 		out, _ := exec.Command("docker", "top", r.name, "-eo", "pid,args").Output()
 		return strings.Contains(string(out), "/tool sleep")
@@ -289,14 +288,12 @@ func TestRealUploadsNeverShareTheirFiles(t *testing.T) {
 	if err := <-ended; err == nil {
 		t.Fatal("a cancelled build ended well")
 	}
-	t.Logf("after the cancel the step still runs: %v", running())
+	if running() {
+		t.Error("the step still runs after the cancelled build returned")
+	}
 	if got := r.build(999994, copied, "another app one"); got != "another app one" {
 		t.Errorf("after a cancelled build: %q", got)
 	}
-	if running() {
-		t.Error("the cancelled build's step still runs beside an upload")
-	}
-
 	// A Git repository cannot be added: a commit kept in the cache needs no access to it.
 	log := NewLogBuffer(nil)
 	_, err := r.run(r.ctx, 999994, "FROM scratch\nADD https://example.invalid/p.git#"+strings.Repeat("a", 40)+" /p\n", "x", log)

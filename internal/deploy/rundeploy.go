@@ -1073,7 +1073,7 @@ func (rn *run) judgeImage(ctx context.Context) (policy.ImageReport, agentops.Ima
 			leave = err == nil && engine == "" && len(info.Engines) == 0
 		}
 		if !leave && autoupdate.MajorDiffers(old, info.Version) {
-			return none, noInfo, &failure{code: CodeMajorVersion, msg: "the image says it is version " + agent.CleanText(info.Version, 64) + ", a new major version: which this deploy never installs", appSafe: AppSafeYes}
+			return none, noInfo, &failure{code: CodeMajorVersion, msg: "the image says it is version " + agent.CleanText(info.Version, 64) + ", a new major version, which this deploy never installs", appSafe: AppSafeYes}
 		}
 	}
 	return rep, info, nil

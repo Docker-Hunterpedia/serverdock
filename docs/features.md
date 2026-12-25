@@ -124,7 +124,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Feature | Phase | From / note |
 |---|---|---|
 | Template catalog in Compose format with variables (**built, plan 0044**; [guide](guides/templates.md)) | P2 | all |
-| **CI-tested templates**: each template is installed, health-checked and upgraded in CI; pinned versions (**built, plan 0044**) | P2 | gap: catalogs rot |
+| **CI-tested templates**: each template is installed, health-checked and upgraded in CI; pinned versions (**built, plan 0044**, for the templates in the program; its first run is open) | P2 | gap: catalogs rot |
 | Import Coolify/Dokploy template formats | P3 | research/01 |
 | Easy community contribution format (**built, plan 0044**; [guide](guides/templates.md#contribute-a-template)) | P2 | Runtipi |
 

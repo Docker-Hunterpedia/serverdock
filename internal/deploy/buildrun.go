@@ -139,12 +139,13 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		return RunBuildOut{Build: b.number, Status: b.status}, nil
 	}
 	log := build.NewLogBuffer(nil)
+	left := "" // what the builder says may still run after a stopped build
 	fail := func(code, msg string) (RunBuildOut, error) {
 		status := "failed"
 		if code == build.CodeCancelled {
 			status = "cancelled"
 			if cc := (jobs.CancelCause{}); errors.As(context.Cause(ctx), &cc) && cc.Reason == jobs.ReasonSuperseded {
-				status, msg = "superseded", "superseded by a newer build"
+				status, msg = "superseded", "superseded by a newer build"+left
 			}
 		}
 		msg = agent.CleanText(log.Redact(msg), 480)
@@ -284,6 +285,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	if err != nil {
 		var bf *build.Failure
 		if errors.As(err, &bf) {
+			left = bf.Left
 			return fail(bf.Code, bf.Msg)
 		}
 		if ctx.Err() != nil {

@@ -12,6 +12,8 @@ Open them under the service's settings, or with `ports.set`; close them with `po
   Clients must reconnect.
 - Visitors behind one shared address (a proxy, an office, a mobile carrier) share its limit:
   32 connections on one port and 64 over all ports.
+- A list of ranges that add up to every address is refused; a list that leaves out only a few
+  addresses is accepted and is as open as "everyone".
 - There are 300 places for app connections. When all are taken, an idle connection can be cut
   to let another app or visitor in.
 - About 400 stalled connections put the whole host's TCP memory under pressure, so other
@@ -50,7 +52,10 @@ A database port takes 20 connections in all, and 10 from one address: visitors b
 shared address share those 10. A connection has 10 seconds to set up TLS, for MySQL until the
 server has answered the sign-in, and only 2 from one address (5 on one port) may be doing that
 at the same moment. A client that opens many connections at once has some refused and must try
-again.
+again. When the database closes a connection, the port closes it too.
+
+The listed addresses are trusted that far: three of them together can stop new database
+connections from being made, and two can fill the port. List only addresses you trust.
 
 While access is open:
 
