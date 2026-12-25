@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -87,13 +88,45 @@ func New(socket string) *Client {
 	}
 	// A redirect is never followed: the daemon does not redirect, and a followed
 	// one could carry a request header (X-Registry-Auth) to another place.
-	hc := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	hc := &http.Client{Transport: newClosing(tr), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &Client{hc: hc, socket: socket, short: DefaultCallTimeout, slack: stopMargin, volRemove: VolumeRemoveTimeout}
 }
 
 // Close releases the client's idle connections. In-flight calls are not
-// interrupted (cancel their contexts); the client stays usable afterwards.
+// interrupted (cancel their contexts); the client stays usable afterwards, and
+// keeps no connection any more.
 func (c *Client) Close() { c.hc.CloseIdleConnections() }
+
+// closing is a transport that keeps idle connections until it is closed. An http.Transport
+// starts to keep them again with the next request, and a clean-up can outlive Close: its
+// connection would stay open for good, since they have no idle time limit.
+type closing struct {
+	keep, once *http.Transport
+	closed     atomic.Bool
+}
+
+func newClosing(keep *http.Transport) *closing {
+	once := keep.Clone()
+	once.DisableKeepAlives = true
+	return &closing{keep: keep, once: once}
+}
+
+func (t *closing) RoundTrip(r *http.Request) (*http.Response, error) {
+	if t.closed.Load() {
+		return t.once.RoundTrip(r)
+	}
+	resp, err := t.keep.RoundTrip(r)
+	if t.closed.Load() { // closed while it ran: do not keep this one either
+		t.keep.CloseIdleConnections()
+	}
+	return resp, err
+}
+
+// CloseIdleConnections is what http.Client.CloseIdleConnections calls.
+func (t *closing) CloseIdleConnections() {
+	t.closed.Store(true)
+	t.keep.CloseIdleConnections()
+}
 
 // parseAPI parses "major.minor".
 func parseAPI(v string) (major, minor int, err error) {
