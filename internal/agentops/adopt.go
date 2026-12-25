@@ -53,7 +53,28 @@ type AdoptRef struct {
 // AdoptReadArgs is the input of adopt_read.
 type AdoptReadArgs struct {
 	Containers []AdoptRef `json:"containers"`
+	// Values also returns the variables' values and the commands as they are (AdoptRaw).
+	// Only adopt.start asks, which seals the values at once.
+	Values bool `json:"values,omitempty"`
 }
+
+// AdoptValue is one variable with its value.
+type AdoptValue struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// AdoptRaw is what a container has that may hold secrets: never log it, never put it in an
+// error, a job, an audit row or an unsealed column.
+type AdoptRaw struct {
+	Env        []AdoptValue `json:"env,omitempty"` // not the image's own
+	Entrypoint []string     `json:"entrypoint,omitempty"`
+	Command    []string     `json:"command,omitempty"`
+	Health     []string     `json:"health,omitempty"` // Docker's test, "CMD" or "CMD-SHELL" first
+}
+
+// String keeps a value out of anything that prints the struct.
+func (*AdoptRaw) String() string { return "[values]" }
 
 // AdoptFinding is a setting and what is wrong with it. It never holds a value.
 type AdoptFinding struct {
@@ -193,6 +214,8 @@ type AdoptContainer struct {
 	// Changed counts files and folders changed outside the mounts; -1: not read.
 	Changed     int  `json:"changed"`
 	ChangedMore bool `json:"changed_more,omitempty"`
+	// Raw is set only when the values were asked for.
+	Raw *AdoptRaw `json:"raw,omitempty"`
 }
 
 // AdoptReadResult is the adopt_read result, in the order of the request.
@@ -259,7 +282,7 @@ func (a *adopter) read(ctx context.Context, raw json.RawMessage, _ *agent.Out) (
 	}
 	res := AdoptReadResult{Containers: []AdoptContainer{}, SocketBy: names(socketBy(peers, chosen))}
 	for _, r := range in.Containers {
-		c, err := a.one(ctx, r, def, sh, chosen)
+		c, err := a.one(ctx, r, def, sh, chosen, in.Values)
 		if err != nil {
 			return nil, a.fail(err)
 		}
@@ -276,7 +299,7 @@ func gone(r AdoptRef, why string) AdoptContainer {
 	return AdoptContainer{ID: r.ID, Changed: -1, StopGraceS: -1, Refused: []AdoptFinding{{Field: "container", Reason: why}}}
 }
 
-func (a *adopter) one(ctx context.Context, r AdoptRef, def dockerapi.AdoptDefaults, sh shares, chosen map[string]bool) (AdoptContainer, error) {
+func (a *adopter) one(ctx context.Context, r AdoptRef, def dockerapi.AdoptDefaults, sh shares, chosen map[string]bool, values bool) (AdoptContainer, error) {
 	const changedSince = "it is gone, or was made again since the list was read"
 	body, err := a.Docker.AdoptInspect(ctx, r.ID)
 	if errors.Is(err, dockerapi.ErrNotFound) {
@@ -311,6 +334,9 @@ func (a *adopter) one(ctx context.Context, r AdoptRef, def dockerapi.AdoptDefaul
 		return AdoptContainer{}, errors.New("adopt: bad image answer")
 	}
 	c := judgeContainer(in, img, def)
+	if values {
+		c.Raw = rawOf(in, c)
+	}
 	if err := a.mounts(ctx, &c, in, sh, chosen); err != nil {
 		return AdoptContainer{}, err
 	}
@@ -325,6 +351,26 @@ func (a *adopter) one(ctx context.Context, r AdoptRef, def dockerapi.AdoptDefaul
 		c.Changed, c.ChangedMore = countChanged(paths, in.Mounts), more
 	}
 	return c, nil
+}
+
+// rawOf is the variables and commands of a judged container as they are.
+func rawOf(in inspected, c AdoptContainer) *AdoptRaw {
+	values := map[string]string{}
+	for _, kv := range strList(in.Config["Env"]) {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			values[k] = v
+		}
+	}
+	raw := &AdoptRaw{Entrypoint: strList(in.Config["Entrypoint"]), Command: strList(in.Config["Cmd"])}
+	for _, e := range c.Env {
+		if v, ok := values[e.Name]; ok && !e.FromImage {
+			raw.Env = append(raw.Env, AdoptValue{e.Name, v})
+		}
+	}
+	if h, ok := in.Config["Healthcheck"].(map[string]any); ok {
+		raw.Health = strList(h["Test"])
+	}
+	return raw
 }
 
 func newcomers(peers []dockerapi.AdoptPeer, c AdoptContainer, chosen map[string]bool) []AdoptOther {
@@ -1328,8 +1374,18 @@ func (a *adopter) networks(ctx context.Context, c *AdoptContainer, in inspected,
 // AdoptRead reads the containers. What comes back is checked again: an agent is trusted less
 // than the code that decoded Docker's answer.
 func (c *Client) AdoptRead(ctx context.Context, refs []AdoptRef) (AdoptReadResult, error) {
+	return c.adoptRead(ctx, AdoptReadArgs{Containers: refs})
+}
+
+// AdoptReadValues is AdoptRead with each container's Raw. See AdoptRaw.
+func (c *Client) AdoptReadValues(ctx context.Context, refs []AdoptRef) (AdoptReadResult, error) {
+	return c.adoptRead(ctx, AdoptReadArgs{Containers: refs, Values: true})
+}
+
+func (c *Client) adoptRead(ctx context.Context, args AdoptReadArgs) (AdoptReadResult, error) {
+	refs := args.Containers
 	var r AdoptReadResult
-	if err := c.call(ctx, agent.OpAdoptRead, AdoptReadArgs{Containers: refs}, &r, nil); err != nil {
+	if err := c.call(ctx, agent.OpAdoptRead, args, &r, nil); err != nil {
 		return AdoptReadResult{}, err
 	}
 	if len(r.Containers) != len(refs) {

@@ -70,6 +70,7 @@ type span struct {
 	text     string
 	guessed  bool
 	name     string // what stands in front of a guess
+	variable string // whose whole value it is, when not guessed
 }
 
 // hits are the places in s that must not be shown, the earliest first. flag: the argument
@@ -89,12 +90,12 @@ func (m masker) hits(s, flag string) []span {
 				spans[n-1].to, spans[n-1].guessed = from+len(v.value), true // it overlaps itself
 				continue
 			}
-			spans = append(spans, span{from: from, to: from + len(v.value), text: "[value of " + v.name + "]", guessed: v.part})
+			spans = append(spans, span{from: from, to: from + len(v.value), text: "[value of " + v.name + "]", guessed: v.part, variable: v.name})
 		}
 	}
 	guess := func(from, to int, name string) {
 		if from >= 0 && from < to && !onlyRef.MatchString(s[from:to]) {
-			spans = append(spans, span{from, to, adoptHidden, true, name})
+			spans = append(spans, span{from: from, to: to, text: adoptHidden, guessed: true, name: name})
 		}
 	}
 	for _, re := range []*regexp.Regexp{urlPassword, urlToken} {
@@ -139,7 +140,7 @@ func (m masker) hits(s, flag string) []span {
 			case next.to > cur.to: // another one reaches further
 				cur.to, cur.text, cur.guessed = next.to, adoptHidden, true
 			case !next.guessed && cur.guessed && next.from == cur.from && next.to == cur.to:
-				cur.text, cur.guessed = next.text, false // a variable's whole value says more
+				cur.text, cur.guessed, cur.variable = next.text, false, next.variable // a variable's whole value says more
 			}
 		}
 		out = append(out, cur)
@@ -197,4 +198,36 @@ func (m masker) argv(in []string) (out []string, hidden []AdoptHidden) {
 		}
 	}
 	return out, hidden
+}
+
+// AdoptSpan is one place in an argument that adopt_read does not show as it is.
+type AdoptSpan struct {
+	From, To int
+	// Variable holds exactly this text as its whole value. "": a hidden part, counted in the
+	// order AdoptHidden counts them.
+	Variable string
+}
+
+// AdoptSpans finds in each argument what AdoptContainer replaced or hid: values are the
+// variables that are not the image's own.
+func AdoptSpans(values []AdoptValue, argv []string) [][]AdoptSpan {
+	var m masker
+	for _, v := range values {
+		m.add(agent.CleanText(v.Name, adoptNameLen), v.Value)
+	}
+	out := make([][]AdoptSpan, len(argv))
+	for i, a := range argv {
+		flag := ""
+		if i > 0 && secretFlag.MatchString(argv[i-1]) {
+			flag = argv[i-1]
+		}
+		for _, h := range m.hits(a, flag) {
+			s := AdoptSpan{From: h.from, To: h.to}
+			if !h.guessed {
+				s.Variable = h.variable
+			}
+			out[i] = append(out[i], s)
+		}
+	}
+	return out
 }
