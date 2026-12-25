@@ -71,6 +71,26 @@ func (d Deps) resolve(adoption int64) {
 	}
 }
 
+// resolveGone ends the "not fully back" alerts of the old app of adoption: the app is adopted
+// now, or all of it is back.
+func (a *adoption) resolveGone(ctx context.Context) {
+	if a.Resolve == nil {
+		return
+	}
+	rows, err := a.DB.R.QueryContext(ctx, `SELECT old.id FROM adoptions old, adoptions now
+		WHERE now.id = ? AND old.source_name = now.source_name AND old.id <= now.id AND old.state = 'returned'`, a.id)
+	if err != nil {
+		return // the person can still close the case
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			a.Resolve(jobs.AdoptionGoneKey(id))
+		}
+	}
+}
+
 // returnActor is who the audit rows name: the person who asked, else the system.
 func (a *adoption) returnActor(j jobs.Job) (actions.Actor, error) {
 	if j.Actor.Kind == "system" || a.x.inv == nil {
@@ -142,6 +162,9 @@ func (a *adoption) giveBack(ctx context.Context, chosen string) error {
 	}
 	_ = RemoveByHand(a.Data, a.id) // left behind, it only says what is already done
 	a.resolve(a.id)
+	if len(gone) == 0 {
+		a.resolveGone(ctx)
+	}
 	return nil
 }
 

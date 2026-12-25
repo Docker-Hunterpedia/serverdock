@@ -109,6 +109,14 @@ func list(ctx context.Context, d Deps, in ListIn) (ListOut, error) {
 			a.Working = true
 		case jobs.AdoptionAdopted, jobs.AdoptionAttention:
 			a.Actions = []string{"go_back", "close"}
+		case jobs.AdoptionReturned:
+			var open bool
+			if err := d.DB.R.QueryRowContext(ctx, `SELECT `+goneOpen+` FROM adoptions WHERE id = ?`, a.ID).Scan(&open); err != nil {
+				return out, err
+			}
+			if open {
+				a.Actions = []string{"close"}
+			}
 		}
 	}
 	return out, nil

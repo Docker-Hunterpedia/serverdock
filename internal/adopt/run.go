@@ -486,6 +486,7 @@ func (a *adoption) deploy(ctx context.Context) error {
 		return err
 	}
 	a.state = jobs.AdoptionAdopted
+	a.resolveGone(ctx)
 	for _, o := range a.old {
 		a.x.apps.Resync(o.service)
 	}

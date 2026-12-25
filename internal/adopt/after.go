@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
@@ -58,7 +59,7 @@ func registerAfter(r *actions.Registry, x *Runner) {
 		},
 	})
 	actions.Register(r, actions.Def[CloseIn, CloseOut]{
-		Name: "adopt.close", Summary: "Finish an adoption: its record ends and nothing is deleted. The old containers stay stopped and are yours to remove. For one that needs attention the new apps become ordinary apps, and one may then start beside the old one: delete what should not run. Needs a signed-in admin, fresh two-factor confirmation and the project's name typed.",
+		Name: "adopt.close", Summary: "Finish an adoption: its record ends and nothing is deleted. The old containers stay stopped and are yours to remove. For one that needs attention the new apps become ordinary apps, and one may then start beside the old one: delete what should not run. For an old app that is back without some containers it only ends the alert. Needs a signed-in admin, fresh two-factor confirmation and the project's name typed.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true,
 		Target: func(in CloseIn) string { return in.Project },
 		Execute: func(ctx context.Context, _ actions.Call, in CloseIn) (CloseOut, error) {
@@ -140,9 +141,36 @@ func (x *Runner) goBack(ctx context.Context, actor actions.Actor, in GoBackIn) (
 	return out, nil
 }
 
+// closeGone ends the case of an old app that came back without some of its containers. The
+// record stays returned: its new services stay held, so nothing can start beside the old app.
+func (x *Runner) closeGone(ctx context.Context, project string) (bool, error) {
+	var id int64
+	err := x.d.DB.R.QueryRowContext(ctx, `SELECT id FROM adoptions WHERE project_name = ? AND state = 'returned' AND `+goneOpen+` ORDER BY id DESC LIMIT 1`, project).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	key := jobs.AdoptionGoneKey(id)
+	if _, err := x.d.DB.W.ExecContext(ctx, `UPDATE alerts SET resolved_at = ? WHERE key = ? AND resolved_at IS NULL`, x.now().Unix(), key); err != nil {
+		return false, err
+	}
+	if x.d.Resolve != nil {
+		x.d.Resolve(key)
+	}
+	return true, nil
+}
+
+// goneOpen says of a row of adoptions that its "not fully back" alert is open.
+const goneOpen = `EXISTS (SELECT 1 FROM alerts WHERE key = '`+alerts.KindAdoption+`:' || adoptions.id || ':gone' AND resolved_at IS NULL)`
+
 func (x *Runner) close(ctx context.Context, in CloseIn) error {
 	id, job, state, _, _, err := x.open(ctx, in.Project)
 	if err != nil {
+		if done, gerr := x.closeGone(ctx, in.Project); done || gerr != nil {
+			return gerr
+		}
 		return err
 	}
 	if state != jobs.AdoptionAdopted && state != jobs.AdoptionAttention {
