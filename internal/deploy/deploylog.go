@@ -708,6 +708,13 @@ func (l *DeployLogs) ReadRedacted(ctx context.Context, service, deploy int64) (s
 	})
 }
 
+// readWith is ReadRedacted with the caller's redactor, which holds all that the deploy's own
+// does: one redactor from the start, so that no part of a longer secret is left by a
+// shorter one.
+func (l *DeployLogs) readWith(service, deploy int64, rd *redact.Redactor) (string, bool, error) {
+	return l.read(service, deploy, func() (*redact.Redactor, error) { return rd, nil })
+}
+
 func (l *DeployLogs) read(service, deploy int64, getRD func() (*redact.Redactor, error)) (text string, truncated bool, err error) {
 	if l == nil || l.Root == "" {
 		return "", false, ErrNoLog

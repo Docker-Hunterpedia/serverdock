@@ -436,3 +436,18 @@ func TestAIKeyFilter(t *testing.T) {
 		t.Errorf("a normal log: kept %d, dropped %d", len(f.kept), f.dropped)
 	}
 }
+
+// One redactor of the project from the start: an app's own secret that is the start of a
+// neighbour's longer one does not leave the rest of it.
+func TestAITraceUsesTheProjectsRedactorFromTheStart(t *testing.T) {
+	r := newReqRig(t)
+	long := logSecret + "-neighbour-tail"
+	r.live.ProjectSecrets = func(context.Context, string) (*redact.Redactor, error) { return redact.New(logSecret, long), nil }
+	id := fmt.Sprintf("%08x", time.Now().Unix()) + strings.Repeat("e", 24)
+	r.write(r.svc, reqlog.Entry{ID: id, Method: "GET", Domain: "shop.example.com", Status: 502, Path: "/k/" + long, Via: "direct"})
+	r.output = outputSrc("")
+	out, err := r.live.AITrace(context.Background(), []string{"p"}, id)
+	if err != nil || strings.Contains(all(out), "neighbour-tail") {
+		t.Errorf("%s %v", all(out), err)
+	}
+}

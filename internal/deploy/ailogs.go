@@ -691,13 +691,10 @@ func (l *LiveLogs) AIDeployLog(ctx context.Context, project, app string, number 
 		out.note(aiNoSecrets)
 		return out, nil
 	}
-	text, truncated, err := l.Deploys.ReadRedacted(ctx, service, deploy)
+	text, truncated, err := l.Deploys.readWith(service, deploy, rd)
 	switch {
 	case errors.Is(err, ErrNoLog):
 		out.note("No log is kept for this deploy. The log of the live version is kept when a newer one replaces it: search_logs reads its output now.")
-		return out, nil
-	case errors.Is(err, ErrSecretsUnavailable):
-		out.note(aiNoSecrets)
 		return out, nil
 	case errors.Is(err, ErrLogBusy):
 		return out, actions.Unavailable("deploy logs are being read right now; try again in a moment")
@@ -765,6 +762,7 @@ func (l *LiveLogs) AITrace(ctx context.Context, projects []string, id string) (A
 			if err != nil {
 				return out, err
 			}
+			a.rd = rd
 			sc, err := g.scanLog(rctx, a, reqlog.ReadArgs{ID: id, From: at.Add(-2 * time.Second).UnixMilli()}, false, 1, 0, nil)
 			if err != nil {
 				var ue *actions.UserError

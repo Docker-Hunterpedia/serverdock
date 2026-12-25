@@ -116,6 +116,9 @@ type requestApp struct {
 	server string // "" this server
 	mode   string // off, errors or all
 	days   int    // how long it keeps its log
+	// rd replaces the app's own redactor: a log read for an AI client removes the secrets of
+	// the whole project from the start (plan 0047).
+	rd *redact.Redactor
 }
 
 func (g *GuardDeps) requestApp(ctx context.Context, ref string) (requestApp, error) {
@@ -192,7 +195,10 @@ type logScan struct {
 // were read (0: no budget) or ctx ends. The cursor counts lines read, never lines found.
 func (g *GuardDeps) scanLog(ctx context.Context, a requestApp, args reqlog.ReadArgs, addresses bool, want, budget int, keep func(*RequestLine) bool) (logScan, error) {
 	out := logScan{lines: []RequestLine{}, cursor: args.Cursor, addresses: addresses}
-	rd, err := g.Live.redactor(ctx, a.id)
+	rd, err := a.rd, error(nil)
+	if rd == nil {
+		rd, err = g.Live.redactor(ctx, a.id)
+	}
 	if err != nil {
 		return out, err
 	}
