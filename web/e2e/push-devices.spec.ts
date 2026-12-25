@@ -164,3 +164,69 @@ test('after a sign-in the server is told which subscription the browser holds, o
 	await expect(page.getByTestId('card-this-device')).toContainText('ServerDock no longer sends to this browser');
 	expect(confirms).toBe(2);
 });
+
+test('a switch-on the server refuses leaves no subscription behind, and says why', async ({ page, server, admin }) => {
+	await standIn(page);
+	await page.route('**/api/v1/actions/push.subscribe', (route) =>
+		route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'you have 10 devices already: remove one first' } }) })
+	);
+	await open(page, server, admin);
+	const here = page.getByTestId('card-this-device');
+	await here.getByRole('button', { name: 'Switch on' }).click();
+	await expect(page.getByRole('alert')).toContainText('you have 10 devices already');
+	expect(await held(page)).toBe(false);
+	await page.reload();
+	await expect(here.getByRole('button', { name: 'Switch on' })).toBeVisible();
+	await expect(here).not.toContainText('no longer sends to this browser');
+});
+
+test('a browser whose state could not be checked is not said to be off', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	await standIn(page);
+	await page.addInitScript(() => localStorage.setItem('stand-in', 'AAAA'));
+	await page.route('**/api/v1/actions/push.confirm', (route) =>
+		route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unavailable', message: 'an update is running' } }) })
+	);
+	await open(page, server, admin);
+	await expect(page.getByTestId('card-this-device')).toContainText('Status unknown');
+});
+
+/** Presses "Switch on" and gives the fresh code when it is asked for. */
+async function switchOnHere(page: Page, admin: Admin) {
+	const here = page.getByTestId('card-this-device');
+	await here.getByRole('button', { name: 'Switch on' }).click();
+	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
+	await expect(here.getByText('This device gets your alerts.').or(step)).toBeVisible();
+	if (await step.isVisible()) {
+		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
+		await step.getByRole('button', { name: 'Switch on' }).click();
+	}
+	await expect(here).toContainText('This device gets your alerts.');
+}
+
+test('a refused change of "Show app names" puts the box back; this device can be switched off where it is', async ({ page, server, admin }) => {
+	await standIn(page);
+	await open(page, server, admin);
+	await switchOnHere(page, admin);
+	await page.route('**/api/v1/actions/push.update', (route) =>
+		route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'not now' } }) })
+	);
+	const box = page.getByTestId('card-devices').getByRole('checkbox', { name: /Show app names/ });
+	await box.click();
+	await expect(page.getByRole('alert')).toContainText('not now');
+	await expect(box).not.toBeChecked();
+	await page.getByRole('button', { name: 'Switch off on this device' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Remove device' }).click();
+	await expect(page.getByTestId('card-devices')).toContainText('No device gets your alerts yet.');
+	expect(await held(page)).toBe(false);
+});
+
+test('a refused name puts the focus on the name field', async ({ page, server, admin }) => {
+	await standIn(page);
+	await open(page, server, admin);
+	const field = page.getByLabel('Name of this device');
+	await field.fill('');
+	await page.getByTestId('card-this-device').getByRole('button', { name: 'Switch on' }).click();
+	await expect(field).toBeFocused();
+	await expect(field).toHaveAttribute('aria-invalid', 'true');
+});

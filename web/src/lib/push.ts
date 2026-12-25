@@ -84,7 +84,7 @@ export async function switchOn(publicKey: string, label: string, showNames: bool
 	} catch (e) {
 		// Whatever went wrong: a kept one would later read as "removed". One the server did
 		// store is answered 410 by the push service and goes.
-		if (fresh) await subscription.unsubscribe();
+		if (fresh) await subscription.unsubscribe().catch(() => {}); // the first failure is the one to show
 		throw e;
 	}
 }

@@ -74,8 +74,9 @@
 		} catch (e) {
 			if (e instanceof Cancelled) status = 'Cancelled. Nothing was changed.';
 			else if (e instanceof Blocked) {
-				can = support() === 'possible' ? 'blocked' : support();
-				await fail('Your browser did not allow notifications. Nothing was changed.');
+				// A prompt that was only dismissed blocks nothing: the browser can ask again.
+				can = support();
+				await fail(can === 'possible' ? 'Notifications were not allowed. Nothing was changed. Press Switch on to be asked again.' : 'Your browser did not allow notifications. Nothing was changed.');
 			} else if (e instanceof NeedsCertificate) {
 				can = 'certificate';
 				await fail('Your browser does not trust the certificate of this address. Nothing was changed.');
@@ -93,13 +94,28 @@
 	async function turnOn(e: SubmitEvent) {
 		e.preventDefault();
 		labelError = label.trim() && label.trim().length <= 60 ? '' : 'A name of 1 to 60 characters.';
+		if (labelError) {
+			await tick();
+			document.getElementById('push-label')?.focus();
+		}
 		if (labelError || !list?.public_key) return;
 		const key = list.public_key;
 		await change('Switching on…', () => 'This device gets your alerts now.', () => switchOn(key, label.trim(), showNames));
 	}
 
-	const names = (d: Device, show: boolean) =>
-		change('Saving…', () => (show ? `Messages to ${d.label} name the app.` : `Messages to ${d.label} name no app.`), () => runAction('push.update', { id: d.id, show_names: show }));
+	/** The box says what the server holds: also after a refusal, and when another change was still running. */
+	async function names(d: Device, box: HTMLInputElement) {
+		const show = box.checked;
+		await change('Saving…', () => (show ? `Messages to ${d.label} name the app.` : `Messages to ${d.label} name no app.`), () => runAction('push.update', { id: d.id, show_names: show }));
+		box.checked = !!list?.devices?.find((x) => x.id === d.id)?.show_names;
+	}
+
+	async function again() {
+		error = null;
+		await load();
+		await tick();
+		document.getElementById(list ? 'c-this-title' : 'load-again')?.focus();
+	}
 
 	async function test(d: Device) {
 		let outcome = '';
@@ -109,13 +125,15 @@
 		if (outcome && outcome !== 'accepted') await fail(outcome === 'gone' ? `${d.label} no longer exists at its push service and was removed.` : `The test to ${d.label} did not arrive: ${errorWords(outcome)}.`);
 	}
 
-	async function remove(d: Device) {
+	/** After a removal the focus goes to the heading nearest the button that was used. */
+	async function remove(d: Device, back = 'c-devices-title') {
 		const mine = d.id === here?.id;
 		if (!(await confirmDialog?.ask({ title: `Remove ${d.label}?`, lines: [`No more alerts are sent to it.${mine ? ' This is the device you are using.' : ''}`], confirm: 'Remove device' }))) return;
 		await change('Removing…', () => `${d.label} was removed.`, async () => {
 			await runAction('push.remove', { id: d.id });
 			if (mine) await forgetThisBrowser();
 		});
+		if (!list?.devices?.some((x) => x.id === d.id)) document.getElementById(back)?.focus();
 	}
 </script>
 
@@ -125,6 +143,7 @@
 
 {#if !list}
 	<p class="note">{#if loadFailed}<span aria-hidden="true">◌</span> Status unknown: the devices could not be read.{:else}Loading the devices…{/if}</p>
+	{#if loadFailed}<div class="actions"><button type="button" id="load-again" onclick={() => void again()}>Try again</button></div>{/if}
 {:else}
 	<div class="stack narrow">
 		<Card subpage id="c-this" title="This device" testid="card-this-device">
@@ -144,7 +163,9 @@
 			{:else if can === 'blocked'}
 				<p><StatusIcon name="warn" /> Notifications are blocked in your browser for this site. Allow them in the browser's settings, then reload this page.</p>
 			{:else if on}
+				{@const mine = devices.find((d) => d.id === here?.id)}
 				<p><StatusIcon name="ok" /> This device gets your alerts.</p>
+				{#if mine}<div class="actions"><button type="button" onclick={() => void remove(mine, 'c-this-title')}>Switch off on this device</button></div>{/if}
 			{:else}
 				{#if unknown}
 					<p class="warn"><span aria-hidden="true">◌</span> Status unknown: whether this browser already gets your alerts could not be checked. Reload the page to check again.</p>
@@ -174,7 +195,7 @@
 							<p class="hint">Added {absolute(d.created_at)}. {d.last_ok_at ? `Last message accepted ${absolute(d.last_ok_at)}.` : 'No message was accepted yet.'}</p>
 							{#if d.last_error}<p class="warn"><StatusIcon name="warn" /> Last error, {absolute(d.last_error_at)}: {errorWords(d.last_error)}.</p>{/if}
 							{#if d.moved}<p class="warn"><StatusIcon name="warn" /> Made on another address of the panel: switch on again on that device.</p>{/if}
-							<label class="chk"><input type="checkbox" checked={d.show_names} onchange={(e) => void names(d, e.currentTarget.checked)} /> Show app names<span class="sr"> on {d.label}</span></label>
+							<label class="chk"><input type="checkbox" checked={d.show_names} onchange={(e) => void names(d, e.currentTarget)} /> Show app names<span class="sr"> on {d.label}</span></label>
 							<div class="actions">
 								<button type="button" onclick={() => void test(d)}>Send a test<span class="sr"> to {d.label}</span></button>
 								<button type="button" onclick={() => void remove(d)}>Remove<span class="sr"> {d.label}</span></button>
