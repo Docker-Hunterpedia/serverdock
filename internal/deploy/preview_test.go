@@ -276,3 +276,39 @@ func TestSendRoutesSaysWhenTheProxyDidNotTakeThem(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type readingBuilder struct {
+	fakeBuilder
+	read []build.Request
+}
+
+func (f *readingBuilder) ReadRepoFile(_ context.Context, req build.Request, _ string, _ *build.LogBuffer) ([]byte, bool, error) {
+	f.read = append(f.read, req)
+	return []byte("x"), true, nil
+}
+
+// Plan 0045, B8: the file is read with the credential a build of the preview would have,
+// from the pull request's ref at its commit; a fork gets none, whatever is named.
+func TestReadPreviewFileCredentials(t *testing.T) {
+	g := newBuildRig(t)
+	rb := &readingBuilder{}
+	g.e.Builder = rb
+	must[GitTokenOut](g.svcRig, "git_tokens.set", m{"name": "ci", "host": "git.example.com", "username": "bot", "token": "tok-read"})
+	var id int64
+	if err := g.st.R.QueryRow(`SELECT id FROM git_credentials WHERE name = 'ci'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	in := PreviewRead{Repo: "https://git.example.com/acme/app", Ref: "refs/heads/topic", Commit: previewSHA, Path: "compose.yaml", Base: 1, Credential: id}
+	if data, found, err := g.e.ReadPreviewFile(context.Background(), in); err != nil || !found || string(data) != "x" {
+		t.Fatal(err, found)
+	}
+	got := rb.read[0]
+	if got.Token != "tok-read" || got.Username != "bot" || got.Commit != previewSHA || got.Preview == nil || got.Preview.Ref != "refs/heads/topic" || got.Preview.Fork {
+		t.Fatalf("%+v %+v", got, got.Preview)
+	}
+	// A fork's read carries no credential, and is refused here: its server is not this one.
+	in.Fork, in.Ref = true, "refs/pull/7/head"
+	if _, _, err := g.e.ReadPreviewFile(context.Background(), in); err == nil || len(rb.read) != 1 {
+		t.Fatal("a fork's file was read on this server: ", err)
+	}
+}

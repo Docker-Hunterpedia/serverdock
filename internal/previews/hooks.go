@@ -9,7 +9,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
@@ -34,9 +33,7 @@ func (p *Previews) Hooks(h *deploy.PreviewHooks) {
 	h.Deployed = func(service int64, _ string) {
 		p.async(func() { p.oldImages(context.Background(), service) })
 	}
-	h.Read = func(context.Context, actions.Call, jobs.Job) error {
-		return errors.New("previews of a Compose file are not available yet")
-	}
+	h.Read = p.read
 	h.Seed = p.seed
 }
 

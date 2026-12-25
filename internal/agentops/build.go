@@ -234,6 +234,22 @@ func (c *Client) RunBuild(ctx context.Context, req build.Request, log *build.Log
 	return build.Result{Tag: req.Tag, ImageID: id, Commit: commit}, nil
 }
 
+// ReadRepoFile reads one file of the repository req builds, on the builder, and builds
+// nothing (plan 0045).
+func (c *Client) ReadRepoFile(ctx context.Context, req build.Request, path string, log *build.LogBuffer) ([]byte, bool, error) {
+	a, err := build.Remote(req)
+	if err != nil {
+		return nil, false, err
+	}
+	a.Read = path
+	log.AddSecrets(buildSecretValues(req))
+	data, found, _, err := c.buildStream(ctx, a, log, func(string) {}, nil)
+	if err != nil {
+		return nil, false, remoteFailure(ctx, log, err)
+	}
+	return data, found, nil
+}
+
 const msgWithheld = "the build failed; what the builder said is not kept, because a build secret cannot be blanked"
 
 // remoteFailure words an error of build_run or of the delivery.

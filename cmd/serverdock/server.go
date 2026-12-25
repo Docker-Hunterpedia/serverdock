@@ -1025,6 +1025,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Status: builds.engine.SendPreviewStatus, Caches: builds.builder,
 		Images: docker,
 		// backupRunner is made below: it is looked at when a copy is asked for.
+		ReadFile: builds.engine.ReadPreviewFile,
 		CopyData: func(ctx context.Context, source, target, id int64, begin func() error) error {
 			return backupRunner.CopyInto(ctx, source, target, id, begin)
 		},
