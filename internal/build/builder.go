@@ -697,12 +697,14 @@ func (b *Builder) ClearCache(ctx context.Context) (removed bool, err error) {
 	// Every cache is tried: one that stays does not keep the others.
 	var failed *CacheError
 	var stayed []string
+	allConflicts := true // only then is it known that what stayed is still there
 	for _, vol := range append([]string{b.volume()}, others...) {
 		did, err := b.removeCacheVolumeLocked(ctx, vol)
 		removed = removed || did
 		var ce *CacheError
 		if errors.As(err, &ce) {
 			stayed = append(stayed, ce.Msg)
+			allConflicts = allConflicts && ce.Conflict
 			if failed == nil {
 				failed = ce
 			}
@@ -711,6 +713,7 @@ func (b *Builder) ClearCache(ctx context.Context) (removed bool, err error) {
 	if lerr != nil {
 		b.cfg.Log.Warn("clear cache: the volumes could not be listed", "err", agent.CleanText(lerr.Error(), 200))
 		stayed = append(stayed, "Docker could not list the volumes, so the caches of previews were not removed")
+		allConflicts = false
 		if failed == nil {
 			failed = &CacheError{}
 		}
@@ -719,10 +722,13 @@ func (b *Builder) ClearCache(ctx context.Context) (removed bool, err error) {
 		return removed, nil
 	}
 	msg := strings.Join(stayed, "; ")
-	if removed {
+	switch {
+	case removed:
 		msg += ". The other build caches were removed."
-	} else {
+	case allConflicts:
 		msg += ". Nothing was removed."
+	default:
+		msg += "."
 	}
 	return removed, &CacheError{Conflict: failed.Conflict, Msg: agent.CleanText(msg, 480)}
 }

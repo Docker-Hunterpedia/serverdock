@@ -624,7 +624,7 @@ ServerDock is killed with `SIGKILL` against real Docker, and started again. **In
 
 Reason for the growth: five open lines of Phase 2. No new module in `go.mod`. Step G5 writes the measured figures here.
 
-**Disk:** at most two preview caches of 2 GB each at their caps (less with a smaller build cache size), and one fork's while it builds; the Railpack images, measured in D3 and shown in the form.
+**Disk:** at most two preview caches of 2 GB each at their caps (less with a smaller build cache size), and one fork's while it builds (a fork build that was cancelled or replaced leaves its cache until the next fork build, the daily job or a restart); the Railpack images, measured in D3 and shown in the form.
 
 ## Tracks and the files each owns
 

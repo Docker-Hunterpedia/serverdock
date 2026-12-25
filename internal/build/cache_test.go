@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 )
 
@@ -406,5 +407,21 @@ func TestAnotherCacheStopsTheBuilderCleanly(t *testing.T) {
 	}
 	if f.stops != stops+1 {
 		t.Fatalf("%d stops", f.stops-stops)
+	}
+}
+
+// "Nothing was removed." is said only when Docker refused: with no answer it is not known.
+func TestClearCacheSaysNothingWasRemovedOnlyWhenKnown(t *testing.T) {
+	for _, c := range []struct {
+		volErr error
+		want   bool
+	}{{dockerapi.ErrConflict, true}, {context.DeadlineExceeded, false}} {
+		b, f := previewRig(t)
+		f.volExists, f.volLabeled, f.volErr = true, true, c.volErr
+		removed, err := b.ClearCache(context.Background())
+		var ce *CacheError
+		if removed || !errors.As(err, &ce) || strings.Contains(ce.Msg, "Nothing was removed") != c.want {
+			t.Errorf("%v: %v %v", c.volErr, removed, err)
+		}
 	}
 }
