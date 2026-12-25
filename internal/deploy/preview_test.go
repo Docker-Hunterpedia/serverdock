@@ -306,6 +306,12 @@ func TestReadPreviewFileCredentials(t *testing.T) {
 	if got.Token != "tok-read" || got.Username != "bot" || got.Commit != previewSHA || got.Preview == nil || got.Preview.Ref != "refs/heads/topic" || got.Preview.Fork {
 		t.Fatalf("%+v %+v", got, got.Preview)
 	}
+	// Whatever is named, a fork's request has no credential.
+	fork := in
+	fork.Fork, fork.Ref, fork.Installation = true, "refs/pull/7/head", 9
+	if req, err := g.e.previewReadRequest(context.Background(), fork); err != nil || req.Token != "" || req.Username != "" || !req.Preview.Fork {
+		t.Fatalf("%+v %v", req, err)
+	}
 	// A fork's read carries no credential, and is refused here: its server is not this one.
 	in.Fork, in.Ref = true, "refs/pull/7/head"
 	if _, _, err := g.e.ReadPreviewFile(context.Background(), in); err == nil || len(rb.read) != 1 {

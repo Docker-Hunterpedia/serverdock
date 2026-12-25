@@ -712,7 +712,7 @@ func (d Deps) settingsSet(ctx context.Context, actor actions.Actor, in SettingsI
 		now := d.stamp()
 		// A file read from another path or repository is not this one's.
 		if !fresh && (oldRepo != repo.url || oldCompose != in.ComposePath) {
-			if _, err := tx.ExecContext(ctx, `UPDATE previews SET read_sha = NULL, compose_file = NULL, updated_at = ? WHERE base_project = ? AND read_sha IS NOT NULL`, now, name); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE previews SET read_sha = NULL, compose_file = NULL, updated_at = ? WHERE base_project = ? AND state NOT IN ('closed', 'removing')`, now, name); err != nil {
 				return err
 			}
 		}

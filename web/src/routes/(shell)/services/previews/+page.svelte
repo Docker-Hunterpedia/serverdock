@@ -378,7 +378,7 @@
 						<code>{p.commit.slice(0, 7)}</code>
 					{:else if key === 'address'}
 						{#each p.addresses as a (a)}<a class="brk" href="https://{a}" target="_blank" rel="noopener noreferrer">{a}<span class="sr"> (opens the preview)</span></a><br />{/each}
-						{#if p.addresses.length === 0}None{:else if p.behind_login}Behind a login{:else}<strong>Open to everyone who knows the address</strong>{/if}
+						{#if p.addresses.length === 0}None{:else if p.behind_login}Behind a login{:else if p.login_pending}<strong>A changed login has not reached the proxy yet</strong>{:else}<strong>Open to everyone who knows the address</strong>{/if}
 					{:else if key === 'age'}
 						{ageText(p)}
 					{:else if key === 'actions'}

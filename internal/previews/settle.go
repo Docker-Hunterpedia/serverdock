@@ -345,6 +345,13 @@ func (s *settling) make() error {
 	case s.fork && !s.approver:
 		return s.set("waiting", "the person who approved this commit is no longer an administrator: approve it again")
 	}
+	// The same for a read, whose outcome counts from updated_at.
+	if now := s.stamp(); s.updated > now {
+		if _, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET updated_at = ? WHERE id = ?`, now, s.id); err != nil {
+			return err
+		}
+		s.updated = now
+	}
 	if s.applied != want || s.project == 0 {
 		if done, err := s.apply(want); err != nil || !done {
 			return err

@@ -54,10 +54,12 @@ type PreviewOut struct {
 	Addresses     []string `json:"addresses"`
 	Server        string   `json:"server,omitempty" doc:"the server the preview is on, or will be made on; empty: this one"`
 	// BehindLogin: every address asks for a login.
-	BehindLogin bool   `json:"behind_login"`
-	ExpiresAt   string `json:"expires_at"`
-	CreatedAt   string `json:"created_at"`
-	ClosedAt    string `json:"closed_at,omitempty"`
+	BehindLogin bool `json:"behind_login"`
+	// LoginPending: a changed login has not reached the proxy.
+	LoginPending bool   `json:"login_pending,omitempty"`
+	ExpiresAt    string `json:"expires_at"`
+	CreatedAt    string `json:"created_at"`
+	ClosedAt     string `json:"closed_at,omitempty"`
 }
 
 // ListOut is what previews.list answers.
@@ -107,6 +109,7 @@ func readPreviews(ctx context.Context, q querier, where string, args ...any) ([]
 		if err := addresses(ctx, q, project, &out[i]); err != nil {
 			return nil, err
 		}
+		out[i].LoginPending = out[i].BehindLogin && unsent[i]
 		out[i].BehindLogin = out[i].BehindLogin && !unsent[i]
 	}
 	return out, nil

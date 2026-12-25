@@ -11367,6 +11367,7 @@ export interface components {
             expires_at: string;
             /** @description from a fork or a bot: each commit needs an approval */
             fork: boolean;
+            login_pending?: boolean;
             needs_approval: boolean;
             /** @description the pull or merge request */
             number: number;
@@ -11471,6 +11472,7 @@ export interface components {
                 expires_at: string;
                 /** @description from a fork or a bot: each commit needs an approval */
                 fork: boolean;
+                login_pending?: boolean;
                 needs_approval: boolean;
                 /** @description the pull or merge request */
                 number: number;
@@ -11507,6 +11509,7 @@ export interface components {
             expires_at: string;
             /** @description from a fork or a bot: each commit needs an approval */
             fork: boolean;
+            login_pending?: boolean;
             needs_approval: boolean;
             /** @description the pull or merge request */
             number: number;
@@ -11542,6 +11545,7 @@ export interface components {
             expires_at: string;
             /** @description from a fork or a bot: each commit needs an approval */
             fork: boolean;
+            login_pending?: boolean;
             needs_approval: boolean;
             /** @description the pull or merge request */
             number: number;
