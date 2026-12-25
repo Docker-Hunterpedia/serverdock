@@ -270,6 +270,7 @@ func TestSettingsRefusals(t *testing.T) {
 		{"a compose path outside", m{"compose_path": "../x.yml"}, "compose_path"},
 		{"too many open", m{"max_open": 21}, "max_open"},
 		{"too little memory", m{"memory_mb": 32}, "memory_mb"},
+		{"a processor limit a deploy refuses", m{"cpus_milli": 75}, "cpus_milli: 50 to 64000, in steps of 50"},
 		{"no such server", m{"server": "nowhere"}, "no server nowhere"},
 		{"forks here", m{"forks": true}, "server of their own"},
 		{"forks and shared cookies", m{"forks": true, "server": "x", "shared_site_ok": true}, "domain of their own"},
@@ -285,6 +286,7 @@ func TestSettingsRefusals(t *testing.T) {
 	g.save(m{"seed": []string{"db"}, "login_user": "u", "login_password": "password1"})
 	g.exec(`INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (1, 'u', 'h', 0, 0)`)
 	g.save(m{"seed": []string{"db"}})
+	g.save(m{"cpus_milli": 100})
 }
 
 func TestSettingsRefuseProjects(t *testing.T) {

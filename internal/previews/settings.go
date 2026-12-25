@@ -171,6 +171,10 @@ func (in SettingsIn) Validate() error {
 			return err
 		}
 	}
+	// The step a deploy asks for: a limit it refuses is not saved.
+	if in.CPUsMilli != 0 && policy.ValidateCPUsMilli(in.CPUsMilli) != nil {
+		return errors.New("cpus_milli: 50 to 64000, in steps of 50")
+	}
 	seen := map[[2]string]bool{}
 	for _, v := range in.Variables {
 		if policy.ValidateName(v.Service) != nil || policy.ValidateEnvName(v.Name) != nil {
