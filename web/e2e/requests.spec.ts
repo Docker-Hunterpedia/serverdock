@@ -120,7 +120,8 @@ test('the request log that cannot be searched, and log settings that save', asyn
 	await expect(page.getByLabel('Days kept (1 to 30)')).toHaveAccessibleDescription(/a whole number from 1 to 30/);
 	await page.getByLabel('Days kept (1 to 30)').fill('3');
 	await page.getByRole('button', { name: 'Save log settings' }).click();
-	await expect(status(page)).toContainText('Saved.');
+	// The state named after a save is the protection's, not the log's.
+	await expect(status(page)).toContainText(/Protection: (Off|On)/);
 	const got = await callAction<{ settings: { log: { mode: string; days: number }; request_id: string } }>(page, server, 'guard.get', { service: 'shop/api' });
 	expect(got.settings).toMatchObject({ request_id: 'replace', log: { mode: 'errors', days: 3 } });
 	await sound(page, 'the requests tab settings');

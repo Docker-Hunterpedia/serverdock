@@ -430,7 +430,7 @@ func TestUpSaysADomainNeedsTheAppsPort(t *testing.T) {
 			on("builds.get", m{"build": m{"status": "succeeded", "deploy": 8}})
 		r := signedIn(t, p)
 		r.up(t, exitOK, "is live", dir, "--service", "shop/web", "--yes")
-		if said := strings.Contains(r.stderr.String(), "names port 3000, but the app has no port of its own"); said != noPort {
+		if said := strings.Contains(r.stderr.String(), "names port 3000, but the app has no port of its own. A domain or a public port can be added once this version is live."); said != noPort {
 			t.Errorf("no_port %v: %s", noPort, r.stderr.String())
 		}
 	}

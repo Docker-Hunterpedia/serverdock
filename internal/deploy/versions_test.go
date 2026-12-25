@@ -631,3 +631,54 @@ func TestAVersionLiveForAnotherServiceIsNeverDeletable(t *testing.T) {
 		t.Fatalf("%+v", x)
 	}
 }
+
+// The same folder uploaded to two apps gives one image. It can be a version of one and only
+// the newest upload of the other, whose deploy failed: deleting it from the first must not
+// take it from the second.
+func TestRemoveVersionsKeepsAnotherAppsNewestUpload(t *testing.T) {
+	fixture := func(t *testing.T) *hkRig {
+		g := versionsFixture(t)
+		upload := func(svc int, image string) {
+			mustExec(t, g.st, `INSERT INTO builds(service_id, number, status, trigger, ref, source, image_tag, image_id, actor_kind, actor_id, created_at)
+				VALUES (?, 1, 'succeeded', 'user', '', 'upload', 'serverdock.invalid/s1:b1', ?, 'user', '1', 'x')`, svc, image)
+		}
+		upload(2, himg(3)) // web's: an over-limit version of api
+		g.deployFor(2, 13, 4, himg(3), false, "failed")
+		upload(1, himg(2)) // api's own
+		return g
+	}
+	const why = "Also the newest upload of shop/web"
+
+	g := fixture(t)
+	v, err := g.versions("shop/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x := stateOf(t, v, himg(3)); x.Deletable || !strings.HasPrefix(x.WhyNot, why) || x.State != VersionKeptElsewhere {
+		t.Fatalf("web's upload: %+v", x)
+	}
+	if x := stateOf(t, v, himg(2)); !x.Deletable {
+		t.Fatalf("api's own upload: %+v", x)
+	}
+	_, err = g.removeVersions(adminActor(), m{"service": "shop/api", "image_ids": []string{himg(3)}}, "shop/api")
+	if !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), why) || g.ops.removeCalls != 0 {
+		t.Fatalf("single delete: %v (remove calls %d)", err, g.ops.removeCalls)
+	}
+	if _, err = g.removeVersions(adminActor(), m{"service": "shop/api", "all_but_live": true}, "shop/api"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(sortedStrings(g.ops.removed), ","); got != strings.Join(sortedStrings([]string{himg(2), himg(4)}), ",") {
+		t.Fatalf("all_but_live removed %v", g.ops.removed)
+	}
+
+	// cleanup.run keeps both uploads, as before.
+	g = fixture(t)
+	if _, err := g.reg.Invoke(context.Background(), adminActor(), "cleanup.run", json.RawMessage(`{}`), actions.Options{Confirm: "images"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range g.ops.removed {
+		if id == himg(2) || id == himg(3) {
+			t.Fatalf("cleanup removed an app's newest upload: %v", g.ops.removed)
+		}
+	}
+}

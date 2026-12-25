@@ -5,6 +5,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -14,7 +16,12 @@ import (
 // A request that ends after Close (a clean-up that outlives its caller, say) keeps no idle
 // connection: nothing would ever close it. Before Close one is kept.
 func TestNoConnectionStaysOpenAfterClose(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "d.sock")
+	dir, err := os.MkdirTemp("", "sd") // a socket's path must stay short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
 	l, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -39,8 +46,9 @@ func TestNoConnectionStaysOpenAfterClose(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Close() })
 
 	c := New(sock)
+	ctx := context.Background()
 	get := func(path string) {
-		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://docker"+path, nil)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+path, nil)
 		resp, err := c.hc.Do(req)
 		if err != nil {
 			t.Error(err)
@@ -70,4 +78,10 @@ func TestNoConnectionStaysOpenAfterClose(t *testing.T) {
 	close(let)
 	<-done
 	want("all requests ended after Close", 0)
+
+	// Close falls between the request's start and its look for a connection.
+	c = New(sock)
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GetConn: func(string) { c.Close() }})
+	get("/c")
+	want("closed just as a request starts", 0)
 }

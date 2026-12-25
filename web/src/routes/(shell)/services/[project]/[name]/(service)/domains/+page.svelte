@@ -18,6 +18,7 @@
 	import { isAdmin } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { DOCS_URL, appAddress, breakable } from '../../../../../../../lib/services';
+	import { builtHere } from '../../../../../../../lib/versions';
 
 	const ctx = useService();
 	const watch = new DomainWatch();
@@ -182,4 +183,4 @@
 </Card>
 
 <!-- An app without a port has no site, so there is nothing to protect or redirect. -->
-{#if svc?.container_port || svc?.static}{#key ctx.ref}<SiteRules {ctx} bind:this={rules} />{/key}{/if}
+{#if svc?.container_port || svc?.static || ((svc?.git || builtHere(svc?.image_ref)) && svc?.active_deploy)}{#key ctx.ref}<SiteRules {ctx} bind:this={rules} />{/key}{/if}

@@ -228,7 +228,7 @@ export const getService = (ref: string, signal?: AbortSignal) => runAction<Servi
 export const listDeploys = (ref: string, signal?: AbortSignal) => runAction<{ deploys: DeployItem[] }>('deploys.list', { service: ref }, signal).then((r) => r.deploys);
 
 /** One result per deploy: word plus symbol, never colour alone. */
-export function deployResult(d: DeployItem): Mark {
+export function deployResult(d: DeployItem, neverLive = false): Mark {
 	switch (d.status) {
 		case 'queued':
 			return { symbol: '○', word: 'Queued' };
@@ -242,7 +242,8 @@ export function deployResult(d: DeployItem): Mark {
 			if (d.reason_code === 'interrupted') return { symbol: '◌', word: 'Interrupted' };
 			if (d.app_safe === 'yes') return { icon: 'error', word: 'Failed · app safe' };
 			if (d.app_safe === 'no') return { icon: 'error', word: 'Failed · app not safe' };
-			return { icon: 'error', word: 'Failed · app safety unknown' };
+			// A first version that failed had no app to be safe or not.
+			return { icon: 'error', word: neverLive ? 'Failed' : 'Failed · app safety unknown' };
 		case 'succeeded':
 			return d.active ? { symbol: '●', word: 'Live' } : { symbol: '○', word: 'Replaced' };
 		default:
@@ -469,6 +470,8 @@ export type AppSafety = {
 	/** For an announcement: "Your app is safe: #2 kept serving." */
 	sentence: string;
 };
+/** No version before n was ever live. The list is the newest 50: a full one that does not reach #1 cannot tell. */
+export const neverLiveBefore = (list: DeployItem[], n: number) => (list.length < 50 || list.some((d) => d.number === 1)) && previousLive(list, n) === undefined;
 const UNSURE = 'ServerDock could not confirm whether the previous version kept serving. Check the service before relying on it.';
 function verdict(mark: { symbol?: string; icon?: IconName }, lead: 'safe' | 'not safe' | 'unknown', detail: string): AppSafety {
 	return { ...mark, text: `${lead}, ${detail}`.replace(/^unknown, /, 'unknown: ').replace(/^not safe, /, 'not safe: '), sentence: `Your app ${lead === 'unknown' ? 'status is' : 'is'} ${lead}: ${detail}` };
@@ -489,6 +492,8 @@ export function appSafetyText(d: DeployGet['deploy'], previous?: number, started
 			: plain('…', 'the current version keeps serving until the new one is healthy, then traffic switches.');
 	}
 	if (d.status === 'succeeded') return d.active ? plain('●', 'the new version is live.') : plain('○', 'this version was live and has since been replaced.');
+	// previous 0: the history holds no version that was ever live before this one.
+	if (d.status === 'failed' && previous === 0 && d.app_safe === 'unknown' && d.reason_code !== 'interrupted') return plain('○', 'nothing was taken down: no version of this app was live before this deploy.');
 	const kept = previous ? `#${previous} kept serving.` : 'the previous version kept serving.';
 	switch (d.app_safe) {
 		case 'yes':
