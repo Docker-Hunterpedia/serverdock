@@ -328,34 +328,48 @@ func TestGitLabWebhookIDAndProviderQuota(t *testing.T) {
 	}
 }
 
-// A signed delivery whose build is refused can be sent again, but not without end: each try
-// writes audit rows.
-func TestARefusedDeliveryKeepsItsPlaceInTheQuota(t *testing.T) {
+// A signed delivery whose build is refused can be sent again 20 times an hour and then stays
+// remembered. Refusals take no place from new pushes.
+func TestARefusedDeliveryIsGivenBackSoOftenAnHour(t *testing.T) {
 	ctx := context.Background()
 	r, st := providerRig(t)
+	now := time.Now()
+	r.Now = func() time.Time { return now }
 	pub := providerHooks[ProviderGitea]
 	body := push(ProviderGitea, "refs/heads/main", sha, "x", providerRepos[ProviderGitea])
-	// The quota is nearly full already.
+	// Room for the refused delivery and one new push.
 	if _, err := st.W.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-		INSERT INTO webhook_deliveries(source, delivery, expires_at) SELECT ?, 'old ' || i, '2999-01-01T00:00:00.000Z' FROM n`, ProviderQuota-10, "hook:"+pub); err != nil {
+		INSERT INTO webhook_deliveries(source, delivery, expires_at) SELECT ?, 'old ' || i, '2999-01-01T00:00:00.000Z' FROM n`, ProviderQuota-4, "hook:"+pub); err != nil {
 		t.Fatal(err)
 	}
-	ran := 0
-	for range 30 {
-		calls, err := r.Generic(ctx, pub, sign(ProviderGitea, "delivery-again", body), body)
-		if errors.Is(err, ErrBusy) {
-			break
+	refused := func() (ran int, last error) {
+		t.Helper()
+		for range 100 {
+			calls, err := r.Generic(ctx, pub, sign(ProviderGitea, "delivery-again", body), body)
+			if err != nil {
+				return ran, err
+			}
+			ran++
+			if err := calls[0].Forget(ctx); err != nil && !errors.Is(err, ErrBusy) {
+				t.Fatal(err)
+			}
 		}
-		if err != nil || len(calls) != 1 {
-			t.Fatalf("try %d: %v %v", ran, calls, err)
-		}
-		ran++
-		if err := calls[0].Forget(ctx); err != nil && !errors.Is(err, ErrBusy) {
-			t.Fatal(err)
-		}
+		return ran, nil
 	}
-	// Ten places were free, and a delivery needs two while it runs.
-	if ran != 9 {
-		t.Errorf("a refused delivery ran %d times", ran)
+	// Twenty are given back; the twenty-first stays.
+	if ran, err := refused(); ran != 21 || !ignored(err, string(IgnoredRepeat)) {
+		t.Fatalf("a refused delivery ran %d times, then %v", ran, err)
+	}
+	next := push(ProviderGitea, "refs/heads/main", strings.Repeat("b", 40), "y", providerRepos[ProviderGitea])
+	if calls, err := r.Generic(ctx, pub, sign(ProviderGitea, "delivery-next", next), next); err != nil || len(calls) != 1 {
+		t.Fatalf("a real push after the refusals: %v %v", calls, err)
+	}
+	// An hour later another refused one is given back again.
+	now = now.Add(time.Hour + time.Minute)
+	if _, err := st.W.Exec(`DELETE FROM webhook_deliveries WHERE source = ?`, "hook:"+pub); err != nil {
+		t.Fatal(err)
+	}
+	if ran, _ := refused(); ran != 21 {
+		t.Errorf("an hour later it ran %d times", ran)
 	}
 }

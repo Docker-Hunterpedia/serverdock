@@ -504,11 +504,12 @@ func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g 
 }
 
 // separateTokens keeps the fetch tokens and the status tokens apart, over every
-// source: a Dockerfile can read the fetch token (G18), so it must never be one that
-// writes statuses. Each argument is a token's id, or nil.
+// source and the previews' settings: a Dockerfile can read the fetch token (G18), so it
+// must never be one that writes statuses. Each argument is a token's id, or nil.
 func separateTokens(ctx context.Context, tx *sql.Tx, fetch, status any) error {
 	var shared bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM git_sources WHERE status_credential_id = ?) OR EXISTS (SELECT 1 FROM git_sources WHERE credential_id = ?)`,
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM git_sources WHERE status_credential_id = ?1 OR credential_id = ?2)
+		OR EXISTS (SELECT 1 FROM preview_settings WHERE status_credential_id = ?1 OR credential_id = ?2)`,
 		fetch, status).Scan(&shared); err != nil {
 		return err
 	}

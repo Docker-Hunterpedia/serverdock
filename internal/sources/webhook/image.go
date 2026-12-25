@@ -102,7 +102,7 @@ func ImageHook(db *store.Store, box *secretbox.Box, cache Replay, now func() tim
 			Commit  string `json:"commit,omitempty"`
 		}{ref, in.Image, in.Commit})
 		return []Call{{ActorID: source, Target: ref, Action: "services.deploy_image", Input: input,
-			// A call that did not run may be sent again, and keeps its place in the quota.
-			Forget: refusedDelivery(cache, source, []string{delivery}, GenericReplayTTL, ImageHookQuota, at)}}, true, nil
+			// A call that did not run may be sent again, up to refusalQuota times an hour.
+			Forget: refusedDelivery(cache, source, []string{delivery}, at)}}, true, nil
 	}
 }

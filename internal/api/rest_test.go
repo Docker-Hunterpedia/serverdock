@@ -39,6 +39,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
+	"github.com/Docker-Hunterpedia/serverdock/internal/previews"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
@@ -194,6 +195,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	builds.RegisterUploads(reg, nil)
 	builds.RegisterImageHooks(reg, nil)
 	github.RegisterActions(reg, &github.App{DB: st, Box: box, Now: now})
+	previews.Register(reg, previews.Deps{DB: st, Box: box, Now: now})
 	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: os.TempDir(), Supervised: true, Now: now})
 	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: os.TempDir(), Now: now})
 	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st, Now: now})
@@ -527,6 +529,20 @@ func validInput(name string) string {
 		return `{"project":"p","digest":"` + strings.Repeat("a", 64) + `"}`
 	case "system.docker_ack":
 		return `{"version":"29.9.3"}`
+	// Previews (plan 0045).
+	case "previews.settings_get", "previews.hook_reset":
+		return `{"project":"p"}`
+	case "previews.list":
+		return `{}`
+	case "previews.rebuild", "previews.remove":
+		return `{"project":"p","number":1}`
+	case "previews.approve":
+		return `{"project":"p","number":1,"sha":"` + strings.Repeat("a", 40) + `"}`
+	case "previews.settings_set":
+		return `{"project":"p","enabled":false}`
+	case "previews.event":
+		return `{"project":"p","provider":"gitea","repo":"h/o/r","number":1,"action":"opened","head_ref":"x","head_sha":"` + strings.Repeat("a", 40) +
+			`","updated_at":"2026-01-01T00:00:00.000Z","deliveries":["id:11111111"]}`
 	// Builds (plan 0007).
 	case "services.set_git_source":
 		return `{"service":"p/x","git":{"repo_url":"https://github.com/o/r","branch":"main"}}`

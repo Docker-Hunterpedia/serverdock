@@ -289,3 +289,10 @@ func TestMCPMarksRemoteServerStrings(t *testing.T) {
 		t.Error("services.logs is not an action")
 	}
 }
+
+// A preview's branch is named by whoever opened the pull request (plan 0045).
+func TestPreviewListIsMarkedAsStrangersText(t *testing.T) {
+	if !remoteTextActions["previews.list"] {
+		t.Error("previews.list is not marked")
+	}
+}

@@ -266,6 +266,25 @@ func TestFetchAndStatusTokensStayApart(t *testing.T) {
 	}
 }
 
+// The tokens of previews count too: what a preview fetches with never writes statuses for
+// a service, and the other way round.
+func TestPreviewTokensStayApart(t *testing.T) {
+	g, _ := statusRig(t)
+	mustExec(t, g.st, `INSERT INTO projects(name, created_at) VALUES ('shop', 'x')`)
+	for name, column := range map[string]string{"write": "status_credential_id", "read": "credential_id"} {
+		mustExec(t, g.st, `DELETE FROM preview_settings`)
+		mustExec(t, g.st, `INSERT INTO preview_settings(project_id, provider, repo_url, `+column+`, base_domain, created_at, updated_at)
+			SELECT p.id, 'gitea', 'https://git.example.com/a/b', c.id, 'pr.example.com', 'x', 'x' FROM projects p, git_credentials c WHERE p.name = 'shop' AND c.name = ?`, name)
+		extra := m{"credential": "write"}
+		if name == "read" {
+			extra = m{"status_provider": "gitea", "status_credential": "read", "credential": ""}
+		}
+		if _, err := setSource(g, extra); err == nil || !strings.Contains(err.Error(), "store the status token separately") {
+			t.Errorf("a preview's %s token: %v", column, err)
+		}
+	}
+}
+
 // A build's statuses arrive in the order they were made, and none that says it goes on
 // follows its end.
 func TestStatusOrder(t *testing.T) {

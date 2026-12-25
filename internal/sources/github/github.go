@@ -361,7 +361,8 @@ type Manifest struct {
 }
 
 // NewManifest builds the manifest for a panel reached at https://host. The app asks
-// for the least it needs: read the code, write commit statuses, receive pushes.
+// for the least it needs: read the code and the pull requests, write commit statuses,
+// receive pushes and pull requests (previews, plan 0045).
 func NewManifest(host, suffix string) Manifest {
 	base := "https://" + host
 	return Manifest{
@@ -369,8 +370,8 @@ func NewManifest(host, suffix string) Manifest {
 		HookAttributes:     map[string]any{"url": base + "/api/v1/hooks/github", "active": true},
 		RedirectURL:        base + "/settings/builds",
 		Public:             false,
-		DefaultPermissions: map[string]string{"contents": "read", "statuses": "write", "metadata": "read"},
-		DefaultEvents:      []string{"push"},
+		DefaultPermissions: map[string]string{"contents": "read", "statuses": "write", "metadata": "read", "pull_requests": "read"},
+		DefaultEvents:      []string{"push", "pull_request"},
 	}
 }
 
@@ -513,6 +514,10 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 	delivery := h.Get("X-GitHub-Delivery")
 	if len(delivery) < 8 || len(delivery) > 64 {
 		return nil, webhook.ErrUnauthorized
+	}
+	// Pull requests have their own way, before the quota of pushes is touched (plan 0045).
+	if h.Get("X-GitHub-Event") == "pull_request" {
+		return a.pull(ctx, "github:"+strconv.FormatInt(c.appID, 10), delivery, body)
 	}
 	if err := a.Cache.Add(ctx, "github", delivery, webhook.GitHubReplayTTL, webhook.GitHubQuota, a.now()); err != nil {
 		return nil, err
