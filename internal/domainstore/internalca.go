@@ -247,24 +247,72 @@ func (s *Store) UseInternalCertTx(ctx context.Context, tx *sql.Tx, d Domain, ser
 	return err
 }
 
-// InternalDue are the domains to sign again: served with the active authority, and their
-// certificate ends before the given time or their server holds none any more. A signing
-// request of the admin's own, made in the last two weeks, is left its key.
-func (s *Store) InternalDue(ctx context.Context, before time.Time) ([]string, error) {
-	rows, err := s.DB.R.QueryContext(ctx, `SELECT d.name `+siteOf+` AND s.ca_id = (SELECT id FROM internal_ca WHERE state = 'active')
-		AND d.kind = 'app' AND d.cert_source = 'upload' AND d.certificate_id IS NULL AND (s.chain_pem IS NULL OR s.not_after < ?) AND NOT (s.state = 'requested' AND s.requested_at > ?) ORDER BY d.name`,
+// InternalRow is a domain served with the active authority.
+type InternalRow struct {
+	Name   string
+	Server string // "" for this one
+	// Due: the certificate ends before the asked time, or its server holds none any more. A
+	// signing request of the admin's own, made in the last two weeks, keeps its key.
+	Due bool
+	// Held: the certificate was signed before its server was last enrolled, and no admin has
+	// confirmed that enrollment. ServerDock never signs for it by itself: a stolen enrollment
+	// token must not yield a certificate.
+	Held bool
+}
+
+// confirmedKey is the meta key of the enrollment of a server that an admin confirmed: the
+// server's enrolled_at at that moment.
+func confirmedKey(server string) string { return "internal_ca_confirmed:" + strings.ToLower(server) }
+
+// InternalRows lists the domains served with the active authority; before says what is due.
+func (s *Store) InternalRows(ctx context.Context, before time.Time) ([]InternalRow, error) {
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT d.name, ifnull(s.server_name, ''), s.chain_pem IS NULL OR s.not_after < ?,
+		s.state = 'requested' AND s.requested_at > ?, ifnull(s.installed_at, ''),
+		ifnull((SELECT enrolled_at FROM servers WHERE name = s.server_name), ''),
+		ifnull((SELECT value FROM meta WHERE key = 'internal_ca_confirmed:' || lower(s.server_name)), '') `+siteOf+`
+		AND s.ca_id = (SELECT id FROM internal_ca WHERE state = 'active')
+		AND d.kind = 'app' AND d.cert_source = 'upload' AND d.certificate_id IS NULL ORDER BY d.name`,
 		fmtT(before), fmtT(s.Now().Add(-14*24*time.Hour)))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []string
+	var out []InternalRow
 	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
+		var r InternalRow
+		var waiting bool
+		var installed, enrolled, confirmed string
+		if err := rows.Scan(&r.Name, &r.Server, &r.Due, &waiting, &installed, &enrolled, &confirmed); err != nil {
 			return nil, err
 		}
-		out = append(out, n)
+		r.Due = r.Due && !waiting
+		r.Held = enrolled != "" && confirmed != enrolled && signedBefore(installed, enrolled)
+		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// signedBefore says whether a certificate was installed before its server's enrollment.
+// enrolled_at is kept to the second, so the same second counts as before; a time that cannot
+// be read does too.
+func signedBefore(installed, enrolled string) bool {
+	e, err := time.Parse(time.RFC3339, enrolled)
+	i := parseT(installed)
+	return err != nil || i.IsZero() || i.Before(e.Add(time.Second))
+}
+
+// ConfirmServer records that an admin accepts the present enrollment of server for the
+// certificates of the internal CA.
+func (s *Store) ConfirmServer(ctx context.Context, server string) error {
+	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) SELECT ?, enrolled_at FROM servers WHERE name = ? AND enrolled_at IS NOT NULL
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, confirmedKey(server), server)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }

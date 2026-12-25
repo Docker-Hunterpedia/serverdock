@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
@@ -25,6 +26,8 @@ func caRig(t *testing.T) (*remoteDomRig, *proxy.SiteCerts) {
 	g.box.extra = siteAgentOps(sites)
 	g.box.caps = []string{agent.CapDeploy, agent.CapProxy, agent.CapSiteCerts}
 	g.start(t, "web1")
+	// Enrolled a while ago, as any server that holds certificates was.
+	mustExec(t, g.DB, `UPDATE servers SET enrolled_at = ? WHERE name = 'web1'`, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339))
 	return g, sites
 }
 
@@ -182,5 +185,67 @@ func TestInternalCANeedsAnAgentThatCan(t *testing.T) {
 	g.refused(t, "domains.add", m{"service": "shop/api", "name": "nas.lan"}, "upgrade it")
 	if n := count(t, g, `SELECT count(*) FROM domains WHERE name = 'nas.lan'`); n != 0 {
 		t.Fatal("the row was made")
+	}
+}
+
+// A server that was enrolled again gets nothing signed by itself: a stolen enrollment token must not yield a
+// certificate without a person. One confirmation per server, and its sites are served again.
+func TestInternalCAWaitsForAnAdminAfterANewEnrollment(t *testing.T) {
+	g, sites := caRig(t)
+	const host = "wiki.corp.internal"
+	ca := g.must(t, "internal_ca.create", m{"name": "home", "zones": []string{"corp.internal"}}).(InternalCAOut)
+	g.must(t, "domains.add", m{"service": "shop/api", "name": host})
+	g.must(t, "domains.use_internal_ca", m{"name": host})
+	first := installed(t, g, host, ca.RootPEM).SerialNumber.String()
+	g.refused(t, "internal_ca.confirm_server", m{"server": "web1"}, "does not wait")
+
+	var raised []string
+	h := &Housekeeping{DB: g.DB, Run: g.reg.SystemInvoker(), Notice: func(kind, _, _, _ string) { raised = append(raised, kind) }}
+	daily := func(after time.Duration) {
+		t.Helper()
+		h.Now = func() time.Time { return time.Now().Add(after) }
+		if _, err := h.internalCADaily(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustExec(t, g.DB, `UPDATE servers SET enrolled_at = ? WHERE name = 'web1'`, time.Now().Add(time.Minute).UTC().Format(time.RFC3339))
+	// Due by age, and lost as on a new machine: neither is signed.
+	daily(61 * 24 * time.Hour)
+	if installed(t, g, host, ca.RootPEM).SerialNumber.String() != first {
+		t.Fatal("signed for a server nobody confirmed")
+	}
+	if err := g.ds.LoseSiteCert(context.Background(), "web1", host); err != nil {
+		t.Fatal(err)
+	}
+	daily(0)
+	if c, _, _ := g.ds.GetSiteCert(context.Background(), host); c.Chain != "" {
+		t.Fatal("a lost certificate was signed for a server nobody confirmed")
+	}
+	if !slices.Contains(raised, "internal_ca_confirm") {
+		t.Fatal("nobody is told", raised)
+	}
+	if _, err := h.Run.Invoke(context.Background(), "certificates.renew_internal", json.RawMessage(`{"name":"`+host+`"}`), actions.Options{}); err == nil {
+		t.Fatal("the system action signed")
+	}
+	got := g.must(t, "internal_ca.get", m{}).(InternalCAsOut)
+	if !slices.Equal(got.Unconfirmed, []string{"web1"}) {
+		t.Fatal(got.Unconfirmed)
+	}
+
+	// As the server writes it: an enrollment in the past of what is signed from now on.
+	mustExec(t, g.DB, `UPDATE servers SET enrolled_at = ? WHERE name = 'web1'`, time.Now().Add(-2*time.Second).UTC().Format(time.RFC3339))
+	mustExec(t, g.DB, `UPDATE site_certificates SET installed_at = ?`, time.Now().Add(-time.Hour).UTC().Format(domainstore.TimeLayout))
+	out := g.must(t, "internal_ca.confirm_server", m{"server": "web1"}).(InternalCAServerOut)
+	if !slices.Equal(out.Signed, []string{host}) || len(out.Failed) != 0 || !sites.Has(host) {
+		t.Fatalf("%+v", out)
+	}
+	installed(t, g, host, ca.RootPEM)
+	if got := g.must(t, "internal_ca.get", m{}).(InternalCAsOut); len(got.Unconfirmed) != 0 {
+		t.Fatal(got.Unconfirmed)
+	}
+	second := installed(t, g, host, ca.RootPEM).SerialNumber.String()
+	daily(61 * 24 * time.Hour)
+	if installed(t, g, host, ca.RootPEM).SerialNumber.String() == second {
+		t.Fatal("a confirmed server is not renewed")
 	}
 }

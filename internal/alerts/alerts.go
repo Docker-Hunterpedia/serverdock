@@ -86,6 +86,9 @@ const (
 	KindDNSRestoreHold = "dns_restore_hold"
 	// KindInternalCAEnding: the root of an internal CA ends within 90 days (plan 0046).
 	KindInternalCAEnding = "internal_ca_ending"
+	// KindInternalCAConfirm: a server was enrolled again and waits for an admin before the
+	// internal CA signs for it by itself (plan 0046).
+	KindInternalCAConfirm = "internal_ca_confirm"
 	// KindPortRefusals: a public port refused many connections (plan 0043).
 	KindPortRefusals = "port_refusals"
 	// KindPortUnconfirmed: closing or limiting a public port is not confirmed (plan 0043).
@@ -169,6 +172,14 @@ func InternalCAEnding(id int64, name string, end time.Time) Alert {
 	return Alert{Key: KindInternalCAEnding + ":" + strconv.FormatInt(id, 10), Kind: KindInternalCAEnding,
 		Title:  "The internal CA " + name + " ends soon",
 		Detail: "Its root is valid until " + end.UTC().Format("2 January 2006") + ". Replace the authority, install the new root on your devices, then switch the names."}
+}
+
+// InternalCAConfirm says that a server which was enrolled again gets no certificate of the
+// internal CA until an admin confirms it (plan 0046 G).
+func InternalCAConfirm(server string) Alert {
+	return Alert{Key: KindInternalCAConfirm + ":" + strings.ToLower(server), Kind: KindInternalCAConfirm,
+		Title:  "Confirm " + server + " for the internal CA",
+		Detail: server + " was enrolled again. Certificates of the internal CA are not renewed on it until an administrator confirms it. Confirm only if this is your server."}
 }
 
 // ServerCertsUnchecked is the line for a server whose certificates nobody could ask about
@@ -1244,7 +1255,7 @@ func (e *Engine) Notice(a Alert) { e.Raise(a) }
 
 // AlertOut is one alert row.
 type AlertOut struct {
-	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
+	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
 	Service     string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
 	Title       string   `json:"title"`
 	Detail      string   `json:"detail,omitempty"`
