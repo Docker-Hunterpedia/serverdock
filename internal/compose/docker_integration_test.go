@@ -80,8 +80,8 @@ func (s scalar) float() float64 {
 	return f
 }
 
-// plain undoes the "$$" that config writes for a "$".
-func plain(list []string) []string {
+// unescaped undoes the "$$" that config writes for a "$".
+func unescaped(list []string) []string {
 	var out []string
 	for _, s := range list {
 		out = append(out, strings.ReplaceAll(s, "$$", "$"))
@@ -176,8 +176,8 @@ func TestIntegrationComposeSameReading(t *testing.T) {
 				}
 			}
 			same("image", s.Image, d.Image)
-			same("command", s.Command, plain(d.Command))
-			same("entrypoint", s.Entrypoint, plain(d.Entrypoint))
+			same("command", s.Command, unescaped(d.Command))
+			same("entrypoint", s.Entrypoint, unescaped(d.Entrypoint))
 			same("user", s.User, d.User)
 			same("working_dir", s.WorkingDir, d.WorkingDir)
 			same("init", s.Init, d.Init)
@@ -250,7 +250,7 @@ func TestIntegrationComposeSameReading(t *testing.T) {
 				same("healthcheck left out", s.Healthcheck == nil, left)
 				continue
 			}
-			same("healthcheck test", s.Healthcheck.Test(), plain(h.Test))
+			same("healthcheck test", s.Healthcheck.Test(), unescaped(h.Test))
 			same("healthcheck times", []int{s.Healthcheck.IntervalS, s.Healthcheck.TimeoutS, s.Healthcheck.StartPeriodS, s.Healthcheck.Retries},
 				[]int{seconds(h.Interval, policy.MinHealthIntervalS), seconds(h.Timeout, 1), seconds(h.StartPeriod, 0), h.Retries})
 		}
@@ -290,7 +290,7 @@ func TestIntegrationComposeWords(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, in := range names {
-		if got := plain(theirs.Services[name].Command); !slices.Equal(got, wordCases[in]) {
+		if got := unescaped(theirs.Services[name].Command); !slices.Equal(got, wordCases[in]) {
 			t.Errorf("%q: Docker reads %q, ServerDock %q", in, got, wordCases[in])
 		}
 	}
