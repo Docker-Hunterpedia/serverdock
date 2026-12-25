@@ -38,7 +38,7 @@ func (s *Session) Call(ctx context.Context, op string, args any, onLine func(age
 	if op == agent.OpHello {
 		return nil, errors.New("hub: hello is run once by the session itself")
 	}
-	return s.call(ctx, op, args, onLine, false, nil, nil)
+	return s.call(ctx, op, args, onLine, false, nil, nil, nil)
 }
 
 // DataFunc reads the raw data an op sends before its result line, from data, exactly up to its
@@ -52,7 +52,7 @@ func (s *Session) CallData(ctx context.Context, op string, args any, read DataFu
 	if spec, ok := s.specFor(op); !ok || !spec.Data || read == nil {
 		return ErrUnknownOp
 	}
-	_, err := s.call(ctx, op, args, nil, false, read, nil)
+	_, err := s.call(ctx, op, args, nil, false, read, nil, nil)
 	return err
 }
 
@@ -66,14 +66,31 @@ func (s *Session) CallInput(ctx context.Context, op string, args any, write Inpu
 	if spec, ok := s.specFor(op); !ok || !spec.Input || write == nil {
 		return nil, ErrUnknownOp
 	}
-	return s.call(ctx, op, args, nil, false, nil, write)
+	return s.call(ctx, op, args, nil, false, nil, write, nil)
+}
+
+// DuplexFunc runs a duplex op's two directions: w is what the agent reads after the request
+// line, r is what it sends before its result line, which result reads; it is called once, at
+// the end of r's data. Writes must come from one goroutine at a time, and the function
+// returns only after its own goroutines are done with w and r.
+type DuplexFunc = func(w io.Writer, r *bufio.Reader, result func() (json.RawMessage, error)) error
+
+// CallDuplex runs a duplex op (OpSpec.Duplex, plan 0047). run must call result before it
+// returns without an error; when it returns early with an error the stream is closed, which
+// ends the op on the agent. ctx or the op's timeout ends a read that hangs.
+func (s *Session) CallDuplex(ctx context.Context, op string, args any, run DuplexFunc) error {
+	if spec, ok := s.specFor(op); !ok || !spec.Duplex || run == nil {
+		return ErrUnknownOp
+	}
+	_, err := s.call(ctx, op, args, nil, false, nil, nil, run)
+	return err
 }
 
 // ErrOpTimeout is returned when an op ran past its own timeout (as opposed to
 // the caller's context ending).
 var ErrOpTimeout = errors.New("hub: the operation timed out")
 
-func (s *Session) call(ctx context.Context, op string, args any, onLine func(agent.Line), quiet bool, read DataFunc, write InputFunc) (json.RawMessage, error) {
+func (s *Session) call(ctx context.Context, op string, args any, onLine func(agent.Line), quiet bool, read DataFunc, write InputFunc, duplex DuplexFunc) (json.RawMessage, error) {
 	spec, ok := s.specFor(op)
 	if !ok {
 		return nil, ErrUnknownOp
@@ -114,6 +131,9 @@ func (s *Session) call(ctx context.Context, op string, args any, onLine func(age
 	if spec.Input && write == nil {
 		return nil, errors.New("hub: this op takes data: use CallInput")
 	}
+	if spec.Duplex && duplex == nil {
+		return nil, errors.New("hub: this op runs both ways: use CallDuplex")
+	}
 	if spec.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeoutCause(ctx, spec.Timeout, ErrOpTimeout)
@@ -132,6 +152,15 @@ func (s *Session) call(ctx context.Context, op string, args any, onLine func(age
 	br := bufio.NewReaderSize(st, 4096)
 	var raw json.RawMessage
 	switch {
+	case duplex != nil:
+		var answered bool
+		err = duplex(&inputWriter{st: st, ctx: ctx}, br, func() (json.RawMessage, error) {
+			answered = true
+			return s.readResult(ctx, st, br, spec, nil)
+		})
+		if err == nil && !answered {
+			err = protoErr("the data was not followed to its result")
+		}
 	case write != nil:
 		raw, err = s.sendInput(ctx, st, br, spec, write)
 	case read == nil:

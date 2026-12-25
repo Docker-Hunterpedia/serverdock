@@ -209,20 +209,22 @@ func TestIntegrationSetPassword(t *testing.T) {
 		return []string{"MYSQL_ROOT_PASSWORD=" + pw, "MYSQL_USER=app", "MYSQL_PASSWORD=" + pw, "MYSQL_DATABASE=app"}
 	}
 	for _, c := range []struct {
-		engine, version, image, dir, ready, seed, try string
-		env                                           func(string) []string
-		users                                         []string
+		engine, version, image, dir, ready, seed, try, reader string
+		env                                                   func(string) []string
+		users                                                 []string
 	}{
-		{engine: "postgres", version: "17", image: "postgres:17.6-alpine", dir: "/var/lib/postgresql/data", ready: `pg_isready -q -h 127.0.0.1`, seed: `true`,
+		{engine: "postgres", version: "17", image: "postgres:17.6-alpine", dir: "/var/lib/postgresql/data", ready: `pg_isready -q -h 127.0.0.1`, seed: `psql -U app -d app -v ON_ERROR_STOP=1 -c "CREATE ROLE serverdock_reader LOGIN" -c "GRANT pg_read_all_data TO serverdock_reader"`,
+			reader: `psql -U app -d app -Atc "SELECT count(*) FROM pg_roles WHERE rolname = 'serverdock_reader'"`,
 			env: func(pw string) []string {
 				return []string{"POSTGRES_USER=app", "POSTGRES_PASSWORD=" + pw, "POSTGRES_DB=app"}
 			},
 			try: `PGPASSWORD="$PW" psql -h "$HOST" -U "$U" -d app -tAc 'select 1'`, users: []string{"app"}},
 		{engine: "mysql", version: "8.4", image: "mysql:8.4.6", dir: "/var/lib/mysql",
-			ready: `MYSQL_PWD="$MYSQL_PASSWORD" mysqladmin -h127.0.0.1 --protocol=tcp -uapp ping`,
-			seed:  `MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE USER 'root'@'172.%' IDENTIFIED BY '` + old + `'; GRANT ALL ON *.* TO 'root'@'172.%'"`,
-			env:   mysqlEnv,
-			try:   `MYSQL_PWD="$PW" mysql -h "$HOST" -u "$U" -e 'select 1'`, users: []string{"app", "root"}},
+			ready:  `MYSQL_PWD="$MYSQL_PASSWORD" mysqladmin -h127.0.0.1 --protocol=tcp -uapp ping`,
+			seed:   `MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE USER 'root'@'172.%' IDENTIFIED BY '` + old + `'; GRANT ALL ON *.* TO 'root'@'172.%'; CREATE USER 'serverdock_reader'@'localhost' IDENTIFIED BY 'x-reader-x'"`,
+			reader: `MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -e "SELECT count(*) FROM mysql.user WHERE user = 'serverdock_reader'"`,
+			env:    mysqlEnv,
+			try:    `MYSQL_PWD="$PW" mysql -h "$HOST" -u "$U" -e 'select 1'`, users: []string{"app", "root"}},
 		{engine: "mongodb", version: "8.0", image: "mongo:8.0.40", dir: "/data/db",
 			ready: `mongosh --quiet --eval 'db.adminCommand({ping:1})'`, seed: `sleep 5`,
 			env: func(pw string) []string {
@@ -250,6 +252,12 @@ func TestIntegrationSetPassword(t *testing.T) {
 			for deadline := time.Now().Add(3 * time.Minute); try(c.users[0], now) != nil; time.Sleep(2 * time.Second) {
 				if time.Now().After(deadline) {
 					t.Fatal("the new password is not accepted")
+				}
+			}
+			// Plan 0047: the data explorer's account does not come back with the volume.
+			if c.reader != "" {
+				if n := docker(t, "exec", "-e", "MYSQL_ROOT_PASSWORD="+now, name, "sh", "-c", c.reader); n != "0" {
+					t.Errorf("the reader account is left: %s", n)
 				}
 			}
 			for _, u := range c.users {

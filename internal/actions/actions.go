@@ -419,8 +419,8 @@ func register(r *Registry, d *erased) {
 	case d.webhookOnly && (!d.webhookOK || d.consoleOnly || d.jobOnly || d.system != ""):
 		mustf("WebhookOnly needs WebhookAllowed and excludes ConsoleOnly, JobOnly and a System reason")
 	}
-	if want, ok := pinnedReads[d.name]; ok && (d.risk != RiskRead || d.scope != want || d.sensitive) {
-		mustf("its risk and scope are pinned (pinned.go)")
+	if want, ok := pinnedReads[d.name]; ok && (d.risk != RiskRead || d.scope != want.scope || d.sensitive != want.sensitive) {
+		mustf("its risk, scope and sensitivity are pinned (pinned.go)")
 	}
 	switch d.risk {
 	case RiskRead:

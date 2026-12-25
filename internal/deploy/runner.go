@@ -121,6 +121,9 @@ type RunnerConfig struct {
 	// told when a service is deleted (*OOMTracker; the Reconciler is given the same one).
 	// Nil: a restarted candidate is reported as crashing, never as out of memory.
 	OOM *OOMTracker
+	// ServiceDeleted is told that an app was deleted, after its row went (plan 0047: its
+	// terminals end). May be nil.
+	ServiceDeleted func(service int64)
 	// OnFinished, if set, is told how each deploy run ended (plan 0011, M8: the alert
 	// hook): the service, the deploy's number, its status, the stage it ended in, the
 	// failure's reason code ("" for none) and whether no retry follows. It must not block.

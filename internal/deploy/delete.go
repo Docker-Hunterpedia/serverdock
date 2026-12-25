@@ -645,6 +645,9 @@ func (r *Runner) deleteRows(ctx context.Context, service int64) (projectGone boo
 		return false, err
 	}
 	r.cfg.OOM.Forget(service) // the service's coalescing timestamp goes with it
+	if r.cfg.ServiceDeleted != nil {
+		r.cfg.ServiceDeleted(service)
+	}
 	return projectGone, nil
 }
 

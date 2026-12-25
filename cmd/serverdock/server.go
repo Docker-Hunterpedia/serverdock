@@ -69,6 +69,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
+	"github.com/Docker-Hunterpedia/serverdock/internal/terminal"
 	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 	"github.com/Docker-Hunterpedia/serverdock/internal/uploads"
 	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
@@ -998,10 +999,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		log.Warn("the Cloudflare hold could not be checked", "err", err.Error())
 	}
 	var trackLocks *deploy.ServiceLocks // set below, with the runner's
+	// Plan 0047: what takes a person's access away ends their terminals at once.
+	terminals := &terminal.Registry{}
+	authStore.OnRevoked(func(r auth.Revoked) {
+		terminals.EndFor(terminal.Of{Session: r.Session, User: r.User, ExceptSession: r.Except}, terminal.SignedOut)
+	})
 	tr.wire(trackDeps{DB: st, Box: box, Ops: opsClient, Jobs: sched, Reg: reg, Instance: installID, Log: log, S3Dial: s3Dial, Refresh: authStore,
 		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) },
 		Runner:      func() *deploy.Runner { return runner }, Locks: func() *deploy.ServiceLocks { return trackLocks },
-		VolumeAlert: alertEngine.VolumeCopyFinished})
+		VolumeAlert: alertEngine.VolumeCopyFinished,
+		Auth:        authStore, Hub: h, Terminals: terminals, Alerts: alertEngine})
 	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
 	createEnv := deploy.RegisterServiceActions(reg, deploy.ServiceDeps{TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
@@ -1152,7 +1159,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	deploy.RegisterRestartActions(reg, restartWatch)
 	runner = deploy.NewRunner(deploy.RunnerConfig{DB: st, Jobs: jobStore, Inv: inv, Refresh: authStore, Locks: locks, Log: log,
 		Ops: opsClient, Alloc: deploy.NewAllocator(st, opsClient, appNet), Tracker: routes, Routes: routes, Stopping: sched.Stopping, Net: booter, AppNet: appNet,
-		DeleteSignal: sched.DeleteSignal, CancelWork: sched.CancelServiceWork, LogRoot: logs.Root, KeepLog: logs.Keep, KeepLogNote: logs.KeepWithNote, PruneLogs: logs.Prune,
+		DeleteSignal: sched.DeleteSignal, CancelWork: sched.CancelServiceWork, LogRoot: logs.Root,
+		ServiceDeleted: func(service int64) {
+			terminals.EndFor(terminal.Of{Service: service}, terminal.ContainerStopped)
+		}, KeepLog: logs.Keep, KeepLogNote: logs.KeepWithNote, PruneLogs: logs.Prune,
 		Instance: installID, Policy: cfg.policyOptions(),
 		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box,
 		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: func(service int64, number int, status, stage, code string, final bool) {
@@ -1306,13 +1316,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		return err
 	}
 	changes.Register(reg, asked)
+	mcpConfig := mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log, Changes: asked}
+	tr.MCP(&mcpConfig)
 	srv := api.New(api.Config{
 		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
 		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain, Joined: joinedAlert(alertEngine)}),
 		Access:     shieldDeps.Access,
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log, WritesClosed: gate.Closed, Hooks: builds.hooks,
-		MCP:      mcp.New(mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log, Changes: asked}),
-		LiveLogs: liveLogs, Uploads: ups,
+		MCP:      mcp.New(mcpConfig),
+		LiveLogs: liveLogs, Uploads: ups, TerminalAttach: tr.TerminalAttach,
 	})
 	started = true
 	cpErr := make(chan error, 3)
@@ -1384,6 +1396,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			select {
 			case <-gateOpen:
 				backupRunner.SweepRestoreTests(schedCtx)
+				tr.Start(schedCtx)
 			case <-schedCtx.Done():
 			}
 		})

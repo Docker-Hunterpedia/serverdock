@@ -27,6 +27,10 @@ const (
 // endSessionsTx signs people out. The cookies are the session and the pending second step; API
 // tokens are never sent by a browser on its own. The session keep stays ("": none does).
 func endSessionsTx(ctx context.Context, tx *sql.Tx, keep string) error {
+	// Plan 0047: their browsers get no more push messages.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE session_ref IN (SELECT public_id FROM sessions WHERE public_id <> ?)`, keep); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE public_id <> ?`, keep); err != nil {
 		return err
 	}

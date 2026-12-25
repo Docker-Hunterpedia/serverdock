@@ -386,6 +386,7 @@ func (s *Store) personTx(ctx context.Context, uid int64, publicID string, id int
 	if err != nil {
 		return person{}, err
 	}
+	s.revoked(Revoked{User: id})
 	if after != nil {
 		after()
 	}

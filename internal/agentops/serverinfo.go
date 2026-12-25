@@ -33,7 +33,7 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 	var r agent.ServerInfoResult
 	r.Instance = h.Instance
 	r.Agent = agent.CleanText(h.Version, agent.MaxAgentVersion)
-	r.Caps = []string{agent.CapDeploy, agent.CapTasks, agent.CapFiles, agent.CapEnvironments, agent.CapNoRaw, agent.CapRun, agent.CapVolumeStream}
+	r.Caps = []string{agent.CapDeploy, agent.CapTasks, agent.CapFiles, agent.CapEnvironments, agent.CapNoRaw, agent.CapRun, agent.CapVolumeStream, agent.CapLogs}
 	r.Docker.Engine, r.Docker.API = facts.Version, facts.DaemonAPIVersion
 	r.OS, r.Arch = runtime.GOOS, runtime.GOARCH
 	r.MemBytes, r.CPUs = facts.MemTotal, facts.NCPU

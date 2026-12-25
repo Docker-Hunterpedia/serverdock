@@ -74,6 +74,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return hostUpdateMain(args[1:], stdout, stderr)
 	case "host-updates":
 		return hostUpdatesMain(args[1:], stdout, stderr)
+	case "host-shell", "host-shell-session":
+		return hostShellMain(args, stdout, stderr)
 	case "verify-manifest":
 		return verifyManifestMain(args[1:], stdout, stderr, release.ProductionKeys)
 	case "-h", "--help", "help":

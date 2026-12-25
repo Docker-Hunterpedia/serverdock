@@ -406,6 +406,10 @@ type Ended struct {
 	Tokens      int64 `json:"tokens_revoked"`
 	Jobs        int64 `json:"jobs_cancelled"`
 	Enrolments  int64 `json:"enrolments_cleared"`
+	// Plan 0047: phones that get no more messages until they are set up again, and terminals
+	// the copy had open.
+	PushDevices int64 `json:"push_devices_deleted,omitempty"`
+	Terminals   int64 `json:"terminals_ended,omitempty"`
 	// CloudflareHold: the archive has a Cloudflare zone or a tunnel, and ServerDock changes
 	// nothing at Cloudflare until an administrator confirms this machine (plan 0041).
 	CloudflareHold bool `json:"cloudflare_hold,omitempty"`
@@ -791,6 +795,12 @@ func endOldAccess(ctx context.Context, tx *sql.Tx, now time.Time) (ended Ended, 
 	}{
 		{"sessions", `DELETE FROM sessions`, nil, &ended.Sessions},
 		{"auth_pending", `DELETE FROM auth_pending`, nil, nil},
+		// Plan 0047: two installations must not push to the same phones, and a terminal of the
+		// copy is not one of this server.
+		{"push_subscriptions", `DELETE FROM push_subscriptions`, nil, &ended.PushDevices},
+		{"push_keys", `DELETE FROM push_keys`, nil, nil},
+		{"terminal_sessions", `UPDATE terminal_sessions SET state = 'ended', ended_at = ?, end_reason = 'signed_out', may_still_run = (kind = 'container' AND state = 'open')
+			WHERE state <> 'ended'`, []any{now.Unix()}, &ended.Terminals},
 		{"member_invites", `DELETE FROM member_invites`, nil, &ended.Invitations},
 		{"api_tokens", `UPDATE api_tokens SET revoked_at = ? WHERE revoked_at IS NULL`, []any{now.Unix()}, &ended.Tokens},
 		{"servers", `UPDATE servers SET enroll_hash = NULL, enroll_expires_at = NULL WHERE enroll_hash IS NOT NULL`, nil, &ended.Enrolments},

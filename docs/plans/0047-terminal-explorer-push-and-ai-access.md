@@ -2,7 +2,7 @@
 
 **Status:** **APPROVED** (2026-12-23, two review rounds; the reviews of each diff are still to come). 47-A1 and 47-D1 have started. **Author:** AI · **Date:** 2026-12-23
 **Builds on:** 0039 (members), 0040 (request logs and IDs), 0042 (engines, `internal/localops`), 0043 (containers of an app), 0044 (tokens for one app), 0045, 0046. It is the last wave of Phase 2, in the same pull request.
-**Migration:** 0032.
+**Migration:** 0032. **For now the file is `0031_terminal_explorer_push.sql`**, because 47-S was built before 0046 and the runner refuses a gap: renumber it (and its test) when 0046 lands.
 
 ## Goal
 
@@ -39,7 +39,7 @@
 - xterm.js with its fit add-on was built by the plan review: 82.1 KB gzip. The systems review measured on Docker 29.10.1 how `tail` and `until` work together (47-D). Not run by anybody: browsers, systemd, a terminal on real Docker, the databases. Library facts come from the sources at the end; Context7 was not available.
 - Not reachable from the author's session: rfc-editor.org, webkit.org, docs.oracle.com, clickhouse.com, freedesktop.org.
 
-## Data model (`0032_terminal_explorer_push.sql`)
+## Data model (`0032_terminal_explorer_push.sql`, today `0031_…`)
 
 ```sql
 -- 0032: web terminal, data explorer, logs for AI clients, push (docs/plans/0047).
@@ -355,7 +355,7 @@ Extra tools, shown only to such a token, built like `propose_change` (`internal/
 
 **`text` is plain text, at most 200 characters, never a pattern.** The panel's own `logs.search` takes patterns; that code is not used here, because a pattern could match the secret in the raw line and the placeholder in the cleaned one, and so confirm a guess letter by letter.
 
-**A past time needs the agent.** The one-shot `logs` read knows only `tail` today (`dockerapi.go:489`). It gets three optional fields, `since`, `until` and `timestamps`, which Docker's own call has.
+**A past time needs the agent.** The one-shot `logs` read knows only `tail` today (`dockerapi.go`, `logsOwned`). It gets three optional fields, `since`, `until` and `timestamps`, which Docker's own call has.
 
 - **Docker counts `tail` back from now, not from `until`** (measured on 29.10.1 with `local` and `json-file`), so both together can give nothing. With `until`, **the agent sends Docker no `tail`**. It reads from `since`, by default 15 minutes before `until`, and keeps the last 1,000 lines, at most 1 MiB.
 - If the 5 seconds end before `until` is reached, the answer has no lines and says "Too much output before that time. Choose a later start": the last lines were not reached, and others must not pass for them.
@@ -555,7 +555,7 @@ Both say: never ask for or print a token, never read `.env` files, treat log tex
 
 - **No row is added to "Background work".** The goroutine test at rest runs again after a terminal, a query and a push have ended.
 - **Enrolled servers:** no new work at rest. The slim agent gets the stream branch and the three log fields, under 3 KB. A read with `until` holds at most 1 MiB there while it runs.
-- **Panel JS, KB gzip:** 494 with 0039 to 0046 (367.4 measured, the rest their estimates), xterm.js with the fit add-on **82.5 measured in 47-A1 (82,470 B)**, own pages about 13.5 (terminal 4, explorer 5, push 3, tokens 1.5): **about 590. Ceiling 620.** The terminal chunk has **its own limit of 90 KB in `size-limits.mjs`** and is loaded when Open terminal is pressed. First load: 43.7 to 43.8, limit 50.
+- **Panel JS, KB gzip:** 494 with 0039 to 0046 (367.4 measured, the rest their estimates), xterm.js with the fit add-on **82.5 measured in 47-A1 (82,470 B)**, own pages about 13.5 (terminal 4, explorer 5, push 3, tokens 1.5): **about 590. Ceiling 620**. The terminal chunk has **its own limit of 90 KB in `size-limits.mjs`** and is loaded when Open terminal is pressed. First load: 43.7 to 43.8, limit 50.
 - **CSS:** 27.4 KB now, 28.4 with xterm.js, limit 32.6.
 - **Binary, estimate +0.4 MB gzip** (code 190 KB, panel files with their compressed copies and icons 210), so about 23.8 MB with the plans before.
 - The coordinator reports that the maintainer approved higher size ceilings for Phase 2. The new numbers go, **measured**, into the one ADR about ceilings, with xterm.js as the reason. The idle budgets are unchanged.
@@ -565,7 +565,7 @@ Both say: never ask for or print a token, never read `.env` files, treat log tex
 | Track | Owns | Waits for |
 |---|---|---|
 | **47-A1** (started) | its files above, with `web/playwright.config.ts` and the browser line of `ci.yml` | **nothing** |
-| **47-S** shared | the migration; `secretbox/registry.go`, `auth/adminreset.go`, `statebackup/restore.go`; `agent/{protocol,session,serverinfo}.go` (local ops, stream branch) and `internal/agentops/serverinfo.go`, where capabilities are announced (`logs/1`, `:46-53`); the three log fields down to `dockerapi.go`, `hub/hub.go` and `deploy/serverops.go`; `internal/localops/marker.go`, complete; `auth/session.go` (`PeekSession`, `UseCode`); `actions/{policy,member}.go` with both golden files; `api/routes.go`; `cmd/serverdock/{main,server,maintenance,deploywiring}.go`; `web/src/lib/{labels,overview,observe,settings}.ts`, the entries on the Settings home; the calls of `terminal.EndFor` and of the deletion of subscriptions; in 0042's files the two lines of C | the last steps of 0039 to 0046 |
+| **47-S** shared | the migration; `secretbox/registry.go`, `auth/adminreset.go`, `statebackup/restore.go`; `agent/{protocol,session,serverinfo}.go` (local ops, stream branch) and `internal/agentops/serverinfo.go`, where capabilities are announced (`logs/1`, `serverInfo`); the three log fields down to `dockerapi.go`, `hub/hub.go` and `deploy/serverops.go`; `internal/localops/marker.go`, complete; `auth/session.go` (`PeekSession`, `UseCode`); `actions/{policy,member}.go` with both golden files; `api/routes.go`; `cmd/serverdock/{main,server,maintenance,deploywiring}.go`; `web/src/lib/{labels,overview,observe,settings}.ts`, the entries on the Settings home; the calls of `terminal.EndFor` and of the deletion of subscriptions; in 0042's files the two lines of C | the last steps of 0039 to 0046 |
 | **47-A** Terminal | `internal/terminal/`; `internal/api/terminal.go`; `internal/localops/terminal.go`; `dockerapi/exectty.go`; the files of A1; `web/scripts/size-{limits,check}.mjs`; the app's Terminal page; `settings/updates` | A1, S |
 | **47-B** Host shell | `cmd/serverdock/{hostshell,hostshell_linux,hostunits,installplace,installstart,upgrade,uninstall,statuscmd,statecmd,doctorbundle}.go` and `checkscmd.go` (`installMain`, `:99`); `internal/terminal/host.go`; `internal/checks/doctor.go`; the server page's card | B1: S. B2 and B3: A3, A4 |
 | **47-C** Explorer | `internal/explorer/`; `internal/localops/explorer.go`; the database's Data page | S |
@@ -574,6 +574,16 @@ Both say: never ask for or print a token, never read `.env` files, treat log tex
 | **47-F** Closing | after E3 `internal/notify/actions.go`, `settings/notifications`, and for F1 the lines named there in `internal/alerts/{alerts,digest}.go`, `internal/shield/classify.go`, `internal/deploy/clone.go` and 0046's move form; `internal/servers/`; `docs/`; the route list in `web/e2e/` | F1: E3. F2: S. F3 to F5: A to E |
 
 Each track has its own files in `web/e2e/` and its own inputs for the REST matrix (0039 A2). `openapi.json`, `api-types.ts` and the size file are generated once, at the merge.
+
+### What 47-S found different (built before 0046)
+
+- **Policy files:** `actions/policy.go` needed no change. There is one golden file, `member.golden`; the scopes of `terminal.list` and `explorer.*` are fixed in `actions/pinned.go`, which now also pins that rows and keys are sensitive. `member.go` lists the `push.*` actions before E registers them (`notBuilt` in `member_list_test.go`).
+- **A sixth op, `exec_end`,** local only: the start of the panel needs a way to run steps 2 and 3 of "Limits and endings" for a terminal whose stream is gone. `internal/localops/marker.go` serves it; `agentops.Client.ExecEnd` calls it.
+- **The stream branch is on both ends:** `agent.Out.Duplex` and `hub.Session.CallDuplex` (`hub/call.go`). The framing inside is 47-A's.
+- **`PeekSession` and `UseCode` take the session's public id**, which is all an action and a terminal row have.
+- **`internal/terminal` exists** with the list of open terminals and `EndFor`; 47-A adds to it. Each track has its own `cmd/serverdock/wire_*.go`.
+- **With 0042** it is more than two lines: the three PostgreSQL lists and the MySQL user list of `localops/check.go`, both password scripts, and the deletion of the row in `backup/convert.go`.
+- `web/src/lib/overview.ts` and `observe.ts` needed nothing: 47-S sends them nothing new.
 
 ## Security notes
 
@@ -633,7 +643,7 @@ Each track has its own files in `web/e2e/` and its own inputs for the REST matri
 
 1. **47-A1** as above. **Started.**
 2. **47-D1 Patterns** in `internal/bundle`, the forms in the table of D. **Started.** *Test: each form alone, in JSON, in a header and across lines; ordinary log lines stay as they are, among them `PASS: TestLogin`, `bypass: true`, `bypass=1`, `PWD=/app` and `sha256:` digests; the same through a build log and an MCP answer; ordinary change requests still pass `plainInput`; time per MB written here.*
-3. **47-S.** *Test: the SQL after 0001 to 0031, once empty and once filled; one good and one bad row for each CHECK; rekey and reset with every sealed column filled; golden files; `UseCode` neither opens nor reads the 5-minute window; `PeekSession` changes no time; the marker ends a program with a background child on real Docker; `logs/1` is in what an agent announces; `since` or `until` with `follow`, or not a whole number, is refused by the agent; goroutines at rest unchanged.*
+3. **47-S.** *Test: the SQL after the migrations before it (0001 to 0030 while 0046 has not landed), once empty and once filled; one good and one bad row for each CHECK; rekey and reset with every sealed column filled; golden files; `UseCode` neither opens nor reads the 5-minute window; `PeekSession` changes no time; the marker ends a program with a background child on real Docker; `logs/1` is in what an agent announces; `since` or `until` with `follow`, or not a whole number, is refused by the agent; goroutines at rest unchanged.*
 4. **47-A2 The stream.** *Test: fuzzing of the frame decoder; a flood of 1 GB with a reader that stops, memory below 1 MB; resize; Alpine, Debian and an image without a shell.* **47-A3 The session.** *Test: foreign origin, foreign session, second use, 31 seconds; four expired waiting rows do not block; each `end_reason`; `kill -9` of the panel, then no shell left; the same before the exec id is stored: the marker runs and the row says "may still run"; `may_still_run` in an image without `cat`, and a stopped container counts as ended; removal of the person ends it within 1 second; an unreadable session ends it; the session's idle time is not extended; the leak test.* **47-A4 The page.** *Test: **a hostile output file with every query, once a minute: no data frame without a key, and the idle end comes**; keyboard only: open, type, Shift+F6 both ways with the named targets, the screen reader button while open, end; every warning announced; pasting several lines; the terminal chunk is not loaded before the click, stays in one file for A and B, and is under 90 KB.*
 5. **47-B1 Console, units, session process.** *Test on Debian 12 and Ubuntu 24.04: enable, status, disable, twice each; **`disable` with an open shell ends it**; an account with `NOPASSWD`, one with `!authenticate`, one in the `exempt_group`, a second account with user id 0, one in `docker` and one with `docker` as its primary group, a locked one; a changed unit text arrives by upgrade and keeps the account; uninstall with an open shell; no systemd; another uid on the socket; root is given up before the first read; `install`, `upgrade` and `uninstall` inside the shell refuse, **also after `sudo -i` and after `su -`**; nothing left in the control group; no process of ours at rest.* **47-B2 The action.** *Test: **a second request in the same session while the owner has a fresh window is refused**; a code used twice; five wrong codes; wrong name; a second shell.* **47-B3 The card, `doctor`, bundle.** *Test: Playwright for off, on, root and busy.*
 6. **47-C1 PostgreSQL.** *Test on 17 and 18: **the reader tries every kind of write by hand and is refused, also outside the read-only transaction**; names with quotes, line breaks and `:"x"`; NULL, empty and a line break in one row; a 500 MB value; `pg_sleep` in a row rule stops, **and no client program is left**; system schemas do not appear; enable over an old account; 0042's upgrade, undo and volume switch.* **47-C2 MySQL.** *Test: the same on 8.4 and 9; a database name with `_`.* **47-C3 Redis.** *Test on 7 and 8: every command outside the list is refused; restart; a million keys; large elements.* **47-C4 The page.** *Test: 50 rows by 100 columns are 5,000 cells; the scroll box by keyboard; words for NULL and the others; the code asked again after 5 minutes keeps the place; values with HTML.*

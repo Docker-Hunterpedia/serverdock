@@ -123,6 +123,11 @@ func AppColumns() []Column {
 		{Table: "preview_settings", Column: "hook_secret", Class: "preview_settings", Key: []string{"hook_public_id"}, AAD: joinAAD("preview_settings/", "/hook_secret"), Match: shape("preview_settings", "/hook_secret")},
 		{Table: "previews", Column: "compose_file", Class: "previews", Key: []string{"id"}, AAD: joinAAD("previews/", "/compose_file"), Match: shape("previews", "/compose_file")},
 		{Table: "image_hooks", Column: "secret", Class: "image_hooks", Key: []string{"public_id"}, AAD: joinAAD("image_hooks/", "/secret"), Match: shape("image_hooks", "/secret")},
+		// Plan 0047: the explorer's read-only password, the panel's push identity and what a
+		// browser gave for push messages.
+		{Table: "database_readers", Column: "password_enc", Class: "database_readers", Key: []string{"service_id"}, AAD: joinAAD("database_readers/", "/password_enc"), Match: shape("database_readers", "/password_enc")},
+		{Table: "push_keys", Column: "private_enc", Class: "push_keys", Key: []string{"id"}, AAD: joinAAD("push_keys/", "/private_enc"), Match: shape("push_keys", "/private_enc")},
+		{Table: "push_subscriptions", Column: "sub_enc", Class: "push_subscriptions", Key: []string{"public_id"}, AAD: joinAAD("push_subscriptions/", "/sub_enc"), Match: shape("push_subscriptions", "/sub_enc")},
 	}
 }
 

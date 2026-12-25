@@ -59,6 +59,12 @@ own auth.sessions_list
 own auth.sessions_revoke
 own auth.totp_reenroll_begin
 own auth.totp_reenroll_confirm
+own push.confirm
+own push.devices
+own push.remove
+own push.subscribe
+own push.test
+own push.update
 own tokens.create
 own tokens.list
 own tokens.revoke

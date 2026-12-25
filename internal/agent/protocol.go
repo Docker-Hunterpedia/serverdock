@@ -115,6 +115,13 @@ const (
 	OpPortsApply = "ports_apply"
 	OpPortsRead  = "ports_read"
 	OpDBCaRead   = "db_ca_read"
+	// Plan 0047, all local-only. exec_tty is one terminal, both ways on its stream; exec_end
+	// ends what a terminal left behind (at the panel's start); the two explorer ops read a
+	// database and manage its read-only account. internal/localops serves them.
+	OpExecTTY         = "exec_tty"
+	OpExecEnd         = "exec_end"
+	OpExplorerRead    = "explorer_read"
+	OpExplorerAccount = "explorer_account"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -158,7 +165,10 @@ type OpSpec struct {
 	// Data marks an op whose handler writes raw frames before its result line (Out.Data).
 	Data bool
 	// Input: the hub sends the frames of its data after the request line (volume_in).
-	Input            bool
+	Input bool
+	// Duplex: after the request line both ends send frames until the handler returns
+	// (exec_tty, plan 0047). See Out.Duplex and the hub's CallDuplex.
+	Duplex           bool
 	MaxResult        int
 	MaxProgressLines int
 	Timeout          time.Duration
@@ -295,6 +305,12 @@ var opSpecs = []OpSpec{
 	{Name: OpBuildRun, EnrolledOK: true, Timeout: buildRunOpTimeout, Data: true},
 	{Name: OpImageIn, EnrolledOK: true, Timeout: imageInOpTimeout, Input: true},
 	{Name: OpBuiltImagesRemove, EnrolledOK: true, Timeout: helperOpTimeout},
+	// Plan 0047. A terminal is at most one hour; the minute beyond it is for its ending.
+	{Name: OpExecTTY, Timeout: execTTYOpTimeout, Duplex: true},
+	{Name: OpExecEnd, Timeout: shortOpTimeout},
+	// One answer of the explorer is at most 512 KiB of text, which JSON may make longer.
+	{Name: OpExplorerRead, MaxResult: 1 << 20, Timeout: shortOpTimeout},
+	{Name: OpExplorerAccount, Timeout: shortOpTimeout},
 }
 
 const (
@@ -304,6 +320,7 @@ const (
 	restoreTestOpTimeout = 35 * time.Minute
 	buildRunOpTimeout    = 4 * time.Hour
 	imageInOpTimeout     = 2*time.Hour + 10*time.Minute
+	execTTYOpTimeout     = 61 * time.Minute
 	// volumeStreamOpTimeout is above the longest copy (6 h) with the app's stop and start.
 	volumeStreamOpTimeout = 7 * time.Hour
 	// helperOpTimeout covers starting a database helper and waiting for it (plan 0042).
@@ -374,7 +391,40 @@ type Op struct {
 	// Follow is optional: absent means true. The hub never sends it to a v0
 	// session (an M1/M2 agent refuses the unknown field).
 	Follow *bool `json:"follow,omitempty"`
+	// Plan 0047 (capability logs/1): a past time, in unix seconds. Never with follow, and
+	// never sent to an agent without the capability (it would refuse the unknown field).
+	Since      int64 `json:"since,omitempty"`
+	Until      int64 `json:"until,omitempty"`
+	Timestamps bool  `json:"timestamps,omitempty"`
 }
+
+// LogWindow are the options of a one-shot log read about a past time (plan 0047). Zero
+// values are absent.
+type LogWindow struct {
+	Since, Until int64
+	Timestamps   bool
+}
+
+// Window are the op's past-time options.
+func (o Op) Window() LogWindow {
+	return LogWindow{Since: o.Since, Until: o.Until, Timestamps: o.Timestamps}
+}
+
+// Bounds of a read with Until: the agent keeps the last lines before that time, reads from
+// LogWindowSpan before it when no Since is given, and gives nothing when LogWindowWait ends
+// before Until was reached.
+const (
+	LogWindowLines = 1000
+	LogWindowBytes = 1 << 20
+	LogWindowSpan  = 15 * time.Minute
+	LogWindowWait  = 5 * time.Second
+)
+
+// ErrLogWindowFull: there was too much output before Until, so the last lines were not reached.
+var ErrLogWindowFull = errors.New("too much output before that time")
+
+// LogWindowFullLine is all that the stream of such a read holds.
+const LogWindowFullLine = "serverdock-agent: log_window_full: Too much output before that time. Choose a later start"
 
 // Following reports whether the log stream follows new output.
 func (o Op) Following() bool { return o.Follow == nil || *o.Follow }
@@ -390,6 +440,12 @@ func (o Op) Validate() error {
 	}
 	if o.Tail < MinTail || o.Tail > MaxTail {
 		return fmt.Errorf("tail must be %d..%d", MinTail, MaxTail)
+	}
+	if o.Since < 0 || o.Until < 0 || (o.Until != 0 && o.Since > o.Until) {
+		return errors.New("since and until must be unix seconds, in this order")
+	}
+	if o.Window() != (LogWindow{}) && o.Following() {
+		return errors.New("since, until and timestamps need follow=false")
 	}
 	return nil
 }

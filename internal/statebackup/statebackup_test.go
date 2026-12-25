@@ -665,6 +665,12 @@ func TestRestoreEndsOldAccess(t *testing.T) {
 	for _, state := range []string{"starting", "adopted"} {
 		insertID(t, st.W, `INSERT INTO adoptions(project_name, source_name, digest, choices_json, state, created_at) VALUES ('p', 'shop', 'd', '{}', ?, 'x')`, state)
 	}
+	// Plan 0047: a phone, the panel's push key, and an open and an ended terminal.
+	insertID(t, st.W, `INSERT INTO push_keys(id, public_key, private_enc, created_at) VALUES (1, zeroblob(65), x'00', 1)`)
+	insertID(t, st.W, `INSERT INTO push_subscriptions(public_id, user_id, session_ref, endpoint_hash, sub_enc, provider, origin, label, created_at)
+		VALUES ('aaaaaaaaaaaaaaaaaaaaaaaa', 1, 's', zeroblob(32), x'00', 'google', 'https://panel.example.com', 'phone', 1)`)
+	insertID(t, st.W, `INSERT INTO terminal_sessions(public_id, kind, user_id, session_ref, target, state, created_at, opened_at) VALUES ('tttttttttttttttttttttttt', 'container', 1, 's', 'shop/web', 'open', 1, 1)`)
+	insertID(t, st.W, `INSERT INTO terminal_sessions(public_id, kind, user_id, session_ref, target, state, created_at, ended_at, end_reason) VALUES ('uuuuuuuuuuuuuuuuuuuuuuuu', 'host', 1, 's', 'root', 'ended', 1, 2, 'closed')`)
 	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -676,20 +682,24 @@ func TestRestoreEndsOldAccess(t *testing.T) {
 	}
 	db := reopen(t, dir).R
 	for q, want := range map[string]int{
-		`SELECT count(*) FROM sessions`:                              0,
-		`SELECT count(*) FROM auth_pending`:                          0,
-		`SELECT count(*) FROM member_invites`:                        0,
-		`SELECT count(*) FROM adoptions WHERE state = 'attention'`:   1,
-		`SELECT count(*) FROM adoptions WHERE state = 'adopted'`:     1,
-		`SELECT count(*) FROM api_tokens WHERE revoked_at IS NULL`:   0,
-		`SELECT count(*) FROM api_tokens`:                            1,
-		`SELECT count(*) FROM jobs WHERE state = 'queued'`:           0,
-		`SELECT count(*) FROM jobs WHERE state = 'cancelled'`:        1,
-		`SELECT count(*) FROM jobs WHERE state = 'succeeded'`:        1,
-		`SELECT count(*) FROM deploys WHERE status = 'cancelled'`:    1,
-		`SELECT count(*) FROM builds WHERE status = 'cancelled'`:     1,
-		`SELECT count(*) FROM deploys WHERE status = 'succeeded'`:    1,
-		`SELECT count(*) FROM users WHERE password_hash IS NOT NULL`: 1,
+		`SELECT count(*) FROM sessions`:                                                                0,
+		`SELECT count(*) FROM auth_pending`:                                                            0,
+		`SELECT count(*) FROM member_invites`:                                                          0,
+		`SELECT count(*) FROM adoptions WHERE state = 'attention'`:                                     1,
+		`SELECT count(*) FROM adoptions WHERE state = 'adopted'`:                                       1,
+		`SELECT count(*) FROM api_tokens WHERE revoked_at IS NULL`:                                     0,
+		`SELECT count(*) FROM api_tokens`:                                                              1,
+		`SELECT count(*) FROM jobs WHERE state = 'queued'`:                                             0,
+		`SELECT count(*) FROM jobs WHERE state = 'cancelled'`:                                          1,
+		`SELECT count(*) FROM jobs WHERE state = 'succeeded'`:                                          1,
+		`SELECT count(*) FROM deploys WHERE status = 'cancelled'`:                                      1,
+		`SELECT count(*) FROM builds WHERE status = 'cancelled'`:                                       1,
+		`SELECT count(*) FROM deploys WHERE status = 'succeeded'`:                                      1,
+		`SELECT count(*) FROM users WHERE password_hash IS NOT NULL`:                                   1,
+		`SELECT count(*) FROM push_keys`:                                                               0,
+		`SELECT count(*) FROM push_subscriptions`:                                                      0,
+		`SELECT count(*) FROM terminal_sessions WHERE end_reason = 'signed_out' AND may_still_run = 1`: 1,
+		`SELECT count(*) FROM terminal_sessions WHERE end_reason = 'closed' AND may_still_run = 0`:     1,
 	} {
 		if n := count(t, db, q); n != want {
 			t.Errorf("%s = %d, want %d", q, n, want)

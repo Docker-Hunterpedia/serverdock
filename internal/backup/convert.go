@@ -109,7 +109,15 @@ func (d *Deps) BeforeStart(ctx context.Context, dd deploy.DataDeploy) (err error
 			d.Log.Warn("a password helper is not confirmed gone", "service", dd.Service, "err", agent.CleanText(herr.Error(), 160))
 		}
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// Plan 0047: the helper removed the explorer's account from this volume, so its record
+	// goes too and the page offers to turn it on again.
+	return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM database_readers WHERE service_id = ?`, dd.Service)
+		return err
+	})
 }
 
 // opError gives a hook's error the shape whose text the deploy side shows.

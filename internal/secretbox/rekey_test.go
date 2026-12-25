@@ -117,6 +117,22 @@ func (r *rk) fill() {
 			if name == "hook_public_id" || name == "public_id" && c.Table == "image_hooks" {
 				v = strings.Repeat("p", 24)
 			}
+			// Plan 0047: CHECKed words and lengths.
+			if name == "account" && c.Table == "database_readers" {
+				v = "serverdock_reader"
+			}
+			if name == "public_key" && c.Table == "push_keys" {
+				v = make([]byte, 65)
+			}
+			if name == "endpoint_hash" {
+				v = make([]byte, 32)
+			}
+			if name == "public_id" && c.Table == "push_subscriptions" {
+				v = strings.Repeat("s", 24)
+			}
+			if name == "provider" && c.Table == "push_subscriptions" {
+				v = "google"
+			}
 			if name == "settings_json" { // CHECK: json (plan 0042)
 				v = "{}"
 			}

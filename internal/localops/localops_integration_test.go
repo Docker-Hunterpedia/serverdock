@@ -113,6 +113,20 @@ func TestIntegrationPostgresCheckAndSecret(t *testing.T) {
 	res, err = r.check(t, "postgres", env("wrong-pw")...)
 	wantRefused(t, res, err)
 
+	// The explorer's account (plan 0047), with everything that is made with it, is not listed;
+	// the script of the password helper removes it.
+	for _, sql := range []string{"CREATE ROLE serverdock_reader LOGIN CONNECTION LIMIT 2", "GRANT pg_read_all_data TO serverdock_reader", "ALTER ROLE serverdock_reader SET search_path = ''"} {
+		docker(t, "exec", r.container, "psql", "-U", "app", "-d", "app", "-v", "ON_ERROR_STOP=1", "-c", sql)
+	}
+	res, err = r.check(t, "postgres", env("right-pw")...)
+	if n := len(res.Databases) + len(res.Roles) + len(res.Grants) + len(res.Settings) + len(res.Definers) + len(res.Blockers) + len(res.SecurityDefiners); err != nil || !res.OK || n != 0 {
+		t.Errorf("with the reader account it lists %+v %v", res, err)
+	}
+	docker(t, "exec", r.container, "sh", "-c", postgresSet)
+	if n := docker(t, "exec", r.container, "psql", "-U", "app", "-d", "app", "-Atc", "SELECT count(*) FROM pg_roles WHERE rolname = 'serverdock_reader'"); n != "0" {
+		t.Errorf("the reader account is left after the password helper's script: %s", n)
+	}
+
 	for _, sql := range []string{"CREATE ROLE reader LOGIN", "CREATE DATABASE other", "CREATE TABLE t(a int)", "GRANT SELECT ON t TO reader",
 		"ALTER SYSTEM SET work_mem = '5MB'", "ALTER ROLE reader SET statement_timeout = '1s'", "CREATE VIEW v AS SELECT 1", "ALTER VIEW v OWNER TO reader",
 		"CREATE FUNCTION adminonly() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'", "REVOKE EXECUTE ON FUNCTION adminonly() FROM PUBLIC",
@@ -167,6 +181,11 @@ func TestIntegrationMySQLCheck(t *testing.T) {
 	}
 	res, err = r.check(t, "mysql", env("wrong-pw")...)
 	wantRefused(t, res, err)
+	docker(t, "exec", r.container, "mysql", "-uroot", "-proot-pw", "-e", "CREATE USER 'serverdock_reader'@'localhost' IDENTIFIED BY 'x-reader-x'; GRANT SELECT ON `app`.* TO 'serverdock_reader'@'localhost'")
+	res, err = r.check(t, "mysql", env("right-pw")...)
+	if n := len(res.Databases) + len(res.Roles) + len(res.Grants) + len(res.Settings) + len(res.Definers); err != nil || !res.OK || n != 0 {
+		t.Errorf("with the reader account it lists %+v %v", res, err)
+	}
 	docker(t, "exec", r.container, "mysql", "-uroot", "-proot-pw", "app", "-e",
 		"CREATE DATABASE other; CREATE USER reader@'%' IDENTIFIED BY 'x-reader-x'; GRANT SELECT ON other.* TO reader@'%'; SET PERSIST max_connections = 99; CREATE TABLE t(a int); CREATE DEFINER = reader@'%' VIEW v AS SELECT 1; CREATE DEFINER = reader@'%' TRIGGER tg BEFORE INSERT ON t FOR EACH ROW SET NEW.a = 1; SET PERSIST max_execution_time = 1")
 	res, err = r.check(t, "mysql", env("right-pw")...)

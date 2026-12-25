@@ -6,12 +6,12 @@ test.use({ storageState: { cookies: [], origins: [] } });
 test.setTimeout(120_000);
 
 test.describe('Settings home', () => {
-	test('fifteen cards in four groups, live status, one Settings item, no axe violations', async ({ page, server, admin }) => {
+	test('sixteen cards in four groups, live status, one Settings item, no axe violations', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings`);
 		await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
 		for (const g of ['Account and security', 'Server and network', 'Apps and builds', 'Backups and maintenance']) await expect(page.getByRole('heading', { name: g, level: 2 })).toBeVisible();
-		await expect(page.locator('a.scard')).toHaveCount(15);
+		await expect(page.locator('a.scard')).toHaveCount(16);
 		await expect(page.getByRole('link', { name: /^Security/ }).first()).toHaveAttribute('href', '/settings/security');
 		await expect(page.getByRole('button', { name: 'Refresh status' })).toBeVisible();
 		await expectNoAxeViolations(page, 'Settings home');

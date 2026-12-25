@@ -243,7 +243,7 @@ const ADMIN_BUTTONS = /^(New service|New database|Add domain|Add job|Edit source
 // Every page a member reaches, each audited: in parts, so that a slow machine finishes each in its time.
 const MEMBER_PAGES: Record<string, string[]> = {
 	'the lists and databases': ['/', '/services', '/services/environments?project=shop', '/databases', '/databases/shop/db'],
-	'their own settings': ['/settings', '/settings/security', '/settings/security/tokens', '/settings/security/sessions', '/settings/security/passkeys'],
+	'their own settings': ['/settings', '/settings/security', '/settings/security/tokens', '/settings/security/sessions', '/settings/security/passkeys', '/settings/devices'],
 	'a service': ['', '/deploys', '/deploys/2', '/logs', '/environment', '/builds', '/jobs', '/domains'].map((p) => `/services/shop/web${p}`),
 	// Projects may be called new or clone (the server allows it): their pages are not the pages of those names.
 	'a service beside a folder of the server, and odd project names': ['/services/shop/files', '/services/shop/files/deploys', '/services/shop/files/deploys/1', '/services/shop/files/builds', '/services/new/web', '/services/clone/web']

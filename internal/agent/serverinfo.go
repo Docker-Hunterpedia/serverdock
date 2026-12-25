@@ -56,6 +56,8 @@ const (
 	CapImage = "image/1"
 	// CapDockerID (plan 0045): the agent answers the field docker_id when a hub asks for it.
 	CapDockerID = "docker_id/1"
+	// CapLogs (plan 0047): the one-shot logs op takes since, until and timestamps.
+	CapLogs = "logs/1"
 	// MaxCaps and MaxCapLen bound the capability list. A hub refuses the whole answer of an
 	// agent that lists more, so the limit has to be raised a release before it is needed.
 	MaxCaps   = 32

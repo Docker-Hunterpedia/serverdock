@@ -4,16 +4,22 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/mcp"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/terminal"
 )
 
 // Plan 0042's tracks are wired here, each from its own file (wire_volumes.go is B,
@@ -37,6 +43,12 @@ type trackDeps struct {
 	Locks  func() *deploy.ServiceLocks
 	// VolumeAlert raises or clears a volume copy's alert.
 	VolumeAlert func(service int64, volume, problem string)
+	// Plan 0047's tracks (wire_terminal.go, wire_explorer.go, wire_ailogs.go, wire_push.go).
+	// Terminals is told of revoked sessions and deleted apps; Hub has the duplex call.
+	Auth      *auth.Store
+	Hub       *hub.Hub
+	Terminals *terminal.Registry
+	Alerts    *alerts.Engine
 }
 
 // tracks are what server.go calls of the tracks: the data hooks of the deploy side and the
@@ -50,6 +62,11 @@ type tracks struct {
 	SetInvoker   func(*actions.SystemInvoker)
 	VolumeStart  func(ctx context.Context) error
 	VolumeSettle func(ctx context.Context, since time.Time)
+	// Plan 0047: the terminal's WebSocket (nil: no such route), what runs once at start after
+	// the local agent answers, and what the MCP server is given besides.
+	TerminalAttach http.HandlerFunc
+	Start          func(ctx context.Context)
+	MCP            func(*mcp.Config)
 }
 
 func newTracks() *tracks {
@@ -58,6 +75,8 @@ func newTracks() *tracks {
 		SetInvoker:   func(*actions.SystemInvoker) {},
 		VolumeStart:  func(context.Context) error { return nil },
 		VolumeSettle: func(context.Context, time.Time) {},
+		Start:        func(context.Context) {},
+		MCP:          func(*mcp.Config) {},
 		VolumeJobs: func(context.Context, jobs.Job) error {
 			return errors.New("volume jobs are not available in this version of ServerDock")
 		},
@@ -69,4 +88,8 @@ func (t *tracks) wire(d trackDeps) {
 	wireVolumes(t, d)
 	wireUpgrade(t, d)
 	wirePooler(t, d)
+	wireTerminal(t, d)
+	wireExplorer(t, d)
+	wireAILogs(t, d)
+	wirePush(t, d)
 }

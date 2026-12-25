@@ -94,6 +94,8 @@ type Store struct {
 	// passkeyChallenges are the live WebAuthn challenges (plan 0013 D3): in memory, single use.
 	passkeyChallenges challenges
 
+	onRevoked func(Revoked) // plan 0047
+
 	// Test hooks.
 	write     func(ctx context.Context, fn func(*sql.Tx) error) error // default st.WriteTx
 	touchTx   func(ctx context.Context, fn func(*sql.Tx) error) error // default write; the best-effort writes

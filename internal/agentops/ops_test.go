@@ -85,6 +85,11 @@ func TestEveryLocalOpHasAHandlerAndNoRemoteOpDoes(t *testing.T) {
 			if has {
 				t.Errorf("%s has a handler here", sp.Name)
 			}
+		case sp.Name == agent.OpExecTTY || sp.Name == agent.OpExecEnd || sp.Name == agent.OpExplorerRead || sp.Name == agent.OpExplorerAccount:
+			// Plan 0047: internal/localops serves them, which only the server links.
+			if has {
+				t.Errorf("%s has a handler here", sp.Name)
+			}
 		case slices.Contains(guardOps, sp.Name):
 			// Only with a guard (guard_test.go, plan 0040).
 			if has {
@@ -129,7 +134,8 @@ func TestProtocolTypesTagEveryField(t *testing.T) {
 	}
 	for _, v := range []any{PullArgs{}, PullProgress{}, PullResult{}, ImageInspectArgs{}, ImageInfo{}, CreateArgs{}, CreateResult{},
 		IDArgs{}, GraceArgs{}, Empty{}, ContainerState{}, ListResult{}, PortsResult{}, NetworkArgs{}, NetworkResult{}, UsedAddrs{},
-		Event{}, HealthArgs{}, HealthResult{}, VolumeArgs{}, VolumeResult{}, ProjectNetworkArgs{}, ProjectNetworkResult{}, NetworkRemoveArgs{}} {
+		Event{}, HealthArgs{}, HealthResult{}, VolumeArgs{}, VolumeResult{}, ProjectNetworkArgs{}, ProjectNetworkResult{}, NetworkRemoveArgs{},
+		ExecEndArgs{}, ExecEndResult{}} {
 		walk(reflect.TypeOf(v))
 	}
 	if len(seen) < 15 {

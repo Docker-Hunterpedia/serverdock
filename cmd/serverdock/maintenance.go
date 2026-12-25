@@ -188,6 +188,7 @@ func (m *maintenance) runHousekeeping(ctx context.Context) error {
 	} else if n > 0 {
 		m.log.Info("expired webhook delivery ids pruned", "rows", n)
 	}
+	m.pruneAccess(ctx) // plan 0047
 	err := housekeeping.Run(ctx, housekeeping.DB{R: m.st.R, W: m.st.W}, m.tasks(), m.now, m.log)
 	if _, qerr := m.jobs.EnsureRecurring(context.WithoutCancel(ctx), jobs.KindHousekeeping, m.now().Add(housekeeping.Interval)); qerr != nil {
 		m.log.Warn("the next housekeeping run could not be queued; it is queued again at the next start", "err", qerr.Error())

@@ -210,3 +210,5 @@ func TestReadyRefusals(t *testing.T) {
 		t.Error("output is not bounded")
 	}
 }
+
+func (f *fake) ExecExitCode(context.Context, string) (int, error) { return 0, nil }

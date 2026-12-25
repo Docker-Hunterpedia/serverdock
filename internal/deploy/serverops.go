@@ -219,6 +219,22 @@ func (l *Lease) LogsOnce(ctx context.Context, container string, tail int) (io.Re
 	return l.caller.logsOnce(ctx, container, tail)
 }
 
+// PastLogs is a log source that can also read about a past time (plan 0047): a Lease and
+// this server's own. See hub.Session.LogsWindow.
+type PastLogs interface {
+	LogsWindow(ctx context.Context, container string, tail int, win agent.LogWindow) (io.ReadCloser, error)
+}
+
+var _ PastLogs = (*Lease)(nil)
+
+// LogsWindow is LogsOnce about a past time.
+func (l *Lease) LogsWindow(ctx context.Context, container string, tail int, win agent.LogWindow) (io.ReadCloser, error) {
+	if l == nil || l.caller == nil {
+		return nil, errors.New("deploy: logs of this server go through the local session")
+	}
+	return l.caller.logsWindow(ctx, container, tail, win)
+}
+
 // Logs follows a container's log over the same bound session.
 func (l *Lease) Logs(ctx context.Context, container string, tail int) (io.ReadCloser, error) {
 	if l.caller == nil {
@@ -661,6 +677,20 @@ func (b *boundCaller) logsOnce(ctx context.Context, container string, tail int) 
 		return nil, b.goneErr(ctx, ErrServerDisconnected)
 	}
 	rc, err := b.s.LogsOnce(ctx, container, tail)
+	if err != nil {
+		return nil, b.mapErr(ctx, err)
+	}
+	return rc, nil
+}
+
+func (b *boundCaller) logsWindow(ctx context.Context, container string, tail int, win agent.LogWindow) (io.ReadCloser, error) {
+	if b.gone() {
+		return nil, b.goneErr(ctx, ErrServerDisconnected)
+	}
+	rc, err := b.s.LogsWindow(ctx, container, tail, win)
+	if errors.Is(err, hub.ErrNoPastLogs) {
+		return nil, err // the agent's age, not the connection
+	}
 	if err != nil {
 		return nil, b.mapErr(ctx, err)
 	}

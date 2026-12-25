@@ -28,6 +28,7 @@ q() { local v=${1//\\/\\\\}; printf '%s' "${v//\'/\\\'}"; }
 umask 077
 {
 printf "SET SESSION sql_mode='';\nSET SESSION group_concat_max_len=1048576;\n"
+printf "DROP USER IF EXISTS 'serverdock_reader'@'localhost';\n"
 printf "SET @n='%s';\nSET @a='%s';\nSET @r='%s';\n" "$(q "$MYSQL_USER")" "$(q "$MYSQL_PASSWORD")" "$(q "$MYSQL_ROOT_PASSWORD")"
 printf "%s\n" "SELECT GROUP_CONCAT(CONCAT(QUOTE(user), '@', QUOTE(host), ' IDENTIFIED BY ', QUOTE(IF(user = 'root', @r, @a))) SEPARATOR ', ') INTO @u FROM mysql.user WHERE user IN ('root', @n);"
 printf "SET @s=CONCAT('ALTER USER ', @u);\nPREPARE s FROM @s;\nEXECUTE s;\n"
@@ -49,6 +50,8 @@ SET log_transaction_sample_rate = 0;
 SET log_duration = off;
 SET log_min_error_statement = 'panic';
 SET password_encryption = 'scram-sha-256';
+-- Plan 0047: the explorer's account does not come back with an old volume.
+DROP ROLE IF EXISTS serverdock_reader;
 ALTER ROLE :"u" PASSWORD :'p';
 SDEOF`
 	// Each try must succeed with the password and fail without it.

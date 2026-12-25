@@ -55,6 +55,11 @@ func TestAdminResetLeavesNoCiphertextOfAnyAppColumn(t *testing.T) {
 		`INSERT INTO previews(base_project, number, state, fork, head_ref, head_sha, event_at, read_sha, compose_file, provider, status_host, status_repo, expires_at, created_at, updated_at)
 			VALUES ('demo', 3, 'creating', 0, 'b', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'x', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', ?, 'gitea', 'h', 'a/b', 'x', 'x', 'x')`,
 		`INSERT INTO image_hooks(public_id, service_id, secret, created_at) VALUES ('abcdefghijklmnopqrstuvwx', 1, ?, 'x')`,
+		`INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (1, 'postgres', 'app', 'app', 'x')`,
+		`INSERT INTO database_readers(service_id, account, password_enc, created_at) VALUES (1, 'serverdock_reader', ?, 1)`,
+		`INSERT INTO push_keys(id, public_key, private_enc, created_at) VALUES (1, zeroblob(65), ?, 1)`,
+		`INSERT INTO push_subscriptions(public_id, user_id, session_ref, endpoint_hash, sub_enc, provider, origin, label, created_at)
+			VALUES ('abcdefghijklmnopqrstuvwx', (SELECT min(id) FROM users), 's', zeroblob(32), ?, 'google', 'o', 'phone', 1)`,
 	} {
 		if _, err := st.W.Exec(q, ct); err != nil {
 			t.Fatalf("%s: %v", q, err)

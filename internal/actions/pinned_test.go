@@ -3,13 +3,18 @@ package actions
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 // Who may run the reads of plan 0042, as plan 0039 judges an actor.
 func TestPinnedReadScopes(t *testing.T) {
 	e := newEnv(t)
-	for name, scope := range pinnedReads {
-		e.add(name, Def[in, string]{Risk: RiskRead, Scope: scope})
+	for name, p := range pinnedReads {
+		d := Def[in, string]{Risk: RiskRead, Scope: p.scope, Sensitive: p.sensitive}
+		if p.sensitive { // a sensitive action names what it is about
+			d.Target = func(i in) string { return i.Name }
+		}
+		e.add(name, d)
 	}
 	may := func(a Actor, name string) bool {
 		t.Helper()
@@ -19,9 +24,26 @@ func TestPinnedReadScopes(t *testing.T) {
 		}
 		return err == nil
 	}
-	admin := []string{"backups.targets", "databases.upgrade_check"}
+	admin := []string{"backups.targets", "databases.upgrade_check", "terminal.list", "explorer.tables"}
 	read := []string{"volumes.list", "volumes.backups"}
-	if len(pinnedReads) != len(admin)+len(read) {
+	// Plan 0047: rows and keys are sensitive, so only a person with a fresh second factor.
+	secret := []string{"explorer.rows", "explorer.keys", "explorer.key"}
+	for _, n := range secret {
+		if !may(UserActor("u", RoleAdmin, ScopeAdmin, e.fresh()), n) {
+			t.Errorf("an admin with a fresh code, %s: refused", n)
+		}
+		for who, a := range map[string]Actor{
+			"an admin without a fresh code": UserActor("u", RoleAdmin, ScopeAdmin, time.Time{}),
+			"an admin token":                TokenActor("t", RoleAdmin, ScopeAdmin),
+			"an AI client":                  MCPActor("t", RoleAdmin),
+			"a member":                      UserActor("m", RoleMember, ScopeWrite, e.fresh()),
+		} {
+			if may(a, n) {
+				t.Errorf("%s ran %s", who, n)
+			}
+		}
+	}
+	if len(pinnedReads) != len(admin)+len(read)+len(secret) {
 		t.Fatalf("pinned: %v", pinnedReads)
 	}
 	for _, c := range []struct {

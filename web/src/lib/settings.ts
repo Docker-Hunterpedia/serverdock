@@ -24,9 +24,9 @@ export type Summary = {
 };
 export type SectionKey = keyof Summary;
 
-// 'servers', 'dns' and 'people' have no field in settings.summary: their status lines are fixed text and the pages read their own
-// data (plans 0029 and 0039).
-export type CardKey = SectionKey | 'servers' | 'people' | 'dns';
+// 'servers', 'dns', 'people' and 'devices' have no field in settings.summary: their status lines are fixed text and the pages
+// read their own data (plans 0029, 0039 and 0047).
+export type CardKey = SectionKey | 'servers' | 'people' | 'dns' | 'devices';
 export type CardDef = { key: CardKey; title: string; href: string; blurb: string; icon: NavIcon };
 export type GroupDef = { id: string; title: string; cards: CardDef[] };
 
@@ -37,6 +37,7 @@ export const GROUPS: GroupDef[] = [
 		cards: [
 			{ key: 'security', title: 'Security', href: '/settings/security', icon: 'lockshield', blurb: "Password, two-factor, passkeys and this server's certificate." },
 			{ key: 'sessions', title: 'Sessions', href: '/settings/security/sessions', icon: 'monitor', blurb: 'Where you are signed in. Sign out other devices.' },
+			{ key: 'devices', title: 'Devices', href: '/settings/devices', icon: 'monitor', blurb: 'Get alerts on your phone or in a browser.' },
 			{ key: 'tokens', title: 'API tokens', href: '/settings/security/tokens', icon: 'key', blurb: 'Let a script or an AI client call ServerDock.' },
 			{ key: 'people', title: 'People', href: '/settings/people', icon: 'people', blurb: 'Invite members, change roles, sign people out and remove them.' }
 		]
@@ -85,6 +86,7 @@ export function statusOf(key: CardKey, s: Summary | undefined): Status {
 	if (key === 'servers') return info('Other servers that report to this one');
 	if (key === 'people') return info('Who can sign in here');
 	if (key === 'dns') return info('Zones, tokens and this server’s address');
+	if (key === 'devices') return info('Your own phones and browsers');
 	const sec = s?.[key] as Sec | undefined;
 	if (!s || !sec || sec.unavailable) return info('Status unavailable');
 	switch (key) {

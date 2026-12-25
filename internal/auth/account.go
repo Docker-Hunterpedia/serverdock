@@ -27,6 +27,9 @@ func (s *Store) revokeAllTx(ctx context.Context, tx *sql.Tx, userID int64, keepT
 		return 0, 0, err
 	}
 	sessions, _ = res.RowsAffected()
+	if err := dropDevices(ctx, tx, dropUserDevices, userID); err != nil {
+		return 0, 0, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM auth_pending WHERE user_id = ?`, userID); err != nil {
 		return 0, 0, err
 	}
@@ -62,6 +65,9 @@ func (s *Store) ChangePassword(ctx context.Context, userID int64, newPHC string,
 		sessions, tokens, err = s.revokeAllTx(ctx, tx, userID, keepTokens)
 		return err
 	})
+	if err == nil {
+		s.revoked(Revoked{User: userID})
+	}
 	return
 }
 
@@ -190,6 +196,9 @@ func (s *Store) ReenrollConfirm(ctx context.Context, userID int64, enrollmentID,
 		sessions, tokens, err = s.revokeAllTx(ctx, tx, userID, keepTokens)
 		return err
 	})
+	if err == nil {
+		s.revoked(Revoked{User: userID})
+	}
 	return
 }
 
@@ -279,12 +288,16 @@ func (s *Store) RevokeSessionAndJobs(ctx context.Context, userID int64, publicID
 		if n, _ := res.RowsAffected(); n != 1 {
 			return ErrNoSuchSession
 		}
+		if err := dropDevices(ctx, tx, dropSessionDevices, userID, publicID); err != nil {
+			return err
+		}
 		after, err = s.cancelJobsTx(ctx, tx, jc, []string{publicID})
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.revoked(Revoked{Session: publicID})
 	return after, nil
 }
 
@@ -322,12 +335,16 @@ func (s *Store) RevokeOtherSessionsAndJobs(ctx context.Context, userID int64, ke
 		if _, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND public_id != ?`, userID, keepPublicID); err != nil {
 			return err
 		}
+		if err := dropDevices(ctx, tx, dropOtherDevices, userID, keepPublicID); err != nil {
+			return err
+		}
 		after, err = s.cancelJobsTx(ctx, tx, jc, ids)
 		return err
 	})
 	if err != nil {
 		return nil, nil, err
 	}
+	s.revoked(Revoked{User: userID, Except: keepPublicID})
 	return ids, after, nil
 }
 

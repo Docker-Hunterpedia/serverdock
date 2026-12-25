@@ -72,6 +72,8 @@ var copyTables = map[string]string{
 	"service_config_files": reset, "adoption_containers": reset,
 	// Plan 0045: a CI job holds the original's secret. Domains, with served_by_id, are noted above.
 	"image_hooks": noted,
+	// Plan 0047: a terminal belongs to the containers it ran in, and the copy's new database has no reader account.
+	"terminal_sessions": reset, "database_readers": reset,
 }
 
 func TestEveryColumnAndTableIsDecidedByACopy(t *testing.T) {

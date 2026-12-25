@@ -102,6 +102,9 @@ type Config struct {
 	// LiveLogs opens a service's live output for the WebSocket route (plan 0011); nil
 	// means the route does not exist.
 	LiveLogs LiveLogOpener
+	// TerminalAttach is the terminal's WebSocket (plan 0047); nil means the route does not
+	// exist.
+	TerminalAttach http.HandlerFunc
 	// Uploads receives the archives of "serverdock up" (plan 0044); nil means the route
 	// does not exist.
 	Uploads UploadReceiver
@@ -218,6 +221,9 @@ func (s *Server) table() []Route {
 	rs = append(rs, s.restRoutes()...)
 	rs = append(rs, s.liveRoutes()...)
 	rs = append(rs, s.uploadRoutes()...)
+	if s.cfg.TerminalAttach != nil {
+		rs = append(rs, Route{Method: "GET", Pattern: "/api/v1/terminals/{id}/attach", Auth: Session, Upgrade: true, Handler: s.cfg.TerminalAttach})
+	}
 	return append(rs, s.cfg.ExtraRoutes...)
 }
 

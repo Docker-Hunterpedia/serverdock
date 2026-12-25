@@ -86,6 +86,13 @@ var memberOwnAccount = map[string]bool{
 	"tokens.list":                 true,
 	"tokens.create":               true,
 	"tokens.revoke":               true,
+	// Plan 0047: a person's own phones and browsers. Track 47-E registers these.
+	"push.subscribe": true,
+	"push.devices":   true,
+	"push.confirm":   true,
+	"push.update":    true,
+	"push.remove":    true,
+	"push.test":      true,
 }
 
 // MemberMay reports whether the action is in one of the member's lists. It says nothing

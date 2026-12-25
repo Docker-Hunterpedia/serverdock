@@ -261,6 +261,15 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 	if len(out.TunnelsLost) > 0 {
 		fmt.Fprintf(stdout, ", %d tunnel secret(s) cleared (delete these at Cloudflare: %s)", len(out.TunnelsLost), strings.Join(out.TunnelsLost, ", "))
 	}
+	if out.PushDevicesDeleted > 0 {
+		fmt.Fprintf(stdout, ", %d phone(s) or browser(s) removed from notifications", out.PushDevicesDeleted)
+	}
+	if out.TerminalsEnded > 0 {
+		fmt.Fprintf(stdout, ", %d terminal(s) ended", out.TerminalsEnded)
+	}
+	if out.DatabaseReadersDeleted > 0 {
+		fmt.Fprintf(stdout, ", %d database explorer account(s) forgotten (turn the explorer on again)", out.DatabaseReadersDeleted)
+	}
 	if out.LookupTokensCleared > 0 {
 		fmt.Fprintf(stdout, ", %d Cloudflare analytics token(s) cleared", out.LookupTokensCleared)
 	}

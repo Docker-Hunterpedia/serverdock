@@ -23,6 +23,7 @@ type Docker interface {
 	ContainerInspect(ctx context.Context, idOrName string) (dockerapi.ContainerInfo, error)
 	ExecCreate(ctx context.Context, container string, argv, env []string) (string, error)
 	ExecStart(ctx context.Context, id string, stdout, stderr io.Writer) (int, error)
+	ExecExitCode(ctx context.Context, id string) (int, error)
 }
 
 // Deps is what Handlers needs. Instance is this install's id.
@@ -47,6 +48,7 @@ func Handlers(d Deps) map[string]agent.Handler {
 		agent.OpDBReady:       h.ready,
 		agent.OpDBCheck:       h.check,
 		agent.OpDBScramSecret: h.scramSecret,
+		agent.OpExecEnd:       h.execEnd,
 	}
 	if d.Helpers != nil {
 		ops[agent.OpDBSetPassword] = h.setPassword
@@ -86,14 +88,19 @@ func dockerErr(ctx context.Context, err error) error {
 }
 
 // container is the running container of the service that a deploy of this install made.
+// ours reports whether the inspected container is this install's app container of the service.
+func (h *handlers) ours(info dockerapi.ContainerInfo, id string, service int64) bool {
+	l := info.Labels
+	return info.ID == id && !info.LabelsDropped && l[agentops.LabelManaged] == "1" && l[agentops.LabelInstance] == h.Instance &&
+		l[agentops.LabelService] == strconv.FormatInt(service, 10) && l[agentops.LabelDeploy] != ""
+}
+
 func (h *handlers) container(ctx context.Context, id string, service int64) (dockerapi.ContainerInfo, error) {
 	info, err := h.Docker.ContainerInspect(ctx, id)
 	if err != nil {
 		return info, dockerErr(ctx, err)
 	}
-	l := info.Labels
-	if info.ID != id || info.LabelsDropped || l[agentops.LabelManaged] != "1" || l[agentops.LabelInstance] != h.Instance ||
-		l[agentops.LabelService] != strconv.FormatInt(service, 10) || l[agentops.LabelDeploy] == "" {
+	if !h.ours(info, id, service) {
 		return info, opErr(agent.CodeRefusedUnowned, "the container is not this service's ServerDock container")
 	}
 	if !info.State.Running {

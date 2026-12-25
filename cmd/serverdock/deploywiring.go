@@ -132,6 +132,17 @@ func (l localLogs) LogsOnce(ctx context.Context, container string, tail int) (io
 	return s.LogsOnce(ctx, container, tail)
 }
 
+// LogsWindow is LogsOnce about a past time (plan 0047).
+func (l localLogs) LogsWindow(ctx context.Context, container string, tail int, win agent.LogWindow) (io.ReadCloser, error) {
+	s, ok := l.h.Get(hub.LocalID)
+	if !ok {
+		return nil, errLocalAgentDown
+	}
+	return s.LogsWindow(ctx, container, tail, win)
+}
+
+var _ deploy.PastLogs = localLogs{}
+
 // panelAddrs returns the function that lists the addresses the panel is reachable
 // on, for the exposure check: the one it is bound to, or, when it listens on every
 // interface (the default), every address of this host including loopback (an SSH

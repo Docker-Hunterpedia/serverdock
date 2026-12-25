@@ -23,7 +23,7 @@ func (ResetArgs) Validate() error { return nil }
 
 // ErrAppSecretsAtRisk is returned when app ciphertexts exist and the master key is
 // missing or does not match, and --forget-app-secrets was not given.
-var ErrAppSecretsAtRisk = errors.New("app environment variables, config files, registry credentials, stored certificate keys, build credentials, the backup target secret or notification channel secrets exist, but the master key is missing or is not the one they were sealed with; a reset would orphan them. Restore the key from a backup, or run `serverdock admin reset --forget-app-secrets` to list and delete them")
+var ErrAppSecretsAtRisk = errors.New("app environment variables, config files, registry credentials, stored certificate keys, build credentials, the backup target secret, notification channel secrets, database explorer passwords or push keys exist, but the master key is missing or is not the one they were sealed with; a reset would orphan them. Restore the key from a backup, or run `serverdock admin reset --forget-app-secrets` to list and delete them")
 
 // ErrKeyUnusable is returned when app ciphertexts exist and the key file is
 // damaged, the wrong size or too open: nothing is changed.
@@ -261,6 +261,11 @@ type ResetResult struct {
 	// name, so the operator can delete them at Cloudflare.
 	DNSTokensCleared int64    `json:"dns_tokens_cleared,omitempty"`
 	TunnelsLost      []string `json:"tunnels_lost,omitempty"`
+	// Plan 0047: terminals ended, phones that get no more messages, and (only with a lost
+	// key) the explorer accounts forgotten.
+	TerminalsEnded         int64 `json:"terminals_ended,omitempty"`
+	PushDevicesDeleted     int64 `json:"push_devices_deleted,omitempty"`
+	DatabaseReadersDeleted int64 `json:"database_readers_deleted,omitempty"`
 	// LookupTokensCleared counts the lookup tokens cleared (plan 0040).
 	LookupTokensCleared int64 `json:"lookup_tokens_cleared,omitempty"`
 	// Plan 0045: projects whose previews were switched off with their variables and webhook
@@ -362,6 +367,19 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 			return err
 		}
 		res.TokensRevoked, _ = r.RowsAffected()
+		// Plan 0047: open terminals end, and no phone of a removed person gets another
+		// message. A shell that was open may still run: the next start looks.
+		if r, err = tx.ExecContext(ctx, `UPDATE terminal_sessions SET state = 'ended', ended_at = ?, end_reason = 'signed_out',
+			may_still_run = (kind = 'container' AND state = 'open') WHERE state <> 'ended'`, now); err != nil {
+			return err
+		}
+		res.TerminalsEnded, _ = r.RowsAffected()
+		if err := del("push_subscriptions", &res.PushDevicesDeleted); err != nil {
+			return err
+		}
+		if err := del("push_keys", nil); err != nil {
+			return err
+		}
 		if forget {
 			// Pointers first: services.env_version_id is ON DELETE RESTRICT.
 			// services.env_lost is its own column and needs_attention is never
@@ -459,6 +477,10 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				return err
 			}
 			res.LookupTokensCleared, _ = r.RowsAffected()
+			// Plan 0047: the explorer is off until it is turned on again.
+			if err := del("database_readers", &res.DatabaseReadersDeleted); err != nil {
+				return err
+			}
 			// Plan 0044: a deploy that needs a lost file is refused ("build again"), and an
 			// unknown base makes the next apply of a stack ask.
 			if _, err = tx.ExecContext(ctx, `UPDATE service_config_files SET body = NULL`); err != nil {

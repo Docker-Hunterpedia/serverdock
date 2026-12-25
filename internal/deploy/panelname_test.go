@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -95,6 +96,12 @@ func TestSessionsMadeWhileTheChangeFailedEndWhenItLoads(t *testing.T) {
 		a := actions.UserSessionActor("1", "mine", actions.RoleAdmin, actions.ScopeAdmin, g.clock().Add(time.Hour)).WithHost("203.0.113.5")
 		g.must(a, "panel.set_domain", PanelDomainIn{Domain: "admin.example.com"})
 		signIn("mine")
+		device := func(n int, session string) { // plan 0047: a browser gets no messages once its session is ended
+			mustExec(t, g.st, `INSERT INTO push_subscriptions(public_id, user_id, session_ref, endpoint_hash, sub_enc, provider, origin, label, created_at)
+				VALUES (?, 1, ?, ?, x'00', 'google', 'o', 'phone', 1)`, fmt.Sprintf("%024d", n), session, []byte(fmt.Sprintf("%032d", n)))
+		}
+		device(1, "mine")
+		device(2, "late")
 		g.px.failWith = errors.New("lost")
 		_, _ = g.invoke(a, "panel.set_domain", PanelDomainIn{Domain: "new.example.com"})
 		signIn("late")
@@ -116,6 +123,9 @@ func TestSessionsMadeWhileTheChangeFailedEndWhenItLoads(t *testing.T) {
 		}
 		if count("late") != 0 || count("mine") != 1 || g.rowsOf(`SELECT count(*) FROM auth_pending`) != 0 || g.rowsOf(`SELECT count(*) FROM meta WHERE key = 'panel_left_name'`) != 0 {
 			t.Errorf("boot %v: late %d, mine %d", atBoot, count("late"), count("mine"))
+		}
+		if got := g.rowsOf(`SELECT count(*) FROM push_subscriptions WHERE session_ref = 'mine'`)*10 + g.rowsOf(`SELECT count(*) FROM push_subscriptions`); got != 11 {
+			t.Errorf("boot %v: subscriptions %d", atBoot, got)
 		}
 		signIn("after") // the mark is gone: a later apply ends nothing
 		if err := g.routes.RefreshNoRetry(ctx); err != nil || count("after") != 1 {

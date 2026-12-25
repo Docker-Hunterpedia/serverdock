@@ -141,3 +141,5 @@ func TestCheckQueriesFitAnExecArgument(t *testing.T) {
 		}
 	}
 }
+
+func (f *fakeDocker) ExecExitCode(context.Context, string) (int, error) { return 0, nil }

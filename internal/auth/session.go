@@ -97,31 +97,12 @@ func (s *Store) LookupSession(ctx context.Context, secret string) (*Session, err
 		return nil, &SessionError{Reason: "revoked"}
 	}
 	idHash := hashSecret(secret)
-	var (
-		sess                            Session
-		created, last, idle, abs, fresh int64
-		notice, userScope               string
-	)
-	err := s.st.R.QueryRowContext(ctx, `SELECT public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, reauth_failures, ip_key, user_agent, notice_json,
-		(SELECT scope FROM users WHERE id = sessions.user_id)
-		FROM sessions WHERE id_hash = ?
-		AND user_id IN (SELECT id FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, idHash).
-		Scan(&sess.PublicID, &sess.UserID, &created, &last, &idle, &abs, &fresh, &sess.ReauthFailures, &sess.IPKey, &sess.UserAgent, &notice, &userScope)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, &SessionError{Reason: "revoked"}
-	}
+	sess, reason, err := s.readSession(ctx, "id_hash", idHash)
 	if err != nil {
 		return nil, err
 	}
 	now := s.now()
 	t := now.Unix()
-	reason := ""
-	switch {
-	case t >= abs:
-		reason = "absolute_expired"
-	case t >= idle:
-		reason = "idle_expired"
-	}
 	if reason != "" {
 		// Delete on lookup. A failed delete is not fatal: the session is refused
 		// either way and the next prune takes it.
@@ -135,12 +116,8 @@ func (s *Store) LookupSession(ctx context.Context, secret string) (*Session, err
 		}
 		return nil, &SessionError{Reason: reason}
 	}
-	sess.Role = RoleOf(userScope)
-	sess.CreatedAt, sess.LastSeenAt = time.Unix(created, 0), time.Unix(last, 0)
-	sess.IdleExpiresAt, sess.AbsExpiresAt, sess.MFAFreshUntil = time.Unix(idle, 0), time.Unix(abs, 0), time.Unix(fresh, 0)
-	_ = json.Unmarshal([]byte(notice), &sess.Notice)
 	if now.Sub(sess.LastSeenAt) >= touchEvery {
-		newIdle := min(t+int64(SessionIdle/time.Second), abs)
+		newIdle := min(t+int64(SessionIdle/time.Second), sess.AbsExpiresAt.Unix())
 		// Best effort: a busy writer must not stall a read, so give up after 250 ms.
 		tctx, cancel := context.WithTimeout(ctx, bestEffortTimeout)
 		defer cancel()
@@ -157,13 +134,75 @@ func (s *Store) LookupSession(ctx context.Context, secret string) (*Session, err
 	return &sess, nil
 }
 
+// PeekSession is the look of something that runs on without a request (plan 0047: an open
+// terminal). It takes the public id, changes nothing and so extends nothing. A revoked or
+// expired session is a *SessionError.
+func (s *Store) PeekSession(ctx context.Context, publicID string) (*Session, error) {
+	sess, reason, err := s.readSession(ctx, "public_id", publicID)
+	if err != nil {
+		return nil, err
+	}
+	if reason != "" {
+		return nil, &SessionError{Reason: reason}
+	}
+	return &sess, nil
+}
+
+// readSession reads the session whose column (a constant of this file) holds key; reason says
+// that it has expired. No such session is a *SessionError.
+func (s *Store) readSession(ctx context.Context, column string, key any) (sess Session, reason string, err error) {
+	var (
+		created, last, idle, abs, fresh int64
+		notice, userScope               string
+	)
+	err = s.st.R.QueryRowContext(ctx, `SELECT public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, reauth_failures, ip_key, user_agent, notice_json,
+		(SELECT scope FROM users WHERE id = sessions.user_id)
+		FROM sessions WHERE `+column+` = ?
+		AND user_id IN (SELECT id FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, key).
+		Scan(&sess.PublicID, &sess.UserID, &created, &last, &idle, &abs, &fresh, &sess.ReauthFailures, &sess.IPKey, &sess.UserAgent, &notice, &userScope)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sess, "", &SessionError{Reason: "revoked"}
+	}
+	if err != nil {
+		return sess, "", err
+	}
+	switch t := s.now().Unix(); {
+	case t >= abs:
+		reason = "absolute_expired"
+	case t >= idle:
+		reason = "idle_expired"
+	}
+	sess.Role = RoleOf(userScope)
+	sess.CreatedAt, sess.LastSeenAt = time.Unix(created, 0), time.Unix(last, 0)
+	sess.IdleExpiresAt, sess.AbsExpiresAt, sess.MFAFreshUntil = time.Unix(idle, 0), time.Unix(abs, 0), time.Unix(fresh, 0)
+	_ = json.Unmarshal([]byte(notice), &sess.Notice)
+	return sess, reason, nil
+}
+
 // RevokeSession deletes the session for a cookie secret (logout). It is not an
 // error if there is none.
 func (s *Store) RevokeSession(ctx context.Context, secret string) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id_hash = ?`, hashSecret(secret))
+	idHash := hashSecret(secret)
+	var public string
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		public = ""
+		err := tx.QueryRowContext(ctx, `SELECT public_id FROM sessions WHERE id_hash = ?`, idHash).Scan(&public)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := dropDevices(ctx, tx, `DELETE FROM push_subscriptions WHERE session_ref = ?`, public); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE id_hash = ?`, idHash)
 		return err
 	})
+	if err == nil && public != "" {
+		s.revoked(Revoked{Session: public})
+	}
+	return err
 }
 
 // RevokeUserSessions deletes every session of the user (password or TOTP change)
@@ -178,9 +217,15 @@ func (s *Store) RevokeUserSessions(ctx context.Context, userID int64) (int64, er
 			return err
 		}
 		n, _ = res.RowsAffected()
+		if err := dropDevices(ctx, tx, dropUserDevices, userID); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM auth_pending WHERE user_id = ?`, userID)
 		return err
 	})
+	if err == nil {
+		s.revoked(Revoked{User: userID})
+	}
 	return n, err
 }
 
@@ -426,6 +471,10 @@ func (s *Store) CompleteLogin(ctx context.Context, in LoginInput) (LoginResult, 
 // notice into a NEW session, and remembers the IP as known.
 func (s *Store) finishLoginTx(ctx context.Context, tx *sql.Tx, userID int64, oldSession, ipKey, userAgent string, now int64) (LoginResult, error) {
 	if oldSession != "" {
+		// Somebody else's browser now: the person before gets no more messages on it.
+		if err := dropDevices(ctx, tx, `DELETE FROM push_subscriptions WHERE session_ref IN (SELECT public_id FROM sessions WHERE id_hash = ? AND user_id <> ?)`, hashSecret(oldSession), userID); err != nil {
+			return LoginResult{}, err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id_hash = ?`, hashSecret(oldSession)); err != nil {
 			return LoginResult{}, err
 		}
@@ -502,17 +551,41 @@ func (e *ReauthError) Unwrap() error { return e.Err }
 // (ErrSessionRevoked) and the caller clears the cookie.
 func (s *Store) Reauth(ctx context.Context, sessionSecret, code string) (time.Time, error) {
 	idHash := hashSecret(sessionSecret)
+	var fresh time.Time
+	err := s.checkCode(ctx, "id_hash", idHash, code, func(tx *sql.Tx) (sql.Result, error) {
+		fresh = s.now().Add(MFAFresh)
+		return tx.ExecContext(ctx, `UPDATE sessions SET mfa_fresh_until = ?, reauth_failures = 0 WHERE id_hash = ?`, fresh.Unix(), idHash)
+	})
+	if err != nil {
+		return time.Time{}, err
+	}
+	return fresh, nil
+}
+
+// UseCode checks a TOTP code for the session with this public id and uses it up, without
+// opening or reading the 5-minute window (plan 0047: opening a shell on the server). Wrong
+// codes count as Reauth's do, and the errors are the same.
+func (s *Store) UseCode(ctx context.Context, sessionPublicID, code string) error {
+	return s.checkCode(ctx, "public_id", sessionPublicID, code, func(tx *sql.Tx) (sql.Result, error) {
+		return tx.ExecContext(ctx, `UPDATE sessions SET reauth_failures = 0 WHERE public_id = ?`, sessionPublicID)
+	})
+}
+
+// checkCode checks and uses up a code for the session whose column (a constant of this file)
+// holds key; accept changes that session's row in the same transaction.
+func (s *Store) checkCode(ctx context.Context, column string, key any, code string, accept func(*sql.Tx) (sql.Result, error)) error {
 	var userID int64
 	var failures int
-	if err := s.st.R.QueryRowContext(ctx, `SELECT user_id, reauth_failures FROM sessions WHERE id_hash = ?`, idHash).Scan(&userID, &failures); err != nil {
+	var public string
+	if err := s.st.R.QueryRowContext(ctx, `SELECT user_id, reauth_failures, public_id FROM sessions WHERE `+column+` = ?`, key).Scan(&userID, &failures, &public); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return time.Time{}, &SessionError{Reason: "revoked"}
+			return &SessionError{Reason: "revoked"}
 		}
-		return time.Time{}, err
+		return err
 	}
 	seed, err := s.UserSeed(ctx, userID)
 	if err != nil {
-		return time.Time{}, err
+		return err
 	}
 	counter, ok := VerifyTOTP(seed, code, s.now())
 	if !ok {
@@ -520,7 +593,7 @@ func (s *Store) Reauth(ctx context.Context, sessionSecret, code string) (time.Ti
 		var left int
 		err := s.write(ctx, func(tx *sql.Tx) error {
 			now := s.now().Unix()
-			res, err := tx.ExecContext(ctx, `UPDATE sessions SET reauth_failures = reauth_failures + 1 WHERE id_hash = ?`, idHash)
+			res, err := tx.ExecContext(ctx, `UPDATE sessions SET reauth_failures = reauth_failures + 1 WHERE `+column+` = ?`, key)
 			if err != nil {
 				return err
 			}
@@ -528,34 +601,36 @@ func (s *Store) Reauth(ctx context.Context, sessionSecret, code string) (time.Ti
 				return &SessionError{Reason: "revoked"}
 			}
 			var f int
-			if err := tx.QueryRowContext(ctx, `SELECT reauth_failures FROM sessions WHERE id_hash = ?`, idHash).Scan(&f); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT reauth_failures FROM sessions WHERE `+column+` = ?`, key).Scan(&f); err != nil {
 				return err
 			}
 			left = MaxReauthFailures - f
-			if _, err := tx.ExecContext(ctx, `UPDATE users SET totp_fail_since_login = totp_fail_since_login + 1, totp_fail_last_at = ?, totp_fail_last_ip = (SELECT ip_key FROM sessions WHERE id_hash = ?) WHERE id = ?`, now, idHash, userID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE users SET totp_fail_since_login = totp_fail_since_login + 1, totp_fail_last_at = ?, totp_fail_last_ip = (SELECT ip_key FROM sessions WHERE `+column+` = ?) WHERE id = ?`, now, key, userID); err != nil {
 				return err
 			}
 			if f >= MaxReauthFailures {
 				revoked = true
-				_, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE id_hash = ?`, idHash)
+				if err := dropDevices(ctx, tx, dropSessionDevices, userID, public); err != nil {
+					return err
+				}
+				_, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE `+column+` = ?`, key)
 			}
 			return err
 		})
 		if err != nil {
-			return time.Time{}, err
+			return err
 		}
 		if revoked {
-			return time.Time{}, &ReauthError{Err: ErrSessionRevoked, UserID: userID}
+			s.revoked(Revoked{Session: public})
+			return &ReauthError{Err: ErrSessionRevoked, UserID: userID}
 		}
-		return time.Time{}, &ReauthError{Err: ErrBadCode, UserID: userID, FailuresLeft: left}
+		return &ReauthError{Err: ErrBadCode, UserID: userID, FailuresLeft: left}
 	}
-	var fresh time.Time
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		if err := acceptTOTP(ctx, tx, userID, counter); err != nil {
 			return err
 		}
-		fresh = s.now().Add(MFAFresh)
-		res, err := tx.ExecContext(ctx, `UPDATE sessions SET mfa_fresh_until = ?, reauth_failures = 0 WHERE id_hash = ?`, fresh.Unix(), idHash)
+		res, err := accept(tx)
 		if err != nil {
 			return err
 		}
@@ -565,7 +640,7 @@ func (s *Store) Reauth(ctx context.Context, sessionSecret, code string) (time.Ti
 		return nil
 	})
 	if errors.Is(err, ErrCodeReused) {
-		return time.Time{}, &ReauthError{Err: err, UserID: userID, FailuresLeft: MaxReauthFailures - failures}
+		return &ReauthError{Err: err, UserID: userID, FailuresLeft: MaxReauthFailures - failures}
 	}
-	return fresh, err
+	return err
 }

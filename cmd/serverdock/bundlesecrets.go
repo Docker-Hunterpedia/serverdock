@@ -66,10 +66,44 @@ func bundleDecoders() map[string]bundleDecoder {
 		"preview_settings.hook_secret": text,
 		"previews.compose_file":        composeFileSecrets,
 		"image_hooks.secret":           text,
+		// Plan 0047: the explorer's account, the panel's push key and a browser's subscription.
+		"database_readers.password_enc": text,
+		"push_keys.private_enc": func(pt []byte) ([]string, error) { // raw or PEM
+			out, err := pem(pt)
+			return append(out, encodings(pt)...), err
+		},
+		"push_subscriptions.sub_enc": jsonStrings,
 		"meta.value": func(pt []byte) ([]string, error) { // the state archives' MAC key
-			return []string{base64.StdEncoding.EncodeToString(pt), base64.RawURLEncoding.EncodeToString(pt), hex.EncodeToString(pt)}, nil
+			return encodings(pt), nil
 		},
 	}
+}
+
+// encodings are the ways a binary value can be written down.
+func encodings(pt []byte) []string {
+	return []string{base64.StdEncoding.EncodeToString(pt), base64.RawURLEncoding.EncodeToString(pt), hex.EncodeToString(pt)}
+}
+
+// jsonStrings is every string value of a sealed JSON object: a push subscription's address and keys.
+func jsonStrings(pt []byte) ([]string, error) {
+	var doc map[string]any
+	if json.Unmarshal(pt, &doc) != nil {
+		return nil, errors.New("a sealed push subscription was not understood")
+	}
+	var out []string
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case string:
+			out = append(out, v)
+		case map[string]any:
+			for _, x := range v {
+				walk(x)
+			}
+		}
+	}
+	walk(doc)
+	return out, nil
 }
 
 func envSecrets(pt []byte) ([]string, error) {

@@ -69,6 +69,12 @@ type FollowLogSource interface {
 	LogsFollow(ctx context.Context, container string, tail int, follow bool, w io.Writer) error
 }
 
+// WindowLogSource is a LogSource that can read about a past time (plan 0047), never
+// following. An agent that announces logs/1 has one.
+type WindowLogSource interface {
+	LogsWindow(ctx context.Context, container string, tail int, win LogWindow, w io.Writer) error
+}
+
 // Mode says which ops a serving agent builds its handler table from.
 type Mode int
 
@@ -291,7 +297,14 @@ func handleStream(ctx context.Context, st *yamux.Stream, cfg Config, table opTab
 	startWatch()
 	w := &deadlineWriter{st: st, cancel: cancel}
 	var lerr error
-	if !op.Following() {
+	if win := op.Window(); win != (LogWindow{}) {
+		wl, ok := cfg.Logs.(WindowLogSource)
+		if !ok {
+			writeLine(st, "serverdock-agent: a past time is not supported by this log source")
+			return
+		}
+		lerr = wl.LogsWindow(cctx, op.Container, op.Tail, win, w)
+	} else if !op.Following() {
 		fl, ok := cfg.Logs.(FollowLogSource)
 		if !ok {
 			writeLine(st, "serverdock-agent: follow=false is not supported by this log source")
@@ -303,6 +316,10 @@ func handleStream(ctx context.Context, st *yamux.Stream, cfg Config, table opTab
 	}
 	if errors.Is(lerr, ErrRefusedUnowned) {
 		writeLine(st, "serverdock-agent: refused_unowned: this container is not managed by this agent")
+		return
+	}
+	if errors.Is(lerr, ErrLogWindowFull) {
+		writeLine(st, LogWindowFullLine)
 		return
 	}
 	if lerr != nil && cctx.Err() == nil {
@@ -325,10 +342,10 @@ func serveV1(ctx context.Context, st *yamux.Stream, br *bufio.Reader, line []byt
 	h, spec := entry.h, entry.spec
 	// The result of a data op waits behind its data in the same window.
 	limit := resultTimeout
-	if spec.Data {
+	if spec.Data || spec.Duplex {
 		limit = DataWriteTimeout
 	}
-	if !spec.Input { // an input op's handler reads the stream itself first
+	if !spec.Input && !spec.Duplex { // such an op's handler reads the stream itself
 		startWatch()
 	}
 	if spec.Timeout > 0 {
@@ -340,7 +357,7 @@ func serveV1(ctx context.Context, st *yamux.Stream, br *bufio.Reader, line []byt
 	// What an input op did not read is drained after the result, so that the hub is never left
 	// writing into a stream nobody reads and the result is not lost with it.
 	defer func() {
-		if spec.Input && !out.inputDone {
+		if (spec.Input || spec.Duplex) && !out.inputDone {
 			_ = st.Close() // half close: the hub sees the end after the result
 			_ = st.SetReadDeadline(time.Now().Add(WriteTimeout))
 			_, _ = io.Copy(io.Discard, br)
@@ -459,6 +476,33 @@ func (i inputReader) Read(p []byte) (int, error) {
 	n, err := i.o.br.Read(p)
 	if err != nil {
 		i.o.cancel()
+	}
+	return n, err
+}
+
+// Duplex is the stream of a duplex op, after the request line: r is what the hub sends, w is
+// what it reads before the result line. Neither has an idle limit (the op's own rules say when
+// a silent stream ends); the op's Timeout and a stream the hub closes end both, with ctx
+// cancelled. Writes must come from one goroutine at a time, and the handler returns only after
+// its reader of r has. No progress line may be sent. release ends the watch of ctx.
+func (o *Out) Duplex(ctx context.Context) (r io.Reader, w io.Writer, release func(), err error) {
+	if !o.spec.Duplex {
+		return nil, nil, nil, ErrOutLimit
+	}
+	// Once ctx is done a read returns at once; what is left to say gets a short limit.
+	stop := context.AfterFunc(ctx, func() {
+		_ = o.st.SetReadDeadline(time.Unix(1, 0))
+		_ = o.st.SetWriteDeadline(time.Now().Add(WriteTimeout))
+	})
+	return duplexReader{o}, dataWriter{o, ctx}, func() { stop() }, nil
+}
+
+type duplexReader struct{ o *Out }
+
+func (d duplexReader) Read(p []byte) (int, error) {
+	n, err := d.o.br.Read(p)
+	if err != nil {
+		d.o.cancel()
 	}
 	return n, err
 }

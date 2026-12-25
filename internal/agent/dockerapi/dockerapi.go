@@ -459,6 +459,22 @@ func (c *Client) logsOwned(ctx context.Context, id string, tail int, follow bool
 	if tail < agent.MinTail || tail > agent.MaxTail {
 		return errors.New("dockerapi: tail out of range")
 	}
+	followV := "0"
+	if follow {
+		followV = "1"
+	}
+	q := url.Values{"follow": {followV}, "stdout": {"1"}, "stderr": {"1"}, "tail": {strconv.Itoa(tail)}}
+	if !since.IsZero() {
+		q.Set("since", fmt.Sprintf("%d.%09d", since.Unix(), since.Nanosecond()))
+	}
+	return c.readLogs(ctx, id, owner, q, w)
+}
+
+// readLogs is the log request with the query q, for logsOwned and logsWindow.
+func (c *Client) readLogs(ctx context.Context, id, owner string, q url.Values, w io.Writer) error {
+	if !agent.ValidContainerID(id) {
+		return errors.New("dockerapi: invalid container id")
+	}
 	esc := url.PathEscape(id)
 	var info struct {
 		ID     string `json:"Id"`
@@ -484,14 +500,6 @@ func (c *Client) logsOwned(ctx context.Context, id string, tail int, follow bool
 		esc = info.ID
 	} else if owner != "" {
 		return errors.New("dockerapi: inspect: no container id")
-	}
-	followV := "0"
-	if follow {
-		followV = "1"
-	}
-	q := url.Values{"follow": {followV}, "stdout": {"1"}, "stderr": {"1"}, "tail": {strconv.Itoa(tail)}}
-	if !since.IsZero() {
-		q.Set("since", fmt.Sprintf("%d.%09d", since.Unix(), since.Nanosecond()))
 	}
 	resp, err := c.stream(ctx, http.MethodGet, "/containers/"+esc+"/logs?"+q.Encode(), nil)
 	if err != nil {

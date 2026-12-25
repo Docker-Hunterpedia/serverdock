@@ -332,7 +332,7 @@ func TestCheckKeyStatesAndLostKeyMessages(t *testing.T) {
 	}
 	// AppColumns are part of Columns, and Columns still has the admin ones. The uploaded
 	// certificate keys (plan 0006) are an app column: the start and `admin reset` refusal counts them.
-	if len(Columns()) != len(AdminColumns())+len(AppColumns()) || len(AppColumns()) != 22 { // M5 adds five build columns (plan 0007), M6 the backup target secret (plan 0008), M8 notify_channels.secret (plan 0011), stored certificates (plan 0027), config files (plan 0038), zone tokens and tunnel secrets (plan 0041), lookup tokens (plan 0040), backup targets (plan 0042), config files of a repository and applied stacks (plan 0044), previews and CI deploy hooks (plan 0045)
+	if len(Columns()) != len(AdminColumns())+len(AppColumns()) || len(AppColumns()) != 25 { // M5 adds five build columns (plan 0007), M6 the backup target secret (plan 0008), M8 notify_channels.secret (plan 0011), stored certificates (plan 0027), config files (plan 0038), zone tokens and tunnel secrets (plan 0041), lookup tokens (plan 0040), backup targets (plan 0042), config files of a repository and applied stacks (plan 0044), previews and CI deploy hooks (plan 0045), explorer passwords and push (plan 0047)
 		t.Errorf("%v", Columns())
 	}
 	hasCertKey, hasLegacy := false, false
@@ -381,6 +381,9 @@ func TestRegisteredAADFormats(t *testing.T) {
 		"preview_settings.hook_secret":     {"preview_settings/abc/hook_secret", "abc"},
 		"previews.compose_file":            {"previews/5/compose_file", "5"},
 		"image_hooks.secret":               {"image_hooks/abc/secret", "abc"},
+		"database_readers.password_enc":    {"database_readers/6/password_enc", "6"},
+		"push_keys.private_enc":            {"push_keys/1/private_enc", "1"},
+		"push_subscriptions.sub_enc":       {"push_subscriptions/abc/sub_enc", "abc"},
 	}
 	for _, c := range SealedValues() {
 		w, ok := want[c.Table+"."+c.Column]

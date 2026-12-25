@@ -80,7 +80,7 @@ func TestServerInfoDockerID(t *testing.T) {
 		if args.DockerID {
 			want = "abc-123"
 		}
-		if err != nil || !got.HasCap(agent.CapDockerID) || got.DockerID != want {
+		if err != nil || !got.HasCap(agent.CapDockerID) || !got.HasCap(agent.CapLogs) || got.DockerID != want {
 			t.Errorf("%+v: %q %v %v", args, got.DockerID, got.Caps, err)
 		}
 	}

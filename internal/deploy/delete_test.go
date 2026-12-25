@@ -7,8 +7,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -104,7 +106,11 @@ func TestDeleteTokensAreDeniedAndAUserNeedsFresh2FAAndTheExactConfirm(t *testing
 // survive untouched. Logs, rows, and the project with its last service go.
 func TestDeleteRemovesOnlyThisServicesContainersLogsAndRows(t *testing.T) {
 	root := t.TempDir()
-	g := newRRig(t, withLogs(root))
+	var told []int64 // plan 0047: what is told of a deleted app, to end its terminals
+	var toldMu sync.Mutex
+	g := newRRig(t, withLogs(root), func(c *RunnerConfig) {
+		c.ServiceDeleted = func(id int64) { toldMu.Lock(); defer toldMu.Unlock(); told = append(told, id) }
+	})
 	api := g.service("api")
 	g.start(false)
 	g.services()
@@ -168,6 +174,12 @@ func TestDeleteRemovesOnlyThisServicesContainersLogsAndRows(t *testing.T) {
 	if g.auditRows(`action = 'jobs.run_service_delete' AND actor_kind = 'user' AND executor = 'system'`) < 1 {
 		t.Error("no audit row of the run as the user with executor system")
 	}
+
+	toldMu.Lock()
+	if !slices.Equal(told, []int64{web}) {
+		t.Errorf("told of %v, want %d", told, web)
+	}
+	toldMu.Unlock()
 
 	// The last service takes its project with it.
 	out, err = g.deleteAs(sess, "p/api", "p/api")
