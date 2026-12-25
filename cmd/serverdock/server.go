@@ -833,6 +833,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				log.Warn("a finished job's server could not be read; its service is not settled now", "job", j.ID, "err", agent.CleanText(err.Error(), 120))
 			case srv.Local:
 				rec.ResyncService(svc)
+			case j.Kind == jobs.KindVolumeBackup || j.Kind == jobs.KindVolumeBackupScheduled || j.Kind == jobs.KindVolumeRestore:
+				// Plan 0042 B7. Only now: while the job's row says running, a resync starts nothing
+				// of its service. Deploys do this at their own end.
+				if ss := serverSync.Load(); ss != nil {
+					bg.Go(func() { ss.AfterJob(context.Background(), srv.Name, svc) })
+				}
 			}
 		}})
 	if err != nil {
@@ -1011,6 +1017,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	deploy.RegisterPreviewGuard(reg, st) // plan 0045: previews and the servers of forks
 	// Previews (plan 0045): their event and the preview hooks call Settle.
 	previewRows := &previews.Previews{DB: st, Jobs: sched, Kit: previewKit, Box: box, Log: log, Resolve: alertEngine.Resolve,
+		Caches: builds.builder,
 		PanelDockerID: func(ctx context.Context) (string, error) {
 			f, err := docker.Facts(ctx)
 			return f.ID, err
@@ -1028,8 +1035,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Previews that a restart or an earlier day left behind (the scheduler has not started).
 	previewRows.Boot(ctx)
 	// Templates and adoption (plan 0044): their actions.
-	templateDeployed := templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS,
-		Password: opsClient.AppPassword})
+	templateWork := templates.NewBackground()
+	defer templateWork.Stop() // before the store's close
+	templateDeps := templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS,
+		Password: opsClient.AppPassword, Background: templateWork}
+	templateDeployed := templates.Register(reg, templateDeps)
 	adopt.Register(reg, adopt.Deps{})
 	// One-click databases (plan 0008): services made from pinned templates, through the same actions.
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
@@ -1041,6 +1051,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Dirs: dirs, Refresh: authStore, Log: log, OnFinished: alertEngine.BackupFinished,
 		OnTested: alertEngine.RestoreTestFinished, HoldDatabase: routes.HoldDatabase, MemAvailable: memAvailable, MemTotal: memTotal,
 		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) }}
+	backupDeps.Replacing, backupDeps.Restored = templates.Restoring(templateDeps)
 	backupRunner = backup.Register(reg, backupDeps)
 	// The one system invoker serves the job runner (it runs each job as the actor that
 	// queued it) and the reconciler (its two system-only actions).
@@ -1191,7 +1202,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	dailyHK = &deploy.Housekeeping{Hooks: tr.Hooks, DNS: dnsSide, DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
 		Tags: &registry.Client{Creds: registries, AllowLoopback: cfg.AllowLoopbackRegistry}, AutoUpdate: autoHub, Backups: backupRunner, Sched: sched, Queue: sched,
-		Daily: dailyWithRestartCheck(dailyWithDNS(dailyHook(alertEngine, routes, st, domStore, dailyCerts, log), dnsSide, log), shieldDeps), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
+		Daily: dailyWithBuildSweep(dailyWithRestartCheck(dailyWithDNS(dailyHook(alertEngine, routes, st, domStore, dailyCerts, log), dnsSide, log), shieldDeps), builds.builder.Sweep), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
 	dailyHK.ServerCerts = ss.DailyServerCerts
 	restOfDaily := dailyHK.Daily
 	dailyHK.Daily = func(ctx context.Context) {

@@ -29,6 +29,10 @@ func Defaults() Settings {
 // PidsLimit bounds the processes of the BuildKit container.
 const PidsLimit = 1024
 
+// OOMScoreAdj is the BuildKit container's: when the server runs out of memory, the kernel
+// takes the build before an app. Its processes, the RUN steps among them, inherit it.
+const OOMScoreAdj = 1000
+
 // Validate checks the ranges.
 func (s Settings) Validate() error {
 	switch {
@@ -49,7 +53,7 @@ func (s Settings) Validate() error {
 // configKey changes when a setting that is part of the container changes, so the
 // next build recreates it (the label serverdock.builder.config).
 func (s Settings) configKey() string {
-	return fmt.Sprintf("m%d-c%d-g%d-p%d", s.MemoryMB, s.CPUsMilli, s.CacheMB, PidsLimit)
+	return fmt.Sprintf("m%d-c%d-g%d-p%d-o%d", s.MemoryMB, s.CPUsMilli, s.CacheMB, PidsLimit, OOMScoreAdj)
 }
 
 var metaKeys = []string{"build.memory_mb", "build.cpus_milli", "build.cache_mb", "build.concurrency", "build.timeout_s"}

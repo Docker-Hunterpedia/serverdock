@@ -77,6 +77,26 @@ func TestABuildPastItsTimeEndsTheBuilder(t *testing.T) {
 	}
 }
 
+// A stream to Docker that breaks leaves the build's process running, with no cancel.
+func TestABrokenStreamEndsTheBuilder(t *testing.T) {
+	for name, broke := range map[string]func(*fakeDocker){
+		"cut while building":             func(f *fakeDocker) { f.streamErr = errors.New("unexpected EOF") },
+		"Docker refuses the image early": func(f *fakeDocker) { f.loadEarly, f.loadErr = true, errors.New("no space left on device") },
+	} {
+		f, b := stoppedRig()
+		f.blockBuild = nil
+		broke(f)
+		_, err := b.Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+		if err == nil || f.stops != 1 || f.removes != 1 {
+			t.Errorf("%s: %v, stops %d, removes %d", name, err, f.stops, f.removes)
+		}
+		// Nothing else runs in it first.
+		if execNumber(f, " prune ") >= 0 {
+			t.Errorf("%s: the cache was trimmed beside it: %v", name, f.execs)
+		}
+	}
+}
+
 // A build that fails by itself has ended: the container stays for the next one.
 func TestAFailedBuildKeepsTheBuilder(t *testing.T) {
 	f, b := stoppedRig()
@@ -121,7 +141,7 @@ func TestACancelledBuildDoesNotEndAnother(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release(false)
-	if bf := cancelledRun(t, f, b, NewLogBuffer(nil)); f.stops != 0 || f.removes != 0 || bf.Left == "" {
-		t.Errorf("stops %d, removes %d, %+v", f.stops, f.removes, bf)
+	if bf := cancelledRun(t, f, b, NewLogBuffer(nil)); f.stops != 0 || f.removes != 0 || bf.Left == "" || execNumber(f, "killall") >= 0 {
+		t.Errorf("stops %d, removes %d, %+v, %v", f.stops, f.removes, bf, f.execs)
 	}
 }

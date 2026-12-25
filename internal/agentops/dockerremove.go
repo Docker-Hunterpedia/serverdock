@@ -244,7 +244,7 @@ func (h *handlers) removeVolume(ctx context.Context, a RemoveForeignArgs) *Remov
 		return r.kept("not offered: driver %s", f.Driver)
 	case f.Created == "":
 		return r.kept("not offered: no creation time")
-	case f.SDAny, a.Ref == build.CacheVolumeName(h.Instance), strings.HasPrefix(a.Ref, "sd-"+h.Instance[:8]+"-s"):
+	case f.SDAny, build.IsCacheVolume(a.Ref, h.Instance), strings.HasPrefix(a.Ref, "sd-"+h.Instance[:8]+"-s"):
 		return r.kept("it is ServerDock's")
 	}
 	if fp, ok := dockerapi.NormTime(a.Fingerprint); !ok || fp != f.Created {
