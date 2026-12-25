@@ -244,15 +244,7 @@ func (a Agent) Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 			return err
 		}
 		cc.Ops = ops
-		if edge != nil {
-			// Before the first dial: the last saved route list, so the apps are served
-			// whether or not the hub is reachable (plan 0031 D7).
-			// Plan 0040: the saved policies first, so no app is served without its own.
-			if edge.Guard != nil {
-				edge.Guard.Load(ctx)
-			}
-			agentops.RestoreProxyState(ctx, edge.Store, ops[agent.OpProxyApply], log)
-		}
+		beforeDial(ctx, ops, edge, log)
 		cc.Reload = func() (*tls.Certificate, string, error) {
 			cert, name, err := agent.LoadIdentity(cfg.Data, os.Geteuid(), time.Now())
 			if err != nil {
@@ -279,6 +271,22 @@ type Edge struct {
 	NewTunnel func(docker *dockerapi.Client, instance, data string, log *slog.Logger) agentops.TunnelRunner
 	// Guard protects the apps (plan 0040). The full binary sets it, for the same reason.
 	Guard agentops.Guard
+}
+
+// beforeDial is what an enrolled agent does for its apps before it reaches the hub. The routes
+// come first: a slow Docker must not leave every app of the server without them.
+func beforeDial(ctx context.Context, ops map[string]agent.Handler, edge *Edge, log *slog.Logger) {
+	if edge != nil {
+		// The last saved route list, so the apps are served whether or not the hub is
+		// reachable (plan 0031 D7). Plan 0040: the saved policies first, so no app is served
+		// without its own.
+		if edge.Guard != nil {
+			edge.Guard.Load(ctx)
+		}
+		agentops.RestoreProxyState(ctx, edge.Store, ops[agent.OpProxyApply], log)
+	}
+	// An app that a cut-off volume copy left stopped is started.
+	agentops.RecoverCopies(ctx, ops[agent.OpContainerList], log)
 }
 
 // RemoteOps builds the handlers an enrolled agent serves (plan 0031 D2). The agent serves

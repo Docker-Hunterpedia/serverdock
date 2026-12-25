@@ -71,6 +71,9 @@ type DomainConfig struct {
 	// function, or an error, makes the budget fall back to the database (a certificate
 	// was obtained) and the read side say "unknown".
 	Status func(ctx context.Context, names []string) ([]agentops.HostCertStatus, error)
+	// AgentStatusOnly says that the database records no certificate events for these names
+	// (an enrolled server): when Status fails, the send fails, and no restart is counted.
+	AgentStatusOnly bool
 	// NoRoots reports a host with no system CA certificates (D6). Nil checks this
 	// process's pool; the local agent runs on the same host.
 	NoRoots func() bool
@@ -644,11 +647,15 @@ func (d *domainRoutes) needing(ctx context.Context, names []string, boot bool) (
 	present := map[string]bool{}
 	asked := false
 	if !boot && d.cfg.Status != nil {
-		if sts, err := d.cfg.Status(ctx, names); err == nil {
+		sts, err := d.cfg.Status(ctx, names)
+		switch {
+		case err == nil:
 			for _, st := range sts {
 				present[st.Host] = st.Present
 			}
 			asked = true
+		case d.cfg.AgentStatusOnly:
+			return nil, fmt.Errorf("asking for the certificates of the names: %w", err)
 		}
 	}
 	if !asked {
@@ -739,7 +746,7 @@ func (d *domainRoutes) budget(ctx context.Context, p domainPart) (domainPart, []
 	}
 	res, err := d.cfg.Store.RunBudget(ctx, need)
 	if err != nil {
-		return p, nil, err
+		return p, nil, fmt.Errorf("recording the certificate restart budget: %w", err)
 	}
 	for _, n := range res.Paused {
 		p.setPaused(n)
@@ -1019,7 +1026,7 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 		part, recorded, err = d.budget(ctx, part)
 		if err != nil {
 			// Nothing was sent: an unrecorded restart must not be taken.
-			return fmt.Errorf("recording the certificate restart budget: %w", err)
+			return err
 		}
 		h = hashRoutes(routes) + "|" + part.hash() + r.rules.hash() + r.pools.hash()
 	}

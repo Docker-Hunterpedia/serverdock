@@ -120,9 +120,13 @@ func (b *Builder) config(ctx context.Context, id string, req *Request, log *LogB
 }
 
 func configArgv(req Request, p string) []string {
-	src := req.Repo.FetchURL() + "#" + req.Ref
+	base := req.Repo.FetchURL()
+	if u := testGitURL(); u != "" {
+		base = u
+	}
+	src := base + "#" + req.Ref
 	if req.Commit != "" {
-		src = req.Repo.FetchURL() + "#" + req.Commit
+		src = base + "#" + req.Commit
 	}
 	argv := []string{
 		"buildctl", "--addr", buildkitSocket, "build", "--progress", "plain",

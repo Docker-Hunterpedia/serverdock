@@ -101,7 +101,7 @@
 		run('Checking…', async () => {
 			check = await runAction<UpdateCheck>('templates.update_check', { project });
 			choices = Object.fromEntries((check.services ?? []).flatMap((s) => s.changes.filter((c) => c.options?.length && c.kind !== 'conflict').map((c) => [`${short(s.service)}-${c.setting}`, 'keep'])));
-			status = check.refused ? 'This update cannot be made yet.' : !check.ok ? 'The template cannot be applied.' : changes.length === 0 ? (check.new_images.length ? 'No setting differs; there is a new tested image.' : 'No setting differs from the template.') : `${changes.length} ${changes.length === 1 ? 'setting differs' : 'settings differ'}.`;
+			status = check.refused ? 'This update cannot be made yet.' : !check.ok ? 'The template cannot be applied.' : changes.length === 0 ? (check.new_images.length ? 'No setting differs; there is another tested build of an image.' : 'No setting differs from the template.') : `${changes.length} ${changes.length === 1 ? 'setting differs' : 'settings differ'}.`;
 			await focus('update-result');
 		});
 
@@ -215,7 +215,7 @@
 			{#if check}
 				<h3 id="update-result" tabindex="-1">{check.refused || !check.ok ? 'Cannot update' : 'What the update changes'}</h3>
 				{#if check.refused}<p>{check.refused}</p>{/if}
-				{#each check.new_images as x (x)}<p>{x} has a new tested image for the same tag: updating deploys it.</p>{/each}
+				{#each check.new_images as x (x)}<p>{x} has another tested build of the same tag: updating deploys it.</p>{/each}
 				<ul class="rows" role="list">
 					{#each check.problems as p, n (n)}<li><div><code>{p.path}</code>: {p.reason}</div></li>{/each}
 					{#each changes as c (c.key)}
@@ -226,7 +226,7 @@
 									<legend>{c.ref}, {settingWords(c.setting)}: choose</legend>
 									<p id="v-{c.key}">{@render values()}</p>
 									{#each c.options as use (use)}
-										<label class="chk"><input type="radio" id="u-{c.key}-{use}" name="u-{c.key}" value={use} bind:group={choices[c.key]} /> {choiceWords(c.setting, use, c.note)}</label>
+										<label class="chk"><input type="radio" id="u-{c.key}-{use}" name="u-{c.key}" value={use} bind:group={choices[c.key]} /> {choiceWords(c.setting, use, c.note, true)}</label>
 									{/each}
 								</fieldset>
 							{:else}

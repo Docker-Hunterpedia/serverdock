@@ -83,6 +83,7 @@ func (b *Builder) unpack(ctx context.Context, id string, src Source, log *LogBuf
 		return fail("the uploaded files could not be unpacked: " + log.Redact(agent.CleanText(err.Error(), 200)))
 	}
 	if err := b.cfg.Docker.ExecStdin(ctx, eid, rc, io.Discard, log); err != nil {
+		b.cut.Store(true)
 		return fail("the uploaded files could not be sent to the builder: " + log.Redact(agent.CleanText(err.Error(), 200)))
 	}
 	if code, err = b.cfg.Docker.ExecExitCode(ctx, eid); err != nil || code != 0 {

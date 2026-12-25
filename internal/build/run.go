@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 )
 
 // Stage names a build reports (builds.stage).
@@ -125,6 +126,10 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	if err != nil {
 		return Result{}, b.ctxFailure(bctx, &Failure{Code: CodeBuild, Msg: "the build could not be started: " + log.Redact(agent.CleanText(err.Error(), 200))})
 	}
+	// A load that fails can leave a broken image under this build's name. It is removed again,
+	// if the name was not there before (and only then: an inspect that failed says nothing).
+	_, ierr := b.cfg.Docker.ImageInspect(bctx, req.Tag)
+	absent := errors.Is(ierr, dockerapi.ErrNotFound)
 	// buildctl writes the image tar to stdout: it is piped straight into Docker's image
 	// load (no file, no buffering beyond the pipe). The load has its own deadline.
 	pr, pw := io.Pipe()
@@ -137,6 +142,11 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		err   error
 	}
 	loaded := make(chan loadRes, 1)
+	defer func() {
+		if err != nil && absent {
+			b.untagFailed(context.WithoutCancel(ctx), req.Tag, log)
+		}
+	}()
 	go func() {
 		li, err := b.cfg.Docker.ImageLoad(lctx, pr)
 		pr.CloseWithError(errors.New("load ended"))
@@ -147,7 +157,7 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	rawR, rawW := io.Pipe()
 	relayed := make(chan error, 1)
 	go func() {
-		err := relayImage(pw, rawR, req.Tag)
+		err := relayImage(lctx, pw, rawR, req.Tag)
 		if err != nil {
 			pw.CloseWithError(err)
 			rawR.CloseWithError(err)
@@ -157,7 +167,7 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		}
 		relayed <- err
 	}()
-	code, err := b.cfg.Docker.ExecStart(bctx, eid, rawW, log)
+	code, err := b.start(bctx, eid, rawW, log)
 	log.Flush()
 	if err != nil || code != 0 {
 		rawW.CloseWithError(errors.New("build failed"))
@@ -184,8 +194,9 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 			f = b.classify(log, code, set)
 		}
 		// A failed build leaves cache behind too: trim it while the builder still runs (not
-		// after an out-of-memory stop or a cancel, which returned above or are not CodeBuild).
-		if f.Code == CodeBuild {
+		// after an out-of-memory stop or a cancel, which returned above or are not CodeBuild;
+		// nor after a broken stream, where the builder is ended).
+		if f.Code == CodeBuild && err == nil {
 			b.prune(context.WithoutCancel(ctx), id, set, log)
 		}
 		return Result{}, f
@@ -198,8 +209,8 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	if rerr != nil {
 		return Result{}, &Failure{Code: CodeLoad, Msg: "the build's image archive was refused: " + agent.CleanText(rerr.Error(), 200)}
 	}
-	if lr.err == nil && !loadedNamesOK(lr.names, req.Tag) {
-		return Result{}, &Failure{Code: CodeLoad, Msg: "Docker loaded an image name other than this build's"}
+	if lr.err == nil && !loadedOK(lr.names, req.Tag) {
+		return Result{}, &Failure{Code: CodeLoad, Msg: "Docker did not load exactly this build's image"}
 	}
 	if lr.err != nil {
 		if ctx.Err() != nil {
@@ -228,6 +239,19 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		commit = log.Commit()
 	}
 	return Result{Tag: req.Tag, ImageID: info.ID, Commit: commit}, nil
+}
+
+// untagFailed removes what a failed load left under this build's name. What goes wrong
+// here is noted and does not replace the build's own error.
+func (b *Builder) untagFailed(ctx context.Context, tag string, log *LogBuffer) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	err := b.cfg.Docker.ImageUntag(ctx, tag)
+	if err == nil || errors.Is(err, dockerapi.ErrNotFound) {
+		return
+	}
+	b.cfg.Log.Warn("the image of a failed load could not be removed", "image", tag, "err", err)
+	log.Line("== note: what the failed load left could not be removed; remove it with docker image rm " + tag)
 }
 
 var errBuildTimeout = errors.New("build: the build ran past its time budget")

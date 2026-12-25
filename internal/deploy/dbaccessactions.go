@@ -156,6 +156,7 @@ type databasePlan struct {
 	runs  []string // the commands that already run with its password
 	con   Container
 	addr  string
+	port  int // what the database listens on inside its container
 }
 
 // databaseReady refuses, in words, everything that can be seen without asking the database.
@@ -227,10 +228,14 @@ func (d *svcDeps) databaseReady(ctx context.Context, in DatabaseOpenIn) (databas
 	i := slices.IndexFunc(containers, func(c Container) bool {
 		return c.Service == cur.id && c.Deploy == deploy.Int64 && c.IP == ip.String && c.State == StateRunning
 	})
+	// A database ServerDock made has no container port: it listens on its engine's own.
+	if port == 0 {
+		port = DatabasePort(engine.String)
+	}
 	if i < 0 || ip.String == "" || port == 0 {
 		return p, actions.Conflict("the database has no running container: deploy it first")
 	}
-	p.con, p.addr = containers[i], net.JoinHostPort(ip.String, strconv.Itoa(port))
+	p.con, p.addr, p.port = containers[i], net.JoinHostPort(ip.String, strconv.Itoa(port)), port
 	creds, err := databaseCreds(ctx, d.DB, d.Box, cur.id)
 	if err != nil {
 		return p, actions.Conflict("%v", err)
@@ -240,6 +245,12 @@ func (d *svcDeps) databaseReady(ctx context.Context, in DatabaseOpenIn) (databas
 	}
 	p.runs, err = d.runsWithPassword(ctx, cur.id)
 	return p, err
+}
+
+// DatabasePort is the port a managed database of the engine listens on; 0 for an unknown
+// engine. It matches the templates of internal/databases.
+func DatabasePort(engine string) int {
+	return map[string]int{"postgres": 5432, "mysql": 3306, "redis": 6379, "mongodb": 27017, "clickhouse": 9000}[engine]
 }
 
 // databaseIdle refuses while anything of the database is queued or running.
@@ -425,12 +436,8 @@ func (d *svcDeps) openDatabase(ctx context.Context, in DatabaseOpenIn) (PortChan
 			return err
 		}
 		now := d.Now().Unix()
-		var container int
-		if err := tx.QueryRowContext(ctx, `SELECT container_port FROM services WHERE id = ?`, p.cur.id).Scan(&container); err != nil {
-			return err
-		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO port_forwards(service_id, proto, public_port, container_port, mode, allow_json, names_json, public, created_at, updated_at)
-			VALUES (?, 'tcp', ?, ?, ?, ?, ?, 0, ?, ?)`, p.cur.id, in.PublicPort, container, p.mode, string(allow), string(names), now, now)
+			VALUES (?, 'tcp', ?, ?, ?, ?, ?, 0, ?, ?)`, p.cur.id, in.PublicPort, p.port, p.mode, string(allow), string(names), now, now)
 		return portRefusal(err)
 	})
 	if err != nil {

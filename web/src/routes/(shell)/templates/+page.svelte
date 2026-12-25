@@ -46,7 +46,7 @@
 					<li><div>
 						<strong><a href="/templates/installed/{i.project}">{i.project}</a></strong>: {nameOf(i.template)}
 						{#if i.account === 'unclaimed'}<span>, first account not claimed yet</span>{/if}
-						{#if versionOf(i.template) === undefined}<span>, no more updates come</span>{:else if versionOf(i.template) !== i.version}<span>, update available</span>{/if}
+						{#if versionOf(i.template) === undefined}<span>, no more updates come</span>{:else if Number(versionOf(i.template)) > Number(i.version)}<span>, update available</span>{/if}
 					</div></li>
 				{/each}
 			</ul>
