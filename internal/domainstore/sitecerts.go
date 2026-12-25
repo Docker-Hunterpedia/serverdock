@@ -155,3 +155,37 @@ func (s *Store) ShownUploads(ctx context.Context) (map[string]UploadSummary, err
 	}
 	return out, rows.Err()
 }
+
+// DropMissingSiteCerts marks the certificates of this server that it does not hold as not
+// installed: after a restore the database says they are, and their keys are in no archive.
+func (s *Store) DropMissingSiteCerts(ctx context.Context, has func(host string) bool) error {
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT s.id, d.name FROM site_certificates s JOIN domains d ON d.id = s.domain_id
+		WHERE s.server_name IS NULL AND s.chain_pem IS NOT NULL`)
+	if err != nil {
+		return err
+	}
+	var gone []int64
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			rows.Close()
+			return err
+		}
+		if !has(name) {
+			gone = append(gone, id)
+		}
+	}
+	if err := errors.Join(rows.Close(), rows.Err()); err != nil || len(gone) == 0 {
+		return err
+	}
+	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		for _, id := range gone {
+			if _, err := tx.ExecContext(ctx, `UPDATE site_certificates SET state = 'failed', chain_pem = NULL, sha256 = NULL, not_after = NULL,
+				reason = 'the key of this certificate is not on this server; make a new signing request' WHERE id = ?`, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

@@ -154,11 +154,14 @@ func (s *SiteCerts) load(hash string) (string, *tls.Certificate, error) {
 	return "", nil, errors.New("the certificate is for another name")
 }
 
-// Has reports whether a certificate is installed for exactly this name.
-func (s *SiteCerts) Has(host string) bool {
+// HasSiteCert reports whether a certificate made on this server is loaded for the name.
+func HasSiteCert(host string) bool {
 	m := siteMap.Load()
 	return m != nil && (*m)[host] != nil
 }
+
+// Has reports whether a certificate is installed for exactly this name.
+func (s *SiteCerts) Has(host string) bool { return HasSiteCert(host) }
 
 // Request makes a new key for host, keeps it beside the certificate in use and answers
 // with a signing request (PEM) for exactly that name. An earlier waiting key is replaced.

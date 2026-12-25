@@ -236,6 +236,22 @@ func TestSiteCertificateOnThisServer(t *testing.T) {
 	if d := g.domain(host); d.CertKeyLost || d.CertPutRefused {
 		t.Fatalf("%+v", d)
 	}
+	// A restored database names a certificate whose files are not there: not installed.
+	ctx := context.Background()
+	if err := g.ds.DropMissingSiteCerts(ctx, sites.Has); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, _ := g.ds.GetSiteCert(ctx, host); c.State != "installed" {
+		t.Fatalf("one that is held was dropped: %+v", c)
+	}
+	defer func() {
+		if err := g.ds.DropMissingSiteCerts(ctx, func(string) bool { return false }); err != nil {
+			t.Fatal(err)
+		}
+		if c, _, err := g.ds.GetSiteCert(ctx, host); err != nil || c.State != "failed" || c.Chain != "" || c.Reason == "" {
+			t.Errorf("%+v %v", c, err)
+		}
+	}()
 	calls := g.px.calls()
 	if !slices.Contains(calls[len(calls)-1].Uploaded, host) {
 		t.Fatal("the name is not sent as an upload")
