@@ -34,3 +34,11 @@ func TestCheckAdoptedFilePathAndCount(t *testing.T) {
 		}
 	}
 }
+
+// A limit is held to the server's totals, and without them nothing is promised.
+func TestCheckAdoptedLimitWithoutHostTotals(t *testing.T) {
+	s := AdoptedService{Name: "web", Image: "nginx@sha256:" + strings.Repeat("1", 64), MemoryMB: 64}
+	if err := CheckAdopted("shop", strings.Repeat("a", 32), nil, s, nil); err == nil {
+		t.Error("a limit was taken although the host's totals could not be read")
+	}
+}

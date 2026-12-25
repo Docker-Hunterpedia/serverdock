@@ -37,6 +37,7 @@ type Runner struct {
 	// poll is how often a waited-for deploy is looked at; settle how long a started old
 	// container has to stay up (10 s), and dockerWait how long a return waits for Docker.
 	poll, settle, dockerWait time.Duration
+	minute                   time.Duration // a minute of the outage limit
 }
 
 type runIn struct {
@@ -60,7 +61,7 @@ type runOut struct{}
 // Plan 0045 (previews) lands beside this: at the merge, every adopt.* action is refused on a
 // preview. A preview is a throwaway copy of an app; it can adopt nothing.
 func RegisterStart(r *actions.Registry, d Deps) *Runner {
-	x := &Runner{d: d, poll: 500 * time.Millisecond, settle: 10 * time.Second, dockerWait: time.Hour}
+	x := &Runner{d: d, poll: 500 * time.Millisecond, settle: 10 * time.Second, dockerWait: time.Hour, minute: time.Minute}
 	actions.Register(r, actions.Def[StartIn, StartOut]{
 		Name: "adopt.start", Summary: "Adopt containers that already run on this server: stop them, copy their data into new volumes and make a ServerDock project of them. The old containers and their data are kept. Needs a signed-in admin, fresh two-factor confirmation and the new project's name typed.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true,
@@ -127,7 +128,8 @@ type adoption struct {
 	digest  string
 	limit   int
 	chosen  choices
-	old     []old // by position
+	old     []old           // by position
+	outage  context.Context // ends with the outage limit, from the first stop on
 }
 
 type old struct {
@@ -145,7 +147,10 @@ type old struct {
 	mounts          []oldMount
 }
 
-type oldMount struct{ target, kind, source, newName string }
+type oldMount struct {
+	target, kind, source, newName string
+	mode                          int // a single file's, as the plan was confirmed with it
+}
 
 // errNotOurs: the adoption is no longer this job's, or not in the state it left it.
 var errNotOurs = errors.New("the adoption was taken over: nothing more is touched")
@@ -157,19 +162,33 @@ func (x *Runner) adopt(ctx context.Context, actor actions.Actor, job int64) erro
 	}
 	err := a.run(ctx)
 	if err != nil && !errors.Is(err, errNotOurs) {
-		a.say(context.WithoutCancel(ctx), err)
+		if errors.Is(context.Cause(ctx), jobs.ErrShutdown) && a.Log != nil {
+			a.Log.Warn("ServerDock stops during an adoption: if it does not start again, the commands in this file bring the old app back", "file", byHandPath(a.Data, a.id))
+		}
+		a.say(context.WithoutCancel(ctx), a.why(ctx, err))
 	}
 	return err
 }
 
+// why is the reason a person reads. It looks at what ended the job's context, which the
+// error alone does not say: a cancel, a stop of ServerDock, the outage limit.
+func (a *adoption) why(ctx context.Context, err error) string {
+	var cancel jobs.CancelCause
+	switch cause := context.Cause(ctx); {
+	case errors.Is(cause, jobs.ErrShutdown):
+		return "ServerDock was stopped while the adoption ran"
+	case errors.As(cause, &cancel):
+		return cancel.Reason
+	case a.outage != nil && errors.Is(context.Cause(a.outage), context.DeadlineExceeded):
+		return fmt.Sprintf("the outage limit of %d minutes was reached", a.limit)
+	}
+	return err.Error()
+}
+
 // say writes why the adoption did not go on. No error of this job holds a value: values are
 // read only by adopt.start, and the agent's texts name places.
-func (a *adoption) say(ctx context.Context, cause error) {
-	text := agent.CleanText(cause.Error(), 500)
-	if errors.Is(cause, context.DeadlineExceeded) {
-		text = fmt.Sprintf("the outage limit of %d minutes was reached", a.limit)
-	}
-	if _, err := a.DB.W.ExecContext(ctx, `UPDATE adoptions SET reason = ? WHERE id = ? AND job_id = ?`, text, a.id, a.job); err != nil {
+func (a *adoption) say(ctx context.Context, text string) {
+	if _, err := a.DB.W.ExecContext(ctx, `UPDATE adoptions SET reason = ? WHERE id = ? AND job_id = ?`, agent.CleanText(text, 500), a.id, a.job); err != nil {
 		return // the job's error says it too
 	}
 }
@@ -300,10 +319,19 @@ func (a *adoption) again(ctx context.Context) ([]agentops.AdoptContainer, error)
 	if err != nil {
 		return nil, errors.New("Docker cannot be read")
 	}
+	// The disk may have filled since the plan; asked again while the old app runs.
+	if free, err := a.Free(ctx); err != nil {
+		return nil, errors.New("the free space on Docker's disk cannot be read: nothing was stopped")
+	} else if free < policy.MinFreeBytes {
+		return nil, fmt.Errorf("only %s are free on Docker's disk and %s must stay free: nothing was stopped", mib(free), mib(policy.MinFreeBytes))
+	}
 	ms := members(read.Containers, a.chosen.In)
 	for i := range ms {
 		if ms[i].c.ImageID != "" {
-			ms[i].image, _, _ = judgeImage(ctx, a.Deps, ms[i].c)
+			var why string
+			if ms[i].image, _, why = judgeImage(ctx, a.Deps, ms[i].c); why != "" {
+				return nil, fmt.Errorf("%s: %s: nothing was stopped", ms[i].c.Name, why)
+			}
 		}
 	}
 	if digest(a.project, a.limit, sel.leftID, ms) != a.digest {
@@ -316,6 +344,21 @@ func (a *adoption) run(ctx context.Context) error {
 	read, err := a.again(ctx)
 	if err != nil {
 		return err
+	}
+	// The modes of the single files, as the confirmed read has them.
+	for i := range a.old {
+		for _, c := range read {
+			if c.ID != a.old[i].ID {
+				continue
+			}
+			for k := range a.old[i].mounts {
+				for _, m := range c.Mounts {
+					if m.Target == a.old[i].mounts[k].target {
+						a.old[i].mounts[k].mode = m.FileMode
+					}
+				}
+			}
+		}
 	}
 	if err := a.to(ctx, jobs.AdoptionCreating); err != nil {
 		return err
@@ -357,6 +400,7 @@ func (a *adoption) run(ctx context.Context) error {
 	}
 	outage, done, err := a.stop(ctx)
 	defer done()
+	a.outage = outage
 	if err != nil {
 		return err
 	}
@@ -499,7 +543,7 @@ func (a *adoption) stop(ctx context.Context) (context.Context, context.CancelFun
 			if err := changed(res, err); err != nil {
 				return outage, done, err
 			}
-			outage, done = context.WithDeadline(ctx, now.Add(time.Duration(a.limit)*time.Minute))
+			outage, done = context.WithDeadline(ctx, now.Add(time.Duration(a.limit)*a.x.minute))
 			stopped = true
 		}
 		if err := outage.Err(); err != nil {
@@ -560,7 +604,7 @@ func (a *adoption) copy(ctx context.Context) error {
 				if err != nil {
 					return errors.Join(fmt.Errorf("the file at %s of %s cannot be read: %w", m.target, o.Name, err), ctx.Err())
 				}
-				files = append(files, policy.ConfigFile{Path: m.target, Mode: policy.DefaultFileMode, Content: string(data)})
+				files = append(files, policy.ConfigFile{Path: m.target, Mode: policy.KeptFileMode(m.mode), Content: string(data)})
 				targets = append(targets, m.target)
 				continue
 			}

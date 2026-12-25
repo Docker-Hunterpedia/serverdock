@@ -236,6 +236,10 @@ func ReturnWorkingTx(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	}
 	rows.Close()
 	for _, id := range ids {
+		// After a hard kill nobody could say why.
+		if _, err := tx.ExecContext(ctx, `UPDATE adoptions SET reason = COALESCE(reason, 'ServerDock was restarted') WHERE id = ? AND state != 'returning'`, id); err != nil {
+			return err
+		}
 		if _, err := ReturnTx(ctx, tx, id, Actor{}, now); err != nil {
 			return fmt.Errorf("jobs: returning adoption %d: %w", id, err)
 		}

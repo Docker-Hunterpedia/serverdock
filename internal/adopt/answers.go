@@ -2,6 +2,8 @@ package adopt
 
 import (
 	"fmt"
+	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -83,16 +85,18 @@ type answers struct {
 
 func newAnswers(in StartIn) (answers, error) {
 	a := answers{ticks: map[Tick]bool{}, noSecret: map[NoSecret]bool{}, moves: map[place]Move{}, vars: map[[2]string]string{}, web: map[string]int{}}
-	twice := actions.InvalidInput("an answer is given twice")
+	twice := func(format string, args ...any) error {
+		return actions.InvalidInput("an answer is given twice: %s", agent.CleanText(fmt.Sprintf(format, args...), 200))
+	}
 	for _, t := range in.Confirm {
 		if a.ticks[t] {
-			return a, twice
+			return a, twice("the confirmation of %s %s", t.Key, t.Target)
 		}
 		a.ticks[t] = true
 	}
 	for _, n := range in.NoSecret {
 		if a.noSecret[n] {
-			return a, twice
+			return a, twice("\"no secret\" for the %s", n.Field)
 		}
 		a.noSecret[n] = true
 	}
@@ -102,33 +106,49 @@ func newAnswers(in StartIn) (answers, error) {
 			p.part = *m.Part
 		}
 		if _, ok := a.moves[p]; ok {
-			return a, twice
+			return a, twice("the move of argument %d of the %s", m.Arg+1, m.Field)
 		}
 		a.moves[p] = m
 	}
 	for _, v := range in.Variables {
 		k := [2]string{v.Container, v.Name}
 		if _, ok := a.vars[k]; ok {
-			return a, twice
+			return a, twice("the choice for the variable %s", v.Name)
 		}
 		a.vars[k] = v.Choice
 	}
 	for _, w := range in.Web {
 		if _, ok := a.web[w.Container]; ok {
-			return a, twice
+			return a, twice("the web port %d", w.Port)
 		}
 		a.web[w.Container] = w.Port
 	}
 	return a, nil
 }
 
-// unused says whether an answer was to a question that nobody asked.
+// unused says whether an answer was to a question that nobody asked, and names one.
 func (a answers) unused() error {
-	if len(a.ticks)+len(a.noSecret)+len(a.moves)+len(a.vars)+len(a.web) > 0 {
-		return actions.InvalidInput("there is an answer to a question the plan does not ask (%d ticks, %d \"no secret\", %d moves, %d variables, %d ports)",
-			len(a.ticks), len(a.noSecret), len(a.moves), len(a.vars), len(a.web))
+	var left []string
+	for t := range a.ticks {
+		left = append(left, fmt.Sprintf("the confirmation of %s %s", t.Key, t.Target))
 	}
-	return nil
+	for n := range a.noSecret {
+		left = append(left, fmt.Sprintf("\"no secret\" for the %s", n.Field))
+	}
+	for p := range a.moves {
+		left = append(left, fmt.Sprintf("the move of argument %d of the %s", p.arg+1, p.field))
+	}
+	for k := range a.vars {
+		left = append(left, "the choice for the variable "+k[1])
+	}
+	for _, port := range a.web {
+		left = append(left, fmt.Sprintf("the web port %d", port))
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	slices.Sort(left)
+	return actions.InvalidInput("there is an answer to a question the plan does not ask: %s", agent.CleanText(left[0], 200))
 }
 
 // shellReplaceable: text, which stands at at in the shell line, means the same as "$NAME"
@@ -166,10 +186,15 @@ func asItIs(m member, svc compose.Service, project, instance string, host *docke
 			svc.Env = append(svc.Env, compose.EnvVar{Name: e.Name, Value: values[e.Name], Secret: !e.Short})
 		}
 	}
+	// Every hidden part will have to become a variable, so each counts as one here (S1).
+	hidden := map[string]bool{}
 	// A reference cannot follow a "$": "$$(" means a "$(" as it is.
 	check := func(field string, argv []string) []string {
 		for i, spans := range agentops.AdoptSpans(raw.Env, argv) {
 			for _, s := range spans {
+				if s.Variable == "" {
+					hidden[argv[i][s.From:s.To]] = true
+				}
 				if s.From > 0 && argv[i][s.From-1] == '$' {
 					refuse(field, fmt.Sprintf("argument %d has a $ right before a value or a secret, which cannot be stored: change it in the old container, then check again", i+1))
 				}
@@ -186,6 +211,11 @@ func asItIs(m member, svc compose.Service, project, instance string, host *docke
 	if h := c.Health; h != nil && !h.Disabled && svc.Healthcheck != nil && len(raw.Health) >= 2 {
 		hc := *svc.Healthcheck
 		if raw.Health[0] == "CMD-SHELL" {
+			for _, s := range agentops.AdoptSpans(raw.Env, raw.Health[1:])[0] {
+				if s.Variable == "" {
+					hidden[raw.Health[1][s.From:s.To]] = true
+				}
+			}
 			line := raw.Health[1]
 			hc.Shell, hc.Command = line, nil
 			for _, s := range agentops.AdoptSpans(raw.Env, raw.Health[1:])[0] {
@@ -199,6 +229,26 @@ func asItIs(m member, svc compose.Service, project, instance string, host *docke
 		}
 		svc.Healthcheck = &hc
 	}
+	n := 0
+	for _, text := range slices.Sorted(maps.Keys(hidden)) {
+		name := ""
+		for taken := true; taken; {
+			n++
+			name = fmt.Sprintf("MOVED_PART_%d", n)
+			_, taken = values[name]
+		}
+		svc.Env = append(svc.Env, compose.EnvVar{Name: name, Value: text, Secret: len(text) >= policy.MinSecretLen})
+	}
+	for _, f := range raw.Files {
+		if f.Refused != "" {
+			refuse("volumes "+f.Target, f.Refused)
+		}
+	}
+	for _, m := range c.Mounts {
+		if m.Kind == agentops.AdoptFile && m.FileMode&0o111 != 0 && runs(raw, svc.Healthcheck != nil, m.Target) {
+			refuse("volumes "+m.Target, fmt.Sprintf("the app runs %s, and a file that ServerDock mounts cannot be run: put the script into the image, or start it through its interpreter, like [\"sh\", \"%s\"], then check again", m.Target, m.Target))
+		}
+	}
 	files, unread := rawFiles(c)
 	for _, target := range unread {
 		refuse("volumes "+target, "the file cannot be read")
@@ -209,6 +259,33 @@ func asItIs(m member, svc compose.Service, project, instance string, host *docke
 		}
 	}
 	return out
+}
+
+// pathDirs are where a program that is named without a slash is looked for.
+var pathDirs = []string{"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"}
+
+// runs says whether the file at target is what the container runs: its entrypoint, its
+// command's first word or its health check's program (M2).
+func runs(raw *agentops.AdoptRaw, health bool, target string) bool {
+	var programs []string
+	for _, argv := range [][]string{raw.Entrypoint, raw.Command} {
+		if len(argv) > 0 {
+			programs = append(programs, argv[0])
+		}
+	}
+	if health && len(raw.Health) >= 2 {
+		if first := strings.Fields(raw.Health[1]); raw.Health[0] == "CMD-SHELL" && len(first) > 0 {
+			programs = append(programs, first[0])
+		} else {
+			programs = append(programs, raw.Health[1])
+		}
+	}
+	return slices.ContainsFunc(programs, func(p string) bool {
+		if strings.Contains(p, "/") {
+			return path.Clean(p) == target
+		}
+		return p == path.Base(target) && slices.Contains(pathDirs, path.Dir(target))
+	})
 }
 
 // rawFiles are the config files the single mounted files would become. One that was not read
@@ -222,6 +299,9 @@ func rawFiles(c agentops.AdoptContainer) (files []policy.ConfigFile, unread []st
 		if c.Raw != nil {
 			i = slices.IndexFunc(c.Raw.Files, func(f agentops.AdoptRawFile) bool { return f.Target == m.Target })
 		}
+		if i >= 0 && c.Raw.Files[i].Refused != "" {
+			continue // said with its own reason
+		}
 		if i < 0 || c.Raw.Files[i].Unreadable {
 			unread = append(unread, m.Target)
 			continue
@@ -230,7 +310,7 @@ func rawFiles(c agentops.AdoptContainer) (files []policy.ConfigFile, unread []st
 		if c.Raw.Files[i].Data == nil && m.FileBytes > 0 {
 			content = strings.Repeat("x", int(min(m.FileBytes, policy.MaxFileBytes+1)))
 		}
-		files = append(files, policy.ConfigFile{Path: m.Target, Mode: policy.DefaultFileMode, Content: content})
+		files = append(files, policy.ConfigFile{Path: m.Target, Mode: policy.KeptFileMode(m.FileMode), Content: content})
 	}
 	return files, unread
 }
@@ -245,7 +325,7 @@ func (a answers) apply(ps PlanService, c agentops.AdoptContainer, svc *compose.S
 	for _, d := range ps.Confirm {
 		t := Tick{c.ID, d.Key, d.Target}
 		if !a.ticks[t] {
-			return actions.InvalidInput("%s: %s %s is not confirmed", ps.Name, d.Key, d.Target)
+			return actions.InvalidInput("%s: this is not confirmed yet: %s", ps.Name, strings.TrimSpace(d.Text+" "+d.Target))
 		}
 		delete(a.ticks, t)
 	}
@@ -421,8 +501,9 @@ func (a answers) apply(ps PlanService, c agentops.AdoptContainer, svc *compose.S
 			return err
 		}
 	}
-	if h := c.Health; h != nil && !h.Disabled {
-		if svc.Healthcheck == nil || len(raw.Health) < 2 {
+	// One the reader left out (M3) is not set, and nothing is asked about it.
+	if h := c.Health; h != nil && !h.Disabled && svc.Healthcheck != nil {
+		if len(raw.Health) < 2 {
 			return fmt.Errorf("%s: its health check was not read", ps.Name)
 		}
 		check := *svc.Healthcheck

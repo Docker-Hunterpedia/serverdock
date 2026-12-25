@@ -322,7 +322,7 @@ func (d *adoptDocker) serve(t *testing.T) *dockerapi.Client {
 			w.Header().Set("API-Version", "1.47")
 			return
 		}
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead { // HEAD: what a path is
 			t.Errorf("adopt_read sent %s %s: it only reads", r.Method, p)
 		}
 		parts := strings.Split(strings.Trim(p, "/"), "/")

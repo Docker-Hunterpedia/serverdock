@@ -470,7 +470,7 @@ Built last. No other track waits for it.
 | **Changed on the old containers** | Stopped, and the restart policy set to `no` |
 | **Never** | Removed, renamed or edited in any other way. **ServerDock has no code path that deletes an old container, volume, folder, image or network during an adoption** |
 
-ADR 0025 says that values are never read. A new ADR amends it for `adopt.start` only.
+ADR 0025 says that values are never read. A new ADR amends it for adoption only (`adopt.plan` and `adopt.start`).
 
 **Why a copy:** on the old volume ServerDock would run on data that it does not own, and "go back" would hand the old app data that the new one had changed. The price is disk space and an outage as long as the copy. Both are on the page before anyone confirms.
 

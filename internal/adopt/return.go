@@ -38,13 +38,27 @@ func (x *Runner) giveBack(ctx context.Context, j jobs.Job) error {
 	}
 	err = a.giveBack(ctx, chosen)
 	if err != nil && !errors.Is(err, errNotOurs) {
-		a.say(context.WithoutCancel(ctx), err)
+		a.sayWayBack(context.WithoutCancel(ctx), err.Error())
 		if j.Attempt >= j.MaxAttempts && a.Alert != nil {
 			a.Alert(a.project, "The old app of "+a.source+" could not be brought back: "+agent.CleanText(err.Error(), 300)+
 				". Open its adoption; the commands that start it by hand are in DATA/adoptions.")
 		}
 	}
 	return err
+}
+
+// wayBack starts what is added to the reason when the way back fails: why the adoption did
+// not go on stays in front of it, and a later try replaces what the earlier one said.
+const wayBack = " | the way back: "
+
+// firstReason is the reason without what a try of the way back added.
+const firstReason = `CASE WHEN instr(reason, '` + wayBack + `') > 0 THEN substr(reason, 1, instr(reason, '` + wayBack + `') - 1) ELSE reason END`
+
+func (a *adoption) sayWayBack(ctx context.Context, text string) {
+	if _, err := a.DB.W.ExecContext(ctx, `UPDATE adoptions SET reason = concat_ws('`+wayBack+`', `+firstReason+`, ?) WHERE id = ? AND job_id = ?`,
+		agent.CleanText(text, 500), a.id, a.job); err != nil {
+		return // the job's error says it too
+	}
 }
 
 // returnActor is who the audit rows name: the person who asked, else the system.
@@ -86,7 +100,7 @@ func (a *adoption) giveBack(ctx context.Context, chosen string) error {
 		return errors.New(strings.Join(failed, "; "))
 	}
 	reason := strings.Join(left, "; ")
-	res, err := a.DB.W.ExecContext(ctx, `UPDATE adoptions SET state = 'returned', step_job_id = NULL, finished_at = ?, reason = nullif(?, '') WHERE id = ? AND job_id = ? AND state = ?`,
+	res, err := a.DB.W.ExecContext(ctx, `UPDATE adoptions SET state = 'returned', step_job_id = NULL, finished_at = ?, reason = nullif(concat_ws('; ', `+firstReason+`, nullif(?, '')), '') WHERE id = ? AND job_id = ? AND state = ?`,
 		jobs.FormatTime(time.Now()), agent.CleanText(reason, 500), a.id, a.job, a.state)
 	if err := changed(res, err); err != nil {
 		return err

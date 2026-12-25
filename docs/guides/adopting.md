@@ -8,6 +8,7 @@ This version has no screen for it yet. The actions are `adopt.plan`, `adopt.star
 
 - Run `adopt.plan`. It changes nothing and lists what would be taken over, what is refused and why, and what you have to confirm.
 - The app is down from the first stop until the new one runs.
+- A single mounted file that the app runs (its entrypoint, its command or its health check) is refused, because ServerDock mounts files that cannot be run: put the script into the image, or start it through its interpreter, like `["sh", "/entrypoint.sh"]`.
 - A single mounted file inside another mounted folder or volume is refused: put the file into that folder or volume itself, remove the file's mount, and check again.
 
 ## Passwords in commands
@@ -18,4 +19,5 @@ ServerDock keeps a command readable, as for every app. If one of these arguments
 
 - **Go back** (`adopt.go_back`) stops the new app and starts the old containers again. They continue with their data as it was when they were stopped. What was written since then stays in the new volumes.
 - **Finish** (`adopt.close`) ends the record and deletes nothing. Removing the old containers is up to you.
+- If ServerDock is stopped during an adoption and does not start again, nobody starts the old app by itself: use the commands below.
 - If an adoption needs attention, the commands that start the old app by hand are in `adoptions/` in ServerDock's data directory. `serverdock state restore` prints them too.

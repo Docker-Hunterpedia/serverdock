@@ -51,7 +51,7 @@ func TestAdoptReadGivesSingleFilesWithTheValues(t *testing.T) {
 		big.Mounts = append(big.Mounts, AdoptMount{Target: "/etc/a.conf", Kind: AdoptFile, FileBytes: n})
 	}
 	// The large one; one that still fits; one past the total.
-	got := a.rawFiles(context.Background(), big)
+	got := a.rawFiles(context.Background(), big, "")
 	if got[0].Data != nil || got[0].Unreadable || got[1].Data == nil || got[2].Data != nil {
 		t.Errorf("read past the limits: %v %v %v", got[0].Data != nil, got[1].Data != nil, got[2].Data != nil)
 	}

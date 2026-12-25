@@ -656,7 +656,7 @@ func TestPlanWhatIsToTickAndWhatIsHidden(t *testing.T) {
 	for _, d := range web.Confirm {
 		keys = append(keys, d.Key+" "+d.Target)
 	}
-	if !out.Ready || !slices.Equal(keys, []string{"read_by /srv", "sharing_unchecked /srv", "host_time "}) {
+	if !out.Ready || !slices.Equal(keys, []string{"read_by /srv", "sharing_unchecked /srv", "file_writes /etc/web.conf", "host_time "}) {
 		t.Fatalf("%v %v %s", out.Ready, keys, reasons(out))
 	}
 	var notes []string

@@ -105,7 +105,7 @@ func queue(ctx context.Context, d Deps, actor actions.Actor, in StartIn) (StartO
 		return out, changed
 	}
 	if !p.Ready {
-		return out, actions.InvalidInput("the plan refuses something or a name is missing: see adopt.plan")
+		return out, actions.InvalidInput("the plan refuses something or a name is missing: read the plan again")
 	}
 	limit := in.LimitMin
 	if limit == 0 {

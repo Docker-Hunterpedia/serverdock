@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -149,6 +150,41 @@ func adoptCode(err error) string {
 		return oe.Code
 	}
 	return ""
+}
+
+// A config file cannot go through a link of the image, and a user with a name cannot be given
+// a file only the owner reads: both are said by the dry run, about the old container.
+func TestIntegrationAdoptSingleFileRules(t *testing.T) {
+	r := newAdoptReal(t)
+	base := folderBase(t)
+	var confs [3]string // one each: two mounts of one file are refused for themselves
+	for i := range confs {
+		confs[i] = filepath.Join(base, strconv.Itoa(i))
+		if err := os.WriteFile(confs[i], []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref := r.old("sd-44d-ops-links", "--user", "nobody", "-v", confs[0]+":/var/run/app.conf", "-v", confs[1]+":/etc/ssl/cert.pem", "-v", confs[2]+":/etc/app.conf", "alpine", "sleep", "600")
+	read := adoptCaller(AdoptHandlers(AdoptDeps{Docker: r.h.Docker, Folder: func(p string) (string, error) { return p, nil }}))
+	res, err := NewClient(read).AdoptReadValues(context.Background(), []AdoptRef{ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := res.Containers[0]
+	got := map[string]string{}
+	for _, f := range c.Raw.Files {
+		got[f.Target] = f.Refused
+	}
+	for target, want := range map[string]string{"/var/run/app.conf": "/var/run is a symbolic link", "/etc/ssl/cert.pem": "/etc/ssl/cert.pem is a symbolic link", "/etc/app.conf": "a name and not a number"} {
+		if !strings.Contains(got[target], want) {
+			t.Errorf("%s: %q", target, got[target])
+		}
+	}
+	for _, m := range c.Mounts {
+		if m.FileMode != 0o600 {
+			t.Errorf("%s: mode %04o", m.Target, m.FileMode)
+		}
+	}
 }
 
 func TestIntegrationAdoptCopy(t *testing.T) {

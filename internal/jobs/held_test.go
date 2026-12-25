@@ -190,6 +190,23 @@ func TestAdoptEndingAlwaysQueuesAReturn(t *testing.T) {
 	}
 }
 
+// After a hard kill the adoption has no reason: the next start writes one, and keeps one
+// that is there.
+func TestReturnWorkingSaysTheRestart(t *testing.T) {
+	ctx := context.Background()
+	for had, want := range map[string]string{"": "ServerDock was restarted", "boom": "boom"} {
+		r := newAdoption(t, AdoptionCopying)
+		r.exec(t, `UPDATE adoptions SET reason = nullif(?, '')`, had)
+		if err := r.st.WriteTx(ctx, func(tx *sql.Tx) error { return ReturnWorkingTx(ctx, tx, time.Now()) }); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := r.st.R.QueryRow(`SELECT reason FROM adoptions`).Scan(&got); err != nil || got != want {
+			t.Errorf("%q: %q %v", had, got, err)
+		}
+	}
+}
+
 // A return cancels the queued deploys of every service of the adoption and flags the running.
 func TestAReturnWhileDeploysAreUnderWay(t *testing.T) {
 	r := newAdoption(t, AdoptionQueued)

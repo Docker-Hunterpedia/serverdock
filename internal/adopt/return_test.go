@@ -295,3 +295,26 @@ func TestAdoptGoBackAndClose(t *testing.T) {
 		t.Errorf("%v, %s", err, g.state())
 	}
 }
+
+// Why the adoption did not go on stays in front of what a try of the way back adds, and a
+// later try replaces that.
+func TestAdoptReturnKeepsTheFirstReason(t *testing.T) {
+	g, j := returned(t)
+	g.exec(`UPDATE adoptions SET reason = 'the copy failed'`)
+	for _, text := range []string{"first", "second"} {
+		g.apps.clear = errors.New(text)
+		if err := g.run.Run(context.Background(), j); err == nil {
+			t.Fatal("went on")
+		}
+		if got := g.text(`SELECT reason FROM adoptions`); !strings.HasPrefix(got, "the copy failed | the way back: ") || !strings.Contains(got, text) || strings.Count(got, "the way back") != 1 {
+			t.Errorf("after %s: %q", text, got)
+		}
+	}
+	g.apps.clear = nil
+	if err := g.run.Run(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.text(`SELECT state, reason FROM adoptions`); got != "returned|the copy failed" {
+		t.Errorf("%q", got)
+	}
+}

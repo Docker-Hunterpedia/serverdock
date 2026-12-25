@@ -1006,7 +1006,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	templateDeps := templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS,
 		Password: opsClient.AppPassword, Background: templateWork}
 	templateDeployed := templates.Register(reg, templateDeps)
-	adoptDeps := adopt.Deps{DB: st, Ops: opsClient, Policy: cfg.policyOptions(), Auth: registries.ForPull, Instance: installID, Host: engine,
+	adoptDeps := adopt.Deps{DB: st, Log: log, Ops: opsClient, Policy: cfg.policyOptions(), Auth: registries.ForPull, Instance: installID, Host: engine,
 		Free: func(ctx context.Context) (uint64, error) {
 			dir, err := docker.DataRoot(ctx)
 			if err != nil {

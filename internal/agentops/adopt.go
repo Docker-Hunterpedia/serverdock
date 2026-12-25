@@ -54,7 +54,8 @@ type AdoptRef struct {
 type AdoptReadArgs struct {
 	Containers []AdoptRef `json:"containers"`
 	// Values also returns the variables' values and the commands as they are (AdoptRaw).
-	// Only adopt.start asks, which seals the values at once.
+	// Only adopt.plan and adopt.start ask: the plan keeps the values in memory, the start
+	// seals them at once.
 	Values bool `json:"values,omitempty"`
 }
 
@@ -81,6 +82,8 @@ type AdoptRawFile struct {
 	Target     string `json:"target"`
 	Data       []byte `json:"data,omitempty"`
 	Unreadable bool   `json:"unreadable,omitempty"`
+	// Refused is why a deploy would not put a config file at this path.
+	Refused string `json:"refused,omitempty"`
 }
 
 // String keeps a value out of anything that prints the struct.
@@ -130,6 +133,7 @@ type AdoptMount struct {
 	ReadOnly   bool     `json:"read_only,omitempty"`
 	Anonymous  bool     `json:"anonymous,omitempty"`
 	FileBytes  int64    `json:"file_bytes,omitempty"`
+	FileMode   int      `json:"file_mode,omitempty"`   // a single file's permission bits
 	SharedWith []string `json:"shared_with,omitempty"` // refused: they change the data, or hold the same
 	// ReadBy are containers outside the request that read a folder above this one.
 	ReadBy []string `json:"read_by,omitempty"`
@@ -354,7 +358,7 @@ func (a *adopter) one(ctx context.Context, r AdoptRef, def dockerapi.AdoptDefaul
 		return AdoptContainer{}, err
 	}
 	if c.Raw != nil {
-		c.Raw.Files = a.rawFiles(ctx, c)
+		c.Raw.Files = a.rawFiles(ctx, c, str(in.Config["User"]))
 	}
 	c.Newcomers = newcomers(sh.peers, c, chosen)
 	paths, more, err := a.Docker.AdoptChanges(ctx, r.ID)
@@ -388,7 +392,7 @@ func rawOf(in inspected, c AdoptContainer) *AdoptRaw {
 
 // rawFiles reads the single mounted files, so that the dry run can hold them to the rules of
 // config files before anything stops.
-func (a *adopter) rawFiles(ctx context.Context, c AdoptContainer) []AdoptRawFile {
+func (a *adopter) rawFiles(ctx context.Context, c AdoptContainer, user string) []AdoptRawFile {
 	var out []AdoptRawFile
 	total := int64(0)
 	for _, m := range c.Mounts {
@@ -396,6 +400,22 @@ func (a *adopter) rawFiles(ctx context.Context, c AdoptContainer) []AdoptRawFile
 			continue
 		}
 		f := AdoptRawFile{Target: m.Target}
+		// The rules of files_put, asked of the old container while it can still be changed.
+		_, _, err := fileParents(ctx, a.Docker, c.ID, m.Target)
+		if err == nil {
+			if _, _, err = fileOwner(user, m.Target, policy.KeptFileMode(m.FileMode)); err != nil {
+				err = opErr(agent.CodePolicy, "%v. Make the file readable for everybody on this server (chmod a+r), then check again", err)
+			}
+		}
+		if oe := new(*agent.OpError); errors.As(err, oe) {
+			f.Refused = (*oe).Msg
+			out = append(out, f)
+			continue
+		} else if err != nil {
+			f.Unreadable = true
+			out = append(out, f)
+			continue
+		}
 		if total += m.FileBytes; m.FileBytes <= AdoptMaxFile && total <= policy.MaxFilesBytes && len(out) < policy.MaxFiles {
 			rctx, cancel := context.WithTimeout(ctx, readStall)
 			body, _, err := a.Docker.ArchiveGetStat(rctx, c.ID, m.Target)
@@ -1317,7 +1337,7 @@ func (a *adopter) mounts(ctx context.Context, c *AdoptContainer, in inspected, s
 			case err != nil:
 				out.Refused = "the path cannot be read"
 			case st.Mode().IsRegular():
-				out.Kind, out.FileBytes = AdoptFile, st.Size()
+				out.Kind, out.FileBytes, out.FileMode = AdoptFile, st.Size(), int(st.Mode().Perm())
 				if st.Size() > AdoptMaxFile {
 					out.Refused = fmt.Sprintf("a single mounted file may be at most %d KiB", AdoptMaxFile>>10)
 				}

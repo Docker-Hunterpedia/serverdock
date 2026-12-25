@@ -33,6 +33,8 @@ type world struct {
 	on func(ctx context.Context, call string) error
 	// stopped numbers the stops, so that each gets a StartedAt of its own.
 	restarts int
+	// unreadable: the agent could not read the single files.
+	unreadable bool
 }
 
 // Markers stand for secrets: none may be seen outside a sealed column.
@@ -73,6 +75,9 @@ func (w *world) AdoptReadValues(ctx context.Context, refs []agentops.AdoptRef) (
 	for i := range r.Containers {
 		raw := w.raw[r.Containers[i].ID]
 		raw.Files = w.fakeOps.rawFiles(r.Containers[i])
+		for k := range raw.Files {
+			raw.Files[k].Unreadable = w.unreadable
+		}
 		r.Containers[i].Raw = &raw
 	}
 	return r, err
@@ -183,6 +188,10 @@ func newStarter(t *testing.T) *starter {
 		Box:  box, Jobs: g.jobs, Refresh: sameActor{}, Instance: strings.Repeat("a", 32), Data: g.data, Host: fakeHost{}, Audit: al}
 	g.register()
 	return g
+}
+
+func (g *starter) slogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(g.logs, nil))
 }
 
 func (g *starter) register() {
@@ -641,14 +650,16 @@ func TestAdoptRunEndsOnItsOutageLimit(t *testing.T) {
 	g := newStarter(t)
 	g.queued()
 	j := g.job()
+	g.run.minute = 30 * time.Millisecond // 30 "minutes" are 900 ms
 	g.w.on = func(ctx context.Context, call string) error {
 		if strings.HasPrefix(call, "stop") || strings.HasPrefix(call, "copy") {
-			if dl, ok := ctx.Deadline(); strings.HasPrefix(call, "copy") && (!ok || time.Until(dl) > 30*time.Minute || time.Until(dl) < 29*time.Minute) {
+			if dl, ok := ctx.Deadline(); strings.HasPrefix(call, "copy") && (!ok || time.Until(dl) > 30*g.run.minute) {
 				t.Errorf("the copy has no outage limit: %v %v", dl, ok)
 			}
 		}
 		if strings.HasPrefix(call, "copy") {
-			return context.DeadlineExceeded
+			<-ctx.Done() // the real limit ends it
+			return ctx.Err()
 		}
 		return nil
 	}

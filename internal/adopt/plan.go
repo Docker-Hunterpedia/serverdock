@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,7 +31,7 @@ type Ops interface {
 	VolumeRemove(ctx context.Context, name string, service int64) error
 	Inventory(ctx context.Context) (agentops.InventoryResult, error)
 	AdoptRead(ctx context.Context, refs []agentops.AdoptRef) (agentops.AdoptReadResult, error)
-	// AdoptReadValues is asked by adopt.start only.
+	// AdoptReadValues is asked by adopt.plan and adopt.start only.
 	AdoptReadValues(ctx context.Context, refs []agentops.AdoptRef) (agentops.AdoptReadResult, error)
 	VolumeCreateNew(ctx context.Context, name string, service int64) error
 	AdoptPolicy(ctx context.Context, a agentops.AdoptPolicyArgs) error
@@ -44,6 +45,8 @@ type Ops interface {
 
 // Deps is what the adoption actions need.
 type Deps struct {
+	// Log gets the one line at a stop of ServerDock during an adoption; nil: nothing.
+	Log    *slog.Logger
 	DB     *store.Store
 	Ops    Ops
 	Policy policy.Options
@@ -676,6 +679,14 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 					}
 				}
 			}
+			if mt.Kind == agentops.AdoptFile && mt.Refused == "" {
+				if mt.FileMode&0o111 != 0 {
+					s.Confirm = append(s.Confirm, PlanDrop{Key: "file_mode", Target: mt.Target, Text: fmt.Sprintf("The new container gets %s as a file that cannot be run", mt.Target)})
+				}
+				if !mt.ReadOnly {
+					s.Confirm = append(s.Confirm, PlanDrop{Key: "file_writes", Target: mt.Target, Text: fmt.Sprintf("What the app writes into %s is lost at the next deploy", mt.Target)})
+				}
+			}
 			if len(mt.ReadBy) > 0 {
 				s.Confirm = append(s.Confirm, PlanDrop{Key: "read_by", Target: mt.Target, Names: mt.ReadBy, Text: readByText})
 			}
@@ -764,6 +775,13 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 					continue
 				}
 				services[j].MemoryMB, services[j].CPUsMilli = svc.MemoryMB, svc.CPUsMilli
+				// A check the reader left out is not set, so nothing is asked about it (M3).
+				if svc.Healthcheck == nil {
+					services[j].Commands = slices.DeleteFunc(services[j].Commands, func(c PlanCommand) bool { return c.Field == "healthcheck" })
+					services[j].Notes = slices.DeleteFunc(services[j].Notes, func(f Finding) bool {
+						return f.Field == "healthcheck" && (f.Reason == commandReadable || strings.Contains(f.Reason, "looks like a secret"))
+					})
+				}
 				for k := range services[j].Mounts {
 					for _, v := range svc.Volumes {
 						if v.Target == services[j].Mounts[k].Target {
@@ -794,13 +812,17 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 			out.ByHand = append(out.ByHand, byHand(ms[i].c)...)
 		}
 	}
-	if down.CopyBytes > 0 {
+	if down.CopyBytes > 0 || down.SizeUnknown {
 		free, err := d.Free(ctx)
+		atLeast := ""
+		if down.SizeUnknown {
+			atLeast = "at least "
+		}
 		switch {
 		case err != nil:
 			out.Refused, out.Ready = append(out.Refused, Finding{"space", "the free space on Docker's disk cannot be read"}), false
 		case uint64(down.CopyBytes)+policy.MinFreeBytes > free:
-			out.Refused, out.Ready = append(out.Refused, Finding{"space", fmt.Sprintf("the copy needs %s and %s must stay free, but only %s are", mib(uint64(down.CopyBytes)), mib(policy.MinFreeBytes), mib(free))}), false
+			out.Refused, out.Ready = append(out.Refused, Finding{"space", fmt.Sprintf("the copy needs %s%s and %s must stay free, but only %s are", atLeast, mib(uint64(down.CopyBytes)), mib(policy.MinFreeBytes), mib(free))}), false
 		}
 	}
 	down.Text = fmt.Sprintf("The app is down from the first stop until the new one runs, at most %d minutes; after that it goes back by itself. Data of known size to copy: at least %s.", down.LimitMin, mib(uint64(down.CopyBytes)))
