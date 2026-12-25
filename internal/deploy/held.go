@@ -50,6 +50,8 @@ var heldRules = map[string]heldRef{
 
 	"services.promote": heldNone, // "from" and "to" are services
 
+	"terminal.end": heldNone, // it names a terminal; terminal.open names its app in "service"
+
 	// The server, the panel, accounts and settings: no app.
 	"access.confirm": heldNone, "access.disable": heldNone, "access.set": heldNone, "access.set_hooks": heldNone,
 	"acme.set": heldNone, "attention.dismiss": heldNone,
