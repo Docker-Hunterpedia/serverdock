@@ -74,7 +74,7 @@ func (in SiteCertInstallIn) Validate() error {
 
 // SiteCertOut is the certificate of a domain that was made on its server.
 type SiteCertOut struct {
-	State       string `json:"state" doc:"requested, installed or failed"`
+	State       string `json:"state" doc:"requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it"`
 	Installed   bool   `json:"installed,omitempty" doc:"the server holds a certificate for this name"`
 	NotAfter    string `json:"not_after,omitempty" doc:"when the installed one ends"`
 	Reason      string `json:"reason,omitempty" doc:"why the last one was not installed"`
@@ -277,20 +277,49 @@ func (d *svcDeps) siteInstall(ctx context.Context, in SiteCertInstallIn) (Domain
 	if server != "" {
 		ctx = withDomainServer(ctx, server)
 	}
-	applied, notice, err := d.applyDomainChange(ctx, func() error {
-		return d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error { return d.DomainStore.UseSiteCertTx(ctx, tx, cur, server, chain) })
-	}, "")
-	if err != nil {
-		return none, mapDomainErr(err)
+	// The server holds it now: record that first, so that the next update of its proxy sends it
+	// even when the one below does not happen.
+	if err := d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error { return d.DomainStore.UseSiteCertTx(ctx, tx, cur, server, chain) }); err != nil {
+		return none, actions.Unavailable(siteNotInUse + " ServerDock could not record it. Install the same chain again.")
 	}
 	d.resolveAlert("cert_expiring:" + cur.Name)
 	d.resolveIfUnused(ctx, cur.CertificateID)
-	if !applied && notice == "" {
-		notice = "Installed on the server, but its proxy was not updated yet. ServerDock tries again."
+	applied, notice, err := d.applyDomainChange(ctx, func() error { return nil }, "")
+	if err != nil {
+		applied, notice = false, agent.CleanText(err.Error(), 200)
+	}
+	if !applied {
+		if notice != "" {
+			notice = " " + notice
+		}
+		notice = siteNotInUse + notice + " ServerDock sends it at the next update of the proxy; installing the same chain again tries now."
 	}
 	out, err := d.oneDomainOut(ctx, cur.Name)
 	return DomainChangeOut{Domain: out, Applied: applied, Notice: notice}, err
 }
+
+// siteCertProblem says why a domain's certificate, which its server holds, is not in use:
+// "" when it is, and while the server is away, which cannot be known.
+func (d *svcDeps) siteCertProblem(ctx context.Context, server string, listed bool) (state, reason string) {
+	if server != "" {
+		if d.Gate == nil || d.Servers == nil {
+			return "", ""
+		}
+		err := d.Gate.Check(ctx, RemoteServer(server), agent.CapSiteCerts)
+		if errors.Is(err, ErrAgentTooOld) {
+			return "not_served", "The agent on " + agent.CleanText(server, 64) + " cannot serve this certificate, so the name is left out of its routes. Upgrade the agent on the Servers page (it needs its proxy on)."
+		}
+		if err != nil {
+			return "", ""
+		}
+	}
+	if listed {
+		return "", ""
+	}
+	return "waiting", siteNotInUse + " ServerDock sends it at the next update of the proxy; installing the same chain again tries now."
+}
+
+const siteNotInUse = "The certificate is on the server, but it is not in use yet."
 
 // siteCertOut is the row of a domain, for the pages; nil with none.
 func (d *svcDeps) siteCertOut(ctx context.Context, name string) (*SiteCertOut, error) {

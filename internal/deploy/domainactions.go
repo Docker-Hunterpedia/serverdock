@@ -525,6 +525,16 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			o.Challenge = r.Challenge
 		}
 		s := domains.Derive(f)
+		// A certificate made on its server is not called installed while that server does not
+		// serve it (plan 0046 D).
+		siteState, siteProblem := "", ""
+		if f.Upload && r.CertificateID == 0 && o.SiteCertificate != nil && o.SiteCertificate.Installed {
+			siteState, siteProblem = d.siteCertProblem(ctx, server, stat.Uploaded[r.Name])
+		}
+		if siteState != "" {
+			o.SiteCertificate.State, o.SiteCertificate.Reason = siteState, siteProblem
+			s = domains.State{Kind: domains.StateNeedsAction, Code: "site_cert_" + siteState}
+		}
 		if r.RouteError != "" { // the proxy leaves the name out, whatever its certificate says
 			s = domains.State{Kind: domains.StateNeedsAction, Code: "route_error"}
 		}
@@ -549,6 +559,9 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		}
 		if r.RouteError != "" {
 			o.Message = &domains.Message{Code: s.Code, Heading: "▲ Left out of the proxy", Happened: r.RouteError}
+		}
+		if siteState != "" && r.RouteError == "" {
+			o.Message = &domains.Message{Code: s.Code, Heading: "▲ Certificate not in use", Happened: siteProblem}
 		}
 		if domains.IsWildcard(r.Name) {
 			if err := d.DomainStore.DB.R.QueryRowContext(ctx, `SELECT COUNT(*) FROM domains WHERE served_by_id = ?`, r.ID).Scan(&o.Serves); err != nil {

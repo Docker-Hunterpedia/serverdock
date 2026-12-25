@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -258,5 +259,83 @@ func TestSiteCertificateOnThisServer(t *testing.T) {
 	}
 	if _, err := g.invoke(g.user(false), "certificates.site_request", m{"name": host}); err == nil {
 		t.Fatal("no second factor was asked for")
+	}
+}
+
+// The server takes the certificate and its proxy update then fails: the answer and the page
+// say it is not in use, and the next update sends it without anyone doing anything.
+func TestSiteCertificateInstalledButNotApplied(t *testing.T) {
+	g := newRemoteDomRig(t)
+	sites := proxy.OpenSiteCerts(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	g.box.extra = siteAgentOps(sites)
+	var fail atomic.Bool
+	apply := g.box.handlers()[agent.OpProxyApply]
+	g.box.extra[agent.OpProxyApply] = func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+		if fail.Load() {
+			return nil, &agent.OpError{Code: agent.CodeConflict, Msg: "the proxy is busy"}
+		}
+		return apply(ctx, raw, out)
+	}
+	g.box.caps = []string{agent.CapDeploy, agent.CapProxy, agent.CapSiteCerts}
+	g.start(t, "web1")
+	const host = "app.example.org"
+	if _, err := g.call("domains.add", m{"service": "shop/api", "name": host}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := g.call("certificates.site_request", m{"name": host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail.Store(true)
+	out, err = g.call("certificates.site_install", m{"name": host, "chain_pem": signSite(t, out.(SiteCertRequestOut).CSR, time.Now(), nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := out.(DomainChangeOut)
+	if got.Applied || !strings.HasPrefix(got.Notice, siteNotInUse) || !strings.Contains(got.Notice, "same chain again") {
+		t.Fatalf("%v %q", got.Applied, got.Notice)
+	}
+	if sc := got.Domain.SiteCertificate; sc == nil || sc.State != "waiting" || got.Domain.State == "secure" || got.Domain.Message == nil {
+		t.Fatalf("the page reads as if it were in use, or as if nothing had happened: %+v %+v", got.Domain, sc)
+	}
+	// The next update of that server's proxy, for any reason, sends it.
+	fail.Store(false)
+	if _, err := g.call("domains.add", m{"service": "shop/api", "name": "second.example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(lastUploaded(g), host) {
+		t.Fatal("the next update did not send it", lastUploaded(g))
+	}
+	list, err := g.call("domains.list", m{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range list.(DomainsOut).Domains {
+		if d.Name == host && (d.SiteCertificate.State != "installed" || d.State != "secure") {
+			t.Fatalf("%+v %+v", d, d.SiteCertificate)
+		}
+	}
+}
+
+// An agent that was rolled back cannot serve it: the page says that, not "installed".
+func TestSiteCertificateOnARolledBackAgent(t *testing.T) {
+	g := newRemoteDomRig(t)
+	g.start(t, "web1") // proxy, no site_certs/1
+	const host = "app.example.org"
+	if _, err := g.call("domains.add", m{"service": "shop/api", "name": host}); err != nil {
+		t.Fatal(err)
+	}
+	// What an earlier, newer agent left.
+	mustExec(t, g.DB, `UPDATE domains SET cert_source = 'upload', test_certs = 0, acme_started_at = NULL WHERE name = 'app.example.org'`)
+	mustExec(t, g.DB, `INSERT INTO site_certificates(domain_id, server_name, source, state, chain_pem, sha256, not_after, requested_at)
+		SELECT id, 'web1', 'own', 'installed', 'x', 'x', '2099-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z' FROM domains WHERE name = 'app.example.org'`)
+	list, err := g.call("domains.list", m{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := list.(DomainsOut).Domains
+	if len(ds) != 1 || ds[0].SiteCertificate == nil || ds[0].SiteCertificate.State != "not_served" || ds[0].State != "needs_action" ||
+		ds[0].Message == nil || !strings.Contains(ds[0].Message.Happened, "cannot serve") {
+		t.Fatalf("%+v", ds)
 	}
 }

@@ -3511,7 +3511,7 @@
                           "type": "string"
                         },
                         "state": {
-                          "description": "requested, installed or failed",
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                           "type": "string"
                         }
                       },
@@ -4099,7 +4099,7 @@
                     "type": "string"
                   },
                   "state": {
-                    "description": "requested, installed or failed",
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                     "type": "string"
                   }
                 },
@@ -10143,7 +10143,7 @@
                     "type": "string"
                   },
                   "state": {
-                    "description": "requested, installed or failed",
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                     "type": "string"
                   }
                 },
@@ -11119,7 +11119,7 @@
                     "type": "string"
                   },
                   "state": {
-                    "description": "requested, installed or failed",
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                     "type": "string"
                   }
                 },
@@ -11550,7 +11550,7 @@
                       "type": "string"
                     },
                     "state": {
-                      "description": "requested, installed or failed",
+                      "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                       "type": "string"
                     }
                   },
@@ -11854,7 +11854,7 @@
                     "type": "string"
                   },
                   "state": {
-                    "description": "requested, installed or failed",
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                     "type": "string"
                   }
                 },
@@ -12281,7 +12281,7 @@
                     "type": "string"
                   },
                   "state": {
-                    "description": "requested, installed or failed",
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                     "type": "string"
                   }
                 },
@@ -12704,7 +12704,7 @@
                     "type": "string"
                   },
                   "state": {
-                    "description": "requested, installed or failed",
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                     "type": "string"
                   }
                 },
@@ -13137,7 +13137,7 @@
                     "type": "string"
                   },
                   "state": {
-                    "description": "requested, installed or failed",
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                     "type": "string"
                   }
                 },
@@ -13564,7 +13564,7 @@
                     "type": "string"
                   },
                   "state": {
-                    "description": "requested, installed or failed",
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                     "type": "string"
                   }
                 },
@@ -14004,7 +14004,7 @@
                     "type": "string"
                   },
                   "state": {
-                    "description": "requested, installed or failed",
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                     "type": "string"
                   }
                 },
@@ -14427,7 +14427,7 @@
                     "type": "string"
                   },
                   "state": {
-                    "description": "requested, installed or failed",
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                     "type": "string"
                   }
                 },
@@ -14855,7 +14855,7 @@
                     "type": "string"
                   },
                   "state": {
-                    "description": "requested, installed or failed",
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                     "type": "string"
                   }
                 },
@@ -24828,7 +24828,7 @@
                           "type": "string"
                         },
                         "state": {
-                          "description": "requested, installed or failed",
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                           "type": "string"
                         }
                       },
@@ -26522,7 +26522,7 @@
                       "type": "string"
                     },
                     "state": {
-                      "description": "requested, installed or failed",
+                      "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                       "type": "string"
                     }
                   },
@@ -27672,7 +27672,7 @@
                             "type": "string"
                           },
                           "state": {
-                            "description": "requested, installed or failed",
+                            "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                             "type": "string"
                           }
                         },
@@ -29249,7 +29249,7 @@
                           "type": "string"
                         },
                         "state": {
-                          "description": "requested, installed or failed",
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                           "type": "string"
                         }
                       },
@@ -30765,7 +30765,7 @@
                           "type": "string"
                         },
                         "state": {
-                          "description": "requested, installed or failed",
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                           "type": "string"
                         }
                       },
@@ -32195,7 +32195,7 @@
                           "type": "string"
                         },
                         "state": {
-                          "description": "requested, installed or failed",
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                           "type": "string"
                         }
                       },
@@ -33491,7 +33491,7 @@
                           "type": "string"
                         },
                         "state": {
-                          "description": "requested, installed or failed",
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                           "type": "string"
                         }
                       },
@@ -35027,7 +35027,7 @@
                           "type": "string"
                         },
                         "state": {
-                          "description": "requested, installed or failed",
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                           "type": "string"
                         }
                       },
@@ -36281,7 +36281,7 @@
                           "type": "string"
                         },
                         "state": {
-                          "description": "requested, installed or failed",
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                           "type": "string"
                         }
                       },
@@ -37675,7 +37675,7 @@
                           "type": "string"
                         },
                         "state": {
-                          "description": "requested, installed or failed",
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                           "type": "string"
                         }
                       },
@@ -38986,7 +38986,7 @@
                           "type": "string"
                         },
                         "state": {
-                          "description": "requested, installed or failed",
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                           "type": "string"
                         }
                       },
@@ -40234,7 +40234,7 @@
                           "type": "string"
                         },
                         "state": {
-                          "description": "requested, installed or failed",
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                           "type": "string"
                         }
                       },
@@ -41491,7 +41491,7 @@
                           "type": "string"
                         },
                         "state": {
-                          "description": "requested, installed or failed",
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                           "type": "string"
                         }
                       },
@@ -42768,7 +42768,7 @@
                           "type": "string"
                         },
                         "state": {
-                          "description": "requested, installed or failed",
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                           "type": "string"
                         }
                       },
@@ -44169,7 +44169,7 @@
                           "type": "string"
                         },
                         "state": {
-                          "description": "requested, installed or failed",
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
                           "type": "string"
                         }
                       },

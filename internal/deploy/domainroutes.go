@@ -974,6 +974,8 @@ type DomainStatus struct {
 	IgnoredEvents int64
 	Applied       map[string]bool
 	Paused        map[string]bool
+	// Uploaded are the uploaded names of the committed part.
+	Uploaded map[string]bool
 	// Attention lists problems of the upload map the control plane could not fix.
 	Attention []string
 }
@@ -990,6 +992,7 @@ func (r *Routes) DomainStatus() DomainStatus {
 	for k := range d.applied {
 		out.Applied[k] = true
 	}
+	out.Uploaded = maps.Clone(d.committedUploaded)
 	for k := range d.appliedPaused {
 		out.Paused[k] = true
 	}
