@@ -487,6 +487,9 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 	if err != nil {
 		return DeployOut{}, err
 	}
+	if err := sp.onePlace(func(service, setting string) string { return answer[service+"\x00"+setting] }); err != nil {
+		return DeployOut{}, err
+	}
 	// From here on the apply finishes even when the browser leaves: half a stack and no record
 	// of it would be left otherwise.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), applyBound)
@@ -500,6 +503,7 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 	save := func(name string, a applied) error {
 		if i := slices.IndexFunc(sp.services, func(p *servicePlan) bool { return p.svc.Name == name }); i >= 0 {
 			a.Folders = folderSources(sp.services[i].svc)
+			a.Secret = secretNames(sp.services[i])
 		}
 		sp.doc.Services[name] = &a
 		return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {

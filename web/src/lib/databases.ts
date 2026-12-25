@@ -24,6 +24,7 @@ export type StackDeploy = Schemas['ComposeDeployOutput'];
 export const DATABASES_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/plans/0008-m6-compose-databases-backups.md';
 export const COMPOSE_APPLIED_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/first-deploy.md#how-compose-files-are-applied';
 export const COMPOSE_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/compose-support.md';
+export const FOLDER_DATA_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/first-deploy.md#put-your-folders-data-into-the-new-volume';
 
 export type DatabaseList = Schemas['DatabasesListOutput'];
 /** MongoDB or ClickHouse as this server can have it (plan 0042, C): what it needs, and why not where it cannot. */

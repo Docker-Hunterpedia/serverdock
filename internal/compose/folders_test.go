@@ -223,3 +223,80 @@ func TestAServiceLeftOutAsksNothingAboutItsFolders(t *testing.T) {
 	g.must("compose.deploy", in)
 	equal(t, changes(g.check(stack(folderFile))), "web service keep")
 }
+
+const oldVolume = `
+services:
+  web:
+    image: nginx:1.27
+    volumes: ["web-data:/old"]
+volumes:
+  web-data:
+`
+
+// The name a folder's volume gets may be the name of one the app has at another target: that
+// one moves, with its data, and the question says so.
+func TestAFolderTakesAVolumeFromAnotherTarget(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.apply(stack(oldVolume), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, g.mountsOf("shop/web"), "/old=web-data")
+	q := question(g.check(stack(folderFile)), "web", "volume:/data")
+	if q == nil || q.Note != "The volume web-data, now at /old, moves here with its data. Nothing from your folder is added. Settings and password files that are only in your folder will be missing, and the app may start with its defaults." {
+		t.Fatalf("%+v", q)
+	}
+	if _, err := g.apply(stack(folderFile), UseEmpty); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, g.mountsOf("shop/web"), "/data=web-data")
+}
+
+// A volume is at one place. Where it stays at the other target, nothing can move it here.
+func TestAFolderCannotTakeAVolumeThatStays(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.apply(stack("services:\n  web:\n    image: nginx:1.27\n"), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	g.must("services.set_volumes", map[string]any{"service": "shop/web", "volumes": []any{map[string]any{"kind": "volume", "name": "web-data", "target": "/old"}}})
+	out := g.must("compose.check", stack(folderFile)).(CheckOut)
+	if out.OK || len(out.Problems) != 1 || out.Problems[0].Path != "services.web.volumes[0]" || !strings.Contains(out.Problems[0].Reason, "web-data is mounted at /old and stays there") {
+		t.Fatalf("%+v", out.Problems)
+	}
+
+	// Where the person chooses about the other target, both answers cannot be given.
+	g.sql(`UPDATE compose_stacks SET applied = NULL`)
+	chk := g.check(stack(folderFile))
+	q := question(chk, "web", "volume:/data")
+	if q == nil || !strings.HasPrefix(q.Note, "The volume web-data, now at /old, moves here with its data only if the file's side is taken for /old") {
+		t.Fatalf("%+v", q)
+	}
+	in := stack(folderFile)
+	in["digest"], in["choices"] = chk.Digest, []Choice{{Service: "web", Setting: "volume:/data", Use: UseEmpty}, {Service: "web", Setting: "volume:/old", Use: UseKeep}}
+	if _, err := g.call(admin(), "compose.deploy", in); !errors.Is(err, actions.ErrInvalidInput) || !strings.Contains(err.Error(), "web-data cannot be at /data and at /old") {
+		t.Fatal(err)
+	}
+	equal(t, g.mountsOf("shop/web"), "/old=web-data")
+	in["choices"] = []Choice{{Service: "web", Setting: "volume:/data", Use: UseEmpty}, {Service: "web", Setting: "volume:/old", Use: UseFile}}
+	g.must("compose.deploy", in)
+	equal(t, g.mountsOf("shop/web"), "/data=web-data")
+}
+
+func TestAFolderAboveTheProjectIsShared(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.apply(stack("services:\n  web:\n    image: nginx:1.27\n    volumes: [\"a:/up\"]\nvolumes:\n  a:\n"), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	for _, above := range []string{"..", "../.."} {
+		in := stack(webFile(`["`+above+`:/up"]`) + "  worker:\n    image: nginx:1.27\n    volumes: [\"./data:/data\"]\n")
+		out := g.must("compose.check", in).(CheckOut)
+		if out.OK || len(out.Problems) != 1 || out.Problems[0].Path != "services.worker.volumes[0]" || !strings.Contains(out.Problems[0].Reason, "also mounted in web at /up") {
+			t.Fatalf("%s: %v %+v", above, out.OK, out.Problems)
+		}
+	}
+	for _, c := range []struct{ mount, want string }{{"./htpasswd:/etc/nginx/x", "file"}, {"./x:/etc/passwd", "file"}, {"./crontab:/var/x", "file"}} {
+		out := g.must("compose.check", map[string]any{"project": "other", "file": webFile(`["` + c.mount + `"]`)}).(CheckOut)
+		if out.OK || !strings.Contains(out.Problems[0].Reason, "looks like a file") {
+			t.Errorf("%s: %+v", c.mount, out.Problems)
+		}
+	}
+}

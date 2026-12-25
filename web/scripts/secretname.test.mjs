@@ -15,3 +15,9 @@ test('a secret by its value', () => {
 	for (const v of table.secret_values) assert.ok(looksSecret('SOME_SETTING', v), v);
 	for (const v of table.plain_values) assert.ok(!looksSecret('SOME_SETTING', v), v);
 });
+
+test('a long word costs little', () => {
+	const t = performance.now();
+	for (const v of ['a'.repeat(64_000), 'a.'.repeat(32_000), 'x://'.repeat(16_000)]) looksSecret('SOME_SETTING', v);
+	assert.ok(performance.now() - t < 1000, `${Math.round(performance.now() - t)} ms`);
+});

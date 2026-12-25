@@ -53,7 +53,8 @@ export function parseDotenv(text: string): Dotenv {
 }
 
 // Values that are a secret whatever they are called: known token shapes, a private key, a URL with a password.
-const SECRET_VALUE = /gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_.-]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY|xox[abprs]-[A-Za-z0-9-]{10,}|(?:sk|rk)_live_[A-Za-z0-9]{10,}|[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/\s:@]*:[^/\s@]+@/;
+// The scheme's length is bounded: without that, one long word costs the square of its length.
+const SECRET_VALUE = /gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_.-]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY|xox[abprs]-[A-Za-z0-9-]{10,}|(?:sk|rk)_live_[A-Za-z0-9]{10,}|[A-Za-z][A-Za-z0-9+.-]{0,30}:\/\/[^/\s:@]*:[^/\s@]+@/;
 
 /** A name that usually holds a secret, or a value that is one, long enough to be kept as one: Secret starts ticked, and the user can untick it. */
 export const looksSecret = (name: string, value: string) => (/PASS|PWD|SECRET|TOKEN|KEY|CREDENTIAL|PRIVATE|DSN|DATABASE_URL|REDIS_URL/i.test(name) || SECRET_VALUE.test(value)) && new TextEncoder().encode(value).length >= 8;

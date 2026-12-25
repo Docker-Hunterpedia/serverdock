@@ -104,6 +104,19 @@ A second apply of a stack first compares. **Check the file** lists, for every se
 
 A variable the file uses and you do not give is listed. The app keeps its own value unless you choose to leave it empty. Secret values are never shown. A file never deletes a service, a volume or data.
 
+### Put your folder's data into the new volume
+
+A Compose file that mounts a folder of your project (`./data:/data`) gets a new volume here. ServerDock reads nothing from your folder, so the volume starts with what the image has at that path. To copy your data in, deploy the stack, then run these on the server, in the folder that holds your Compose file. The example is the service `web` of the project `shop`.
+
+1. Find the container: `sudo docker ps --filter 'name=^sd-shop-web-' --format '{{.Names}}'`
+2. Stop it, so that nothing writes while you copy: `sudo docker stop <name>`. The app is down from here.
+3. Copy the folder's content to the path the volume is mounted at: `sudo docker cp -a ./data/. <name>:/data`
+4. Start it again with **Restart** on the service page.
+
+- Files with the same name are replaced. Others that the app wrote on its first start stay.
+- The files keep the owner numbers they have on the server. An app that runs as another user may not be able to write them.
+- Do not copy the files of a database that is still running somewhere else: stop it first, or use its own dump and restore.
+
 What a file may hold is on [the support page](../compose-support.md). The rules are in [ADR 0014](../decisions/0014-compose.md) and [ADR 0041](../decisions/0041-compose-what-wins.md).
 
 ## Next steps

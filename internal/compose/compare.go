@@ -64,6 +64,9 @@ type applied struct {
 	LeftOut bool `json:"left_out,omitempty"`
 	// Folders are the project folders the file mounted, by target.
 	Folders map[string]string `json:"folders,omitempty"`
+	// Secret are the variables that were secret, also while their value is empty or they are
+	// left out: an app cannot hold an empty secret, so only this says it.
+	Secret []string `json:"secret,omitempty"`
 }
 
 func (a *applied) lookup(key string) (string, bool) {
@@ -290,9 +293,16 @@ func keepSecret(one *servicePlan, st *Stack) {
 			continue
 		}
 		key := sEnv + e.Name
-		_, secret := splitEnv(one.p[key])
-		if last, known := one.last.lookup(key); known && !secret {
-			_, secret = splitEnv(last)
+		app, secret := splitEnv(one.p[key])
+		why := "it is secret on the app"
+		if !secret {
+			why = "it was secret before"
+			if last, known := one.last.lookup(key); known {
+				_, secret = splitEnv(last)
+			}
+			// The mark speaks only where the app holds nothing: a plain value there was
+			// put there by a person.
+			secret = secret || app == "" && one.last != nil && slices.Contains(one.last.Secret, e.Name)
 		}
 		if !secret {
 			continue
@@ -300,9 +310,38 @@ func keepSecret(one *servicePlan, st *Stack) {
 		env[i].Secret = true
 		one.f[key] = envValue(e.Value, true)
 		st.Notes = append(st.Notes, Note{Path: "services." + one.svc.Name + ".environment." + e.Name,
-			Text: "stays secret: it is secret on the app. To make it plain, change it on the service page"})
+			Text: "stays secret: " + why + ". To make it plain, change it on the service page"})
 	}
 	one.svc.Env = env
+}
+
+// secretNames are the variables the record marks as secret: those that were marked, or are
+// secret in the file, on the app or in the last record, but for one a person has since given a
+// plain value on the app.
+func secretNames(one *servicePlan) []string {
+	names := map[string]bool{}
+	states := []state{one.f, one.p}
+	if one.last != nil {
+		states = append(states, one.last.Vals)
+		for _, n := range one.last.Secret {
+			names[n] = true
+		}
+	}
+	for _, st := range states {
+		for k, v := range st {
+			if n, ok := strings.CutPrefix(k, sEnv); ok {
+				if _, secret := splitEnv(v); secret {
+					names[n] = true
+				}
+			}
+		}
+	}
+	for n := range names {
+		if value, secret := splitEnv(one.p[sEnv+n]); value != "" && !secret {
+			delete(names, n)
+		}
+	}
+	return slices.Sorted(maps.Keys(names))
 }
 
 // keepNotPasted is for an app that exists while an env_file of its service was not pasted:

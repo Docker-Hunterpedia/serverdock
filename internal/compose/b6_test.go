@@ -3,6 +3,7 @@ package compose
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -539,4 +540,128 @@ services:
 	if _, err := RecordTexts([]byte(`{"v":9}`)); err == nil {
 		t.Error("another version was read")
 	}
+}
+
+const mailFile = `
+services:
+  web:
+    image: nginx:1.27
+    environment: {MAIL_URL: "${MAIL_URL}"}
+`
+
+func mail(value string, secret bool) map[string]any {
+	in := stack(mailFile)
+	in["variables"] = []any{map[string]any{"name": "MAIL_URL", "value": value, "secret": secret}}
+	return in
+}
+
+// mailVar is MAIL_URL as services.env_get shows it.
+func (g *rig) mailVar() string {
+	g.t.Helper()
+	for _, v := range g.must("services.env_get", map[string]any{"service": "shop/web"}).(deploy.EnvGetOut).Vars {
+		if v.Name == "MAIL_URL" {
+			value := "hidden"
+			if v.Value != nil {
+				value = *v.Value
+			}
+			return fmt.Sprintf("secret=%v value=%s", v.Secret, value)
+		}
+	}
+	return "absent"
+}
+
+// secretAgain applies a value without the flag and holds the check and env_get to hiding it.
+func (g *rig) secretAgain() {
+	g.t.Helper()
+	const next = "next-password-0001"
+	chk := g.check(mail(next, false))
+	b, _ := json.Marshal(chk)
+	if strings.Contains(string(b), next) || !strings.Contains(string(b), "stays secret") {
+		g.t.Fatalf("%s", b)
+	}
+	if _, err := g.apply(mail(next, false), UseFile); err != nil {
+		g.t.Fatal(err)
+	}
+	if got := g.mailVar(); got != "secret=true value=hidden" || g.env("shop/web", "MAIL_URL") != next {
+		g.t.Fatal(got)
+	}
+}
+
+func TestSecrecySurvivesAnEmptyValue(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.apply(mail("first-password-0001", true), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.apply(mail("", false), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	// The same empty value again is no change.
+	equal(t, changes(g.check(mail("", false))))
+	if _, err := g.apply(mail("", false), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, changes(g.check(mail("", false))))
+	g.secretAgain()
+}
+
+func TestSecrecySurvivesAVariableThatLeftTheFile(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.apply(mail("first-password-0001", true), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.apply(stack("services:\n  web:\n    image: nginx:1.27\n"), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.mailVar(); got != "absent" {
+		t.Fatal(got)
+	}
+	g.secretAgain()
+}
+
+// What a person made plain on the service page stays plain, and the empty value after it too.
+func TestAValueMadePlainStaysPlain(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.apply(mail("first-password-0001", true), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	env := g.must("services.env_get", map[string]any{"service": "shop/web"}).(deploy.EnvGetOut)
+	g.must("services.env_set", map[string]any{"service": "shop/web", "base_version": env.Version, "vars": []any{map[string]any{"name": "MAIL_URL", "value": "no-secret-here", "secret": false}}})
+	if _, err := g.apply(mail("first-password-0001", true), UseKeep); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.mailVar(); got != "secret=false value=no-secret-here" {
+		t.Fatal(got)
+	}
+}
+
+// A record written before the mark was kept: what it and the app still say is used.
+func TestARecordWithoutTheMark(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.apply(mail("first-password-0001", true), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	// Such a record has the value with its flag and no list of names.
+	var pid int64
+	var ct []byte
+	if err := g.st.R.QueryRow(`SELECT project_id, applied FROM compose_stacks`).Scan(&pid, &ct); err != nil {
+		t.Fatal(err)
+	}
+	pt, err := g.box.Open(appliedAAD(pid), ct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc appliedDoc
+	if err := json.Unmarshal(pt, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc.Services["web"].Secret = nil
+	pt, _ = json.Marshal(doc)
+	if ct, err = g.box.Seal(appliedAAD(pid), pt); err != nil {
+		t.Fatal(err)
+	}
+	g.sql(`UPDATE compose_stacks SET applied = ?`, ct)
+	if _, err := g.apply(mail("", false), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	g.secretAgain()
 }

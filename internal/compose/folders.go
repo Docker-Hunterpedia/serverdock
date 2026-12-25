@@ -2,10 +2,12 @@ package compose
 
 import (
 	"fmt"
+	"maps"
 	pathpkg "path"
 	"slices"
 	"strings"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
 
@@ -18,7 +20,7 @@ func outside(folder string) bool { return folder == ".." || strings.HasPrefix(fo
 
 func looksLikeFile(p string) bool {
 	last := pathpkg.Base(p)
-	return strings.Contains(last, ".") || last == "Caddyfile" || last == "Dockerfile" || last == "Makefile"
+	return strings.Contains(last, ".") || slices.Contains([]string{"Caddyfile", "Dockerfile", "Makefile", "htpasswd", "passwd", "crontab"}, last)
 }
 
 // neverOffered says why a mount cannot become an empty volume, or "". made: the service
@@ -40,9 +42,12 @@ func neverOffered(v Volume, made bool) string {
 	return ""
 }
 
+// above reports whether a source is a folder that holds the project: "..", "../..".
+func above(folder string) bool { return strings.Trim(folder, "./") == "" && outside(folder) }
+
 // overlaps: the same folder, or one inside the other.
 func overlaps(a, b string) bool {
-	return a == b || a == "." && !outside(b) || b == "." && !outside(a) || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+	return above(a) && !outside(b) || above(b) && !outside(a) || a == b || a == "." && !outside(b) || b == "." && !outside(a) || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
 
 // folderProblems judges the folder mounts that would become a new volume (wanted). Each is
@@ -78,9 +83,53 @@ func folderProblems(services []Service, wanted func(service string, v Volume) bo
 // a volume of that name is still there from before.
 func folderWords(kept bool) string {
 	if kept {
-		return "The volume kept from before comes back, with its old data. Nothing from your folder is added. Settings and password files that are only in your folder will be missing, and the app may start with its defaults."
+		return "The volume kept from before comes back, with its old data. " + noneOfTheFolder
 	}
 	return "A new volume. It starts with what the image has at that path, and with nothing from your folder. Settings and password files in it will be missing, and the app may start with its defaults."
+}
+
+const noneOfTheFolder = "Nothing from your folder is added. Settings and password files that are only in your folder will be missing, and the app may start with its defaults."
+
+// mountedAt is the other target at which the app has the volume of this name, or "". The
+// name a folder's volume gets may be one the app already uses.
+func (s *servicePlan) mountedAt(v Volume) string {
+	for _, k := range slices.Sorted(maps.Keys(s.p)) {
+		at, ok := strings.CutPrefix(k, sVolume)
+		if !ok || at == v.Target {
+			continue
+		}
+		if name, bind, _ := splitMount(s.p[k]); !bind && name == v.Name {
+			return at
+		}
+	}
+	return ""
+}
+
+// onePlace refuses answers that would leave one volume at two targets, before anything is
+// changed.
+func (sp *stackPlan) onePlace(use func(service, setting string) string) error {
+	for _, s := range sp.services {
+		if !s.exists || s.built {
+			continue
+		}
+		t := target(s.f, s.p, s.changes, func(setting string) string { return use(s.svc.Name, setting) })
+		at := map[string]string{}
+		for _, k := range slices.Sorted(maps.Keys(t)) {
+			to, ok := strings.CutPrefix(k, sVolume)
+			if !ok {
+				continue
+			}
+			name, bind, _ := splitMount(t[k])
+			if bind {
+				continue
+			}
+			if other, twice := at[name]; twice {
+				return actions.InvalidInput("choices: in %s the volume %s cannot be at %s and at %s: a volume is at one place, so take the file's side for both", s.svc.Name, name, clip(other, 80), clip(to, 80))
+			}
+			at[name] = to
+		}
+	}
+	return nil
 }
 
 // keepMounted leaves what the app already has where the file mounts a folder, a volume or a
@@ -156,6 +205,34 @@ func (sp *stackPlan) askFolders() []Problem {
 	if len(problems) > 0 {
 		return problems
 	}
+	// The words of each question are about the volume as it will be: new, kept, or one that
+	// leaves another target.
+	words := map[string]string{}
+	for _, s := range sp.services {
+		for _, v := range s.svc.Volumes {
+			if v.Folder == "" || !s.wants(v) {
+				continue
+			}
+			key := s.svc.Name + "\x00" + v.Target
+			from := s.mountedAt(v)
+			if from == "" {
+				words[key] = folderWords(s.detached[v.Name])
+				continue
+			}
+			i := slices.IndexFunc(s.changes, func(c Change) bool { return c.Setting == sVolume+from })
+			switch moves := "The volume " + v.Name + ", now at " + clip(from, 80) + ", moves here with its data"; {
+			case i < 0 || s.changes[i].Kind == KindKeep && len(s.changes[i].Options) == 0:
+				problems = append(problems, Problem{Path: v.Path, Reason: fmt.Sprintf("the volume %s is mounted at %s and stays there: a volume is at one place. Name a volume for this folder in the file, or remove the mount at %s on the service page", v.Name, clip(from, 80), clip(from, 80))})
+			case s.changes[i].Kind == KindChange:
+				words[key] = moves + ". " + noneOfTheFolder
+			default:
+				words[key] = moves + " only if the file's side is taken for " + clip(from, 80) + "; it cannot be at both places. " + noneOfTheFolder
+			}
+		}
+	}
+	if len(problems) > 0 {
+		return problems
+	}
 	for _, s := range sp.services {
 		for _, v := range s.svc.Volumes {
 			if v.Folder == "" || s.built || s.stays[v.Target] {
@@ -168,7 +245,7 @@ func (sp *stackPlan) askFolders() []Problem {
 				}
 				continue
 			}
-			q := Change{Setting: sVolume + v.Target, Kind: KindConflict, Options: []string{UseEmpty}, File: clip(v.Folder, maxShown), Note: folderWords(s.detached[v.Name])}
+			q := Change{Setting: sVolume + v.Target, Kind: KindConflict, Options: []string{UseEmpty}, File: clip(v.Folder, maxShown), Note: words[s.svc.Name+"\x00"+v.Target]}
 			if i := slices.IndexFunc(s.changes, func(c Change) bool { return c.Setting == q.Setting }); i >= 0 {
 				s.changes[i] = q
 			} else {

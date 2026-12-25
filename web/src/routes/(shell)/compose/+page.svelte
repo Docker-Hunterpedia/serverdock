@@ -11,7 +11,7 @@
 	import NewKinds from '../../../lib/NewKinds.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
-	import { choiceWords, COMPOSE_DOCS_URL, settingWords, type StackCheck, type StackDeploy } from '../../../lib/databases';
+	import { choiceWords, COMPOSE_DOCS_URL, FOLDER_DATA_DOCS_URL, settingWords, type StackCheck, type StackDeploy } from '../../../lib/databases';
 	import { looksSecret, parseDotenv } from '../../../lib/dotenv';
 	import { listNotice } from '../../../lib/flow.svelte';
 
@@ -106,7 +106,7 @@
 		busy = true;
 		status = 'Checking…';
 		try {
-			// An answer stays while its question and its answers do; one about a folder only while it is about the same folder.
+			// An answer stays only while it is about the same values; one about a hidden value only while nothing at all changed.
 			const before = new Map(choosable.map((c) => [c.key, { about: c.about, use: choices[c.key] }]));
 			check = await runAction<StackCheck>('compose.check', input());
 			checkedFor = fingerprint();
@@ -170,7 +170,7 @@
 	const short = (service: string) => service.slice(service.indexOf('/') + 1);
 	// What the person can decide: every conflict, and a kept setting that the file could still take.
 	const choosable = $derived(
-		(check?.services ?? []).flatMap((s) => s.changes.filter((c) => c.options?.length).map((c) => ({ key: `${short(s.service)}-${c.setting}`, service: short(s.service), setting: c.setting, options: c.options ?? [], conflict: c.kind === 'conflict', about: JSON.stringify([c.options, c.options?.[0] === 'empty' ? [c.file, c.note] : null]) })))
+		(check?.services ?? []).flatMap((s) => s.changes.filter((c) => c.options?.length).map((c) => ({ key: `${short(s.service)}-${c.setting}`, service: short(s.service), setting: c.setting, options: c.options ?? [], conflict: c.kind === 'conflict', about: JSON.stringify([c.options, c.app, c.file, c.note, c.secret ? check?.digest : null]) })))
 	);
 	function chooseWebPort(service: string, port: number) {
 		// Only kept: a select answers every arrow key, so the person checks when they are done.
@@ -286,6 +286,7 @@
 													<fieldset aria-describedby="about-{si}-{ci}">
 														<legend>{s.service}: folder <code>{c.file}</code> at <code>{c.setting.slice(7)}</code></legend>
 														<p id="about-{si}-{ci}">{c.note}</p>
+														{#if c.note?.startsWith('A new volume')}<p><a href={FOLDER_DATA_DOCS_URL}>How to copy your folder's data into it after the deploy</a></p>{/if}
 														<label class="chk"><input type="checkbox" id="ch-{key}-empty" checked={choices[key] === 'empty'} onchange={(e) => (choices[key] = e.currentTarget.checked ? 'empty' : '')} /> It holds only data: use a volume</label>
 													</fieldset>
 												{:else if c.options?.length}
