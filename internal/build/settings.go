@@ -111,3 +111,29 @@ func SaveSettings(ctx context.Context, tx Execer, s Settings) error {
 	}
 	return nil
 }
+
+// builderKey is the meta key of the default builder for a processor (plan 0045).
+func builderKey(arch string) string { return "build.server." + arch }
+
+// BuilderArchs are the processors a default builder can be chosen for.
+var BuilderArchs = []string{"amd64", "arm64"}
+
+// DefaultBuilder is the server chosen to build for arch, "" when none is.
+func DefaultBuilder(ctx context.Context, q Querier, arch string) (string, error) {
+	var name string
+	err := q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, builderKey(arch)).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return name, err
+}
+
+// SaveDefaultBuilder chooses the server that builds for arch; "" chooses none.
+func SaveDefaultBuilder(ctx context.Context, tx Execer, arch, name string) error {
+	if name == "" {
+		_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, builderKey(arch))
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, builderKey(arch), name)
+	return err
+}

@@ -365,11 +365,11 @@ func TestCheckTargetRefusesWhatCannotBeSent(t *testing.T) {
 	now := time.Now()
 	e := &BuildEngine{Servers: lt, Now: func() time.Time { return now }}
 	box := RemoteServer("box")
-	if err := e.checkTarget(ctx, box); err != nil {
+	if _, err := e.checkTarget(ctx, box); err != nil {
 		t.Fatal(err)
 	}
 	e.setLate(box)
-	if err := e.checkTarget(ctx, RemoteServer("BOX")); err == nil || !strings.Contains(err.Error(), "still be unpacking") {
+	if _, err := e.checkTarget(ctx, RemoteServer("BOX")); err == nil || !strings.Contains(err.Error(), "still be unpacking") {
 		t.Fatalf("after a late stop: %v", err)
 	}
 	log := build.NewLogBuffer(nil)
@@ -378,12 +378,12 @@ func TestCheckTargetRefusesWhatCannotBeSent(t *testing.T) {
 		t.Fatalf("after a late stop: %v %v", err, lt.d.named())
 	}
 	now = now.Add(lateWait + time.Second)
-	if err := e.checkTarget(ctx, box); err != nil {
+	if _, err := e.checkTarget(ctx, box); err != nil {
 		t.Fatal(err)
 	}
 
 	noDisk := newSendTarget(t, filepath.Join(t.TempDir(), "gone"))
-	if err := (&BuildEngine{Servers: noDisk}).checkTarget(ctx, box); !errors.Is(err, build.ErrNoRoomKnown) {
+	if _, err := (&BuildEngine{Servers: noDisk}).checkTarget(ctx, box); err == nil || !strings.Contains(err.Error(), build.ErrNoRoomKnown.Error()) {
 		t.Fatalf("unknown free space: %v", err)
 	}
 	other := newSendTarget(t, t.TempDir(), func(ops map[string]agent.Handler) {
@@ -393,7 +393,7 @@ func TestCheckTargetRefusesWhatCannotBeSent(t *testing.T) {
 			return r, nil
 		}
 	})
-	if err := (&BuildEngine{Servers: other}).checkTarget(ctx, box); err == nil || !strings.Contains(err.Error(), "s390x") {
+	if arch, err := (&BuildEngine{Servers: other}).checkTarget(ctx, box); err != nil || arch != "s390x" {
 		t.Fatalf("another processor: %v", err)
 	}
 }
@@ -678,7 +678,7 @@ func TestSendingKeepsItsPromises(t *testing.T) {
 		if err == nil {
 			t.Fatal(code)
 		}
-		if err := e.checkTarget(ctx, box); err == nil || !strings.Contains(err.Error(), "still be unpacking") {
+		if _, err := e.checkTarget(ctx, box); err == nil || !strings.Contains(err.Error(), "still be unpacking") {
 			t.Errorf("after %s: %v", code, err)
 		}
 	}
@@ -869,5 +869,150 @@ func TestBothDeletesNoteTheImagesLeft(t *testing.T) {
 	gone, err := goneBuilt(ctx, b.st)
 	if err != nil || len(gone) != 2 || gone[web].Server != "box" || gone[web].Below != 2 || gone[api].Below != 2 {
 		t.Fatalf("%+v %v", gone, err)
+	}
+}
+
+// otherArch is a processor this server is not.
+func otherArch() string {
+	if runtime.GOARCH == "arm64" {
+		return "amd64"
+	}
+	return "arm64"
+}
+
+// Where a build runs (plan 0045): the chosen builder of the processor, else this server when
+// it has that processor, else nowhere; an upload here only; a fork's work on the forks'
+// server only. A builder that cannot be used does not fall back to this server.
+func TestWhereABuildRuns(t *testing.T) {
+	ctx := context.Background()
+	b := newBuildRig(t)
+	lt := newSendTarget(t, t.TempDir())
+	b.e.Servers = lt
+	box, far := RemoteServer("box"), RemoteServer("far")
+	place := func(target Server, arch string, upload bool, p *build.Preview) (string, string, string) {
+		got, err := b.e.place(ctx, target, arch, upload, p)
+		var f *build.Failure
+		if errors.As(err, &f) {
+			return "", f.Code, f.Msg
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return got.String(), "", ""
+	}
+	check := func(name string, target Server, arch string, upload bool, p *build.Preview, want, code, part string) {
+		t.Helper()
+		got, c, msg := place(target, arch, upload, p)
+		if got != want || c != code || !strings.Contains(msg, part) {
+			t.Errorf("%s: %q %q %q", name, got, c, msg)
+		}
+	}
+	here, other := runtime.GOARCH, otherArch()
+	check("no builder chosen", far, here, false, nil, LocalServer().String(), "", "")
+	check("another processor, no builder", far, other, false, nil, "", build.CodeBuilder, "far needs an "+other+" build")
+	check("a folder for another processor", far, other, true, nil, "", build.CodeBuilder, "is built on this server")
+	fork := &build.Preview{Project: 1, Fork: true}
+	check("a fork's work here", LocalServer(), here, false, fork, "", build.CodeBuilder, "kept for the previews of forks")
+	check("a fork's work on an ordinary server", far, here, false, fork, "", build.CodeBuilder, "kept for the previews of forks")
+	if err := b.st.WriteTx(ctx, func(tx *sql.Tx) error { return build.SaveDefaultBuilder(ctx, tx, here, "box") }); err != nil {
+		t.Fatal(err)
+	}
+	// The test's server is no builder by its own word, which the fake lease does not ask:
+	// what is asked here is its processor.
+	check("the chosen builder", far, here, false, nil, box.String(), "", "")
+	check("a folder, builder chosen", far, here, true, nil, LocalServer().String(), "", "")
+	check("jobs have the transfer's time", box, here, false, nil, box.String(), "", "")
+	if !buildsElsewhere(ctx, b.st.R) {
+		t.Error("a builder is chosen")
+	}
+	if err := b.st.WriteTx(ctx, func(tx *sql.Tx) error { return build.SaveDefaultBuilder(ctx, tx, other, "box") }); err != nil {
+		t.Fatal(err)
+	}
+	check("a builder of the wrong processor", far, other, false, nil, "", build.CodeBuilder, "box is "+here)
+	b.e.Servers = gone{}
+	check("the builder is away", far, here, false, nil, "", build.CodeBuilderOffline, "box cannot be used: box is not connected")
+}
+
+// gone is a Servers whose every server is away.
+type gone struct{}
+
+func (gone) For(_ context.Context, srv Server, _ ...string) (*Lease, error) {
+	return nil, errors.New(srv.Name + " is not connected")
+}
+
+// The default builders are set with the build settings: only a connected builder of that
+// processor that is not kept for forks; left out is unchanged, empty is none.
+func TestChoosingTheDefaultBuilder(t *testing.T) {
+	b := newBuildRig(t)
+	mustExec(t, b.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('Box', 'pending', '2026-01-01', '2026-01-01')`)
+	mustExec(t, b.st, `UPDATE servers SET state = 'enrolled', cert_serial = '1', cert_sha256 = 'x' WHERE name = 'Box'`)
+	b.e.Servers = newSendTarget(t, t.TempDir())
+	set := func(extra m) (BuildSettingsOut, error) {
+		in := m{"memory_mb": 1024, "cpus_milli": 1000, "cache_mb": 5120, "concurrency": 1, "timeout_s": 1800}
+		for k, v := range extra {
+			in[k] = v
+		}
+		return callAs[BuildSettingsOut](b.svcRig, adminActor(), "builds.settings_set", in)
+	}
+	here, other := "server_"+runtime.GOARCH, "server_"+otherArch()
+	for name, bad := range map[string]m{"unknown": {here: "nowhere"}, "another processor": {other: "box"}} {
+		if _, err := set(bad); !errors.Is(err, actions.ErrConflict) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	chosen := func(o BuildSettingsOut) string { return o.ServerAMD64 + o.ServerARM64 }
+	if o, err := set(m{here: "box"}); err != nil || chosen(o) != "Box" {
+		t.Fatalf("%+v %v", o, err)
+	}
+	if o, err := set(nil); err != nil || chosen(o) != "Box" {
+		t.Fatalf("left out: %+v %v", o, err)
+	}
+	if o, err := set(m{here: ""}); err != nil || chosen(o) != "" {
+		t.Fatalf("none: %+v %v", o, err)
+	}
+	b.createGit("web", nil)
+	mustExec(t, b.st, `INSERT INTO preview_settings(project_id, forks, server_name, provider, repo_url, base_domain, created_at, updated_at)
+		SELECT id, 1, 'Box', 'gitea', 'https://git.example.com/a/b', 'preview.example.com', 'x', 'x' FROM projects LIMIT 1`)
+	if _, err := set(m{here: "box"}); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "forks") {
+		t.Errorf("a forks' server: %v", err)
+	}
+}
+
+// What stops a delivery or a builder has its own code, names the server, and reaches a commit
+// status only as a fixed text.
+func TestDeliveryAndBuilderCodes(t *testing.T) {
+	for err, want := range map[error]string{
+		fmt.Errorf("x: %w", build.ErrLoadDiskFull):  build.CodeDiskFull,
+		&agent.OpError{Code: agent.CodeDiskFull}:    build.CodeDiskFull,
+		&agent.OpError{Code: agent.CodeUnavailable}: build.CodeTransfer,
+		errors.New("box is not connected"):          build.CodeTransfer,
+	} {
+		if f := deliveryFailure(err, "box: no"); f.Code != want || f.Msg != "box: no" {
+			t.Errorf("%v: %+v", err, f)
+		}
+	}
+	for _, code := range []string{build.CodeTransfer, build.CodeDiskFull, build.CodeBuilderOffline} {
+		if got := publicStatus(code, "box: no room"); strings.Contains(got, "box") {
+			t.Errorf("%s: %q", code, got)
+		}
+	}
+	b := newBuildRig(t)
+	lt := newSendTarget(t, filepath.Join(t.TempDir(), "gone"))
+	if _, err := (&BuildEngine{Servers: lt}).checkTarget(context.Background(), RemoteServer("box")); err == nil || !strings.Contains(err.Error(), "box") {
+		t.Errorf("%v", err)
+	}
+	b.e.Servers = gone{}
+	out := b.createGit("web", m{"deploy": true})
+	onServer(t, b, "box")
+	var job int64
+	if err := b.st.R.QueryRow(`SELECT job_id FROM builds WHERE number = ?`, out.Build.Build).Scan(&job); err != nil {
+		t.Fatal(err)
+	}
+	_ = b.runJob(job)
+	var code, reason string
+	if err := b.st.R.QueryRow(`SELECT reason_code, reason FROM builds WHERE job_id = ?`, job).Scan(&code, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if code != build.CodeTransfer || !strings.Contains(reason, "box is not connected") || len(b.fb.reqs) != 0 {
+		t.Fatalf("%s %q", code, reason)
 	}
 }

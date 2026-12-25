@@ -2643,84 +2643,12 @@
             "description": "the pinned BuildKit image",
             "type": "string"
           },
-          "settings": {
-            "additionalProperties": false,
-            "properties": {
-              "cache_mb": {
-                "description": "size cap of the build cache (512 to 102400, default 5120)",
-                "type": "integer"
-              },
-              "concurrency": {
-                "description": "builds that may run at once: always 1 (builds share one slot with backups and restores, so a deploy or restart is never held up behind them)",
-                "type": "integer"
-              },
-              "cpus_milli": {
-                "description": "CPU of the BuildKit container in thousandths (250 to 16000, default 1000)",
-                "type": "integer"
-              },
-              "memory_mb": {
-                "description": "memory of the BuildKit container, no swap (256 to 16384, default 1024)",
-                "type": "integer"
-              },
-              "timeout_s": {
-                "description": "the longest a build may take (300 to 7200, default 1800)",
-                "type": "integer"
-              }
-            },
-            "required": [
-              "memory_mb",
-              "cpus_milli",
-              "cache_mb",
-              "concurrency",
-              "timeout_s"
-            ],
-            "type": "object"
-          }
-        },
-        "required": [
-          "settings",
-          "image"
-        ],
-        "type": "object"
-      },
-      "BuildsSettingsSetInput": {
-        "additionalProperties": false,
-        "properties": {
-          "cache_mb": {
-            "description": "size cap of the build cache (512 to 102400, default 5120)",
-            "type": "integer"
+          "server_amd64": {
+            "description": "the builder server for amd64; empty: none chosen",
+            "type": "string"
           },
-          "concurrency": {
-            "description": "builds that may run at once: always 1 (builds share one slot with backups and restores, so a deploy or restart is never held up behind them)",
-            "type": "integer"
-          },
-          "cpus_milli": {
-            "description": "CPU of the BuildKit container in thousandths (250 to 16000, default 1000)",
-            "type": "integer"
-          },
-          "memory_mb": {
-            "description": "memory of the BuildKit container, no swap (256 to 16384, default 1024)",
-            "type": "integer"
-          },
-          "timeout_s": {
-            "description": "the longest a build may take (300 to 7200, default 1800)",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "memory_mb",
-          "cpus_milli",
-          "cache_mb",
-          "concurrency",
-          "timeout_s"
-        ],
-        "type": "object"
-      },
-      "BuildsSettingsSetOutput": {
-        "additionalProperties": false,
-        "properties": {
-          "image": {
-            "description": "the pinned BuildKit image",
+          "server_arm64": {
+            "description": "the builder server for arm64; empty: none chosen",
             "type": "string"
           },
           "settings": {
@@ -2759,7 +2687,113 @@
         },
         "required": [
           "settings",
-          "image"
+          "image",
+          "server_amd64",
+          "server_arm64"
+        ],
+        "type": "object"
+      },
+      "BuildsSettingsSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "cache_mb": {
+            "description": "size cap of the build cache (512 to 102400, default 5120)",
+            "type": "integer"
+          },
+          "concurrency": {
+            "description": "builds that may run at once: always 1 (builds share one slot with backups and restores, so a deploy or restart is never held up behind them)",
+            "type": "integer"
+          },
+          "cpus_milli": {
+            "description": "CPU of the BuildKit container in thousandths (250 to 16000, default 1000)",
+            "type": "integer"
+          },
+          "memory_mb": {
+            "description": "memory of the BuildKit container, no swap (256 to 16384, default 1024)",
+            "type": "integer"
+          },
+          "server_amd64": {
+            "description": "the builder server that builds for amd64; empty: none. Left out: unchanged",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server_arm64": {
+            "description": "the builder server that builds for arm64; empty: none. Left out: unchanged",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeout_s": {
+            "description": "the longest a build may take (300 to 7200, default 1800)",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "memory_mb",
+          "cpus_milli",
+          "cache_mb",
+          "concurrency",
+          "timeout_s"
+        ],
+        "type": "object"
+      },
+      "BuildsSettingsSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "image": {
+            "description": "the pinned BuildKit image",
+            "type": "string"
+          },
+          "server_amd64": {
+            "description": "the builder server for amd64; empty: none chosen",
+            "type": "string"
+          },
+          "server_arm64": {
+            "description": "the builder server for arm64; empty: none chosen",
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": false,
+            "properties": {
+              "cache_mb": {
+                "description": "size cap of the build cache (512 to 102400, default 5120)",
+                "type": "integer"
+              },
+              "concurrency": {
+                "description": "builds that may run at once: always 1 (builds share one slot with backups and restores, so a deploy or restart is never held up behind them)",
+                "type": "integer"
+              },
+              "cpus_milli": {
+                "description": "CPU of the BuildKit container in thousandths (250 to 16000, default 1000)",
+                "type": "integer"
+              },
+              "memory_mb": {
+                "description": "memory of the BuildKit container, no swap (256 to 16384, default 1024)",
+                "type": "integer"
+              },
+              "timeout_s": {
+                "description": "the longest a build may take (300 to 7200, default 1800)",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "memory_mb",
+              "cpus_milli",
+              "cache_mb",
+              "concurrency",
+              "timeout_s"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "settings",
+          "image",
+          "server_amd64",
+          "server_arm64"
         ],
         "type": "object"
       },
@@ -53595,7 +53629,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "The build limits: memory and CPU of the build container, the build cache's size cap, how many builds run at once, and the longest a build may take.",
+        "summary": "The build limits: memory and CPU of the build container, the build cache's size cap, how many builds run at once, and the longest a build may take; and the builder server chosen for each processor. A builder server has limits of its own.",
         "tags": [
           "builds"
         ],
@@ -53777,7 +53811,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Set the build limits (the complete set). Memory and CPU apply from the next build (the build container is recreated); the cache cap is enforced after each build.",
+        "summary": "Set the build limits (the complete set). Memory and CPU apply from the next build (the build container is recreated); the cache cap is enforced after each build. Optionally chooses the builder server for each processor: root on that server can read the source, the tokens and variables of what is built there, and controls every image it builds.",
         "tags": [
           "builds"
         ],

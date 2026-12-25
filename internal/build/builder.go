@@ -160,15 +160,19 @@ func (f *Failure) Error() string { return f.Msg }
 
 // Failure codes.
 const (
-	CodePrecheck   = "precheck"     // the repository host resolves to a refused address, or the check could not run
-	CodeBuilder    = "builder"      // the BuildKit container could not be started
-	CodeBuild      = "build_failed" // buildctl failed (the Dockerfile, the fetch...)
-	CodeOOM        = "build_oom"    // the build ran out of memory under the cap
-	CodeLoad       = "load_failed"  // the image could not be loaded into Docker
-	CodeTimeout    = "timeout"      // the build ran past its time budget
-	CodeCancelled  = "cancelled"
-	CodeTokenLost  = "token_lost" // the git token was lost with the master key
-	CodeSourceGone = "source_gone"
+	CodePrecheck = "precheck"        // the repository host resolves to a refused address, or the check could not run
+	CodeBuilder  = "builder"         // the BuildKit container could not be started
+	CodeBuild    = "build_failed"    // buildctl failed (the Dockerfile, the fetch...)
+	CodeOOM      = "build_oom"       // the build ran out of memory under the cap
+	CodeLoad     = "load_failed"     // the image could not be loaded into Docker
+	CodeTransfer = "transfer_failed" // the image could not be sent to the app's server
+	CodeDiskFull = "disk_full"       // the app's server has no room for the image
+	// CodeBuilderOffline is a builder server that cannot be reached, or was lost in a build.
+	CodeBuilderOffline = "builder_offline"
+	CodeTimeout        = "timeout" // the build ran past its time budget
+	CodeCancelled      = "cancelled"
+	CodeTokenLost      = "token_lost" // the git token was lost with the master key
+	CodeSourceGone     = "source_gone"
 )
 
 // Untag removes a name a build of this server left in Docker, by name and unforced; a name

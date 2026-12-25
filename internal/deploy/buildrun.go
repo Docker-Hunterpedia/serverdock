@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -166,6 +167,13 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		}
 		return RunBuildOut{Build: b.number, Status: status}, errors.New(msg)
 	}
+	failWith := func(err error) (RunBuildOut, error) {
+		var f *build.Failure
+		if errors.As(err, &f) {
+			return fail(f.Code, f.Msg)
+		}
+		return fail(build.CodeBuild, err.Error())
+	}
 	// Before the source is read: without the hook, a preview's build would run with the
 	// ordinary git token, cache and secrets.
 	if in.preview != nil && (e.Preview == nil || e.Preview.BeforeBuild == nil) {
@@ -265,20 +273,33 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	log = build.NewLogBuffer(req.Secrets())
 	e.live.Store(b.id, log)
 	defer e.live.Delete(b.id)
+	// Nothing is built whose image could not be sent, or for which there is no place.
+	arch := runtime.GOARCH
 	if !b.server.Local {
-		// Nothing is built whose image could not be sent.
-		if err := e.checkTarget(ctx, b.server); err != nil {
-			return fail(build.CodeLoad, err.Error())
+		var err error
+		if arch, err = e.checkTarget(ctx, b.server); err != nil {
+			return failWith(err)
 		}
 		if upload {
 			log.Line("== A folder you send is built on this server.")
 		}
 		req.Sink = e.sendSink(b.server, req.Tag, log)
 	}
+	builder, err := e.place(ctx, b.server, arch, upload, req.Preview)
+	if err != nil {
+		return failWith(err)
+	}
 	if b.statusRepo != "" {
 		e.report(b, commitstatus.Running, "Building on ServerDock")
 	}
-	res, err := e.Builder.Run(ctx, req, log, func(stage string) {
+	run := e.Builder.Run
+	if !builder.Local {
+		log.Line("== building on the builder server " + builder.Name)
+		run = func(ctx context.Context, req build.Request, log *build.LogBuffer, onStage func(string)) (build.Result, error) {
+			return e.runOn(ctx, builder, req, log, onStage)
+		}
+	}
+	res, err := run(ctx, req, log, func(stage string) {
 		_ = e.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE builds SET stage = ? WHERE id = ? AND status = 'running'`, stage, b.id)
 			return err
@@ -375,9 +396,9 @@ func (e *BuildEngine) sweepUploads() {
 // a fixed text of it leaves the panel.
 func publicStatus(code, msg string) string {
 	switch code {
-	case build.CodeLoad:
+	case build.CodeLoad, build.CodeTransfer, build.CodeDiskFull:
 		return "The image could not be delivered"
-	case build.CodeBuilder:
+	case build.CodeBuilder, build.CodeBuilderOffline:
 		return "The builder could not run the build"
 	}
 	return statusText(msg)

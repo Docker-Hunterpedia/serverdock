@@ -727,7 +727,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The build limits: memory and CPU of the build container, the build cache's size cap, how many builds run at once, and the longest a build may take. */
+        /** The build limits: memory and CPU of the build container, the build cache's size cap, how many builds run at once, and the longest a build may take; and the builder server chosen for each processor. A builder server has limits of its own. */
         post: operations["builds.settings_get"];
         delete?: never;
         options?: never;
@@ -744,7 +744,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Set the build limits (the complete set). Memory and CPU apply from the next build (the build container is recreated); the cache cap is enforced after each build. */
+        /** Set the build limits (the complete set). Memory and CPU apply from the next build (the build container is recreated); the cache cap is enforced after each build. Optionally chooses the builder server for each processor: root on that server can read the source, the tokens and variables of what is built there, and controls every image it builds. */
         post: operations["builds.settings_set"];
         delete?: never;
         options?: never;
@@ -5795,6 +5795,10 @@ export interface components {
         BuildsSettingsGetOutput: {
             /** @description the pinned BuildKit image */
             image: string;
+            /** @description the builder server for amd64; empty: none chosen */
+            server_amd64: string;
+            /** @description the builder server for arm64; empty: none chosen */
+            server_arm64: string;
             settings: {
                 /** @description size cap of the build cache (512 to 102400, default 5120) */
                 cache_mb: number;
@@ -5817,12 +5821,20 @@ export interface components {
             cpus_milli: number;
             /** @description memory of the BuildKit container, no swap (256 to 16384, default 1024) */
             memory_mb: number;
+            /** @description the builder server that builds for amd64; empty: none. Left out: unchanged */
+            server_amd64?: string | null;
+            /** @description the builder server that builds for arm64; empty: none. Left out: unchanged */
+            server_arm64?: string | null;
             /** @description the longest a build may take (300 to 7200, default 1800) */
             timeout_s: number;
         };
         BuildsSettingsSetOutput: {
             /** @description the pinned BuildKit image */
             image: string;
+            /** @description the builder server for amd64; empty: none chosen */
+            server_amd64: string;
+            /** @description the builder server for arm64; empty: none chosen */
+            server_arm64: string;
             settings: {
                 /** @description size cap of the build cache (512 to 102400, default 5120) */
                 cache_mb: number;

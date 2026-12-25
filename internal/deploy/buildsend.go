@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -56,29 +55,38 @@ func (e *BuildEngine) silence() time.Duration {
 }
 
 // checkTarget refuses, before anything is built, a build whose image could not be sent.
-func (e *BuildEngine) checkTarget(ctx context.Context, srv Server) error {
+func (e *BuildEngine) checkTarget(ctx context.Context, srv Server) (arch string, err error) {
+	failed := func(err error) (string, error) {
+		return "", deliveryFailure(err, fmt.Sprintf("the image cannot be sent to %s: %s", srv.Name, agent.CleanText(err.Error(), 300)))
+	}
 	if e.Servers == nil {
-		return errors.New("builds for another server are not wired on this server")
+		return failed(errors.New("builds for another server are not wired on this server"))
 	}
 	if err := e.stillLoading(srv); err != nil {
-		return err
+		return failed(err)
 	}
 	lease, err := e.Servers.For(ctx, srv, agent.CapImage)
 	if err != nil {
-		return err
+		return failed(err)
 	}
 	defer lease.Release()
 	info, _, err := lease.Ops.ServerInfo(ctx)
 	if err != nil {
-		return fmt.Errorf("%s did not say what it is: %w", srv.Name, err)
-	}
-	if info.Arch != runtime.GOARCH {
-		return fmt.Errorf("%s is %s and this server builds for %s: build the image for %s elsewhere, such as in GitHub Actions", srv.Name, info.Arch, runtime.GOARCH, info.Arch)
+		return failed(fmt.Errorf("it did not say what it is: %w", err))
 	}
 	if _, err := build.UnpackRoom(info.DockerRootFreeBytes, info.DockerRootTotalBytes); err != nil {
-		return fmt.Errorf("%s: %w", srv.Name, err)
+		return failed(err)
 	}
-	return nil
+	return info.Arch, nil
+}
+
+// deliveryFailure words why an image does not reach its server, with the code that says so.
+func deliveryFailure(err error, msg string) *build.Failure {
+	var oe *agent.OpError
+	if errors.Is(err, build.ErrLoadDiskFull) || errors.As(err, &oe) && oe.Code == agent.CodeDiskFull {
+		return &build.Failure{Code: build.CodeDiskFull, Msg: msg}
+	}
+	return &build.Failure{Code: build.CodeTransfer, Msg: msg}
 }
 
 // sendSilence is how long an archive that has begun may stand still.
@@ -134,7 +142,7 @@ func (e *BuildEngine) sendSink(srv Server, tag string, log *build.LogBuffer) bui
 			return "", &build.Failure{Code: build.CodeLoad, Msg: "the build wrote no image"}
 		}
 		failed := func(err error) (string, error) {
-			return "", &build.Failure{Code: build.CodeLoad, Msg: "the image could not be sent to " + srv.Name + ": " + log.Redact(agent.CleanText(err.Error(), 300))}
+			return "", deliveryFailure(err, "the image could not be sent to "+srv.Name+": "+log.Redact(agent.CleanText(err.Error(), 300)))
 		}
 		if err := e.stillLoading(srv); err != nil {
 			return failed(err)

@@ -250,7 +250,10 @@ func remoteFailure(ctx context.Context, log *build.LogBuffer, err error) error {
 	case errors.As(err, &oe):
 		return &build.Failure{Code: build.CodeBuilder, Msg: "the builder refused or ended the build: " + agent.CleanText(oe.Msg, 300)}
 	}
-	return &build.Failure{Code: build.CodeBuild, Msg: "the build on the builder server was cut off: " + agent.CleanText(err.Error(), 300)}
+	if build.Refused(err) { // the check of the archive on its way here
+		return &build.Failure{Code: build.CodeLoad, Msg: agent.CleanText(err.Error(), 300)}
+	}
+	return &build.Failure{Code: build.CodeBuilderOffline, Msg: "the build on the builder server was cut off: " + agent.CleanText(err.Error(), 300)}
 }
 
 var failureCodes = []string{build.CodePrecheck, build.CodeBuilder, build.CodeBuild, build.CodeOOM, build.CodeLoad, build.CodeTimeout, build.CodeCancelled, build.CodeConfig}
