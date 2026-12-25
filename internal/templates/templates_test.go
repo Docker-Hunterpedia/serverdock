@@ -772,7 +772,7 @@ func TestAnUpdateNeverGoesBack(t *testing.T) {
 // listed here with the reason it need not be.
 func TestEveryPublishingInputIsGuarded(t *testing.T) {
 	exempt := map[string]string{
-		"databases.open_access": "a database, not the app: behind its own generated password, TLS and a list of addresses, by a signed-in administrator with a fresh code",
+		"databases.open_access": "a database, not the app: every opening first makes a live check of the running database (a wrong password is refused, the stored one works, no open access rule), then TLS and a list of addresses, by a signed-in administrator with a fresh code",
 		"guard.unban":           "the domain says where an address is banned",
 		"panel.set_domain":      "the panel's own domain",
 		"ports.activity":        "reads",
@@ -1383,4 +1383,163 @@ func TestPressingAgainAtOnceDoesNotAskTheAppAgain(t *testing.T) {
 	passwordPause = 0
 	g.password = agentops.AppPasswordResult{State: agentops.PasswordOurs}
 	g.must("templates.claimed", m{"project": "stats"})
+}
+
+// umami is a claimed umami, live, with its web service's id.
+func (g *rig) umami() (web int64) {
+	g.t.Helper()
+	g.session()
+	g.must("templates.install", m{"template": "umami", "project": "stats"})
+	g.ran("stats")
+	g.live("stats")
+	g.must("templates.claimed", m{"project": "stats"})
+	if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'umami'`).Scan(&web); err != nil {
+		g.t.Fatal(err)
+	}
+	return web
+}
+
+const restoreJob = `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, payload_json, actor_blob, enqueued_at, run_after, timeout_s, created_at)
+	VALUES ('restore', 'service:' || (SELECT id FROM services WHERE name = 'db'), ?, 'user', '1', '{}', '', 'x', 'x', 60, 'x')`
+
+// Security M1: nothing claims a project while its data is being replaced, and the end of a
+// restore is followed by the same one try as a deploy.
+func TestARestoreKeepsTheProjectShutUntilItEnded(t *testing.T) {
+	g := newRig(t)
+	web := g.umami()
+	work := NewBackground()
+	d := Deps{Deps: compose.Deps{DB: g.st, Box: g.box}, Files: g.files, Background: work,
+		Password: func(context.Context, agentops.AppPasswordArgs) (agentops.AppPasswordResult, error) {
+			return agentops.AppPasswordResult{State: agentops.PasswordOurs}, nil
+		}}
+	replacing, restored := Restoring(d)
+	if err := d.recipeGuard(context.Background(), "backups.restore", "stats", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"queued", "running"} {
+		g.exec(`DELETE FROM jobs WHERE kind = 'restore'`)
+		g.exec(restoreJob, state)
+		g.refused("templates.claimed", m{"project": "stats"}, "being restored")
+		if got := g.account("stats"); got != "unclaimed" {
+			t.Fatal(state, got)
+		}
+	}
+	g.exec(`DELETE FROM jobs WHERE kind = 'restore'`)
+
+	// A step that was under way when the restore was accepted does not mark it claimed.
+	under := d
+	under.Password = func(context.Context, agentops.AppPasswordArgs) (agentops.AppPasswordResult, error) {
+		g.exec(restoreJob, "queued")
+		return agentops.AppPasswordResult{State: agentops.PasswordOurs}, nil
+	}
+	tmpl, err := under.find("umami")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := under.secure(context.Background(), "stats", tmpl); err == nil || g.account("stats") != "unclaimed" {
+		t.Fatal(err, g.account("stats"))
+	}
+
+	// A claim that finished between the acceptance and the job is taken back right before the
+	// data is replaced.
+	g.exec(`DELETE FROM jobs WHERE kind = 'restore'`)
+	g.must("templates.claimed", m{"project": "stats"})
+	if err := replacing(context.Background(), web); err != nil || g.account("stats") != "unclaimed" {
+		t.Fatal(err, g.account("stats"))
+	}
+	restored(web)
+	for end := time.Now().Add(10 * time.Second); g.account("stats") != "claimed"; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no try after the restore")
+		}
+	}
+	work.Stop()
+}
+
+// Security M2: an open port is a way in, too.
+func TestARestoreSeesAnOpenPort(t *testing.T) {
+	g := newRig(t)
+	web := g.umami()
+	g.exec(`INSERT INTO port_forwards(service_id, proto, public_port, container_port, mode, public, created_at, updated_at) VALUES (?, 'tcp', 3999, 3000, 'plain', 1, 1, 1)`, web)
+	err := Deps{Deps: compose.Deps{DB: g.st}, Files: g.files}.recipeGuard(context.Background(), "backups.restore", "stats", false)
+	if err == nil || !strings.Contains(err.Error(), "tcp/3999") || g.account("stats") != "claimed" {
+		t.Fatal(err)
+	}
+}
+
+// Security S2: an app that may have started on empty data is looked at after every deploy,
+// and one with a password of its own stays as it is.
+func TestEveryHealthyDeployOfAClaimedAppIsLookedAt(t *testing.T) {
+	g := newRig(t)
+	web := g.umami()
+	before := len(g.asked)
+	g.password = agentops.AppPasswordResult{State: agentops.PasswordOther}
+	g.deployed(web, "succeeded")
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, busy := changing.Load(installKey{g.st, "stats"}); len(g.asked) > before && !busy {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("not asked")
+		}
+	}
+	if got := g.account("stats"); got != "claimed" {
+		t.Error(got)
+	}
+}
+
+// Security S2: other volumes mean the app can start over.
+func TestOtherVolumesOfAClaimedApp(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "uptime-kuma", "project": "up", "domain": "up.example.com", "login_user": "owner", "login_password": login})
+	g.ran("up")
+	g.live("up")
+	g.must("templates.claimed", m{"project": "up"})
+	same := []m{{"kind": "volume", "name": "data", "target": "/app/data"}}
+	other := []m{{"kind": "volume", "name": "fresh", "target": "/app/data"}}
+	guard := func(volumes []m) error {
+		return Deps{Deps: compose.Deps{DB: g.st, Box: g.box}, Files: g.files}.guard(context.Background(), "services.set_volumes", m{"service": "up/uptime-kuma", "volumes": volumes})
+	}
+	if err := guard(same); err != nil || g.account("up") != "claimed" {
+		t.Fatal("unchanged:", err, g.account("up"))
+	}
+	if err := guard(other); err != nil || g.account("up") != "unclaimed" {
+		t.Fatal("behind the login:", err, g.account("up"))
+	}
+	g.must("templates.claimed", m{"project": "up"})
+	g.must("services.remove_login", m{"service": "up/uptime-kuma", "username": "owner", "open_site": true})
+	if err := guard(other); err == nil || !strings.Contains(err.Error(), "up.example.com") || g.account("up") != "claimed" {
+		t.Fatal("in public:", err, g.account("up"))
+	}
+}
+
+// Security S1: the last login stays while what runs has sign-up open, whatever the mark says.
+func TestTheLastLoginStaysWhileTheRunningVersionIsOpen(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com", "login_user": "owner", "login_password": login})
+	g.ran("vw")
+	g.must("templates.claimed", m{"project": "vw"})
+	g.ran("vw")
+	g.must("templates.status", m{"project": "vw"})
+	// Behind the login a rollback to the open version is allowed.
+	g.must("services.rollback", m{"service": "vw/vaultwarden", "to": 1})
+	g.ran("vw")
+	g.refused("services.remove_login", m{"service": "vw/vaultwarden", "username": "owner", "open_site": true}, "sign-up open")
+}
+
+// Actions that replace an app's data or take away what stands in front of it are judged
+// by the guard: they publish nothing, so the list is fixed here.
+func TestActionsThatReplaceDataAreGuarded(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/api/openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"backups.restore", "volumes.restore", "volumes.switch", "databases.upgrade_undo",
+		"services.set_volumes", "services.rollback", "services.remove_login"} {
+		if !guarded[name] || !strings.Contains(string(raw), "/"+name+`"`) {
+			t.Errorf("%s is not judged, or there is no such action", name)
+		}
+	}
 }
