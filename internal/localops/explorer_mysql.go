@@ -3,6 +3,7 @@ package localops
 import (
 	"context"
 	"encoding/hex"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -50,7 +51,7 @@ func (h *handlers) myAccount(ctx context.Context, a agentops.ExplorerAccountArgs
 	return nil
 }
 
-const myBegin = "SET SESSION max_execution_time = 10000, lock_wait_timeout = 5, group_concat_max_len = 4194304;\nSTART TRANSACTION READ ONLY;\n"
+const myBegin = "SET SESSION max_execution_time = 10000, lock_wait_timeout = 5, innodb_lock_wait_timeout = 5, wait_timeout = 15, group_concat_max_len = 4194304;\nSTART TRANSACTION READ ONLY;\n"
 
 const myTables = `SELECT JSON_OBJECT('s', table_schema, 't', table_name, 'k', table_type, 'n', IFNULL(table_rows, -1))
 FROM information_schema.tables WHERE table_schema = @db ORDER BY table_name LIMIT 501;
@@ -58,14 +59,17 @@ FROM information_schema.tables WHERE table_schema = @db ORDER BY table_name LIMI
 
 const myWhere = `table_schema = @db AND CAST(table_name AS BINARY) = CAST(@t AS BINARY)`
 
-const myBase = `EXISTS (SELECT 1 FROM information_schema.tables b WHERE b.table_schema = @db AND CAST(b.table_name AS BINARY) = CAST(@t AS BINARY) AND b.table_type = 'BASE TABLE')`
+const myBase = `EXISTS (SELECT 1 FROM information_schema.tables b WHERE b.table_schema = @db AND CAST(b.table_name AS BINARY) = CAST(@t AS BINARY) AND b.table_type IN ('BASE TABLE', 'VIEW'))`
 
-// The head, the columns, and the statement of the rows. #  stands for the quoted name of a
-// column.
-const myRows = `SELECT JSON_OBJECT('head', 1, 'n', IFNULL(t.table_rows, -1),
+// The head, the columns, and the statement of the rows. # stands for the quoted name of a
+// column. Every name in that statement is the catalogue's own (@name, column_name), never
+// the one that was asked for.
+const myRows = `SET @name = NULL;
+SELECT table_name INTO @name FROM information_schema.tables WHERE ` + myWhere + ` AND table_type IN ('BASE TABLE', 'VIEW');
+SELECT JSON_OBJECT('head', 1, 'n', IFNULL(t.table_rows, -1),
 	'columns', (SELECT COUNT(*) FROM information_schema.columns WHERE ` + myWhere + `),
 	'pk', (SELECT COUNT(*) FROM information_schema.statistics WHERE ` + myWhere + ` AND index_name = 'PRIMARY'))
-FROM information_schema.tables t WHERE t.table_schema = @db AND CAST(t.table_name AS BINARY) = CAST(@t AS BINARY) AND t.table_type = 'BASE TABLE';
+FROM information_schema.tables t WHERE t.table_schema = @db AND CAST(t.table_name AS BINARY) = CAST(@t AS BINARY) AND t.table_type IN ('BASE TABLE', 'VIEW');
 SELECT JSON_OBJECT('c', c.column_name, 'y', c.column_type, 'p', EXISTS (SELECT 1 FROM information_schema.statistics s
 	WHERE s.table_schema = @db AND CAST(s.table_name AS BINARY) = CAST(@t AS BINARY) AND s.index_name = 'PRIMARY' AND s.column_name = c.column_name))
 FROM information_schema.columns c WHERE c.table_schema = @db AND CAST(c.table_name AS BINARY) = CAST(@t AS BINARY) AND ` + myBase + `
@@ -81,7 +85,7 @@ FROM (SELECT column_name, data_type, ordinal_position FROM information_schema.co
 SET @order = NULL;
 SELECT GROUP_CONCAT(CONCAT('` + "`" + `', REPLACE(column_name, '` + "`" + `', '` + "``" + `'), '` + "`" + `') ORDER BY seq_in_index SEPARATOR ', ')
 INTO @order FROM information_schema.statistics WHERE ` + myWhere + ` AND index_name = 'PRIMARY';
-SET @q = IF(@cells IS NULL, 'SELECT 1 FROM DUAL WHERE FALSE', CONCAT('SELECT JSON_ARRAY(', @cells, ') FROM ` + "`" + `', REPLACE(@db, '` + "`" + `', '` + "``" + `'), '` + "`" + `.` + "`" + `', REPLACE(@t, '` + "`" + `', '` + "``" + `'), '` + "`" + `',
+SET @q = IF(@cells IS NULL OR @name IS NULL, 'SELECT 1 FROM DUAL WHERE FALSE', CONCAT('SELECT JSON_ARRAY(', @cells, ') FROM ` + "`" + `', REPLACE(@db, '` + "`" + `', '` + "``" + `'), '` + "`" + `.` + "`" + `', REPLACE(@name, '` + "`" + `', '` + "``" + `'), '` + "`" + `',
 	IF(@order IS NULL, '', CONCAT(' ORDER BY ', @order)), ' LIMIT 51 OFFSET ', @off));
 PREPARE r FROM @q;
 EXECUTE r;
@@ -110,15 +114,21 @@ func (h *handlers) myRead(ctx context.Context, a agentops.ExplorerReadArgs, res 
 			return opErr(agent.CodeTimeout, explorerStopped)
 		case strings.Contains(run.errText, "ERROR 1040") || strings.Contains(run.errText, "ERROR 1226"):
 			return opErr(agent.CodeConflict, "busy, try again")
-		case strings.Contains(run.errText, "ERROR 1044") || strings.Contains(run.errText, "ERROR 1142"):
-			// The account exists and may not read: an old volume, or somebody changed it.
+		case strings.Contains(run.errText, "ERROR 1044"):
+			// The account exists and may not use the database: an old volume, or somebody
+			// changed it.
 			res.NoAccount = true
 			return nil
+		case slices.ContainsFunc([]string{"ERROR 1142", "ERROR 1143", "ERROR 1356", "ERROR 1370", "ERROR 1449"},
+			func(code string) bool { return strings.Contains(run.errText, code) }):
+			return opErr(agent.CodeConflict, explorerNotRead)
+		case strings.Contains(run.errText, "ERROR 1792"):
+			return opErr(agent.CodeConflict, explorerWrites)
 		}
 		return opErr(agent.CodeConflict, explorerNoAnswer)
 	}
 	if a.What == agentops.ExplorerRows {
 		return rowsResult(run, res)
 	}
-	return tablesResult(run, res, map[string]string{"BASE TABLE": "table", "VIEW": "view"}, map[string]bool{"BASE TABLE": true})
+	return tablesResult(run, res, map[string]string{"BASE TABLE": "table", "VIEW": "view"}, map[string]bool{"BASE TABLE": true, "VIEW": true})
 }

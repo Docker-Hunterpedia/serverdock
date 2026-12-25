@@ -59,6 +59,9 @@ CREATE ROLE serverdock_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLIC
 GRANT pg_read_all_data TO serverdock_reader;
 ALTER ROLE serverdock_reader SET search_path = '';
 ALTER ROLE serverdock_reader SET default_transaction_read_only = on;
+ALTER ROLE serverdock_reader SET statement_timeout = '10s';
+ALTER ROLE serverdock_reader SET lock_timeout = '5s';
+ALTER ROLE serverdock_reader SET idle_in_transaction_session_timeout = '15s';
 `
 
 func (h *handlers) pgAccount(ctx context.Context, a agentops.ExplorerAccountArgs) error {
@@ -86,6 +89,9 @@ func (h *handlers) pgAccount(ctx context.Context, a agentops.ExplorerAccountArgs
 	return opErr(agent.CodeConflict, "the database did not change the read-only account")
 }
 
+// A view is read like a table: it runs its query, and with it whatever code of the app the
+// query calls, in the read-only transaction.
+//
 // The system schemas are left out of the list and of every question: pg_read_all_data reaches
 // password hashes there. A table that has a foreign table below it reaches another server.
 const (
@@ -94,7 +100,7 @@ const (
 		UNION SELECT i.inhrelid FROM pg_catalog.pg_inherits i JOIN d ON i.inhparent = d.oid)
 		SELECT 1 FROM d JOIN pg_catalog.pg_class x ON x.oid = d.oid WHERE x.relkind = 'f')`
 	pgOwn   = `n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'`
-	pgTable = `n.nspname = :'s' AND c.relname = :'t' AND c.relkind IN ('r', 'p', 'm') AND ` + pgOwn + ` AND NOT ` + pgForeign
+	pgTable = `n.nspname = :'s' AND c.relname = :'t' AND c.relkind IN ('r', 'p', 'm', 'v') AND ` + pgOwn + ` AND NOT ` + pgForeign
 )
 
 const pgTables = `BEGIN READ ONLY;
@@ -110,7 +116,9 @@ COMMIT;`
 const pgRows = `BEGIN READ ONLY;
 SELECT pg_catalog.json_build_object('head', 1, 'n', c.reltuples::bigint,
 	'columns', (SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped),
-	'pk', (SELECT count(*) FROM pg_catalog.pg_index i WHERE i.indrelid = c.oid AND i.indisprimary))
+	'pk', (SELECT count(*) FROM pg_catalog.pg_index i WHERE i.indrelid = c.oid AND i.indisprimary),
+	'rls', (CASE WHEN c.relkind = 'v' THEN EXISTS (SELECT 1 FROM pg_catalog.pg_class x WHERE x.relrowsecurity)
+		ELSE pg_catalog.row_security_active(c.oid) END)::int)
 FROM ` + pgFrom + ` WHERE ` + pgTable + `;
 SELECT pg_catalog.json_build_object('c', a.attname, 'y', pg_catalog.format_type(a.atttypid, a.atttypmod),
 	'p', COALESCE(a.attnum = ANY (i.indkey), false)::int)
@@ -137,7 +145,7 @@ COMMIT;`
 
 func (h *handlers) pgRead(ctx context.Context, a agentops.ExplorerReadArgs, res *agentops.ExplorerReadResult) error {
 	env := []string{"PGPASSWORD=" + a.Password.Get(),
-		"PGOPTIONS=-c statement_timeout=10000 -c lock_timeout=5000 -c default_transaction_read_only=on -c search_path=pg_catalog"}
+		"PGOPTIONS=-c statement_timeout=10000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=15000 -c default_transaction_read_only=on -c search_path=pg_catalog"}
 	script, vars := pgTables, []string(nil)
 	if a.What == agentops.ExplorerRows {
 		script, vars = pgRows, []string{"s=" + a.Schema, "t=" + a.Table, "off=" + strconv.Itoa(a.Offset)}
@@ -156,7 +164,9 @@ func (h *handlers) pgRead(ctx context.Context, a agentops.ExplorerReadArgs, res 
 		case strings.Contains(run.errText, "too many connections"):
 			return opErr(agent.CodeConflict, "busy, try again")
 		case strings.Contains(run.errText, "permission denied"):
-			return opErr(agent.CodeConflict, "the read-only account may not read this table")
+			return opErr(agent.CodeConflict, explorerNotRead)
+		case strings.Contains(run.errText, "read-only transaction"):
+			return opErr(agent.CodeConflict, explorerWrites)
 		}
 		return opErr(agent.CodeConflict, explorerNoAnswer)
 	}
@@ -165,5 +175,5 @@ func (h *handlers) pgRead(ctx context.Context, a agentops.ExplorerReadArgs, res 
 	}
 	return tablesResult(run, res,
 		map[string]string{"r": "table", "p": "table", "v": "view", "m": "materialized view", "f": "foreign table"},
-		map[string]bool{"r": true, "p": true, "m": true})
+		map[string]bool{"r": true, "p": true, "m": true, "v": true})
 }

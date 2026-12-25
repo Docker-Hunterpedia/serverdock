@@ -63,3 +63,16 @@ The card shows a **direct** and a **pooled** address. Only the host differs. Ser
 - **After a change of the database's password,** choose **Update pooler**. Until then the old password still signs in through the pooler. The update first checks the new password against the database.
 - The pooler has no public port, and only its card changes what it runs.
 - Deleting the database deletes its pooler too.
+
+## Looking at the data
+
+An admin can turn on **Data** on a database's page (PostgreSQL, MySQL and Redis 7 or later, on the panel's own server). ServerDock then adds an account named `serverdock_reader` to the database. Turning it off removes the account.
+
+It cannot change your app's tables. ServerDock writes every query itself and runs it in a read-only transaction; the account alone could still make temporary tables, large objects and notifications.
+
+Tried by hand as the account on PostgreSQL 17 and 18, outside a read-only transaction: writing, creating, dropping, altering, granting, locking, sequences, `COPY`, server files and configuration are refused. PostgreSQL allows these to every role that can sign in, and ServerDock does not change the `PUBLIC` grants of your database: create a temporary table, create a large object, change the account's own password and settings, `pg_notify`, advisory locks and `pg_logical_emit_message`. Not tried: a `SECURITY DEFINER` function of your app that `PUBLIC` may execute could write when somebody calls it by hand with the account. In the explorer's read-only transaction such a write is refused.
+
+- Opening a view runs its query.
+- The database's own rules (row level security) can hide rows. The page says so instead of showing an empty table.
+- After a restore, an upgrade or a switch to an older volume the account may be missing; the page offers to turn it on again.
+- If the database does not answer, turning off says so and changes nothing. To remove the account by hand: `DROP OWNED BY serverdock_reader; DROP ROLE serverdock_reader;` in PostgreSQL, `DROP USER 'serverdock_reader'@'localhost';` in MySQL, `ACL DELUSER serverdock_reader` in Redis.

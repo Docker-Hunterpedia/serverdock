@@ -75,6 +75,7 @@ type RowsOut struct {
 	Offset         int                        `json:"offset"`
 	Estimate       int64                      `json:"estimate" doc:"the database's estimate of the table's rows, -1 unknown"`
 	NoPrimaryKey   bool                       `json:"no_primary_key,omitempty" doc:"rows can repeat or be missing between pages"`
+	RowSecurity    bool                       `json:"row_security,omitempty" doc:"the database's own rules may hide rows from the read-only account: no rows is not an empty table"`
 	More           bool                       `json:"more,omitempty"`
 	CutShort       bool                       `json:"cut_short,omitempty" doc:"the answer was full: fewer rows than a page"`
 	AccountMissing bool                       `json:"account_missing,omitempty"`
@@ -140,7 +141,7 @@ var errOff = "the data explorer is off for this database: turn it on first"
 func RegisterActions(r *actions.Registry, e *Explorer) {
 	target := func(in ServiceIn) string { return in.Service }
 	actions.Register(r, actions.Def[ServiceIn, EnabledOut]{
-		Name: "explorer.enable", Summary: "Turn on the data explorer of a database: the account serverdock_reader, which may only read, is added to the database (made anew if it is there).",
+		Name: "explorer.enable", Summary: "Turn on the data explorer of a database: the account serverdock_reader is added to the database (made anew if it is there). It cannot change your app's tables. ServerDock writes every query itself and runs it in a read-only transaction; the account alone could still make temporary tables, large objects and notifications.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: target,
 		Execute: func(ctx context.Context, c actions.Call, in ServiceIn) (EnabledOut, error) {
 			return EnabledOut{Service: in.Service, Enabled: true}, e.enable(ctx, c.Actor, in.Service)
@@ -169,7 +170,7 @@ func RegisterActions(r *actions.Registry, e *Explorer) {
 		},
 	})
 	actions.Register(r, actions.Def[RowsIn, RowsOut]{
-		Name: "explorer.rows", Summary: "A page of 50 rows of a table, read only, long values cut.",
+		Name: "explorer.rows", Summary: "A page of 50 rows of a table or view, read only, long values cut. Opening a view runs its query.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, AuditRead: true,
 		Target: func(in RowsIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in RowsIn) (RowsOut, error) {
@@ -178,7 +179,7 @@ func RegisterActions(r *actions.Registry, e *Explorer) {
 				return RowsOut{}, offOr(off, err)
 			}
 			return RowsOut{Columns: res.Columns, ColumnsLeft: res.ColumnsLeft, Rows: res.Rows, Offset: in.Offset, Estimate: res.Estimate,
-				NoPrimaryKey: res.NoPrimaryKey, More: res.More, CutShort: res.CutShort, AccountMissing: res.NoAccount}, nil
+				NoPrimaryKey: res.NoPrimaryKey, RowSecurity: res.RowSecurity, More: res.More, CutShort: res.CutShort, AccountMissing: res.NoAccount}, nil
 		},
 	})
 	actions.Register(r, actions.Def[KeysIn, KeysOut]{

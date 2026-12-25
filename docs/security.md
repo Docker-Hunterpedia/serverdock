@@ -310,6 +310,19 @@ ShieldDock threats: [evidence](security-evidence.md#shielddock-weakening-and-del
 
 UX polish and off-site state archives (plan 0020, ADR 0023): [evidence](security-evidence.md#ux-polish-and-off-site-state-archives-plan-0020-adr-0023). `attention.dismiss` and `overview.setup` are session only; `services.runtime` is a read.
 
+## Data explorer (plan 0047)
+
+Signed-in admins only; no token and no AI client. Rows, keys and values are not stored, logged, recorded or put into errors. The account `serverdock_reader` is added to the database when the explorer is turned on, and removed when it is turned off.
+
+It cannot change your app's tables. ServerDock writes every query itself and runs it in a read-only transaction; the account alone could still make temporary tables, large objects and notifications.
+
+Tried by hand as the account on PostgreSQL 17 and 18, outside a read-only transaction: writing, creating, dropping, altering, granting, locking, sequences, `COPY`, server files and configuration are refused. PostgreSQL allows these to every role that can sign in, and ServerDock does not change the `PUBLIC` grants of your database: create a temporary table, create a large object, change the account's own password and settings, `pg_notify`, advisory locks and `pg_logical_emit_message`. Not tried: a `SECURITY DEFINER` function of your app that `PUBLIC` may execute could write when somebody calls it by hand with the account. In the explorer's read-only transaction such a write is refused.
+
+- What a person types never becomes SQL text or a function name: identifiers come from the catalogue lookup of the same connection, values are passed as parameters, and every statement is a constant.
+- PostgreSQL and MySQL: every read runs in a read-only transaction with a statement, a lock and an idle limit, and the account may hold two connections.
+- Opening a view runs its query, and with it the functions of the app it calls, also `SECURITY DEFINER` ones. Their writes are refused by the read-only transaction. A function that itself opens another connection (for example `dblink`) is outside this.
+- Redis has no transactions, limits or connection limit for one user: the account's command list holds no write command.
+
 ## Rules (non-negotiable)
 
 1. **No shell strings.** Use the Docker API and compose-go only. Exec takes argv arrays. ServerDock never builds a command line from text; in the web terminal (plan 0047) every argv is a constant, and what a person types is bytes that ServerDock neither parses, repeats, stores nor logs. Use strict validators for names, image refs, domains, ports, git refs and paths, and fuzz them. *(Built so far: container id, agent id, tail and op-line validation (M1); **M3a adds, in `internal/policy`, `internal/agent` and `internal/agent/dockerapi`, each with a fuzz target whose seeds run in CI:** project and service names (`FuzzName`), image references and registry hosts (`FuzzImageRef`), the same-repository comparison (`FuzzSameRepository`), the health path (`FuzzHealthPath`), public ports, the numeric ranges and the app subnet, the create body down to every leaf (`FuzzCheckCreate`, run in both processes), the agent's request line and the hub's response, progress and event lines (`FuzzParseV1Request`, `FuzzParseAgentLine`, and `FuzzCheckKeys` for exact key matching), Docker's pull and events JSON lines (`FuzzPullLines`, `FuzzEventLines`), the 64-hex container id on every ownership op, and the deploy-log path (an absolute root, a positive id, exactly one level). Not yet fuzzed: the `deploys.log` gzip reader (bounded by a 1 MiB `LimitReader` and tested with a bomb instead).)*

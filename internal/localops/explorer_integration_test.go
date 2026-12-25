@@ -139,6 +139,16 @@ func explorerPostgres(t *testing.T, image string) {
 		CREATE EXTENSION postgres_fdw; CREATE SERVER far FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host '192.0.2.1');
 		CREATE FOREIGN TABLE f (a int) SERVER far;
 		CREATE TABLE parts (a int) PARTITION BY LIST (a); CREATE FOREIGN TABLE parts_far PARTITION OF parts FOR VALUES IN (1) SERVER far;
+		CREATE TABLE hidden (a int); INSERT INTO hidden VALUES (1); ALTER TABLE hidden ENABLE ROW LEVEL SECURITY;
+		CREATE VIEW hidden_view WITH (security_invoker = true) AS SELECT * FROM hidden;
+		CREATE TABLE touched (a int);
+		CREATE FUNCTION writes() RETURNS int LANGUAGE sql VOLATILE SECURITY DEFINER AS 'INSERT INTO public.touched VALUES (1) RETURNING a';
+		CREATE VIEW writing AS SELECT writes() AS x;
+		CREATE FUNCTION lifts() RETURNS int LANGUAGE plpgsql SECURITY DEFINER AS $f$ BEGIN SET transaction_read_only = off; INSERT INTO public.touched VALUES (2); RETURN 1; END $f$;
+		CREATE VIEW lifting AS SELECT lifts() AS x;
+		CREATE FUNCTION private() RETURNS int LANGUAGE sql AS 'SELECT 1';
+		REVOKE EXECUTE ON FUNCTION private() FROM PUBLIC;
+		CREATE VIEW closed AS SELECT private() AS x;
 		CREATE TABLE slow (a int); INSERT INTO slow VALUES (1); ALTER TABLE slow ENABLE ROW LEVEL SECURITY;
 		CREATE POLICY p ON slow USING (pg_sleep(60) IS NOT NULL);
 		ANALYZE t;`)
@@ -181,7 +191,7 @@ func explorerPostgres(t *testing.T, image string) {
 			t.Errorf("a system schema is listed: %+v", x)
 		}
 	}
-	for name, openable := range map[string]bool{"t": true, "mv": true, "v": false, "f": false, "parts": false, odd: true} {
+	for name, openable := range map[string]bool{"t": true, "mv": true, "v": true, "f": false, "parts": false, odd: true} {
 		if x := tableNamed(list.Tables, name); x == nil || x.Openable != openable {
 			t.Errorf("%q: %+v, openable %v", name, x, openable)
 		}
@@ -189,7 +199,7 @@ func explorerPostgres(t *testing.T, image string) {
 	if x := tableNamed(list.Tables, "t"); x.Estimate != 120 || x.Kind != "table" {
 		t.Errorf("t: %+v", x)
 	}
-	for _, not := range [][2]string{{"public", "v"}, {"public", "f"}, {"public", "parts"}, {"public", "parts_far"}, {"public", "nothing"},
+	for _, not := range [][2]string{{"public", "f"}, {"public", "parts"}, {"public", "parts_far"}, {"public", "nothing"},
 		{"pg_catalog", "pg_authid"}, {"information_schema", "tables"}, {"public", `t"; DROP TABLE t; --`}, {"public", `t' OR '1'='1`}} {
 		_, err := read("rows", not[0], not[1], 0)
 		wantOp(t, err, agent.CodeNotFound, "no such table")
@@ -208,6 +218,31 @@ func explorerPostgres(t *testing.T, image string) {
 		if cellText(c) != want[i] {
 			t.Errorf("column %d: %q, want %q", i, cellText(c), want[i])
 		}
+	}
+
+	// A view runs its query, also a SECURITY DEFINER function of it; a write of that is
+	// refused, also after the function tries to lift the read-only transaction.
+	if p, err := read("rows", "public", "v", 0); err != nil || len(p.Rows) != 50 || !p.NoPrimaryKey {
+		t.Errorf("a view: %d rows, %v", len(p.Rows), err)
+	}
+	for view, says := range map[string]string{"writing": "never allows", "lifting": "database", "closed": "does not let"} {
+		_, err := read("rows", "public", view, 0)
+		wantOp(t, err, agent.CodeConflict, says)
+	}
+	if n := sql(`SELECT count(*) FROM touched`); n != "0" {
+		t.Errorf("a view wrote %s rows", n)
+	}
+	// Rows the database's rules hide are not an empty table.
+	for _, name := range []string{"hidden", "hidden_view"} {
+		if p, err := read("rows", "public", name, 0); err != nil || len(p.Rows) != 0 || !p.RowSecurity {
+			t.Errorf("%s: %d rows, rules %v, %v", name, len(p.Rows), p.RowSecurity, err)
+		}
+	}
+	if p, err := read("rows", "public", "t", 0); err != nil || p.RowSecurity {
+		t.Errorf("t: rules %v, %v", p.RowSecurity, err)
+	}
+	if got := sql(`SELECT array_to_string(s.setconfig, ' ') FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole WHERE r.rolname = 'serverdock_reader'`); !strings.Contains(got, "idle_in_transaction_session_timeout=15s") || !strings.Contains(got, "statement_timeout=10s") || !strings.Contains(got, "lock_timeout=5s") {
+		t.Errorf("the role's limits: %s", got)
 	}
 
 	// Paging by the primary key.
@@ -254,6 +289,17 @@ func explorerPostgres(t *testing.T, image string) {
 	r.noClient(t, "psql")
 	if n := sql(`SELECT count(*) FROM pg_stat_activity WHERE usename = 'serverdock_reader'`); n != "0" {
 		t.Errorf("%s backends of the reader are left", n)
+	}
+
+	// The helper of plan 0042 removes it before an old volume goes on the network.
+	if out, failed := r.sh(t, postgresSet, "POSTGRES_USER=app", "POSTGRES_PASSWORD=right-pw"); failed {
+		t.Fatal(out)
+	}
+	if n := sql(`SELECT count(*) FROM pg_roles WHERE rolname = 'serverdock_reader'`); n != "0" {
+		t.Error("the password helper left the account")
+	}
+	if err := r.account("postgres", "app", "app", "", true); err != nil {
+		t.Fatal(err)
 	}
 
 	// Disable removes it; asking then says the account is missing.
@@ -412,10 +458,10 @@ func explorerMySQL(t *testing.T, image string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if x := tableNamed(list.Tables, "v"); x == nil || x.Openable || tableNamed(list.Tables, "secret") != nil || tableNamed(list.Tables, "user") != nil {
+	if x := tableNamed(list.Tables, "v"); x == nil || !x.Openable || tableNamed(list.Tables, "secret") != nil || tableNamed(list.Tables, "user") != nil {
 		t.Errorf("tables: %+v", list.Tables)
 	}
-	for _, not := range []string{"v", "T", "nothing", "secret", "t`; DROP TABLE t; --", "t' OR '1'='1"} {
+	for _, not := range []string{"T", "nothing", "secret", "t`; DROP TABLE t; --", "t' OR '1'='1"} {
 		_, err := read("rows", not, 0)
 		wantOp(t, err, agent.CodeNotFound, "no such table")
 	}
@@ -435,6 +481,22 @@ func explorerMySQL(t *testing.T, image string) {
 			t.Errorf("column %d: %q, want %q", i, cellText(c), want[i])
 		}
 	}
+	// A view runs its query; what a function of it writes is refused.
+	if p, err := read("rows", "v", 0); err != nil || len(p.Rows) != 50 {
+		t.Errorf("a view: %d rows, %v", len(p.Rows), err)
+	}
+	root("USE my_app; CREATE TABLE touched (a int); CREATE TABLE gone (a int); CREATE VIEW broken AS SELECT * FROM gone; DROP TABLE gone;\n" +
+		"DELIMITER //\nCREATE FUNCTION writes() RETURNS int MODIFIES SQL DATA BEGIN INSERT INTO touched VALUES (1); RETURN 1; END//\nDELIMITER ;\n" +
+		"CREATE VIEW writing AS SELECT writes() AS x;")
+	_, err = read("rows", "writing", 0)
+	wantOp(t, err, agent.CodeConflict, "never allows")
+	if n := root("SELECT COUNT(*) FROM my_app.touched"); n != "0" {
+		t.Errorf("a view wrote %s rows", n)
+	}
+	// A view that cannot be read says so, and is not an empty table.
+	_, err = read("rows", "broken", 0)
+	wantOp(t, err, agent.CodeConflict, "read")
+
 	p, err := read("rows", "t", 50)
 	if err != nil || len(p.Rows) != 50 || !p.More || p.Rows[0][0].Text != "51" {
 		t.Fatalf("%v %+v", err, p.More)

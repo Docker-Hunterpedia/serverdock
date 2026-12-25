@@ -28,6 +28,8 @@ const (
 
 	explorerStopped  = "stopped after 10 seconds"
 	explorerNoAnswer = "the database did not answer the question"
+	explorerNotRead  = "the database does not let the read-only account read this"
+	explorerWrites   = "reading this view makes the app's code write, which the explorer never allows"
 )
 
 type limited struct {
@@ -157,6 +159,7 @@ type sqlLine struct {
 	Head    flag `json:"head"`
 	Columns int  `json:"columns"`
 	Primary flag `json:"pk"`
+	Rules   flag `json:"rls"`
 
 	Column string `json:"c"`
 	Type   string `json:"y"`
@@ -199,6 +202,7 @@ func rowsResult(run clientRun, res *agentops.ExplorerReadResult) error {
 			if l.Head {
 				found, res.Estimate, res.NoPrimaryKey = true, l.Estimate, !bool(l.Primary)
 				res.ColumnsLeft = max(0, l.Columns-agentops.ExplorerColumns)
+				res.RowSecurity = bool(l.Rules)
 			} else {
 				res.Columns = append(res.Columns, agentops.ExplorerColumn{Name: l.Column, Type: l.Type, Key: bool(l.Key)})
 			}
@@ -234,6 +238,10 @@ func rowsResult(run clientRun, res *agentops.ExplorerReadResult) error {
 	}
 	if !found {
 		return opErr(agent.CodeNotFound, "there is no such table")
+	}
+	// A broken view, say: never shown as an empty table.
+	if len(res.Columns) == 0 {
+		return opErr(agent.CodeConflict, "the read-only account can read no column of this")
 	}
 	if run.cut {
 		res.CutShort, res.More = true, true

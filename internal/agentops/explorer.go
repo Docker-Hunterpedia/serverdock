@@ -228,8 +228,11 @@ type ExplorerReadResult struct {
 	Rows         [][]*ExplorerCell `json:"rows"`
 	Estimate     int64             `json:"estimate"`
 	NoPrimaryKey bool              `json:"no_primary_key,omitempty"`
-	More         bool              `json:"more,omitempty"`      // there is a further page
-	CutShort     bool              `json:"cut_short,omitempty"` // the answer was full: fewer rows or elements
+	// RowSecurity: the database's own rules may hide rows from the reader, so no rows is
+	// not an empty table.
+	RowSecurity bool `json:"row_security"`
+	More        bool `json:"more,omitempty"`      // there is a further page
+	CutShort    bool `json:"cut_short,omitempty"` // the answer was full: fewer rows or elements
 
 	Keys   []ExplorerKeyInfo `json:"keys"`
 	Cursor string            `json:"cursor,omitempty"` // "0" or empty: the end
