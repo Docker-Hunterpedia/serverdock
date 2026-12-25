@@ -1112,6 +1112,10 @@ type Cert struct {
 	// Differs: the server serves another certificate than the recorded one; NotAfter is that of
 	// the served one (plan 0046 D).
 	Differs bool
+	// Site: its key was made on its server, so no upload replaces it; Internal: the internal
+	// CA signed it, under the name Replaced if that authority signs no more.
+	Site, Internal bool
+	Replaced       string
 }
 
 const otherCert = "serves another certificate than the one ServerDock recorded, as after restoring the server or ServerDock: install the current one again."
@@ -1195,6 +1199,12 @@ func (e *Engine) Certs(cs []Cert) {
 			}
 			if c.Differs {
 				d += " The server " + otherCert
+			} else if c.Internal && c.Replaced != "" {
+				d += " It was signed by the replaced authority " + c.Replaced + ": switch it to the internal CA again, on the domain's page."
+			} else if c.Internal {
+				d += " The daily run could not sign it again: the domain's page in the panel says why."
+			} else if c.Site {
+				d += " It was signed by your own authority: make a new signing request on the domain's page."
 			} else if c.Upload {
 				d += " It is an uploaded certificate: upload a new one in the panel."
 			} else {

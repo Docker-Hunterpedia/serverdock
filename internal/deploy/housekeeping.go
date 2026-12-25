@@ -1215,6 +1215,10 @@ type CertExpiry struct {
 	StoredName string
 	// Differs: the server serves another certificate of its own than the recorded one.
 	Differs bool
+	// Site: its key was made on its server; Internal: and the internal CA signed it, under
+	// the name Replaced if that authority signs no more.
+	Site, Internal bool
+	Replaced       string
 }
 
 // UploadLister is the uploaded certificates' summary: *domainstore.Store.
@@ -1303,6 +1307,7 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 			if u, ok := ups[c.Domain]; ok {
 				c.NotAfter = u.NotAfter
 				c.StoredID, c.StoredName = u.CertID, u.CertName
+				c.Site, c.Internal, c.Replaced = u.Site, u.Internal, u.Replaced
 				if s, ok := st[c.Domain]; u.Site && ok && s.Present && s.Source == proxyspec.SourceUpload {
 					if t, err := time.Parse(time.RFC3339, s.NotAfter); err == nil {
 						c.NotAfter = t

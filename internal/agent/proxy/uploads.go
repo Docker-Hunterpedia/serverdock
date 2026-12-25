@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -119,6 +120,25 @@ func clearStale(name string) {
 	staleUploads.Store(&next)
 }
 
+var errKeyMismatch = errors.New("the key does not match the certificate")
+
+// loadPair checks that a chain and a key belong together and loads them, with Leaf set:
+// certmagic and Go read it at every handshake (D12).
+func loadPair(chainPEM, keyPEM []byte) (*domains.Structure, *tls.Certificate, error) {
+	st, err := domains.CheckStructure(chainPEM, keyPEM)
+	if err != nil {
+		return nil, nil, err
+	}
+	pair, err := tls.X509KeyPair(chainPEM, keyPEM)
+	if err != nil || len(pair.Certificate) == 0 {
+		return nil, nil, errKeyMismatch
+	}
+	if pair.Leaf, err = x509.ParseCertificate(pair.Certificate[0]); err != nil {
+		return nil, nil, err
+	}
+	return st, &pair, nil
+}
+
 // PutCertificate checks structure and safety (the agent's half of D11) and stores
 // the certificate for host, replacing any earlier one. It returns the SHA-256 of
 // the leaf. Dates, names and usage are not looked at: an expired upload still
@@ -127,23 +147,16 @@ func PutCertificate(host string, chainPEM, keyPEM []byte) (string, error) {
 	if err := proxyspec.ValidDomainName(host); err != nil {
 		return "", fmt.Errorf("%w: the name is not valid", ErrCertRefused)
 	}
-	st, err := domains.CheckStructure(chainPEM, keyPEM)
+	st, pair, err := loadPair(chainPEM, keyPEM)
+	if errors.Is(err, errKeyMismatch) {
+		return "", fmt.Errorf("%w: %v", ErrCertRefused, err)
+	}
 	if err != nil {
 		if r, ok := domains.IsRefusal(err); ok {
 			return "", fmt.Errorf("%w: %s", ErrCertRefused, r.Msg)
 		}
 		return "", fmt.Errorf("%w: the certificate could not be read", ErrCertRefused)
 	}
-	pair, err := tls.X509KeyPair(chainPEM, keyPEM)
-	if err != nil || len(pair.Certificate) == 0 {
-		return "", fmt.Errorf("%w: the key does not match the certificate", ErrCertRefused)
-	}
-	// Leaf must be set (certmagic and Go read it per handshake; D12).
-	leaf, err := x509.ParseCertificate(pair.Certificate[0])
-	if err != nil {
-		return "", fmt.Errorf("%w: the certificate could not be read", ErrCertRefused)
-	}
-	pair.Leaf = leaf
 	sum := sha256.Sum256(pair.Certificate[0])
 	if hex.EncodeToString(sum[:]) != st.SHA256 {
 		return "", fmt.Errorf("%w: the certificate could not be read", ErrCertRefused)
@@ -154,7 +167,7 @@ func PutCertificate(host string, chainPEM, keyPEM []byte) (string, error) {
 	if _, exists := next[host]; !exists && len(next) >= MaxUploaded {
 		return "", fmt.Errorf("%w: too many uploaded certificates", ErrCertRefused)
 	}
-	next[host] = &pair
+	next[host] = pair
 	certMap.Store(&next)
 	clearStale(host)
 	return st.SHA256, nil

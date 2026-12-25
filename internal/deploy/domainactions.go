@@ -531,6 +531,10 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		if f.Upload && r.CertificateID == 0 && o.SiteCertificate != nil && o.SiteCertificate.Installed {
 			siteState, siteProblem = d.siteCertProblem(ctx, server, stat.Uploaded[r.Name])
 		}
+		// One its server lost leaves the site down: nothing is waiting for an upload.
+		if f.Upload && r.CertificateID == 0 && o.SiteCertificate != nil && o.SiteCertificate.State == "failed" {
+			siteState, siteProblem = "failed", o.SiteCertificate.Reason
+		}
 		if siteState != "" {
 			o.SiteCertificate.State, o.SiteCertificate.Reason = siteState, siteProblem
 			s = domains.State{Kind: domains.StateNeedsAction, Code: "site_cert_" + siteState}
@@ -562,6 +566,13 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		}
 		if siteState != "" && r.RouteError == "" {
 			o.Message = &domains.Message{Code: s.Code, Heading: "▲ Certificate not in use", Happened: siteProblem}
+			if siteState == "failed" {
+				o.Message.ToDo = "Make a new signing request on the domain's page."
+				if o.SiteCertificate.InternalCA {
+					o.Message.Happened = "The server does not hold the certificate of the internal CA."
+					o.Message.ToDo = "ServerDock signs a new one at its daily run. To do it now, use the internal CA on the domain's Certificate page."
+				}
+			}
 		}
 		if domains.IsWildcard(r.Name) {
 			if err := d.DomainStore.DB.R.QueryRowContext(ctx, `SELECT COUNT(*) FROM domains WHERE served_by_id = ?`, r.ID).Scan(&o.Serves); err != nil {
@@ -1563,6 +1574,13 @@ func domainMessage(o DomainOut, r domainstore.Domain, s domains.State, configErr
 	}
 	if t, err := time.Parse(time.RFC3339, o.NotAfter); err == nil {
 		a["date"] = utc(t)
+	}
+	// A certificate made on the server is not replaced by an upload.
+	if sc := o.SiteCertificate; sc != nil && sc.Installed && o.Source == "upload" && o.CertificateID == 0 {
+		a["site"] = domainstore.SiteOwn
+		if sc.InternalCA {
+			a["site"] = domainstore.SiteInternal
+		}
 	}
 	if o.DaysLeft > 0 || o.Code == domains.CodeBYOExpiring {
 		a["n"] = strconv.Itoa(o.DaysLeft)

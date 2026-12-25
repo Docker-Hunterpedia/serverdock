@@ -382,6 +382,26 @@ func TestSiteCertificateLostOnItsServer(t *testing.T) {
 	if err != nil || !ok || c.State != "failed" || c.Chain != "" || c.Reason == "" {
 		t.Fatalf("%+v %v", c, err)
 	}
+	// The site is down, and the page says that, not that a certificate waits to be uploaded.
+	listed, err := g.call("domains.list", m{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(listed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		Domains []DomainOut `json:"domains"`
+	}
+	if err := json.Unmarshal(b, &list); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(list.Domains, func(d DomainOut) bool { return d.Name == host })
+	if i < 0 || list.Domains[i].State != "needs_action" || list.Domains[i].Code != "site_cert_failed" || list.Domains[i].Message == nil ||
+		list.Domains[i].Message.Happened != c.Reason || !strings.Contains(list.Domains[i].Message.ToDo, "new signing request") {
+		t.Fatalf("%s", b)
+	}
 	// The way out the row names: a new request and its certificate. The list is the one sent before the
 	// loss was known, and it must go out again.
 	lost.Store(false)

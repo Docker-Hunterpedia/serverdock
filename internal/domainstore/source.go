@@ -219,6 +219,9 @@ type UploadSummary struct {
 	Issuer   string
 	Origin   bool
 	Site     bool // the key was made on the server and only it holds it (plan 0046 D)
+	Internal bool // and the panel's internal CA signed it (plan 0046 G)
+	// Replaced is that authority's name once it signs no more.
+	Replaced string
 }
 
 // Uploads returns the stored certificate of every upload domain that has one, by domain

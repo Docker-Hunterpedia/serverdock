@@ -434,11 +434,6 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		acme = a
 	}
 	p.acme = &acme
-	if r.server != "" {
-		// The panel domain is always this server's: an enrolled server's route list never has it,
-		// nor an uploaded certificate (an upload is refused for its domains).
-		p.uploaded = slices.DeleteFunc(p.uploaded, func(name string) bool { return !own[name] })
-	}
 	if err := r.moveNames(ctx, &p); err != nil { // plan 0046 A
 		return domainPart{}, fmt.Errorf("reading the names of the moves: %w", err)
 	}
