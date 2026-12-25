@@ -105,7 +105,7 @@ Copies, schedules, restores, switches and kept volumes work as above. The backup
 - **Long jobs run one at a time for the whole installation.** A slow copy or restore from a remote server can hold back every other backup, database backups included, for up to 6 hours. Deploys are not held back.
 - **A server too slow or silent is given up on:** a transfer that averages under 64 KB a second for 10 minutes, a copy that sends nothing for 10 minutes (plus the app's stop grace), a restore whose data the server does not take for 10 minutes, or one it does not confirm in time (at least 30 minutes).
 - **An older agent cannot copy volumes.** The page looks the same, but a copy, a restore or deleting a kept volume fails with "update the agent of *server* first". Upgrade it on the server's page.
-- **If the connection breaks** during a copy, the copy fails and the agent starts the app again by itself, also when the server restarted and ServerDock is away.
+- **If the connection breaks** during a copy, the copy fails and the agent starts the app again by itself, also when the server restarted and ServerDock is away. Its domains show the maintenance page until ServerDock is back.
 - A copy is only as trustworthy as the server it came from: a server that someone has taken over can send wrong data, which would be stored as a normal copy.
 
 ## Restore

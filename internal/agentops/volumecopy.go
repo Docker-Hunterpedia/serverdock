@@ -550,7 +550,8 @@ const recoverAtStartBound = time.Minute
 // RecoverCopies starts what a cut-off volume copy left stopped, without waiting for the control
 // plane to ask for the containers: an enrolled agent calls it with its container_list handler
 // before it dials, so that a server that restarted during a copy with Stop runs its app also
-// while the panel is away. The first container list does it again if this did not.
+// while the panel is away. If listing the helpers failed here, the first container list does it
+// again; an app that did not start is not tried again, the control plane's sync starts it.
 func RecoverCopies(ctx context.Context, list agent.Handler, log *slog.Logger) {
 	ctx, cancel := context.WithTimeout(ctx, recoverAtStartBound)
 	defer cancel()
