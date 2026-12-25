@@ -109,6 +109,10 @@ func TestInternalCA(t *testing.T) {
 		t.Fatalf("%+v %v", got, lastUploaded(g))
 	}
 	first := installed(t, g, host, ca.RootPEM)
+	// A page tells this certificate from one the admin had signed elsewhere.
+	if sc := got.Domain.SiteCertificate; sc == nil || !sc.InternalCA {
+		t.Fatalf("%+v", sc)
+	}
 
 	// The root stays while a name uses it, and leaving the list takes the tick and the fingerprint.
 	rm := m{"name": "home", "fingerprint": ca.Fingerprint, "removed_everywhere": true}

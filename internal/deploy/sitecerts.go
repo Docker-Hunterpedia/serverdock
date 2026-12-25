@@ -80,6 +80,7 @@ type SiteCertOut struct {
 	Names       []string `json:"names,omitempty" doc:"the names in the installed certificate, at most 100"`
 	Reason      string   `json:"reason,omitempty" doc:"why the last one was not installed"`
 	RequestedAt string   `json:"requested_at"`
+	InternalCA  bool     `json:"internal_ca,omitempty" doc:"the installed one was signed by the internal CA of this panel"`
 }
 
 func registerSiteCertActions(r *actions.Registry, d *svcDeps) {
@@ -308,7 +309,7 @@ func (d *svcDeps) siteCertOut(ctx context.Context, name string) (*SiteCertOut, e
 	if err != nil || !ok {
 		return nil, err
 	}
-	out := &SiteCertOut{State: c.State, Installed: c.Chain != "", Reason: c.Reason, RequestedAt: c.Requested, Names: domains.LeafNames([]byte(c.Chain))}
+	out := &SiteCertOut{State: c.State, Installed: c.Chain != "", Reason: c.Reason, RequestedAt: c.Requested, Names: domains.LeafNames([]byte(c.Chain)), InternalCA: c.Source == domainstore.SiteInternal && c.Chain != ""}
 	if t, err := time.Parse(time.RFC3339Nano, c.NotAfter); err == nil {
 		out.NotAfter = t.UTC().Format(time.RFC3339)
 	}
