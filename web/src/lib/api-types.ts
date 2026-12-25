@@ -166,7 +166,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Finish an adoption: its record ends and nothing is deleted. The old containers stay stopped and are yours to remove. For one that needs attention the new apps become ordinary apps, and one may then start beside the old one: delete what should not run. Needs a signed-in admin, fresh two-factor confirmation and the project's name typed. */
+        /** Finish an adoption: its record ends and nothing is deleted. The old containers stay stopped and are yours to remove. For one that needs attention the new apps become ordinary apps, and one may then start beside the old one: delete what should not run. For an old app that is back without some containers it only ends the alert. Needs a signed-in admin, fresh two-factor confirmation and the project's name typed. */
         post: operations["adopt.close"];
         delete?: never;
         options?: never;

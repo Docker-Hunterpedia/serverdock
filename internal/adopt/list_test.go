@@ -13,7 +13,7 @@ import (
 // The list says where an adoption is and what can be done, to a read token too, and holds no
 // value, command or variable.
 func TestAdoptList(t *testing.T) {
-	read := actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead)
+	read := actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin)
 	call := func(g *starter, a actions.Actor, in string) (ListOut, string) {
 		t.Helper()
 		res, err := g.reg.Invoke(context.Background(), a, "adopt.list", []byte(in), actions.Options{})
@@ -64,5 +64,11 @@ func TestAdoptList(t *testing.T) {
 	member := actions.UserActor("2", actions.RoleMember, actions.ScopeAdmin, fresh().MFAFreshUntil())
 	if _, err := g.reg.Invoke(context.Background(), member, "adopt.list", []byte(`{}`), actions.Options{}); err == nil {
 		t.Error("a member saw the adoptions")
+	}
+	// Names what runs beside ServerDock: not for a read token or an AI client.
+	for _, a := range []actions.Actor{actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead), actions.MCPActor("1", actions.RoleAdmin)} {
+		if _, err := g.reg.Invoke(context.Background(), a, "adopt.list", []byte(`{}`), actions.Options{}); err == nil {
+			t.Errorf("%s saw the adoptions", a.Kind())
+		}
 	}
 }

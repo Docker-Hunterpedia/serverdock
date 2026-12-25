@@ -147,6 +147,10 @@ func (a *adoption) giveBack(ctx context.Context, chosen string) error {
 	if len(kept) > 0 {
 		says = append(says, "the new volumes are kept, so delete them only when you no longer need their data: "+strings.Join(kept, ", "))
 	}
+	// The next try starts nothing new and writes the rows, also after a restart.
+	if a.x.writeLate(ctx); a.x.lateRows() > 0 {
+		return errors.New("the old app was started, and the audit log cannot be written yet")
+	}
 	reason := strings.Join(append(says, left...), "; ")
 	err = a.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE adoptions SET state = 'returned', step_job_id = NULL, finished_at = ?,
@@ -250,10 +254,11 @@ func (a *adoption) startOld(ctx context.Context) (failed, gone []string, there m
 		}
 	}
 	var started []old
+	var goneErr error // said after the others were started
 	for _, o := range a.old {
 		if _, ok := there[o.ID]; !ok {
 			if _, err := a.DB.W.ExecContext(ctx, `UPDATE adoption_containers SET gone = 1 WHERE adoption_id = ? AND container_id = ?`, a.id, o.ID); err != nil {
-				return nil, nil, nil, err
+				goneErr = err
 			}
 			gone = append(gone, o.Name)
 			continue
@@ -276,6 +281,9 @@ func (a *adoption) startOld(ctx context.Context) (failed, gone []string, there m
 			continue
 		}
 		started = append(started, o)
+	}
+	if goneErr != nil {
+		return nil, nil, nil, goneErr
 	}
 	if len(started) == 0 {
 		return failed, gone, there, nil
@@ -339,12 +347,8 @@ func (a *adoption) dropVolumes(ctx context.Context, services []int64, there map[
 					kept = append(kept, name)
 					continue
 				}
-				err := a.Ops.VolumeRemove(ctx, name, service)
-				if agentops.IsCode(err, agent.CodeNotFound) {
-					continue
-				}
-				a.record(ctx, "adopt.volume_remove", name, nil, err)
-				if err != nil {
+				err := a.audited(ctx, "adopt.volume_remove", name, nil, func() error { return a.Ops.VolumeRemove(ctx, name, service) })
+				if err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
 					kept = append(kept, name)
 				}
 			}
@@ -375,16 +379,21 @@ func (a *adoption) startAudited(ctx context.Context, target string, start func()
 		a.outcome(ctx, id, e, err)
 		return err
 	}
-	if a.Log != nil {
-		a.Log.Error("adoption: the audit log cannot be written; an old container is started all the same", "adoption", a.id, "container", target, "err", agent.CleanText(err.Error(), 200))
-	}
 	res := start()
+	a.later(e, res, err)
+	return res
+}
+
+// later keeps the row of a change that was made while the audit log could not be written.
+func (a *adoption) later(e audit.Entry, result, why error) {
+	if a.Log != nil {
+		a.Log.Error("adoption: the audit log cannot be written; the row of a change comes later", "adoption", a.id, "action", e.Action, "target", e.Target, "err", agent.CleanText(why.Error(), 200))
+	}
 	a.x.mu.Lock()
 	defer a.x.mu.Unlock()
 	if len(a.x.late) < 100 {
-		a.x.late = append(a.x.late, lateRow{e, res, time.Now()})
+		a.x.late = append(a.x.late, lateRow{e, result, time.Now()})
 	}
-	return res
 }
 
 // lateRow is a change whose audit row is still to be written.
@@ -395,7 +404,8 @@ type lateRow struct {
 }
 
 // writeLate writes the audit rows that are waiting; what cannot be written waits on. It is
-// asked at each try of a way back: the rows are lost only with the process, and the log has them.
+// asked at each try of a way back and when an adoption starts. A way back does not end while
+// rows of it wait, so after a restart its next try makes them again.
 func (x *Runner) writeLate(ctx context.Context) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -412,11 +422,20 @@ func (x *Runner) writeLate(ctx context.Context) {
 	}
 }
 
+func (x *Runner) lateRows() int {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return len(x.late)
+}
+
 // record is the row of a change that has been made.
 func (a *adoption) record(ctx context.Context, action, target string, args map[string]any, result error) {
-	if id, e, err := a.intent(ctx, action, target, args); err == nil {
-		a.outcome(ctx, id, e, result)
+	id, e, err := a.intent(ctx, action, target, args)
+	if err != nil {
+		a.later(e, result, err)
+		return
 	}
+	a.outcome(ctx, id, e, result)
 }
 
 func (a *adoption) intent(ctx context.Context, action, target string, args map[string]any) (int64, audit.Entry, error) {

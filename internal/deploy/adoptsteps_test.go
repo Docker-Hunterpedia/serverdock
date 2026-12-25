@@ -190,6 +190,7 @@ func TestAdoptedRunsNeedsEveryContainerRunning(t *testing.T) {
 // system, put into the rows by hand, never reaches a container.
 func TestAdoptedStepDeployKeepsThePolicy(t *testing.T) {
 	g := newRRig(t)
+	g.runner.cfg.Binds = &fakeBinds{links: map[string]string{}} // bind mounts are on, under its root
 	g.start(false)
 	holdService(t, g.st, g.svc, "starting")
 	mustExec(t, g.st, `UPDATE services SET image_ref = ? WHERE id = ?`, adoptedDigest, g.svc)
@@ -204,8 +205,28 @@ func TestAdoptedStepDeployKeepsThePolicy(t *testing.T) {
 		if s := g.wait(job); s != jobs.StateFailed {
 			t.Fatalf("job %s: %+v", s, g.row(1))
 		}
+		if r := g.row(1); r.code != CodePolicy || !strings.Contains(r.reason, "/etc") {
+			t.Errorf("%+v", r)
+		}
 	}
 	if !g.noContainers() {
 		t.Error("a container was made")
+	}
+}
+
+// A full disk must not keep the old app down: with nothing to switch off nothing is written.
+// With a public port to close it still stops.
+func TestClearAdoptedOnADatabaseThatRefusesWrites(t *testing.T) {
+	g := newRRig(t)
+	g.live(g.svc, 1, "10.250.0.2")
+	mustExec(t, g.st, `PRAGMA query_only = 1`)
+	if _, err := g.runner.ClearAdopted(t.Context(), []int64{g.svc}, nil); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, g.st, `PRAGMA query_only = 0`)
+	mustExec(t, g.st, `UPDATE services SET public_port = 8081 WHERE id = ?`, g.svc)
+	mustExec(t, g.st, `PRAGMA query_only = 1`)
+	if _, err := g.runner.ClearAdopted(t.Context(), []int64{g.svc}, nil); err == nil || !strings.Contains(err.Error(), "could not be switched off") {
+		t.Fatalf("%v", err)
 	}
 }

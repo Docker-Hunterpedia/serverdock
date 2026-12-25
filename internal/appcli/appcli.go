@@ -54,7 +54,7 @@ const usageText = `usage: serverdock app <command>
   logs APP [--tail N] [--grep PATTERN]             its newest output
   run APP [--timeout 1h] -- COMMAND [ARG...]       run a command once in its live version
   jobs APP                                         its scheduled jobs
-  adopt list                                       apps taken over from containers that already ran
+  adopt list                                       apps taken over from containers that already ran (admin token)
   adopt status PROJECT                             one of them; exit 0 adopted, 1 not, 125 still working
   call ACTION [JSON | -]                           any action of the API
 

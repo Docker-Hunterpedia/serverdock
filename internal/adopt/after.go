@@ -111,7 +111,8 @@ func (x *Runner) goBack(ctx context.Context, actor actions.Actor, in GoBackIn) (
 		}
 	}
 	out := GoBackOut{Since: stopped}
-	err = x.d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+	// Durable: a power loss must not bring back "adopted" while the old app runs.
+	err = x.d.DB.WriteTxDurable(ctx, func(tx *sql.Tx) error {
 		var now string
 		if err := tx.QueryRowContext(ctx, `SELECT state FROM adoptions WHERE id = ?`, id).Scan(&now); err != nil {
 			return err

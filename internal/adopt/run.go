@@ -103,6 +103,7 @@ func (x *Runner) Run(ctx context.Context, j jobs.Job) error {
 	if x.inv == nil || x.apps == nil || x.d.Refresh == nil || j.Kind != jobs.KindAdopt {
 		return ErrNotBuilt
 	}
+	x.writeLate(ctx) // rows an earlier way back could not write
 	const name = "jobs.run_adopt"
 	reqID := jobs.RequestID(j.ID, j.Attempt)
 	raw, _ := json.Marshal(runIn{Job: j.ID, Project: j.Confirm})

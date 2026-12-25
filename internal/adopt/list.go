@@ -67,7 +67,7 @@ type ListOut struct {
 func registerList(r *actions.Registry, d Deps) {
 	actions.Register(r, actions.Def[ListIn, ListOut]{
 		Name: "adopt.list", Summary: "List the adoptions of containers that ran already, newest first: the state and how far it is, times, the old containers' names, the new services and what a person can do now. No variables, commands or environment.",
-		Risk: actions.RiskRead, Scope: actions.ScopeRead,
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
 		Execute: func(ctx context.Context, _ actions.Call, in ListIn) (ListOut, error) {
 			return list(ctx, d, in)
 		},

@@ -119,7 +119,14 @@ func (r *Runner) clearAdopted(ctx context.Context, service int64, done func(acti
 	case err != nil:
 		return nil, errors.New("its records could not be read")
 	}
-	err = r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+	// With nothing to switch off nothing is written: a full disk does not keep the old app down.
+	var open bool
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM port_forwards WHERE service_id = ?1)
+		OR EXISTS (SELECT 1 FROM services WHERE id = ?1 AND public_port IS NOT NULL)
+		OR EXISTS (SELECT 1 FROM cron_jobs WHERE service_id = ?1 AND (enabled <> 0 OR next_at IS NOT NULL))`, service).Scan(&open); err != nil {
+		return nil, errors.New("its records could not be read")
+	}
+	off := func(tx *sql.Tx) error {
 		for _, q := range []string{
 			`DELETE FROM port_forwards WHERE service_id = ?`,
 			`UPDATE services SET public_port = NULL WHERE id = ?`,
@@ -130,7 +137,10 @@ func (r *Runner) clearAdopted(ctx context.Context, service int64, done func(acti
 			}
 		}
 		return nil
-	})
+	}
+	if open {
+		err = r.cfg.DB.WriteTx(ctx, off)
+	}
 	if err != nil {
 		return nil, errors.New("its ports and scheduled jobs could not be switched off")
 	}
