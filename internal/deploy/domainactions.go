@@ -51,6 +51,9 @@ type DomainOut struct {
 	CloudflareOrigin bool   `json:"cloudflare_origin,omitempty"`
 	CertificateID    int64  `json:"certificate_id,omitempty" doc:"upload: the stored certificate the domain uses"`
 	CertificateName  string `json:"certificate_name,omitempty"`
+	// Serves counts the preview names that this wildcard's certificate serves (plan 0045):
+	// each gets a certificate of its own when the wildcard is removed.
+	Serves           int    `json:"serves_names,omitempty" doc:"a wildcard: preview names it serves, each of which needs its own certificate once it is removed"`
 	ObtainedAt       string `json:"obtained_at,omitempty"`
 	PausedUntil      string `json:"paused_until,omitempty" doc:"when ServerDock tries again (UTC); empty for a name Let's Encrypt paused"`
 	RetryAvailableAt string `json:"retry_available_at,omitempty" doc:"when Try again now becomes available, if it is not available now"`
@@ -541,6 +544,11 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		}
 		if r.RouteError != "" {
 			o.Message = &domains.Message{Code: s.Code, Heading: "▲ Left out of the proxy", Happened: r.RouteError}
+		}
+		if domains.IsWildcard(r.Name) {
+			if err := d.DomainStore.DB.R.QueryRowContext(ctx, `SELECT COUNT(*) FROM domains WHERE served_by_id = ?`, r.ID).Scan(&o.Serves); err != nil {
+				return nil, err
+			}
 		}
 		if r.ServedByID != 0 && r.RouteError == "" {
 			if err := d.asWildcard(ctx, &o); err != nil {

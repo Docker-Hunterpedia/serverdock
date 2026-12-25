@@ -53,6 +53,10 @@ func TestServedNamesAreOutOfTheCertificateMachinery(t *testing.T) {
 	of := func(name string) DomainOut {
 		return all[slices.IndexFunc(all, func(o DomainOut) bool { return o.Name == name })]
 	}
+	// Removing the wildcard would give this many names a certificate of their own (L4).
+	if got := of("*.example.com").Serves; got != 1 || of("own.example.org").Serves != 0 {
+		t.Error("serves: ", got)
+	}
 	if w, pr := of("*.example.com"), of("pr.example.com"); pr.State != w.State || pr.Message == nil || pr.Message.Heading == "" {
 		t.Errorf("page: %+v, the wildcard %+v", pr, w)
 	}
