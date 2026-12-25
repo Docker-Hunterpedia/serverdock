@@ -99,7 +99,8 @@ func TestRemovalFailedDeleteRunsOnce(t *testing.T) {
 			if got := s.state(); !strings.HasPrefix(got, "removing: removing web failed") {
 				t.Fatal(got)
 			}
-			if len(s.alerts) == 0 || !strings.Contains(s.alerts[0], "shop-pr-1") {
+			if len(s.alerts) == 0 || !strings.Contains(s.alerts[0], "Removal of a preview failed: shop-pr-1: ") || !strings.Contains(s.alerts[0], "removing web failed") ||
+				!strings.Contains(s.alerts[0], "Still there: the services db, web of project shop-pr-1, with their volumes") {
 				t.Fatal(s.alerts)
 			}
 			s.now = s.now.Add(time.Second)

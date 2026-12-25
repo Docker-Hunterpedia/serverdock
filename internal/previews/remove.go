@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -122,7 +123,12 @@ func (s *settling) deleteServices(services []service, reading bool) error {
 		}
 	}
 	if failed != "" {
-		s.alert(failed)
+		// The alert names the preview and what is still there.
+		left := make([]string, len(services))
+		for i, x := range services {
+			left[i] = x.name
+		}
+		s.alert(fmt.Sprintf("%s. Still there: the services %s of project %s, with their volumes", failed, strings.Join(left, ", "), projectName(s.base, s.baseID, s.number)))
 	}
 	return s.set("removing", failed)
 }
