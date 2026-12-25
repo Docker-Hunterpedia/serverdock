@@ -66,6 +66,7 @@ func bundleDecoders() map[string]bundleDecoder {
 		"preview_settings.hook_secret": text,
 		"previews.compose_file":        composeFileSecrets,
 		"image_hooks.secret":           text,
+		"internal_ca.issuer_key":       pem, // plan 0046
 		"meta.value": func(pt []byte) ([]string, error) { // the state archives' MAC key
 			return []string{base64.StdEncoding.EncodeToString(pt), base64.RawURLEncoding.EncodeToString(pt), hex.EncodeToString(pt)}, nil
 		},

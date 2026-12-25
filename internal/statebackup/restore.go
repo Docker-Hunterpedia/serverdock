@@ -605,6 +605,9 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 	if err := KeepVolumesTx(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("keeping the volumes: %w", err)
 	}
+	if err := markRestored(ctx, tx, now); err != nil {
+		return ended, nil, fmt.Errorf("marking the copy as restored: %w", err)
+	}
 	if err := holdRestoredPorts(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("holding the public ports: %w", err)
 	}
@@ -692,6 +695,19 @@ func KeepVolumesTx(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	// One that was being filled, or whose filling failed, may hold half the data: marked.
 	_, err := tx.ExecContext(ctx, `UPDATE spare_volumes SET error = CASE WHEN state IN ('filling', 'failed') OR error = ? THEN ? END,
 		state = 'found', reason = 'found', job_id = NULL, since = ? WHERE state IN ('filling', 'ready', 'failed')`, store.VolumeWasFilling, store.VolumeWasFilling, at)
+	return err
+}
+
+// RestoredAtKey is the meta row that a state restore writes into the copy (plan 0046). The next
+// start holds every app with a live version and ends the open moves, then removes the row, in
+// one transaction (deploy.HoldRestored), so a stop in between loses nothing.
+const RestoredAtKey = "restored_at"
+
+func markRestored(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	if ok, err := hasTable(ctx, tx, "meta"); err != nil || !ok {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, RestoredAtKey, jobs.FormatTime(now))
 	return err
 }
 

@@ -66,6 +66,8 @@ type AppSecretsReport struct {
 	// file are sealed, and ImageHooks the services with a CI deploy hook (plan 0045).
 	Previews   []string
 	ImageHooks []string
+	// InternalCAs are the internal CAs whose issuer key is sealed (plan 0046).
+	InternalCAs []string
 }
 
 // AtRisk reports whether app ciphertexts exist and the key cannot be trusted with them.
@@ -169,6 +171,10 @@ func (s *Store) AppSecrets(ctx context.Context) (AppSecretsReport, error) {
 		return rep, err
 	}
 	rep.ImageHooks, err = textColumn(ctx, s.st.R, `SELECT p.name || '/' || s.name FROM image_hooks h JOIN services s ON s.id = h.service_id JOIN projects p ON p.id = s.project_id ORDER BY 1`)
+	if err != nil {
+		return rep, err
+	}
+	rep.InternalCAs, err = textColumn(ctx, s.st.R, `SELECT name FROM internal_ca WHERE issuer_key IS NOT NULL ORDER BY name`)
 	return rep, err
 }
 
@@ -267,6 +273,8 @@ type ResetResult struct {
 	// secret deleted, and CI deploy hooks deleted.
 	PreviewsCleared   int64 `json:"previews_cleared,omitempty"`
 	ImageHooksDeleted int64 `json:"image_hooks_deleted,omitempty"`
+	// Plan 0046: the internal CA whose issuer key is gone. It signs nothing any more.
+	InternalCAsLost int64 `json:"internal_cas_lost,omitempty"`
 }
 
 // AdminResetSystemReason is the written reason the console recovery action may run
@@ -480,6 +488,12 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				return err
 			}
 			res.ImageHooksDeleted, _ = r.RowsAffected()
+			// Plan 0046: the CHECK ties the missing key to the state. The certificates it signed
+			// stay where they are until they end.
+			if r, err = tx.ExecContext(ctx, `UPDATE internal_ca SET issuer_key = NULL, state = 'lost' WHERE issuer_key IS NOT NULL`); err != nil {
+				return err
+			}
+			res.InternalCAsLost, _ = r.RowsAffected()
 		}
 		if rep.Key == secretbox.KeyOK {
 			// The key is not changing, so the recorded id stays valid.
