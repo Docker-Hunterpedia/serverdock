@@ -18,16 +18,25 @@ import (
 )
 
 // RailpackImage is the pinned frontend image (v0.46.2): the digest is the multi-arch index
-// (amd64 and arm64). Changing it is a reviewed change. It names its own builder, runtime and
-// alpine images by tag, which this digest does not pin.
+// (amd64 and arm64). Changing it is a reviewed change, together with railpackPolicy.
 const RailpackImage = "ghcr.io/railwayapp/railpack-frontend:v0.46.2@sha256:89ecf01c32063c9b554e775e6dd47e35bc27f8645edb00350d6ed1caf0585a0a"
 
+// railpackPolicy pins the images the frontend of RailpackImage names by tag: each tag is
+// turned into the multi-arch index it stood for. Its commands run with every build secret,
+// and the runtime image is the base of the app. BuildKit applies the policy to what a
+// frontend asks for too.
+const railpackPolicy = `{"rules":[` +
+	`{"action":"CONVERT","selector":{"identifier":"docker-image://ghcr.io/railwayapp/railpack-builder:mise-2026.12.12"},"updates":{"identifier":"docker-image://ghcr.io/railwayapp/railpack-builder:mise-2026.12.12@sha256:630ec001fcbeef021702450f45eae82988b2f303a46a0d2bc8907ad1824f7497"}},` +
+	`{"action":"CONVERT","selector":{"identifier":"docker-image://ghcr.io/railwayapp/railpack-runtime:mise-2026.12.12"},"updates":{"identifier":"docker-image://ghcr.io/railwayapp/railpack-runtime:mise-2026.12.12@sha256:a7595ce8fa7a552b6326e26655b27107d6594556e788f23111b6fd967e9d3740"}},` +
+	`{"action":"CONVERT","selector":{"identifier":"docker-image://docker.io/library/alpine:latest"},"updates":{"identifier":"docker-image://docker.io/library/alpine:latest@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"}}]}`
+
 const (
-	planDir  = "/tmp/sd-plan"    // the plan, the info file and prepare's exit code
-	planOwn  = "/tmp/sd-plan-df" // our Dockerfile of the plan run
-	planFile = planDir + "/railpack-plan.json"
-	infoFile = planDir + "/railpack-info.json"
-	exitFile = planDir + "/status"
+	policyFile = "/tmp/sd-railpack-policy.json"
+	planDir    = "/tmp/sd-plan"    // the plan, the info file and prepare's exit code
+	planOwn    = "/tmp/sd-plan-df" // our Dockerfile of the plan run
+	planFile   = planDir + "/railpack-plan.json"
+	infoFile   = planDir + "/railpack-info.json"
+	exitFile   = planDir + "/status"
 	// railpackTransient is prepare's exit code for a passing fault (a download that failed).
 	railpackTransient = "75"
 	// readPlanned reads a file of the plan run's output. Never through a link: the step that
@@ -67,7 +76,7 @@ func planArgv() []string {
 func (r Request) railpackArgv() []string {
 	argv := []string{"buildctl", "--addr", buildkitSocket, "build", "--progress", "plain", "--frontend", "gateway.v0",
 		"--opt", "source=" + RailpackImage, "--local", "context=" + exportDir, "--local", "dockerfile=" + planDir,
-		"--opt", "build-arg:cache-key=" + r.app()}
+		"--opt", "build-arg:cache-key=" + r.app(), "--source-policy-file", policyFile}
 	if h := r.secretsHash(); h != "" {
 		argv = append(argv, "--opt", "build-arg:secrets-hash="+h)
 	}
@@ -79,8 +88,9 @@ func (r Request) railpackArgv() []string {
 }
 
 // secretsHash tells Railpack that a secret changed, so that the steps that use it run again.
-// It is an HMAC under the install's key: it ends up in the builder's cache, where it must say
-// nothing about the values. A builder has no such key and is sent the result.
+// It is an HMAC under the install's key, so what we hand over says nothing about the values;
+// a builder has no such key and is sent the result. Railpack itself still puts a plain
+// SHA-256 of the secrets a step names into the builder's cache (docs/security.md).
 func (r Request) secretsHash() string {
 	if len(r.BuildSecrets) == 0 {
 		return ""
@@ -102,7 +112,8 @@ func (r Request) secretsHash() string {
 func (b *Builder) railpackPlan(ctx context.Context, id string, req Request, log *LogBuffer, set Settings) error {
 	fail := func(msg string) error { return &Failure{Code: CodeBuild, Msg: msg} }
 	for try := 1; ; try++ {
-		code, err := b.exec(ctx, id, []string{"sh", "-c", "rm -rf " + planDir + " " + planOwn + " && mkdir -m 700 " + planDir + " " + planOwn}, nil, io.Discard, log)
+		code, err := b.exec(ctx, id, []string{"sh", "-c", "rm -rf " + planDir + " " + planOwn + " && mkdir -m 700 " + planDir + " " + planOwn +
+			` && printf %s "$1" > ` + policyFile, "sh", railpackPolicy}, nil, io.Discard, log)
 		if err != nil || code != 0 {
 			return fail("the builder's folder for the plan could not be made")
 		}

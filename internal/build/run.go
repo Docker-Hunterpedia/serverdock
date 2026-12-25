@@ -70,17 +70,17 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	if req.Preview != nil && req.Preview.Fork {
 		defer b.endFork(ctx, log)
 	}
-	if req.Preview != nil {
-		unwatch, err := b.watchDisk(bctx, cancel, log)
+	if req.Preview != nil || req.Method == MethodRailpack {
+		unwatch, err := b.watchDisk(bctx, cancel, log, req.Preview != nil)
 		if err != nil {
 			return Result{}, err
 		}
 		defer func() {
-			if unwatch() && !req.Preview.Fork {
+			if unwatch() && req.Preview != nil && !req.Preview.Fork {
 				b.dropFilledCache(context.WithoutCancel(ctx), req.Preview.Project, log)
 			}
 		}()
-		if req.Preview.Fork {
+		if req.Preview != nil && req.Preview.Fork {
 			log.Line("== Submodules are not fetched for a pull request from a fork.")
 		}
 	}

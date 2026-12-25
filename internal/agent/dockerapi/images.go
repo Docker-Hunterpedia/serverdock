@@ -299,6 +299,9 @@ type ImageInfo struct {
 	// at most 64 bytes), for the auto-update major-version check (plan 0021 D10). No
 	// other label value is returned.
 	Version string
+	// Railpack: the image was built by Railpack, whose entrypoint is a shell that takes one
+	// string (plan 0045): a command for it has to replace the entrypoint.
+	Railpack bool
 	// Engines is the version an image of a database engine says it carries, by engine: the
 	// variable or label the official image sets (engineEnv), cleaned, at most 32 bytes (plan
 	// 0042, D). Nothing else of the image's environment is returned.
@@ -338,6 +341,7 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 			Volumes      map[string]json.RawMessage
 			Labels       map[string]json.RawMessage
 			Env          []string
+			Entrypoint   []string
 		}
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
@@ -381,6 +385,8 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 		if len(engines) > 0 {
 			info.Engines = engines
 		}
+		info.Railpack = slices.Equal(r.Config.Entrypoint, []string{"/bin/bash", "-c"}) &&
+			slices.ContainsFunc(r.Config.Env, func(e string) bool { return strings.HasPrefix(e, "RAILPACK_") })
 		info.HasReservedLabel = len(reserved) > 0
 		info.ReservedLabelKeys = capList(reserved)
 	}

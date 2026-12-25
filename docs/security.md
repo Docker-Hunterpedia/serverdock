@@ -313,6 +313,14 @@ A preview runs code that nobody has deployed on purpose. Off by default, per pro
 
 Accepted: everyone who can push a branch can read whatever a preview is given, a copy included, and a preview without a login is open to whoever knows its address.
 
+### A15 — Railpack builds (plan 0045, 45-D)
+
+- **Where the repository's code runs:** only in steps of BuildKit, in both runs. The panel starts fixed commands, and reads the plan run's two text files only when they are plain files of at most 64 KiB.
+- **Who sees the build secrets:** every command of every build step, so also the install scripts of all dependencies, and the builder image and `alpine` that run some of them. The plan run is given names only.
+- **Pinned:** the frontend by its multi-arch digest; the builder, runtime and `alpine` images, which the frontend names by tag, by a source policy that turns each tag into a digest. Not pinned: `mise`, the language versions and packages that a build downloads.
+- **What stays in the builder:** our `secrets-hash` is an HMAC under the install's key. Railpack itself writes a plain SHA-256 of the secrets a step names into the build cache; root on the builder and the app's own steps can read it, and both see the values anyway.
+- **The app's command:** Railpack's image starts a shell that takes one string, so a service's own command replaces the entrypoint and its words are passed as they are.
+
 ## M2 surface (as built, with the tests that pin it)
 
 Moved to the evidence page: [M2 surface (as built, with the tests that pin it)](security-evidence.md#m2-surface-as-built-with-the-tests-that-pin-it). The model page keeps the threats, rules, gaps and accepted risks; the tests that pin each control are on the evidence page.

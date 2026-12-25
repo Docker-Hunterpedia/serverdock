@@ -15,9 +15,12 @@ import (
 	"io"
 	"net/http"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 )
 
 func TestRealRailpackNodeAndStatic(t *testing.T) {
@@ -25,6 +28,7 @@ func TestRealRailpackNodeAndStatic(t *testing.T) {
 	for name, c := range map[string]struct {
 		files   map[string][]byte
 		secrets []BuildSecret
+		command []string
 		want    string
 	}{
 		"node": {
@@ -35,6 +39,7 @@ func TestRealRailpackNodeAndStatic(t *testing.T) {
 				"app/server.js": []byte(`require("http").createServer((q, r) => r.end(require("fs").readFileSync("seen.txt"))).listen(process.env.PORT)`),
 			},
 			secrets: []BuildSecret{{Name: "IT_SECRET", Value: secret}},
+			command: []string{"node", "server.js"},
 			want:    "node with the secret",
 		},
 		"static": {
@@ -71,6 +76,19 @@ func TestRealRailpackNodeAndStatic(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%v\n%s", err, text)
 			}
+			// The images the frontend names by tag were taken by the pinned digests.
+			for _, rule := range strings.Split(railpackPolicy, `"updates":`)[1:] {
+				_, digest, _ := strings.Cut(rule, "@")
+				digest, _, _ = strings.Cut(digest, `"`)
+				// alpine is read only by a step that hashes the secrets it names.
+				if (c.secrets != nil || !strings.Contains(rule, "alpine")) && !strings.Contains(text, digest) {
+					t.Errorf("the log does not show %s\n%s", digest, text)
+				}
+			}
+			info, err := r.b.cfg.Docker.(*dockerapi.Client).ImageInspect(ctx, req.Tag)
+			if err != nil || !info.Railpack {
+				t.Errorf("not known as Railpack's image: %v %+v", err, info)
+			}
 			said, err := exec.Command("docker", "image", "inspect", req.Tag).Output()
 			if err != nil {
 				t.Fatal(err)
@@ -82,7 +100,14 @@ func TestRealRailpackNodeAndStatic(t *testing.T) {
 			if strings.Contains(text+string(said)+string(history), secret) {
 				t.Error("the secret's value is in the log, the image or its history")
 			}
-			id, err := exec.Command("docker", "run", "-d", "-e", "PORT=8080", "-p", "127.0.0.1::8080", req.Tag).Output()
+			run := []string{"run", "-d", "-e", "PORT=8080", "-p", "127.0.0.1::8080"}
+			after := []string{req.Tag}
+			if len(c.command) > 0 {
+				// As a deploy gives a service's own command: the words are the entrypoint.
+				run = append(run, "--entrypoint", c.command[0])
+				after = slices.Concat(after, c.command[1:])
+			}
+			id, err := exec.Command("docker", slices.Concat(run, after)...).Output()
 			if err != nil {
 				t.Fatal(err)
 			}

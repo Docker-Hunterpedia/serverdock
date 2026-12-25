@@ -148,5 +148,5 @@ func (b *Builder) export(ctx context.Context, id string, req Request, log *LogBu
 func (b *Builder) removeExport(ctx context.Context, id string) {
 	ctx, cancel := context.WithTimeout(ctx, shortExec)
 	defer cancel()
-	_, _ = b.exec(ctx, id, []string{"rm", "-rf", exportDir, exportOwn, planDir, planOwn}, nil, io.Discard, io.Discard)
+	_, _ = b.exec(ctx, id, []string{"rm", "-rf", exportDir, exportOwn, planDir, planOwn, policyFile}, nil, io.Discard, io.Discard)
 }

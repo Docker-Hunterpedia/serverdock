@@ -72,7 +72,7 @@ func TestRailpackFetchesPlansAndBuilds(t *testing.T) {
 	}
 	got := strings.Join(f.execs[at["build"]], " ")
 	for _, want := range []string{"--frontend gateway.v0", "--opt source=" + RailpackImage, "--local context=" + exportDir, "--local dockerfile=" + planDir,
-		"--opt build-arg:cache-key=s7", "--opt build-arg:secrets-hash=" + strings.Repeat("a", 64), "--output type=docker,name=" + r.Tag, "--secret id=NPM_TOKEN,env=SD_BUILD_SECRET_1"} {
+		"--opt build-arg:cache-key=s7", "--source-policy-file " + policyFile, "--opt build-arg:secrets-hash=" + strings.Repeat("a", 64), "--output type=docker,name=" + r.Tag, "--secret id=NPM_TOKEN,env=SD_BUILD_SECRET_1"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the build run lacks %q: %s", want, got)
 		}
@@ -189,5 +189,56 @@ func TestMissingDockerfileSuggestsRailpack(t *testing.T) {
 	log.Line("error: failed to solve: failed to read dockerfile: open Dockerfile: no such file or directory")
 	if got := b.classify(log, 1, Settings{}); got.Code != CodeBuild || !strings.Contains(got.Msg, "Railpack") {
 		t.Error(got.Msg)
+	}
+}
+
+// The three images Railpack names by tag are turned into digests, and the policy is in the
+// builder before the build run.
+func TestRailpackPinsWhatTheFrontendNamesByTag(t *testing.T) {
+	var pol struct {
+		Rules []struct {
+			Action            string
+			Selector, Updates struct{ Identifier string }
+		}
+	}
+	if err := json.Unmarshal([]byte(railpackPolicy), &pol); err != nil || len(pol.Rules) != 3 {
+		t.Fatal(err, len(pol.Rules))
+	}
+	for _, r := range pol.Rules {
+		tag, digest, ok := strings.Cut(r.Updates.Identifier, "@sha256:")
+		if r.Action != "CONVERT" || !ok || len(digest) != 64 || tag != r.Selector.Identifier {
+			t.Errorf("%+v", r)
+		}
+	}
+	b, f := railpackRig(t, "0")
+	if err := runReq(t, b, railpackReq(t)); err != nil {
+		t.Fatal(err)
+	}
+	_, at := runsOf(f)
+	written := slices.IndexFunc(f.execs, func(a []string) bool { return a[len(a)-1] == railpackPolicy })
+	if written < 0 || written > at["build"] {
+		t.Errorf("the policy was written at %d, the build runs at %d", written, at["build"])
+	}
+}
+
+// A Railpack build's disk is watched too; a Dockerfile build is as before.
+func TestRailpackIsNotStartedOnAFullDisk(t *testing.T) {
+	for _, m := range []Method{MethodRailpack, MethodDockerfile} {
+		b, _ := railpackRig(t, "0")
+		b.cfg.freeDisk = func(string) (uint64, uint64, error) { return 1 << 20, 100 << 30, nil }
+		r := railpackReq(t)
+		if m == MethodDockerfile {
+			r = req(t)
+		}
+		err := runReq(t, b, r)
+		if m == MethodDockerfile {
+			if err != nil {
+				t.Errorf("a Dockerfile build: %v", err)
+			}
+			continue
+		}
+		if got := failureOf(t, err); !strings.HasPrefix(got.Msg, "the build was stopped: ") || strings.Contains(got.Msg, "preview") {
+			t.Error(got.Msg)
+		}
 	}
 }
