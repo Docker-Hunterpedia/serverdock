@@ -1,8 +1,6 @@
 package compose
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -51,6 +49,7 @@ const (
 	sSource  = "source"
 	sPorts   = "ports"
 	sEnvFile = "env_file"
+	sDepends = "depends_on"
 	// sService is not a setting: it asks about a service that was applied and is gone.
 	sService = "service"
 )
@@ -83,13 +82,10 @@ type appliedFile struct {
 	// Ports are the published ports besides the web one, EnvFiles the files env_file named.
 	Ports    []string `json:"ports,omitempty"`
 	EnvFiles []string `json:"env_files,omitempty"`
+	// DependsOn is the order of the deploys the file asked for.
+	DependsOn []string `json:"depends_on,omitempty"`
 	// Written is, by setting, a hash of the text as written where it names a variable.
 	Written map[string]string `json:"written,omitempty"`
-}
-
-func writtenHash(text string) string {
-	sum := sha256.Sum256([]byte(text))
-	return hex.EncodeToString(sum[:])
 }
 
 // otherPorts are the published ports of a service besides its web one.
@@ -118,13 +114,8 @@ func portText(ip string, published, target int, proto string) string {
 }
 
 func fileRecord(s Service) *appliedFile {
-	out := &appliedFile{Ports: otherPorts(s), EnvFiles: s.EnvFiles}
-	for k, v := range s.AsWritten {
-		if out.Written == nil {
-			out.Written = map[string]string{}
-		}
-		out.Written[k] = writtenHash(v)
-	}
+	out := &appliedFile{Ports: otherPorts(s), EnvFiles: s.EnvFiles, DependsOn: slices.Sorted(slices.Values(s.DependsOn))}
+	out.Written = s.WrittenHash
 	return out
 }
 

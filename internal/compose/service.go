@@ -73,7 +73,7 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 	}
 	before := len(l.problems)
 	l.unset, l.written = map[string][]string{}, map[string]bool{}
-	l.asWritten = map[string]string{}
+	l.parts, l.openNames = map[string][]writtenPart{}, false
 	var uses []fileUse
 	var expose []int
 	var health *yaml.Node
@@ -209,9 +209,22 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 		}
 		if key != "environment" { // it says which variable went into which entry itself
 			l.lacks(l.ip.missing[used:], keySettings[key]...)
-			l.keepWritten(v, keySettings[key]...)
+			if key == "build" && svc.Build != nil {
+				svc.Build.Written = l.buildWritten(v)
+			}
+			l.keepWritten(key, v, keySettings[key]...)
 		}
-		l.forgive(used, found)
+		if key != "environment" { // it forgives entry by entry
+			l.forgive(used, found)
+		}
+		if l.review && len(l.ip.missing) > used {
+			switch key {
+			case "depends_on": // which services they are is not known
+				svc.DependsOn = nil
+			case "networks":
+				l.openNetworks = true
+			}
+		}
 	}
 	l.withFiles(base, &svc, uses)
 	if svc.Image == "" {
@@ -250,7 +263,7 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 		used, found := len(l.ip.missing), len(l.problems)
 		svc.Healthcheck = l.healthcheck(base+".healthcheck", health)
 		l.lacks(l.ip.missing[used:], sCheck)
-		l.keepWritten(health, sCheck)
+		l.keepWritten("healthcheck", health, sCheck)
 		l.forgive(used, found)
 	}
 	// Every mount of the service: which of them a volumes entry names is not kept apart.
@@ -266,15 +279,21 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 	if len(l.unset) > 0 {
 		svc.Unset = l.unset
 	}
-	if len(l.asWritten) > 0 {
-		svc.AsWritten = l.asWritten
-	}
+	svc.AsWritten, svc.WrittenHash = l.joinWritten()
 	if len(svc.Env) > policy.MaxEnvVars {
 		l.bad(base+".environment", "at most %d variables", policy.MaxEnvVars)
 	}
-	l.refs(base+".command", "the command", svc.Command, svc.Env, svc.Needed)
-	l.refs(base+".entrypoint", "the entrypoint", svc.Entrypoint, svc.Env, svc.Needed)
-	if h := svc.Healthcheck; h != nil {
+	svc.OpenNames = l.openNames
+	// $(NAME) is not held against the variables where a name or the command itself depends
+	// on a variable that is not there.
+	open := func(setting string) bool { _, ok := l.unset[setting]; return l.review && (ok || l.openNames) }
+	if !open(sCommand) {
+		l.refs(base+".command", "the command", svc.Command, svc.Env, svc.Needed)
+	}
+	if !open(sEntrypoint) {
+		l.refs(base+".entrypoint", "the entrypoint", svc.Entrypoint, svc.Env, svc.Needed)
+	}
+	if h := svc.Healthcheck; h != nil && !open(sCheck) {
 		l.refs(base+".healthcheck.test", "the health check", h.Command, svc.Env, svc.Needed)
 	}
 	if svc.Replicas > 1 && slices.ContainsFunc(svc.Volumes, func(v Volume) bool { return !v.ReadOnly }) {
@@ -307,7 +326,7 @@ var keySettings = map[string][]string{
 	"image": {sImage}, "command": {sCommand}, "entrypoint": {sEntrypoint}, "user": {sUser}, "working_dir": {sWorkdir},
 	"init": {sInit}, "shm_size": {sShm}, "ports": {sPort, sPublic, sPorts}, "expose": {sPort}, "volumes": {sVolume},
 	"mem_limit": {sMemory}, "cpus": {sCPUs}, "deploy": {sMemory, sCPUs, sReplicas}, "stop_grace_period": {sGrace},
-	"security_opt": {sNNP}, "build": {sSource}, "env_file": {sEnvFile},
+	"security_opt": {sNNP}, "depends_on": {sDepends}, "build": {sSource}, "env_file": {sEnvFile},
 }
 
 // lacks notes that the variables names, which have no value, went into these settings.
@@ -329,62 +348,171 @@ func (l *loader) forgive(used, found int) {
 	}
 }
 
-// keepWritten notes the text of n for the settings it decides, when it names a variable.
-func (l *loader) keepWritten(n *yaml.Node, settings ...string) {
+// writtenPart is one key's text for a setting.
+type writtenPart struct {
+	key      string
+	shown    string
+	sum      [32]byte // of the nodes: kind, tag, length and value, nothing cut
+	ref      bool     // it names a variable
+	complete bool     // it was read to its end
+}
+
+// Bounds of the texts as written: what is shown of one key, and what is read of all of them.
+const (
+	maxWritten     = 16 << 10
+	maxWrittenRead = 4 << 20
+)
+
+// keepWritten notes the text of a key for the settings it decides, whether it names a
+// variable or not: what one key says of a setting another may take back.
+func (l *loader) keepWritten(key string, n *yaml.Node, settings ...string) {
 	if len(settings) == 0 {
 		return
 	}
-	if text, ref := asText(n); ref {
-		for _, s := range settings {
-			l.asWritten[s] = text
-		}
+	part := l.asText(n)
+	part.key = key
+	for _, s := range settings {
+		l.keepText(s, part)
 	}
 }
 
-// maxWritten bounds the text of one setting as written.
-const maxWritten = 16 << 10
+// keepText puts a part under its setting; a later text of the same key replaces it.
+func (l *loader) keepText(setting string, part writtenPart) {
+	list := slices.DeleteFunc(l.parts[setting], func(p writtenPart) bool { return p.key == part.key })
+	l.parts[setting] = append(list, part)
+}
 
-// asText is a node as one text, and whether it names a variable. What an alias stands for
-// is written out; the text stops at maxWritten.
-func asText(n *yaml.Node) (string, bool) {
-	var b strings.Builder
-	ref, visited := false, 0
+// joinWritten makes, of every setting a variable is named for, one text of all its keys and
+// its hash.
+func (l *loader) joinWritten() (shown, hashes map[string]string) {
+	for setting, parts := range l.parts {
+		if !slices.ContainsFunc(parts, func(p writtenPart) bool { return p.ref }) {
+			continue
+		}
+		slices.SortFunc(parts, func(a, b writtenPart) int { return strings.Compare(a.key, b.key) })
+		var text []string
+		h, complete := sha256.New(), true
+		for _, p := range parts {
+			if len(parts) > 1 {
+				text = append(text, p.key+": "+p.shown)
+			} else {
+				text = append(text, p.shown)
+			}
+			h.Write([]byte(strconv.Quote(p.key)))
+			h.Write(p.sum[:])
+			complete = complete && p.complete
+		}
+		if shown == nil {
+			shown, hashes = map[string]string{}, map[string]string{}
+		}
+		shown[setting] = strings.Join(text, ", ")
+		if complete {
+			hashes[setting] = hex.EncodeToString(h.Sum(nil))
+		}
+	}
+	return shown, hashes
+}
+
+// asText is a node as text and its hash. What an alias stands for is written out. The text
+// is for reading (words in lists and mappings are quoted) and keeps the start and the end;
+// the hash is of the nodes themselves.
+func (l *loader) asText(n *yaml.Node) writtenPart {
+	var shown strings.Builder
+	h := sha256.New()
+	part := writtenPart{complete: true}
+	visited := 0
+	node := func(n *yaml.Node, items int, value string) {
+		fmt.Fprintf(h, "%d %q %d %d:", n.Kind, n.Tag, items, len(value))
+		h.Write([]byte(value))
+	}
 	var walk func(n *yaml.Node, depth int)
 	walk = func(n *yaml.Node, depth int) {
 		for n != nil && n.Kind == yaml.AliasNode && visited < maxNodes {
 			n, visited = n.Alias, visited+1
 		}
-		if visited++; n == nil || visited > maxNodes || depth > 16 || b.Len() > maxWritten {
+		if visited++; n == nil || visited > maxNodes || depth > 16 || l.spent > maxWrittenRead {
+			part.complete = false
 			return
 		}
 		switch n.Kind {
 		case yaml.ScalarNode:
-			ref = ref || strings.Contains(strings.ReplaceAll(n.Value, "$$", ""), "$")
-			b.WriteString(n.Value[:min(len(n.Value), maxWritten)])
+			if l.spent += len(n.Value) + 1; l.spent > maxWrittenRead {
+				part.complete = false
+				return
+			}
+			part.ref = part.ref || strings.Contains(strings.ReplaceAll(n.Value, "$$", ""), "$")
+			node(n, 0, n.Value)
+			if depth == 0 {
+				shown.WriteString(n.Value)
+			} else {
+				shown.WriteString(strconv.Quote(n.Value))
+			}
 		case yaml.SequenceNode:
-			b.WriteByte('[')
+			node(n, len(n.Content), "")
+			shown.WriteByte('[')
 			for i, c := range n.Content {
 				if i > 0 {
-					b.WriteString(", ")
+					shown.WriteString(", ")
 				}
 				walk(c, depth+1)
 			}
-			b.WriteByte(']')
+			shown.WriteByte(']')
 		case yaml.MappingNode:
-			b.WriteByte('{')
+			node(n, len(n.Content), "")
+			shown.WriteByte('{')
 			for i := 0; i+1 < len(n.Content); i += 2 {
 				if i > 0 {
-					b.WriteString(", ")
+					shown.WriteString(", ")
 				}
 				walk(n.Content[i], depth+1)
-				b.WriteString(": ")
+				shown.WriteString(": ")
 				walk(n.Content[i+1], depth+1)
 			}
-			b.WriteByte('}')
+			shown.WriteByte('}')
 		}
 	}
 	walk(n, 0)
-	return b.String(), ref
+	part.shown, part.sum = startAndEnd(shown.String()), [32]byte(h.Sum(nil))
+	return part
+}
+
+func startAndEnd(s string) string {
+	if len(s) <= maxWritten {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxWritten/2], "") + " … " + strings.ToValidUTF8(s[len(s)-maxWritten/2:], "")
+}
+
+// named is a list of at most 12 names, and how many more there are.
+func named(names []string) string {
+	if len(names) <= maxNamed {
+		return strings.Join(names, ", ")
+	}
+	return strings.Join(names[:maxNamed], ", ") + " and " + strconv.Itoa(len(names)-maxNamed) + " more"
+}
+
+const maxNamed = 12
+
+// buildWritten is what of "build" is shown as written: the context, the Dockerfile and the
+// names of the other keys. Their values, build arguments say, can be passwords.
+func (l *loader) buildWritten(n *yaml.Node) string {
+	n = l.deref(n)
+	if n.Kind != yaml.MappingNode {
+		return l.asText(n).shown
+	}
+	var said, other []string
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		switch k := n.Content[i].Value; k {
+		case "context", "dockerfile":
+			said = append(said, k+": "+strconv.Quote(l.asText(n.Content[i+1]).shown))
+		default:
+			other = append(other, clip(k, 40))
+		}
+	}
+	if len(other) > 0 {
+		said = append(said, "also sets (not compared): "+named(other))
+	}
+	return strings.Join(said, ", ")
 }
 
 // Build is where a file builds a service from.
@@ -392,6 +520,8 @@ type Build struct {
 	Context, Dockerfile string
 	// Other are the further keys of build, by name: nothing is compared of them.
 	Other []string
+	// Written is what is shown of it where it names a variable.
+	Written string
 }
 
 // build reads "build" for the view of what a file changes. Nothing is refused: the ordinary
@@ -420,9 +550,7 @@ func (l *loader) build(path string, n *yaml.Node) *Build {
 				b.Dockerfile = s
 			}
 		default:
-			if len(b.Other) < 12 {
-				b.Other = append(b.Other, clip(kv[0].Value, 40))
-			}
+			b.Other = append(b.Other, clip(kv[0].Value, 40))
 		}
 	}
 	return b
@@ -503,7 +631,7 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 		if !has {
 			// "NAME" alone takes the value from the variables of the request (Compose takes
 			// it from the shell; ServerDock never reads its own environment).
-			l.asWritten[sEnv+name] = name
+			l.keepText(sEnv+name, writtenPart{key: "environment", shown: name, sum: sha256.Sum256([]byte(name)), ref: true, complete: true})
 			v, ok := l.ip.vars[name]
 			if !ok {
 				l.ip.missing = append(l.ip.missing, name)
@@ -525,36 +653,49 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 			return nil
 		}
 		for _, p := range ps {
-			used := len(l.ip.missing)
+			used, found := len(l.ip.missing), len(l.problems)
 			v, sec, ok := l.scalar(path+"."+p[0].Value, p[1])
 			l.lacks(l.ip.missing[used:], sEnv+p[0].Value)
-			l.keepWritten(p[1], sEnv+p[0].Value)
+			l.keepWritten("environment", p[1], sEnv+p[0].Value)
 			if !ok {
 				continue
 			}
 			isNull := l.deref(p[1]).Tag == "!!null"
 			add(path+"."+p[0].Value, p[0].Value, v, sec, !isNull)
+			l.forgive(used, found)
 		}
 	case yaml.SequenceNode:
 		for i, c := range n.Content {
 			p := fmt.Sprintf("%s[%d]", path, i)
-			used := len(l.ip.missing)
+			used, found := len(l.ip.missing), len(l.problems)
 			s, sec, ok := l.scalar(p, c)
 			lacking := l.ip.missing[used:]
 			if !ok {
 				continue
 			}
 			// A variable's name is shown to everyone who can read the service.
-			if _, fromSecret, _ := l.ip.expand(writtenName(l.deref(c).Value)); fromSecret {
+			asWritten, named := writtenName(l.deref(c).Value), len(l.ip.missing)
+			if _, fromSecret, _ := l.ip.expand(asWritten); fromSecret {
 				l.bad(p, "a secret variable cannot be part of a variable's name")
 				continue
 			}
 			name, value, has := strings.Cut(s, "=")
+			// A name that depends on a variable is answered as written: which variable it is
+			// is not known, nor then which of the app's are left out.
+			if l.review && len(l.ip.missing) > named {
+				l.openNames, l.written[asWritten] = true, true
+				l.lacks(l.ip.missing[named:], sEnv+asWritten)
+				l.keepWritten("environment", l.deref(c), sEnv+asWritten)
+				out = append(out, EnvVar{Name: asWritten})
+				l.forgive(used, found)
+				continue
+			}
 			l.lacks(lacking, sEnv+name)
 			if has {
-				l.keepWritten(l.deref(c), sEnv+name)
+				l.keepWritten("environment", l.deref(c), sEnv+name)
 			}
 			add(p, name, value, sec, has)
+			l.forgive(used, found)
 		}
 	default:
 		l.bad(path, "must be a mapping or a list of NAME=value")
