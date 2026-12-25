@@ -184,7 +184,8 @@ func (e *BuildEngine) cancelled(ctx context.Context, job int64) {
 	if e == nil || e.Preview == nil || e.Preview.JobDone == nil {
 		return
 	}
-	j, err := jobs.NewStore(e.DB, nil).Get(ctx, job)
+	// Also when the person who cancelled has gone: the job is cancelled whatever becomes of the request.
+	j, err := jobs.NewStore(e.DB, nil).Get(context.WithoutCancel(ctx), job)
 	if err != nil {
 		e.Log.Warn("previews could not be told of a cancelled job", "job", job, "err", agent.CleanText(err.Error(), 120))
 		return

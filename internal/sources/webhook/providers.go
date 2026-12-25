@@ -265,6 +265,6 @@ func (r *Resolver) provider(ctx context.Context, publicID, provider string, secr
 		return nil, IgnoredSkipped
 	}
 	call := buildCall(publicID, project, service, p.commit)
-	call.Forget = refusedDelivery(r.Cache, source, ids, ProviderReplayTTL, ProviderQuota, now)
+	call.Forget = refusedDelivery(r.Cache, source, ids, now)
 	return []Call{call}, nil
 }

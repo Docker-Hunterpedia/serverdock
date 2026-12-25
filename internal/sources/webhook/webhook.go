@@ -296,18 +296,20 @@ func (r *Resolver) Generic(ctx context.Context, publicID string, h http.Header, 
 	return []Call{buildCall(publicID, project, service, strings.ToLower(in.Commit))}, nil
 }
 
+// refusalQuota is how often an hour a hook's refused deliveries are given back.
+const refusalQuota = 20
+
 // refusedDelivery is the Forget of a delivery whose call did not run: it may be sent again,
-// and still keeps a place in the source's quota. Without that, one signed delivery sent over
-// and over would write audit rows without end.
-func refusedDelivery(cache Replay, source string, ids []string, ttl time.Duration, quota int, now time.Time) func(context.Context) error {
+// refusalQuota times an hour, counted apart from the deliveries that take places in the
+// source's quota. Over that it stays remembered. Without a bound, one captured delivery sent
+// over and over would write audit rows without end.
+func refusedDelivery(cache Replay, source string, ids []string, now time.Time) func(context.Context) error {
 	return func(ctx context.Context) error {
-		if err := cache.Forget(ctx, source, ids); err != nil {
+		// Counted before it is forgotten: a crash between the two leaves it remembered.
+		if err := cache.Add(ctx, "refused:"+source, rand.Text(), time.Hour, refusalQuota, now); err != nil {
 			return err
 		}
-		if err := cache.Add(ctx, source, "refused "+rand.Text(), ttl, quota, now); !errors.Is(err, ErrBusy) {
-			return err
-		}
-		return nil // the quota is full: nothing more runs anyway
+		return cache.Forget(ctx, source, ids)
 	}
 }
 
