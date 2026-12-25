@@ -434,3 +434,94 @@ func TestEveryTemplateInstalls(t *testing.T) {
 		}
 	}
 }
+
+// Security M1: an install that breaks off leaves nothing open.
+func TestAnInstallThatBreaksOffStaysShut(t *testing.T) {
+	shut := func(t *testing.T, g *rig, project, web string) {
+		t.Helper()
+		if got := g.account(project); got != "unclaimed" {
+			t.Errorf("account %q, want unclaimed", got)
+		}
+		g.refused("domains.add", m{"service": project + "/" + web, "name": "app.example.com"}, "not claimed")
+	}
+	t.Run("the browser leaves", func(t *testing.T) {
+		g := newRig(t)
+		g.session()
+		ctx, cancel := context.WithCancel(context.Background())
+		// Gone as soon as the first service is made: the rest runs on.
+		g.reg.SetGuard(func(_ context.Context, name string, _ any) error {
+			if name == "services.create" {
+				cancel()
+			}
+			return nil
+		})
+		raw, _ := json.Marshal(m{"template": "wordpress", "project": "blog", "deploy": true})
+		res, err := g.reg.Invoke(ctx, admin(), "templates.install", raw, actions.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := res.Out.(InstallOut); out.Account != "unclaimed" {
+			t.Errorf("install: %+v", out)
+		}
+		shut(t, g, "blog", "wordpress")
+		var databases int
+		if err := g.st.R.QueryRow(`SELECT COUNT(*) FROM databases`).Scan(&databases); err != nil || databases != 1 {
+			t.Errorf("databases recorded: %d %v", databases, err)
+		}
+	})
+	t.Run("the database cannot be recorded", func(t *testing.T) {
+		g := newRig(t)
+		g.reg.SetGuard(func(_ context.Context, name string, _ any) error {
+			if name == "databases.register" {
+				return actions.Conflict("no")
+			}
+			return nil
+		})
+		g.refused("templates.install", m{"template": "wordpress", "project": "blog"}, "could not be recorded")
+		shut(t, g, "blog", "wordpress")
+	})
+	t.Run("the second service is refused", func(t *testing.T) {
+		g := newRig(t)
+		made := 0
+		g.reg.SetGuard(func(_ context.Context, name string, _ any) error {
+			if name == "services.create" {
+				if made++; made == 2 {
+					return actions.Conflict("no")
+				}
+			}
+			return nil
+		})
+		g.refused("templates.install", m{"template": "wordpress", "project": "blog"}, "no")
+		if got := g.account("blog"); got != "unclaimed" {
+			t.Errorf("account %q, want unclaimed", got)
+		}
+		g.refused("domains.add", m{"service": "blog/db", "name": "app.example.com"}, "not claimed")
+	})
+	t.Run("the first service is refused", func(t *testing.T) {
+		g := newRig(t)
+		fail := true
+		g.reg.SetGuard(func(_ context.Context, name string, _ any) error {
+			if name == "services.create" && fail {
+				return actions.Conflict("no")
+			}
+			return nil
+		})
+		g.refused("templates.install", m{"template": "wordpress", "project": "blog"}, "no")
+		fail = false // nothing is left in the way of a second try
+		g.must("templates.install", m{"template": "wordpress", "project": "blog"})
+	})
+	t.Run("a row with no mark", func(t *testing.T) {
+		g := newRig(t)
+		g.must("templates.install", m{"template": "uptime-kuma", "project": "up"})
+		if err := g.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
+			_, err := tx.Exec(`UPDATE compose_stacks SET account = NULL`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		g.refused("domains.add", m{"service": "up/uptime-kuma", "name": "app.example.com"}, "not claimed")
+		if list := g.must("templates.list", m{}).(ListOut); list.Installed[0].Account != "unclaimed" {
+			t.Errorf("installed: %+v", list.Installed)
+		}
+	})
+}

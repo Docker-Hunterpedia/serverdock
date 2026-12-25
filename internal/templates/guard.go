@@ -44,11 +44,11 @@ func (d Deps) guard(ctx context.Context, name string, in any) error {
 	if !ok {
 		return nil // the action refuses it
 	}
-	var unclaimed bool
+	var template, mark string
 	var logins int
-	err = d.DB.R.QueryRowContext(ctx, `SELECT ifnull(c.account, '') = 'unclaimed', (SELECT COUNT(*) FROM site_logins l JOIN services s ON s.id = l.service_id WHERE s.project_id = p.id AND s.name = ?)
-		FROM projects p JOIN compose_stacks c ON c.project_id = p.id WHERE p.name = ?`, service, project).Scan(&unclaimed, &logins)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !unclaimed {
+	err = d.DB.R.QueryRowContext(ctx, `SELECT ifnull(c.template, ''), ifnull(c.account, ''), (SELECT COUNT(*) FROM site_logins l JOIN services s ON s.id = l.service_id WHERE s.project_id = p.id AND s.name = ?)
+		FROM projects p JOIN compose_stacks c ON c.project_id = p.id WHERE p.name = ? AND c.source = 'template'`, service, project).Scan(&template, &mark, &logins)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && d.accountOf(template, mark) != "unclaimed" {
 		return nil
 	}
 	if err != nil {

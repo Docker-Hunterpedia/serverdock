@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
@@ -157,6 +158,7 @@ func Register(r *actions.Registry, d Deps) {
 				if err := rows.Scan(&one.Project, &one.Template, &one.Version, &one.Account); err != nil {
 					return out, err
 				}
+				one.Account = d.accountOf(one.Template, one.Account)
 				out.Installed = append(out.Installed, one)
 			}
 			return out, rows.Err()
@@ -222,6 +224,9 @@ func (d Deps) call(ctx context.Context, c actions.Call, name string, in any) (an
 
 func (d Deps) install(ctx context.Context, c actions.Call, in InstallIn) (InstallOut, error) {
 	var out InstallOut
+	// An install finishes even when the browser leaves: a half of one could be open.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), installBound)
+	defer cancel()
 	if d.DB == nil || d.Box == nil {
 		return out, actions.Unavailable("templates cannot be installed right now: the master key or the database is not available")
 	}
@@ -236,6 +241,10 @@ func (d Deps) install(ctx context.Context, c actions.Call, in InstallIn) (Instal
 	case in.Domain != "" && closed && in.LoginUser == "":
 		return out, actions.InvalidInput("login_user: %s starts without an account of yours, so the address opens only behind a site login", t.Name)
 	}
+	// An install that failed before its first service leaves an empty project of nobody.
+	if err := d.dropEmpty(ctx, in.Project); err != nil {
+		return out, err
+	}
 	var exists bool
 	if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE name = ?)`, in.Project).Scan(&exists); err != nil {
 		return out, err
@@ -247,25 +256,23 @@ func (d Deps) install(ctx context.Context, c actions.Call, in InstallIn) (Instal
 	if err != nil {
 		return out, err
 	}
-	// Deploys may be queued before the mark and the login: the install opens no port, and
-	// nothing reaches the app until it has a domain, which comes last.
+	// The project is marked before its first service: whatever stops the install from here,
+	// the guard holds it. The domain, the only way in, still comes last.
+	from := compose.Origin{Source: compose.SourceTemplate, Template: t.ID, Version: t.Version}
+	account := "generated"
+	if closed {
+		from.Account, account = "unclaimed", "unclaimed"
+	}
 	res, err := compose.Apply(deploy.WithPins(ctx, t.pins(in.Project)...), d.Deps, c,
 		compose.StackIn{Project: in.Project, File: t.file, Variables: vars, Deploy: in.Deploy},
-		compose.Origin{Source: compose.SourceTemplate, Template: t.ID, Version: t.Version})
+		from)
 	if err != nil {
-		return out, err
+		return out, errors.Join(err, d.dropEmpty(ctx, in.Project))
 	}
-	out = InstallOut{Project: in.Project, Account: "generated", Services: res.Services}
+	out = InstallOut{Project: in.Project, Account: account, Services: res.Services}
 	for _, db := range t.Databases {
 		if _, err := d.call(ctx, c, "databases.register", map[string]any{"service": in.Project + "/" + db.Service}); err != nil {
 			return InstallOut{}, actions.Conflict("the services of %s are saved, but %s could not be recorded as a database: %s", in.Project, db.Service, userText(err))
-		}
-	}
-	// The mark comes before anything that opens the app.
-	if closed {
-		out.Account = "unclaimed"
-		if err := d.setAccount(ctx, in.Project, "", "unclaimed"); err != nil {
-			return out, fmt.Errorf("the services are saved, but the project could not be marked; delete it and install again: %w", err)
 		}
 	}
 	if in.Domain != "" {
@@ -297,9 +304,33 @@ func (t *Template) pins(project string) []deploy.Pin {
 	return out
 }
 
+// installBound is the longest an install runs once its caller has left.
+const installBound = 10 * time.Minute
+
+// dropEmpty removes a marked project that never got a service.
+func (d Deps) dropEmpty(ctx context.Context, project string) error {
+	return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE name = ? AND NOT EXISTS (SELECT 1 FROM services s WHERE s.project_id = projects.id)
+			AND EXISTS (SELECT 1 FROM compose_stacks c WHERE c.project_id = projects.id AND c.source = 'template')`, project)
+		return err
+	})
+}
+
+// accountOf is the state of a project's first account as it is judged: a project of an app
+// that has one to claim, and no mark, is unclaimed.
+func (d Deps) accountOf(template, mark string) string {
+	if mark != "" {
+		return mark
+	}
+	if t, err := d.find(template); err == nil && t.FirstAccount.Kind != AccountGenerated {
+		return "unclaimed"
+	}
+	return ""
+}
+
 func (d Deps) setAccount(ctx context.Context, project, from, to string) error {
 	return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE compose_stacks SET account = ? WHERE source = 'template' AND ifnull(account, '') = ?
+		res, err := tx.ExecContext(ctx, `UPDATE compose_stacks SET account = ? WHERE source = 'template' AND ifnull(account, 'unclaimed') = ?
 			AND project_id = (SELECT id FROM projects WHERE name = ?)`, to, from, project)
 		if err != nil {
 			return err
@@ -390,5 +421,5 @@ func (d Deps) installed(ctx context.Context, project string) (template, account 
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", actions.NotFound("%s was not installed from a template", project)
 	}
-	return template, acc.String, err
+	return template, d.accountOf(template, acc.String), err
 }

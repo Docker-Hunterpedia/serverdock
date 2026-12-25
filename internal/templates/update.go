@@ -134,6 +134,7 @@ func (d Deps) status(ctx context.Context, project string) (StatusOut, *Template,
 	if i < 0 {
 		return out, nil, nil
 	}
+	out.Account = d.accountOf(out.Template, out.Account)
 	out.Name, out.Available, out.Note = all[i].Name, all[i].Version, all[i].FirstAccount.Note
 	out.Web = project + "/" + all[i].Web.Service
 	return out, all[i], nil
