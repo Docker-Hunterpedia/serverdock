@@ -51,12 +51,6 @@ func TestReadKeepsTheFileSealed(t *testing.T) {
 	if got, err := s.p.Box.Open(composeAAD(1), sealed); err != nil || string(got) != "services: {}\n" {
 		t.Fatal(string(got), err)
 	}
-	// Until the rest of B8, the preview says that it cannot be made from the file.
-	s.end("preview_read", ok)
-	s.settle()
-	if got := s.state(); got != "failed: the Compose file was read, and previews cannot be made from it yet: empty the Compose path in the preview settings" || s.pending() != "" {
-		t.Fatal(got, s.pending())
-	}
 }
 
 // Crash point 3: a read a restart cut is queued again, with no project yet.

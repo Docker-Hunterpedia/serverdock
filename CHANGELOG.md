@@ -5,7 +5,8 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ## Unreleased
 
 ### Added
-- **What a Compose file changes.** `compose.check` now answers, and `previews.compose_diff` answers for the Compose file of a pull request's preview: services added, removed and changed, with old and new image, command, ports, volumes, limits and health check. Of variables only the names are shown, and a command that looks as if it held a password is left out (this recognises common forms, not every one). Previews cannot be made from this file yet: with a path here, only the comparison works and new commits are not deployed.
+- **What a Compose file changes.** `compose.check` now answers, and `previews.compose_diff` answers for the Compose file of a pull request's preview: services added, removed and changed, with old and new image, command, ports, volumes, limits and health check. Of variables only the names are shown, and a command that looks as if it held a password is left out (this recognises common forms, not every one).
+- **Previews from a Compose file.** With a Compose path in the preview settings, a preview is made from the file at the pull request's commit: services it builds with `build:`, images it names, and up to two services more than the project has. No port of the server and no folder is taken from it.
 
 ### Security
 - **An app that uses folders of the server (bind mounts): variables that can run code ask who is there.** Adding or changing `PATH`, `LD_PRELOAD`, `NODE_OPTIONS` and the like, or a variable a command uses as `$(NAME)`, needs a signed-in administrator with a fresh two-factor code, also when a rollback would bring another value. Until now an admin API token could do it, and so choose what runs beside the folder.

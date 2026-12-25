@@ -324,7 +324,7 @@
 					</div>
 				{/each}
 			{/if}
-			<Field id="pv-compose" label="Compose file (optional)" hint="Its path in the repository. Empty: the project's services as they are. Previews cannot be made from this file yet: with a path here, only the comparison works and new commits are not deployed." error={errors['pv-compose']} bind:value={composePath} />
+			<Field id="pv-compose" label="Compose file (optional)" hint="Its path in the repository. Empty: the project's services as they are." error={errors['pv-compose']} bind:value={composePath} />
 		</fieldset>
 
 		<fieldset>

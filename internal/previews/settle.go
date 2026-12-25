@@ -352,7 +352,7 @@ func (s *settling) make() error {
 		}
 		s.updated = now
 	}
-	if s.applied != want || s.project == 0 {
+	if s.applied != want || s.project == 0 || s.compose != "" && s.readSHA != want {
 		if done, err := s.apply(want); err != nil || !done {
 			return err
 		}
@@ -501,8 +501,13 @@ func (s *settling) apply(want string) (bool, error) {
 
 // writeProject makes or changes the project inside apply's savepoint.
 func (s *settling) writeProject(want string) error {
+	var file []byte
+	var inFile []string
 	if s.compose != "" {
-		return actions.Conflict("the Compose file was read, and previews cannot be made from it yet: empty the Compose path in the preview settings")
+		var err error
+		if file, inFile, err = s.keptFile(want); err != nil {
+			return err
+		}
 	}
 	if yes, err := FromTemplate(s.ctx, s.tx, s.base); err != nil {
 		return err
@@ -552,6 +557,9 @@ func (s *settling) writeProject(want string) error {
 	// Databases first: the others' variables are filled from theirs.
 	slices.SortStableFunc(base, func(a, b baseService) int { return strings.Compare(b.engine, "") - strings.Compare(a.engine, "") })
 	for _, b := range base {
+		if b.engine == "" && slices.Contains(inFile, b.name) {
+			continue // fileServices makes it
+		}
 		i := slices.IndexFunc(ids, func(x service) bool { return x.name == b.name })
 		if i < 0 {
 			continue // added to the project after the preview was made
@@ -564,6 +572,8 @@ func (s *settling) writeProject(want string) error {
 		if err := s.p.Kit.Confine(s.ctx, s.tx, id, baseService, s.memory, s.cpus); err != nil {
 			return err
 		}
+		// A service that the file does not list, and that ran, stays as it is.
+		kept := s.compose != "" && b.engine == "" && ids[i].ran
 		var vars []deploy.PreviewVar
 		if b.engine != "" {
 			own, err := s.p.Kit.Env(s.ctx, s.tx, id)
@@ -584,11 +594,13 @@ func (s *settling) writeProject(want string) error {
 		} else {
 			vars = serviceVars(listed[b.name], databases, s.fork)
 		}
-		if err := s.p.Kit.SetEnv(s.ctx, s.tx, s.p.actor(s.base), id, vars); err != nil {
-			return err
-		}
-		if err := s.source(b, id); err != nil {
-			return err
+		if !kept {
+			if err := s.p.Kit.SetEnv(s.ctx, s.tx, s.p.actor(s.base), id, vars); err != nil {
+				return err
+			}
+			if err := s.source(b, id); err != nil {
+				return err
+			}
 		}
 		if err := s.protect(b, id, baseService); err != nil {
 			return err
@@ -597,6 +609,11 @@ func (s *settling) writeProject(want string) error {
 			if err := s.address(b.name, id); err != nil {
 				return err
 			}
+		}
+	}
+	if s.compose != "" {
+		if err := s.fileServices(file, base, listed, databases); err != nil {
+			return err
 		}
 	}
 	// Copied data is never left without a password: the savepoint keeps the old login. A
@@ -856,6 +873,16 @@ func (s *settling) deploy(want string) error {
 	ran := slices.ContainsFunc(services, func(x service) bool { return x.engine == "" && x.ran })
 	databasesLive := true
 	note := ""
+	var inFile []string
+	if s.compose != "" {
+		if _, inFile, err = s.keptFile(want); err != nil {
+			if text, ok := refusal(err); ok {
+				return s.set("failed", text)
+			}
+			return err
+		}
+	}
+	var left []string // apps that ran and that the file does not list
 	for _, x := range services {
 		if x.engine == "" && !databasesLive {
 			waiting = true
@@ -882,6 +909,10 @@ func (s *settling) deploy(want string) error {
 		if err != nil {
 			return err
 		}
+		if s.compose != "" && x.engine == "" && x.ran && !slices.Contains(inFile, x.name) {
+			left = append(left, x.name)
+			live = true
+		}
 		if live && !busy {
 			continue
 		}
@@ -904,7 +935,7 @@ func (s *settling) deploy(want string) error {
 			fail(x.name+": the "+step+" failed", codeStepFailed)
 			continue
 		}
-		reason, err := s.attempt(func() error { return s.queue(x, want) })
+		reason, err := s.attempt(func() error { return s.queue(x, want, slices.Contains(inFile, x.name)) })
 		if err != nil {
 			return err
 		}
@@ -919,6 +950,13 @@ func (s *settling) deploy(want string) error {
 		return s.setCode("failed", failed, code)
 	case waiting:
 		return s.show("creating", "")
+	}
+	if len(left) > 0 {
+		gone := strings.Join(left, ", ") + ": not in the Compose file, and left as it is"
+		if note != "" {
+			gone += "; " + note
+		}
+		note = gone
 	}
 	return s.show("active", note)
 }
@@ -955,8 +993,9 @@ func (s *settling) lastStep(x service, want string) (outcome, string, error) {
 	return b, "build", nil
 }
 
-// queue queues the build of a service that is built, or the deploy of any other.
-func (s *settling) queue(x service, want string) error {
+// queue queues the build of a service that is built, or the deploy of any other. inFile: the
+// Compose file lists it.
+func (s *settling) queue(x service, want string, inFile bool) error {
 	step := jobs.PreviewStep{Preview: s.id, Commit: want}
 	if x.built {
 		set, err := build.LoadSettings(s.ctx, s.tx)
@@ -976,13 +1015,19 @@ func (s *settling) queue(x service, want string) error {
 		return nil
 	}
 	// A database keeps the image it has; anything else takes the one the project runs.
+	// So does one whose image the Compose file leaves as the project has it.
 	var from int64
-	err := s.tx.QueryRowContext(s.ctx, `SELECT id FROM services WHERE project_id = ? AND name = ?`, s.baseID, x.name).Scan(&from)
-	if errors.Is(err, sql.ErrNoRows) {
+	var theirs, ours string
+	err := s.tx.QueryRowContext(s.ctx, `SELECT b.id, b.image_ref, s.image_ref FROM services b, services s WHERE b.project_id = ? AND b.name = ? AND s.id = ?`, s.baseID, x.name, x.id).Scan(&from, &theirs, &ours)
+	switch {
+	case errors.Is(err, sql.ErrNoRows) && s.compose != "":
+		from = 0 // one the file added
+	case errors.Is(err, sql.ErrNoRows):
 		return actions.Conflict("the project no longer has this service")
-	}
-	if err != nil {
+	case err != nil:
 		return err
+	case inFile && ours != theirs:
+		from = 0
 	}
 	n, err := s.p.Kit.Deploy(s.ctx, s.tx, x.id, from)
 	if err != nil {

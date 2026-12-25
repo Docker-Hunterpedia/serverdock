@@ -48,9 +48,18 @@ taken is not known to the restored ServerDock: look for its containers and volum
 
 Each commit of a preview gets one commit status, named "ServerDock preview": pending while it waits or is made, success only when every deploy passed, failure with a short sentence otherwise. It links to the preview's address, never to the panel. GitHub uses the GitHub App; GitLab and Gitea need the status token of the preview settings. A status that could not be sent is tried again after 1, 5 and 30 minutes, then hourly, six times in all, and at the next change, start or daily run. It does not change the preview.
 
-## What the Compose file changes
+## Previews from a Compose file
 
-Previews cannot be made from this file yet: with a path here, only the comparison works and new commits are not deployed.
+With a Compose path in the preview settings, each preview is made from the file at the pull request's commit. The preview variables are the only values the file is filled with, and they go over what the file sets for the same service.
+
+- The project's databases stay ServerDock databases, whatever the file says about a service of the same name.
+- `build:` with `context` and `dockerfile` is accepted for a service that the project builds from this repository. Both must be inside the repository.
+- Published ports are left out. Folders, paths of the server and `env_file` are refused.
+- A preview has at most two services more than the project; a fork's preview none.
+- A service of the project that the file does not list is made as without a file. Once it has run, a service that is no longer listed stays as it is and is named on the page; it goes with the preview.
+- A file that is refused makes no change: the preview says why.
+
+## What the Compose file changes
 
 `previews.compose_diff` (`{"project": "shop", "number": 7}`) compares the Compose file at the preview's commit with what was last applied to the project, or, where no file was ever applied, with the settings of its services. Members and administrators can ask, and API tokens with write access; AI clients cannot. Each call is in the audit log.
 

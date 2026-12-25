@@ -1,0 +1,303 @@
+package previews
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+)
+
+const (
+	composeFile = `
+services:
+  web:
+    build: {context: app, dockerfile: Dockerfile.prod}
+    ports: ["8080:3000"]
+    environment: {FROM_FILE: "${KEY:-none}", OTHER: x}
+  db:
+    image: postgres:16
+  cache:
+    image: redis:7.4
+    volumes: ["cache:/data"]
+volumes: {cache: {}}
+`
+	composeWebOnly = "services:\n  web:\n    build: {context: app}\n"
+)
+
+// composeRig is a preview from a Compose file, read and applied.
+func composeRig(t *testing.T, file string) *settleRig {
+	t.Helper()
+	s, _ := readRig(t)
+	s.serve(file)
+	s.apply(shaA)
+	return s
+}
+
+func (s *settleRig) serve(file string) {
+	s.p.ReadFile = func(context.Context, deploy.PreviewRead) ([]byte, bool, error) { return []byte(file), true, nil }
+}
+
+// apply runs the pending read of commit and settles.
+func (s *settleRig) apply(commit string) {
+	s.t.Helper()
+	if err := s.read(commit); err != nil {
+		s.t.Fatal(err)
+	}
+	s.end("preview_read", ok)
+	s.settle()
+}
+
+func (s *settleRig) column(name, column string) string {
+	s.t.Helper()
+	return s.text(`SELECT ifnull(`+column+`, '-') FROM services WHERE id = ?`, s.id(name))
+}
+
+func (s *settleRig) services() string {
+	s.t.Helper()
+	return s.text(`SELECT group_concat(name, ' ') FROM (SELECT v.name FROM services v JOIN previews p ON p.project_id = v.project_id ORDER BY v.name)`)
+}
+
+// Plan 0045, B8: the preview is made from the file: the built service from the commit with
+// the file's context, an added one, and the project's database as it is.
+func TestPreviewFromAComposeFile(t *testing.T) {
+	s := composeRig(t, composeFile)
+	if got := s.state(); got != "creating" {
+		t.Fatal(got)
+	}
+	if got := s.services(); got != "cache db web" {
+		t.Fatal(got)
+	}
+	if got := s.column("db", "image_ref"); strings.Contains(got, "16") {
+		t.Error("the file changed the database: ", got)
+	}
+	if got := s.text(`SELECT dockerfile || '@' || context_dir || ' ' || pinned_ref FROM git_sources WHERE service_id = ?`, s.id("web")); got != "Dockerfile.prod@app refs/heads/feature" && !strings.HasPrefix(got, "Dockerfile.prod@app refs/heads/") {
+		t.Error(got)
+	}
+	if got := s.column("web", "public_port"); got != "-" {
+		t.Error("a port of the server: ", got)
+	}
+	if got := s.column("cache", "image_ref"); !strings.Contains(got, "redis:7.4") {
+		t.Error(got)
+	}
+	var env []deploy.PreviewVar
+	if err := s.st.WriteTx(context.Background(), func(tx txT) (err error) {
+		env, err = s.p.Kit.Env(context.Background(), tx, s.id("web"))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	all := ""
+	for _, v := range env {
+		all += v.Name + "=" + v.Value + " "
+	}
+	// Only the preview's values: the project's KEY is not one.
+	if !strings.Contains(all, "FROM_FILE=none") || !strings.Contains(all, "OTHER=x") || strings.Contains(all, "ORIGINAL") {
+		t.Error(all)
+	}
+	// The database first, then the others; the added service runs its own image.
+	s.end("deploy", ok)
+	s.settle()
+	if got := s.pending(); !strings.Contains(got, "deploy shop-pr-1/cache") || !strings.Contains(got, "build shop-pr-1/web") {
+		t.Fatal(got, s.state())
+	}
+	if got := s.text(`SELECT snapshot_json FROM deploys WHERE service_id = ? ORDER BY id DESC LIMIT 1`, s.id("cache")); !strings.Contains(got, "redis:7.4") {
+		t.Error(got)
+	}
+}
+
+// A service that a new commit no longer lists stays as it is and is named.
+func TestComposeServiceNoLongerListed(t *testing.T) {
+	s := composeRig(t, composeFile)
+	s.end("deploy", ok)
+	s.settle()
+	s.end("deploy", ok) // the added one
+	s.built(shaA)
+	s.settle()
+	if got := s.state(); got != "active" {
+		t.Fatal(got, s.pending())
+	}
+	image := s.column("cache", "image_ref")
+	deploys := s.count("deploys WHERE service_id = ?", s.id("cache"))
+	s.serve(composeWebOnly)
+	s.event(ev{"updated", shaB, 2, false})
+	s.settle()
+	s.apply(shaB)
+	if got := s.pending(); got != "build shop-pr-1/web" {
+		t.Fatal(got, s.state())
+	}
+	s.built(shaB)
+	s.settle()
+	if got := s.state(); got != "active: cache: not in the Compose file, and left as it is" {
+		t.Fatal(got)
+	}
+	if s.services() != "cache db web" || s.column("cache", "image_ref") != image || s.count("deploys WHERE service_id = ?", s.id("cache")) != deploys {
+		t.Error("the service did not stay as it was")
+	}
+}
+
+// So does a service of the project: it keeps what the file gave it, and is not built again.
+func TestComposeProjectServiceNoLongerListed(t *testing.T) {
+	s := composeRig(t, composeFile)
+	s.end("deploy", ok)
+	s.settle()
+	s.end("deploy", ok)
+	s.built(shaA)
+	s.settle()
+	env := s.column("web", "env_version_id")
+	s.serve("services:\n  cache:\n    image: redis:7.4\n    volumes: [\"cache:/data\"]\nvolumes: {cache: {}}\n")
+	s.event(ev{"updated", shaB, 2, false})
+	s.settle()
+	s.apply(shaB)
+	for range 3 {
+		if strings.Contains(s.pending(), "deploy") {
+			s.end("deploy", ok)
+			s.settle()
+		}
+	}
+	if got := s.state(); got != "active: web: not in the Compose file, and left as it is" || s.pending() != "" {
+		t.Fatal(got, s.pending())
+	}
+	if s.column("web", "env_version_id") != env {
+		t.Error("its variables were replaced")
+	}
+}
+
+// "build" is for a service the project builds from this repository, and no other.
+func TestComposeBuildOfAnotherRepository(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.exec(`UPDATE preview_settings SET compose_path = 'compose.yaml'`)
+	s.exec(`UPDATE git_sources SET repo_url = 'https://git.example.net/acme/lib' WHERE service_id = 1`)
+	s.serve(composeWebOnly)
+	s.open()
+	s.apply(shaA)
+	if got := s.state(); !strings.Contains(got, "web: build is accepted only") {
+		t.Fatal(got)
+	}
+}
+
+func TestComposeFileRefused(t *testing.T) {
+	for what, c := range map[string]struct{ file, want string }{
+		"too many services":         {"services:\n  a: {image: nginx}\n  b: {image: nginx}\n  c: {image: nginx}\n", "at most 4"},
+		"build of an added service": {"services:\n  new:\n    build: .\n", "build is accepted only"},
+		"a context outside":         {"services:\n  web:\n    build: {context: ../..}\n", "inside the repository"},
+		"a folder of the server":    {"services:\n  web:\n    image: nginx\n    volumes: ['/etc:/x']\n", "the Compose file was refused"},
+		"a reserved image":          {"services:\n  web:\n    image: serverdock.invalid/s1:b1\n", "reserved"},
+	} {
+		s := composeRig(t, c.file)
+		if got := s.state(); !strings.HasPrefix(got, "failed: ") || !strings.Contains(got, c.want) {
+			t.Error(what, ": ", got)
+		}
+		if s.count("previews WHERE project_id IS NOT NULL") != "0" || s.pending() != "" {
+			t.Error(what, ": something was left: ", s.pending())
+		}
+	}
+}
+
+// Two services more than the project's at most; a fork's preview none.
+func TestComposeAddedServices(t *testing.T) {
+	two := "services:\n  a: {image: nginx}\n  b: {image: nginx}\n"
+	if s := composeRig(t, two); s.services() != "a b db web" {
+		t.Fatal(s.state())
+	}
+}
+
+// A fork's preview has no service the project does not have, and no secret of the list
+// reaches it through the file.
+func TestComposeFileOfAFork(t *testing.T) {
+	for file, want := range map[string]string{
+		"services:\n  extra: {image: nginx}\n": "failed: the Compose file adds services, which a fork's preview cannot have",
+		"services:\n  web:\n    build: {context: app}\n    environment: {GOT: \"${TOKEN:-nothing}\"}\n": "creating",
+	} {
+		s := newSettleRig(t, m{"variables": []m{{"service": "web", "name": "TOKEN", "value": "sentinel-secret", "secret": true}}})
+		s.exec(`UPDATE preview_settings SET compose_path = 'compose.yaml'`)
+		s.serve(file)
+		s.event(ev{"opened", shaA, 1, false})
+		s.exec(`INSERT INTO users(id, username, created_at) VALUES (2, 'bo', 0)`)
+		s.exec(`UPDATE users SET scope = 'admin' WHERE id = 2`)
+		s.exec(`UPDATE previews SET fork = 1, approved_sha = head_sha, approved_by = 2, approved_at = 'x'`)
+		s.server("fork", "D1")
+		s.exec(`DELETE FROM services WHERE name = 'db'`) // a fork's server holds no database
+		s.exec(`UPDATE preview_settings SET forks = 1, server_name = 'fork', shared_site_ok = 0`)
+		s.settle()
+		s.apply(shaA)
+		if got := s.state(); got != want {
+			t.Fatal(got, " want ", want)
+		}
+		if want != "creating" {
+			continue
+		}
+		var env []deploy.PreviewVar
+		if err := s.st.WriteTx(context.Background(), func(tx txT) (err error) {
+			env, err = s.p.Kit.Env(context.Background(), tx, s.id("web"))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(env) != 1 || env[0].Value != "nothing" {
+			t.Errorf("%+v", env)
+		}
+		if got := s.text(`SELECT ifnull(credential_id, '-') || ' ' || pinned_ref FROM git_sources WHERE service_id = ?`, s.id("web")); got != "- refs/pull/1/head" {
+			t.Error(got)
+		}
+	}
+}
+
+// The preview variables fill the file, and go over what the file says; an unlisted service of
+// the project that never ran is made as without a file.
+func TestComposeFileVariables(t *testing.T) {
+	s := newSettleRig(t, m{"variables": []m{{"service": "web", "name": "MODE", "value": "preview"}}})
+	s.exec(`UPDATE preview_settings SET compose_path = 'deploy/compose.yaml'`)
+	s.serve("services:\n  web:\n    build: {context: .., dockerfile: build/Dockerfile}\n    environment: {MODE: production, SAID: \"${MODE}\"}\n")
+	s.open()
+	s.apply(shaA)
+	var env []deploy.PreviewVar
+	if err := s.st.WriteTx(context.Background(), func(tx txT) (err error) {
+		env, err = s.p.Kit.Env(context.Background(), tx, s.id("web"))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(env) != 2 || env[0].Value != "preview" || env[1].Value != "preview" {
+		t.Errorf("%+v", env)
+	}
+	if got := s.text(`SELECT dockerfile || '@' || context_dir FROM git_sources WHERE service_id = ?`, s.id("web")); got != "build/Dockerfile@" {
+		t.Error(got)
+	}
+
+	s = composeRig(t, "services:\n  cache: {image: redis}\n")
+	if got := s.services(); got != "cache db web" || s.count("git_sources WHERE service_id = ? AND pinned_ref IS NOT NULL", s.id("web")) != "1" {
+		t.Error(got, s.state())
+	}
+}
+
+// Nothing is made from a file of another commit than the one being applied.
+func TestComposeFileOfAnotherCommit(t *testing.T) {
+	s := composeRig(t, composeWebOnly)
+	s.exec(`UPDATE previews SET head_sha = ?`, shaB)
+	s.settle()
+	if got := s.pending(); !strings.Contains(got, "preview_read") || s.text(`SELECT applied_sha FROM previews`) != shaA {
+		t.Fatal(got, s.state())
+	}
+}
+
+// An image the file leaves as the project has it runs as the project's does, by id; another
+// one is pulled by its own name.
+func TestComposeImageOfTheProject(t *testing.T) {
+	for file, pinned := range map[string]bool{"nginx:1.27": true, "nginx:1.28": false} {
+		s := newSettleRig(t, nil)
+		s.exec(`UPDATE preview_settings SET compose_path = 'compose.yaml'`)
+		s.exec(`DELETE FROM git_sources WHERE service_id = 1`)
+		s.exec(`UPDATE services SET image_ref = 'nginx:1.27' WHERE id = 1`)
+		s.live(1, `{"v":2,"image_ref":"nginx:1.27","health":{"kind":"tcp","timeout_s":60,"passes":3},"strategy":"blue_green","drain_s":10,"stop_grace_s":10,"container_port":3000}`)
+		s.serve("services:\n  web: {image: \"" + file + "\"}\n")
+		s.open()
+		s.apply(shaA)
+		s.end("deploy", ok) // the database
+		s.settle()
+		got := s.text(`SELECT ifnull(snapshot_json, '') FROM deploys WHERE service_id = ? ORDER BY id DESC LIMIT 1`, s.id("web"))
+		if strings.Contains(got, `"image_id":"sha256:`+strings.Repeat("1", 64)) != pinned || !strings.Contains(got, "nginx") {
+			t.Error(file, ": ", got, s.state())
+		}
+	}
+}
