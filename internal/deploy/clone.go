@@ -504,9 +504,10 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 		{`INSERT INTO path_redirects(service_id, path, target, permanent, created_at)
 			SELECT ?, path, target, permanent, ? FROM path_redirects WHERE service_id = ? ORDER BY id`, []any{id, unix, s.id}},
 		// The copy's new server reads the original's variables, one that lets anyone in among them:
-		// its first deploy tries a wrong password (only the engines that checkOpen knows, or the mark stays).
+		// its first deploy tries a wrong password (only where checkOpen asks, or the mark would stay).
 		{`INSERT INTO databases(service_id, engine, db_name, db_user, keep, engine_version, created_at, open_unchecked)
-			SELECT ?, engine, db_name, db_user, keep, engine_version, ?, engine IN ('postgres', 'mysql', 'redis') FROM databases WHERE service_id = ?`, []any{id, now, s.id}},
+			SELECT ?, engine, db_name, db_user, keep, engine_version, ?, engine IN ('postgres', 'mysql', 'redis') AND (SELECT server_name IS NULL FROM projects WHERE id = ?)
+				FROM databases WHERE service_id = ?`, []any{id, now, project, s.id}},
 	} {
 		if _, err := tx.ExecContext(ctx, q.sql, q.args...); err != nil {
 			return err
