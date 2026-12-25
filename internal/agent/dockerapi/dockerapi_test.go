@@ -440,7 +440,7 @@ func TestExportedMethodsUseTheHelpers(t *testing.T) {
 	helpers := map[string]bool{"call": true, "stream": true, "streamWith": true, "upload": true, "negotiate": true, "readVersion": true, "readInfo": true, "execCreate": true, "logs": true,
 		"streamList": true, "inspectBody": true}
 	// Exported methods that delegate to another checked method.
-	delegates := map[string]string{"Logs": "LogsFollow", "ContainerPorts": "ContainerList", "Events": "EventsOpen", "ImagePull": "ImagePullAuth"}
+	delegates := map[string]string{"ContainerListAll": "ContainerListWhere", "ImageListShared": "ImageListWhere", "VolumeListAll": "VolumeListWhere", "NetworkListAll": "NetworkListWhere", "Logs": "LogsFollow", "ContainerPorts": "ContainerList", "Events": "EventsOpen", "ImagePull": "ImagePullAuth"}
 	var checked []string
 	for _, file := range files {
 		if strings.HasSuffix(file, "_test.go") {

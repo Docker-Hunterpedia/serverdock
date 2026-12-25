@@ -144,21 +144,21 @@ func (o *InstallOptions) Validate(shape Shape) error {
 	return nil
 }
 
-// dockerPageOf is the --docker-page among an agent.env's flags, in either form; the last wins,
-// as the agent reads them.
-func dockerPageOf(flags string) string {
-	f, page := strings.Fields(flags), ""
+// flagOf is the value of one flag among an agent.env's flags, in either form; the last wins, as
+// the agent reads them.
+func flagOf(flags, flag string) string {
+	f, out := strings.Fields(flags), ""
 	for i, w := range f {
 		name, val, ok := strings.Cut(strings.TrimLeft(w, "-"), "=")
 		switch {
-		case !strings.HasPrefix(w, "-") || name != "docker-page":
+		case !strings.HasPrefix(w, "-") || name != flag:
 		case ok:
-			page = val
+			out = val
 		case i+1 < len(f):
-			page = f[i+1]
+			out = f[i+1]
 		}
 	}
-	return page
+	return out
 }
 
 // RunInstall installs or repairs the agent. It returns an exit code and prints what it saw:
@@ -218,10 +218,15 @@ func RunInstall(ctx context.Context, h *Host, shape Shape, o InstallOptions) (co
 	if b, err := os.ReadFile(h.path(EnvFile)); err == nil {
 		oldFlags, oldBase = ParseEnv(string(b))
 	}
-	// What root here chose stays over a re-run that does not name it (plan 0046 C).
-	page := o.DockerPage
-	if page == "" {
-		page = dockerPageOf(oldFlags)
+	// What root here chose stays over a re-run that does not name it (plan 0046 C), but only for
+	// the same hub: another certificate authority is another panel, which nobody here allowed.
+	page, why := o.DockerPage, "as asked"
+	if was := flagOf(oldFlags, "docker-page"); page == "" && (was == agentops.DockerPageView || was == agentops.DockerPageClean) {
+		if flagOf(oldFlags, "ca-fingerprint") == o.CAFingerprint {
+			page, why = was, "kept from the last install"
+		} else {
+			h.say("Docker page: own. The last install allowed %s for a hub with another certificate authority; to allow it for this one, run the install again with --docker-page=%s.", was, was)
+		}
 	}
 	base := o.BaseURL
 	if base == "" {
@@ -260,6 +265,8 @@ func RunInstall(ctx context.Context, h *Host, shape Shape, o InstallOptions) (co
 	}
 	if page == agentops.DockerPageView || page == agentops.DockerPageClean {
 		flags += " --docker-page=" + page
+		h.say("Docker page: %s (%s): the panel %s.", page, why, map[string]string{agentops.DockerPageView: "sees everything Docker holds here and can remove nothing of others",
+			agentops.DockerPageClean: "sees everything Docker holds here and can remove others' unused objects"}[page])
 	}
 	if err := h.writeFile(EtcDir, 0o755, EnvFile, EnvText(flags, base), 0o600, 0, 0); err != nil {
 		h.say("serverdock-agent install: %v", err)

@@ -12,7 +12,6 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
-	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 // Plan 0022 D9: docker_remove_foreign removes ONE object ServerDock did not create. The
@@ -245,7 +244,7 @@ func (h *handlers) removeVolume(ctx context.Context, a RemoveForeignArgs) *Remov
 		return r.kept("not offered: driver %s", f.Driver)
 	case f.Created == "":
 		return r.kept("not offered: no creation time")
-	case f.SDAny, build.IsCacheVolume(a.Ref, h.Instance), strings.HasPrefix(a.Ref, "sd-"+h.Instance[:8]+"-s"):
+	case f.SDAny, OwnVolumeName(h.Instance, a.Ref):
 		return r.kept("it is ServerDock's")
 	}
 	if fp, ok := dockerapi.NormTime(a.Fingerprint); !ok || fp != f.Created {
@@ -286,7 +285,7 @@ func (h *handlers) removeNetwork(ctx context.Context, a RemoveForeignArgs) *Remo
 	if err != nil {
 		return refusal(err, "")
 	}
-	if _, ours := policy.ParseProjectNetworkName(h.Instance, f.Name); f.SDAny || ours || f.Name == policy.AppNetworkName(h.Instance) {
+	if f.SDAny || h.ownNetworkName(f.Name) {
 		return r.kept("it is ServerDock's")
 	}
 	switch f.Name {

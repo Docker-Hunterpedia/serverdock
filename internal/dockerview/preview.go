@@ -128,7 +128,7 @@ type PreviewIn struct {
 func (in PreviewIn) Validate() error {
 	switch in.Kind {
 	case agentops.KindContainers, agentops.KindImages, agentops.KindVolumes, agentops.KindNetworks, agentops.KindBuildCache:
-		return validServer(in.Server)
+		return deploy.ValidServerName(in.Server)
 	}
 	return errors.New("kind must be containers, images, volumes, networks or build_cache")
 }
@@ -230,11 +230,13 @@ func (v *View) buildPreview(ctx context.Context, kind string) (PreviewOut, error
 		return PreviewOut{}, err
 	}
 	unavailable := actions.Unavailable("Status unknown: could not read Docker")
+	var there *agentops.InventoryResult // read once, for an enrolled server
 	if v.server != "" {
 		inv, err := v.Full.Inventory(ctx)
 		if err != nil {
 			return PreviewOut{}, unavailable
 		}
+		there = &inv
 		if inv.Mode != agentops.DockerPageClean {
 			out.Note = notCleanNote
 			return out, nil
@@ -272,11 +274,14 @@ func (v *View) buildPreview(ctx context.Context, kind string) (PreviewOut, error
 		setEstimate(&out, sum, known, "about", "up to")
 		out.Note = "Removing a container keeps its anonymous volumes; they show up as unused volumes afterwards."
 	case agentops.KindImages, agentops.KindVolumes, agentops.KindNetworks:
-		inv, err := v.Full.Inventory(ctx)
-		if err != nil {
-			return PreviewOut{}, unavailable
+		if there == nil {
+			inv, err := v.Full.Inventory(ctx)
+			if err != nil {
+				return PreviewOut{}, unavailable
+			}
+			there = &inv
 		}
-		s := newSnapshot(inv, facts)
+		s := newSnapshot(*there, facts)
 		if err := v.previewUnused(ctx, s, kind, &out); err != nil {
 			return PreviewOut{}, err
 		}

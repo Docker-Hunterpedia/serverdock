@@ -28,7 +28,7 @@ type Facts struct {
 const maxLinks = 3
 
 // loadFacts reads the database. managed is deploy.ManagedImages, the one query of that table,
-// and for an enrolled server the images its deploys ran (deployedOn). Only that server's
+// and for an enrolled server the images its deploys ran. Only that server's
 // apps are read.
 func loadFacts(ctx context.Context, db *store.Store, install string, managed func(context.Context) (map[string]string, error), server string) (Facts, error) {
 	f := Facts{Install: install, Services: map[int64]ServiceLink{}, Projects: map[int64]string{}, ImageSvc: map[string][]int64{}}
@@ -61,31 +61,16 @@ func loadFacts(ctx context.Context, db *store.Store, install string, managed fun
 		var img string
 		var sid int64
 		if rows.Scan(&img, &sid) == nil {
-			if _, ok := f.Managed[img]; ok {
+			// On an enrolled server, what a deploy there ran is ServerDock's.
+			if _, ok := f.Managed[img]; ok || server != "" {
+				if !ok {
+					f.Managed[img] = ""
+				}
 				f.ImageSvc[img] = append(f.ImageSvc[img], sid)
 			}
 		}
 	}
 	return f, rows.Close()
-}
-
-// deployedOn is the images that deploys on an enrolled server ran: ServerDock's there, like
-// the ones managed_images names on this server.
-func deployedOn(ctx context.Context, db *store.Store, server string) (map[string]string, error) {
-	rows, err := db.R.QueryContext(ctx, `SELECT DISTINCT image_id FROM deploys WHERE image_id IS NOT NULL AND server_name = ? COLLATE NOCASE`, server)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	out := map[string]string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out[id] = ""
-	}
-	return out, rows.Err()
 }
 
 // with adds what an enrolled server's agent says it brought (absent for this server).

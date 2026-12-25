@@ -38,6 +38,10 @@ func readList[T any](ctx context.Context, f func(context.Context) (dockerapi.Inv
 	return l, nil
 }
 
+func where[T any](list func(context.Context, func(*T) bool) (dockerapi.InvList[T], error), keep func(*T) bool) func(context.Context) (dockerapi.InvList[T], error) {
+	return func(ctx context.Context) (dockerapi.InvList[T], error) { return list(ctx, keep) }
+}
+
 func (h *handlers) dockerInventory(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
 	var a InventoryArgs
 	if err := decode(raw, &a); err != nil {
@@ -45,10 +49,11 @@ func (h *handlers) dockerInventory(ctx context.Context, raw json.RawMessage, _ *
 	}
 	var res InventoryResult
 	var errs [4]error
-	res.Containers, errs[0] = readList(ctx, h.Docker.ContainerListAll)
-	res.Images, errs[1] = readList(ctx, h.Docker.ImageListShared)
-	res.Volumes, errs[2] = readList(ctx, h.Docker.VolumeListAll)
-	res.Networks, errs[3] = readList(ctx, h.Docker.NetworkListAll)
+	f := h.ownCut()
+	res.Containers, errs[0] = readList(ctx, where(h.Docker.ContainerListWhere, f.container))
+	res.Images, errs[1] = readList(ctx, where(h.Docker.ImageListWhere, f.image))
+	res.Volumes, errs[2] = readList(ctx, where(h.Docker.VolumeListWhere, f.volume))
+	res.Networks, errs[3] = readList(ctx, where(h.Docker.NetworkListWhere, f.network))
 	if err := ctx.Err(); err != nil {
 		return nil, h.fail(ctx, agent.OpDockerInventory, err)
 	}
