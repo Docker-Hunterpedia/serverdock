@@ -45,6 +45,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -263,14 +264,16 @@ CMD ["httpd", "-f", "-p", "8080", "-h", "/www"]
 `
 
 func TestRealDeployFromAConfigFile(t *testing.T) {
-	g, ref := newSwitchRig(t)
+	data := t.TempDir() // the published sites are here
+	proxy.SetSiteRoot(filepath.Join(data, "sites"))
+	t.Cleanup(func() { proxy.SetSiteRoot("") })
+	g, ref := newSwitchRigWith(t, func(d *agentops.Deps) { d.Data = data })
 	box, err := secretbox.New(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	data := t.TempDir() // the published sites are here
 	siteDocker := dockerapi.New(cmp.Or(os.Getenv("DOCKER_SOCK"), dockerapi.DefaultSocket))
 	t.Cleanup(siteDocker.Close)
 	sites := siteops.New(siteops.Deps{Docker: siteDocker, Instance: g.inst, Data: data})
@@ -493,6 +496,10 @@ func TestRealDeployFromAConfigFile(t *testing.T) {
 	}
 	repo.commit(map[string]string{"dist/index.html": "the panel's folder", "public/index.html": "the file's folder", "site.toml": "version = 1\n[static]\ndir = \"public\"\n"})
 	call("services.set_config_file", m{"service": "p/site", "enabled": true, "path": "site.toml"})
+	// A site is served through the routes, which the server has synced by now.
+	if err := x.rt.Sync(g.ctx, x.cl); err != nil {
+		t.Fatal(err)
+	}
 	call("builds.start", m{"service": "p/site"})
 	work()
 	var deploy int64
