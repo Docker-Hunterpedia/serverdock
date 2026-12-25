@@ -205,6 +205,19 @@ test('a database that accepted a wrong password says so on its page and its serv
 	await sound(page, 'an open database service');
 });
 
+test('a database that could not be checked says so on its page and its service page', async ({ page, server, admin }) => {
+	const unchecked = serviceFixture({ project: 'shop', name: 'db', database: true, database_unchecked: true });
+	await mockServices(page, [unchecked]);
+	await mockServiceDetail(page, unchecked);
+	await open(page, server, admin);
+	const banner = page.getByTestId('database-unchecked');
+	await expect(banner).toContainText('Whether this database refuses a wrong password could not be checked yet.');
+	await expect(page.getByTestId('database-open')).toHaveCount(0);
+	await sound(page, 'an unchecked database');
+	await page.goto(`${server.baseURL}/services/shop/db`);
+	await expect(banner).toContainText('Whether this database refuses a wrong password could not be checked yet.');
+});
+
 test('a member is told who can do it, and is offered nothing', async ({ page, server, admin }) => {
 	await page.route('**/api/v1/auth/session', async (route) => {
 		const res = await route.fetch();
