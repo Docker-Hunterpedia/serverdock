@@ -102,7 +102,7 @@ func (ss *ServerSync) cutStop(ctx context.Context, server string) (time.Duration
 	var grace int
 	err := ss.cfg.DB.R.QueryRowContext(ctx, `SELECT COALESCE(max(max(s.stop_grace_s, COALESCE(json_extract(d.snapshot_json, '$.stop_grace_s'), 0))), -1)
 		FROM volume_backups b JOIN services s ON s.id = b.service_id JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
-		WHERE p.server_name = ? AND b.mode = 'stop' AND b.state <> 'verified' AND (b.state = 'running' OR b.finished_at > ?)`,
+		WHERE p.server_name = ? AND b.mode = 'stop' AND b.state IN ('running', 'failed') AND (b.state = 'running' OR b.finished_at > ?)`,
 		server, ss.cfg.Now().Add(-cutStopRecent).UTC().Format(timeLayout)).Scan(&grace)
 	if err != nil || grace < 0 {
 		return 0, err

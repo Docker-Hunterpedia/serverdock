@@ -90,6 +90,34 @@ type pass struct {
 	skipped map[int64]bool
 }
 
+// cleanSpares removes the volumes of restores and upgrades that failed (plan 0042).
+func (rc *Reconciler) cleanSpares(p *pass, ids []int64) {
+	if !rc.seesVolumes() {
+		return
+	}
+	mounted := map[string]bool{}
+	for _, it := range p.items {
+		for _, v := range it.volumes {
+			mounted[v.Name] = true
+		}
+	}
+	clean := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return p.unrecorded[id] })
+	if err := CleanSpares(p.ctx, rc.cfg.DB, rc.cfg.Ops, rc.cfg.Instance, clean, mounted, rc.cfg.Log); err != nil {
+		rc.cfg.Log.Warn("the volumes of failed restores could not be cleaned up", "err", agent.CleanText(err.Error(), 200))
+	}
+}
+
+// seesVolumes reports whether an inspect says what a container mounts: always on this server, on
+// an enrolled one only with an agent that copies volumes. Without that nothing is called found
+// and no volume is cleaned up.
+func (rc *Reconciler) seesVolumes() bool {
+	if rc.cfg.Server == "" {
+		return true
+	}
+	o, ok := rc.cfg.Ops.(interface{ ReportsVolumes() bool })
+	return ok && o.ReportsVolumes()
+}
+
 func (rc *Reconciler) collect(ctx context.Context, only int64) ([]*rcItem, error) {
 	list, err := rc.cfg.Ops.ContainerList(ctx)
 	if err != nil {
@@ -186,7 +214,7 @@ func (rc *Reconciler) fullResync(ctx context.Context, first bool, onApplied func
 	}
 	p := &pass{rc: rc, ctx: ctx, first: first, items: items, svcs: svcs, skipped: map[int64]bool{}}
 	// Before any container is removed: its mounts may be all that tells of newer data.
-	if rc.cfg.Server == "" {
+	if rc.seesVolumes() {
 		p.recordFound(items)
 	}
 	seen := map[int64]bool{}
@@ -255,20 +283,7 @@ func (rc *Reconciler) fullResync(ctx context.Context, first bool, onApplied func
 	if rc.cfg.Server == "" {
 		rc.resyncSites(ctx)
 	}
-	// The volumes of restores and upgrades that failed (plan 0042). Not for an enrolled server
-	// whose agent does not say what a container mounts.
-	if wants, ok := rc.cfg.Ops.(interface{ ReportsVolumes() bool }); rc.cfg.Server == "" || ok && wants.ReportsVolumes() {
-		mounted := map[string]bool{}
-		for _, it := range items {
-			for _, v := range it.volumes {
-				mounted[v.Name] = true
-			}
-		}
-		clean := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return p.unrecorded[id] })
-		if err := CleanSpares(ctx, rc.cfg.DB, rc.cfg.Ops, rc.cfg.Instance, clean, mounted, rc.cfg.Log); err != nil {
-			rc.cfg.Log.Warn("the volumes of failed restores could not be cleaned up", "err", agent.CleanText(err.Error(), 200))
-		}
-	}
+	rc.cleanSpares(p, ids)
 	if rc.cfg.Server == "" {
 		rc.reportMissedSwitch(ctx)
 		if rc.cfg.Hooks != nil && rc.cfg.Hooks.Resynced != nil {
@@ -333,7 +348,7 @@ func (rc *Reconciler) serviceResync(ctx context.Context, service int64) error {
 		return fmt.Errorf("reading the service: %w", err)
 	}
 	p := &pass{rc: rc, ctx: ctx, items: items, svcs: svcs, skipped: map[int64]bool{}}
-	if rc.cfg.Server == "" {
+	if rc.seesVolumes() {
 		p.recordFound(items)
 	}
 	p.settleLocked(service)
@@ -918,6 +933,10 @@ func (rc *Reconciler) serverSync(ctx context.Context, readOnly bool) (applied bo
 		return false, fmt.Errorf("reading the services: %w", err)
 	}
 	p := &pass{rc: rc, ctx: ctx, items: items, svcs: svcs, skipped: map[int64]bool{}}
+	// This is the only full look at an enrolled server: found volumes and failed restores too.
+	if rc.seesVolumes() {
+		p.recordFound(items)
+	}
 	seen := map[int64]bool{}
 	var ids []int64
 	for id := range svcs {
@@ -960,5 +979,6 @@ func (rc *Reconciler) serverSync(ctx context.Context, readOnly bool) (applied bo
 		}
 		p.finish(id)
 	}
+	rc.cleanSpares(p, ids)
 	return true, nil
 }

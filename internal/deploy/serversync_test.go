@@ -55,6 +55,7 @@ type fakeCtr struct {
 	id            string
 	svc, dep, att int64
 	state         string // running or exited
+	vols          []agentops.StateVolume // said when asked
 }
 
 func ctrID(n int) string { return strings.Repeat(strconv.Itoa(n%10), 63) + string(rune('a'+n/10)) }
@@ -121,7 +122,7 @@ func (b *fakeBox) handlers() map[string]agent.Handler {
 			return out, nil
 		},
 		agent.OpContainerInspect: func(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
-			var a agentops.IDArgs
+			var a agentops.InspectArgs
 			if err := json.Unmarshal(raw, &a); err != nil {
 				return nil, err
 			}
@@ -131,7 +132,11 @@ func (b *fakeBox) handlers() map[string]agent.Handler {
 			if c == nil {
 				return nil, &agent.OpError{Code: agent.CodeNotFound, Msg: "no such container"}
 			}
-			return agentops.ContainerState{ID: c.id, State: c.state, Running: c.state == "running", ConfiguredIP: "10.77.1.5", IP: ifRunning(c.state, "10.77.1.5"),
+			var vols []agentops.StateVolume
+			if a.Volumes {
+				vols = c.vols
+			}
+			return agentops.ContainerState{Volumes: vols, ID: c.id, State: c.state, Running: c.state == "running", ConfiguredIP: "10.77.1.5", IP: ifRunning(c.state, "10.77.1.5"),
 				ImageID: "sha256:" + strings.Repeat("e", 64), Owned: true,
 				Labels: map[string]string{agentops.LabelService: fmt.Sprint(c.svc), agentops.LabelDeploy: fmt.Sprint(c.dep), agentops.LabelAttempt: fmt.Sprint(c.att)}}, nil
 		},
