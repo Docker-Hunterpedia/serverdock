@@ -227,14 +227,17 @@ func TestReviewOfAWideFileIsBounded(t *testing.T) {
 	g := newRig(t)
 	g.appliedShop()
 	var b strings.Builder
-	b.WriteString("x-c: &c [echo, " + strings.Repeat("aaaaaaaaaaaaaaaaaaaa, ", 800) + "b]\nservices:\n")
+	b.WriteString("x-c: &c [echo, " + strings.Repeat(strings.Repeat("a", 480)+", ", 39) + "b]\nservices:\n")
 	for i := range MaxServices {
 		fmt.Fprintf(&b, "  s%d:\n    image: nginx:1\n    command: *c\n    entrypoint: *c\n", i)
 	}
 	began := time.Now()
-	g.review(b.String())
+	v, refused := g.review(b.String())
 	if took := time.Since(began); took > 20*time.Second {
 		t.Fatalf("%s for a file of %d bytes", took, b.Len())
+	}
+	if v == nil || refused != nil || len(v.Services) < MaxServices {
+		t.Fatalf("no view of the wide file: %v", refused)
 	}
 	// A call that waits for another one's view gives up with its context.
 	release, err := holdView(context.Background())
@@ -311,8 +314,8 @@ func TestComposeCheckHasTheView(t *testing.T) {
 	}
 }
 
-// An old text is held against the values of every service, also of one that neither the file
-// nor the applied record names.
+// An old text that is not what the app has now is held against the values of every service,
+// also of one that neither the file nor the applied record names.
 func TestViewsKnowTheValuesOfEveryService(t *testing.T) {
 	g := newRig(t)
 	with := strings.Replace(diffBase, `command: [serve, --port, "8080"]`, `command: [serve, canary-manual-0123456789]`, 1)
@@ -323,6 +326,7 @@ func TestViewsKnowTheValuesOfEveryService(t *testing.T) {
 		name string
 		in   map[string]any
 	}{
+		{"services.set_command", map[string]any{"service": "shop/web", "command": []any{"serve"}}},
 		{"services.create", map[string]any{"project": "shop", "name": "manual", "image_ref": "nginx:1"}},
 		{"services.env_set", map[string]any{"service": "shop/manual", "base_version": 0,
 			"vars": []any{map[string]any{"name": "TOKEN", "value": "canary-manual-0123456789", "secret": true}}}},
@@ -345,5 +349,13 @@ func TestViewsKnowTheValuesOfEveryService(t *testing.T) {
 			t.Errorf("%s: %+v", name, f)
 		}
 		noCanary(t, v)
+	}
+	// The app's current command is not: a guess set there would be answered by "not shown".
+	if _, err := g.call(admin(), "services.set_command", map[string]any{"service": "shop/web", "command": []any{"serve", "canary-manual-0123456789"}}); err != nil {
+		t.Fatal(err)
+	}
+	v, _ := g.review(diffBase)
+	if f := diffOfField(diffOfService(v, "web"), "command", ""); f == nil || f.OldHidden {
+		t.Fatalf("the app's current command is held against stored values: %+v", f)
 	}
 }

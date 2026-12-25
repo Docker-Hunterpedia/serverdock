@@ -245,7 +245,9 @@ func (s diffSide) fields(base state, hide *stored) []DiffField {
 		d.Host = d.Change != DiffRemoved && (k == sPublic || d.Field == "volume")
 		if !env && d.Change != DiffUnknown {
 			if old != "" {
-				if t := plain(k, old); shaped(k) && (looksSecret(t) || hide.in(t)) {
+				// The app's current value is what services.get shows, and whoever may set it could
+				// write guesses there: only an older one is held against stored values.
+				if t := plain(k, old); shaped(k) && (looksSecret(t) || old != s.p[k] && hide.in(t)) {
 					d.OldHidden = true
 				} else {
 					d.Old, d.OldCut = shownText(k, old)
