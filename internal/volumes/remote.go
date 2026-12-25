@@ -63,6 +63,9 @@ func (d *Deps) instanceOf(ctx context.Context, service int64) (string, error) {
 // maxAfterArchive is what may follow a tar's end mark (Docker pads to a record).
 const maxAfterArchive = 1 << 20
 
+// heldByConnection is more than the connection to a server takes in by itself.
+const heldByConnection = 512 << 10
+
 var errSilent = errors.New("the server sent no data: it did not start the copy in time")
 var errNotTaken = errors.New("the server did not take the data: it did not start the restore in time")
 var errNoResult = errors.New("the server did not say in time what it wrote")

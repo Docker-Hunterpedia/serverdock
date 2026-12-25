@@ -301,12 +301,23 @@ func (d *Deps) fill(parent context.Context, c storedCopy, name string) error {
 	taken := d.silence(ctx, cancel, d.quiet, errNotTaken)
 	defer taken()
 	answered := func() {}
+	// begin: the agent takes the data. The stall watch runs from here.
+	begin := func() { taken(); armed.Store(true) }
+	_, far := ctx.Value(serverKey{}).(onServer)
 	res, err := d.ops(ctx).VolumeIn(ctx, agentops.VolumeInArgs{Service: c.service, Volume: name, Bytes: c.rawBytes, Entries: c.entries}, func(w io.Writer) error {
-		taken()
-		armed.Store(true)
+		// An enrolled agent's client calls this as soon as the request is out, so only data that
+		// moved says that the agent takes it.
+		if !far {
+			begin()
+		}
 		source = func() error {
 			src, slow := d.floor(ctx, cancel, gz)
 			defer slow()
+			// The connection holds the first bytes whether or not the agent reads them.
+			if _, err := io.CopyN(progressWriter{w, &progress}, src, heldByConnection); err != nil && !errors.Is(err, io.EOF) {
+				return err
+			}
+			begin()
 			if _, err := io.Copy(progressWriter{w, &progress}, src); err != nil {
 				return err
 			}

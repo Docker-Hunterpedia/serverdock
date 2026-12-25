@@ -294,3 +294,67 @@ func TestSilentServerIsCutOff(t *testing.T) {
 		})
 	}
 }
+
+// behind is an agent as the real client shows it: the data is asked for at once, and the
+// connection takes some of it in before the agent reads. It then reads after a pause, or never.
+type behind struct {
+	*fakeAgent
+	pause time.Duration // 0: never
+}
+
+type gated struct {
+	ctx   context.Context
+	w     io.Writer
+	n     int
+	pause time.Duration
+	open  bool
+}
+
+func (g *gated) Write(p []byte) (int, error) {
+	if !g.open && g.n+len(p) > 256<<10 {
+		var wake <-chan time.Time
+		if g.pause > 0 {
+			wake = time.After(g.pause)
+		}
+		select {
+		case <-g.ctx.Done():
+			return 0, g.ctx.Err()
+		case <-wake:
+			g.open = true
+		}
+	}
+	g.n += len(p)
+	return g.w.Write(p)
+}
+
+func (b behind) VolumeIn(ctx context.Context, a agentops.VolumeInArgs, produce func(io.Writer) error) (agentops.VolumeStreamResult, error) {
+	return b.fakeAgent.VolumeIn(ctx, a, func(w io.Writer) error { return produce(&gated{ctx: ctx, w: w, pause: b.pause}) })
+}
+
+// An agent that needs longer than the stall limit to start reading, but less than the quiet
+// limit, gets its restore; one that never reads ends at the quiet limit.
+func TestRestoreWaitsForTheAgentToTakeTheData(t *testing.T) {
+	for _, c := range []struct {
+		pause, quiet time.Duration
+		want         string
+	}{
+		{600 * time.Millisecond, 20 * time.Second, ""},
+		{0, 600 * time.Millisecond, "did not take the data"},
+	} {
+		g := newRig(t)
+		g.target()
+		far, _ := g.onServer(true, nil)
+		far.files = map[string]string{"big": strings.Repeat("x", 2<<20)}
+		if err := g.copyNow(ModeLive); err != nil {
+			t.Fatal(err)
+		}
+		g.d.Server = func(context.Context, int64) (Ops, bool, func(), error) {
+			return behind{far, c.pause}, true, func() {}, nil
+		}
+		g.d.stall, g.d.quiet = 200*time.Millisecond, c.quiet
+		err := g.run(g.must(admin(), "volumes.restore", map[string]any{"service": svc, "backup": g.copies()[0].ID}).(QueuedOut).Job)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("pause %v: %v, want %q", c.pause, err, c.want)
+		}
+	}
+}
