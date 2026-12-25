@@ -344,15 +344,35 @@ func TestIntegrationTerminalRestart(t *testing.T) {
 
 // Ending a terminal kills what runs, and must not let the next command of the line run:
 // `pg_dump shop > dump.sql; dropdb shop` with the phone locked in the middle would else delete
-// what was never dumped. So no shell is left alive while what it waits for is ended.
+// what was never dumped. So the end never lets a shell live on past what it waits for: no
+// children before their parents, and no Ctrl-C first (the rows that catch it show why).
 func TestIntegrationTerminalEndRunsNothingMore(t *testing.T) {
 	r := start(t, "debian:stable-slim", nil, []string{"sleep", "600"}, "true") // bash and sh
 	s, _ := r.session(t)
 	const line = `sleep 300; echo NEXT > /tmp/next; echo MORE > /tmp/more`
+	const loop = `for i in 1 2 3; do sleep 300; echo NEXT >> /tmp/next; done`
+	// A program that catches Ctrl-C and ends normally.
+	const catches = `perl -e '$SIG{INT}=sub{exit 0}; sleep 300'; echo NEXT > /tmp/next`
+	script := func(path, body string) {
+		docker(t, "exec", r.container, "sh", "-c", `printf '%s\n' "$1" > `+path, "sh", body)
+	}
+	script("/tmp/line.sh", line)
+	script("/tmp/loop.sh", loop)
+	script("/tmp/catches.sh", catches)
 	for name, lines := range map[string][]string{
-		"typed in bash": {line},
-		"typed in sh":   {"sh", line},
-		"sh -c":         {"sh -c '" + line + "'"},
+		"typed in bash":                  {line},
+		"typed in sh":                    {"sh", line},
+		"sh -c":                          {"sh -c '" + line + "'"},
+		"a script, sh":                   {"sh /tmp/line.sh"},
+		"a script, bash":                 {"bash /tmp/line.sh"},
+		"a loop typed in bash":           {loop},
+		"a loop typed in sh":             {"sh", loop},
+		"a loop in a script, sh":         {"sh /tmp/loop.sh"},
+		"a loop in a script, bash":       {"bash /tmp/loop.sh"},
+		"catches Ctrl-C, typed in bash":  {catches},
+		"catches Ctrl-C, typed in sh":    {"sh", catches},
+		"catches Ctrl-C, a script, sh":   {"sh /tmp/catches.sh"},
+		"catches Ctrl-C, a script, bash": {"bash /tmp/catches.sh"},
 	} {
 		if _, err := r.open(t, s, func(x *term) error {
 			for _, l := range lines {
@@ -367,6 +387,37 @@ func TestIntegrationTerminalEndRunsNothingMore(t *testing.T) {
 		time.Sleep(time.Second)
 		if out := docker(t, "exec", r.container, "sh", "-c", `grep -l "SERVERDOCK_TERMINAL=`+termID+`" /proc/[0-9]*/environ 2>/dev/null; cat /tmp/next /tmp/more 2>/dev/null; rm -f /tmp/next /tmp/more; true`); out != "" {
 			t.Errorf("%s: after the end this still ran: %q", name, out)
+		}
+	}
+}
+
+// A database in use: its process for a client that connected after the terminal opened
+// cannot be looked into, and is none of the terminal's (review S2).
+func TestIntegrationTerminalBusyDatabase(t *testing.T) {
+	r := start(t, "postgres:18.7-alpine", []string{"POSTGRES_PASSWORD=probe"}, nil, "pg_isready", "-h", "127.0.0.1")
+	s, _ := r.session(t)
+	time.Sleep(2 * time.Second) // the image restarts the server once while it sets up
+	for name, finish := range map[string]func(x *term){
+		"exit": func(x *term) {
+			x.send(agentops.TTYData, []byte("exit\r"))
+			for typ := byte(0); typ != agentops.TTYEnd; typ, _ = x.frame() {
+			}
+		},
+		"End":  end,
+	} {
+		res, err := r.open(t, s, func(x *term) error {
+			x.send(agentops.TTYData, []byte("true\r"))
+			time.Sleep(time.Second)
+			docker(t, "exec", "-d", r.container, "psql", "-h", "127.0.0.1", "-U", "postgres", "-c", "select pg_sleep(30)")
+			time.Sleep(time.Second)
+			finish(x)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if !res.Ended {
+			t.Errorf("%s: told that a process may still run", name)
 		}
 	}
 }

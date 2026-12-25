@@ -30,19 +30,29 @@ const EndMarkedWait = 8 * time.Second
 // sessions (a program started with su or gosu keeps its session): HUP and, after 2 seconds,
 // KILL. It runs as the container's own user, who cannot read the environment of another
 // user's process, so one that cannot be read and is younger than the terminal may be the
-// terminal's. Exit 0: none is left; 3: the image has no grep; 4: one is left; 5: none is
+// terminal's. Not those that are children of process 1, have its name and its user and lead a
+// session of their own: a database server's process for each client is one (review S2). Exit 0: none is left; 3: the image has no grep; 4: one is left; 5: none is
 // left that can be seen, but such a process runs.
 const markerScript = `command -v grep >/dev/null 2>&1 || exit 3
 id=$1 age=$2 sids=" "
 read -r up _ </proc/uptime || exit 4
 up=${up%%.*}
-# stat of $p: $state, $sid and $start (in 1/100 s after the boot). False: the process is gone.
+# stat of $p: $name, $state, $ppid, $sid and $start (in 1/100 s after the boot). False: the
+# process is gone.
 stat_of() {
   { read -r st <"$p/stat"; } 2>/dev/null || return 1
+  name=${st#*"("}
+  name=${name%") "*}
   set -f
   set -- ${st##*") "}
   set +f
-  state=$1 sid=$4 start=${20}
+  state=$1 ppid=$2 sid=$4 start=${20}
+}
+# The real user of $p, which everybody may read.
+uid_of() {
+  uid=
+  { while read -r k u _; do [ "$k" = Uid: ] && uid=$u && break; done <"$p/status"; } 2>/dev/null
+  [ -n "$uid" ]
 }
 sessions() {
   for p in /proc/[0-9]*; do
@@ -61,10 +71,14 @@ look() {
       continue
     fi
     case $sids in *" $sid "*) list="$list ${p#/proc/}"; continue ;; esac
-    if [ $rc -gt 1 ] && [ $((up - start / 100)) -le "$age" ]; then unseen=1; fi
+    if [ $rc -gt 1 ] && [ $((up - start / 100)) -le "$age" ]; then
+      [ "$ppid" = 1 ] && [ "$name" = "$init" ] && [ "$sid" = "${p#/proc/}" ] && uid_of && [ "$uid" = "$inituid" ] || unseen=1
+    fi
   done
 }
 done_() { [ -z "$unseen" ] && exit 0; exit 5; }
+p=/proc/1 init= inituid=
+stat_of && uid_of && init=$name inituid=$uid
 sessions
 look
 [ -z "$list" ] && done_
