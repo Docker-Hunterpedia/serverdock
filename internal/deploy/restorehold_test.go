@@ -128,7 +128,7 @@ func TestConfirmRestored(t *testing.T) {
 	if err := mayRunUnattended(context.Background(), c.st.R, nil, c.svc, 0); !errors.As(err, &ue) || ue.Msg != RestoreHeldMessage {
 		t.Fatal(err)
 	}
-	if err := mayRun(context.Background(), c.st.R, nil, c.svc, 0); err != nil {
+	if err := mayRun(context.Background(), c.st.R, nil, c.svc, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	out, err := c.invoke(adminActor(), "services.get", m{"service": "p/web"})

@@ -213,7 +213,9 @@ func (k *PreviewKit) Deploy(ctx context.Context, tx *sql.Tx, service, from int64
 		return none, err
 	}
 	return jobs.NewDeploy{ServiceID: service, Kind: "deploy", Snapshot: out, Settings: snap.Settings(),
-		InTx: func(ctx context.Context, tx *sql.Tx) error { return k.d.queueCheck(ctx, tx, service, snap) }}, nil
+		InTx: func(ctx context.Context, tx *sql.Tx) error {
+			return k.d.queueCheck(ctx, tx, service, snap, actions.Actor{})
+		}}, nil
 }
 
 // fileOf lays the serverdock.toml of the version copied from from over the preview's

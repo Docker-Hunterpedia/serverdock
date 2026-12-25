@@ -239,10 +239,10 @@ func (r *Registry) Enroll(ctx context.Context, token string, csrDER []byte, from
 			`DELETE FROM meta WHERE CASE WHEN substr(key, 1, 11) = 'built_gone:' THEN json_extract(value, '$.server') END = ? COLLATE NOCASE`,
 			// Nor is it the builder that was chosen: who gets the code is chosen anew.
 			`DELETE FROM meta WHERE key IN ('build.server.amd64', 'build.server.arm64') AND value = ? COLLATE NOCASE`,
-			// Plan 0041: a new machine never gets the old address or tunnel credentials; the
-			// lost row keeps the tunnel's id, so the page can say what to delete.
 			// Plan 0046: the keys of these certificates stayed on the old machine.
 			`DELETE FROM site_certificates WHERE server_name = ?`,
+			// Plan 0041: a new machine never gets the old address or tunnel credentials; the
+			// lost row keeps the tunnel's id, so the page can say what to delete.
 			`DELETE FROM server_addresses WHERE server_name = ?`,
 			`UPDATE tunnels SET secret = NULL, state = 'lost', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE server_name = ? AND state <> 'lost'`,
 		} {

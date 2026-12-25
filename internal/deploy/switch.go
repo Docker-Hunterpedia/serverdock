@@ -397,7 +397,8 @@ func (rn *run) commitTx(ctx context.Context) error {
 		if n, _ := res.RowsAffected(); n != 1 {
 			return errors.New("the service changed while this deploy was running")
 		}
-		// A version that goes live was asked for by a person: nothing else is queued for a held app.
+		// A version that goes live ends the hold: for a held app only a signed-in administrator
+		// could queue it (RestoreRefusal).
 		if err := endRestoreHold(ctx, tx, rn.svc.id); err != nil {
 			return err
 		}

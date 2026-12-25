@@ -181,7 +181,7 @@ func (d *svcDeps) queueDeploy(ctx context.Context, c actions.Call, r svcRow, ima
 	// request read (an admin's services.set_source in between wins: a write token
 	// cannot undo it), and a new tag becomes the service's desired image.
 	setImage := func(ctx context.Context, tx *sql.Tx) error {
-		if err := d.queueCheck(ctx, tx, r.id, snap); err != nil {
+		if err := d.queueCheck(ctx, tx, r.id, snap, c.Actor); err != nil {
 			return err
 		}
 		if _, err := checkFrozen(ctx, tx, r.id, f, true); err != nil {
@@ -382,7 +382,7 @@ func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind 
 	out, err := d.Jobs.EnqueueDeploy(ctx, jobs.NewDeploy{
 		ServiceID: r.id, Kind: kind, SourceDeployID: source, Snapshot: raw, Settings: snap.Settings(),
 		Actor: jobs.ActorOf(c.Actor), InTx: func(ctx context.Context, tx *sql.Tx) error {
-			if err := d.queueCheck(ctx, tx, r.id, snap); err != nil {
+			if err := d.queueCheck(ctx, tx, r.id, snap, c.Actor); err != nil {
 				return err
 			}
 			cur, err := checkFrozen(ctx, tx, r.id, was, withEnv)

@@ -116,6 +116,12 @@ func (a *adoption) giveBack(ctx context.Context, chosen string) error {
 	// M3: every new container is stopped before an old one starts.
 	left, err := a.x.apps.Clear(ctx, services, func(action, container string, err error) {
 		a.record(ctx, action, container, nil, err)
+	}, func() error {
+		// Durable and kept: a go back that is tried again finds the containers gone.
+		return a.DB.WriteTxDurable(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO meta(key, value) VALUES ('adopt_ran:' || ?, '1')`, a.id)
+			return err
+		})
 	})
 	if err != nil {
 		return fmt.Errorf("the new app could not be stopped, so the old one was not started: %w", err)
@@ -316,13 +322,14 @@ func sleep(ctx context.Context, d time.Duration) error {
 // dropVolumes removes the volumes this adoption made, if it is certain that nothing is only
 // in them: every old container is there, every one that ran runs again, the record was not
 // brought back by a state restore (which does not know what happened since), and no container
-// of the new app ever started (D4-8). In any doubt they stay, and kept names them: ServerDock
+// of the new app ever started (D4-8), by the deploys' stages or by a container that was found. In any doubt they stay, and kept names them: ServerDock
 // may keep a volume too long, and never removes one too early.
 func (a *adoption) dropVolumes(ctx context.Context, services []int64, there map[string]agentops.AdoptContainer) (kept []string, err error) {
 	var doubt bool
 	// The stage start is written before Docker is asked to start anything.
 	err = a.DB.R.QueryRowContext(ctx, `SELECT coalesce(reason_code, '') = 'restored'
 		OR EXISTS (SELECT 1 FROM adoption_containers WHERE adoption_id = adoptions.id AND gone = 1)
+		OR EXISTS (SELECT 1 FROM meta WHERE key = 'adopt_ran:' || adoptions.id)
 		OR EXISTS (SELECT 1 FROM deploy_stages s JOIN deploys d ON d.id = s.deploy_id JOIN adoption_containers c ON c.service_id = d.service_id
 			WHERE c.adoption_id = adoptions.id AND s.stage = 'start' AND s.state IN ('running', 'ok', 'failed'))
 		FROM adoptions WHERE id = ?`, a.id).Scan(&doubt)

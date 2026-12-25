@@ -132,15 +132,15 @@ func foundVolume(ctx context.Context, q rowReader, service int64) (bool, error) 
 	return found, err
 }
 
-func (d *svcDeps) queueCheck(ctx context.Context, tx *sql.Tx, service int64, snap Snapshot) error {
+func (d *svcDeps) queueCheck(ctx context.Context, tx *sql.Tx, service int64, snap Snapshot, by actions.Actor) error {
 	if err := checkDatabaseDeploy(ctx, tx, d.Box, service, snap); err != nil {
 		return err
 	}
-	return queueCheck(ctx, tx, d.Hooks, service, snap)
+	return queueCheck(ctx, tx, d.Hooks, service, snap, by)
 }
 
 // queueCheck is what every enqueue of a deploy checks in its transaction.
-func queueCheck(ctx context.Context, tx *sql.Tx, h *DataHooks, service int64, snap Snapshot) error {
+func queueCheck(ctx context.Context, tx *sql.Tx, h *DataHooks, service int64, snap Snapshot, by actions.Actor) error {
 	if err := keptCheck(ctx, tx, service, snap.Strategy); err != nil {
 		return err
 	}
@@ -157,7 +157,7 @@ func queueCheck(ctx context.Context, tx *sql.Tx, h *DataHooks, service int64, sn
 	if err := movingRefusal(ctx, tx, service); err != nil {
 		return err
 	}
-	if err := mayRun(ctx, tx, h, service, 0); err != nil {
+	if err := mayRun(ctx, tx, h, service, 0, &by); err != nil {
 		return err
 	}
 	if h != nil && h.CheckQueue != nil {
@@ -213,7 +213,7 @@ func (rn *run) checkData(ctx context.Context, img RunImage) *failure {
 		return rn.dbFailure(ctx, err)
 	}
 	h := rn.r.cfg.Hooks
-	if err := mayRun(ctx, rn.r.cfg.DB.R, h, rn.svc.id, rn.job.ID); err != nil {
+	if err := mayRun(ctx, rn.r.cfg.DB.R, h, rn.svc.id, rn.job.ID, nil); err != nil {
 		return &failure{code: CodePolicy, msg: refusal(err)}
 	}
 	if rn.snap.Move != 0 && (h == nil || h.MoveTransfer == nil || h.MoveCommit == nil) {

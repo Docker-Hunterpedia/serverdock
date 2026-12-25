@@ -761,7 +761,7 @@ func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
 		}
 		return
 	}
-	if err := mayRun(p.ctx, p.rc.cfg.DB.R, p.rc.cfg.Hooks, sv.id, 0); err != nil {
+	if err := mayRun(p.ctx, p.rc.cfg.DB.R, p.rc.cfg.Hooks, sv.id, 0, nil); err != nil {
 		p.rc.cfg.Log.Debug("a stopped app is not started", "service", sv.id, "why", refusal(err))
 		return
 	}

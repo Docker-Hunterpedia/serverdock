@@ -150,7 +150,7 @@ type noDeploys struct{}
 func (noDeploys) QueueStep(context.Context, actions.Actor, int64, string, string, string) (int64, error) {
 	return 0, ErrNotBuilt
 }
-func (noDeploys) Clear(context.Context, []int64, func(string, string, error)) ([]string, error) {
+func (noDeploys) Clear(context.Context, []int64, func(string, string, error), func() error) ([]string, error) {
 	return nil, nil
 }
 func (noDeploys) Runs(context.Context, int64) (bool, error) { return false, nil }
