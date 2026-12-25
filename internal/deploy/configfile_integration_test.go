@@ -13,6 +13,7 @@ package deploy
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -35,17 +36,21 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/siteops"
 )
 
 const e2eGitToken = "sd-e2e-gittoken-Kp4vN8xT2mQ6"
@@ -80,6 +85,41 @@ func (b e2eBuilder) Run(ctx context.Context, req build.Request, log *build.LogBu
 		}
 		onStage(stage)
 	})
+}
+
+// e2eSites adds the real site ops (the server's own agent has them) to the agent's client.
+type e2eSites struct {
+	*agentops.Client
+	ops map[string]agent.Handler
+}
+
+func (s e2eSites) call(ctx context.Context, op string, in any) (any, error) {
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	return s.ops[op](ctx, raw, nil)
+}
+
+func (s e2eSites) SitePut(ctx context.Context, a agentops.SitePutArgs) (agentops.SitePutResult, error) {
+	res, err := s.call(ctx, agent.OpSitePut, a)
+	if err != nil {
+		return agentops.SitePutResult{}, err
+	}
+	return res.(agentops.SitePutResult), nil
+}
+
+func (s e2eSites) SiteRemove(ctx context.Context, service, deploy int64) error {
+	_, err := s.call(ctx, agent.OpSiteRemove, agentops.SiteRemoveArgs{Service: service, Deploy: deploy})
+	return err
+}
+
+func (s e2eSites) SiteList(ctx context.Context) (agentops.SiteListResult, error) {
+	res, err := s.call(ctx, agent.OpSiteList, agentops.Empty{})
+	if err != nil {
+		return agentops.SiteListResult{}, err
+	}
+	return res.(agentops.SiteListResult), nil
 }
 
 type syncBuffer struct {
@@ -230,7 +270,12 @@ func TestRealDeployFromAConfigFile(t *testing.T) {
 	}
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	data := t.TempDir() // the published sites are here
+	siteDocker := dockerapi.New(cmp.Or(os.Getenv("DOCKER_SOCK"), dockerapi.DefaultSocket))
+	t.Cleanup(siteDocker.Close)
+	sites := siteops.New(siteops.Deps{Docker: siteDocker, Instance: g.inst, Data: data})
 	x := newITRunner(t, g, func(c *RunnerConfig) {
+		c.Ops = e2eSites{c.Ops.(*agentops.Client), sites.Handlers()}
 		secrets := &Secrets{DB: c.DB, Box: box}
 		c.Box, c.Log = box, logger
 		c.Host = &fakeFacts{facts: dockerapi.HostFacts{Version: "29.9.3", MemTotal: 2 << 30, NCPU: 4}} // the limits are checked against it
@@ -432,6 +477,36 @@ func TestRealDeployFromAConfigFile(t *testing.T) {
 	work()
 	check("switched off", want{number: 4, port: 8080, memoryMB: 256, version: "v3", secretSHA: "none",
 		command: []string{"httpd", "-f", "-p", "8080", "-h", "/www"}})
+
+	// A static site built from a folder of the repository: its file names another folder than
+	// the panel, and that one is published.
+	call("services.create", m{"project": "p", "name": "site", "git": m{"repo_url": "https://github.com/acme/app.git", "branch": "main"}, "static": m{"dir": "dist"}})
+	var site int64
+	if err := x.st.R.QueryRow(`SELECT id FROM services WHERE name = 'site'`).Scan(&site); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = exec.Command("docker", "rmi", "-f", build.ImageTag(site, 1)).Run() })
+	for _, dir := range []string{"dist", "public"} {
+		if err := os.MkdirAll(filepath.Join(repo.work, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo.commit(map[string]string{"dist/index.html": "the panel's folder", "public/index.html": "the file's folder", "site.toml": "version = 1\n[static]\ndir = \"public\"\n"})
+	call("services.set_config_file", m{"service": "p/site", "enabled": true, "path": "site.toml"})
+	call("builds.start", m{"service": "p/site"})
+	work()
+	var deploy int64
+	var status, recorded string
+	if err := x.st.R.QueryRow(`SELECT d.id, d.status, b.source_dir FROM deploys d JOIN builds b ON b.service_id = d.service_id WHERE d.service_id = ?`, site).Scan(&deploy, &status, &recorded); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapOf(t, x.st.R, "site", 1).Static; status != StatusSucceeded || recorded != "public" || got == nil || got.Dir != "public" {
+		t.Fatalf("static site: %s, built from %q, publishes %+v", status, recorded, got)
+	}
+	page, err := os.ReadFile(filepath.Join(data, "sites", "s"+strconv.FormatInt(site, 10), "d"+strconv.FormatInt(deploy, 10), "index.html"))
+	if err != nil || string(page) != "the file's folder" {
+		t.Fatalf("static site: published %q: %v", page, err)
+	}
 
 	// Neither the images, the build logs, the database nor the server's log hold the secret
 	// or the Git token. The variables are sealed in the database.

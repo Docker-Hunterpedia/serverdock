@@ -518,7 +518,7 @@
 
 <div class="settings">
 	{#if svc.static}
-		<StaticSiteForm {ctx} />
+		<StaticSiteForm {ctx} {config} />
 	{:else}
 	<section aria-labelledby="h-fields">
 		<h2 id="h-fields" tabindex="-1" data-subpage>Service settings</h2>
