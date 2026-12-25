@@ -689,6 +689,10 @@ func handOver(ctx context.Context, tx *sql.Tx, from, to int64) error {
 	}{
 		{`UPDATE services SET active_deploy_id = NULL, public_port = NULL, updated_at = ? WHERE id = ?`, []any{jobs.FormatTime(time.Now()), from}},
 		{`UPDATE services SET public_port = ? WHERE id = ?`, []any{public, to}},
+		// The token of commit statuses goes with the app (the clone had none).
+		{`UPDATE git_sources SET (status_provider, status_credential_id) = (SELECT o.status_provider, o.status_credential_id FROM git_sources o WHERE o.service_id = ?1)
+			WHERE service_id = ?2 AND EXISTS (SELECT 1 FROM git_sources o WHERE o.service_id = ?1)`, []any{from, to}},
+		{`UPDATE git_sources SET status_provider = NULL, status_credential_id = NULL WHERE service_id = ?`, []any{from}},
 		// Scheduled jobs: on there as they were here, and off here.
 		{`UPDATE cron_jobs SET (enabled, next_at) = (SELECT o.enabled, o.next_at FROM cron_jobs o WHERE o.service_id = ?1 AND o.name = cron_jobs.name) WHERE service_id = ?2
 			AND EXISTS (SELECT 1 FROM cron_jobs o WHERE o.service_id = ?1 AND o.name = cron_jobs.name)`, []any{from, to}},

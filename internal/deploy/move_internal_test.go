@@ -481,3 +481,55 @@ func TestMoveGetAndCancel(t *testing.T) {
 		t.Fatal("the new app is the live one")
 	}
 }
+
+// A queued move whose person's jobs are cancelled (the session ended, the account was
+// removed) has failed at once, not only at the next start: its job never runs.
+func TestQueuedMoveEndsWithItsPersonsJobs(t *testing.T) {
+	m := newMoveRig(t)
+	ctx := context.Background()
+	if _, err := m.move(); err != nil {
+		t.Fatal(err)
+	}
+	var after func()
+	if err := m.st.WriteTx(ctx, func(tx *sql.Tx) (err error) {
+		after, err = m.sched.CancelPersonJobsTx(ctx, tx, 1, false, "removed")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	after()
+	var state string
+	if err := m.st.R.QueryRow(`SELECT state FROM app_moves`).Scan(&state); err != nil || state != "failed" {
+		t.Fatal(state, err)
+	}
+	if err := mayRunMove(ctx, m.st.R, m.old, 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The token of commit statuses goes with the app at the switch, and back on the way back.
+func TestMoveTakesTheStatusToken(t *testing.T) {
+	m := newMoveRig(t)
+	ctx := context.Background()
+	newID := m.switched(t)
+	mustExec(t, m.st, `INSERT INTO git_credentials(id, name, host, username, created_at, updated_at) VALUES (7, 'status', 'gitlab.example.com', 'ci', 'x', 'x')`)
+	for _, id := range []int64{m.old, newID} {
+		mustExec(t, m.st, `INSERT OR IGNORE INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, created_at, updated_at) VALUES (?, 'git', 'https://gitlab.example.com/a/b.git', 'main', 'Dockerfile', '.', 'x', 'x')`, id)
+	}
+	mustExec(t, m.st, `UPDATE git_sources SET status_provider = 'gitlab', status_credential_id = 7 WHERE service_id = ?`, m.old)
+	at := func(id int64) string {
+		var s string
+		if err := m.st.R.QueryRow(`SELECT ifnull(status_provider, '') || ':' || ifnull(status_credential_id, '') FROM git_sources WHERE service_id = ?`, id).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	for _, c := range []struct{ from, to int64 }{{m.old, newID}, {newID, m.old}} {
+		if err := m.st.WriteTx(ctx, func(tx *sql.Tx) error { return handOver(ctx, tx, c.from, c.to) }); err != nil {
+			t.Fatal(err)
+		}
+		if at(c.to) != "gitlab:7" || at(c.from) != ":" {
+			t.Fatal(at(c.from), at(c.to))
+		}
+	}
+}

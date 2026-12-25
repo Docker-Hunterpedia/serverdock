@@ -270,7 +270,7 @@ It changes nothing. It answers what goes, what stays, blockers, warnings, each d
 
 - Both servers connected and synced. On each enrolled side: `volume_stream/1` and `server_ops/1` when there is a volume (its size needs the latter); `image/1` on an enrolled target when the app is built; and every capability the app's settings need. A missing one gives `server_agent_old` and names it. **Nothing starts with half of them.**
 - For an app from Git, the checks of `BuildRecorded`, asked without starting anything: no builder for that processor, a server away, an agent too old, a server for forks, no recorded commit.
-- Free space there: at least 1.2 times the volumes. While filling, 0042's watch applies.
+- Free space there: the volumes plus a margin that stays free, 5 % of that disk, at least 1 GB and at most 5 GB (decided; it replaces "1.2 times the volumes"); a size or free space that cannot be read blocks the move. While filling, 0042's watch applies.
 
 ### Both machines are pinned
 

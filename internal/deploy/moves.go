@@ -244,6 +244,11 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 // registerMoveActions adds moves.plan, list, get, move, go_back and cancel; copy is not built
 // yet.
 func registerMoveActions(r *actions.Registry, d *svcDeps) {
+	// A queued move that is cancelled (its person's session ended, say) is settled at once.
+	// Settling all moves is safe at any time: a move's rows and job are made in one transaction.
+	if s, ok := d.Jobs.(interface{ OnQueuedCancelled(func()) }); ok {
+		s.OnQueuedCancelled(func() { d.settleCancelled(context.Background(), 0) })
+	}
 	if e := d.Builds; e != nil {
 		if e.FollowUps == nil {
 			e.FollowUps = map[string]FollowUp{}

@@ -123,12 +123,18 @@ func TestCancelSessionJobsCancelsQueuedAndRunningJobsOfThoseSessionsOnly(t *test
 	queuedOther := mk(b, "s2")
 	kept := mk(other, "s3")
 	// The running job of s1, the queued one of s1 and the one of s2 are cancelled; s3's is not.
+	// Who settles what a queued job leaves is told: such a job has no end of its own.
+	var told atomic.Int32
+	s.OnQueuedCancelled(func() { told.Add(1) })
 	n, err := s.CancelSessionJobs(ctx, []string{"s1", "s2"}, "the session that queued this job was revoked")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n != 3 {
 		t.Errorf("cancelled %d jobs, want 3", n)
+	}
+	if told.Load() != 1 {
+		t.Errorf("told %d times of the cancelled queued job", told.Load())
 	}
 	waitFor(t, "the running job to end", func() bool { return e.state(t, running) == StateCancelled })
 	if !sawCancel.Load() {

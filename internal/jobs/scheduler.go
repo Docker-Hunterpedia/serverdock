@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -80,6 +81,18 @@ type Scheduler struct {
 	picking  bool                    // dispatch is between Pick and registering its worker (one pick at a time)
 	wake     time.Time               // when the timer fires; zero when it is stopped
 	wg       sync.WaitGroup
+
+	queuedCancelled atomic.Pointer[func()]
+}
+
+// OnQueuedCancelled sets what is told, after the commit, that a queued job was cancelled. Such
+// a job never runs, so OnDone does not speak for it: a move ends here (plan 0046).
+func (s *Scheduler) OnQueuedCancelled(f func()) { s.queuedCancelled.Store(&f) }
+
+func (s *Scheduler) toldQueued() {
+	if f := s.queuedCancelled.Load(); f != nil {
+		(*f)()
+	}
 }
 
 // NewScheduler validates cfg. It starts nothing: call Run.
@@ -238,6 +251,8 @@ func (s *Scheduler) Cancel(ctx context.Context, id int64, reason string) error {
 	}
 	if state == StateRunning {
 		s.cancelRunning(id, reason)
+	} else {
+		s.toldQueued()
 	}
 	s.Notify()
 	return nil
@@ -297,6 +312,8 @@ func (s *Scheduler) CancelDeploy(ctx context.Context, id int64, reason string, f
 	}
 	if state == StateRunning {
 		s.cancelRunning(id, reason)
+	} else {
+		s.toldQueued()
 	}
 	s.Notify()
 	return state, nil
@@ -322,6 +339,7 @@ func (s *Scheduler) CancelSessionJobsTx(ctx context.Context, tx *sql.Tx, session
 			s.cancelRunning(id, reason)
 		}
 		if n > 0 {
+			s.toldQueued()
 			s.Notify()
 		}
 	}, nil
@@ -339,6 +357,7 @@ func (s *Scheduler) CancelPersonJobsTx(ctx context.Context, tx *sql.Tx, user int
 			s.cancelRunning(id, reason)
 		}
 		if n > 0 {
+			s.toldQueued()
 			s.Notify()
 		}
 	}, nil
@@ -370,6 +389,9 @@ func (s *Scheduler) CancelSessionJobs(ctx context.Context, sessions []string, re
 		return 0, err
 	}
 	after()
+	if count > 0 {
+		s.toldQueued()
+	}
 	return count, nil
 }
 
