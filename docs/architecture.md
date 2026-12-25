@@ -216,6 +216,14 @@ None of these adds a timer, a poller or a goroutine at idle.
 - **People.** An invitation (`member_invites`) becomes a `users` row only when the person has set a password and confirmed an authenticator. A removed person keeps the row (`removed_at`, `removed_name`), so an id is never used twice.
 - **Cost.** No new goroutine, timer, container or module. An invitation's expiry is checked when it is read.
 
+## Builds elsewhere and previews (plan 0045)
+
+**Where a build runs** ([ADR 0049](decisions/0049-builder-servers.md)). The default builder for the processor of the app's server; otherwise the panel's server if it has that processor; otherwise the build is refused. A fork's preview is built on its preview server. A builder is an enrolled server on which root ran `serverdock-agent builder on`, with limits of its own. It returns an image archive that the panel checks and passes to the app's server, which checks it again; nothing is stored on the panel. Or GitHub Actions builds, pushes to a registry and calls a signed deploy hook with the digest.
+
+**Previews** ([ADR 0048](decisions/0048-previews.md)). A preview is an environment of plan 0039 that ServerDock makes and deletes. One function, `previews.settle`, compares the row, the services and the jobs in one transaction and queues what is missing; events, job ends, a start and the daily run call it, so it holds no loop of its own. A commit status tells the provider where the preview stands.
+
+**Cost at rest:** no new timer, goroutine or container. A builder's BuildKit runs only during a build; previews are apps like any other and count against the server's memory, under their own limits.
+
 ## App shapes (plan 0043)
 
 [ADR 0043](decisions/0043-app-shapes.md). Guides: [workers and copies](guides/workers-and-copies.md), [migrations](guides/migrations.md), [static sites](guides/static-sites.md), [public ports and database access](guides/public-ports.md), [IPv6](guides/ipv6-for-apps.md).
