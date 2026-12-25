@@ -375,16 +375,21 @@ func pgRemoval(t *testing.T, r *rig, sql func(string) string) {
 	}
 	give2 := `CREATE TABLE held (a int); ALTER TABLE held OWNER TO serverdock_reader;`
 	in("app", give2)
-	if out, failed := r.sh(t, `PGDATABASE=app psql -X -q -U app -c 'BEGIN' -c 'LOCK TABLE held' -c 'SELECT pg_sleep(20)' >/dev/null 2>&1 &
-		sleep 2`); failed {
-		t.Fatal(out)
+	// The holder is the exec's own process: one left behind by a shell would be taken over by
+	// the server's main process, which restarts the whole database when it ends badly.
+	holder := exec.Command("docker", "exec", "-e", "PGDATABASE=app", r.container, "psql", "-X", "-q", "-U", "app", "-c", "BEGIN", "-c", "LOCK TABLE held", "-c", "SELECT pg_sleep(20)")
+	if err := holder.Start(); err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = holder.Process.Kill() })
+	time.Sleep(2 * time.Second)
 	err := r.account("postgres", "app", "app", "", false)
 	wantOp(t, err, agent.CodeConflict, "try again")
 	if got := sql(`SELECT rolcanlogin::int FROM pg_roles WHERE rolname = 'serverdock_reader'`); got != "0" {
 		t.Errorf("can log in: %q", got)
 	}
 	sql(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(20)%' AND pid <> pg_backend_pid()`)
+	_ = holder.Wait()
 	if err := r.account("postgres", "app", "app", "", false); err != nil || roles() != "0" {
 		t.Fatalf("again: %v, %s", err, roles())
 	}
