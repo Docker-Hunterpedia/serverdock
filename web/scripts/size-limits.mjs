@@ -54,7 +54,7 @@
 //
 // Raised to 524 KB for plan 0047 A, the terminal's page (measured 523.0 KB), as ADR 0042 sets it with each merged block.
 // 525 KB with plan 0047 E2: the service worker (a plain file, counted since then), 1.3 KB.
-export const BUDGET = 525_000;
+export const BUDGET = 529_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
 // JS_CEILING. The terminal chunk (xterm.js and its fit add-on, loaded only on "Open terminal") counts apart, with a hard limit
@@ -250,7 +250,10 @@ export const JS_TRACKS = {
 	// loaded route; xterm.js is not in it. Needs the footprint review.
 	terminalPage: 8_100,
 	// Plan 0047 E2: web/static/sw.js, the push messages' service worker.
-	pushWorker: 1_300
+	pushWorker: 1_300,
+	// Plan 0047 E4: Settings > Devices and switching alerts on in a browser, measured +4.6 KB (524.2 -> 528.8 KB).
+	// A lazily loaded route but for the check after a sign-in.
+	pushDevices: 4_200
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

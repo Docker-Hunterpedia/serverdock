@@ -75,6 +75,8 @@ var heldRules = map[string]heldRef{
 	"members.set_role": heldNone, "members.sign_out": heldNone,
 	"netdata.refresh": heldNone, "netdata.remove": heldNone, "netdata.run_refresh": heldNone, "netdata.set": heldNone, "netdata.tor_accept": heldNone,
 	"notify.delete": heldNone, "notify.set": heldNone, "notify.test": heldNone,
+	// A person's own devices (plan 0047).
+	"push.confirm": heldNone, "push.remove": heldNone, "push.subscribe": heldNone, "push.test": heldNone, "push.update": heldNone,
 	"panel.dns_set": heldNone, "panel.record_keep_ip_flag": heldNone, "panel.set_domain": heldNone, "panel.set_keep_ip": heldNone,
 	"registries.delete": heldNone, "registries.set": heldNone, "registries.set_servers": heldNone,
 	"servers.add": heldNone, "servers.renew": heldNone, "servers.revoke": heldNone, "servers.sync": heldNone, "servers.upgrade_agent": heldNone,

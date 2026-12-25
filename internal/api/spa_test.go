@@ -284,7 +284,7 @@ func TestSPAServesTheAppFiles(t *testing.T) {
 		}
 	}
 	sw := get("/sw.js")
-	if sw.Get("Cache-Control") != "no-cache" || sw.Get("Content-Security-Policy") != "default-src 'self'" || !strings.Contains(sw.Get("Content-Type"), "javascript") {
+	if sw.Get("Cache-Control") != "no-cache" || sw.Get("Content-Security-Policy") != "default-src 'none'; connect-src 'self'" || !strings.Contains(sw.Get("Content-Type"), "javascript") {
 		t.Error("sw.js:", sw)
 	}
 	if got := get("/manifest.webmanifest").Get("Content-Type"); got != "application/manifest+json" {

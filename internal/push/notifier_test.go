@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
@@ -215,5 +217,51 @@ func TestNoKeyOrAnotherMasterKeySendsNothing(t *testing.T) {
 	g.n.Keys = &Keys{DB: g.n.DB, Box: other}
 	if g.n.Push(context.Background(), deployFailed, "t") || g.calls.Load() != 0 {
 		t.Fatal("sent without a key")
+	}
+}
+
+// One push service hangs; the phones of another one still get the alert.
+func TestOneHangingServiceLeavesTimeForTheOthers(t *testing.T) {
+	stop := make(chan struct{})
+	g := newNotifierRig(t, func(path string, w http.ResponseWriter) {
+		if strings.HasPrefix(path, "/google") {
+			<-stop
+		}
+		w.WriteHeader(201)
+	})
+	defer close(stop)
+	for i := range atOnce {
+		g.subscribe(t, 2, fmt.Sprintf("google%d", i), host, false)
+	}
+	g.subscribe(t, 1, "apple", "web.push.apple.com", false)
+	if !g.n.Push(context.Background(), deployFailed, "t") {
+		t.Fatal("the phone at the other service got nothing")
+	}
+	if e, ok, _ := g.device(t, "apple"); !ok || e != "" {
+		t.Fatal(e)
+	}
+}
+
+// The policy is read once for an alert, and a read that hangs is not held against a
+// push service.
+func TestThePolicyIsReadOncePerAlert(t *testing.T) {
+	g := newNotifierRig(t, func(_ string, w http.ResponseWriter) { w.WriteHeader(201) })
+	for i := range 6 {
+		g.subscribe(t, 1, fmt.Sprintf("d%d", i), host, false)
+	}
+	var reads atomic.Int32
+	g.n.Sender.dial = nil
+	g.n.Sender.resolve = func(string) string { return "10.0.0.1:443" }
+	g.n.Sender.Policy = func(context.Context) netpolicy.Policy { reads.Add(1); return netpolicy.Policy{} }
+	g.n.Push(context.Background(), deployFailed, "t")
+	if reads.Load() != 1 {
+		t.Fatal(reads.Load(), "reads")
+	}
+	g.n.Sender.Policy = func(ctx context.Context) netpolicy.Policy { <-ctx.Done(); return netpolicy.Policy{} }
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	g.n.Push(ctx, deployFailed, "t")
+	if g.n.skip("google") {
+		t.Fatal("a service that was not asked is skipped")
 	}
 }

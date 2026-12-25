@@ -136,6 +136,17 @@ func (s *Sender) Send(ctx context.Context, key *Key, sub Subscription, topic str
 	return Refused
 }
 
+// prepared reads the policy now, once, for the sends of one alert: reading it asks Docker,
+// and that time is not a push service's.
+func (s *Sender) prepared(ctx context.Context) *Sender {
+	c := *s
+	if s.Policy != nil && s.dial == nil {
+		p := s.Policy(ctx)
+		c.Policy = func(context.Context) netpolicy.Policy { return p }
+	}
+	return &c
+}
+
 func (s *Sender) client(ctx context.Context) *http.Client {
 	dial := s.dial
 	if dial == nil {

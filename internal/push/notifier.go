@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -15,6 +16,8 @@ import (
 
 const (
 	atOnce = 4 // devices sent to at the same time
+	// perDevice is shorter than perAlert, so that a service that hangs leaves time for the others.
+	perDevice = 5 * time.Second
 	// perAlert bounds all devices of one alert together.
 	perAlert = 15 * time.Second
 	// skipFor is how long a push service that did not answer in time is left alone.
@@ -111,6 +114,7 @@ func (n *Notifier) Push(ctx context.Context, a alerts.Alert, thread string) bool
 	}
 	ctx, cancel := context.WithTimeout(ctx, perAlert)
 	defer cancel()
+	sender := n.Sender.prepared(ctx)
 	outcomes := make([]Outcome, len(devices))
 	slots := make(chan struct{}, atOnce)
 	var wg sync.WaitGroup
@@ -123,7 +127,11 @@ func (n *Notifier) Push(ctx context.Context, a alerts.Alert, thread string) bool
 			if d.names && lead != "" && a.ServiceRef != "" {
 				body = lead + a.ServiceRef
 			}
-			outcomes[i] = n.one(ctx, key, d, thread, body)
+			if n.skip(d.provider) {
+				outcomes[i] = Unreachable
+				return
+			}
+			outcomes[i] = n.one(ctx, sender, key, d, thread, body)
 		}()
 	}
 	wg.Wait()
@@ -136,12 +144,16 @@ func (n *Notifier) Push(ctx context.Context, a alerts.Alert, thread string) bool
 	return false
 }
 
-func (n *Notifier) one(ctx context.Context, key *Key, d device, thread, body string) Outcome {
+// skip reports whether a service that did not answer in time is still left alone.
+func (n *Notifier) skip(provider string) bool {
 	n.mu.Lock()
-	skip := n.now().Before(n.skipped[d.provider])
-	n.mu.Unlock()
-	// Also not tried when the alert's time is over: that says nothing about the service.
-	if skip || ctx.Err() != nil {
+	defer n.mu.Unlock()
+	return n.now().Before(n.skipped[provider])
+}
+
+func (n *Notifier) one(ctx context.Context, sender *Sender, key *Key, d device, thread, body string) Outcome {
+	// Not tried when the alert's time is over: that says nothing about the service.
+	if ctx.Err() != nil {
 		return Unreachable
 	}
 	var sub Subscription
@@ -154,7 +166,9 @@ func (n *Notifier) one(ctx context.Context, key *Key, d device, thread, body str
 	if err != nil {
 		return Refused
 	}
-	o := n.Sender.Send(ctx, key, sub, topic, payload)
+	sctx, cancel := context.WithTimeout(ctx, perDevice)
+	defer cancel()
+	o := sender.Send(sctx, key, sub, topic, payload)
 	if o == TimedOut {
 		n.mu.Lock()
 		if n.skipped == nil {
@@ -164,6 +178,32 @@ func (n *Notifier) one(ctx context.Context, key *Key, d device, thread, body str
 		n.mu.Unlock()
 	}
 	return o
+}
+
+// Test sends the test message to one device of a person and records what became of it.
+// It reports false when the person has no such device.
+func (n *Notifier) Test(ctx context.Context, userID int64, publicID string) (Outcome, bool, error) {
+	var d device
+	err := n.DB.R.QueryRowContext(ctx, `SELECT id, public_id, provider, sub_enc FROM push_subscriptions WHERE public_id = ? AND user_id = ?`, publicID, userID).
+		Scan(&d.id, &d.publicID, &d.provider, &d.sealed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	key, err := n.Keys.Get(ctx)
+	if err != nil {
+		return "", true, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, perAlert)
+	defer cancel()
+	o := n.one(ctx, n.Sender.prepared(ctx), key, d, "test", "This is a test from ServerDock.")
+	n.record(context.WithoutCancel(ctx), []device{d}, []Outcome{o})
+	if o == TimedOut {
+		o = Unreachable
+	}
+	return o, true, nil
 }
 
 // record writes what became of each push on its device; one that is over is deleted.

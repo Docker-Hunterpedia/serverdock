@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	export type NavIcon = 'overview' | 'services' | 'databases' | 'docker' | 'shield' | 'settings' | 'signout' | 'menu' | 'close' | 'sun' | 'moon' | 'monitor' | 'collapse' | 'expand' | 'servers' | 'lockshield' | 'key' | 'globe' | 'lock' | 'cert' | 'bell' | 'pkg' | 'wrench' | 'archive' | 'refresh' | 'disk' | 'people';
+	export type NavIcon = 'overview' | 'services' | 'databases' | 'docker' | 'shield' | 'settings' | 'signout' | 'menu' | 'close' | 'sun' | 'moon' | 'monitor' | 'collapse' | 'expand' | 'servers' | 'lockshield' | 'key' | 'globe' | 'lock' | 'cert' | 'bell' | 'pkg' | 'wrench' | 'archive' | 'refresh' | 'disk' | 'people' | 'phone';
 </script>
 
 <script lang="ts">
@@ -46,6 +46,9 @@
 	{:else if name === 'monitor'}
 		<rect x="3" y="4" width="18" height="12" rx="2" />
 		<path d="M8 20h8M12 16v4" />
+	{:else if name === 'phone'}
+		<rect x="7" y="3" width="10" height="18" rx="2" />
+		<path d="M11 18h2" />
 	{:else if name === 'servers'}
 		<rect x="3" y="3" width="18" height="7" rx="1.5" />
 		<rect x="3" y="14" width="18" height="7" rx="1.5" />

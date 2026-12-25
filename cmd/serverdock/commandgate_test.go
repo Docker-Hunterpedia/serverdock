@@ -50,6 +50,7 @@ var exemptActions = map[string]string{
 	"environments.diff":             "reads",
 	"logs.search":                   "reads",
 	"notify.set":                    "from is a mail address",
+	"push.subscribe":                "a browser's push address: it chooses nothing that runs",
 	"projects.clone":                "a copy gets no bind mount",
 	"reconciler.finish_deploy":      "system only: finishes a deploy that was already allowed",
 	"reconciler.remove_container":   "system only: removes",

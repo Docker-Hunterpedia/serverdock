@@ -45,7 +45,7 @@ func spaHandler(spa fs.FS) http.Handler {
 			switch {
 			case p == "sw.js":
 				// What the service worker itself may fetch (plan 0047, 47-E).
-				w.Header().Set("Content-Security-Policy", "default-src 'self'")
+				w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'")
 			case path.Ext(p) == ".webmanifest":
 				w.Header().Set("Content-Type", "application/manifest+json") // not in every system's MIME table
 			}
