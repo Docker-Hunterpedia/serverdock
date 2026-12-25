@@ -514,6 +514,10 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 	if len(delivery) < 8 || len(delivery) > 64 {
 		return nil, webhook.ErrUnauthorized
 	}
+	// Pull requests have their own way, before the quota of pushes is touched (plan 0045).
+	if h.Get("X-GitHub-Event") == "pull_request" {
+		return a.pull(ctx, "github:"+strconv.FormatInt(c.appID, 10), delivery, body)
+	}
 	if err := a.Cache.Add(ctx, "github", delivery, webhook.GitHubReplayTTL, webhook.GitHubQuota, a.now()); err != nil {
 		return nil, err
 	}

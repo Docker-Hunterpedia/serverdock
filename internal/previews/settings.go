@@ -902,8 +902,8 @@ func (d Deps) serverMemory(ctx context.Context, server string, out *SettingsOut)
 	return nil
 }
 
-// Register adds previews.settings_get, previews.settings_set and previews.hook_reset. It
-// panics on a missing database.
+// Register adds previews.settings_get, previews.settings_set, previews.hook_reset and
+// previews.event. It panics on a missing database.
 func Register(r *actions.Registry, d Deps) {
 	if d.DB == nil {
 		panic("previews: Register needs a database")
@@ -929,6 +929,14 @@ func Register(r *actions.Registry, d Deps) {
 		Target: func(in HookResetIn) string { return in.Project },
 		Execute: func(ctx context.Context, _ actions.Call, in HookResetIn) (HookResetOut, error) {
 			return d.hookReset(ctx, in)
+		},
+	})
+	actions.Register(r, actions.Def[webhook.PullInput, EventOut]{
+		Name: webhook.PullAction, Summary: "A verified pull request event of a project with previews.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, WebhookAllowed: true, WebhookOnly: true,
+		Target: func(in webhook.PullInput) string { return in.Project },
+		Execute: func(ctx context.Context, _ actions.Call, in webhook.PullInput) (EventOut, error) {
+			return d.event(ctx, in)
 		},
 	})
 }
