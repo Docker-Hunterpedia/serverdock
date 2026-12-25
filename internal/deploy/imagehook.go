@@ -318,7 +318,7 @@ func (e *BuildEngine) workflow(ctx context.Context, d *svcDeps, in WorkflowIn) (
 // ciWarnings is what the page must say: what ServerDock cannot see or check.
 func ciWarnings(environment, branch string, credential bool) []string {
 	out := []string{
-		fmt.Sprintf("Unless the environment %q is limited to the branch %q before the first run, everyone who can push to the repository can deploy: GitHub makes a missing environment by itself, without a limit. ServerDock cannot see whether the limit is set. GitHub has such limits for public repositories, and for private ones from GitHub Pro or Team on.", environment, branch),
+		fmt.Sprintf("Do not run it before you create the environment %q with a limit to the branch %q: GitHub makes a missing environment by itself, without one, and then everyone who can push to the repository can deploy. ServerDock cannot see whether the limit is set. GitHub has such limits for public repositories, and for private ones from GitHub Pro or Team on.", environment, branch),
 		fmt.Sprintf("With the limit, everyone who can push to the branch %q can still deploy and can read both secrets: protect the branch too.", branch),
 		"ServerDock cannot check how an image was built, or that it was built from the commit the job names.",
 		"Whoever has the hook's secret can deploy any image of this repository, old ones too. ServerDock refuses only a digest that ran here before, and the same program can have another digest. Replace or delete the hook if the secret may have leaked.",
