@@ -235,6 +235,16 @@ func (p *Pending) Run(ctx context.Context, b Browser) {
 	<-written
 }
 
+// sayRestarting tells the browser at once that ServerDock stops: its socket goes through
+// Caddy, which stops before the shell is confirmed gone, so this end can only say that
+// something may still run. The row is written when the end is known.
+func (br *bridge) sayRestarting(ctx context.Context) {
+	payload, _ := json.Marshal(End{Reason: PanelRestarted, MayStillRun: true})
+	wctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	_ = br.b.Write(wctx, append([]byte{agentops.TTYEnd}, payload...))
+}
+
 // tell records the end and says it to the browser, if it still listens.
 func (br *bridge) tell(ctx context.Context, id string, end End) {
 	br.t.finish(ctx, id, end.Reason, end.MayStillRun)
@@ -442,6 +452,7 @@ func (br *bridge) watch(ctx context.Context, session string, output <-chan error
 		case why := <-br.why:
 			return why, nil
 		case <-br.closing:
+			br.sayRestarting(ctx)
 			return PanelRestarted, nil
 		case <-timer.C:
 		}

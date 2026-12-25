@@ -117,7 +117,13 @@ func TestKillNineTerminal(t *testing.T) {
 	// open makes a terminal with a job behind and one in front, and keeps reading it.
 	open := func() (string, *websocket.Conn) {
 		t.Helper()
-		id, _ := r.must("terminal.open", "", map[string]any{"service": "k47/web"})["id"].(string)
+		id := ""
+		// Right after a start the app's container may not have been listed yet.
+		r.wait("a terminal of the app", 60*time.Second, func() bool {
+			code, out := r.call("terminal.open", "", map[string]any{"service": "k47/web"})
+			id, _ = out["id"].(string)
+			return code == 200
+		})
 		if _, err := dial(id, "https://elsewhere.example"); err == nil {
 			t.Fatal("a foreign origin was let in")
 		}

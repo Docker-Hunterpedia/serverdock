@@ -904,7 +904,15 @@ func TestServerStops(t *testing.T) {
 	}()
 	l.echo("a")
 	stop()
-	l.wantEnd(terminal.PanelRestarted, false)
+	// Said at once, before anything is confirmed; the row has the end as it turned out.
+	_, m := l.next(agentops.TTYEnd)
+	if string(m) != `{"reason":"panel_restarted","may_still_run":true}` {
+		t.Errorf("told %s", m)
+	}
+	<-l.done
+	if got := r.row(id); got != "ended panel_restarted 0" {
+		t.Errorf("row %q", got)
+	}
 }
 
 // A client that hung up does not leave its row open (code L1).
