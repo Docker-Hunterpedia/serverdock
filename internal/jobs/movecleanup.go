@@ -16,7 +16,7 @@ import (
 // data.
 func CheckMoveCleanup(ctx context.Context, q RowQuerier, service, move int64) error {
 	var ok bool
-	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves WHERE id = ? AND mode = 'move' AND to_service_id = ?
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves WHERE id = ? AND mode IN ('move', 'copy') AND to_service_id = ?
 		AND state = 'failed' AND reason_code IS NOT 'restored')`, move, service).Scan(&ok); err != nil {
 		return err
 	}

@@ -1075,7 +1075,7 @@ func (r *Runner) stopAndRemove(step func(time.Duration) (context.Context, contex
 // restore ended: that one is a person's to judge), and if so which of its volumes the move
 // made.
 func madeByMove(ctx context.Context, db *sql.DB, service int64) (made map[string]bool, left bool, err error) {
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves WHERE mode = 'move' AND to_service_id = ? AND state = 'failed'
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves WHERE mode IN ('move', 'copy') AND to_service_id = ? AND state = 'failed'
 		AND reason_code IS NOT 'restored')`, service).Scan(&left); err != nil || !left {
 		return nil, left, err
 	}
