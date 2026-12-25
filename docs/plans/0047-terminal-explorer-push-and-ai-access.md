@@ -2,7 +2,7 @@
 
 **Status:** **APPROVED** (2026-12-23, two review rounds; the reviews of each diff are still to come). 47-A1 and 47-D1 have started. **Author:** AI · **Date:** 2026-12-23
 **Builds on:** 0039 (members), 0040 (request logs and IDs), 0042 (engines, `internal/localops`), 0043 (containers of an app), 0044 (tokens for one app), 0045, 0046. It is the last wave of Phase 2, in the same pull request.
-**Migration:** 0031.
+**Migration:** 0032.
 
 ## Goal
 
@@ -35,14 +35,14 @@
 
 ## What was checked, and what was not
 
-- The SQL below ran on the real schema after 0001 to 0030, with empty tables. Since then only one comment in it changed. 47-S runs it on a filled database too.
+- The SQL below ran on the real schema after 0001 to 0030 as planned then, with empty tables. Since then only one comment in it changed. 47-S runs it on a filled database too.
 - xterm.js with its fit add-on was built by the plan review: 82.1 KB gzip. The systems review measured on Docker 29.10.1 how `tail` and `until` work together (47-D). Not run by anybody: browsers, systemd, a terminal on real Docker, the databases. Library facts come from the sources at the end; Context7 was not available.
 - Not reachable from the author's session: rfc-editor.org, webkit.org, docs.oracle.com, clickhouse.com, freedesktop.org.
 
-## Data model (`0031_terminal_explorer_push.sql`)
+## Data model (`0032_terminal_explorer_push.sql`)
 
 ```sql
--- 0031: web terminal, data explorer, logs for AI clients, push (docs/plans/0047).
+-- 0032: web terminal, data explorer, logs for AI clients, push (docs/plans/0047).
 -- Never edited once merged. Times are INTEGER unix seconds, as in 0003 and 0023.
 
 -- One row per terminal. It is the trail: who, where, when, how it ended. Neither what was
@@ -633,7 +633,7 @@ Each track has its own files in `web/e2e/` and its own inputs for the REST matri
 
 1. **47-A1** as above. **Started.**
 2. **47-D1 Patterns** in `internal/bundle`, the forms in the table of D. **Started.** *Test: each form alone, in JSON, in a header and across lines; ordinary log lines stay as they are, among them `PASS: TestLogin`, `bypass: true`, `bypass=1`, `PWD=/app` and `sha256:` digests; the same through a build log and an MCP answer; ordinary change requests still pass `plainInput`; time per MB written here.*
-3. **47-S.** *Test: the SQL after 0001 to 0030, once empty and once filled; one good and one bad row for each CHECK; rekey and reset with every sealed column filled; golden files; `UseCode` neither opens nor reads the 5-minute window; `PeekSession` changes no time; the marker ends a program with a background child on real Docker; `logs/1` is in what an agent announces; `since` or `until` with `follow`, or not a whole number, is refused by the agent; goroutines at rest unchanged.*
+3. **47-S.** *Test: the SQL after 0001 to 0031, once empty and once filled; one good and one bad row for each CHECK; rekey and reset with every sealed column filled; golden files; `UseCode` neither opens nor reads the 5-minute window; `PeekSession` changes no time; the marker ends a program with a background child on real Docker; `logs/1` is in what an agent announces; `since` or `until` with `follow`, or not a whole number, is refused by the agent; goroutines at rest unchanged.*
 4. **47-A2 The stream.** *Test: fuzzing of the frame decoder; a flood of 1 GB with a reader that stops, memory below 1 MB; resize; Alpine, Debian and an image without a shell.* **47-A3 The session.** *Test: foreign origin, foreign session, second use, 31 seconds; four expired waiting rows do not block; each `end_reason`; `kill -9` of the panel, then no shell left; the same before the exec id is stored: the marker runs and the row says "may still run"; `may_still_run` in an image without `cat`, and a stopped container counts as ended; removal of the person ends it within 1 second; an unreadable session ends it; the session's idle time is not extended; the leak test.* **47-A4 The page.** *Test: **a hostile output file with every query, once a minute: no data frame without a key, and the idle end comes**; keyboard only: open, type, Shift+F6 both ways with the named targets, the screen reader button while open, end; every warning announced; pasting several lines; the terminal chunk is not loaded before the click, stays in one file for A and B, and is under 90 KB.*
 5. **47-B1 Console, units, session process.** *Test on Debian 12 and Ubuntu 24.04: enable, status, disable, twice each; **`disable` with an open shell ends it**; an account with `NOPASSWD`, one with `!authenticate`, one in the `exempt_group`, a second account with user id 0, one in `docker` and one with `docker` as its primary group, a locked one; a changed unit text arrives by upgrade and keeps the account; uninstall with an open shell; no systemd; another uid on the socket; root is given up before the first read; `install`, `upgrade` and `uninstall` inside the shell refuse, **also after `sudo -i` and after `su -`**; nothing left in the control group; no process of ours at rest.* **47-B2 The action.** *Test: **a second request in the same session while the owner has a fresh window is refused**; a code used twice; five wrong codes; wrong name; a second shell.* **47-B3 The card, `doctor`, bundle.** *Test: Playwright for off, on, root and busy.*
 6. **47-C1 PostgreSQL.** *Test on 17 and 18: **the reader tries every kind of write by hand and is refused, also outside the read-only transaction**; names with quotes, line breaks and `:"x"`; NULL, empty and a line break in one row; a 500 MB value; `pg_sleep` in a row rule stops, **and no client program is left**; system schemas do not appear; enable over an old account; 0042's upgrade, undo and volume switch.* **47-C2 MySQL.** *Test: the same on 8.4 and 9; a database name with `_`.* **47-C3 Redis.** *Test on 7 and 8: every command outside the list is refused; restart; a million keys; large elements.* **47-C4 The page.** *Test: 50 rows by 100 columns are 5,000 cells; the scroll box by keyboard; words for NULL and the others; the code asked again after 5 minutes keeps the place; values with HTML.*

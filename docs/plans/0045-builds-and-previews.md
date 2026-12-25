@@ -1,7 +1,7 @@
 # Plan 0045 — Builds and previews: a preview per pull request, Railpack, builder servers, GitHub Actions, arm64
 
-Status: **APPROVED** (2026-12-23) after two review rounds (reviewer, security, systems). The reviews of each diff are still to come. Author: planner. Migration **0029**.
-Builds on 0039 (0023), 0040 (0024), 0041 (0025), 0042 with its step **B7** (0026), 0043 (0027), 0044 (0028). Plan 0046 (0030) builds on track 45-C.
+Status: **APPROVED** (2026-12-23) after two review rounds (reviewer, security, systems). The reviews of each diff are still to come. Author: planner. Migration **0030**.
+Builds on 0039 (0023), 0040 (0024), 0041 (0025), 0042 with its step **B7** (0026, 0028), 0043 (0027), 0044 (0029). Plan 0046 (0031) builds on track 45-C.
 
 ## Goal
 
@@ -34,21 +34,21 @@ Builds on 0039 (0023), 0040 (0024), 0041 (0025), 0042 with its step **B7** (0026
 
 | Fact | Where | What follows |
 |---|---|---|
-| Only push events act; every GitHub delivery takes one place of a shared quota before its type is read | `github.go:501-522` | Pull requests get a quota of their own |
+| Only push events act; every GitHub delivery takes one place of a shared quota before its type is read | `github.go:503-525` | Pull requests get a quota of their own |
 | The boot pass fails every interrupted job and starts nothing again | `deploy/interrupted.go` | `previews.settle` |
-| The system cannot queue builds, deploys or deletes, except automatic updates | `jobs/jobs.go:145`, `jobs/build.go:64`, `autoupdate_record.go:27` | One narrow path for previews |
-| Long jobs share one slot, first come first served | `jobs/store.go:500` | Preview jobs sort last |
+| The system cannot queue builds, deploys or deletes, except automatic updates | `jobs.ErrSystemActor`, `jobs/build.go` (`NewBuild.validate`), `autoupdate_record.go` (`runSystemDeploy`) | One narrow path for previews |
+| Long jobs share one slot, first come first served | `jobs/store.go` (`Pick`) | Preview jobs sort last |
 | Registry passwords are chosen by host alone | `deploy/registries.go:277` | Previews get a rule of their own |
 | A Dockerfile can read the fetch token (G18) | `build/argv.go` | A preview's source is fetched in a separate run |
-| An enrolled agent starts only images in its own list | `agentops/handlers.go:573`, `pulled.go` | `image_in` adds to that list |
+| An enrolled agent starts only images in its own list | `agentops/handlers.go` (`pulled.has`), `pulled.go` | `image_in` adds to that list |
 | The image archive is checked by an allow-list; `MaxCaps` is 32; images are recorded per server | `build/imagetar.go`, `agent/serverinfo.go`, 0023 | Done already; this plan builds on it |
 
-## Data model (`0029_builds_previews.sql`)
+## Data model (`0030_builds_previews.sql`)
 
-Revision 2 ran on the real schema after 0001 to 0028; since then only comments changed. Step S1 runs it again on an empty and on a filled database.
+Revision 2 ran on the real schema after 0001 to 0028, before plan 0044 took 0029; since then only comments changed. Step S1 runs it again on an empty and on a filled database.
 
 ```sql
--- 0029: previews, Railpack, builder servers, deploy webhooks for CI (docs/plans/0045).
+-- 0030: previews, Railpack, builder servers, deploy webhooks for CI (docs/plans/0045).
 -- Additive only. Never edited once merged: later changes get the next number.
 -- Sealed columns (secretbox.AppColumns()):
 --   preview_settings.env          AAD "preview_settings/<project_id>/env"
@@ -207,6 +207,23 @@ No action here can be asked for as a change request.
 - **One narrow system path**, `internal/jobs/preview.go`, beside `autoupdate.go`: it queues only for services of a project in `previews`, checks that in its own transaction, and sets `low_priority`. The runner refuses a system job that is neither this nor an automatic update.
 - The written reason, for `docs/security.md`: "An admin switched previews on; the job touches only a project that ServerDock made for one pull request."
 - It refuses to build or deploy when `enabled_by` is no longer an admin (ADR 0024). Removing still works.
+
+## Names compared with the merged code (step S0)
+
+Compared on 2026-12-25 with 0039 to 0043, 0044's shared part, A and B, and the open branches of 0044-C, 0044-E and 0042 B7. No decision changed here.
+
+| The plan says | The code has | Who acts |
+|---|---|---|
+| Preview project through `createEnvironment` with `secrets: names` | It also copies the values and files that are not secret, and puts the copy on the original's server | 45-B replaces them and sets `server_name` in the same transaction |
+| `serverdock.toml`, `[deploy] before`, `after`, `compose_stacks` | As named. `compose_stacks` also has `template` and `account`, and a copy starts `unclaimed` | 45-B; see the open point below |
+| Refusals on a preview's services and projects | 0044 adds targets the text does not name: `templates.install`, `templates.update`, `templates.claimed` (0044-E), `databases.register`, the upload route and `builds.upload_info` (0044-C), adoption (0044-D, not built) | S3's list and its test |
+| "Uploads" are refused | The upload is an HTTP route with upload-only tokens, not an action | S3 and 45-B |
+| `compose.Apply` is not used; its comparison is | The comparison is unexported (`compare.go`) | 45-B's `compose/preview.go` is in the same package |
+| Volume ops of 0042 | B7 makes `volume_out` and `volume_in` `EnrolledOK` with `volume_stream/1`; none moves a volume to another server | `forkServer` in S3 |
+| `server_info` with Docker's id | Not there yet; capabilities up to `run/1` | S3 |
+| A system job's runner | Builds do not pass `deploy.Runner`; they go to `BuildEngine.Run` | S2 routes every system job of the four preview kinds to the runner |
+
+**Open point, for the coordinator.** A project made from a template whose first account is nobody's (0044-E) is held shut by a guard on *actions*. `settle` makes a preview's domains itself, so a preview of such a project could be claimed by the first visitor. This needs a rule before 45-B: refuse the preview by name, or require a login for it.
 
 ## 45-A. Settings and events
 
@@ -420,7 +437,7 @@ An enrolled server becomes a builder **on its own console**: `serverdock-agent b
 - **Refused:** a `ref` that already exists there and is not in the agent's own list; an archive that lacks a blob named by `manifest.json`, `index.json` or the manifest they point to, because Docker could fill it from another app's image; a reserved label (the image is removed again).
 - **A cut link fails the build.** Building again uses the cache and sends the image again. Nothing is left on the builder except its cache.
 - **Said on the page:** "The image travels through this server. At 20 Mbit/s, 1 GB takes about 7 minutes, and other long jobs wait." The log ends with "sent 412 MB in 2 min 50 s".
-- **Git services on enrolled servers** open with this: the refusal in `deploy/services.go` asks for `image/1` instead. Docker there keeps the last versions; if a rollback's image is gone: "Build this commit again". `buildrun.go:235` writes every built image to `managed_images`; from now on only those for the panel's server.
+- **Git services on enrolled servers** open with this: the refusal in `deploy/services.go` asks for `image/1` instead. Docker there keeps the last versions; if a rollback's image is gone: "Build this commit again". `buildrun.go` writes every built image to `managed_images`; from now on only those for the panel's server.
 - **What a builder is sent:** repository, commit, the fetch token and named build secrets, all in `opSecrets`, so no log line or error holds them. The page says: "Root on this server can read them, and **controls every image it builds**."
 - **What the panel believes from a builder:** log text, cleaned and redacted again here, and an archive that passes the checks.
 - Rule 10's address check runs on the builder, where the fetch happens.
@@ -572,7 +589,7 @@ One owner per file. **45-S writes every call into a shared file once, as a call 
 
 | Track | Owns | Waits for | Lines without tests (estimate) |
 |---|---|---|---|
-| **45-S** shared | `0029_*.sql`; `secretbox/registry.go`, `auth/{adminreset,jobactor}.go`; `jobs/{jobs,store,build}.go`, `jobs/preview.go` (new); `actions/{actions,policy}.go`; `agent/{protocol,serverinfo}.go`, `agentops/{types,handlers,remote,client,serverinfo}.go`, `agentcmd/agentcmd.go`; `sources/webhook/{webhook,providers}.go`, `api/hooks.go`; `deploy/{interrupted,runner,clone,environments,promote,delete,registries,domainactions,panelactions,siteactions}.go`, `dockerapi/dockerapi.go`, `deploy/previewhooks.go` (new); `cmd/serverdock/` wiring | 0039 to 0044 merged, 0042 B7 included | 1,000 |
+| **45-S** shared | `0030_*.sql`; `secretbox/registry.go`, `auth/{adminreset,jobactor}.go`; `jobs/{jobs,store,build}.go`, `jobs/preview.go` (new); `actions/{actions,policy}.go`; `agent/{protocol,serverinfo}.go`, `agentops/{types,handlers,remote,client,serverinfo}.go`, `agentcmd/agentcmd.go`; `sources/webhook/{webhook,providers}.go`, `api/hooks.go`; `deploy/{interrupted,runner,clone,environments,promote,delete,registries,domainactions,panelactions,siteactions}.go`, `dockerapi/dockerapi.go`, `deploy/previewhooks.go` (new); `cmd/serverdock/` wiring | 0039 to 0044 merged, 0042 B7 included | 1,000 |
 | **45-A** settings, events | `internal/previews/{settings,event,hook,site}.go`; `sources/webhook/pulls.go` (new); `sources/github/` | S | 750 |
 | **45-B** life | `internal/previews/{settle,vars,names,read,seed,remove,status,compose,diff}.go`; `compose/preview.go` (new); `domainstore/`, `deploy/{domainroutes,housekeeping}.go`; `alerts/` and `notify/` filter; one new entry in `backup/restore.go` | S, A2; from B3 on also C5 | 1,450 |
 | **45-C** builders, processor | `build/{argv,builder,run,settings,imagetar}.go`, `build/{export,remote,transfer}.go` (new); `agentops/pulled.go`, `agentops/{build,imagein}.go` (new); `dockerapi/{builder,images}.go`; `agentcmd/builder.go` (new); `deploy/{services,builds,buildrun,rundeploy,keepset}.go`, `deploy/buildplace.go` (new: choice of place, `BuildRecorded`) | S | 1,100 |
@@ -617,7 +634,7 @@ One owner per file. **45-S writes every call into a shared file once, as a call 
 - **What isolation does not give:** a preview is an ordinary container. A kernel fault reaches its server, and it reaches the internet, the local network and the metadata address. That is why forks get a server of their own.
 - **AI clients** get `previews.list` only. No file, comparison, log or variable of a preview goes there.
 - G17 (an address that changes between check and fetch) stays as it is, on builders too.
-- `docs/security.md`: A8 is rewritten for previews; `jobs.run_preview_step` and `previews.remove_closed` join the list; rule 8 gets its "as built" text; `image_in` goes under A3.
+- `docs/security.md`: A8 is rewritten for previews; `jobs.run_preview_step` and `previews.remove_closed` join the list in `docs/security-unattended.md`; rule 8 gets its "as built" text; `image_in` goes under A3.
 
 ## Upgrade and rollback
 
@@ -632,7 +649,7 @@ Each is one session and ends with its tests green.
 
 **45-S**
 - **S0** Compare every name taken from 0042 to 0044 with the merged code; correct this plan. Test: none; a list of differences in the pull request.
-- **S1** Migration, sealed columns, reset, copy test. Test: on an empty and on a filled 0028 database; every CHECK with one bad row; `foreign_key_check`.
+- **S1** Migration, sealed columns, reset, copy test. Test: on an empty and on a filled 0029 database; every CHECK with one bad row; `foreign_key_check`.
 - **S2** Queue: `low_priority` in `Pick`, `jobs/preview.go`, the runner, both actor rules, boot rules of the two new kinds. Test: a hotfix, a backup and a restore test pass ten queued preview builds; the system path refuses a service of an ordinary project; a build with the longest time limit is accepted.
 - **S3** `WebhookOnly`, ops, capabilities, interfaces with stubs, Docker's id in `server_info`, `forkServer`, the list of refusals. Test: the policy matrix; `forkServer` with forks off, previews off, another server chosen and the base project deleted, each with a fork's preview still there; every action with a service or a project as target; `TestEnrolledAllowlistPinned`; `server_info` with every capability of 0039 to 0046; today's goldens unchanged.
 

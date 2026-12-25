@@ -3,7 +3,7 @@
 **Status:** **APPROVED**, revision 3, after two review rounds (reviewer, security, systems). The reviews of each diff are still to come. **46-E has started**, in a worktree of its own. **Author:** AI (planner) · **Date:** 2026-12-23
 
 **Builds on:** [plan 0031](0031-m10b-remote-operations.md) and [ADR 0030](../decisions/0030-remote-servers-run-their-own-apps.md) (enrolled servers), [0033](0033-m10d-certificate-renewal.md) (renewal), [0039](0039-environments-and-members.md) (clone code, environments), [0040](0040-request-logs-and-app-protection.md) (protection), [0041](0041-dns-provider-wildcards-and-tunnel.md) (DNS, DNS-01, tunnel), [0042](0042-volume-backups-and-databases.md) step **B7** (volume streams), [0043](0043-app-shapes.md), [0044](0044-config-file-adopt-up-and-templates.md), and **[0045](0045-builds-and-previews.md) track C**, which owns all builds, also the one a move needs, and the op that loads an image on an enrolled server.
-**Migration:** `0030_servers_and_moves.sql`, after 0029 of plan 0045.
+**Migration:** `0031_servers_and_moves.sql`, after 0030 of plan 0045.
 
 ## Goal
 
@@ -56,12 +56,12 @@ There is no track B: Git apps on enrolled servers are 0045-C.
 - **The SQL:** revision 2 ran on the real schema, together with the SQL of the plans before it (coordinator and two reviewers). **Revision 3 takes out one table and one CHECK and adds one column; it was not run again.**
 - **0042 to 0045** are not built. S1 compares every name taken from them.
 
-## Data model (`0030_servers_and_moves.sql`)
+## Data model (`0031_servers_and_moves.sql`)
 
 Additive: no table is rebuilt.
 
 ```sql
--- 0030: moving apps between servers, certificates whose key is made on the server that uses
+-- 0031: moving apps between servers, certificates whose key is made on the server that uses
 -- them, and an internal CA (docs/plans/0046). Never edited once merged: later changes get the
 -- next number.
 
@@ -657,7 +657,7 @@ Every file has one owner. **46-S writes all lines in shared files once, with stu
 | Track | Owns | Waits for | Lines without tests (estimate) |
 |---|---|---|---|
 | **46-E** renewal, checklist (**started**) | `cmd/serverdock/{renew,rekeyresume}_integration_test.go`, `remote_rig_integration_test.go`, `m10b_matrix_test.go`, `rekeyhook_on.go`; `deploy/renewhook_{on,off}.go`, two lines in `deploy/serverrenew.go`; one step and one comment in `ci.yml`, `.github/scripts/pass-check.sh`; `docs/accessibility/{servers,m10b-servers}-checklist.md`; the M10d part of `docs/security-evidence.md` | **nothing** | 60, and 700 of tests |
-| **46-S** shared | `0030_*.sql`; `secretbox/registry.go`; `auth/adminreset.go`; `agent/{protocol,serverinfo}.go`; `agentops/{types,handlers,client,serverinfo,proxyapply,domainspec,remote}.go`; `agentcmd/agentcmd.go`; `deploy/{clone,datahooks,resync,delete,domainroutes,serversync,dns01,services,runtimeaction,prune,env,files,deployreads,cron}.go`; `servers/{servers,renewal}.go`; `datadir/datadir.go`; `statebackup/restore.go`; `cmd/serverdock/{server,deploywiring}.go`; the lines for `from_deploy_id` in `deploy/{keepset,versions}.go`, before C starts | 0039 to 0044 merged; 0042 B7 with its security review; **45-S, 45-B and 45-C merged** | 850 |
+| **46-S** shared | `0031_*.sql`; `secretbox/registry.go`; `auth/adminreset.go`; `agent/{protocol,serverinfo}.go`; `agentops/{types,handlers,client,serverinfo,proxyapply,domainspec,remote}.go`; `agentcmd/agentcmd.go`; `deploy/{clone,datahooks,resync,delete,domainroutes,serversync,dns01,services,runtimeaction,prune,env,files,deployreads,cron}.go`; `servers/{servers,renewal}.go`; `datadir/datadir.go`; `statebackup/restore.go`; `cmd/serverdock/{server,deploywiring}.go`; the lines for `from_deploy_id` in `deploy/{keepset,versions}.go`, before C starts | 0039 to 0044 merged; 0042 B7 with its security review; **45-S, 45-B and 45-C merged** | 850 |
 | **46-A** moves | `deploy/{moves,moveplan,moverun,moveback,movedomains,movenames}.go`, all new | S; C1 for the size of volumes on enrolled servers; D1 for one row of the domain table | 1,400 |
 | **46-C** Docker | `internal/dockerview/`; `agentops/{dockerinv,dockerremove,dockerprune,housekeeping}.go`, `agentops/ownimages.go` (new); `deploy/{housekeeping,keepset,diskuse,versions}.go` | S | 700 |
 | **46-D** own certificates | `agentops/sitecerts.go`, `deploy/sitecerts.go`, `domainstore/sitecerts.go` (new); `deploy/certactions.go`; `agent/proxy/uploads.go` | S | 600 |
@@ -681,7 +681,7 @@ Each is one session, ends with its tests green and can be merged alone. E1 to E9
 
 | Step | Work | Test |
 |---|---|---|
-| **S1** | The migration; every name taken from 0039 to 0045 compared with the code | on an empty and on a filled 0029 database; each CHECK with a bad row; each unique index; the trigger by delete of either app and by cascade; `foreign_key_check`; reset and re-key with a CA |
+| **S1** | The migration; every name taken from 0039 to 0045 compared with the code | on an empty and on a filled 0030 database; each CHECK with a bad row; each unique index; the trigger by delete of either app and by cascade; `foreign_key_check`; reset and re-key with a CA |
 | **S2** | Ops, two capabilities, stubs, hooks, policy rows, the pinned serial in the renewal, `runtimeNameOK` | goldens unchanged; an agent with stubs announces nothing new; a renewal updates a `switched` row, a new enrollment does not; `services.runtime` after a swap |
 | **S3** | `from_deploy_id` as live in `keepSet`, `versions`, `prune`, `env`, `files`; the state `moved`; `restore_hold` with its key and `services.confirm_restored` | with a `switched` row, many failed deploys, many variable versions and the clean-up leave the version whole; a restored archive holds jobs, hooks and updates until the container is seen running or a person confirms; a crash between restore and start; an open move in the archive loses no volume |
 | **A1** | `moves.plan` and all refusals | one test per refusal, environments, open previews, `forkServer` and `found` volumes included; no value in the output |
