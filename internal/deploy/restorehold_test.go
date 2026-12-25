@@ -57,7 +57,7 @@ func TestHoldRestored(t *testing.T) {
 			t.Errorf("service %d: %s", s, got)
 		}
 	}
-	if got := text(t, st, `SELECT group_concat(state || ':' || ifnull(reason_code, '')) FROM (SELECT * FROM app_moves ORDER BY id)`); got != "failed:restored,switched:" {
+	if got := text(t, st, `SELECT group_concat(state || ':' || ifnull(reason_code, '')) FROM (SELECT * FROM app_moves ORDER BY id)`); got != "failed:restored,switched:restored" {
 		t.Error(got)
 	}
 	if got := text(t, st, `SELECT count(*) FROM meta WHERE key = ?`, statebackup.RestoredAtKey); got != "0" {

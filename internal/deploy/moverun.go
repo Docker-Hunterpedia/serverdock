@@ -519,6 +519,7 @@ type AppMove struct {
 	FromServer string `json:"from_server"`
 	ToServer   string `json:"to_server"`
 	State      string `json:"state" enum:"preparing,running,switched,returning,returned,done,failed"`
+	ReasonCode string `json:"reason_code,omitempty" doc:"restored: a restore of ServerDock ended the move"`
 	Reason     string `json:"reason,omitempty"`
 	CreatedAt  string `json:"created_at"`
 	StoppedAt  string `json:"stopped_at,omitempty" doc:"when the old app was stopped for the copy"`
@@ -534,14 +535,14 @@ type AppMovesOut struct {
 func (d *svcDeps) listMoves(ctx context.Context, _ actions.Call, _ actions.None) (AppMovesOut, error) {
 	out := AppMovesOut{Moves: []AppMove{}}
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, mode, from_ref, to_ref, COALESCE(from_server, 'local'), COALESCE(to_server, 'local'), state,
-		COALESCE(reason, ''), created_at, COALESCE(stopped_at, ''), COALESCE(up_at, ''), COALESCE(raw_bytes, 0) FROM app_moves ORDER BY id DESC LIMIT 50`)
+		COALESCE(reason_code, ''), COALESCE(reason, ''), created_at, COALESCE(stopped_at, ''), COALESCE(up_at, ''), COALESCE(raw_bytes, 0) FROM app_moves ORDER BY id DESC LIMIT 50`)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var m AppMove
-		if err := rows.Scan(&m.ID, &m.Mode, &m.From, &m.To, &m.FromServer, &m.ToServer, &m.State, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes); err != nil {
+		if err := rows.Scan(&m.ID, &m.Mode, &m.From, &m.To, &m.FromServer, &m.ToServer, &m.State, &m.ReasonCode, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes); err != nil {
 			return out, err
 		}
 		out.Moves = append(out.Moves, m)

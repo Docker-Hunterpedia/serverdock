@@ -156,6 +156,16 @@ type MoveDeleter interface {
 // cut-off jobs were settled: never while a move is being queued, whose rows and job are made in
 // one transaction. job is the job that ended, 0 for all.
 func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int64, now time.Time) error {
+	if job == 0 {
+		// A start: going back was cut (K11). The new app is the live one again and the old one
+		// stays kept, so the row says which and why.
+		if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', step = '', reason = 'Going back was interrupted' WHERE state = 'returning'`)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
 	rows, err := db.R.QueryContext(ctx, `SELECT m.id, m.to_service_id, m.to_ref, m.job_id FROM app_moves m
 		WHERE m.state IN ('preparing', 'running') AND (?1 = 0 OR m.job_id = ?1 OR EXISTS
 			(SELECT 1 FROM jobs j WHERE j.id = ?1 AND j.lock_key = 'service:' || m.to_service_id))

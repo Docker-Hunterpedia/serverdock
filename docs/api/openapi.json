@@ -18378,6 +18378,10 @@
                 "reason": {
                   "type": "string"
                 },
+                "reason_code": {
+                  "description": "restored: a restore of ServerDock ended the move",
+                  "type": "string"
+                },
                 "state": {
                   "type": "string"
                 },
