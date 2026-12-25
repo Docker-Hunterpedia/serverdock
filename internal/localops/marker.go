@@ -119,7 +119,9 @@ func EndMarked(ctx context.Context, d Docker, container, id, execID string, age 
 		return false
 	}
 	if _, err := d.ExecExitCode(ctx, execID); err != nil { // waits until it has stopped
-		return gone()
+		// Docker forgets an exec some minutes after it ended (systems S1); the script
+		// has just found no process left.
+		return errors.Is(err, dockerapi.ErrNotFound) || gone()
 	}
 	return true
 }

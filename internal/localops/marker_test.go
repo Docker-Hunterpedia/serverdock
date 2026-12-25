@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -54,6 +55,7 @@ func TestEndMarked(t *testing.T) {
 		"the image has no grep":     {func(f *markerFake) { f.code = 3 }, exec, false, 1},
 		"the exec still runs":       {func(f *markerFake) { f.exitErr = errors.New("did not stop") }, exec, false, 1},
 		"no exec id was recorded":   {func(*markerFake) {}, "", false, 1},
+		"Docker forgot the exec":    {func(f *markerFake) { f.exitErr = fmt.Errorf("inspect: %w", dockerapi.ErrNotFound) }, exec, true, 1},
 		"no shell":                  {func(f *markerFake) { f.createErr = errors.New("no /bin/sh") }, exec, false, 0},
 		"a stopped container":       {func(f *markerFake) { f.info.State.Running = false }, "", true, 0},
 		"a missing container":       {func(f *markerFake) { f.inspectErr = dockerapi.ErrNotFound }, "", true, 0},
