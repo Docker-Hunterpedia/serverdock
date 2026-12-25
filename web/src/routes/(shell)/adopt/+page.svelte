@@ -415,11 +415,6 @@
 		align-items: center;
 		min-height: var(--target);
 	}
-	.plainlist {
-		padding-left: 0;
-		list-style: none;
-		overflow-wrap: anywhere;
-	}
 	pre {
 		max-width: 100%;
 		overflow-x: auto;

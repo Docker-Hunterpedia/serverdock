@@ -1023,6 +1023,11 @@ h2[tabindex='-1']:focus {
 .row.wide {
 	align-items: flex-start;
 }
+.plainlist {
+	padding-left: 0;
+	list-style: none;
+	overflow-wrap: anywhere;
+}
 .kv {
 	display: grid;
 	grid-template-columns: minmax(4.5rem, 7rem) minmax(0, 1fr);
