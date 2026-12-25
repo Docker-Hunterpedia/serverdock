@@ -379,6 +379,13 @@ func TestAdoptCountsHiddenParts(t *testing.T) {
 	if _, parts := masking("P=secretword").mask("secretword=abcdefg", ""); !slices.Equal(parts, []string{""}) {
 		t.Errorf("a name that holds a value is shown: %q", parts)
 	}
+	// A secret with "key" in it and a "=" at its end is no name of what follows.
+	for _, arg := range []string{"amqp://u:Zz9typedkeyQ=@mq:5672/v", "--password=Zz9authQ=x"} {
+		text, parts := masker(nil).mask(arg, "")
+		if strings.Contains(text+strings.Join(parts, " "), "Zz9") {
+			t.Errorf("%q: shown as %q with the names %q", arg, text, parts)
+		}
+	}
 	m := adoptFixture(t)
 	var cmd []any
 	for i := range adoptMaxHidden {
