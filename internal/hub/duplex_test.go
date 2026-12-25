@@ -144,3 +144,46 @@ func TestLogsWindowNeedsTheCapability(t *testing.T) {
 		t.Fatalf("requests %q", got[n:])
 	}
 }
+
+// A write that hangs, because the agent answered and reads no more, is woken by the result
+// (systems L1). Without that it would hang for agent.DataWriteTimeout.
+func TestCallDuplexResultWakesAWrite(t *testing.T) {
+	answer := make(chan struct{})
+	over := make(chan struct{})
+	defer close(over)
+	f := newFakeAgent(t, LocalID, func(_ *fakeAgent, line []byte, st *yamux.Stream) {
+		if strings.Contains(string(line), agent.OpHello) {
+			io.WriteString(st, okLine(`{"v":1,"agent":"1.0"}`))
+			return
+		}
+		<-answer
+		io.WriteString(st, okLine(`{}`))
+		<-over
+	})
+	wrote := make(chan error, 1)
+	err := f.s.CallDuplex(context.Background(), agent.OpExecTTY, struct{}{}, func(w io.Writer, _ *bufio.Reader, result func() (json.RawMessage, error)) error {
+		go func() {
+			p := make([]byte, 64<<10)
+			for {
+				if _, err := w.Write(p); err != nil {
+					wrote <- err
+					return
+				}
+			}
+		}()
+		time.Sleep(300 * time.Millisecond) // the window is full by now
+		close(answer)
+		if _, err := result(); err != nil {
+			return err
+		}
+		select {
+		case <-wrote:
+		case <-time.After(10 * time.Second):
+			return errors.New("the write still hangs")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

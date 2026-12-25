@@ -154,9 +154,13 @@ func (s *Session) call(ctx context.Context, op string, args any, onLine func(age
 	switch {
 	case duplex != nil:
 		var answered bool
-		err = duplex(&inputWriter{st: st, ctx: ctx}, br, func() (json.RawMessage, error) {
+		w := &inputWriter{st: st, ctx: ctx}
+		err = duplex(w, br, func() (json.RawMessage, error) {
 			answered = true
-			return s.readResult(ctx, st, br, spec, nil)
+			raw, err := s.readResult(ctx, st, br, spec, nil)
+			w.answered.Store(true)
+			_ = st.SetWriteDeadline(time.Unix(1, 0)) // wakes a write that hangs
+			return raw, err
 		})
 		if err == nil && !answered {
 			err = protoErr("the data was not followed to its result")
