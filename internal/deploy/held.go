@@ -50,6 +50,10 @@ var heldRules = map[string]heldRef{
 
 	"services.promote": heldNone, // "from" and "to" are services
 
+	// Adoption's own actions: start makes a new project, and the others are the ways out of
+	// the hold.
+	"adopt.start": heldNone, "adopt.go_back": heldNone, "adopt.close": heldNone, "jobs.run_adopt": heldNone,
+
 	// The server, the panel, accounts and settings: no app.
 	"access.confirm": heldNone, "access.disable": heldNone, "access.set": heldNone, "access.set_hooks": heldNone,
 	"acme.set": heldNone, "attention.dismiss": heldNone,

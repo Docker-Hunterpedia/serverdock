@@ -626,9 +626,27 @@ func (s *Scheduler) record(ctx context.Context, j Job, runErr, cause error) {
 	cancelled := errors.As(cause, &cc)
 	// A failed write is tried once more. If it fails again the row stays
 	// "running" and the next boot's pass resolves it (plan 0004, Reconciler).
+	// The end of an adoption's job starts the way back, or says that it wants a person, so
+	// it is tried until it is written (plan 0044, SHOULD 4) or the server stops.
 	try := func(f func() error) error {
-		if err := f(); err != nil {
-			return f()
+		err := f()
+		if err != nil {
+			err = f()
+		}
+		if j.Kind != KindAdopt && j.Kind != KindAdoptReturn {
+			return err
+		}
+		for wait := 100 * time.Millisecond; err != nil; wait = min(2*wait, 30*time.Second) {
+			s.cfg.Log.Error("jobs: the end of an adoption's job cannot be written; trying again", "job", j.ID, "err", err.Error())
+			select {
+			case <-s.stopped:
+				return err // the next start sees a job that is still running
+			case <-time.After(wait):
+			}
+			again, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			ctx = again
+			err = f()
+			cancel()
 		}
 		return nil
 	}
@@ -666,9 +684,18 @@ func (s *Scheduler) record(ctx context.Context, j Job, runErr, cause error) {
 		s.cfg.Log.Error("jobs: record result (the boot pass will resolve it)", "job", j.ID, "err", err)
 	}
 	// The end of an adoption's job may have sent it back and flagged a running deploy.
+	// A write that was tried again left ctx behind it cancelled: this needs its own.
 	if j.Kind == KindAdopt {
-		s.cancelFlagged(ctx)
+		fresh, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		s.cancelFlagged(fresh)
 	}
+}
+
+// CancelFlagged is for who called the package's ReturnTx in a transaction of its own.
+func (s *Scheduler) CancelFlagged(ctx context.Context) {
+	s.cancelFlagged(ctx)
+	s.Notify()
 }
 
 // cancelFlagged closes the context of every running job whose cancel was written by the

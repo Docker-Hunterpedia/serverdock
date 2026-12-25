@@ -403,14 +403,11 @@ func (d *svcDeps) filesSet(ctx context.Context, c actions.Call, in FilesSetIn) (
 		if err != nil {
 			return err
 		}
-		if err := policy.ValidateFileSet(configFiles(next)); err != nil {
-			return actions.InvalidInput("%v", err)
-		}
 		mounts, err := loadMounts(ctx, tx, st.id)
 		if err != nil {
 			return err
 		}
-		if err := checkFileMounts(next, mounts); err != nil {
+		if err := CheckFiles(configFiles(next), mounts); err != nil {
 			return actions.InvalidInput("%v", err)
 		}
 		point := func(id any) error {
@@ -498,6 +495,23 @@ func resolveKeptFiles(files []FileIn, cur []fileDocItem) ([]fileDocItem, error) 
 	}
 	slices.SortFunc(out, func(a, b fileDocItem) int { return strings.Compare(a.Path, b.Path) })
 	return out, nil
+}
+
+// CheckFiles is every rule that a service's config files are held to beside each one's own
+// input: files.set, a deploy, and an adoption's dry run and start run this one function, so a
+// rule added here holds in all of them. mounts are the service's final ones.
+func CheckFiles(files []policy.ConfigFile, mounts []SnapMount) error {
+	if err := policy.ValidateFileSet(files); err != nil {
+		return err
+	}
+	for _, f := range files {
+		for _, m := range mounts {
+			if err := policy.CheckFileMount(f.Path, m.Target); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // checkFileMounts refuses files that are inside or above one of the mounts.
@@ -627,7 +641,7 @@ func (rn *run) loadFiles(ctx context.Context) ([]FileMount, *failure) {
 	if err != nil {
 		return nil, &failure{code: CodeFilesUnreadable, msg: "the config files cannot be read right now (the master key or the stored version)"}
 	}
-	if err := errors.Join(policy.ValidateFileSet(configFiles(doc)), checkFileMounts(doc, rn.snap.Mounts)); err != nil {
+	if err := CheckFiles(configFiles(doc), rn.snap.Mounts); err != nil {
 		return nil, &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
 	}
 	files := make([]FileMount, len(doc))

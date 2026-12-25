@@ -4,6 +4,11 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Adopting apps that already run (plan 0044)
+- **ServerDock can take over containers that already run on this server:** a dry run says what becomes what, what is refused and what is left out; then it stops them, copies their data into new volumes and makes a project of them. The old containers and their data are kept, and you can go back. Published ports are not carried over: nobody outside reaches the new app until you add a domain or a public port. [Guide](docs/guides/adopting.md).
+- **In the panel** (Docker, then Adopt running containers) an administrator checks, answers the questions, adopts, follows it and goes back. `serverdock app adopt list` and `status` show the same states with an admin token.
+- **Before you go back to an older ServerDock:** go back first on open adoptions; for finished ones back up the volumes first.
+
 ### Security
 - **Signing out, removing a person or revoking a token now also stops requests that were already open.** The session or token was checked when a request began, and the client decided how long the rest took to arrive: a request opened before and finished after still ran its action once. It is now checked again when the whole request is there, and a request must arrive within 30 seconds.
 - **Clients that are not signed in can no longer fill the panel's memory** or its connections by opening many requests and never finishing them. One address may send 16 at once, and 4 large webhook deliveries; the rest of a request that is refused is waited for one second. Also: a sign-in that was being checked while the password was changed starts no second step, and one opened just before an update waits for the update.

@@ -51,7 +51,10 @@
 // Raised to 519 KB for Phase 2's app shapes and sources (plans 0043 and 0044): web and worker processes, static sites, ports,
 // database access, serverdock.toml, Compose files and app templates. Measured 514.0 KB on the merged build, first load 44.8 KB;
 // the ceiling is that plus 5 KB. The maintainer approved raising the size limits for Phase 2 in writing (2026-12-23).
-export const BUDGET = 519_000;
+//
+// Raised to 529 KB for plan 0044 D6 (adopting containers), as ADR 0042 sets it (the measured total plus at most 5 KB):
+// 525.2 KB measured, first load 44.9 KB.
+export const BUDGET = 529_000;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -235,7 +238,10 @@ export const JS_TRACKS = {
 	// Plan 0044 E (app templates: the catalog, the install page, the first-account steps, updates): measured +11.1 KB
 	// (502.9 -> 514.0 KB). Lazy route chunks. Then what the reviews asked for (a login that must be added later, a password
 	// check that has no answer yet, on three pages): measured +0.7 KB (514.0 -> 514.7 KB).
-	appTemplates: 11_900
+	appTemplates: 11_900,
+	// Plan 0044 D6 (adopting running containers: finding them, the dry run with its questions, the progress page): measured
+	// +9.8 KB (515.0 -> 524.8 KB), and 0.4 KB for what the review asked (525.2 KB). Two route chunks, opened rarely; the first load grows by 0.1 KB.
+	adoptScreens: 10_200
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

@@ -336,9 +336,13 @@ func (s *Store) EnqueueDeploy(ctx context.Context, n NewDeploy) (Enqueued, error
 		payload, _ := json.Marshal(struct {
 			Deploy int64 `json:"deploy"`
 		}{out.DeployID})
+		attempts := DeployAttempts
+		if n.Adoption != 0 {
+			attempts = 1 // the adoption waits for its end, and the old app is down meanwhile
+		}
 		out.JobID, err = insertJob(ctx, tx, NewJob{
 			Kind: KindDeploy, LockKey: lock, Actor: n.Actor, Confirm: n.Confirm, Payload: payload, adoption: n.Adoption,
-			MaxAttempts: DeployAttempts, TimeoutS: timeoutS,
+			MaxAttempts: attempts, TimeoutS: timeoutS,
 		}, now)
 		if err != nil {
 			return err
