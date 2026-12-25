@@ -23,7 +23,7 @@ export function mark(info: ConfigFile | undefined, key: string): string {
 	const where = info?.git ? `edit ${info.read_at} in the repository and build again` : 'edit serverdock.toml in what you upload and upload again';
 	const now = value ? `The live version uses ${value}, from ${from}.` : `The live version takes this from ${from}.`;
 	if (live.lowered?.some((l) => l.key === key)) return ` ${now} The file asks for more, so the saved value is used.`;
-	if (/(memory|cpus|replicas|health\.timeout|deploy\.before|deploy\.after)$/.test(key)) return ` ${now} The smaller of the two is used. To raise it, ${where}.`;
+	if (/(memory|cpus|replicas|health\.timeout)$/.test(key)) return ` ${now} The smaller of the two is used. To raise it, ${where}.`;
 	return ` ${now} To change it, ${where}.`;
 }
 

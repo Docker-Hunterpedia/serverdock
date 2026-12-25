@@ -71,7 +71,7 @@ test('the marks on the health check, a worker, the commands around a deploy, the
 	await expectNoAxeViolations(page, 'settings with every mark');
 
 	await page.goto(`${server.baseURL}/services/shop/web/jobs`);
-	await expect(page.getByLabel('Before the new version goes live', { exact: true })).toHaveAccessibleDescription(/takes this from serverdock\.toml in 3f2a91c/);
+	await expect(page.getByLabel('Before the new version goes live', { exact: true })).toHaveAccessibleDescription(/takes this from serverdock\.toml in 3f2a91c\. To change it, edit ops\/app\.toml in the repository and build again\./);
 	await expect(page.getByLabel('After the new version is live', { exact: true })).toHaveAccessibleDescription(/in 3f2a91c names this, and the live version does not use it: a rollback runs no command around a deploy\./);
 
 	await page.goto(`${server.baseURL}/services/shop/web/builds`);

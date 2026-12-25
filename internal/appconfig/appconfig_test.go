@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os"
 	"reflect"
 	"runtime"
 	"runtime/debug"
@@ -413,4 +414,44 @@ func TestABadReferenceDoesNotQuoteTheFile(t *testing.T) {
 	if _, err := Read([]byte("version = 1\n[deploy]\nbefore = { command = [\"sh\", \"-c\", \"echo $(date -u)\"] }\n"), Options{}); err != nil {
 		t.Error(err)
 	}
+}
+
+// testdata/stored-v1*.toml use every key of version 1, at the edges of what is allowed. A
+// stored file is read again at each redeploy and scheduled job, so it has to stay readable.
+// Never edit those files: change the rule so that it holds for new files only.
+func TestAStoredFileOfVersion1StaysReadable(t *testing.T) {
+	read := func(name string) File {
+		t.Helper()
+		data, err := os.ReadFile("testdata/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := Read(data, Options{Stored: true})
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		return f
+	}
+	f, site := read("stored-v1.toml"), read("stored-v1-static.toml")
+	if site.Static == nil || site.Static.SPA == nil {
+		t.Fatalf("%+v", site)
+	}
+	f.Static = site.Static
+	// A key that File gains has to be added to the files.
+	var unset func(path string, v reflect.Value)
+	unset = func(path string, v reflect.Value) {
+		if v.Kind() == reflect.Struct {
+			for i := range v.NumField() {
+				unset(path+"."+v.Type().Field(i).Name, v.Field(i))
+			}
+			return
+		}
+		if v.IsZero() {
+			t.Errorf("%s is not set by the files", path)
+		}
+		if v.Kind() == reflect.Pointer && v.Elem().Kind() == reflect.Struct {
+			unset(path, v.Elem())
+		}
+	}
+	unset("File", reflect.ValueOf(f))
 }
