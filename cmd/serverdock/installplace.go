@@ -204,6 +204,9 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 	}
 	// The Go side removes the staging directory when it finishes, on every way out (SEC L7).
 	defer e.removeStage(o.Stage)
+	if refusedInHostShell(e.Out, e.p("/proc"), "install") {
+		return 1
+	}
 	if o.Data != "" && o.Data != instData {
 		e.say("serverdock install: the service always uses %s; --data cannot name another directory. Nothing was changed.", instData)
 		return 2
@@ -479,7 +482,12 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 			return e.writeSystemFile(instUnit, []byte(unitText(group)), 0o644)
 		}},
 		{"wrapper", func() error { return e.writeSystemFile(instWrapper, []byte(wrapperScript), 0o755) }},
-		{"host-units", func() error { return e.placeHostUnits(u, o) }},
+		{"host-units", func() error {
+			if err := e.refreshHostShellUnits(); err != nil {
+				return err
+			}
+			return e.placeHostUnits(u, o)
+		}},
 		{"apparmor", func() error { return e.ensureBuildKitProfile(ctx) }},
 		{"floor", func() error { return e.writeFloor(st, o, m) }},
 	}

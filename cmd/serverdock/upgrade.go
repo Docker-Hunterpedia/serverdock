@@ -294,6 +294,9 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 		e.say("serverdock upgrade: it must run as root. Run: sudo serverdock upgrade. Nothing was changed.")
 		return 1
 	}
+	if refusedInHostShell(e.Out, e.p("/proc"), "upgrade") {
+		return 1
+	}
 	base, err := validateBaseURL(o.BaseURL)
 	if err != nil {
 		e.say("serverdock upgrade: %v. Nothing was changed.", err)

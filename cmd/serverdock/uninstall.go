@@ -110,6 +110,7 @@ func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) 
 type uninstallPlan struct {
 	Unit      bool     // our unit file
 	HostUnits bool     // our server update units or the opt-out marker (plan 0030 D6)
+	HostShell bool     // the server shell's permission file or units (plan 0047 B)
 	DropIns   bool     // left alone, only named
 	Bin       []string // names in DATA/bin to remove
 	Wrapper   bool
@@ -123,7 +124,7 @@ type uninstallPlan struct {
 }
 
 func (p uninstallPlan) empty() bool {
-	return !p.Unit && !p.HostUnits && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User && len(p.Tunnel) == 0
+	return !p.Unit && !p.HostUnits && !p.HostShell && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User && len(p.Tunnel) == 0
 }
 
 var (
@@ -192,6 +193,8 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 	if e.hostMarker() {
 		p.HostUnits = true
 	}
+	conf, _, _ := lstatKind(e.p(hostShellConf))
+	p.HostShell = conf != "" || e.ourShellUnits()
 	p.Wrapper = e.ourWrapper()
 	p.AppArmor = e.ourAppArmorProfile()
 	ck, _, _ := lstatKind(e.p(instCLI))
@@ -225,6 +228,9 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 	}
 	if p.HostUnits {
 		e.say("  - the server update units (serverdock-host-update-*): their path units are stopped and disabled, the six unit files and %s are removed", checks.HostUpdatesOffMarker)
+	}
+	if p.HostShell {
+		e.say("  - the shell on the server: it is turned off, open shells end, and its two units are removed")
 	}
 	if len(p.Bin) > 0 && !p.Data {
 		e.say("  - the program and its signed manifests in %s/bin (%s)", instData, strings.Join(p.Bin, ", "))
@@ -359,6 +365,9 @@ func safeWord(s string) string {
 func runUninstall(ctx context.Context, e *installEnv, o uninstallOpts) int {
 	if e.EUID != e.RootUID {
 		e.say("serverdock uninstall: it must run as root. Run: sudo serverdock uninstall. Nothing was changed.")
+		return 1
+	}
+	if !o.DryRun && refusedInHostShell(e.Out, e.p("/proc"), "uninstall") {
 		return 1
 	}
 	if !o.DryRun { // a dry run reads only
@@ -636,6 +645,10 @@ func (e *installEnv) uninstallSteps(ctx context.Context, st hostState, p uninsta
 			}},
 			step{name: "unit", fn: func() error { return removeIfExists(e.p(instUnit)) }},
 		)
+	}
+	if p.HostShell {
+		// Before the wrapper goes: an open shell ends with it.
+		steps = append(steps, step{name: "host-shell", fn: func() error { return e.hostShellOff(ctx) }})
 	}
 	if p.HostUnits {
 		steps = append(steps, step{name: "host-units", fn: func() error {

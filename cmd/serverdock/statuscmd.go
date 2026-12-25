@@ -319,6 +319,9 @@ func serviceMain(name string, args []string, stdout, stderr io.Writer, do func(c
 		fmt.Fprintf(stderr, "serverdock %s: this changes the system service, so it needs root. Run: sudo serverdock %s\n", name, name)
 		return 1
 	}
+	if name == "stop" && refusedInHostShell(stderr, "/proc", name) {
+		return 1
+	}
 	env, closeDocker := serviceEnv("/var/lib/serverdock")
 	defer closeDocker()
 	ctx, stop := signalContext()
