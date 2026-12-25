@@ -66,6 +66,7 @@
 // Raised to 543.5 KB for "What changes in the Compose file" (JS_TRACKS.composeChanges): measured 543.1 KB, 3.3 KB more.
 // Set to 549.5 KB with 45-C4 and the screens of 45-F in one build: measured 544.9 KB, the ceiling is that plus 4.6 KB (a multiple of 500), never above
 // 620 KB (ADR 0042 point 1; maintainer approved size raises for Phase 2 on 2026-12-24).
+// Plan 0044 D6 (adopting containers) merged in: see JS_TRACKS.adoptScreens.
 export const BUDGET = 549_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.

@@ -193,12 +193,35 @@ func (s *Store) RevokeUserSessions(ctx context.Context, userID int64) (int64, er
 // keeps at most 5 pending rows per user (oldest deleted), so a stream of
 // password-only attempts cannot grow the table.
 func (s *Store) CreatePending(ctx context.Context, userID int64, ipKey string) (string, error) {
+	return s.createPending(ctx, userID, "", ipKey)
+}
+
+// CreatePendingFor starts the second step for the user as read before the password was
+// checked. When the password was changed or reset in between it is ErrPendingInvalid: the
+// change removed the waiting sign-ins, and this one would have come after it.
+func (s *Store) CreatePendingFor(ctx context.Context, u UserRecord, ipKey string) (string, error) {
+	if u.PasswordHash == "" {
+		return "", ErrPendingInvalid
+	}
+	return s.createPending(ctx, u.ID, u.PasswordHash, ipKey)
+}
+
+func (s *Store) createPending(ctx context.Context, userID int64, checked, ipKey string) (string, error) {
 	secret, idHash, err := newSecret()
 	if err != nil {
 		return "", err
 	}
 	now := s.now().Unix()
 	err = s.write(ctx, func(tx *sql.Tx) error {
+		if checked != "" {
+			var same bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND password_hash = ?)`, userID, checked).Scan(&same); err != nil {
+				return err
+			}
+			if !same {
+				return ErrPendingInvalid
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM auth_pending WHERE rowid IN (SELECT rowid FROM auth_pending WHERE expires_at <= ? LIMIT ?)`, now, pruneBatch); err != nil {
 			return err
 		}

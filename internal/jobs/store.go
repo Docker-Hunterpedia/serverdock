@@ -369,9 +369,13 @@ func (s *Store) enqueueDeployTx(ctx context.Context, tx *sql.Tx, n NewDeploy) (E
 		Deploy int64 `json:"deploy"`
 		*PreviewStep
 	}{out.DeployID, n.preview})
+	attempts := DeployAttempts
+	if n.Adoption != 0 {
+		attempts = 1 // the adoption waits for its end, and the old app is down meanwhile
+	}
 	out.JobID, err = insertJob(ctx, tx, NewJob{
 		Kind: KindDeploy, LockKey: lock, Actor: n.Actor, Confirm: n.Confirm, Payload: payload, adoption: n.Adoption,
-		MaxAttempts: DeployAttempts, TimeoutS: timeoutS, low: n.preview != nil,
+		MaxAttempts: attempts, TimeoutS: timeoutS, low: n.preview != nil,
 	}, now)
 	if err != nil {
 		return out, err

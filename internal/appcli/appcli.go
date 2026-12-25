@@ -54,8 +54,12 @@ const usageText = `usage: serverdock app <command>
   logs APP [--tail N] [--grep PATTERN]             its newest output
   run APP [--timeout 1h] -- COMMAND [ARG...]       run a command once in its live version
   jobs APP                                         its scheduled jobs
+  adopt list                                       apps taken over from containers that already ran (admin token)
+  adopt status PROJECT                             one of them (admin token); exit 0 adopted or closed by a
+                                                   person, 1 not, 125 still working
   call ACTION [JSON | -]                           any action of the API
 
+Adopting, going back and finishing are done in the panel: they need a signed-in session.
 To send the folder you are in to an app, see: serverdock up --help
 
 APP is PROJECT/NAME. deploy, redeploy, rollback and promote wait for the end; --no-wait returns at once.
@@ -139,7 +143,7 @@ func (c *cli) run(args []string) int {
 	}
 	cmds := map[string]func(context.Context, []string) error{
 		"login": c.login, "logout": c.logout, "list": c.list, "info": c.info, "deploy": c.deploy, "redeploy": c.redeploy, "rollback": c.rollback,
-		"restart": c.restart, "envs": c.envs, "promote": c.promote, "logs": c.logs, "run": c.command, "jobs": c.jobs, "call": c.call,
+		"restart": c.restart, "envs": c.envs, "promote": c.promote, "logs": c.logs, "run": c.command, "jobs": c.jobs, "call": c.call, "adopt": c.adopt,
 	}
 	switch args[0] {
 	case "help", "-h", "--help":

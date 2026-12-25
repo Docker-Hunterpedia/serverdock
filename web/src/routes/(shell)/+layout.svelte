@@ -100,7 +100,7 @@
 			{ href: '/changes', label: 'Change requests', icon: 'key' }
 		] },
 		{ id: 'g-infra', title: 'Infrastructure', items: [
-			{ href: '/docker', label: 'Docker', icon: 'docker' },
+			{ href: '/docker', label: 'Docker', icon: 'docker', also: ['/adopt'] },
 			{ href: '/shield', label: 'ShieldDock', icon: 'shield' },
 			{ href: '/servers', label: 'Servers', icon: 'servers', also: ['/settings/servers'] }
 		] },
