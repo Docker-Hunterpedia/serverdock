@@ -40,7 +40,7 @@ func inContainer(command string) func(*testing.T, string, string) string {
 func TestIntegrationPreviewDatabaseCopy(t *testing.T) {
 	previewCopy(t, "sd-pv-seed", "211", cutKill, []seedDB{
 		{name: "pg", engine: "postgres", passVar: "POSTGRES_PASSWORD",
-			run:  inContainer(`psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"`),
+			run: inContainer(`psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"`),
 			fill: `CREATE TABLE items(i int); INSERT INTO items SELECT generate_series(1, 1000);
 				CREATE ROLE reporting; GRANT SELECT ON items TO reporting;`, after: `INSERT INTO items VALUES (-1);`,
 			count: `SELECT COUNT(*), SUM(i) FROM items;`, want: "1000|500500", original: "1001|500499",

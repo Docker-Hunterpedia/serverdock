@@ -50,6 +50,9 @@ type Previews struct {
 	CopyData func(ctx context.Context, source, target, backup int64, begin func() error) error
 	// Routes sends a server's routes after a login changed; nil is Kit.SendRoutes.
 	Routes func(ctx context.Context, service int64) error
+	// ReadFile reads one file of a commit (deploy.BuildEngine); nil: a preview from a
+	// Compose file fails.
+	ReadFile func(ctx context.Context, in deploy.PreviewRead) (data []byte, found bool, err error)
 	// HostMemory is the memory of the panel's machine in bytes, 0 or nil when unknown.
 	HostMemory func() int64
 	// Images is this server's Docker, for the built images of previews (images.go).
@@ -491,6 +494,9 @@ func (s *settling) apply(want string) (bool, error) {
 
 // writeProject makes or changes the project inside apply's savepoint.
 func (s *settling) writeProject(want string) error {
+	if s.compose != "" {
+		return actions.Conflict("the Compose file was read, and previews cannot be made from it yet: empty the Compose path in the preview settings")
+	}
 	if yes, err := FromTemplate(s.ctx, s.tx, s.base); err != nil {
 		return err
 	} else if yes {
@@ -613,18 +619,13 @@ func (s *settling) source(b baseService, id int64) error {
 		branch := s.headRef
 		if s.fork {
 			branch = "pull-request" // a fork's branch name is a stranger's: its ref is by number
-		} else if build.ValidBranch(branch) != nil {
-			return actions.Conflict("the branch's name cannot be used")
 		}
 		// The build fetches the commit from this ref of the project's own repository.
-		ref := "refs/heads/" + branch
-		if s.fork {
-			ref = fmt.Sprintf("refs/pull/%d/head", s.number)
-			if strings.HasPrefix(s.provider(), "gitlab") {
-				ref = fmt.Sprintf("refs/merge-requests/%d/head", s.number)
-			}
+		ref, err := pullRef(s.fork, s.provider(), s.headRef, s.number)
+		if err != nil {
+			return actions.Conflict("%v", err)
 		}
-		_, err := s.tx.ExecContext(s.ctx, `UPDATE git_sources SET branch = ?, pinned_ref = ?, auto_deploy = 0, status_provider = NULL, status_credential_id = NULL,
+		_, err = s.tx.ExecContext(s.ctx, `UPDATE git_sources SET branch = ?, pinned_ref = ?, auto_deploy = 0, status_provider = NULL, status_credential_id = NULL,
 			credential_id = CASE WHEN ?3 = 1 THEN NULL WHEN kind = 'git' THEN COALESCE((SELECT credential_id FROM preview_settings WHERE project_id = ?4), credential_id) END
 			WHERE service_id = ?5`, branch, ref, s.fork, s.baseID, id)
 		return err
@@ -637,6 +638,20 @@ func (s *settling) source(b baseService, id int64) error {
 	}
 	_, err := s.tx.ExecContext(s.ctx, `DELETE FROM git_sources WHERE service_id = ?`, id)
 	return err
+}
+
+// pullRef is the ref of the project's own repository a pull request's commit is fetched
+// from.
+func pullRef(fork bool, provider, headRef string, number int) (string, error) {
+	switch {
+	case !fork && build.ValidBranch(headRef) != nil:
+		return "", errors.New("the branch's name cannot be used")
+	case !fork:
+		return "refs/heads/" + headRef, nil
+	case strings.HasPrefix(provider, "gitlab"):
+		return fmt.Sprintf("refs/merge-requests/%d/head", number), nil
+	}
+	return fmt.Sprintf("refs/pull/%d/head", number), nil
 }
 
 func (s *settling) provider() (p string) {
@@ -1066,8 +1081,8 @@ func (s *settling) step(kind, want, what string) error {
 		return err
 	case state == jobs.StateFailed && text == interruptedText && s.again():
 	default:
-		if kind == jobs.KindPreviewSeed && text != "" && text != interruptedText {
-			return s.set("failed", what+" failed: "+text) // the copy's own sentences (seed.go)
+		if text != "" && text != interruptedText {
+			return s.set("failed", what+" failed: "+text) // the jobs' own sentences (read.go, seed.go)
 		}
 		return s.set("failed", what+" failed")
 	}
