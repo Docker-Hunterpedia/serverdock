@@ -19,7 +19,7 @@
 **Consequences.**
 
 - Known values and their usual encodings are removed. **An app can still print something ServerDock cannot recognise:** its own generated passwords, a secret shorter than 8 bytes inside a file or a URL, another encoding, personal data. Switch this on only for projects whose logs the AI company may read. The dialog and the docs promise no more than this.
-- Until step D3 marks and limits such requests, one token cannot both read logs and ask for changes.
+- One token may read logs and ask for changes. Its requests carry a mark for the person who decides, and it cannot ask to delete a service or to deploy an image it names (`Propose`).
 - A kept deploy log made from a full tail begins at its second line.
 - A line of output is data from strangers. The answer says so; what the client then does on its own computer is out of our hands.
 - An enrolled server needs an agent with `logs/1` to read about a past time.

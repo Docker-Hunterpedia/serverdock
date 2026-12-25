@@ -593,3 +593,34 @@ func TestTheConfigFileSwitchMakesARequestStale(t *testing.T) {
 		}
 	}
 }
+
+// A token that reads logs may ask, but for no delete and for no image of its own, and the
+// person who decides is told what it reads.
+func TestATokenThatReadsLogsMayNotNameAnImageOrDelete(t *testing.T) {
+	r := newRig(t)
+	plain := r.shown(r.ask("services.restart", m{"service": "shop/web"}))
+	if plain.ReadsLogs {
+		t.Errorf("a token without the switch: %+v", plain)
+	}
+	r.exec(`UPDATE api_tokens SET can_read_logs = 1 WHERE id = ?`, asker)
+	for name, c := range map[string]struct {
+		action string
+		in     m
+	}{
+		"a delete":                 {"services.delete", m{"service": "shop/web"}},
+		"an image":                 {"services.deploy", m{"service": "shop/web", "image_ref": "nginx:2"}},
+		"an image in another case": {"services.deploy", m{"service": "shop/web", "IMAGE_REF": "nginx:2"}},
+		"the same image":           {"services.deploy", m{"service": "shop/web", "image_ref": "nginx:1"}},
+	} {
+		if out, err := r.propose(asker, c.action, c.in); err == nil || out.Request != 0 {
+			t.Errorf("%s: %+v %v", name, out, err)
+		}
+	}
+	if n := r.count(`SELECT COUNT(*) FROM change_requests`); n != 1 {
+		t.Errorf("%d requests are stored", n)
+	}
+	q := r.shown(r.ask("services.deploy", m{"service": "shop/web"}))
+	if !q.ReadsLogs {
+		t.Errorf("the mark is missing: %+v", q)
+	}
+}

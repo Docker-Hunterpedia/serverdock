@@ -4220,6 +4220,10 @@
                     "null"
                   ]
                 },
+                "reads_logs": {
+                  "description": "the token that asked may also read logs, which strangers can write to",
+                  "type": "boolean"
+                },
                 "reason": {
                   "description": "text from the AI client, not checked by anyone",
                   "type": "string"

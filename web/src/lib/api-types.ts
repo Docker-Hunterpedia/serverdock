@@ -6339,6 +6339,8 @@ export interface components {
                     state?: string;
                     title: string;
                 } | null;
+                /** @description the token that asked may also read logs, which strangers can write to */
+                reads_logs?: boolean;
                 /** @description text from the AI client, not checked by anyone */
                 reason: string;
                 result?: string;
