@@ -767,3 +767,20 @@ func TestJobLimitsAndUploadToAnotherServer(t *testing.T) {
 		t.Fatalf("%d %d", limit("here"), limit("there"))
 	}
 }
+
+// From create to a queued upload build for an app in a project on another server.
+func TestAnAppForSentFoldersOnAnotherServer(t *testing.T) {
+	u := newUploadRig(t)
+	onServer(t, u.buildRig, "box")
+	u.e.svc.Gate = gateFunc(func() error { return nil })
+	must[ServiceChangeOut](u.svcRig, "services.create", m{"project": "p", "name": "laptop", "upload": true, "container_port": 80})
+	id, sum := u.send(adminTok, "p/laptop")
+	q, err := callAs[BuildStartOut](u.svcRig, adminTok, "builds.start_upload", m{"service": "p/laptop", "upload": id, "sha256": sum})
+	if err != nil || q.Status != "queued" || u.builds() != 1 {
+		t.Fatalf("%+v %v", q, err)
+	}
+	var s int
+	if err := u.st.R.QueryRow(`SELECT timeout_s FROM jobs WHERE id = ?`, q.Job).Scan(&s); err != nil || s != buildJobTimeout(build.Defaults(), true) {
+		t.Fatalf("%d %v", s, err)
+	}
+}
