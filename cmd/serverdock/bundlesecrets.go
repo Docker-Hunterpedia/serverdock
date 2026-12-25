@@ -100,6 +100,10 @@ func jsonStrings(pt []byte) ([]string, error) {
 			for _, x := range v {
 				walk(x)
 			}
+		case []any:
+			for _, x := range v {
+				walk(x)
+			}
 		}
 	}
 	walk(doc)

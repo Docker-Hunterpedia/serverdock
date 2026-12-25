@@ -150,7 +150,7 @@ func TestBundleLooksForEverySealedValue(t *testing.T) {
 	exec(`INSERT INTO push_keys(id, public_key, private_enc, created_at) VALUES (1, zeroblob(65), ?, 1)`, seal("push_keys/1/private_enc", "push-key-sentinel"))
 	exec(`INSERT INTO push_subscriptions(public_id, user_id, session_ref, endpoint_hash, sub_enc, provider, origin, label, created_at)
 		VALUES ('abcdefghijklmnopqrstuvwx', ?, 's', zeroblob(32), ?, 'google', 'o', 'phone', 1)`, user,
-		seal("push_subscriptions/abcdefghijklmnopqrstuvwx/sub_enc", `{"endpoint":"https://push.example/push-address-sentinel","keys":{"auth":"push-auth-sentinel"}}`))
+		seal("push_subscriptions/abcdefghijklmnopqrstuvwx/sub_enc", `{"endpoint":"https://push.example/push-address-sentinel","keys":{"auth":"push-auth-sentinel"},"more":["push-listed-sentinel"]}`))
 
 	vals, err := appSecretValues(a.data)
 	if err != nil {
@@ -159,7 +159,7 @@ func TestBundleLooksForEverySealedValue(t *testing.T) {
 	if slices.Contains(vals, "preview-plain-value") {
 		t.Error("a preview variable that is not secret is looked for")
 	}
-	for _, want := range []string{"reader-password-sentinel", "push-key-sentinel", "https://push.example/push-address-sentinel", "push-auth-sentinel", "preview-env-sentinel", "preview-hook-sentinel", "compose-file-sentinel", "TOKEN: compose-file-sentinel", "image-hook-sentinel", `context = "config-file-sentinel"`, "config-file-sentinel", "literal-item-sentinel", "table-item-sentinel", "stack-value-sentinel", "--key=stack-command-sentinel", "git-token-sentinel", "webhook-sentinel", "appkeysentinel0123456789", "app-hook-sentinel", "app-client-sentinel",
+	for _, want := range []string{"reader-password-sentinel", "push-key-sentinel", "https://push.example/push-address-sentinel", "push-auth-sentinel", "push-listed-sentinel", "preview-env-sentinel", "preview-hook-sentinel", "compose-file-sentinel", "TOKEN: compose-file-sentinel", "image-hook-sentinel", `context = "config-file-sentinel"`, "config-file-sentinel", "literal-item-sentinel", "table-item-sentinel", "stack-value-sentinel", "--key=stack-command-sentinel", "git-token-sentinel", "webhook-sentinel", "appkeysentinel0123456789", "app-hook-sentinel", "app-client-sentinel",
 		"old-s3-sentinel", "https://h.example/notify-url-sentinel", "notify-key-sentinel",
 		base64.StdEncoding.EncodeToString([]byte("mac-key-sentinel")), auth.TOTPSecret([]byte("totp-seed-sentinel"))} {
 		if !slices.Contains(vals, want) {
