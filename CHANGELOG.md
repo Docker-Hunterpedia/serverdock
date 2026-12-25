@@ -38,6 +38,17 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Migrations are safer.** Once the command before a deploy has started, a failed deploy is not tried again by itself, two such commands of one app never run at the same time, and `serverdock app rollback` prints a warning when a later version may have changed the database. [Guide](docs/guides/migrations.md).
 - **IPv6 for apps that call out,** off until you start ServerDock or an agent with `--app-ipv6=on`. Needs Docker 27 or later. [Guide](docs/guides/ipv6-for-apps.md).
 
+- **Public TCP and UDP ports** for what cannot use a domain, such as a game server, open to a list of addresses or to everyone. [Guide](docs/guides/public-ports.md).
+- **Database access from outside** over TLS, for a list of addresses, opened by an administrator with a fresh two-factor code. ServerDock first checks that a wrong password is refused. [Guide](docs/guides/public-ports.md#database-access-from-outside).
+- **Static sites** without a container: files from an image or a repository, served by the proxy and switched in one step. [Guide](docs/guides/static-sites.md).
+
+### Files, folders and templates (plan 0044)
+- **`serverdock.toml`** in your repository sets the port, command, health check, limits, deploy commands and variables of that version. Secrets go in by name only. [Guide](docs/guides/config-file.md).
+- **Applying a changed Compose file again** first compares it with the app, setting by setting, and asks when both changed. [Guide](docs/guides/first-deploy.md#applying-a-file-again).
+- **More Compose files work:** pasted `env_file`s, project folders as new volumes, commands written as one string, and more. What a file may hold is tested in CI and listed on [the support page](docs/compose-support.md).
+- **`serverdock up`** sends a folder from your computer, builds it on the server and deploys it. A new kind of token may upload to one app and nothing else. [Guide](docs/guides/cli.md#send-a-folder-from-your-computer-serverdock-up).
+- **App templates:** Actual, Gitea, listmonk, ntfy, Umami, Uptime Kuma, Vaultwarden and WordPress, with pinned images. ServerDock helps you to make the first account before anyone else can. [Guide](docs/guides/templates.md).
+
 ### Cloudflare DNS, wildcards and tunnel (plan 0041)
 Not yet tried against a real Cloudflare account.
 - **Add a Cloudflare zone** with a token limited to it, stored encrypted. ServerDock creates, fixes and removes the records of your domains, and only the ones it made. After a restore nothing changes at Cloudflare until you confirm the machine. [Guide](docs/guides/dns-cloudflare.md).

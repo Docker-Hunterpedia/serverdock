@@ -80,7 +80,7 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [x] Cron jobs, pre/post-deploy commands ([plan 0037](plans/0037-daily-app-features.md))
 - [ ] Move/copy app between servers
 - [ ] Web terminal (container; host shell behind 2FA + hostname confirmation)
-- [ ] Template catalog with CI-tested templates
+- [ ] Template catalog with CI-tested templates — **built** ([plan 0044](plans/0044-config-file-adopt-up-and-templates.md) E, [guide](guides/templates.md)): eight templates, installed, checked and updated in CI on amd64 and arm64. Open: the first green run of the `templates` workflow, and the screen-reader pass
 - [x] Automated restore tests of database backups ([plan 0038](plans/0038-operator-tools.md))
 - [ ] Volume backups — **built for apps on the panel's server** ([plan 0042](plans/0042-volume-backups-and-databases.md), [guide](guides/volume-backups.md)). Open: volumes on enrolled servers, a run against a real S3 service, and the screen-reader pass
 - [x] Redirects, basic auth, maintenance mode ([plan 0037](plans/0037-daily-app-features.md))
@@ -95,23 +95,23 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [x] More notification channels: Discord, Slack, ntfy, Gotify, Pushover; alerts of a project to its own channels ([plan 0038](plans/0038-operator-tools.md); passkeys moved to Phase 1, M4b)
 - [ ] Docker resources view per server: containers, images, volumes, networks (incl. unmanaged), prune with preview
 - [x] Web + worker processes from one repo; replicas on one server ([plan 0043](plans/0043-app-shapes.md) A, [guide](guides/workers-and-copies.md)). Open: the screen-reader pass
-- [ ] Deploy from a local folder (`serverdock up`)
+- [x] Deploy from a local folder: `serverdock up`, with a token for one app ([plan 0044](plans/0044-config-file-adopt-up-and-templates.md) C, [guide](guides/cli.md#send-a-folder-from-your-computer-serverdock-up))
 - [x] Cloudflare Tunnel for servers with no public IP ([plan 0041](plans/0041-dns-provider-wildcards-and-tunnel.md), [guide](guides/cloudflare-tunnel.md)). Open: a run against a real Cloudflare account, measuring the memory of `cloudflared`, and the screen-reader pass
-- [ ] MongoDB and ClickHouse
+- [x] MongoDB and ClickHouse ([plan 0042](plans/0042-volume-backups-and-databases.md), [guide](guides/databases.md)). Open: the screen-reader pass
 - [x] App auto-update policies for registry images (patch or minor, a window, backup first, through the health gate + rollback; [plan 0021](plans/0021-auto-update-policies.md), [ADR 0024](decisions/0024-unattended-app-updates.md)); templates and floating tags (`follow`) are not built
 - [x] Minimal multi-user (admin + member): invitations by one-time link, roles, sign-out and removal ([plan 0039](plans/0039-environments-and-members.md), [guide](guides/people.md)). The screen-reader pass for its screens is open
 - [x] Import `.env` ([plan 0037](plans/0037-daily-app-features.md))
 - [x] Config files: edited in the panel, encrypted, in place before the app starts ([plan 0038](plans/0038-operator-tools.md))
-- [ ] Per-repo `serverdock.toml`; adopt existing Compose stacks/containers
+- [ ] Per-repo `serverdock.toml`; adopt existing Compose stacks/containers — **the file is built** ([plan 0044](plans/0044-config-file-adopt-up-and-templates.md) A, [guide](guides/config-file.md)). Open: adopting what already runs
 - [x] One-off run commands: `serverdock app run` ([plan 0038](plans/0038-operator-tools.md))
-- [ ] Release phase semantics for migrations — **built** ([plan 0043](plans/0043-app-shapes.md) B, [guide](guides/migrations.md)): never tried again by itself once started, never two at once for one app, a warning printed by `serverdock app rollback`. Open: the warning in the panel, before the rollback
-- [ ] Static sites served by Caddy; TCP/UDP exposure; external DB access with TLS + IP allowlist
+- [ ] Release phase semantics for migrations — **built** ([plan 0043](plans/0043-app-shapes.md) B, [guide](guides/migrations.md)): never tried again by itself once started, never two at once for one app, a warning before a rollback, in the panel and from `serverdock app rollback`
+- [x] Static sites served by the proxy ([guide](guides/static-sites.md)); TCP/UDP exposure and external DB access with TLS + IP allowlist ([guide](guides/public-ports.md)); all [plan 0043](plans/0043-app-shapes.md). Open: the screen-reader pass
 - [x] Promote a version to another service; clone a project ([plan 0038](plans/0038-operator-tools.md))
 - [ ] Preview lifecycle (auto-delete, cap, DB seed, fork approval)
 - [ ] DB major-version upgrade; optional PgBouncer; backups to local disk / SFTP — **the pooler and the backup targets are built** ([plan 0042](plans/0042-volume-backups-and-databases.md), [pooler](guides/databases.md#connection-pooler-for-postgres), [targets](guides/volume-backups.md#where-the-copies-go)); the upgrade is built too ([guide](guides/database-upgrades.md)). Open: the screen-reader pass
 - [ ] Build for target architecture (arm64); templates tested on arm64
 - [ ] **M10d (implemented, [plan 0033](plans/0033-m10d-certificate-renewal.md), screen-reader pass open): agent certificate renewal and master key re-key** (`admin rekey-master`); the closing security and systems reviews are done, and renewal and `admin rekey-master --resume` are tested with the real program ([evidence](security-evidence.md)); the internal CA for private names is **deferred** to a later Phase 2 plan (plan 0033 D9). Per-project alert routing is built ([plan 0038](plans/0038-operator-tools.md)) *(BYO TLS certificates per domain moved to Phase 1 M4a, 2026-12-01)*
-- [ ] Compose conformance test suite
+- [x] Compose conformance test suite: every key of the specification, and a real run beside Docker Compose ([plan 0044](plans/0044-config-file-adopt-up-and-templates.md) B, [what a file may hold](compose-support.md))
 
 Big features added by the maintainer on 2026-12-11 ("record all the features for phase 2, the big ones only; the small ones we ship before the first release"). Details in [features.md §14](features.md#14-big-phase-2-features-maintainer-2026-12-11); each needs its own plan. The small items go into v0.1.0 through [plan 0026](plans/0026-small-pre-release-items.md).
 
