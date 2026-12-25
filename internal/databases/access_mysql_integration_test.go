@@ -162,7 +162,7 @@ func TestIntegrationMySQL(t *testing.T) {
 			}
 
 			through := net.JoinHostPort(gateway, strconv.Itoa(port))
-			startOfMySQL(t, through)
+			startOfMySQL(t, through, pw)
 			// A signed-in connection is idle for longer than the limit of its start.
 			for _, v := range []string{"TLSv1.2", "TLSv1.3"} {
 				out, err := docker(t, "run", "--rm", "--name", "sd-43d3-client", "-e", "MYSQL_PWD="+pw, "--entrypoint", "sh", image, "-c",
