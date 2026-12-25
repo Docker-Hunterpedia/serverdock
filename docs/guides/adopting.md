@@ -1,0 +1,21 @@
+# Adopting an app that already runs
+
+ServerDock can take over containers that already run on this server: it stops them, copies their data into new volumes and makes a project of them. The old containers and their data are kept, so you can go back.
+
+This version has no screen for it yet. The actions are `adopt.plan`, `adopt.start`, `adopt.go_back` and `adopt.close`; only a signed-in admin can run them.
+
+## Before you start
+
+- Run `adopt.plan`. It changes nothing and lists what would be taken over, what is refused and why, and what you have to confirm.
+- The app is down from the first stop until the new one runs.
+- A single mounted file inside another mounted folder or volume is refused: put the file into that folder or volume itself, remove the file's mount, and check again.
+
+## Passwords in commands
+
+ServerDock keeps a command readable, as for every app. If one of these arguments is a password, move it into a variable. Parts that look like a secret must be moved; any other argument can be moved too.
+
+## Afterwards
+
+- **Go back** (`adopt.go_back`) stops the new app and starts the old containers again. They continue with their data as it was when they were stopped. What was written since then stays in the new volumes.
+- **Finish** (`adopt.close`) ends the record and deletes nothing. Removing the old containers is up to you.
+- If an adoption needs attention, the commands that start the old app by hand are in `adoptions/` in ServerDock's data directory. `serverdock state restore` prints them too.

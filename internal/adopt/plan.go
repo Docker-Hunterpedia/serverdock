@@ -182,6 +182,9 @@ type PlanDrop struct {
 	Text   string   `json:"text"`
 }
 
+// commandReadable is said at every command: it is stored as written, not sealed.
+const commandReadable = "ServerDock keeps a command readable, as for every app. If one of these arguments is a password, move it into a variable."
+
 // PlanCommand is a command of the container that is not the image's. The person says for
 // each that it holds no secret, or which argument moves to a variable. Every value of a
 // variable is already replaced by its name.
@@ -629,6 +632,9 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 				pc.Args, pc.Shell = []string{h.Shell}, true
 			}
 			s.Commands = append(s.Commands, pc)
+		}
+		for _, pc := range s.Commands {
+			s.Notes = append(s.Notes, Finding{pc.Field, commandReadable})
 		}
 		for _, h := range c.Hidden {
 			for k := range s.Commands {

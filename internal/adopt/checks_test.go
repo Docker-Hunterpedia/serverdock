@@ -2,6 +2,7 @@ package adopt
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -123,5 +124,26 @@ func TestAdoptStartJudgesWhatItReadsThen(t *testing.T) {
 	}
 	if g.count("adoptions") != 0 || g.count("projects") != 0 || len(g.w.calls) != 0 {
 		t.Fatalf("something was made: %v", g.w.calls)
+	}
+}
+
+// The dry run says at each command that it stays readable.
+func TestAdoptPlanSaysThatCommandsStayReadable(t *testing.T) {
+	g := newStarter(t)
+	p, err := g.invoke(admin(), PlanIn{Containers: []string{id("a")}, Project: "shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := 0
+	for _, s := range p.Services {
+		for _, c := range s.Commands {
+			said++
+			if !slices.Contains(s.Notes, Finding{c.Field, commandReadable}) {
+				t.Errorf("%s: nothing is said at the %s: %+v", s.Name, c.Field, s.Notes)
+			}
+		}
+	}
+	if said == 0 || !strings.Contains(commandReadable, "readable") {
+		t.Fatal("no command to say it at")
 	}
 }
