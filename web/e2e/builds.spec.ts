@@ -258,7 +258,15 @@ test.describe('Builds tab: a git service', () => {
 		await createGit(page, server);
 		await openBuilds(page, server);
 		await page.getByRole('button', { name: 'Edit source' }).click();
+		await expect(page.getByLabel('Repository address')).toBeFocused();
+		await page.getByRole('button', { name: 'Cancel' }).click();
+		await expect(page.getByRole('button', { name: 'Edit source' })).toBeFocused();
+		await page.keyboard.press('Enter');
+		await expect(page.getByLabel('Repository address')).toBeFocused();
 		await expect(page.getByLabel('Repository address')).toHaveValue(REPO);
+		await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+		await noHScroll(page);
+		await page.evaluate(() => (document.documentElement.style.fontSize = ''));
 		await page.getByRole('radio', { name: 'A stored git token' }).check();
 		await page.getByLabel('Git token', { exact: true }).selectOption('gh-read');
 		await page.getByLabel('Build automatically').uncheck();

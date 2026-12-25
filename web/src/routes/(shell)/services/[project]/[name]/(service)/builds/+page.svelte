@@ -109,6 +109,13 @@
 		document.getElementById(build && !git ? 'c-source-title' : 'open-ci')?.focus();
 	}
 
+	/** The form takes the place of the button, and Cancel gives it back: focus goes with each. */
+	async function showSource(open: boolean) {
+		editing = open;
+		await tick();
+		document.getElementById(open ? 'gs-repo' : 'edit-git')?.focus();
+	}
+
 	async function loadBuilds() {
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
@@ -321,7 +328,7 @@
 
 <div class="stack"><Card landmark={false} id="c-source" title="Source" subpage testid="card-source">
 	{#if editing}
-		<GitSourceForm initial={git} {tokens} {github} busy={saving} confirm={git ? 'Save source' : 'Save and build from git'} onsave={saveGit} oncancel={() => (editing = false)} dockerfileMark={mark(config, 'build.dockerfile')} railpack={!svc.static || svc.static.dir.startsWith('/')} />
+		<GitSourceForm initial={git} {tokens} {github} busy={saving} confirm={git ? 'Save source' : 'Save and build from git'} onsave={saveGit} oncancel={() => showSource(false)} dockerfileMark={mark(config, 'build.dockerfile')} railpack={!svc.static || svc.static.dir.startsWith('/')} />
 	{:else if git}
 		<dl class="kv wide">
 			<dt>Repository</dt>
@@ -359,7 +366,7 @@
 		{/if}
 		{#if isAdmin()}
 			<div class="actions">
-				<button type="button" id="edit-git" onclick={() => (editing = true)}>Edit source</button>
+				<button type="button" id="edit-git" onclick={() => showSource(true)}>Edit source</button>
 				<button type="button" onclick={toImage}>Switch to an image</button>
 				{#if ciOffered && !ci}<button type="button" id="open-ci" onclick={() => (ci = ciAsked = true)}>Build in GitHub Actions</button>{/if}
 			</div>
@@ -378,7 +385,7 @@
 			{#if isAdmin()}
 				<p class="hint">To build from a Dockerfile in a git repository instead, add a git source. A push or a webhook call can then build and deploy it.</p>
 				<div class="actions">
-					<button type="button" id="edit-git" class="primary" onclick={() => (editing = true)}>Build from a git repository</button>
+					<button type="button" id="edit-git" class="primary" onclick={() => showSource(true)}>Build from a git repository</button>
 					{#if ciOffered && !ci}<button type="button" id="open-ci" onclick={() => (ci = ciAsked = true)}>Build in GitHub Actions</button>{/if}
 				</div>
 			{:else}
