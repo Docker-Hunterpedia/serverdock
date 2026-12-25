@@ -413,7 +413,7 @@ type moveOps interface {
 
 // WireMoveRunner sets the transfer and the commit of a move, once there is a runner.
 func WireMoveRunner(h *DataHooks, r *Runner) {
-	h.MoveRoom, h.MoveCommit, h.MoveEngines = r.moveRoom, r.moveCommit, r.moveEngines
+	h.MoveCheck, h.MoveCommit, h.MoveRoom, h.MoveEngines = r.moveCheck, r.moveCommit, r.moveRoom, r.moveEngines
 	h.MoveTransfer = func(ctx context.Context, d DataDeploy) (func(), error) {
 		// Looked at once more while the old app still runs.
 		sizes, err := r.roomForMove(ctx, d)
@@ -462,6 +462,23 @@ func samePin(ctx context.Context, q jobs.RowQuerier, server string, pin machine)
 		return actions.Conflict("%s is not the machine that was confirmed: it was enrolled again, or removed", serverShown(server))
 	}
 	return err
+}
+
+// moveCheck is DataHooks.MoveCheck. A way back asks for the old server only: a new one that
+// was taken over must not be able to block it, and it is compared before it is asked to stop.
+func (r *Runner) moveCheck(ctx context.Context, d DataDeploy) (bool, error) {
+	back, err := r.moveOfReturn(ctx, r.cfg.DB.R, d)
+	if err == nil {
+		return true, samePin(ctx, r.cfg.DB.R, back.fromServer, back.fromPin)
+	}
+	if !errors.Is(err, errNotThisMove) {
+		return false, err
+	}
+	m, err := r.moveOfDeploy(ctx, r.cfg.DB.R, d, "preparing")
+	if err != nil {
+		return false, err
+	}
+	return false, samePins(ctx, r.cfg.DB.R, m)
 }
 
 // moveTransfer is DataHooks.MoveTransfer: the new image is there and the new app not started.
