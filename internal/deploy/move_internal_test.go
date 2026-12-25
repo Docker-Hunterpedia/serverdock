@@ -670,3 +670,36 @@ func TestMoveStopsWhenLessThanHalfArrives(t *testing.T) {
 		})
 	}
 }
+
+// endsFirst is a queue whose job ends between being read and being cancelled.
+type endsFirst struct {
+	DeployQueue
+	end func()
+}
+
+func (q endsFirst) CancelDeploy(context.Context, int64, string, []string) (string, error) {
+	q.end()
+	return "", jobs.ErrNotCancellable
+}
+
+// moves.cancel never says "cancelled" of a move that switched, or went back, meanwhile.
+func TestCancelOfAMoveThatEndedMeanwhile(t *testing.T) {
+	for _, c := range []struct{ was, became, want string }{
+		{"running", "switched", "use Go back"},
+		{"returning", "returned", "gone back already"},
+		{"returning", "switched", ""}, // the way back ended without going back
+	} {
+		m := newMoveRig(t)
+		if _, err := m.move(); err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, m.st, `UPDATE app_moves SET state = '`+c.was+`'`)
+		d := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st, Jobs: endsFirst{m.sched, func() {
+			mustExec(t, m.st, `UPDATE app_moves SET state = '`+c.became+`'`)
+		}}}}
+		out, err := d.cancelMove(context.Background(), actions.Call{}, MoveRefIn{Move: 1})
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Error(c.was, c.became, out, err)
+		}
+	}
+}

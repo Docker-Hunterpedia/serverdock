@@ -67,9 +67,11 @@ func (d *svcDeps) cancelMove(ctx context.Context, _ actions.Call, in MoveRefIn) 
 		return out, actions.Unavailable("moving apps is not available on this server")
 	}
 	var last int64
+	var first string
 	// A build that ends while it is being cancelled can have queued the move's deploy: the
-	// move then names another job, which is cancelled too. There are no more than two.
-	for range 2 {
+	// move then names another job, which is cancelled too. There are no more than two. The
+	// state is read again before every answer: a job can end while it is being cancelled.
+	for tries := 0; ; tries++ {
 		var state string
 		var job sql.NullInt64
 		err := d.DB.R.QueryRowContext(ctx, `SELECT state, job_id FROM app_moves WHERE id = ?`, in.Move).Scan(&state, &job)
@@ -79,27 +81,31 @@ func (d *svcDeps) cancelMove(ctx context.Context, _ actions.Call, in MoveRefIn) 
 		if err != nil {
 			return out, err
 		}
-		if job.Valid && job.Int64 == last {
-			break
+		if first == "" {
+			first = state
 		}
-		if state != "preparing" && state != "running" && state != "returning" {
-			if last != 0 {
-				break
-			}
-			if state == "switched" {
-				return out, actions.Conflict("the app has switched already: use Go back")
-			}
+		switch {
+		case state == "preparing" || state == "running" || state == "returning":
+		case state == "switched" && first != "returning":
+			return out, actions.Conflict("the app has switched already: use Go back")
+		case state == "returned" && (last == 0 || first == "returning"):
+			return out, actions.Conflict("the app has gone back already: there is nothing to cancel")
+		case last != 0:
+			return out, nil // the cancel ended it
+		default:
 			return out, actions.Conflict("the move has ended (%s): there is nothing to cancel", state)
 		}
 		if !job.Valid {
 			return out, actions.Conflict("the move has no job to cancel")
+		}
+		if job.Int64 == last || tries == 2 {
+			return out, nil
 		}
 		last = job.Int64
 		if err := d.cancelMoveJob(ctx, job.Int64, &out); err != nil {
 			return out, err
 		}
 	}
-	return out, nil
 }
 
 // cancelMoveJob cancels the build or the deploy of a move. One that is queued, or that ended
