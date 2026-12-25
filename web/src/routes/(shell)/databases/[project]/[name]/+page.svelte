@@ -149,6 +149,7 @@
 			busy = false;
 			scheduleFilled = sent;
 			await load();
+			if (scheduleForm() !== sent) status += LATER;
 		} catch (err) {
 			status = '';
 			alert = err instanceof ApiError ? err.message : 'The schedule could not be saved.';
@@ -158,6 +159,7 @@
 		}
 	}
 
+	const LATER = ' What you changed while it was saving is not saved yet.';
 	async function saveTarget(e: SubmitEvent) {
 		e.preventDefault();
 		if (busy) return;
@@ -173,7 +175,7 @@
 			busy = false;
 			targetFilled = sent;
 			targetStale = !(await load());
-			status = `Saved.${targetStale ? ' Reload the page to confirm where new backups go.' : ` New backups go to ${list?.target_name ?? 'the chosen target'}.`}${leftWords(out.left)}`;
+			status = `Saved.${targetStale ? ' Reload the page to confirm where new backups go.' : ` New backups go to ${list?.target_name ?? 'the chosen target'}.`}${targetChoice === sent ? '' : LATER}${leftWords(out.left)}`;
 			await focusStatus();
 		} catch (err) {
 			status = '';

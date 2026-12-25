@@ -19,7 +19,9 @@ export function registryHost(ref: string): string {
 	return ref.includes('/') && (first.includes('.') || first.includes(':') || first === 'localhost') ? first : 'docker.io';
 }
 
-/** Built on this server (git): its reference carries ServerDock's own placeholder host and no registry has it. */
+/** What an app made without an image has until its first build. */
+export const NO_BUILD = 'serverdock.invalid/pending:none';
+/** Built on this server (git or an upload): its reference carries ServerDock's own placeholder host and no registry has it. */
 export const builtHere = (ref: string | undefined) => !!ref && ref.startsWith('serverdock.invalid/');
 
 /** "ghcr.io/acme/api:2.4", else the short id. */
@@ -78,7 +80,7 @@ export function deleteOneSpec(ref: string, v: Version, git: boolean) {
 	const lines = [`Image ${v.image_id.replace(/^sha256:/, '').slice(0, 12)}…, ${upTo(v.size)}.`];
 	const warnings: string[] = [];
 	// An app without a Git source was made with `serverdock up`: the folder is where its code is.
-	const again = git ? ' To run this code again, build it again from git.' : ' To run this code again, run `serverdock up` again.';
+	const again = git ? ' To run this code again, build it again from git.' : ' To run this code again, run serverdock up again.';
 	if (v.if_deleted === 'pull_again') lines.push(`Rolling back to #${n} will pull it again from ${registryHost(versionRef(v))} by digest. That fails if the registry no longer has it.`);
 	else warnings.push(`#${n} ${builtHere(versionRef(v)) ? 'was built here' : 'has no recorded digest'}: it can no longer be rolled back to.${builtHere(versionRef(v)) ? again : ''}`);
 	lines.push('Recorded in the audit log. Next, you confirm with a fresh two-factor code.');

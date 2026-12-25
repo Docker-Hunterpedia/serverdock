@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -82,6 +83,10 @@ type Builder struct {
 	active int
 	id     string // the running container's full id ("" when not known running)
 	idle   *time.Timer
+	// leftover: a stopped build could not be ended, so the next one starts the builder anew.
+	leftover bool
+	// cut: an exec of the counted build ended with an error, so its process may still run.
+	cut atomic.Bool
 }
 
 // New returns a Builder. It starts nothing.
@@ -119,6 +124,9 @@ func short(id string) string {
 // Msg is safe to show (cleaned and redacted).
 type Failure struct {
 	Code, Msg string
+	// Left, when not "", says that what the build started may still run. Msg ends with it;
+	// a caller that words the end itself adds it.
+	Left string
 }
 
 func (f *Failure) Error() string { return f.Msg }
@@ -168,23 +176,42 @@ func (b *Builder) retire(ctx context.Context, info dockerapi.ContainerInfo) erro
 	return nil
 }
 
+// start is Docker's ExecStart. An error (not an exit code) leaves it unknown whether the
+// process has ended, for the build that release counts off.
+func (b *Builder) start(ctx context.Context, execID string, stdout, stderr io.Writer) (int, error) {
+	code, err := b.cfg.Docker.ExecStart(ctx, execID, stdout, stderr)
+	if err != nil {
+		b.cut.Store(true)
+	}
+	return code, err
+}
+
+// endBound bounds the stop of the builder after a build that was cancelled or timed out.
+const endBound = 30 * time.Second
+
 // acquire makes sure the BuildKit container runs with the current settings and
 // counts one more build on it. release must be called once.
 //
-// fresh starts the container anew: a build that was cancelled or timed out left its
-// buildctl process running in it, since Docker does not end an exec with its connection.
-func (b *Builder) acquire(ctx context.Context, set Settings, log *LogBuffer, fresh bool) (id string, release func(), err error) {
+// Docker does not end an exec with its connection, so the buildctl of a build that was
+// cancelled or timed out runs on, with its git token and build secrets, and so may one whose
+// stream broke. release(true) says the build was stopped, and cut that a stream broke: then
+// the container is retired under the same hold of b.mu that
+// counts the build off, so no build can come to be counted in between, and one that waits
+// gets a new container. left reports that it could not be stopped. fresh starts the
+// container anew beforehand, for an upload, whatever an earlier process left in it.
+func (b *Builder) acquire(ctx context.Context, set Settings, log *LogBuffer, fresh bool) (id string, release func(stopped bool) (left bool), err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.idle != nil {
 		b.idle.Stop()
 		b.idle = nil
 	}
-	if fresh {
+	if fresh || b.leftover {
 		if err := b.endLocked(ctx); err != nil {
 			b.armLocked()
 			return "", nil, err
 		}
+		b.leftover = false
 	}
 	id, err = b.ensureLocked(ctx, set, log)
 	if err != nil {
@@ -192,15 +219,50 @@ func (b *Builder) acquire(ctx context.Context, set Settings, log *LogBuffer, fre
 		return "", nil, err
 	}
 	b.active++
+	b.cut.Store(false)
 	var once sync.Once
-	return id, func() {
+	return id, func(stopped bool) (left bool) {
 		once.Do(func() {
 			b.mu.Lock()
 			defer b.mu.Unlock()
 			b.active--
+			if stopped || b.cut.Load() {
+				left = !b.endStoppedLocked()
+			}
 			b.armLocked()
 		})
+		return left
 	}, nil
+}
+
+// endStoppedLocked ends the builder after a stopped build and reports whether nothing of
+// it runs any more. It does not use the build's context, which has ended (a shutdown too).
+func (b *Builder) endStoppedLocked() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), endBound)
+	defer cancel()
+	// buildkitd waits for its clients before it exits, and Docker would have to kill it
+	// after the whole grace time: end the client first. The stop below is what counts.
+	// Not beside another build: its client would end too.
+	if b.id != "" && b.active == 0 {
+		kctx, kcancel := context.WithTimeout(ctx, 5*time.Second)
+		_, _ = b.exec(kctx, b.id, endClientsArgv(), nil, io.Discard, io.Discard)
+		kcancel()
+	}
+	err := b.endLocked(ctx)
+	if err == nil {
+		b.leftover = false
+		return true
+	}
+	// The stop may have worked and only the removal failed.
+	ictx, icancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer icancel()
+	info, ierr := b.cfg.Docker.ContainerInspect(ictx, b.name())
+	if errors.Is(ierr, dockerapi.ErrNotFound) || ierr == nil && !info.State.Running {
+		return true
+	}
+	b.leftover = true
+	b.cfg.Log.Warn("the builder could not be stopped after a stopped build", "err", err.Error())
+	return false
 }
 
 // endLocked retires a running builder container, with whatever still runs in it. It
@@ -448,7 +510,7 @@ func (b *Builder) exec(ctx context.Context, id string, argv, env []string, stdou
 	if err != nil {
 		return -1, err
 	}
-	return b.cfg.Docker.ExecStart(ctx, eid, stdout, stderr)
+	return b.start(ctx, eid, stdout, stderr)
 }
 
 // Precheck resolves the repository host inside the BuildKit container's network

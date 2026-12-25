@@ -10,6 +10,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
 type imageLooks struct{ err error }
@@ -78,7 +80,7 @@ func TestDeployOfAnUploadedAppRunsTheBuiltImage(t *testing.T) {
 		t.Errorf("another tag: %v", err)
 	}
 	images.err = &agent.OpError{Code: agent.CodeNotFound}
-	if _, err := deploy(nil); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "run `serverdock up` again") {
+	if _, err := deploy(nil); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "run serverdock up again") {
 		t.Errorf("a removed image: %v", err)
 	}
 	images.err = errors.New("Docker is away")
@@ -199,7 +201,7 @@ func TestDeployBeforeTheFirstUploadBuildSucceeded(t *testing.T) {
 	refused := func(when string) {
 		t.Helper()
 		_, err := callAs[DeployOut](u.svcRig, adminTok, "services.deploy", m{"service": "p/laptop"})
-		if !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "no build of an upload has succeeded yet: run `serverdock up` again") {
+		if !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "no build of an upload has succeeded yet: run serverdock up again") {
 			t.Errorf("%s: %v", when, err)
 		}
 	}
@@ -279,5 +281,38 @@ func TestDeployOfAnUploadThatWasNeverLiveBesideAFolder(t *testing.T) {
 	mustExec(t, u.st, `UPDATE services SET active_deploy_id = (SELECT max(id) FROM deploys) WHERE name = 'laptop'`)
 	if err := deploy(); err != nil {
 		t.Errorf("the live image: %v", err)
+	}
+}
+
+// What the builder could not stop is said in the build's own reason, superseded or not.
+func TestAStoppedBuildSaysWhatMayStillRun(t *testing.T) {
+	for reason, status := range map[string]string{"cancelled": "cancelled", jobs.ReasonSuperseded: "superseded"} {
+		g := newGitRig(t)
+		g.e.Uploads = fakeUploads{}
+		must[ServiceChangeOut](g.svcRig, "services.create", m{"project": "p", "name": "laptop", "upload": true})
+		ctx, cancel := context.WithCancelCause(context.Background())
+		g.fb.during = func() { cancel(jobs.CancelCause{Reason: reason}) }
+		g.fb.err = &build.Failure{Code: build.CodeCancelled, Msg: "the build was stopped; it may still run", Left: "; it may still run"}
+		var service int64
+		if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'laptop'`).Scan(&service); err != nil {
+			t.Fatal(err)
+		}
+		q, err := g.e.Jobs.EnqueueBuild(context.Background(), jobs.NewBuild{ServiceID: service, Ref: "upload", Trigger: jobs.TriggerUser, TimeoutS: 600,
+			Actor: jobs.ActorOf(adminTok), Upload: &jobs.BuildUpload{ID: strings.Repeat("u", 32), SHA256: strings.Repeat("a", 64), Bytes: 10}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		j, err := jobs.NewStore(g.st, nil).Get(context.Background(), q.JobID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = g.e.Run(ctx, j)
+		var got, why string
+		if err := g.st.R.QueryRow(`SELECT status, reason FROM builds WHERE job_id = ?`, q.JobID).Scan(&got, &why); err != nil {
+			t.Fatal(err)
+		}
+		if got != status || !strings.HasSuffix(why, "it may still run") {
+			t.Errorf("%s: %s %q", reason, got, why)
+		}
 	}
 }

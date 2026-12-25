@@ -80,7 +80,7 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [x] Cron jobs, pre/post-deploy commands ([plan 0037](plans/0037-daily-app-features.md))
 - [ ] Move/copy app between servers
 - [ ] Web terminal (container; host shell behind 2FA + hostname confirmation)
-- [ ] Template catalog with CI-tested templates — **built** ([plan 0044](plans/0044-config-file-adopt-up-and-templates.md) E, [guide](guides/templates.md)): eight templates, installed, checked and updated in CI on amd64 and arm64. Open: the first green run of the `templates` workflow, and the screen-reader pass
+- [ ] Template catalog with CI-tested templates — **built** ([plan 0044](plans/0044-config-file-adopt-up-and-templates.md) E, [guide](guides/templates.md)): six templates, installed, checked and updated in CI on amd64 and arm64. Open: Gitea and ntfy (prepared, not in the program yet), the first green run of the `templates` workflow, and the screen-reader pass
 - [x] Automated restore tests of database backups ([plan 0038](plans/0038-operator-tools.md))
 - [ ] Volume backups — **built** ([plan 0042](plans/0042-volume-backups-and-databases.md), [guide](guides/volume-backups.md)), also for apps on enrolled servers. Open: a run against a real S3 service, and the screen-reader pass
 - [x] Redirects, basic auth, maintenance mode ([plan 0037](plans/0037-daily-app-features.md))

@@ -4,7 +4,20 @@
 
 **Builds on:** plan 0037 (commands around a deploy) and plans [0039](0039-environments-and-members.md) to [0042](0042-volume-backups-and-databases.md). **Migration:** `0027_app_shapes.sql`. [Plan 0044](0044-config-file-adopt-up-and-templates.md) (0028) follows; what both share is fixed in "The seam with plan 0044".
 
-All sizes and memory figures are estimates until step M2 measures them.
+The sizes and memory figures below were estimates. **Measured on the merged state of plans 0043 and 0044 (226faacb, 2026-12-25), against the state pushed before it:**
+
+| What | Before | After | Limit |
+|---|---|---|---|
+| Server binary, `gzip -9` | 23.87 MB | 24.80 MB | 25.5 MB |
+| Slim agent, `gzip -9` | 4.17 MB | 4.20 MB | 4.25 MB |
+| Panel JavaScript, total / first load | 460.5 / 44.7 KB | 514.0 / 44.8 KB | 519 KB |
+| Server at idle, difference (one pair, on a busy machine) | | +1.9 MB, 1.8 MB of it mapped program pages; no CPU tick in 60 s | |
+| Slim agent at idle | 14.9 MB | 14.9 MB | 20 / 25 MB |
+| Forwarder with no port / 50 quiet ports | | 0 / 50 goroutines, no visible memory | |
+| One idle connection: TCP, TCP with TLS, UDP client | | 19.9 KB, 33.6 KB, 10.6 KB | |
+| One static site in the proxy's configuration | | 278 bytes (an app's: 254) | |
+
+The bench of CI (scenarios 2 and 4) gives the absolute memory figures; they are recorded in `docs/architecture.md`.
 
 ## Goal
 
@@ -313,7 +326,8 @@ Off by default. The database is not restarted and its configuration is not chang
 - **The form and the guide say:** visitors behind one shared address (a proxy, an office, a mobile carrier) share its cap: 32 connections on one app port and 64 over all ports (10 on a database port).
 - **A large buffer** is taken back from a connection that has moved less than 64 KiB in 10 s and has nothing queued, when another needs it.
 - In all: 300 TCP connections of apps, 1,024 UDP clients, and **100 database connections counted on their own**, so busy app ports can't block them. **One deadline of 10 s** covers the time until TLS is done; dialing and every write have their own.
-- **MySQL's TLS is between client and server**, so the forwarder follows the 5-byte record headers (nothing else is read or kept). The connection keeps its place among the unfinished handshakes and its 10 s until the client has sent a whole record of type 23, after the server answered its last handshake record, **and** the server has sent one after that. The client's record alone is not enough: in TLS 1.3 its certificate is one, and a server throws away early data it did not offer. The other engines' TLS ends in the agent, under the same 10 s.
+- **MySQL's TLS is between client and server**, so the forwarder follows the 5-byte record headers (nothing else is read or kept). The connection keeps its place among the unfinished handshakes and its 10 s until the client has sent a whole record of type 23, **and** the server has sent one after that. The client's record counts after the server answered its last handshake record, or, for a resumed session, after the server's Finished of TLS 1.2 (type 22 right after type 20), where the client speaks last. That mark ends nothing by itself: a TLS 1.3 server that asks for a second hello sends the same types. The server's side is read with the large buffer until then. The client's record alone is not enough: in TLS 1.3 its certificate is one, and a server throws away early data it did not offer. The other engines' TLS ends in the agent, under the same 10 s.
+- On a database port the server's end closes the connection at once, after what it sent has left; on an app's port half-open stays.
 - A database connection whose client sends nothing for 10 s after TLS is closed. One that talks but never signs in is held only by the limits above: seeing a sign-in would need a parser for each engine.
 - A UDP client is forgotten after 5 s if it never answered back, otherwise after 60 s of silence. Datagrams up to 4 KiB; larger ones are dropped and counted. An answer goes only to an address that sent something.
 - **Every goroutine of the forwarder recovers from a panic**, closes its connection and counts it. A bug there must not stop all sites.

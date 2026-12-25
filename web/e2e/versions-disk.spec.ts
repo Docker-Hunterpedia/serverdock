@@ -206,7 +206,7 @@ test.describe('Kept versions card', () => {
 		await expect(row(page, V10.image_id)).toContainText('built here from an upload');
 		await row(page, V10.image_id).getByRole('button', { name: 'Delete version #10' }).click();
 		const d = dialog(page, 'Delete version #10 of shop/api?');
-		await expect(d).toContainText('To run this code again, run `serverdock up` again.');
+		await expect(d).toContainText('To run this code again, run serverdock up again.');
 		await expect(d).not.toContainText('from git');
 	});
 
