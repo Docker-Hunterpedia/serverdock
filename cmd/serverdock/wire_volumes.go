@@ -79,7 +79,7 @@ func wireVolumes(t *tracks, d trackDeps) {
 // accepted: that is a copy's progress (one part of an upload can take minutes).
 func openVolumeTarget(d trackDeps) func(context.Context, int64, int64, func(int)) (volumes.Place, error) {
 	return func(ctx context.Context, id, estimate int64, sent func(int)) (volumes.Place, error) {
-		bd := &backup.Deps{DB: d.DB, Box: d.Box, Log: d.Log}
+		bd := &backup.Deps{DB: d.DB, Box: d.Box, Log: d.Log, Dirs: d.Dirs}
 		if d.S3Dial != nil {
 			bd.S3Dial = func(private bool) stream.DialFunc {
 				dial := d.S3Dial(private)

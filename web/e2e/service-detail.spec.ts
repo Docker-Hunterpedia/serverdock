@@ -819,6 +819,20 @@ test.describe('Service detail: review fixes', () => {
 		await expect(dialog(page, 'Redeploy shop/api?')).toContainText('blue-green');
 	});
 
+	test('the Redeploy dialog says stop-first where a writable volume forces it', async ({ page, server, admin }) => {
+		seedService(server, { project: 'shop', name: 'api', containerPort: 8080, deploys: [{ number: 1, live: true, stage: 'done' }] });
+		await signIn(page, server, admin);
+		await page.route('**/api/v1/actions/services.get', async (r) => {
+			const res = await r.fetch();
+			const body = await res.json();
+			body.data.effective_strategy = 'stop_first';
+			await r.fulfill({ response: res, json: body });
+		});
+		await open(page, server.baseURL, 'shop/api');
+		await page.getByRole('button', { name: 'Redeploy', exact: true }).click();
+		await expect(dialog(page, 'Redeploy shop/api?')).toContainText('stop-first: the app is briefly down');
+	});
+
 	test('a delete that needed a fresh confirmation shows its banner and offers Delete again', async ({ page, server, admin }) => {
 		seedHistory(server, 'shop', 'api', { needsAttention: 'delete_confirm_again' });
 		await signIn(page, server, admin);
