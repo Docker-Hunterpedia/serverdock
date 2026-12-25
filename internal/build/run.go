@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 )
 
 // Stage names a build reports (builds.stage).
@@ -125,6 +126,10 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	if err != nil {
 		return Result{}, b.ctxFailure(bctx, &Failure{Code: CodeBuild, Msg: "the build could not be started: " + log.Redact(agent.CleanText(err.Error(), 200))})
 	}
+	// A load that fails can leave a broken image under this build's name. It is removed again,
+	// if the name was not there before (and only then: an inspect that failed says nothing).
+	_, ierr := b.cfg.Docker.ImageInspect(bctx, req.Tag)
+	absent := errors.Is(ierr, dockerapi.ErrNotFound)
 	// buildctl writes the image tar to stdout: it is piped straight into Docker's image
 	// load (no file, no buffering beyond the pipe). The load has its own deadline.
 	pr, pw := io.Pipe()
@@ -137,6 +142,11 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		err   error
 	}
 	loaded := make(chan loadRes, 1)
+	defer func() {
+		if err != nil && absent {
+			b.untagFailed(context.WithoutCancel(ctx), req.Tag, log)
+		}
+	}()
 	go func() {
 		li, err := b.cfg.Docker.ImageLoad(lctx, pr)
 		pr.CloseWithError(errors.New("load ended"))
@@ -229,6 +239,19 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		commit = log.Commit()
 	}
 	return Result{Tag: req.Tag, ImageID: info.ID, Commit: commit}, nil
+}
+
+// untagFailed removes what a failed load left under this build's name. What goes wrong
+// here is noted and does not replace the build's own error.
+func (b *Builder) untagFailed(ctx context.Context, tag string, log *LogBuffer) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	err := b.cfg.Docker.ImageUntag(ctx, tag)
+	if err == nil || errors.Is(err, dockerapi.ErrNotFound) {
+		return
+	}
+	b.cfg.Log.Warn("the image of a failed load could not be removed", "image", tag, "err", err)
+	log.Line("== note: what the failed load left could not be removed; remove it with docker image rm " + tag)
 }
 
 var errBuildTimeout = errors.New("build: the build ran past its time budget")

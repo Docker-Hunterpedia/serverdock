@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 )
@@ -80,6 +83,11 @@ func TestRealBuildKitArchivesAreTaken(t *testing.T) {
 		sh("mkdir -p /tmp/w/" + c + " && " + from("/tmp/w/docker", "type=oci,tar=false,dest=/tmp/w/"+c+",compression="+c+",force-compression=true,oci-mediatypes=true"))
 		bases = append(bases, "/tmp/w/"+c)
 	}
+	// The hardest zstd BuildKit can be told to write, of a file larger than any window.
+	sh("mkdir -p /tmp/w/big /tmp/w/zstd-max /tmp/w/ctx && { for i in $(seq 200); do cat /bin/busybox; done; head -c 20000000 /dev/urandom; } > /tmp/w/big/big")
+	sh("printf 'FROM base\\nCOPY big /big\\n' > /tmp/w/ctx/Dockerfile && cp /tmp/w/big/big /tmp/w/ctx/big && " +
+		from("/tmp/w/docker", "type=oci,tar=false,dest=/tmp/w/zstd-max,compression=zstd,compression-level=22,force-compression=true,oci-mediatypes=true"))
+	bases = append(bases, "/tmp/w/zstd-max")
 	sock := os.Getenv("DOCKER_SOCK")
 	if sock == "" {
 		sock = dockerapi.DefaultSocket
@@ -90,11 +98,12 @@ func TestRealBuildKitArchivesAreTaken(t *testing.T) {
 	defer cancel()
 	for _, base := range bases {
 		// The second build is all from the cache, the third in part.
-		kinds := ""
+		kinds, window := "", uint64(0)
 		for _, last := range []string{"one", "one", "two"} {
 			steps(last)
 			archive := sh(from(base, "type=docker,name="+tag))
 			kinds = layerTypes(archive)
+			window = max(window, zstdWindow(t, archive))
 			var out bytes.Buffer
 			if err := relayImage(ctx, &out, bytes.NewReader(archive), tag); err != nil {
 				t.Fatalf("base %s, step %s: %v", base, last, err)
@@ -104,10 +113,26 @@ func TestRealBuildKitArchivesAreTaken(t *testing.T) {
 				t.Fatalf("base %s, step %s: load %q %v", base, last, loaded.Names, err)
 			}
 		}
-		t.Logf("base %s: taken, layers %s", filepath.Base(base), kinds)
+		t.Logf("base %s: taken, largest zstd window %d KiB, layers %s", filepath.Base(base), window>>10, kinds)
 		// The test is worth nothing if BuildKit did not keep the base's compression.
-		if want := map[string]string{"zstd": "tar+zstd", "uncompressed": "layer.v1.tar "}[filepath.Base(base)]; !strings.Contains(kinds+" ", want) {
+		if want := map[string]string{"zstd": "tar+zstd", "zstd-max": "tar+zstd", "uncompressed": "layer.v1.tar "}[filepath.Base(base)]; !strings.Contains(kinds+" ", want) {
 			t.Errorf("base %s: no %q among the layers %s", filepath.Base(base), want, kinds)
+		}
+	}
+}
+
+// zstdWindow is the largest window that the first frame of a zstd blob declares.
+func zstdWindow(t *testing.T, archive []byte) (largest uint64) {
+	t.Helper()
+	for tr := tar.NewReader(bytes.NewReader(archive)); ; {
+		if _, err := tr.Next(); err != nil {
+			return largest
+		}
+		head := make([]byte, zstd.HeaderMaxSize)
+		n, _ := io.ReadFull(tr, head)
+		var h zstd.Header
+		if h.Decode(head[:n]) == nil && !h.Skippable {
+			largest = max(largest, h.WindowSize)
 		}
 	}
 }
@@ -148,9 +173,15 @@ func TestRealLoadOfABrokenLayerFails(t *testing.T) {
 		"not gzip inside": {"serverdock.invalid/s999932:b1", "\x1f\x8b\x08\x00" + strings.Repeat("garbage", 5), "sha256:" + sha(time.Now().String())},
 		"other files":     {"serverdock.invalid/s999933:b1", gzipped(string(make([]byte, 1024)) + time.Now().String()), "sha256:" + sha("not these "+time.Now().String())},
 	} {
-		t.Cleanup(func() { _ = exec.Command("docker", "image", "rm", broken.tag).Run() })
 		a := newArchive(broken.tag, broken.layer, broken.diffID)
 		loaded, err := c.ImageLoad(ctx, strings.NewReader(a.pack()))
+		// What the failed load may have left under the name goes, as a build removes it.
+		if uerr := c.ImageUntag(ctx, broken.tag); uerr != nil && !errors.Is(uerr, dockerapi.ErrNotFound) {
+			t.Errorf("%s: removing the name: %v", name, uerr)
+		}
+		if _, ierr := c.ImageInspect(ctx, broken.tag); !errors.Is(ierr, dockerapi.ErrNotFound) {
+			t.Errorf("%s: the name is still there: %v", name, ierr)
+		}
 		if err == nil {
 			t.Errorf("%s: the load reports success, %q", name, loaded.Names)
 		}

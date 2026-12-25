@@ -220,6 +220,9 @@ type fakeDocker struct {
 	loadedBytes int
 	hasReserved bool
 	// imagesRemoved are the ids ImageRemove was asked for.
+	untagged      []string
+	untagErr      error
+	tagThere      bool // the build's name is taken before the load
 	imagesRemoved []string
 	created       dockerapi.BuilderSpec
 	createErr     error  // BuilderCreate fails with it
@@ -348,7 +351,18 @@ func (f *fakeDocker) ImageInspect(ctx context.Context, ref string) (dockerapi.Im
 	if ref == BuildKitImage {
 		return dockerapi.ImageInfo{ID: "sha256:bk"}, nil
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.loadedBytes == 0 && !f.loadEarly && !f.tagThere {
+		return dockerapi.ImageInfo{}, dockerapi.ErrNotFound
+	}
 	return dockerapi.ImageInfo{ID: "sha256:built", HasReservedLabel: f.hasReserved}, nil
+}
+func (f *fakeDocker) ImageUntag(_ context.Context, ref string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.untagged = append(f.untagged, ref)
+	return f.untagErr
 }
 func (f *fakeDocker) ImageRemove(ctx context.Context, id string) error {
 	f.mu.Lock()

@@ -39,8 +39,10 @@ const (
 	maxEntries = 4096
 	// maxDocs bounds the JSON blobs (manifest and config) kept for the check.
 	maxDocs = 4 << 20
-	// maxZstdWindow bounds the memory of unpacking a zstd layer.
-	maxZstdWindow = 128 << 20
+	// maxZstdWindow bounds the memory of unpacking a zstd layer. 8 MiB is what RFC 8878
+	// asks every decoder to support, the most BuildKit's encoder uses at any level, and what
+	// zstd itself uses up to level 19; only --long and --ultra go beyond.
+	maxZstdWindow = 8 << 20
 )
 
 var (
@@ -49,6 +51,7 @@ var (
 	errBlob        = errors.New("the image archive holds a blob that is not what its name says")
 	errMissing     = errors.New("the image archive names a layer or blob that it does not hold itself, so Docker would have taken another image's")
 	errLayer       = errors.New("the image archive's config says a layer holds other files than the layer carries")
+	errWindow      = errors.New("the image archive has a layer compressed with a zstd window over 8 MiB (zstd --long or --ultra), which ServerDock does not unpack; use a base image compressed without them, or in gzip")
 	errManifest    = errors.New("the image archive's manifests do not describe one image the same way")
 )
 
@@ -161,7 +164,7 @@ func (c *carried) blob(ctx context.Context, w *tar.Writer, r io.Reader, digest s
 	// The second form is a skippable frame, which zstd:chunked layers carry.
 	case len(first) == 4 && (bytes.Equal(first, zstdMagic) || first[0]&0xf0 == 0x50 && bytes.Equal(first[1:], []byte{0x2a, 0x4d, 0x18})):
 		inner = sha256.New()
-		zr, err := zstd.NewReader(in, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(maxZstdWindow))
+		zr, err := zstd.NewReader(in, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true), zstd.WithDecoderMaxWindow(maxZstdWindow))
 		if err != nil {
 			return err
 		}
@@ -174,6 +177,9 @@ func (c *carried) blob(ctx context.Context, w *tar.Writer, r io.Reader, digest s
 	if unpack != nil {
 		_, err := io.Copy(inner, ctxReader{ctx, unpack})
 		whole = err == nil
+		if errors.Is(err, zstd.ErrWindowSizeExceeded) {
+			return errWindow
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err

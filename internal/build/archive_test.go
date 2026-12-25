@@ -9,11 +9,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 )
 
 func sha(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
@@ -193,6 +198,81 @@ func TestRelayImageTakesOnlyTheExactName(t *testing.T) {
 		change(&c)
 		if err := relayImage(context.Background(), io.Discard, strings.NewReader(c.pack()), tag); !errors.Is(err, errForeignName) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// What a failed load leaves under the build's name is removed, when the name was free before;
+// a removal that fails is noted and the load's own reason stays.
+func TestAFailedLoadRemovesItsOwnName(t *testing.T) {
+	const tag = "serverdock.invalid/s7:b3"
+	run := func(f *fakeDocker) (string, error) {
+		f.getent, f.tar = "140.82.112.3 STREAM github.com\n", imageTar(tag)
+		log := NewLogBuffer(nil)
+		_, err := newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), log, nil)
+		text, _ := log.Text()
+		return text, err
+	}
+	failed := errors.New("Error unpacking image")
+	for name, c := range map[string]struct {
+		f    *fakeDocker
+		want []string
+	}{
+		"a failed unpack":        {&fakeDocker{loadErr: failed}, []string{tag}},
+		"the name was there":     {&fakeDocker{loadErr: failed, tagThere: true}, nil},
+		"a good load":            {&fakeDocker{}, nil},
+		"the removal fails too":  {&fakeDocker{loadErr: failed, untagErr: errors.New("conflict")}, []string{tag}},
+		"nothing was left there": {&fakeDocker{loadErr: failed, untagErr: dockerapi.ErrNotFound}, []string{tag}},
+	} {
+		log, err := run(c.f)
+		if !slices.Equal(c.f.untagged, c.want) {
+			t.Errorf("%s: untagged %q, want %q", name, c.f.untagged, c.want)
+		}
+		var bf *Failure
+		if c.f.loadErr != nil && (!errors.As(err, &bf) || bf.Code != CodeLoad || !strings.Contains(bf.Msg, "Error unpacking")) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if noted := strings.Contains(log, "could not be removed"); noted != (name == "the removal fails too") {
+			t.Errorf("%s: noted %v", name, noted)
+		}
+	}
+}
+
+// A zstd layer with a window of up to 8 MiB is taken, a larger one refused by name, and
+// unpacking takes memory in the measure of the window.
+func TestRelayImageUnpacksZstdWithinItsWindow(t *testing.T) {
+	const tag = "serverdock.invalid/s7:b3"
+	plain := strings.Repeat("this app's files ", 1_200_000)
+	layer := func(window int) string {
+		var b bytes.Buffer
+		w, err := zstd.NewWriter(&b, zstd.WithWindowSize(window), zstd.WithEncoderConcurrency(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Streamed, so that the header declares the window and not the content's size.
+		for _, part := range []string{plain[:1<<20], plain[1<<20:]} {
+			_, _ = w.Write([]byte(part))
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		var h zstd.Header
+		if err := h.Decode(b.Bytes()); err != nil || h.WindowSize != uint64(window) {
+			t.Fatalf("the layer declares a window of %d, not %d (%v)", h.WindowSize, window, err)
+		}
+		return b.String()
+	}
+	for window, want := range map[int]error{1 << 20: nil, maxZstdWindow: nil, 2 * maxZstdWindow: errWindow, 128 << 20: errWindow} {
+		archive := newArchive(tag, layer(window), "sha256:"+sha(plain)).pack()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		err := relayImage(context.Background(), io.Discard, strings.NewReader(archive), tag)
+		runtime.ReadMemStats(&after)
+		if !errors.Is(err, want) {
+			t.Errorf("window %d MiB: %v, want %v", window>>20, err, want)
+		}
+		if got := after.TotalAlloc - before.TotalAlloc; got > 40<<20 {
+			t.Errorf("window %d MiB: %d MiB allocated", window>>20, got>>20)
 		}
 	}
 }
