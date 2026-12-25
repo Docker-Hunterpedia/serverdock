@@ -13,14 +13,17 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream/s3test"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 // TestIntegrationRemoteVolumes (plan 0042 B7): the volume of an app on an enrolled server is
 // copied over the agent's connection, restored there into a new volume and put in use. ServerDock
-// is then restarted during a copy and the agent killed during a restore: in each case the app
-// ends on one volume, and the next copy and restore work without another restart of ServerDock.
+// is then restarted during a copy and during a restore, and the agent killed during a restore
+// and during a copy with Stop: in each case the app ends on one volume, and the next copy and
+// restore work without another restart of ServerDock. Last, the agent restarts in the middle of
+// a deploy with a helper of a copy left over.
 func TestIntegrationRemoteVolumes(t *testing.T) {
-	r := newRemoteRig(t, rigOpts{})
+	r := newRemoteRig(t, rigOpts{armed: true})
 	const server, ref = "edge1", "rv/web"
 	a := r.addAgent(server, true)
 	r.waitSynced(server, 60*time.Second)
@@ -236,5 +239,90 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 	if got := volumes(); len(got) != 2 || strings.Contains(strings.Join(got, " ")+" ", orig+" ") {
 		t.Errorf("volumes after removing the kept one: %v", got)
 	}
+	running(restored)
+
+	// The helpers of volume copies on the server's install.
+	helpers := func() []string {
+		return strings.Fields(r.docker("ps", "-aq", "--filter", "label=serverdock.instance="+a.instance, "--filter", "label="+policy.LabelVolumeCopy))
+	}
+
+	// 8. The agent is killed (SIGKILL) during a copy with Stop: the app is down and its helper is
+	// left. The agent that starts again runs the app; the job failed, nothing of the copy is
+	// kept, and the next one works.
+	var puts atomic.Int32
+	release = make(chan struct{})
+	front.Store(func(q *http.Request) {
+		if q.Method == http.MethodPut && strings.Contains(q.URL.Path, "/volumes/") && puts.Add(1) == 1 {
+			select {
+			case <-release:
+			case <-q.Context().Done():
+			case <-time.After(time.Minute):
+			}
+		}
+	})
+	cutCopy := copyNow("stop")
+	r.waitFor("the copy's first upload", 2*time.Minute, func() bool { return puts.Load() > 0 })
+	if n := len(r.runningOf(a.instance, r.serviceID(ref))); n != 0 {
+		t.Fatalf("%d containers of the app run during a copy with Stop", n)
+	}
+	r.killAgent(a)
+	if h := helpers(); len(h) != 1 {
+		t.Fatalf("helpers left by the killed agent: %v", h)
+	}
+	close(release)
+	front.Store(func(*http.Request) {})
+	if st := jobEnds(cutCopy, 3*time.Minute); st != "failed" {
+		t.Errorf("the job of a copy without its agent ended %s", st)
+	}
+	_, state, reason := lastBackup()
+	var key string
+	r.scan(`SELECT object_key FROM volume_backups ORDER BY id DESC LIMIT 1`, nil, &key)
+	if state != "failed" || reason == "" {
+		t.Errorf("the cut copy: %q %q", state, reason)
+	}
+	if bucket.Object(key) != nil || bucket.Pending() != 0 {
+		t.Errorf("something of the cut copy is in the target: %v bytes, %d uploads open", len(bucket.Object(key)), bucket.Pending())
+	}
+	r.startAgent(a)
+	r.waitSynced(server, 2*time.Minute)
+	running(restored)
+	r.waitFor("no helper left", time.Minute, func() bool { return len(helpers()) == 0 })
+	if st := jobEnds(copyNow("stop"), 5*time.Minute); st != "succeeded" {
+		_, _, reason := lastBackup()
+		t.Fatalf("the copy after the killed agent ended %s: %s", st, reason)
+	}
+	running(restored)
+
+	// 9. A helper of a copy is left over, naming the version that runs, and the agent restarts in
+	// the middle of a later deploy, between the stop of the old version and the start of the new:
+	// the old version is started, the deploy fails, and two versions never run at once.
+	const point = "stop_old_first:after"
+	old := r.runningOf(a.instance, r.serviceID(ref))[0].ID
+	twoVersions := r.watchVersions(a.instance, r.serviceID(ref))
+	r.arm(point)
+	r.admin.must("services.redeploy", map[string]any{"service": ref})
+	r.waitPaused(point, 2*time.Minute)
+	if n := len(r.runningOf(a.instance, r.serviceID(ref))); n != 0 {
+		t.Fatalf("%d containers run at %s", n, point)
+	}
+	r.docker("create", "--label", "serverdock.managed=1", "--label", "serverdock.instance="+a.instance,
+		"--label", policy.LabelVolumeCopy+"="+old, "--network", "none", "-v", restored+":/v:ro", "alpine", "true")
+	r.killAgent(a)
+	r.startAgent(a)
+	r.waitFor("the left helper gone and the old version started", 2*time.Minute, func() bool {
+		ids := r.runningOf(a.instance, r.serviceID(ref))
+		return len(helpers()) == 0 && len(ids) == 1 && ids[0].ID == old
+	})
+	r.release(point)
+	d := r.waitDeploy(ref, 3, 3*time.Minute, "the deploy that lost its agent ends", func(d dstate) bool { return terminalDeploy(d.Status) })
+	if d.Status != "failed" {
+		t.Errorf("the deploy ended %s", d.Status)
+	}
+	running(restored)
+	if seen := twoVersions(); len(seen) > 0 {
+		t.Errorf("two versions ran at once: %v", seen)
+	}
+	r.admin.must("services.redeploy", map[string]any{"service": ref})
+	r.waitSucceeded(ref, 4, 3*time.Minute)
 	running(restored)
 }

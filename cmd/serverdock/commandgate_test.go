@@ -36,6 +36,7 @@ var gatedActions = map[string]string{
 	"services.set_source":          "bindGate",
 	"services.set_volumes":         "adds the mount: needs a fresh code on every service",
 	"services.update":              "bindGate on another image",
+	"templates.update":             "runs the services actions as the same caller; needs a fresh code itself",
 }
 
 // exemptActions need no such question.
@@ -60,6 +61,8 @@ var exemptActions = map[string]string{
 	"services.set_redirects":        "from is a URL path",
 	"system.lifecycle_recorded":     "ServerDock's own version, not a service's container",
 	"system.record_update_rollback": "ServerDock's own version, not a service's container",
+	"templates.install":             "a new project from the built-in catalog, whose templates have no bind mount",
+	"templates.update_check":        "reads",
 	// LD_PRELOAD and its kin can choose what runs: an accepted, known exception.
 	"services.env_set": "accepted risk, docs/security-risks.md (QM3b-11)",
 }

@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -60,7 +62,7 @@ func TestSystemRunsOnlyPreviewWork(t *testing.T) {
 	}
 
 	mustExec(t, g.st, `UPDATE previews SET state = 'removing'`)
-	del, err := g.sched.EnqueuePreviewDelete(context.Background(), previewStep1, jobs.NewDelete{ServiceID: g.svc, Target: "p/web"})
+	del, err := previewDelete(g.st, g.sched, previewStep1, jobs.NewDelete{ServiceID: g.svc, Target: "p/web"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,13 +147,14 @@ func TestPreviewBuildQueuesAPreviewDeploy(t *testing.T) {
 	mustExec(t, g.st, `DELETE FROM jobs; DELETE FROM builds`)
 	makePreview(t, g.st, "p", "creating")
 	sched := g.e.Jobs.(*jobs.Scheduler)
+	g.e.Preview = &PreviewHooks{BeforeBuild: func(context.Context, int64, *build.Request) error { return nil }}
 	r := NewRunner(RunnerConfig{DB: g.st, Jobs: jobs.NewStore(g.st, nil), Inv: g.inv, Refresh: &fakeRefresh{}, Locks: &ServiceLocks{}, Preview: &PreviewHooks{Build: g.e.PreviewBuild}})
 	RegisterJobActions(g.reg, r)
 	var service int64
 	if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&service); err != nil {
 		t.Fatal(err)
 	}
-	b, err := sched.EnqueuePreviewBuild(context.Background(), previewStep1, jobs.NewBuild{ServiceID: service, Ref: "topic", Trigger: jobs.TriggerWebhook, TimeoutS: 1800})
+	b, err := previewBuildJob(g.st, sched, previewStep1, jobs.NewBuild{ServiceID: service, Ref: "topic", Trigger: jobs.TriggerWebhook, TimeoutS: 1800})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,4 +205,28 @@ func TestInterruptedPreviewJobsEndFailedAtBoot(t *testing.T) {
 	if failed != 3 || outcomes != 3 {
 		t.Fatalf("failed %d, outcomes %d", failed, outcomes)
 	}
+}
+
+func previewDelete(st *store.Store, s *jobs.Scheduler, step jobs.PreviewStep, n jobs.NewDelete) (out jobs.Deleted, err error) {
+	var after func()
+	err = st.WriteTx(context.Background(), func(tx *sql.Tx) (err error) {
+		out, after, err = s.EnqueuePreviewDeleteTx(context.Background(), tx, step, n)
+		return err
+	})
+	if err == nil {
+		after()
+	}
+	return out, err
+}
+
+func previewBuildJob(st *store.Store, s *jobs.Scheduler, step jobs.PreviewStep, n jobs.NewBuild) (out jobs.BuildEnqueued, err error) {
+	var after func()
+	err = st.WriteTx(context.Background(), func(tx *sql.Tx) (err error) {
+		out, after, err = s.EnqueuePreviewBuildTx(context.Background(), tx, step, n)
+		return err
+	})
+	if err == nil {
+		after()
+	}
+	return out, err
 }

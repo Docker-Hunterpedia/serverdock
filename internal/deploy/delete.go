@@ -294,6 +294,13 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		return out, context.Cause(ctx)
 	}
 	defer unlock()
+	// A preview's delete asks its three facts again after the wait for the lock, before
+	// anything of the service is touched (plan 0045).
+	if step, ok := ctx.Value(previewDeleteKey{}).(jobs.PreviewStep); ok {
+		if err := jobs.CheckPreviewStep(ctx, r.cfg.DB.R, jobs.KindServiceDelete, p.Service, step); err != nil {
+			return out, err
+		}
+	}
 	// One last look at a cancel (a session revoke, a supersede-like flag) before anything
 	// is touched: a cancelled delete that has not started changes nothing. From here on
 	// the delete runs to its end on a context cut off from the job's: every step has its
@@ -412,6 +419,12 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 	// 1b. The named volumes, AFTER the containers (a volume is not in use once its
 	// container is gone) and BEFORE the rows (a failure leaves the rows, so the delete
 	// can be run again). Under the service's lock like every volume operation.
+	// A volume does not come back: a preview's three facts are read once more right here.
+	if step, ok := ctx.Value(previewDeleteKey{}).(jobs.PreviewStep); ok && exists {
+		if err := jobs.CheckPreviewStep(ctx, r.cfg.DB.R, jobs.KindServiceDelete, p.Service, step); err != nil {
+			return fail(agent.CleanText(err.Error(), 160))
+		}
+	}
 	if exists {
 		notes, ferr := r.deleteVolumes(ctx, p.Service, p.DeleteVolumes)
 		out.Volumes = notes
@@ -427,7 +440,10 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 	}
 
 	if h := r.cfg.Preview; exists && h != nil && h.BeforeRemove != nil {
-		if err := h.BeforeRemove(ctx, p.Service); err != nil {
+		hctx, hcancel := step(RemoveBound)
+		err := h.BeforeRemove(hctx, p.Service)
+		hcancel()
+		if err != nil {
 			return fail("the service's built images could not be removed: " + agent.CleanText(err.Error(), 160))
 		}
 	}
@@ -567,7 +583,10 @@ func (r *Runner) removeFirst(ctx context.Context, held, service int64) error {
 		return errors.New("its deploy logs could not be removed")
 	}
 	if h := r.cfg.Preview; h != nil && h.BeforeRemove != nil {
-		if err := h.BeforeRemove(ctx, service); err != nil {
+		hctx, hcancel := step(RemoveBound)
+		err := h.BeforeRemove(hctx, service)
+		hcancel()
+		if err != nil {
 			return errors.New("its built images could not be removed")
 		}
 	}

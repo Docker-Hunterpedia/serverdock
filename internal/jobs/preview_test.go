@@ -2,11 +2,13 @@ package jobs
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 )
@@ -232,21 +234,26 @@ func TestPreviewPathRefusals(t *testing.T) {
 // approver stays an administrator.
 func TestPreviewForkNeedsTheApproval(t *testing.T) {
 	ctx := context.Background()
+	onPanel := `DELETE FROM services WHERE project_id = 101; DELETE FROM projects WHERE id = 101; INSERT INTO projects(id, name, created_at, environment, environment_of) VALUES (101, 'p-pr-1', 'x', 'pr-1', 'p');
+		UPDATE previews SET project_id = 101`
 	for name, c := range map[string]struct {
 		sql string
 		ok  bool
 	}{
-		"approved":              {ok: true},
-		"a newer commit":        {sql: `UPDATE previews SET approved_sha = '2222222222222222222222222222222222222222'`},
-		"forks switched off":    {sql: `UPDATE preview_settings SET forks = 0`},
-		"the approver was gone": {sql: `UPDATE previews SET approved_by = NULL`},
-		"the approver demoted":  {sql: `INSERT INTO users(id, username, scope, created_at) VALUES (2, 'two', 'write', 1); UPDATE previews SET approved_by = 2`},
+		"approved":                  {ok: true},
+		"on the panel's own server": {sql: onPanel},
+		"a newer commit":            {sql: `UPDATE previews SET approved_sha = '2222222222222222222222222222222222222222'`},
+		"forks switched off":        {sql: `UPDATE preview_settings SET forks = 0`},
+		"the approver was gone":     {sql: `UPDATE previews SET approved_by = NULL`},
+		"the approver demoted":      {sql: `INSERT INTO users(id, username, scope, created_at) VALUES (2, 'two', 'write', 1); UPDATE previews SET approved_by = 2`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, _, _ := previewWorld(t, 1)
 			e.exec(t, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('s2', 'pending', 'x', 'x')`)
 			e.exec(t, `UPDATE preview_settings SET forks = 1, server_name = 's2'`)
-			e.exec(t, `UPDATE previews SET fork = 1, approved_sha = ?, approved_at = 'x', approved_by = 1`, headSHA)
+			// A fork's project is on the server for forks.
+			e.exec(t, `DELETE FROM services WHERE project_id = 101; DELETE FROM projects WHERE id = 101; INSERT INTO projects(id, name, created_at, environment, environment_of, server_name) VALUES (101, 'p-pr-1', 'x', 'pr-1', 'p', 's2')`)
+			e.exec(t, `UPDATE previews SET project_id = 101, fork = 1, approved_sha = ?, approved_at = 'x', approved_by = 1`, headSHA)
 			if c.sql != "" {
 				e.exec(t, c.sql)
 			}
@@ -270,5 +277,147 @@ func TestBuildAcceptsTheLongestTimeLimit(t *testing.T) {
 	n.TimeoutS = 11520
 	if _, err := e.js.EnqueueBuild(context.Background(), n); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The preview path in a transaction of its own, as settle's caller would run it.
+func previewTx[T any](ctx context.Context, s *Scheduler, f func(*sql.Tx) (T, func(), error)) (out T, err error) {
+	var after func()
+	err = s.cfg.Store.st.WriteTx(ctx, func(tx *sql.Tx) (err error) {
+		out, after, err = f(tx)
+		return err
+	})
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	after()
+	return out, nil
+}
+
+func (s *Scheduler) EnqueuePreviewBuild(ctx context.Context, step PreviewStep, n NewBuild) (BuildEnqueued, error) {
+	return previewTx(ctx, s, func(tx *sql.Tx) (BuildEnqueued, func(), error) { return s.EnqueuePreviewBuildTx(ctx, tx, step, n) })
+}
+
+func (s *Scheduler) EnqueuePreviewDelete(ctx context.Context, step PreviewStep, n NewDelete) (Deleted, error) {
+	return previewTx(ctx, s, func(tx *sql.Tx) (Deleted, func(), error) { return s.EnqueuePreviewDeleteTx(ctx, tx, step, n) })
+}
+
+func (s *Scheduler) EnqueuePreviewJob(ctx context.Context, kind string, step PreviewStep, timeoutS int) (int64, error) {
+	return previewTx(ctx, s, func(tx *sql.Tx) (int64, func(), error) { return s.EnqueuePreviewJobTx(ctx, tx, kind, step, timeoutS) })
+}
+
+// A preview's project, its jobs and its state are written in one step: all of it or nothing.
+func TestPreviewEnqueuesShareOneTransaction(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	e, _, _ := previewWorld(t, 1)
+	s, err := NewScheduler(Config{Store: e.js, Run: func(context.Context, Job) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("stop")
+	settle := func(end error) error {
+		var after []func()
+		err := e.st.WriteTx(ctx, func(tx *sql.Tx) error {
+			for _, q := range []string{
+				`INSERT INTO projects(id, name, created_at, environment, environment_of) VALUES (200, 'p-pr-2', 'x', 'pr-2', 'p')`,
+				`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+					VALUES (200, 200, 'web', 'nginx:1', 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x')`,
+				`INSERT INTO previews(id, base_project, number, project_id, state, fork, head_ref, head_sha, event_at, provider, status_host, status_repo, expires_at, created_at, updated_at)
+					VALUES (2, 'p', 2, 200, 'waiting', 0, 'topic', '` + headSHA + `', 'x', 'gitea', 'git.example', 'a/b', 'x', 'x', 'x')`,
+				`UPDATE previews SET state = 'creating' WHERE id = 2`,
+			} {
+				if _, err := tx.ExecContext(ctx, q); err != nil {
+					return err
+				}
+			}
+			_, a, err := s.EnqueuePreviewBuildTx(ctx, tx, previewStep(2), previewBuild(200))
+			if err != nil {
+				return err
+			}
+			_, b, err := s.EnqueuePreviewJobTx(ctx, tx, KindPreviewRead, previewStep(2), 600)
+			if err != nil {
+				return err
+			}
+			after = append(after, a, b)
+			return end
+		})
+		if err == nil {
+			for _, f := range after {
+				f()
+			}
+		}
+		return err
+	}
+	count := func() (n int) {
+		if err := e.st.R.QueryRow(`SELECT (SELECT COUNT(*) FROM jobs) + (SELECT COUNT(*) FROM builds) + (SELECT COUNT(*) FROM projects WHERE id = 200) + (SELECT COUNT(*) FROM previews WHERE id = 2)`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if err := settle(stop); !errors.Is(err, stop) || count() != 0 {
+		t.Fatalf("rolled back: %v, %d rows left", err, count())
+	}
+	if err := settle(nil); err != nil || count() != 5 {
+		t.Fatalf("committed: %v, %d rows", err, count())
+	}
+}
+
+// One read and one data copy at a time: a second copy would load the data again. The removal
+// of a preview stops them, since they use what it takes away.
+func TestPreviewJobsAreNotDoubledAndEndWithTheRemoval(t *testing.T) {
+	ctx := context.Background()
+	e, _, svcs := previewWorld(t, 1)
+	s, err := NewScheduler(Config{Store: e.js, Run: func(context.Context, Job) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := s.EnqueuePreviewJob(ctx, KindPreviewRead, previewStep(1), 600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, err := s.EnqueuePreviewJob(ctx, KindPreviewSeed, previewStep(1), 600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, `UPDATE jobs SET state = 'running' WHERE id = ?`, seed)
+	for _, kind := range []string{KindPreviewRead, KindPreviewSeed} {
+		if _, err := s.EnqueuePreviewJob(ctx, kind, previewStep(1), 600); !errors.Is(err, ErrPreviewQueued) {
+			t.Errorf("a second %s: %v", kind, err)
+		}
+	}
+	e.exec(t, `UPDATE previews SET state = 'removing'`)
+	if _, err := s.EnqueuePreviewDelete(ctx, previewStep(1), NewDelete{ServiceID: svcs[0], Target: "p-pr-1/web"}); err != nil {
+		t.Fatal(err)
+	}
+	var queued string
+	var asked bool
+	if err := e.st.R.QueryRow(`SELECT state FROM jobs WHERE id = ?`, read).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.R.QueryRow(`SELECT cancel_requested FROM jobs WHERE id = ?`, seed).Scan(&asked); err != nil {
+		t.Fatal(err)
+	}
+	if queued != StateCancelled || !asked {
+		t.Errorf("read %s, seed asked to stop %v", queued, asked)
+	}
+}
+
+func TestBuildNextIsInThePayload(t *testing.T) {
+	e := newEnv(t)
+	svc := e.service(t, "web")
+	n := previewBuild(svc)
+	n.Actor, n.Next = Actor{Kind: "user", ID: "1", Blob: "x"}, &BuildNext{Kind: "move", ID: 7}
+	out, err := e.js.EnqueueBuild(context.Background(), n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload string
+	if err := e.st.R.QueryRow(`SELECT payload_json FROM jobs WHERE id = ?`, out.JobID).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(payload, `"next":{"kind":"move","id":7}`) {
+		t.Errorf("payload: %s", payload)
 	}
 }

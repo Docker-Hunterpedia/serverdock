@@ -267,7 +267,7 @@ func (m *Manager) serve(ctx context.Context, p *port, c *conn, f Forward) {
 		first = m.t.firstByte
 	}
 	if f.Greet == nil {
-		m.relay(p, c, client, tcp, first, nil)
+		m.relay(p, c, client, tcp, first, f.Database, nil)
 		return
 	}
 	if !m.greet(ctx, p, c, f, tcp) {
@@ -279,7 +279,7 @@ func (m *Manager) serve(ctx context.Context, p *port, c *conn, f Forward) {
 		_ = c.raw.SetDeadline(time.Time{})
 		_ = tcp.SetDeadline(time.Time{})
 	}}
-	m.relay(p, c, client, tcp, 0, s)
+	m.relay(p, c, client, tcp, 0, true, s)
 	if !s.over.Load() {
 		m.shook(c)
 		m.refuseLater(p, c, failedHandshake)
@@ -306,18 +306,23 @@ func (m *Manager) greet(ctx context.Context, p *port, c *conn, f Forward, up *ne
 // relay copies both ways until both have ended. One side's end of data is passed on as an
 // end of writing, and the other direction goes on; an error ends both. Nothing is closed
 // here: finish does, after the last bytes have left.
-func (m *Manager) relay(p *port, c *conn, client, up net.Conn, first time.Duration, s *tlsStart) {
+//
+// On a database port the server's end is the end of the connection: a place could otherwise
+// be held with nothing at the other end. What the server sent is in the client's socket by
+// then, and finish waits until it has left. On an app's port half-open is the app's business.
+func (m *Manager) relay(p *port, c *conn, client, up net.Conn, first time.Duration, database bool, s *tlsStart) {
 	var fromClient, fromServer func([]byte)
+	var over *atomic.Bool
 	stop := func() {
 		_ = client.SetDeadline(time.Unix(1, 0))
 		_ = up.SetDeadline(time.Unix(1, 0))
 	}
 	if s != nil {
-		fromClient, fromServer = s.fromClient, s.fromServer
+		fromClient, fromServer, over = s.fromClient, s.fromServer, &s.over
 		stop = func() { s.stop(client, up) }
 	}
 	var wg sync.WaitGroup
-	one := func(dst, src net.Conn, g *pace, first time.Duration, see func([]byte)) {
+	one := func(dst, src net.Conn, g *pace, first time.Duration, see func([]byte), whole *atomic.Bool) {
 		defer m.recovered(p)
 		ok := false
 		defer func() {
@@ -325,21 +330,28 @@ func (m *Manager) relay(p *port, c *conn, client, up net.Conn, first time.Durati
 				stop()
 			}
 		}()
-		if err := m.copy(dst, src, g, first, see); !errors.Is(err, io.EOF) {
+		if err := m.copy(dst, src, g, first, see, whole); !errors.Is(err, io.EOF) {
 			return
 		}
 		if w, can := dst.(interface{ CloseWrite() error }); can {
 			ok = w.CloseWrite() == nil
 		}
 	}
-	wg.Go(func() { one(client, up, &pace{m: m, c: c}, 0, fromServer) })
-	one(up, client, &pace{m: m, c: c, upload: true}, first, fromClient)
+	wg.Go(func() {
+		one(client, up, &pace{m: m, c: c}, 0, fromServer, over)
+		if database {
+			stop()
+		}
+	})
+	one(up, client, &pace{m: m, c: c, upload: true}, first, fromClient, nil)
 	wg.Wait()
 }
 
 // copy moves bytes from src to dst until a read or a write fails. first, when set, is how
 // long src may take for its first byte. see, when set, is shown the bytes before they go.
-func (m *Manager) copy(dst, src net.Conn, g *pace, first time.Duration, see func([]byte)) error {
+// Until whole, when set, is true, src is read with the large buffer: an answer of MySQL's
+// is more than the small one, and what the client sends must not fall inside it.
+func (m *Manager) copy(dst, src net.Conn, g *pace, first time.Duration, see func([]byte), whole *atomic.Bool) error {
 	if first > 0 {
 		if err := src.SetReadDeadline(time.Now().Add(first)); err != nil {
 			return err
@@ -353,6 +365,10 @@ func (m *Manager) copy(dst, src net.Conn, g *pace, first time.Duration, see func
 		}
 	}()
 	buf := small
+	if whole != nil {
+		large = busyReads.Get().(*[busyRead]byte)
+		buf = large[:]
+	}
 	for {
 		n, err := src.Read(buf)
 		if n > 0 {
@@ -374,6 +390,7 @@ func (m *Manager) copy(dst, src net.Conn, g *pace, first time.Duration, see func
 			return err
 		}
 		switch {
+		case whole != nil && !whole.Load():
 		case large == nil && n == len(small):
 			large = busyReads.Get().(*[busyRead]byte)
 			buf = large[:]

@@ -125,7 +125,81 @@ func hostIsSeenAs(t *testing.T, gateway string) string {
 	return got.RemoteAddr().(*net.TCPAddr).AddrPort().Addr().Unmap().String() + "/32"
 }
 
-func startOfMySQL(t *testing.T, addr string) {
+// signedIn signs in over TLS that is already up, as mySignIn does after its own.
+func signedIn(c net.Conn, user, password string) (*mySession, error) {
+	s := &mySession{c: c, seq: 2}
+	answer := make([]byte, 32) // matches nothing stored, so the password is asked for
+	hello := binary.LittleEndian.AppendUint32(nil, myLongPassword|myProtocol41|mySSL|mySecureConnection|myPluginAuth)
+	hello = append(binary.LittleEndian.AppendUint32(hello, 1<<20), 45)
+	hello = append(append(hello, make([]byte, 23)...), user...)
+	hello = append(append(hello, 0, byte(len(answer))), answer...)
+	if err := mySend(c, s.seq, append(append(hello, myPlugin...), 0)); err != nil {
+		return nil, err
+	}
+	for range 4 {
+		p, err := s.read()
+		switch {
+		case err != nil:
+			return nil, err
+		case p[0] == 0x00:
+			return s, nil
+		case p[0] == 0xfe:
+			err = mySend(c, s.seq, answer)
+		case len(p) == 2 && p[0] == 0x01 && p[1] == 0x04:
+			err = mySend(c, s.seq, append([]byte(password), 0))
+		default:
+			return nil, errUnclear
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return nil, errUnclear
+}
+
+// resumedAndIdle signs in twice with one session cache, leaves the second connection, whose
+// TLS session is the first's, idle for longer than the limit of its start, and uses it.
+func resumedAndIdle(t *testing.T, addr, name, password string, version uint16) {
+	config := &tls.Config{InsecureSkipVerify: true, MinVersion: version, MaxVersion: version, ClientSessionCache: tls.NewLRUClientSessionCache(1)}
+	ping := func(s *mySession) error {
+		if err := mySend(s.c, 0, []byte{0x0e}); err != nil {
+			return err
+		}
+		p, err := s.read()
+		if err == nil && p[0] != 0x00 {
+			err = errUnclear
+		}
+		return err
+	}
+	for i := range 2 {
+		c := askForTLS(t, addr)
+		if c == nil {
+			return
+		}
+		defer c.Close()
+		secured := tls.Client(c, config)
+		s, err := signedIn(secured, "app", password)
+		if err == nil {
+			err = ping(s) // a TLS 1.3 session ticket is taken in while reading
+		}
+		if err != nil {
+			t.Error(name, "sign-in", i+1, err)
+			return
+		}
+		if i == 0 {
+			continue
+		}
+		if !secured.ConnectionState().DidResume {
+			t.Error(name, "the session was not resumed")
+		}
+		time.Sleep(12 * time.Second)
+		if err := ping(s); err != nil {
+			t.Error(name, "an idle resumed connection was cut:", err)
+		}
+	}
+}
+
+func startOfMySQL(t *testing.T, addr, password string) {
 	t.Helper()
 	bogus := append([]byte{23, 3, 3, 0, 40}, make([]byte, 40)...)
 	// ended reads until the connection is closed and says how long that took.
@@ -179,6 +253,7 @@ func startOfMySQL(t *testing.T, addr string) {
 	time.Sleep(time.Second) // the places come back once the connections have drained
 
 	for name, v := range map[string]uint16{"TLS 1.2": tls.VersionTLS12, "TLS 1.3": tls.VersionTLS13} {
+		resumedAndIdle(t, addr, name, password, v)
 		// The server ends this one, and does not wait for the limit.
 		if c := askForTLS(t, addr); c != nil {
 			since := time.Now()

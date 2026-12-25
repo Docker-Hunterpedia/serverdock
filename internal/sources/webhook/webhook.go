@@ -225,7 +225,8 @@ type Resolver struct {
 }
 
 // Lookup verifies a delivery to an id that is no service's push webhook. found is false
-// for an id that is not one of its hooks; calls and err then say nothing.
+// for an id that is not one of its hooks; calls and err then say nothing. So an error of
+// its own (a database that cannot be read) comes with found true, or it reads as 401.
 type Lookup func(ctx context.Context, publicID string, h http.Header, body []byte) (calls []Call, found bool, err error)
 
 // SecretAAD is the AAD of a webhook's sealed secret.

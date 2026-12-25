@@ -4,7 +4,7 @@ Open the service's **Jobs** tab and put your migration command under **Before th
 
 - **If it fails, the deploy stops** and the old version keeps running. The command may already have changed the database.
 - **After it has started, a failed deploy is not tried again by itself.**
-- **A rollback does not undo the database.** `serverdock app rollback` prints a warning when a later version ran such a command. It does not ask first, and the panel does not show the warning yet.
+- **A rollback does not undo the database.** When a later version ran such a command, the panel says so before you confirm the rollback. `serverdock app rollback` prints the warning and does not ask first.
 
 ## Write migrations that are safe
 

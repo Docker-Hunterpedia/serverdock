@@ -315,6 +315,14 @@ func TestBuildWithATokenNeverKeepsItInClear(t *testing.T) {
 	if _, err := callAs[GitTokenNameIn](g.svcRig, adminActor(), "git_tokens.delete", m{"name": "ci"}); err == nil {
 		t.Fatal("a token in use was deleted")
 	}
+	// A token that only the previews of a project use stays too, and says whose it is.
+	must[ServiceChangeOut](g.svcRig, "services.set_git_source", m{"service": "p/web",
+		"git": m{"repo_url": "https://gitlab.example.com:8443/g/app.git", "branch": "main"}})
+	mustExec(t, g.st, `INSERT INTO preview_settings(project_id, provider, repo_url, base_domain, status_credential_id, created_at, updated_at)
+		SELECT id, 'gitlab', 'https://gitlab.example.com:8443/g/app.git', 'preview.example.org', (SELECT id FROM git_credentials WHERE name = 'ci'), 'x', 'x' FROM projects WHERE name = 'p'`)
+	if _, err := callAs[GitTokenNameIn](g.svcRig, adminActor(), "git_tokens.delete", m{"name": "ci"}); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "the previews of p use this token") {
+		t.Errorf("a token of previews: %v", err)
+	}
 }
 
 // The webhook actor can run builds.start for its bound service only, and nothing else.

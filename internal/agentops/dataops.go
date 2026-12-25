@@ -246,8 +246,9 @@ type VolumeStreamResult struct {
 
 // Valid reports whether every field is in range.
 func (r VolumeStreamResult) Valid() bool {
+	const maxHoldMS = 24 * 60 * 60 * 1000 // a day: far above the longest copy
 	return r.Entries >= 0 && r.Entries <= MaxVolumeEntries && r.Bytes >= 0 && r.Bytes <= MaxVolumeBytes &&
-		r.Skipped >= 0 && r.Skipped <= MaxVolumeEntries && r.HoldMS >= 0 &&
+		r.Skipped >= 0 && r.Skipped <= MaxVolumeEntries && r.HoldMS >= 0 && r.HoldMS <= maxHoldMS &&
 		r.Changed >= 0 && r.Changed <= MaxVolumeEntries && len(r.ChangedNames) <= 5 &&
 		!slices.ContainsFunc(r.ChangedNames, func(n string) bool { return len(n) > 130 }) &&
 		(r.TreeSHA256 == "" || sha256Re().MatchString(r.TreeSHA256))

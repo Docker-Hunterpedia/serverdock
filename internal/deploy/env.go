@@ -463,7 +463,7 @@ func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvS
 		if err := pruneEnvVersions(ctx, tx, st.id, id); err != nil {
 			return err
 		}
-		out.Version, out.Applied, out.Notice = version, false, "Saved. Deploy to apply."
+		out.Version, out.Applied, out.Notice = version, false, savedText(ctx, tx, st.id, "Saved. Deploy to apply.")
 		return nil
 	})
 	if err != nil {

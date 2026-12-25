@@ -36,6 +36,7 @@ type fakeAgent struct {
 	res   func(*agentops.VolumeStreamResult)
 	err   error
 	stall bool
+	trail int // bytes sent after the archive's end mark
 
 	volumes map[string]bool // that exist
 	removed []string
@@ -94,6 +95,9 @@ func (f *fakeAgent) VolumeOut(ctx context.Context, a agentops.VolumeOutArgs, con
 	}
 	_ = w.Close()
 	var r io.Reader = &b
+	if f.trail > 0 {
+		r = io.MultiReader(r, bytes.NewReader(make([]byte, f.trail)))
+	}
 	if f.stall {
 		r = io.MultiReader(bytes.NewReader(b.Bytes()[:512]), blocked{ctx})
 	}

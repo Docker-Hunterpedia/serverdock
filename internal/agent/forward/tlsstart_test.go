@@ -8,6 +8,9 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"slices"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -120,6 +123,29 @@ func TestPassedThroughTLSHasOneLimit(t *testing.T) {
 				t.Fatal(m.Stats())
 			}
 		})
+		// A resumed TLS 1.2 handshake ends with the client's record, which nothing answers.
+		t.Run(name+" a resumed session may be idle", func(t *testing.T) {
+			t.Parallel()
+			shared := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, ClientAuth: tls.RequestClientCert}
+			m, port := passThrough(t, func(c *net.TCPConn) {
+				s := tls.Server(c, shared)
+				_, _ = io.Copy(s, s)
+			})
+			resuming := config.Clone()
+			resuming.ClientSessionCache = tls.NewLRUClientSessionCache(1)
+			first := tls.Client(open(t, port), resuming)
+			signIn(t, first)
+			c := tls.Client(open(t, port), resuming)
+			signIn(t, c)
+			if !c.ConnectionState().DidResume {
+				t.Fatal("not resumed")
+			}
+			time.Sleep(startLimit + 500*time.Millisecond)
+			signIn(t, c)
+			if count(m, resultNames[failedHandshake]) != 0 {
+				t.Fatal(m.Stats())
+			}
+		})
 		t.Run(name+" data sent too early", func(t *testing.T) {
 			t.Parallel()
 			m, port := passThrough(t, server)
@@ -226,6 +252,29 @@ func TestPassedThroughTLSCannotBeHeld(t *testing.T) {
 			_, _ = c.Write(append(record(recordData, 40), hello...))
 			read(t, c, len(flight))
 		}},
+		"early data with a second hello": {answering(retry, flight), func(t *testing.T, c net.Conn) {
+			_, _ = c.Write(hello)
+			read(t, c, len(retry))
+			_, _ = c.Write(append(bytes.Clone(hello), record(recordData, 40)...))
+			read(t, c, len(flight))
+		}},
+		// The second hello is there before the server asks for it, so its answer follows
+		// its change of cipher as a Finished does.
+		"two hellos at once, then early data": {answering(retry, flight), func(t *testing.T, c net.Conn) {
+			_, _ = c.Write(append(bytes.Clone(hello), hello...))
+			read(t, c, len(retry)+len(flight))
+			_, _ = c.Write(record(recordData, 40))
+		}},
+		"two hellos at once": {answering(retry, flight), func(_ *testing.T, c net.Conn) {
+			_, _ = c.Write(append(bytes.Clone(hello), hello...))
+		}},
+		"the second hello's header sent early": {answering(retry, flight), func(t *testing.T, c net.Conn) {
+			_, _ = c.Write(append(bytes.Clone(hello), hello[:recordHeader]...))
+			read(t, c, len(retry))
+			_, _ = c.Write(append(bytes.Clone(hello[recordHeader:]), record(recordData, 40)...))
+			read(t, c, len(flight))
+			_, _ = c.Write(record(recordData, 40))
+		}},
 		"the server says more, but no data": {late(record(20, 1)), func(t *testing.T, c net.Conn) {
 			_, _ = c.Write(hello)
 			read(t, c, 95)
@@ -270,4 +319,166 @@ func TestPassedThroughTLSKeepsItsPlaceUntilDone(t *testing.T) {
 	}
 	send(a, data)
 	eventually(t, "a free place", func() bool { return works(open(t, port)) })
+}
+
+// The server's end is the end of a database connection, and what the server had sent still
+// reaches the client, however late it reads. An app's port stays half-open for as long as
+// the app likes.
+func TestAServerThatEndedDoesNotKeepADatabaseClient(t *testing.T) {
+	forwarded := func(t *testing.T, kind string, serve func(*net.TCPConn)) (*Manager, *net.TCPConn) {
+		t.Helper()
+		g := newTarget(t, serve)
+		m, port := rig(t, Options{}), freePort(t)
+		// Longer than the test waits: no deadline of the start is what ends these.
+		m.t.handshake, m.t.firstByte = time.Minute, time.Minute
+		f := plain(port, g.addr, one32)
+		switch kind {
+		case "handshake":
+			f.Database, f.Handshake = true, func(_ context.Context, c net.Conn) (net.Conn, error) { return c, nil }
+		case "greet":
+			f.Database, f.Greet = true, func(context.Context, net.Conn, net.Conn) error { return nil }
+		}
+		apply(t, m, Config{Forwards: []Forward{f}})
+		c := open(t, port)
+		_, _ = c.Write([]byte("x"))
+		return m, c
+	}
+	gone := func(m *Manager) func() bool { return func() bool { return m.Stats()[0].Active == 0 } }
+	for _, kind := range []string{"handshake", "greet"} {
+		for _, size := range []int{16 << 10, 4 << 20} {
+			t.Run(kind+" all of "+strconv.Itoa(size)+" bytes reach a slow reader", func(t *testing.T) {
+				t.Parallel()
+				sent := bytes.Repeat([]byte("0123456789abcdef"), size/16)
+				m, c := forwarded(t, kind, func(s *net.TCPConn) {
+					_, _ = s.Read(make([]byte, 1))
+					_, _ = s.Write(sent)
+				})
+				time.Sleep(time.Second)
+				if got, err := io.ReadAll(c); err != nil || !bytes.Equal(got, sent) {
+					t.Fatal(len(got), err)
+				}
+				// It says nothing and does not close.
+				eventually(t, "the place to come back", gone(m))
+			})
+		}
+	}
+	// The server ends its writing after the first byte and goes on reading.
+	halfClosed := func(got chan<- string) func(*net.TCPConn) {
+		return func(s *net.TCPConn) {
+			_, _ = io.ReadFull(s, make([]byte, 1))
+			_ = s.CloseWrite()
+			b, _ := io.ReadAll(s)
+			got <- string(b)
+		}
+	}
+	for _, kind := range []string{"handshake", "greet", "app"} {
+		t.Run(kind+" half-closed by the server", func(t *testing.T) {
+			t.Parallel()
+			got := make(chan string, 1)
+			m, c := forwarded(t, kind, halfClosed(got))
+			if _, err := io.ReadAll(c); err != nil {
+				t.Fatal(err)
+			}
+			if kind != "app" {
+				eventually(t, "the place to come back", gone(m))
+				if s := <-got; s != "" {
+					t.Fatalf("the server got %q", s)
+				}
+				return
+			}
+			time.Sleep(500 * time.Millisecond)
+			_, _ = c.Write([]byte("late"))
+			if m.Stats()[0].Active != 1 {
+				t.Fatal("an app's connection was cut")
+			}
+			_ = c.CloseWrite()
+			if s := <-got; s != "late" {
+				t.Fatalf("the server got %q", s)
+			}
+		})
+	}
+	// A client that hello'd and was answered sends what the server cannot read: the alert
+	// is application data too, so the start counts as over, and the server ends.
+	t.Run("a bad record after the server's answer", func(t *testing.T) {
+		t.Parallel()
+		m, port := passThrough(t, func(s *net.TCPConn) {
+			_, _ = io.ReadFull(s, make([]byte, 205))
+			_, _ = s.Write(append(record(22, 90), record(recordData, 30)...))
+			_, _ = io.ReadFull(s, make([]byte, 45))
+			_, _ = s.Write(record(recordData, 19))
+		})
+		c := open(t, port)
+		_, _ = c.Write(record(recordHandshake, 200))
+		_, _ = io.ReadFull(c, make([]byte, 130))
+		_, _ = c.Write(record(recordData, 40))
+		eventually(t, "the place to come back", gone(m))
+	})
+	// The server gives up on a client that never signs in.
+	t.Run("TLS done and no sign-in", func(t *testing.T) {
+		t.Parallel()
+		cert := selfSigned(t)
+		m, port := passThrough(t, func(c *net.TCPConn) {
+			s := tls.Server(c, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+			if s.Handshake() == nil {
+				time.Sleep(200 * time.Millisecond)
+			}
+		})
+		c := tls.Client(open(t, port), &tls.Config{InsecureSkipVerify: true})
+		if err := c.Handshake(); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the place to come back", gone(m))
+	})
+}
+
+// MySQL's answer to a hello is more than the small buffer. Read in two, a record of the
+// client's could count between the halves, and the second half as the server's reply.
+func TestTheServersAnswerIsReadWhole(t *testing.T) {
+	m := rig(t, Options{})
+	var over atomic.Bool
+	from, src := net.Pipe()
+	dst, to := net.Pipe()
+	go func() { _, _ = io.Copy(io.Discard, to) }()
+	var reads []int
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = m.copy(dst, src, &pace{m: m, c: &conn{}}, 0, func(b []byte) { reads = append(reads, len(b)) }, &over)
+		dst.Close()
+	}()
+	answer := make([]byte, 2300)
+	// Something short first, as a change of cipher: it does not give the large buffer back.
+	_, _ = from.Write(answer[:6])
+	_, _ = from.Write(answer)
+	_, _ = from.Write(answer)
+	over.Store(true)
+	// After the start a short read gives the large buffer back, as on any connection.
+	_, _ = from.Write(answer[:100])
+	_, _ = from.Write(answer)
+	from.Close()
+	<-done
+	if want := []int{6, 2300, 2300, 100, idleRead, 2300 - idleRead}; !slices.Equal(reads, want) {
+		t.Fatal(reads)
+	}
+}
+
+// The relay is ending the connection while the server's last record completes the start: its
+// deadlines must stay.
+func TestAStartThatEndsWhileTheRelayStopsLiftsNothing(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		done := 0
+		s := &tlsStart{done: func() { done++ }}
+		s.fromServer(record(recordHandshake, 1))
+		s.fromClient(record(recordData, 1))
+		if stopped {
+			a, b := net.Pipe()
+			defer a.Close()
+			defer b.Close()
+			s.stop(a, b)
+		}
+		s.fromServer(record(recordData, 1))
+		if want := map[bool]int{false: 1, true: 0}[stopped]; done != want {
+			t.Errorf("stopped %v: done %d times", stopped, done)
+		}
+	}
 }

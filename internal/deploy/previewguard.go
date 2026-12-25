@@ -41,26 +41,37 @@ var previewRules = map[string]previewRule{
 	// The source, and builds and deploys by hand: ServerDock does them, from the pull request.
 	"services.set_source": previewRefused, "services.set_git_source": previewRefused, "services.set_static": previewRefused,
 	"services.set_config_file": previewRefused, "services.set_volumes": previewRefused,
-	"services.deploy": previewRefused, "services.redeploy": previewRefused, "services.rollback": previewRefused,
+	// services.redeploy is allowed: the same image again, which also brings back a container
+	// that is gone.
+	"services.deploy": previewRefused, "services.rollback": previewRefused,
 	"services.auto_update_set": previewRefused, "services.auto_update_resume": previewRefused,
 	"builds.start": previewRefused, "builds.upload_begin": previewRefused, "builds.start_upload": previewRefused,
-	"webhooks.create": previewRefused, "tokens.create": previewRefused, "image_hooks.create": previewRefused, "services.deploy_image": previewRefused,
+	"webhooks.create": previewRefused, "tokens.create": previewRefused,
 	"ports.set": previewRefused, "ports.confirm": previewRefused, "services.set_public_port": previewRefused,
-	"databases.open_access": previewRefused, "domains.move": previewRefused,
+	"databases.open_access": previewRefused, "domains.move": previewRefused, "domains.add": previewRefused,
 	"volumes.restore": previewRefused, "volumes.switch": previewRefused,
+	// Previews of previews are not made, and CI deploys no preview. previews.settings_get,
+	// list and compose_diff are reads. Adoption (adopt.*, 0044-D) is refused on a preview:
+	// its actions get their lines here when they are registered.
+	"previews.settings_set": previewRefused, "previews.hook_reset": previewRefused, "previews.approve": previewRefused,
+	"previews.rebuild": previewRefused, "previews.remove": previewRefused, "previews.event": previewRefused,
+	"image_hooks.create": previewRefused, "services.deploy_image": previewRefused, "ci.workflow": previewRefused,
 
 	"services.update": previewSomeRefused, "services.remove_login": previewSomeRefused,
+	"services.env_set": previewSomeRefused, "services.files_set": previewSomeRefused,
 
+	"services.redeploy": previewAllowed, "image_hooks.delete": previewAllowed, "image_hooks.get": previewAllowed,
+	"previews.list": previewAllowed, "previews.compose_diff": previewAllowed, "previews.settings_get": previewAllowed,
 	"services.delete": previewAllowed, "services.restart": previewAllowed, "services.retry_port": previewAllowed,
-	"services.env_set": previewAllowed, "services.files_set": previewAllowed, "services.set_command": previewAllowed,
+	"services.set_command":         previewAllowed,
 	"services.set_deploy_commands": previewAllowed, "services.set_login": previewAllowed, "services.set_maintenance": previewAllowed,
 	"services.set_processes": previewAllowed, "services.set_redirects": previewAllowed, "services.set_resources": previewAllowed,
 	"services.set_run_options": previewAllowed, "services.run_command": previewAllowed, "services.command_stop": previewAllowed,
 	"services.remove_versions": previewAllowed, "services.auto_update_off": previewAllowed,
 	"cron.create": previewAllowed, "cron.update": previewAllowed, "cron.remove": previewAllowed, "cron.run": previewAllowed, "cron.stop": previewAllowed,
 	"builds.cancel": previewAllowed, "deploys.cancel": previewAllowed, "updates.check": previewAllowed,
-	"domains.add": previewAllowed, "domains.set_redirect": previewAllowed,
-	"databases.close_access": previewAllowed, "databases.pooler_remove": previewAllowed, "ports.close": previewAllowed, "webhooks.delete": previewAllowed, "image_hooks.delete": previewAllowed,
+	"domains.set_redirect":   previewAllowed,
+	"databases.close_access": previewAllowed, "databases.pooler_remove": previewAllowed, "ports.close": previewAllowed, "webhooks.delete": previewAllowed,
 	"backups.run": previewAllowed, "backups.restore": previewAllowed, "backups.schedule_set": previewAllowed,
 	"backups.target_use": previewAllowed, "backups.test_restore": previewAllowed,
 	"volumes.backup": previewAllowed, "volumes.schedule_set": previewAllowed, "volumes.accept_copy": previewAllowed,
@@ -88,14 +99,16 @@ var placesOnServer = map[string]bool{
 }
 
 const (
-	previewMessage    = "this is a preview: ServerDock makes it from the pull request, and only removes or rebuilds it"
-	forkServerMessage = "this server is kept for the previews of forks, so nothing else goes there"
+	previewMessage = "this is a preview: ServerDock makes it from the pull request, and only removes or rebuilds it"
+	// lastPreviewLoginMessage is said by the guard and again in the removal's transaction.
+	lastPreviewLoginMessage = "this preview holds a copy of a database, so its last login stays"
+	forkServerMessage       = "this server is kept for the previews of forks, so nothing else goes there"
 )
 
-// forkServer reports whether the server is kept for forks' previews: a settings row with
+// ForkServer reports whether the server is kept for forks' previews: a settings row with
 // forks on names it, previews on or off, or a fork's preview that is not closed has its
 // project there (plan 0045).
-func forkServer(ctx context.Context, q jobs.RowQuerier, name string) (bool, error) {
+func ForkServer(ctx context.Context, q jobs.RowQuerier, name string) (bool, error) {
 	var yes bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM preview_settings WHERE forks = 1 AND server_name = ?1)
 		OR EXISTS (SELECT 1 FROM previews v JOIN projects p ON p.id = v.project_id WHERE v.fork = 1 AND v.state <> 'closed' AND p.server_name = ?1)`, name).Scan(&yes)
@@ -133,6 +146,17 @@ func previewGuard(ctx context.Context, q queryer, name string, in any) error {
 	}
 	if rule == 0 {
 		return nil
+	}
+	if name == "templates.install" {
+		// A preview starts with an empty database: its first visitor could claim a template's
+		// first account.
+		var on bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM preview_settings x JOIN projects p ON p.id = x.project_id WHERE p.name = ? AND x.enabled = 1)`, word("project")).Scan(&on); err != nil {
+			return err
+		}
+		if on {
+			return actions.Conflict("previews are on for this project, and a project from a template has none: switch previews off first")
+		}
 	}
 
 	// The projects the action names.
@@ -193,7 +217,7 @@ func previewGuard(ctx context.Context, q queryer, name string, in any) error {
 		if s == "" {
 			continue
 		}
-		if yes, err := forkServer(ctx, q, s); err != nil {
+		if yes, err := ForkServer(ctx, q, s); err != nil {
 			return err
 		} else if yes {
 			return actions.Conflict("%s", forkServerMessage)
@@ -202,16 +226,27 @@ func previewGuard(ctx context.Context, q queryer, name string, in any) error {
 	return nil
 }
 
-// previewSometimes: a new image is a new source, and the last login stays while the
-// preview holds a copy of a database.
+// previewSometimes: a new image is a new source; a fork's preview gets no variable and no
+// file from anybody, marked secret or not (a secret can be pasted unmarked); and the last
+// login stays while the preview holds a copy of a database.
 func previewSometimes(ctx context.Context, q queryer, name, ref, image string) error {
-	if name == "services.update" {
+	project, service, _ := strings.Cut(ref, "/")
+	switch name {
+	case "services.update":
 		if image != "" {
 			return actions.Conflict("%s", previewMessage)
 		}
 		return nil
+	case "services.env_set", "services.files_set":
+		var fork bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews v JOIN projects p ON p.id = v.project_id WHERE p.name = ? AND v.fork = 1)`, project).Scan(&fork); err != nil {
+			return err
+		}
+		if fork {
+			return actions.Conflict("this preview runs a fork's code, so it gets no variables and no files")
+		}
+		return nil
 	}
-	project, service, _ := strings.Cut(ref, "/")
 	var last bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews v JOIN projects p ON p.id = v.project_id
 		WHERE p.name = ?1 AND v.seeded_at IS NOT NULL
@@ -220,7 +255,7 @@ func previewSometimes(ctx context.Context, q queryer, name, ref, image string) e
 		return err
 	}
 	if last {
-		return actions.Conflict("this preview holds a copy of a database, so its last login stays")
+		return actions.Conflict("%s", lastPreviewLoginMessage)
 	}
 	return nil
 }
@@ -236,8 +271,11 @@ func forkSiteFree(ctx context.Context, q queryer, name string) error {
 	if err != nil {
 		return nil // a name with no registrable domain shares no cookies
 	}
+	// The names a fork's preview has, and the one its names will be under once it is approved.
 	rows, err := q.QueryContext(ctx, `SELECT v.number, d.name FROM previews v JOIN services s ON s.project_id = v.project_id
-		JOIN domains d ON d.service_id = s.id WHERE v.fork = 1 AND v.state <> 'closed'`)
+		JOIN domains d ON d.service_id = s.id WHERE v.fork = 1 AND v.state <> 'closed'
+		UNION ALL SELECT v.number, x.base_domain FROM previews v JOIN projects b ON b.name = v.base_project JOIN preview_settings x ON x.project_id = b.id
+		WHERE v.fork = 1 AND v.state <> 'closed' AND v.approved_sha IS NOT NULL AND x.forks = 1`)
 	if err != nil {
 		return err
 	}
@@ -253,4 +291,14 @@ func forkSiteFree(ctx context.Context, q queryer, name string) error {
 		}
 	}
 	return rows.Err()
+}
+
+// savedText is the answer to a saved setting: usual, or for a preview that only a redeploy
+// uses it (a deploy is refused) and that the next commit writes over it.
+func savedText(ctx context.Context, q jobs.RowQuerier, service int64, usual string) string {
+	var preview bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services s JOIN previews v ON v.project_id = s.project_id WHERE s.id = ?)`, service).Scan(&preview); err != nil || !preview {
+		return usual
+	}
+	return "Saved. Redeploy to use it. This is a preview: the next commit of its pull request overwrites it."
 }
