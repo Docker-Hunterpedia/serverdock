@@ -131,7 +131,13 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 			return Result{}, b.ctxFailure(bctx, err)
 		}
 		log.Line("== fetching " + req.Repo.URL + " (" + refText(req) + ") in a run of its own")
-		defer b.removeExport(context.WithoutCancel(ctx), id)
+		// Not after a stop: release removes the container and its /tmp with it, and until it
+		// has ended every buildctl, a full disk would go on being written to.
+		defer func() {
+			if bctx.Err() == nil {
+				b.removeExport(context.WithoutCancel(ctx), id)
+			}
+		}()
 		if err := b.export(bctx, id, req, log, set); err != nil {
 			return Result{}, b.ctxFailure(bctx, err)
 		}

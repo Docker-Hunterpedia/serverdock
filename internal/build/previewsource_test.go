@@ -202,3 +202,27 @@ func TestCacheOfAPreviewThatFilledTheDiskIsRemoved(t *testing.T) {
 		}
 	}
 }
+
+// After a disk stop the next thing in the builder is the end of its buildctl: anything else
+// first lets the build write on.
+func TestNothingRunsBetweenADiskStopAndKillall(t *testing.T) {
+	b, f := previewRig(t)
+	f.blockBuild = make(chan struct{})
+	b.cfg.diskEach = 10 * time.Millisecond
+	looks := 0
+	b.cfg.freeDisk = func(string) (uint64, uint64, error) {
+		if looks++; looks == 1 {
+			return 50 << 30, 100 << 30, nil
+		}
+		return 1 << 30, 100 << 30, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := b.Run(ctx, preview(t, 7, false), NewLogBuffer(nil), nil); err == nil {
+		t.Fatal("not stopped")
+	}
+	_, images := builds(f)
+	if len(images) != 1 || len(f.execs) <= images[0]+1 || f.execs[images[0]+1][0] != "killall" {
+		t.Fatalf("after the build: %q", f.execs)
+	}
+}
