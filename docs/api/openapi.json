@@ -18354,6 +18354,13 @@
             },
             "type": "array"
           },
+          "accept_names": {
+            "description": "the names on other servers that a DNS check on the old server covers again, as the refusal names_covered listed them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "service": {
             "description": "\u003cproject\u003e/\u003cservice\u003e: the moved app, or the one it was moved from",
             "type": "string"
@@ -18447,6 +18454,13 @@
                 "up_at": {
                   "description": "when the new app was switched to",
                   "type": "string"
+                },
+                "waiting_names": {
+                  "description": "domains not yet seen at the server the app went to; the server it left still answers them with the maintenance page",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -18474,6 +18488,13 @@
         "properties": {
           "accept": {
             "description": "the keys of the ticks that the plan asks for",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "accept_names": {
+            "description": "the names on other servers that a DNS check on the new server covers, as the refusal names_covered listed them",
             "items": {
               "type": "string"
             },
@@ -18541,6 +18562,13 @@
             },
             "type": "array"
           },
+          "accept_names": {
+            "description": "the names on other servers that a DNS check on the new server covers, as the refusal names_covered listed them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "keep_name": {
             "description": "the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move",
             "type": "boolean"
@@ -18580,6 +18608,39 @@
           "can_keep_name": {
             "description": "this takes the last app of the project with it, so keep_name is possible",
             "type": "boolean"
+          },
+          "covered_names": {
+            "description": "names of apps on other servers that the new server could then get certificates for: send them back in accept_names",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "domains": {
+            "description": "each domain: how the new server has its certificate and what happens to its DNS record",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "certificate": {
+                  "description": "how the new server comes to have one",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "record": {
+                  "description": "what happens to its DNS record",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "certificate",
+                "record"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "from": {
             "description": "the server it runs on",
@@ -18650,6 +18711,8 @@
           "blocks",
           "ticks",
           "volumes",
+          "domains",
+          "covered_names",
           "image",
           "outage",
           "stays"

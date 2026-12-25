@@ -88,6 +88,17 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 	if moveFree(name) {
 		return nil
 	}
+	if name == "services.delete" || name == "projects.delete" {
+		ids, err := d.actionServices(ctx, name, in)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := movedDelete(ctx, d.DB.R, id); err != nil {
+				return err
+			}
+		}
+	}
 	if err := d.swapGuard(ctx, in); err != nil {
 		return err
 	}
@@ -237,6 +248,17 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 // registerMoveActions adds moves.plan, list, move and go_back. Cancel is deploys.cancel on the
 // app being deployed for now.
 func registerMoveActions(r *actions.Registry, d *svcDeps) {
+	if d.Hooks != nil {
+		// The records and the old servers' pages: after a job of a move and after a resync.
+		d.Hooks.MoveSettle = d.settleDomains
+		prev := d.Hooks.Resynced
+		d.Hooks.Resynced = func(ctx context.Context) {
+			if prev != nil {
+				prev(ctx)
+			}
+			d.settleDomains(ctx)
+		}
+	}
 	actions.Register(r, actions.Def[MoveIn, MovePlanOut]{
 		Name: "moves.plan", Summary: "What moving an app to another server would do and what blocks it. It changes nothing.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, Target: func(in MoveIn) string { return in.Service },

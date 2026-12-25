@@ -38,7 +38,8 @@ type MoveIn struct {
 	MaxMin  int      `json:"max_down_min,omitempty" doc:"give up and go on as before after this many minutes of outage (1 to 360, default 30)"`
 	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
 	// KeepName swaps the two projects' names in the commit (the last app of its project only).
-	KeepName bool `json:"keep_name,omitempty" doc:"the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move"`
+	AcceptNames []string `json:"accept_names,omitempty" doc:"the names on other servers that a DNS check on the new server covers, as the refusal names_covered listed them"`
+	KeepName    bool     `json:"keep_name,omitempty" doc:"the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move"`
 }
 
 // Validate implements actions.Validator.
@@ -91,14 +92,16 @@ type MovePlanOut struct {
 	To      string `json:"to"`
 	Project string `json:"project" doc:"the project the app will be in"`
 	// CanKeepName: the form offers the tick.
-	CanKeepName bool       `json:"can_keep_name" doc:"this takes the last app of the project with it, so keep_name is possible"`
-	Ready       bool       `json:"ready" doc:"nothing blocks it"`
-	Blocks      []string   `json:"blocks"`
-	Ticks       []MoveTick `json:"ticks"`
-	Volumes     []string   `json:"volumes" doc:"the volumes whose contents are copied"`
-	Image       string     `json:"image" doc:"how the new server gets the image"`
-	Outage      string     `json:"outage"`
-	Stays       []string   `json:"stays" doc:"what stays behind"`
+	CanKeepName bool         `json:"can_keep_name" doc:"this takes the last app of the project with it, so keep_name is possible"`
+	Ready       bool         `json:"ready" doc:"nothing blocks it"`
+	Blocks      []string     `json:"blocks"`
+	Ticks       []MoveTick   `json:"ticks"`
+	Volumes     []string     `json:"volumes" doc:"the volumes whose contents are copied"`
+	Domains     []MoveDomain `json:"domains" doc:"each domain: how the new server has its certificate and what happens to its DNS record"`
+	Covered     []string     `json:"covered_names" doc:"names of apps on other servers that the new server could then get certificates for: send them back in accept_names"`
+	Image       string       `json:"image" doc:"how the new server gets the image"`
+	Outage      string       `json:"outage"`
+	Stays       []string     `json:"stays" doc:"what stays behind"`
 }
 
 // moveSubject is what a plan found, for moves.move.
@@ -150,7 +153,7 @@ type moveQuerier interface {
 // judgeMove reads what a move of in.Service to in.Server would take, and every reason against
 // it that the database knows. own is the move that asks again from its own job (0: none).
 func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own int64) (MovePlanOut, moveSubject, error) {
-	out := MovePlanOut{Service: in.Service, Blocks: []string{}, Ticks: []MoveTick{}, Volumes: []string{}, Stays: []string{
+	out := MovePlanOut{Service: in.Service, Blocks: []string{}, Ticks: []MoveTick{}, Volumes: []string{}, Domains: []MoveDomain{}, Covered: []string{}, Stays: []string{
 		"deploy history, builds, logs, metrics, old backups and kept volumes", "audit entries, alert routing, API tokens limited to this app and automatic update rules"}}
 	var s moveSubject
 	block := func(format string, a ...any) { out.Blocks = append(out.Blocks, fmt.Sprintf(format, a...)) }
@@ -193,6 +196,7 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		{`SELECT EXISTS (SELECT 1 FROM databases WHERE service_id = ?1)`, "a managed database cannot be moved"},
 		{`SELECT EXISTS (SELECT 1 FROM db_poolers WHERE service_id = ?1)`, "a database's connection pooler cannot be moved"},
 		{`SELECT EXISTS (SELECT 1 FROM compose_stacks c JOIN services s ON s.project_id = c.project_id WHERE s.id = ?1)`, "an app of a Compose project cannot be moved"},
+		{`SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?1 AND kind = 'panel')`, "the panel's domain does not move"},
 		{`SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND state = 'found')`, foundVolumeMessage},
 		{`SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key = 'service:' || ?1 AND state IN ('queued', 'running'))`, "a deploy, restart or other job of this app is queued or running"},
 		{`SELECT EXISTS (SELECT 1 FROM previews v JOIN services s ON s.project_id = v.project_id WHERE s.id = ?1)`, "a preview cannot be moved"},
@@ -252,13 +256,21 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 			block("%s is kept for the previews of forks", s.to)
 		}
 	}
-	var domains bool
-	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?)`, app.id).Scan(&domains); err != nil {
+	domains, blocks, err := d.judgeDomains(ctx, q, app.id, s.from, s.to, false)
+	if err != nil {
 		return out, s, err
 	}
-	if domains {
-		block("the app has domains, and moving domains is not built yet: remove them first")
+	out.Domains = append(out.Domains, domains...)
+	for _, why := range blocks {
+		block("%s", why)
 	}
+	covered, err := d.coveredByMove(ctx, q, app.id, s.to)
+	if ue := (*actions.UserError)(nil); errors.As(err, &ue) {
+		block("%s", ue.Msg)
+	} else if err != nil {
+		return out, s, err
+	}
+	out.Covered = append(out.Covered, covered...)
 	// The image.
 	if !live.Valid {
 		block("the app is not deployed: deploy it first")
@@ -307,6 +319,9 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 			out.From, out.To, in.holdMin(), out.From, out.From)
 	} else {
 		out.Outage = "The old app runs until the new one is healthy."
+	}
+	if len(out.Domains) > 0 {
+		out.Outage += " After that, visitors see the maintenance page until DNS has changed."
 	}
 	if err := d.moveSiblings(ctx, q, &out, s); err != nil {
 		return out, s, err

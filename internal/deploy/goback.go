@@ -24,8 +24,9 @@ const CodeServerAway = "server_away"
 
 // GoBackIn names one of the two apps of a switched move.
 type GoBackIn struct {
-	Service string   `json:"service" doc:"<project>/<service>: the moved app, or the one it was moved from"`
-	Accept  []string `json:"accept,omitempty" doc:"server_away: go back although the new server cannot be asked to stop the app"`
+	Service     string   `json:"service" doc:"<project>/<service>: the moved app, or the one it was moved from"`
+	Accept      []string `json:"accept,omitempty" doc:"server_away: go back although the new server cannot be asked to stop the app"`
+	AcceptNames []string `json:"accept_names,omitempty" doc:"the names on other servers that a DNS check on the old server covers again, as the refusal names_covered listed them"`
 }
 
 // Validate implements actions.Validator.
@@ -75,6 +76,12 @@ func (r *Runner) returnTransfer(ctx context.Context, m openMove) (release func()
 	if err := samePin(ctx, r.cfg.DB.R, m.fromServer, m.fromPin); err != nil {
 		return release, err
 	}
+	// The old server answers the names before the moved app stops and before any record.
+	old, oldDone := r.pick(ctx, OfProject(m.fromServer, m.fromServer != ""))
+	if old.pickErr == nil {
+		old.serveArriving(ctx, m.fromServer)
+	}
+	oldDone()
 	if m.away || m.to == 0 {
 		return release, nil // nothing is sent to that server
 	}
@@ -164,8 +171,6 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 		why   string
 	}{
 		{`SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key IN ('service:' || ?, 'service:' || ?) AND state IN ('queued', 'running'))`, []any{m.from, m.to}, "a job of one of the two apps is queued or running"},
-		// Domains do not change hands yet (plan 0046 A6): a name added since would be left without an app.
-		{`SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?)`, []any{m.to}, "remove the domains of the moved app first: going back does not take them along yet"},
 	} {
 		var yes bool
 		if err := q.QueryRowContext(ctx, c.query, c.args...).Scan(&yes); err != nil {
@@ -244,6 +249,17 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		}
 		if again.id != m.id {
 			return actions.Conflict("the move changed while this was being queued; try again")
+		}
+		// The names go back with the app, under the same rules as on the way there.
+		_, blocks, err := d.judgeDomains(ctx, tx, m.to, m.toServer, m.fromServer, true)
+		if err != nil {
+			return err
+		}
+		if len(blocks) > 0 {
+			return actions.Conflict("%s", blocks[0])
+		}
+		if err := d.moveTrust(ctx, tx, m.to, m.fromServer, in.AcceptNames); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'returning', step = '', reason_code = NULL, reason = NULL, choices_json = json_set(choices_json, '$.back', json(?))
 			WHERE id = ? AND state = 'switched'`, back, m.id); err != nil {

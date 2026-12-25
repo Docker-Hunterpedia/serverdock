@@ -843,6 +843,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			for _, a := range moved {
 				resyncApp(a.Server, a.Service)
 			}
+			if len(moved) > 0 && tr.Hooks.MoveSettle != nil {
+				go tr.Hooks.MoveSettle(context.Background())
+			}
 			if j.Kind == jobs.KindAdoptReturn {
 				sendAdoptionAlerts(context.WithoutCancel(ctx), alertEngine, log)
 			}

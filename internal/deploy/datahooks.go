@@ -71,6 +71,9 @@ type DataHooks struct {
 	CheckClone func(ctx context.Context, project int64) error
 	// Resynced runs after a resync of this server.
 	Resynced func(ctx context.Context)
+	// MoveSettle runs after a job that worked for a move, once both apps were resynced: the
+	// DNS records of the moved names (plan 0046).
+	MoveSettle func(ctx context.Context)
 	// VolumeVersion is the version of the data in a database's volume, "" when it cannot be
 	// told (backup.Deps.VolumeVersion). containerImage is that of the container using it.
 	VolumeVersion func(ctx context.Context, service int64, volume, containerImage string) (string, error)

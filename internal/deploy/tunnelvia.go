@@ -784,6 +784,7 @@ func (d *svcDeps) finishMoves(ctx context.Context, name string) (MovesOut, error
 			return out, err
 		}
 	}
+	d.settleDomains(ctx) // plan 0046: the names of a moved app
 	ways, err := domainstore.Ways(ctx, s.DB.R)
 	if err != nil {
 		return out, err
@@ -835,7 +836,11 @@ func (d *svcDeps) lookAtMove(ctx context.Context, name string) {
 	if d.DNS == nil || d.DNS.DB == nil || d.DNS.Moves == nil {
 		return
 	}
-	if way, _, err := domainstore.Way(ctx, d.DNS.DB.R, name); err != nil || way.Via != proxyspec.ViaMoving {
+	way, _, err := domainstore.Way(ctx, d.DNS.DB.R, name)
+	if err != nil {
+		return
+	}
+	if moved, err := movedPending(ctx, d.DB.R, name); err != nil || way.Via != proxyspec.ViaMoving && !moved {
 		return
 	}
 	if err := d.DNS.Moves(ctx, name); err != nil && d.Log != nil {
@@ -871,6 +876,9 @@ func registerViaActions(r *actions.Registry, d *svcDeps) {
 // needsMoves reports whether domains.finish_moves has something to do: a name is moving, or a
 // record still names an old tunnel.
 func (s *DNS) needsMoves(ctx context.Context) (bool, error) {
+	if moved, err := movedPending(ctx, s.DB.R, ""); err != nil || moved {
+		return moved, err
+	}
 	ways, err := domainstore.Ways(ctx, s.DB.R)
 	if err != nil {
 		return false, err

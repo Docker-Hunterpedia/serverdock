@@ -72,6 +72,9 @@ func (d *svcDeps) startMove(ctx context.Context, c actions.Call, in MoveIn) (Mov
 				return actions.Conflict("tick %q first: %s", t.Key, t.Text)
 			}
 		}
+		if err := d.moveTrust(ctx, tx, s.app, s.to, in.AcceptNames); err != nil {
+			return err
+		}
 		return d.queueMove(ctx, tx, c, queue, in, s, &out)
 	})
 	if err != nil {
@@ -306,19 +309,21 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 	if r.cfg.HoldTasks != nil {
 		undo = append(undo, r.cfg.HoldTasks(ctx, m.from))
 	}
-	// Still the app that was judged: the same live version, and no domain or volume that is new.
+	// Still the app that was judged: the same live version. Its domains and volumes cannot
+	// have changed, since the move refuses that.
 	var live sql.NullInt64
-	var domains bool
-	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT active_deploy_id, EXISTS (SELECT 1 FROM domains WHERE service_id = services.id) FROM services WHERE id = ?`, m.from).
-		Scan(&live, &domains); err != nil {
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT active_deploy_id FROM services WHERE id = ?`, m.from).Scan(&live); err != nil {
 		return release, err
 	}
-	if live != m.fromDeploy || domains {
+	if live != m.fromDeploy {
 		return release, actions.Conflict("%s changed since the move was confirmed", m.fromRef)
 	}
 	if err := r.moveState(ctx, m.id, `state = 'running'`); err != nil {
 		return release, err
 	}
+	// The new server answers the names before anything stops, and can order what is proved
+	// over DNS.
+	d.on.serveArriving(ctx, m.toServer)
 	vols, err := r.moveVolumes(ctx, m.from)
 	if err != nil {
 		return release, err
@@ -491,6 +496,9 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 		if err := handOver(ctx, tx, back.to, back.from); err != nil {
 			return err
 		}
+		if err := handDomains(ctx, tx, back.id, back.to, back.from); err != nil {
+			return err
+		}
 		var swapped bool
 		if err := tx.QueryRowContext(ctx, `SELECT swapped FROM app_moves WHERE id = ?`, back.id).Scan(&swapped); err != nil || !swapped {
 			return err
@@ -520,6 +528,9 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 		return err
 	}
 	if err := handOver(ctx, tx, m.from, m.to); err != nil {
+		return err
+	}
+	if err := handDomains(ctx, tx, m.id, m.from, m.to); err != nil {
 		return err
 	}
 	var keep bool
@@ -581,6 +592,8 @@ type AppMove struct {
 	StoppedAt  string `json:"stopped_at,omitempty" doc:"when the old app was stopped for the copy"`
 	UpAt       string `json:"up_at,omitempty" doc:"when the new app was switched to"`
 	Bytes      int64  `json:"bytes,omitempty"`
+	// Waiting are the moved names that nothing has seen at the new server yet.
+	Waiting []string `json:"waiting_names,omitempty" doc:"domains not yet seen at the server the app went to; the server it left still answers them with the maintenance page"`
 }
 
 // AppMovesOut is the output of moves.list.
@@ -591,14 +604,21 @@ type AppMovesOut struct {
 func (d *svcDeps) listMoves(ctx context.Context, _ actions.Call, _ actions.None) (AppMovesOut, error) {
 	out := AppMovesOut{Moves: []AppMove{}}
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, mode, from_ref, to_ref, COALESCE(from_server, 'local'), COALESCE(to_server, 'local'), state,
-		COALESCE(reason_code, ''), COALESCE(reason, ''), created_at, COALESCE(stopped_at, ''), COALESCE(up_at, ''), COALESCE(raw_bytes, 0) FROM app_moves ORDER BY id DESC LIMIT 50`)
+		COALESCE(reason_code, ''), COALESCE(reason, ''), created_at, COALESCE(stopped_at, ''), COALESCE(up_at, ''), COALESCE(raw_bytes, 0),
+		(SELECT json_group_array(value) FROM json_each(app_moves.choices_json, '$.domains') WHERE state IN ('switched', 'returned')
+			AND value NOT IN (SELECT value FROM json_each(app_moves.choices_json, '$.left')))
+		FROM app_moves ORDER BY id DESC LIMIT 50`)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var m AppMove
-		if err := rows.Scan(&m.ID, &m.Mode, &m.From, &m.To, &m.FromServer, &m.ToServer, &m.State, &m.ReasonCode, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes); err != nil {
+		var waiting string
+		if err := rows.Scan(&m.ID, &m.Mode, &m.From, &m.To, &m.FromServer, &m.ToServer, &m.State, &m.ReasonCode, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes, &waiting); err != nil {
+			return out, err
+		}
+		if err := json.Unmarshal([]byte(waiting), &m.Waiting); err != nil {
 			return out, err
 		}
 		out.Moves = append(out.Moves, m)
