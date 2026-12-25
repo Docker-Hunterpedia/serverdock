@@ -157,9 +157,16 @@ type PlanCommand struct {
 	Field string   `json:"field" enum:"entrypoint,command,healthcheck"`
 	Args  []string `json:"args" sd:"secret"`
 	Shell bool     `json:"shell,omitempty" doc:"args is one shell line"`
-	// Hidden are the arguments, from 0, in which something that looks like a secret is not
-	// shown. Moving it to a variable is what is suggested.
-	Hidden []int `json:"hidden,omitempty"`
+	// Hidden are the parts that are not shown and that no variable stands for. Each is moved
+	// to a variable, which is suggested, or kept by a tick of its own.
+	Hidden []PlanHidden `json:"hidden,omitempty"`
+}
+
+// PlanHidden is one hidden part of a command.
+type PlanHidden struct {
+	Arg  int    `json:"arg"`  // from 0
+	Part int    `json:"part"` // from 0, within the argument
+	Name string `json:"name,omitempty"`
 }
 
 // PlanService is one container and the service it becomes.
@@ -592,8 +599,12 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 		for _, h := range c.Hidden {
 			for k := range s.Commands {
 				if s.Commands[k].Field == h.Field {
-					s.Commands[k].Hidden = append(s.Commands[k].Hidden, h.Arg)
-					s.Notes = append(s.Notes, Finding{h.Field, fmt.Sprintf("argument %d holds what looks like a secret, which is not shown: move it to a variable", h.Arg+1)})
+					s.Commands[k].Hidden = append(s.Commands[k].Hidden, PlanHidden{h.Arg, h.Part, h.Name})
+					at := fmt.Sprintf("argument %d, part %d", h.Arg+1, h.Part+1)
+					if h.Name != "" {
+						at += " (after " + h.Name + ")"
+					}
+					s.Notes = append(s.Notes, Finding{h.Field, at + " is not shown because it looks like a secret: move it to a variable"})
 				}
 			}
 		}

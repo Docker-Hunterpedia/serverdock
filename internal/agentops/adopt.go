@@ -35,7 +35,8 @@ const (
 	adoptMaxArgs    = policy.MaxCommandArgs
 	adoptNameLen    = 128
 	adoptPathLen    = 1024
-	adoptMaxSecrets = 4 // a shorter value cannot be told from ordinary text
+	adoptMaxSecrets = 4  // a shorter value cannot be told from ordinary text
+	adoptMaxHidden  = 64 // hidden parts of one container: each is answered by itself
 	// adoptFileWait bounds one look at the host's file system: a dead network disk must not
 	// hold the op.
 	adoptFileWait = 3 * time.Second
@@ -134,10 +135,13 @@ type AdoptHealth struct {
 	Retries         int      `json:"retries,omitempty"`
 }
 
-// AdoptHidden is an argument in which something that looks like a secret was hidden.
+// AdoptHidden is one part of an argument that is hidden and that no variable stands for:
+// what looks like a secret, or another form of a variable's value.
 type AdoptHidden struct {
-	Field string `json:"field"` // entrypoint, command or healthcheck
-	Arg   int    `json:"arg"`   // from 0
+	Field string `json:"field"`          // entrypoint, command or healthcheck
+	Arg   int    `json:"arg"`            // from 0
+	Part  int    `json:"part"`           // from 0, within the argument
+	Name  string `json:"name,omitempty"` // what stands in front of it
 }
 
 // AdoptContainer is what adopt_read says about one container. Command, Entrypoint and the
@@ -668,8 +672,13 @@ func (j judge) argv(field, kind string, argv []string) []string {
 
 func (j judge) shown(field, kind string, argv []string) []string {
 	out, hidden := j.hide.argv(argv)
-	for _, i := range hidden {
-		j.c.Hidden = append(j.c.Hidden, AdoptHidden{Field: kind, Arg: i})
+	for _, h := range hidden {
+		if len(j.c.Hidden) == adoptMaxHidden {
+			j.refuse(field, "over %d parts look like secrets: move them to variables first", adoptMaxHidden)
+			break
+		}
+		h.Field = kind
+		j.c.Hidden = append(j.c.Hidden, h)
 	}
 	for i, a := range out {
 		if agent.CleanText(a, len(a)+1) != a {
@@ -1329,7 +1338,7 @@ func (c *Client) AdoptRead(ctx context.Context, refs []AdoptRef) (AdoptReadResul
 	for i := range r.Containers {
 		e := &r.Containers[i]
 		if e.ID != refs[i].ID || (e.ImageID != "" && !okImageID(e.ImageID)) || len(e.Mounts) > adoptMaxMounts ||
-			len(e.Env) > adoptMaxEnv || len(e.Ports) > adoptMaxNames || len(e.Refused) > 2*adoptMaxNames {
+			len(e.Env) > adoptMaxEnv || len(e.Hidden) > adoptMaxHidden || len(e.Ports) > adoptMaxNames || len(e.Refused) > 2*adoptMaxNames {
 			return AdoptReadResult{}, bad(agent.OpAdoptRead, "container entry")
 		}
 		e.Name = agent.CleanText(e.Name, adoptNameLen)

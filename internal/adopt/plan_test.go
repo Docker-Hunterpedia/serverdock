@@ -615,7 +615,7 @@ func TestPlanWhatIsToTickAndWhatIsHidden(t *testing.T) {
 	g.ops.edit("a", func(c *agentops.AdoptContainer) {
 		c.Mounts[0].ReadBy, c.Mounts[0].Unchecked = []string{"backup"}, []string{"odd"}
 		c.Drops = []agentops.AdoptDrop{{Key: "host_time", Names: []string{"/etc/localtime"}}}
-		c.Command, c.Hidden = []string{"run", "--token=[hidden]"}, []agentops.AdoptHidden{{Field: "command", Arg: 1}}
+		c.Command, c.Hidden = []string{"run", "--token=[hidden]"}, []agentops.AdoptHidden{{Field: "command", Arg: 1, Name: "--token"}}
 		c.Health = &agentops.AdoptHealth{Command: []string{"ok"}, IntervalNS: 600e9, TimeoutNS: 60e9, Retries: 3, StartIntervalNS: 2e9}
 	})
 	out := g.plan(PlanIn{})
@@ -631,7 +631,7 @@ func TestPlanWhatIsToTickAndWhatIsHidden(t *testing.T) {
 	for _, n := range web.Notes {
 		notes = append(notes, n.Field)
 	}
-	if !slices.Equal(web.Commands[0].Hidden, []int{1}) || !slices.Contains(notes, "command") {
+	if !slices.Equal(web.Commands[0].Hidden, []PlanHidden{{Arg: 1, Name: "--token"}}) || !slices.Contains(notes, "command") {
 		t.Errorf("%+v %v", web.Commands, notes)
 	}
 	// What the reader says about a health check it changes or leaves out is passed on.
