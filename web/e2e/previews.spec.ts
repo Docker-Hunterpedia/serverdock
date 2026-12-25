@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import type { components } from '../src/lib/api-types';
 import { expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tab, test } from './fixtures';
+import { dom, mockDomains, msg } from './domains-helpers';
 import { seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -26,7 +27,7 @@ const STATES: Preview[] = [
 	preview(14, { state: 'active', addresses: ['pr-14-web-shop.preview.example.com'], behind_login: true, preview: 'shop-pr-14' }),
 	preview(15, { state: 'limit', reason: '3 of 3 previews are open: pull requests 12, 13 and 14' }),
 	preview(16, { state: 'creating' }),
-	preview(17, { state: 'failed', reason: 'web: the build failed' }),
+	preview(17, { state: 'failed', reason: 'web: the build failed', preview: 'shop-pr-17' }),
 	// A removal that failed says why: up to 160 characters of the server's words, with no place to break, and no markup.
 	preview(18, { state: 'removing', reason_code: 'age', reason: `<b>volume</b> ${'x'.repeat(150)}; it is tried again daily, or press Remove` }),
 	preview(19, { state: 'closed', reason_code: 'closed', closed_at: AT })
@@ -162,8 +163,13 @@ test('[mocked previews] every state in words; rebuild and remove name what they 
 	await open(page, server, admin);
 	seedService(server, { project: 'shop-pr-14', name: 'web', image: 'nginx:1.27', containerPort: 8080 });
 	const calls = await mock(page, STATES, SETTINGS);
+	// The build's own reason, a full disk here, is shown in the server's words.
+	const full = "the preview's build was stopped: only 4.1 GB were free on Docker's disk, and a preview's build keeps 5.0 GB free";
+	await page.route('**/api/v1/actions/builds.list', (route) => route.fulfill(json({ builds: [{ number: 1, status: 'failed', reason: full }] })));
 	await goto(page, server);
 	const card = page.getByTestId('card-previews');
+	await expect(card.getByText(full).filter({ visible: true })).toBeVisible();
+	await expect(card).toContainText('A service added to the project after a preview was made does not reach that preview');
 	// Opening the page moves the focus to neither card.
 	await expect(page.getByTestId('card-preview-settings')).toBeVisible();
 	for (const name of ['Previews', 'Preview settings']) await expect(page.getByRole('heading', { level: 2, name, exact: true })).not.toBeFocused();
@@ -379,5 +385,16 @@ test('[mocked previews] the line at the top of a preview project', async ({ page
 	await again;
 	await expect(line).toBeVisible();
 	expect(reads).toBe(1);
+	await noHScroll(page);
+});
+
+test('a name that a wildcard serves says so under its state on the domains list', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	await mockDomains(page, [
+		dom({ name: 'a.preview.example.com', service: 'shop/web', state: 'secure', message: msg('', 'Served by a wildcard', 'Served with the certificate of *.preview.example.com.', '') }),
+		dom({ name: 'b.preview.example.com', service: 'shop/web', state: 'setting_up', message: msg('', '… Waiting for the wildcard', 'The address works when the certificate is there.', '') })
+	]);
+	await page.goto(`${server.baseURL}/services/shop/web/domains`);
+	for (const words of ['Served by a wildcard', 'Waiting for the wildcard']) await expect(page.getByText(words, { exact: true }).filter({ visible: true })).toBeVisible();
 	await noHScroll(page);
 });
