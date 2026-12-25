@@ -129,25 +129,31 @@ func (s *Secrets) serviceValues(ctx context.Context, service int64) ([]string, e
 	return s.gather(ctx, service, ids, []sql.NullInt64{curFile, liveFile}, images...)
 }
 
-// ForProject hides the secret values of every app of a project, as ForService does for one,
-// and the passwords of the accounts the panel reads its databases with (plan 0047). One app
-// whose secrets cannot be read fails the whole project: its values could be in the output of
+// ForProject hides the secret values of every app of a project in text that leaves the
+// server (plan 0047): the values of every KEPT version of the variables and secret files, so
+// that a value from before a change is hidden too, the registry and database reader
+// passwords, and the parts and encodings of all of these (redact.ForOutside). One app whose
+// secrets cannot be read fails the whole project: its values could be in the output of
 // another.
 func (s *Secrets) ForProject(ctx context.Context, project string) (*redact.Redactor, error) {
-	vals, err := s.projectValues(ctx, project)
+	values, files, err := s.projectValues(ctx, project)
 	if err != nil {
 		return nil, ErrSecretsUnavailable
 	}
-	return redact.ForSecrets(vals...), nil
+	rd, ok := redact.ForOutside(values, files)
+	if !ok {
+		return nil, ErrSecretsUnavailable
+	}
+	return rd, nil
 }
 
-func (s *Secrets) projectValues(ctx context.Context, project string) ([]string, error) {
+func (s *Secrets) projectValues(ctx context.Context, project string) (values, files []string, err error) {
 	if s == nil || s.DB == nil || s.Box == nil {
-		return nil, errors.New("no database or key")
+		return nil, nil, errors.New("no database or key")
 	}
 	var services []int64
 	readers := map[int64][]byte{}
-	err := queryEach(ctx, s.DB.R, `SELECT s.id, r.password_enc FROM services s JOIN projects p ON p.id = s.project_id
+	err = queryEach(ctx, s.DB.R, `SELECT s.id, r.password_enc FROM services s JOIN projects p ON p.id = s.project_id
 		LEFT JOIN database_readers r ON r.service_id = s.id WHERE p.name = ?`, []any{project}, func(rows *sql.Rows) error {
 		var id int64
 		var sealed []byte
@@ -161,30 +167,84 @@ func (s *Secrets) projectValues(ctx context.Context, project string) ([]string, 
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []string
 	for _, id := range services {
-		vals, err := s.serviceValues(ctx, id)
+		v, f, err := s.keptValues(ctx, id)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		out = append(out, vals...)
+		values, files = append(values, v...), append(files, f...)
 		if sealed := readers[id]; sealed != nil {
 			pw, err := s.Box.Open("database_readers/"+strconv.FormatInt(id, 10)+"/password_enc", sealed)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			out = append(out, string(pw))
+			values = append(values, string(pw))
 		}
 	}
-	return out, nil
+	return values, files, nil
 }
 
-// gather decrypts the secret variables of the env versions ids and the secret files of the
-// file versions (both of service), and the registry passwords of the images' hosts.
+// keptValues are the secrets of every kept version of one service, and the registry
+// passwords of its image and its live deploy's. A version the service or its live deploy
+// names that is not there is an error: what it holds is not known.
+func (s *Secrets) keptValues(ctx context.Context, service int64) (values, files []string, err error) {
+	var image string
+	var liveImage sql.NullString
+	var named [4]sql.NullInt64 // env: current, live; files: current, live
+	err = s.DB.R.QueryRowContext(ctx, `SELECT s.image_ref, json_extract(d.snapshot_json, '$.image_ref'),
+		s.env_version_id, json_extract(d.snapshot_json, '$.env_version_id'), s.file_version_id, json_extract(d.snapshot_json, '$.file_version_id')
+		FROM services s LEFT JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, service).Scan(&image, &liveImage, &named[0], &named[1], &named[2], &named[3])
+	if err != nil {
+		return nil, nil, err
+	}
+	ids := map[int64]bool{}
+	var fileIDs []sql.NullInt64
+	err = queryEach(ctx, s.DB.R, `SELECT 0, id FROM service_env_versions WHERE service_id = ?1 UNION ALL SELECT 1, id FROM service_file_versions WHERE service_id = ?1`,
+		[]any{service}, func(rows *sql.Rows) error {
+			var isFile bool
+			var id int64
+			if err := rows.Scan(&isFile, &id); err != nil {
+				return err
+			}
+			if isFile {
+				fileIDs = append(fileIDs, sql.NullInt64{Int64: id, Valid: true})
+			} else {
+				ids[id] = true
+			}
+			return nil
+		})
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, n := range named {
+		kept := n.Int64 == 0 || (i < 2 && ids[n.Int64]) || (i >= 2 && slices.Contains(fileIDs, n))
+		if !kept {
+			return nil, nil, errors.New("a version in use is gone")
+		}
+	}
+	var images []string
+	for _, i := range []string{image, liveImage.String} {
+		if i != "" {
+			images = append(images, i)
+		}
+	}
+	return s.read(ctx, service, ids, fileIDs, images...)
+}
+
+// gather is read with the lines of the secret files among the values.
 func (s *Secrets) gather(ctx context.Context, service int64, ids map[int64]bool, files []sql.NullInt64, images ...string) ([]string, error) {
-	var out []string
+	out, contents, err := s.read(ctx, service, ids, files, images...)
+	for _, c := range contents {
+		out = append(out, redact.FileLines(c)...)
+	}
+	return out, err
+}
+
+// read decrypts the secret variables of the env versions ids and the secret files of the
+// file versions (both of service), and the registry passwords of the images' hosts.
+func (s *Secrets) read(ctx context.Context, service int64, ids map[int64]bool, files []sql.NullInt64, images ...string) (out, contents []string, err error) {
 	for i, id := range files {
 		if id.Int64 == 0 || slices.Contains(files[:i], id) {
 			continue
@@ -194,11 +254,11 @@ func (s *Secrets) gather(ctx context.Context, service int64, ids map[int64]bool,
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, f := range doc {
 			if f.Secret {
-				out = append(out, redact.FileLines(f.Content)...)
+				contents = append(contents, f.Content)
 			}
 		}
 	}
@@ -208,7 +268,7 @@ func (s *Secrets) gather(ctx context.Context, service int64, ids map[int64]bool,
 			continue // pruned, or deleted with a lost key: there is nothing left to hide
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, v := range doc.Vars {
 			if v.Secret {
@@ -219,11 +279,11 @@ func (s *Secrets) gather(ctx context.Context, service int64, ids map[int64]bool,
 	for _, img := range images {
 		pw, err := s.registryPasswords(ctx, img)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out = append(out, pw...)
 	}
-	return out, nil
+	return out, contents, nil
 }
 
 // registryPasswords returns the passwords stored for the image's registry host.

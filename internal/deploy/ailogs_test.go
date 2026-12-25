@@ -300,6 +300,22 @@ func TestProjectSecretsHoldsEveryAppAndTheReaders(t *testing.T) {
 	if _, err := (&Secrets{DB: st, Box: testBox(t, 9)}).ForProject(context.Background(), "p"); !errors.Is(err, ErrSecretsUnavailable) {
 		t.Errorf("the wrong key: %v", err)
 	}
+	// A value from before a change stays hidden while its version is kept.
+	var web int64
+	if err := st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&web); err != nil {
+		t.Fatal(err)
+	}
+	c := &cfgRig{rrig: &rrig{t: t, st: st, svc: web}, box: box}
+	c.pointAt(c.envVersion(2, envDocVar{Name: "A", Value: "the-newer-value", Secret: true}))
+	if rd, err = s.ForProject(context.Background(), "p"); err != nil || rd.String(aiOwn+" the-newer-value") != "[redacted] [redacted]" {
+		t.Errorf("after a change: %v", err)
+	}
+	// The version in use is not there: what it holds is not known, so nothing is given.
+	dep := addDeployWithSnap(t, st, web, 1, "running", "10.250.0.7", `{"env_version_id":999999}`)
+	mustExec(t, st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, dep, web)
+	if _, err := s.ForProject(context.Background(), "p"); !errors.Is(err, ErrSecretsUnavailable) {
+		t.Errorf("a version that is gone: %v", err)
+	}
 }
 
 func TestAIDeployLog(t *testing.T) {
