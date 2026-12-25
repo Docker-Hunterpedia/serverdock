@@ -197,6 +197,10 @@ func TestEdgeServesACertificateOfThisServer(t *testing.T) {
 	}
 	s.apply(t, Desired{TLS: part})
 	first := served()
+	// The daily check reads it here: the panel has only its record.
+	if st := CertStatus([]string{host}); len(st) != 1 || st[0].Source != SourceUpload || !st[0].Present || len(st[0].SHA256) != 64 || st[0].NotAfter.IsZero() {
+		t.Fatalf("%+v", st)
+	}
 	if want := servedSerial(host); first != want {
 		t.Fatalf("served %s, installed %s", first, want)
 	}

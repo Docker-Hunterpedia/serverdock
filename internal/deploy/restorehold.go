@@ -15,9 +15,11 @@ import (
 // move: the app it calls live may run on another server by now, with newer data.
 
 // HoldRestored runs at a start, before the boot pass and the first resync. After a state restore
-// it holds every app that has a live version and ends the open moves, in one transaction with
+// it holds every app that has a live version (a static site has no container to be seen, and cannot move)
+// and ends the open moves, in one transaction with
 // the mark, so that a stop in between loses nothing. Without the mark it does nothing. A move
-// that was going back ends as switched, as after a crash (K11): the old app stays kept. Any other
+// that was going back ends as switched, as after a crash (K11): the old app stays kept, and the row
+// says where the newer data may be. Any other
 // open one ends as failed with the reason code "restored", and its new app is NOT deleted: it
 // may hold the only current data. held is how many apps were held.
 func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int64, err error) {
@@ -30,12 +32,14 @@ func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int
 		if err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE services SET restore_hold = 1 WHERE active_deploy_id IS NOT NULL`)
+		res, err := tx.ExecContext(ctx, `UPDATE services SET restore_hold = 1 WHERE active_deploy_id IS NOT NULL AND static_json IS NULL`)
 		if err != nil {
 			return err
 		}
 		held, _ = res.RowsAffected()
-		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched' WHERE state = 'returning'`); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', reason_code = 'restored',
+			reason = 'ServerDock was restored while this app was going back to ' || coalesce(from_server, 'this server') ||
+				'. The newer data may be there: check it before you start this one.' WHERE state = 'returning'`); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'failed', reason_code = 'restored',

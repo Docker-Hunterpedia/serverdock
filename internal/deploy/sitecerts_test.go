@@ -21,6 +21,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
 // signSite is the admin's authority: it answers a signing request with a chain.
@@ -140,8 +141,12 @@ func TestSiteCertificateOnAnEnrolledServer(t *testing.T) {
 	if _, err := g.call("certificates.site_install", m{"name": host, "chain_pem": wrongKey}); err == nil {
 		t.Fatal("a chain for another key was installed")
 	}
-	if c, _, _ := g.ds.GetSiteCert(context.Background(), host); c.State != "failed" || c.Chain != "" || c.Reason == "" {
+	// The request stays with its key: a wrong paste must not let the next request replace it unasked.
+	if c, _, _ := g.ds.GetSiteCert(context.Background(), host); c.State != "requested" || c.Chain != "" || c.Reason == "" {
 		t.Fatalf("%+v", c)
+	}
+	if _, err := g.call("certificates.site_request", m{"name": host}); err == nil || !strings.Contains(err.Error(), "already waiting") {
+		t.Fatal("the waiting key was replaced without asking:", err)
 	}
 
 	chain := signSite(t, req.CSR, now, nil)
@@ -391,5 +396,118 @@ func TestSiteCertificateLostOnItsServer(t *testing.T) {
 	}
 	if sent() == before || !slices.Contains(lastUploaded(g), host) {
 		t.Fatalf("the name is not in a list sent after the new certificate: %d applies before, %d after, %v", before, sent(), lastUploaded(g))
+	}
+}
+
+// A server that is enrolled again keeps its rows (plan 0046): what it holds says which machine it is. The
+// same one has its files and serves on; a new one reports the names it has nothing for.
+func TestSiteCertificateAfterANewEnrollment(t *testing.T) {
+	for name, newMachine := range map[string]bool{"same machine": false, "new machine": true} {
+		t.Run(name, func(t *testing.T) {
+			g := newRemoteDomRig(t)
+			log := slog.New(slog.NewTextHandler(io.Discard, nil))
+			var held atomic.Pointer[proxy.SiteCerts]
+			held.Store(proxy.OpenSiteCerts(t.TempDir(), log))
+			g.box.extra = map[string]agent.Handler{}
+			for op := range siteAgentOps(held.Load()) {
+				g.box.extra[op] = func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+					return siteAgentOps(held.Load())[op](ctx, raw, out)
+				}
+			}
+			apply := g.box.handlers()[agent.OpProxyApply]
+			g.box.extra[agent.OpProxyApply] = func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+				var a agentops.ApplyArgs
+				_ = json.Unmarshal(raw, &a)
+				res, err := apply(ctx, raw, out)
+				if r, ok := res.(agentops.ApplyResult); ok {
+					for _, n := range a.Uploaded {
+						if !held.Load().Has(n) {
+							r.NoCert = append(r.NoCert, n)
+						}
+					}
+					return r, err
+				}
+				return res, err
+			}
+			g.box.caps = []string{agent.CapDeploy, agent.CapProxy, agent.CapSiteCerts}
+			g.start(t, "web1")
+			const host = "app.example.org"
+			if _, err := g.call("domains.add", m{"service": "shop/api", "name": host}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := g.call("certificates.site_request", m{"name": host})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := g.call("certificates.site_install", m{"name": host, "chain_pem": signSite(t, out.(SiteCertRequestOut).CSR, time.Now(), nil)}); err != nil {
+				t.Fatal(err)
+			}
+			if newMachine {
+				held.Store(proxy.OpenSiteCerts(t.TempDir(), log))
+			}
+			// The next list of this server, as after a connect.
+			if _, err := g.call("domains.add", m{"service": "shop/api", "name": "second.example.org"}); err != nil {
+				t.Fatal(err)
+			}
+			c, ok, err := g.ds.GetSiteCert(context.Background(), host)
+			want := "installed"
+			if newMachine {
+				want = "failed"
+			}
+			if err != nil || !ok || c.State != want || (c.Chain == "") != newMachine {
+				t.Fatalf("%+v %v %v", c, ok, err)
+			}
+		})
+	}
+}
+
+// The expiry check reads a certificate made on a server from that server (plan 0046 D): after a restore of the
+// server, or of the panel, the record and what is served differ.
+func TestSiteCertificateExpiryIsReadFromItsServer(t *testing.T) {
+	g := newRemoteDomRig(t)
+	sites := proxy.OpenSiteCerts(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	g.box.extra = siteAgentOps(sites)
+	g.box.caps = []string{agent.CapDeploy, agent.CapProxy, agent.CapSiteCerts}
+	g.start(t, "web1")
+	const host = "app.example.org"
+	if _, err := g.call("domains.add", m{"service": "shop/api", "name": host}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := g.call("certificates.site_request", m{"name": host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.call("certificates.site_install", m{"name": host, "chain_pem": signSite(t, out.(SiteCertRequestOut).CSR, time.Now(), nil)}); err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := g.ds.GetSiteCert(context.Background(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, served := range map[string]struct {
+		notAfter time.Time
+		sha      string
+		differs  bool
+	}{
+		"the recorded one":                {time.Now().Add(300 * time.Hour), c.SHA256, false},
+		"the server was restored, older":  {time.Now().Add(48 * time.Hour), strings.Repeat("a", 64), true},
+		"the panel was restored, renewed": {time.Now().Add(5000 * time.Hour), strings.Repeat("b", 64), true},
+	} {
+		var asked []string
+		exp, err := g.routes.CertExpiries(context.Background(), g.DB, g.ds, func(_ context.Context, server string, hosts []string) ([]agentops.HostCertStatus, error) {
+			asked = append(asked, hosts...)
+			return []agentops.HostCertStatus{{Host: host, Source: proxyspec.SourceUpload, Present: true, SHA256: served.sha, NotAfter: served.notAfter.UTC().Format(time.RFC3339)}}, nil
+		})
+		if err != nil || len(exp) != 1 || !slices.Equal(asked, []string{host}) {
+			t.Fatalf("%s: %+v %v %v", name, exp, asked, err)
+		}
+		if exp[0].Differs != served.differs || exp[0].NotAfter.Unix() != served.notAfter.Unix() {
+			t.Errorf("%s: %+v", name, exp[0])
+		}
+	}
+	h := &Housekeeping{DB: g.DB}
+	names, err := h.serverCertNames(context.Background())
+	if err != nil || !slices.Equal(names["web1"], []string{host}) {
+		t.Fatal("the daily run does not ask about it", names, err)
 	}
 }

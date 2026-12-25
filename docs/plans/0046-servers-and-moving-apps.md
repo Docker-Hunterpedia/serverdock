@@ -166,7 +166,7 @@ CREATE INDEX site_certificates_ca ON site_certificates(ca_id) WHERE ca_id IS NOT
 
 - **`domains.cert_source` keeps its two values.** A name with a site certificate has `upload` and no `certificate_id`. So the page looks at `site_certificates` before it says "the key was lost".
 - **Sealed column:** `internal_ca.issuer_key` joins `secretbox.AppColumns()`. `admin reset --forget-app-secrets` sets it to NULL and the state to `lost`.
-- **Re-enrolling a server** deletes its `site_certificates` rows in the enrollment transaction: a new machine does not have those keys.
+- **Re-enrolling a server** keeps its `site_certificates` rows: the same machine still has the keys and certificates. A new machine reports the names it holds no certificate for, and those rows become `failed` with a reason.
 - **Meta key `restored_at`:** see "After a restore of an older state".
 - **0039's copy test:** the new tables are "noted" for a clone and `restore_hold` is reset; nothing is copied.
 - **If the internal CA is dropped before S1 is merged,** its table and `ca_id` go too. Afterwards an empty table stays.
