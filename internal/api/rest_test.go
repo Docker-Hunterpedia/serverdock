@@ -202,7 +202,9 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: &deploy.RegistryResolver{DB: st, Box: box}, Now: now})
 	housekeeping.RegisterActions(reg, housekeeping.StubDeps())
 	terminal.RegisterActions(reg, terminal.New(terminal.Config{DB: st, Registry: &terminal.Registry{}, Now: now, Log: slogDiscard(),
-		Target: func(context.Context, string, string) (int64, string, error) { return 0, "", actions.NotFound("no such service") }}))
+		Target: func(context.Context, string, string) (int64, string, error) {
+			return 0, "", actions.NotFound("no such service")
+		}}))
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box})
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg, Now: now})
 	databases.RegisterRegistration(reg, databases.Deps{DB: st, Registry: reg, Now: now})
