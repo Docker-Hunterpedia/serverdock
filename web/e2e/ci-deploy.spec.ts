@@ -28,10 +28,14 @@ test('the steps in order: image, hook with its secret, what to build, environmen
 	await expect(card.getByRole('button', { name: 'Write the workflow' })).toHaveAttribute('aria-disabled', 'true');
 	await expectNoAxeViolations(page, 'the CI steps, nothing done');
 	await noHScroll(page);
+	await card.getByRole('button', { name: 'Close the steps' }).click();
+	await expect(page.getByRole('status').filter({ hasText: /^Steps closed\.$/ })).toBeVisible();
+	await page.getByRole('button', { name: 'Build in GitHub Actions' }).click();
 
 	await card.getByLabel('Image').fill(`${IMAGE}:latest`);
 	await card.getByRole('button', { name: 'Save image' }).click();
 	await expect(card.getByTestId('ci-image-done')).toContainText(IMAGE);
+	await expect(page.getByRole('status').filter({ hasText: 'The first run on GitHub makes this image; do not deploy before it.' })).toBeVisible();
 
 	await expireStepUp(server);
 	await card.getByRole('button', { name: 'Make hook' }).click();
@@ -51,6 +55,15 @@ test('the steps in order: image, hook with its secret, what to build, environmen
 	await expect(page.getByRole('status').filter({ hasText: 'Tick "I have saved the secret"' })).toBeVisible();
 	await expect(page).toHaveURL(/\/builds$/);
 	await expect(box).toContainText(secret);
+	// A Refresh that fails keeps the secret and its checkbox where they are.
+	await page.route('**/api/v1/actions/image_hooks.get', (route) => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'the panel is restarting' } }) }));
+	await page.getByRole('button', { name: 'Refresh', exact: true }).first().click();
+	await expect(card).toContainText('Status unknown: could not read the deploy hook.');
+	await expect(box).toContainText(secret);
+	await expect(box.getByRole('checkbox', { name: 'I have saved the secret' })).toBeVisible();
+	await page.unroute('**/api/v1/actions/image_hooks.get');
+	await card.getByRole('button', { name: 'Try again' }).click();
+	await expect(card).not.toContainText('Status unknown');
 	await expectNoAxeViolations(page, 'the CI steps, secret shown');
 	await noHScroll(page);
 	await box.getByRole('checkbox', { name: 'I have saved the secret' }).check();
@@ -78,6 +91,7 @@ test('the steps in order: image, hook with its secret, what to build, environmen
 	await page.reload();
 	await expect(page.getByTestId('source-ci')).toContainText('GitHub Actions builds it');
 	await expect(page.getByTestId('card-ci').getByTestId('ci-hook')).toContainText('Set up');
+	await expect(page.getByTestId('card-ci').getByRole('heading', { name: 'Build in GitHub Actions' })).not.toBeFocused();
 	await expect(page.getByTestId('ci-secret')).toHaveCount(0);
 });
 

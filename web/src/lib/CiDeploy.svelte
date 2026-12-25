@@ -19,6 +19,8 @@
 
 	type Props = {
 		ctx: ServiceCtx;
+		/** The button opened the steps: the card takes the focus. Not when the page shows them by itself. */
+		focus: boolean;
 		/** What the page already read. */
 		initial?: ImageHook;
 		/** The page owns the step-up dialog; this tells it what the code is for. */
@@ -28,7 +30,7 @@
 		/** Close the steps; `build`: go on to building here. */
 		onclose: (build: boolean) => void;
 	};
-	let { ctx, initial, step, onhook, onclose }: Props = $props();
+	let { ctx, focus, initial, step, onhook, onclose }: Props = $props();
 
 	const svc = $derived(ctx.service!);
 	const remote = $derived(!!svc.server && svc.server !== 'local');
@@ -70,7 +72,7 @@
 	}
 	onMount(() => {
 		void load();
-		void tick().then(() => document.getElementById('c-ci-title')?.focus());
+		if (untrack(() => focus)) void tick().then(() => document.getElementById('c-ci-title')?.focus());
 	});
 	onDestroy(() => {
 		ctrl?.abort();
@@ -125,7 +127,7 @@
 			if (ctx.ref !== ref) return;
 			await ctx.load(false);
 			await load();
-			ctx.say(`Image saved. ${ref} now deploys ${name}.`);
+			ctx.say(`Image saved. ${ref} now deploys ${name}. The first run on GitHub makes this image; do not deploy before it.`);
 		});
 	}
 
@@ -182,7 +184,7 @@
 				written = undefined;
 				onhook(false);
 				ctx.say('Deploy hook deleted.');
-			} else ctx.say('Steps closed. Nothing was changed.');
+			} else ctx.say('Steps closed.');
 			unsaved.unsavedSecret = false;
 			onclose(build);
 		});
@@ -227,11 +229,13 @@
 
 <Card landmark={false} id="c-ci" title="Build in GitHub Actions" subpage testid="card-ci">
 	<p>GitHub builds the image and asks ServerDock to deploy it, so this server builds nothing. Do the steps in this order.</p>
+	<!-- A failed read keeps what is here: the secret on screen is not shown again. -->
 	{#if loadError}
-		<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the deploy hook. {loadError}</p>
+		<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the deploy hook. {loadError}{#if info}{' '}What is below may be out of date.{/if}</p>
 		<p><button type="button" onclick={() => void load()}>Try again</button></p>
-	{:else if !info}
-		<p class="note">Loading the deploy hook…</p>
+	{/if}
+	{#if !info}
+		{#if !loadError}<p class="note">Loading the deploy hook…</p>{/if}
 	{:else}
 		<dl class="kv wide" data-testid="ci-hook">
 			<dt>Deploy hook</dt>

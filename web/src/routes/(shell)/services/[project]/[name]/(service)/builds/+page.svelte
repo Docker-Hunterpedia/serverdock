@@ -74,6 +74,7 @@
 
 	// Build in GitHub Actions (plan 0045 F). The steps are loaded when they are opened, or when the app has a deploy hook.
 	let ci = $state(false);
+	let ciAsked = $state(false);
 	let hook: ImageHook | undefined = $state();
 	let ciSteps: { load: () => Promise<void> } | undefined = $state();
 	// A database has its own image, and a static site is built here.
@@ -93,7 +94,7 @@
 	}
 
 	async function closeSteps(build: boolean) {
-		ci = false;
+		ci = ciAsked = false;
 		if (build && !git) editing = true;
 		await tick();
 		document.getElementById(build && !git ? 'c-source-title' : 'open-ci')?.focus();
@@ -332,7 +333,7 @@
 			<div class="actions">
 				<button type="button" id="edit-git" onclick={() => (editing = true)}>Edit source</button>
 				<button type="button" onclick={toImage}>Switch to an image</button>
-				{#if ciOffered && !ci}<button type="button" id="open-ci" onclick={() => (ci = true)}>Build in GitHub Actions</button>{/if}
+				{#if ciOffered && !ci}<button type="button" id="open-ci" onclick={() => (ci = ciAsked = true)}>Build in GitHub Actions</button>{/if}
 			</div>
 			<p class="hint">Switching to an image stops building from git; the next deploy pulls the image you name.</p>
 		{:else}
@@ -350,7 +351,7 @@
 				<p class="hint">To build from a Dockerfile in a git repository instead, add a git source. A push or a webhook call can then build and deploy it.</p>
 				<div class="actions">
 					<button type="button" id="edit-git" class="primary" onclick={() => (editing = true)}>Build from a git repository</button>
-					{#if ciOffered && !ci}<button type="button" id="open-ci" onclick={() => (ci = true)}>Build in GitHub Actions</button>{/if}
+					{#if ciOffered && !ci}<button type="button" id="open-ci" onclick={() => (ci = ciAsked = true)}>Build in GitHub Actions</button>{/if}
 				</div>
 			{:else}
 				<p class="hint">Building from a git repository instead needs an administrator to add the source.</p>
@@ -366,7 +367,7 @@
 			<p class="note">Loading the steps…</p>
 		{:then { default: CiDeploy }}
 			{#key ctx.ref}
-				<CiDeploy bind:this={ciSteps} {ctx} initial={hook} step={(why, verb) => { stepWhy = why; stepVerb = verb; }} onhook={(exists) => (hook = hook && { ...hook, exists })} onclose={(build) => void closeSteps(build)} />
+				<CiDeploy bind:this={ciSteps} {ctx} focus={ciAsked} initial={hook} step={(why, verb) => { stepWhy = why; stepVerb = verb; }} onhook={(exists) => (hook = hook && { ...hook, exists })} onclose={(build) => void closeSteps(build)} />
 			{/key}
 		{:catch}
 			<p class="note" role="alert">The steps could not be loaded. Reload the page.</p>
