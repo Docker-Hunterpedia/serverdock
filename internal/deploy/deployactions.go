@@ -38,6 +38,8 @@ type DeployOut struct {
 	Superseded int `json:"superseded,omitempty"`
 	// Warning is what a rollback does not undo.
 	Warning string `json:"warning,omitempty" doc:"of a rollback: later deploys ran a command that may have changed the database"`
+	// StaticDir is set by a rollback of a static site.
+	StaticDir string `json:"static_dir,omitempty" doc:"a rollback of a static site: the folder it publishes, that of the version rolled back to"`
 }
 
 // ServiceDeployIn is the input of services.deploy.
@@ -426,7 +428,12 @@ func (d *svcDeps) redeploy(ctx context.Context, c actions.Call, in ServiceRefIn)
 	if err := f.refuseLost(); err != nil {
 		return DeployOut{}, err
 	}
+	live := snap.Static
 	f.apply(&snap, r.strategy, false)
+	// The live image of a folder site holds that folder only: another one needs a build.
+	if live != nil && snap.Static != nil && live.Dir != snap.Static.Dir && (folderSite(*live) || folderSite(*snap.Static)) {
+		return DeployOut{}, actions.Conflict("static.dir changed since the live version was built: start a build (builds.start)")
+	}
 	if err := snap.Validate(); err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
@@ -475,7 +482,13 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 	if err := f.refuseLost(); err != nil {
 		return DeployOut{}, err
 	}
+	was := snap.Static
 	f.apply(&snap, strategySetting(snap), true)
+	// A static site's folder belongs to the content that is rolled back to; whether
+	// unknown paths get index.html is today's setting.
+	if was != nil && snap.Static != nil {
+		snap.Static = &StaticSpec{Dir: was.Dir, SPA: snap.Static.SPA}
+	}
 	if err := snap.Validate(); err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
@@ -496,7 +509,13 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		if refusal != "" {
 			return &actions.DeniedError{Reason: refusal + ": rolling back to it needs an administrator"}
 		}
-		if !containerPort.Valid || containerPort.Int64 != int64(snap.ContainerPort) {
+		// A static site has no container port; its folder says what is public, and only an
+		// administrator sets it (services.set_static).
+		if snap.Static != nil {
+			if now.static == nil || now.static.Dir != snap.Static.Dir {
+				return &actions.DeniedError{Reason: "that version publishes another folder than the one set now: rolling back to it needs an administrator"}
+			}
+		} else if !containerPort.Valid || containerPort.Int64 != int64(snap.ContainerPort) {
 			// A domain's route follows the container port of the live version, as a public port does.
 			exposed := publicPort.Valid
 			if !exposed {
@@ -585,20 +604,18 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		if err := tokenRules(tx, imageRef, publicPort, containerPort, cur); err != nil {
 			return err
 		}
-		// Running another image than the live one (plan 0043, "While access is open").
-		var live string
-		if err := tx.QueryRowContext(ctx, `SELECT ifnull((SELECT d.image_id FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?), '')`, r.id).Scan(&live); err != nil {
+		// Any rollback while a database is open (plan 0043): an older version brings its
+		// variables, files and command with it, the image aside.
+		if err := accessGate(ctx, tx, c, r.id, d.Now()); err != nil {
 			return err
-		}
-		if live != src.imageID.String {
-			if err := accessGate(ctx, tx, c, r.id, d.Now()); err != nil {
-				return err
-			}
 		}
 		return swapGate(tx, imageRef)
 	})
 	if err == nil {
 		out.Warning = rollbackWarning(behind, in.To)
+		if snap.Static != nil {
+			out.StaticDir = snap.Static.Dir
+		}
 	}
 	return out, err
 }

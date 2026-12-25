@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, target, test } from './fixtures';
+import { expectDialogStart, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, target, test } from './fixtures';
 import { seedService } from './seed';
 import type { TestServer } from './server';
 
@@ -49,7 +49,7 @@ test('Promote the live version to another service', async ({ page, server, admin
 	await card.getByRole('button', { name: 'Promote…' }).click();
 	const ask = page.getByRole('dialog', { name: 'Promote to shop/web?' });
 	await expect(ask).toContainText('nginx:1.28 (deploy #5)');
-	await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+	await expectDialogStart(ask);
 	await sound(page, 'the promote dialog');
 	await ask.getByRole('button', { name: 'Promote' }).click();
 	await expect(card.getByRole('link', { name: 'Follow deploy #2 of shop/web' })).toBeVisible(slow);

@@ -102,18 +102,19 @@ func (d *svcDeps) restart(ctx context.Context, c actions.Call, in ServiceRefIn) 
 	return RestartOut{Service: r.project + "/" + r.name, Job: id, Status: jobs.StateQueued}, nil
 }
 
-// lastRestart is how the newest restart job of the service ended; nil when there is none or
-// it has not ended yet (its progress is gone a moment before the job is recorded).
+// lastRestart is how the newest restart job of the service ended; nil when there is none, when
+// it has not ended yet (its progress is gone a moment before the job is recorded), or when a
+// later deploy succeeded, which replaced the containers it restarted.
 func (d *svcDeps) lastRestart(ctx context.Context, service int64) (*LastRestart, error) {
-	var state, reason string
-	err := d.DB.R.QueryRowContext(ctx, `SELECT state, coalesce(error, '') FROM jobs WHERE kind = ? AND lock_key = ? ORDER BY id DESC LIMIT 1`,
-		jobs.KindRestart, jobs.LockKey(service)).Scan(&state, &reason)
+	var kind, state, reason string
+	err := d.DB.R.QueryRowContext(ctx, `SELECT kind, state, coalesce(error, '') FROM jobs WHERE lock_key = ? AND (kind = ? OR (kind = ? AND state = ?)) ORDER BY id DESC LIMIT 1`,
+		jobs.LockKey(service), jobs.KindRestart, jobs.KindDeploy, jobs.StateSucceeded).Scan(&kind, &state, &reason)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, nil
 	case err != nil:
 		return nil, err
-	case state != jobs.StateSucceeded && state != jobs.StateFailed && state != jobs.StateCancelled:
+	case kind != jobs.KindRestart || (state != jobs.StateSucceeded && state != jobs.StateFailed && state != jobs.StateCancelled):
 		return nil, nil
 	}
 	return &LastRestart{State: state, Reason: reason}, nil

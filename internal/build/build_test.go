@@ -195,6 +195,7 @@ func TestArgvHasNoInjectionAndNoToken(t *testing.T) {
 // ---- a fake Docker ----
 
 type fakeDocker struct {
+	prepareCode int
 	mu          sync.Mutex
 	exists      bool
 	running     bool
@@ -378,6 +379,8 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 		return f.getentCode, nil
 	case "nslookup":
 		return 1, nil
+	case "sh": // the constant Dockerfile of a folder build
+		return f.prepareCode, nil
 	}
 	switch argv[3] {
 	case "debug":

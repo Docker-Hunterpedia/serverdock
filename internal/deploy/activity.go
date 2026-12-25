@@ -67,7 +67,7 @@ import (
 // two sign-in actions.
 const activityActionList = `'auth.login','auth.login_password','auth.logout','auth.password_change','auth.totp_reenroll_confirm','auth.recovery_regenerate','auth.sessions_revoke',` +
 	`'projects.clone','tokens.create','tokens.revoke','services.create','services.delete','services.env_set','services.files_set','services.set_resources','services.set_volumes','services.set_source','services.set_processes',` +
-	`'services.set_public_port','services.restart','services.rollback','domains.add','domains.remove','domains.move','domains.set_certificate','certificates.add','certificates.replace','certificates.delete','domains.use_certificate','certificates.moved','domains.record_cert_event',` +
+	`'services.set_public_port','ports.set','ports.close','ports.confirm','databases.open_access','databases.close_access','services.restart','services.rollback','domains.add','domains.remove','domains.move','domains.set_certificate','certificates.add','certificates.replace','certificates.delete','domains.use_certificate','certificates.moved','domains.record_cert_event',` +
 	`'panel.set_domain','panel.set_keep_ip','acme.set','registries.set','registries.delete','system.docker_ack','system.lifecycle_recorded','system.restart_recorded','system.restart_check',` +
 	`'environments.create','environments.set','environments.delete','members.invite','members.set_role','members.remove','auth.join'`
 
@@ -108,7 +108,7 @@ func plainName(s string) bool {
 
 // ActivityItem is one entry of Recent activity.
 type ActivityItem struct {
-	Kind         string `json:"kind" doc:"what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed"`
+	Kind         string `json:"kind" doc:"what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, database_access_opened, database_access_closed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed"`
 	At           string `json:"at" doc:"when, RFC 3339 UTC"`
 	Subject      string `json:"subject,omitempty" doc:"the service, domain, registry host or token name; absent when the record has none worth showing (never a typed user name)"`
 	Result       string `json:"result" doc:"ok, failed, refused or incomplete"`
@@ -159,6 +159,11 @@ var activityAudit = map[string]auditKind{
 	"services.set_source":        {"source_changed", true},
 	"services.set_processes":     {"processes_changed", true},
 	"services.set_public_port":   {"public_port_changed", true},
+	"ports.set":                  {"port_opened", true},
+	"ports.close":                {"port_closed", true},
+	"ports.confirm":              {"port_confirmed", true},
+	"databases.open_access":      {"database_access_opened", true},
+	"databases.close_access":     {"database_access_closed", true},
 	"services.restart":           {"service_restarted", true},
 	"services.rollback":          {"service_rolled_back", true},
 	"domains.add":                {"domain_added", true},

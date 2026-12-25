@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { callAction, countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, tab, test, target } from './fixtures';
+import { expectDialogStart, callAction, countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, tab, test, target } from './fixtures';
 import { dom, makeCert, mockAction, mockDomains, msg, PANEL_IDLE, refusal, type FakeDomain } from './domains-helpers';
 import { seedService } from './seed';
 
@@ -55,7 +55,7 @@ test.describe('Service > Domains', () => {
 		const dlg = page.getByRole('dialog', { name: 'Add shop.example.com to api?' });
 		await expect(dlg).toBeVisible();
 		await expect(dlg).toContainText('start getting a free certificate from Let\'s Encrypt');
-		await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(dlg);
 		await expectNoAxeViolations(page, 'Add domain confirmation');
 		await page.keyboard.press('Escape');
 		await expect(dlg).toBeHidden();
@@ -99,7 +99,7 @@ test.describe('Service > Domains', () => {
 		const dlg = page.getByRole('dialog', { name: 'Add shop.example.com to api?' });
 		await expect(dlg).toContainText("DNS isn't ready: No address records");
 		await expect(dlg).toContainText('blog.example.com is still failing to get a certificate');
-		await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(dlg);
 	});
 
 	test('a finding shows the provider help link only when the server names a provider (plan 0026 A); axe', async ({ page, server, admin }) => {

@@ -15,7 +15,7 @@ export const DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/m
 export const MCP_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/mcp.md';
 export const SEC6_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/security.md';
 
-export type ServiceState = 'not_deployed' | 'running' | 'restarting' | 'exited' | 'missing' | 'unknown';
+export type ServiceState = 'published' | 'not_deployed' | 'running' | 'restarting' | 'exited' | 'missing' | 'unknown';
 
 // The shapes come from the generated API types (docs/api/openapi.json); only the
 // state word is narrowed to the words the API documents.
@@ -63,9 +63,10 @@ const STATES: Record<ServiceState, Mark> = {
 	exited: { icon: 'error', word: 'Exited' },
 	missing: { symbol: '◆', word: 'Missing' },
 	unknown: { symbol: '◌', word: 'Unknown' },
-	not_deployed: { symbol: '○', word: 'Not deployed' }
+	not_deployed: { symbol: '○', word: 'Not deployed' },
+	published: { symbol: '●', word: 'Published' }
 };
-export const STATE_ORDER: ServiceState[] = ['running', 'restarting', 'exited', 'missing', 'unknown', 'not_deployed'];
+export const STATE_ORDER: ServiceState[] = ['running', 'published', 'restarting', 'exited', 'missing', 'unknown', 'not_deployed'];
 export function stateInfo(state: string): Mark {
 	return STATES[state as ServiceState] ?? STATES.unknown;
 }
@@ -164,6 +165,9 @@ export function attentionOf(s: Service): Attention[] {
 	}
 	if (s.database_open) out.push({ icon: 'error', text: DATABASE_OPEN });
 	switch (s.needs_attention) {
+		case 'site_files_missing':
+			out.push({ icon: 'error', text: 'The site’s files are missing and could not be published again. Open it and use Redeploy.' });
+			break;
 		case 'delete_interrupted':
 			out.push({ icon: 'warn', text: 'A delete did not finish. Delete the service again to finish it.' });
 			break;
@@ -257,6 +261,7 @@ const STAGES: Record<string, string> = {
 	before_deploy: 'command before going live',
 	start: 'starting the new version',
 	health: 'health check',
+	extract: 'publishing the files',
 	switch: 'switching traffic',
 	commit: 'recording the switch',
 	drain: 'draining the old version',
@@ -373,6 +378,7 @@ const STAGE_LABELS: Record<string, string> = {
 	before_deploy: 'Command before going live',
 	start: 'Start the new version',
 	health: 'Health check',
+	extract: 'Publish the files',
 	switch: 'Switch traffic',
 	commit: 'Record the switch',
 	drain: 'Drain the old version',
@@ -390,6 +396,7 @@ const STAGE_NOUNS: Record<string, string> = {
 	before_deploy: 'command before going live',
 	start: 'start of the new version',
 	health: 'health check',
+	extract: 'publishing of the files',
 	switch: 'traffic switch',
 	commit: 'recording of the switch',
 	drain: 'draining of the old version',

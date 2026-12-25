@@ -59,9 +59,9 @@ type auRun struct {
 
 // newAURun is auCheck plus an admin user, a settled candidate found by a check, a hub
 // that records alerts, fake backups and a fake scheduler. The candidate is 1.2.4, due now.
-func newAURun(t *testing.T) *auRun {
+func newAURun(t *testing.T, prep ...func(*hkRig)) *auRun {
 	t.Helper()
-	a := newAUCheck(t, "1.2.3", "patch")
+	a := newAUCheck(t, "1.2.3", "patch", prep...)
 	r := &auRun{auCheck: a, sched: &fakeSched{}, backups: &fakeBackups{failFor: map[int64]error{}}}
 	mustExec(t, a.st, `INSERT INTO users(id, username, scope, password_hash, totp_confirmed_at, created_at) VALUES (1, 'alice', 'admin', 'x', 2, 1)`)
 	a.hk.AutoUpdate = &autoupdate.Hub{Now: a.clk.Now, Notify: func(n autoupdate.Notice) { r.mu.Lock(); r.notices = append(r.notices, n); r.mu.Unlock() }}

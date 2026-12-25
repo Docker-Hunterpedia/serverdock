@@ -51,6 +51,7 @@ type fakeContainer struct {
 	User    string
 	Mounts  []map[string]any
 	Started string
+	CapDrop []string
 }
 
 // fakeDocker is a small stateful dockerd on a unix socket.
@@ -62,6 +63,7 @@ type fakeDocker struct {
 	images       map[string]string // reference or id -> inspect JSON
 	netMissing   bool
 	netFails     bool // GET /networks/... answers 500 (Docker unhealthy)
+	down         bool // the network and container lists answer 500
 	netLabels    map[string]string
 	netUsed      map[string]string // ip -> container id
 	// netICC, netGateway and netRange override the inspected network's settings
@@ -403,6 +405,10 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.containers = append(f.containers, c)
 		w.WriteHeader(201)
 		json.NewEncoder(w).Encode(map[string]string{"Id": c.ID})
+	case f.down && (path == "/networks" || path == "/containers/json"):
+		w.WriteHeader(500)
+	case path == "/networks" && r.Method == http.MethodGet:
+		io.WriteString(w, `[{"Id":"n1","Name":"`+testNet+`","IPAM":{"Config":[{"Subnet":"`+testSubnet+`"}]}}]`)
 	case path == "/containers/json":
 		var flt struct{ Label []string }
 		_ = json.Unmarshal([]byte(r.URL.Query().Get("filters")), &flt)
@@ -442,7 +448,7 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"State":      map[string]any{"Status": c.State, "Running": running, "StartedAt": c.Started, "OOMKilled": c.OOM},
 				"Config":     map[string]any{"Labels": c.Labels, "User": c.User},
 				"Mounts":     c.Mounts,
-				"HostConfig": map[string]string{"NetworkMode": testNet},
+				"HostConfig": map[string]any{"NetworkMode": testNet, "CapDrop": c.CapDrop},
 				"NetworkSettings": map[string]any{"Networks": map[string]any{testNet: map[string]any{
 					"IPAddress": c.IP, "IPAMConfig": map[string]string{"IPv4Address": c.Configured}}}},
 			})

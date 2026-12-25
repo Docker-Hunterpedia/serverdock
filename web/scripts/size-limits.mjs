@@ -199,7 +199,24 @@ export const JS_TRACKS = {
 	openDatabaseWarning: 800,
 	// Plan 0043 F1 (copies and workers: the settings form, one row per container, restart progress, the log picker): measured
 	// +5,652 B (470,783 -> 476,435 B), rounded up to 5,700 B; the plan estimated about 16 KB for all of track F. Lazy chunks.
-	processScreens: 5_700
+	processScreens: 5_700,
+	// Plan 0043 F2 and D4 (the TCP and UDP ports of an app, a database's access from outside, their labels and links): measured
+	// +6,996 B (481,451 -> 488,447 B), rounded up to 7,000 B. Lazy route chunks but for the labels.
+	portScreens: 7_000,
+	// Plan 0043 E (IPv6 for apps on the server's page): measured +237 B (488,475 -> 488,712 B), rounded up to 300 B.
+	ipv6State: 300,
+	// Plan 0043 B (the release step's wording, and the schema warning before a rollback): measured +315 B (488,712 -> 489,027 B),
+	// rounded up to 400 B.
+	releaseStepWords: 400,
+	// Plan 0043 C (static sites: the new-service form, the General tab and the settings): measured +2,387 B (489,027 ->
+	// 491,414 B), rounded up to 2,400 B.
+	staticScreens: 2_400,
+	// Plan 0043 F accessibility findings (tall confirm dialogs, the failed restart line, the dry run, the step-up before a
+	// rollback, focus and announcements): measured +690 B (492,056 -> 492,746 B), rounded up to 700 B.
+	screenFindings: 700,
+	// Plan 0043 security findings on the access screens (a close that is not confirmed, ranges that are everyone, the code
+	// while a database is open) and MySQL: measured +715 B (492,764 -> 493,479 B), rounded up to 800 B.
+	accessFindings: 800
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

@@ -397,6 +397,39 @@ func (c *Client) Events(ctx context.Context, onReady func(), fn func(Event) erro
 	return err
 }
 
+// PortsApply makes forwards the complete set of public ports.
+func (c *Client) PortsApply(ctx context.Context, forwards []PortForward, retry bool) ([]PortStatus, error) {
+	var r PortsApplyResult
+	if err := c.call(ctx, agent.OpPortsApply, PortsApplyArgs{Forwards: forwards, Retry: retry}, &r, nil); err != nil {
+		return nil, err
+	}
+	if len(r.Ports) != len(forwards) {
+		return nil, bad(agent.OpPortsApply, "result")
+	}
+	for i, p := range r.Ports {
+		if p.Proto != forwards[i].Proto || p.Port != forwards[i].Port {
+			return nil, bad(agent.OpPortsApply, "port")
+		}
+		r.Ports[i].Error = agent.CleanText(p.Error, 200)
+	}
+	return r.Ports, nil
+}
+
+// PortsRead is the state and activity of the public ports.
+func (c *Client) PortsRead(ctx context.Context) ([]PortTrace, error) {
+	var r PortsReadResult
+	if err := c.call(ctx, agent.OpPortsRead, struct{}{}, &r, nil); err != nil {
+		return nil, err
+	}
+	if len(r.Ports) > MaxPortForwards {
+		return nil, bad(agent.OpPortsRead, "result")
+	}
+	for i := range r.Ports {
+		r.Ports[i].Error = agent.CleanText(r.Ports[i].Error, 200)
+	}
+	return r.Ports, nil
+}
+
 // ProxyApply makes routes the complete set of app routes. The result's
 // FailedPorts are ports the agent could not bind; every other route is live.
 // An error means the routes were not applied (the previous ones keep running).

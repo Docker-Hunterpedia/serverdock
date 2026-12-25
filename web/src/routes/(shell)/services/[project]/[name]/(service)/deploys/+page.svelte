@@ -5,7 +5,7 @@
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import KeptVersions from '../../../../../../../lib/KeptVersions.svelte';
 	import PromoteCard from '../../../../../../../lib/PromoteCard.svelte';
-	import { runAction } from '../../../../../../../lib/api';
+	import { runAction, withStepUp } from '../../../../../../../lib/api';
 	import { FOLDER_REASON, isAdmin, me, usesServerFolder } from '../../../../../../../lib/me.svelte';
 	import { queuedMessage, useService } from '../../../../../../../lib/servicectx.svelte';
 	import { rollbackSpec } from '../../../../../../../lib/rollback';
@@ -41,10 +41,11 @@
 		const end = ctx.begin('Rollback request sent, waiting for the answer…');
 		if (!end) return;
 		try {
-			const q = await runAction<QueuedDeploy>('services.rollback', { service: ref, to: d.number });
+			// The page's one code dialog belongs to KeptVersions below; a rollback asks for a code while the database is open from outside.
+			const q = await withStepUp(() => runAction<QueuedDeploy>('services.rollback', { service: ref, to: d.number }), `to roll back ${ref}`, 'Roll back');
 			if (ctx.ref !== ref) return;
 			await ctx.load(false);
-			ctx.say(queuedMessage(`Rollback to #${d.number}`, q));
+			ctx.say([queuedMessage(`Rollback to #${d.number}`, q), q.warning].filter(Boolean).join(' '));
 		} catch (e) {
 			if (ctx.ref === ref) await ctx.fail(e);
 		} finally {

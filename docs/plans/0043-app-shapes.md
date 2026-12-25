@@ -235,9 +235,9 @@ New ops, local-only: `site_put {service, deploy, image_id, dir}`, `site_remove`,
 3. Files go to `DATA/sites/s<service>/tmp-<random>/` through `os.Root`, 0644 and 0755. Links and special files are skipped and counted; the deploy page warns.
 4. **Limits count every tar entry, directories and skipped ones too:** 50,000 entries, 1 GiB read, depth 32, path 1,024 bytes. Free space **and free inodes** are checked before and during the work.
 5. **Files and folders are synced to disk, then renamed** to `d<deploy>`, and the parent is synced. So "it exists" means "it is whole", also after a power cut.
-6. **Disk at worst: 3 GiB for one site while it publishes** (the live, the previous and the new folder, 1 GiB each), 2 GiB at rest.
+6. **Disk at worst: 2 GiB for one site while it publishes** (the live and the new folder, 1 GiB each), 1 GiB at rest.
 
-**Stages:** `pull` → `check` → (`before_deploy`) → `extract` → `health` (index.html is there) → `switch` → `commit` → `stop_old`, which keeps the live and the previous folder. An older rollback target is unpacked again from its image.
+**Stages:** `pull` → `check` → (`before_deploy`) → `extract` → `health` (index.html is there) → `switch` → `commit` → `stop_old`, which removes the older folders once the proxy has confirmed (a download that is open keeps its file). A rollback unpacks its version again from the image.
 
 ### Serving
 
@@ -255,6 +255,12 @@ New ops, local-only: `site_put {service, deploy, image_id, dir}`, `site_remove`,
 - Traffic goes to **the first running main container**; the form says so. When that one dies, the port moves to another replica at the next container event.
 - **A restart or update of ServerDock cuts every forwarded connection**, because the local agent is the same process. Ports stay closed until the first container list is read. A port that another program holds stays closed until "Try again". The form and the guide say all three.
 - `TestNoTCPControlListener` changes to "no UDP socket unless a UDP forward exists".
+- **As built (D2):** the SSH ports are read from `sshd_config` and what it includes, 22 when it names none. The app side is `internal/agent/forward/ports`, apart from `agentops` so that the slim agent links no forwarder.
+- **A target is swapped in place.** Before `proxy_apply` only what is gone or has no target is closed; the old target stays while its container runs, and the list after it moves the port with no closed moment. A port stays on the copy it goes to while that copy runs. **Every deploy cuts the open connections of the port.**
+- **One `ports_apply` inside an apply of the routes has 5 seconds**; the confirmation before a container is stopped keeps the caller's time.
+- **While a change is unconfirmed** it is sent again with a back-off (5 s to 5 min; no timer otherwise), `ports.list` shows what the agent enforces, and a close or a narrowing raises a loud alert. A port that could not be opened is a line of Needs attention.
+- **The agent applies closures and narrowing before it asks Docker**, with the targets and refused ranges it last checked. A bad entry gets its own result. The whole project pool is refused, also for networks made later, and the list is sent again after a project network is made.
+- **A held port is held for everybody:** `ports.set` says "confirm it first". A token that opens or widens a port raises a notice each time. The refusal alert is quiet.
 
 ### Ports of an app
 
@@ -303,7 +309,10 @@ Off by default. The database is not restarted and its configuration is not chang
 | Unfinished handshakes | – | 5 per port, 2 per address |
 | UDP clients per port; per address | 256; 32 | – |
 
-- In all: 500 TCP connections of apps, 1,024 UDP clients, and **100 database connections counted on their own**, so busy app ports can't block them. **One deadline of 10 s** covers the time until TLS is done; dialing and every write have their own.
+- **Over all ports** an address (IPv6: per /64) holds at most **64** TCP connections, and the last **100** of the 300 app places go only to a port that holds fewer than 32, so that idle connections on a few ports do not lock the other apps out. With every place taken, a port that holds fewer than 32 takes the longest idle connection of the address that holds the most, if that address holds at least 2 more than the newcomer's; a newcomer whose address holds nothing may else take from the port that holds the most. When every UDP place or a port's is taken, a client gives way: the longest silent of all; where that one answered back and sent something within the last second, or at least 64 never answered back, the longest silent of those that never did. A client that answered back and sent within the last second is never dropped, so where nobody may give way the newcomer is refused. A port with fewer than 64 takes from one with more.
+- **The form and the guide say:** visitors behind one shared address (a proxy, an office, a mobile carrier) share its cap: 32 connections on one app port and 64 over all ports (10 on a database port).
+- **A large buffer** is taken back from a connection that has moved less than 64 KiB in 10 s and has nothing queued, when another needs it.
+- In all: 300 TCP connections of apps, 1,024 UDP clients, and **100 database connections counted on their own**, so busy app ports can't block them. **One deadline of 10 s** covers the time until TLS is done; dialing and every write have their own.
 - A database connection whose client sends nothing for 10 s after TLS is closed. One that talks but never signs in is held only by the limits above: seeing a sign-in would need a parser for each engine.
 - A UDP client is forgotten after 5 s if it never answered back, otherwise after 60 s of silence. Datagrams up to 4 KiB; larger ones are dropped and counted. An answer goes only to an address that sent something.
 - **Every goroutine of the forwarder recovers from a panic**, closes its connection and counts it. A bug there must not stop all sites.
@@ -587,7 +596,46 @@ States are text, never colour alone. A change is announced once, not once per co
 |---|---|---|
 | Processes, replicas, release step, IPv6 | **0** in ServerDock; pools about 5 KB at the limit | 2 small file reads per container every 15 s, as today |
 | Static sites | **0**, and no web server container per site | one open file per request, no cache |
-| Forwarder | **0 without a port**; about 15 KB per open port | 10 KB per plain connection, 100 KB with TLS, 12 KB per UDP client with its 4 KiB buffer, 0.5 MB for addresses: **about 28 MB with every limit reached at once** |
+| Forwarder | **0 without a port**; about 15 KB per open port | about 20 KB per idle plain connection, 37 KB with TLS, 10 KB per UDP client. **With every limit reached and every connection stalled: about 130 MB on a 1 GB server, about 69 MB of it sockets** (see "Memory" below) |
+
+**Measured in D1** (Go 1.27, amd64, 4 cores under a load of 20 to 40 from other builds, loopback; `internal/agent/forward/measure_test.go`):
+
+| What | Measured |
+|---|---|
+| Idle plain TCP connection (heap and stacks, without kernel socket buffers) | 17 to 21 KB; the estimate above said 10 KB |
+| Idle TLS connection | 36 to 39 KB |
+| UDP client | 9 to 10 KB |
+| One connection, one way: direct / forwarded / TLS ended here | 1,560 / 790 / 430 MB/s |
+| `forward` linked into a release binary, gzip: full / slim | +45 KB / +84 KB. The slim agent is not wired to it, so it gains nothing |
+
+**Memory** (decided after two security reviews of D1: bound it by construction and cut nobody for being slow). Every connection has small socket buffers: 16 KB asked each way, which the kernel doubles, on the client side right after the accept and on the target side before connecting. A direction that moves 256 KB within 4 s takes a 512 KB buffer for that direction from a budget for the process of **a 64th of the server's memory, at most 32 MiB** (about 15 MiB on 1 GB, 30 on 2 GB; 15 MiB when the memory cannot be read), at most **8 MiB** of it, and never more than half, for one address (IPv6: per /64); it gives it back when the connection closes. With the budget used up a connection stays small: slower, never cut. The segment size is capped at 8 KB, because a window below two segments stalls (loopback's segments are 64 KB). The app limit went from 500 to **300** to keep the worst case under 150 MB.
+
+**The host's TCP memory.** `net.ipv4.tcp_mem` caps the TCP memory of the whole host at about 9 % of RAM (about 90 MB on 1 GB, under pressure from about 60 MB), so stalled clients on one port could squeeze Caddy, the panel and every app. Hence the budget follows the memory. **Accepted:** about 69 MB of forwarder sockets at 400 stalled connections on 1 GB. The apps' own sockets count against the same cap (below), so in that worst case the host is under TCP memory pressure and the kernel holds socket buffers back.
+
+**Worst case**, measured (`TestWorstCaseMemory`, `FORWARD_WORST=1`): 300 app and 100 database connections stalled both ways and the whole budget of a 1 GB server taken, on a loopback with MTU 1500.
+
+| Whose | Measured |
+|---|---|
+| The forwarder's sockets, both sides | 69 MB (54 MB without the budget; 84 MB with the 32 MiB budget of 2 GB and more) |
+| The forwarder's process (heap and stacks; includes a few MB of the test's own TLS clients) | 48 MB |
+| 1,024 UDP clients and a full address table, from the idle figures | about 11 MB |
+| **ServerDock's, in all** | **about 128 MB** on 1 GB (130 MB with 64 KB segments), about 144 MB from 2 GB |
+| The apps' own sockets on the same server, not ServerDock's | 362 MB when nothing holds them back. Any server in front of the app has this; a container's memory limit and `net.ipv4.tcp_mem` bound it |
+
+**Throughput over delay** (one connection, a delay link of TUN devices, Linux 6.18, load 50 to 70 on 4 cores):
+
+| | 50 ms down / up | 100 ms down / up |
+|---|---|---|
+| Small (budget used up) | 0.99 / 0.35 MB/s | 0.50 / 0.25 MB/s |
+| With a large buffer | 16 / 11 MB/s | 7.6 / 3.4 MB/s |
+
+Raising a receive buffer at run time also needs `TCP_WINDOW_CLAMP`; only 6.18 was measured, so on an older kernel an upload may stay at the small figure. The listener keeps the kernel's buffers: a small one would agree a window scale that cannot grow, and a large one let a client put 350 KB into a socket before the accept.
+
+A finished connection stays counted until the kernel has sent what is queued; it is reset after 30 s **without progress**. A cut connection is reset at once (linger 0). **UDP** has an address table of its own, whose entries are idle after their 1 s window, so forged senders cannot fill TCP's. Only the client's own datagrams keep it; an answer is sent outside the lock, tried once and dropped if it cannot go. **A target** must be in one of the container subnets the caller gives (`Config.Targets`) and is never a loopback, link-local or own address of the server.
+
+**Established TCP connections have no write deadline and no `TCP_USER_TIMEOUT`.** A peer that reads nothing for a while is alive. `TCP_USER_TIMEOUT` was tried and rejected: on Linux 6.18 it also ends a connection whose peer answers every window probe, once the window has been closed that long (tcp(7) says the same). A peer that is gone is found by keepalive on both sides when idle (1 minute, then 8 probes 30 s apart: 5 minutes), and otherwise by the kernel's `tcp_retries2` limit: about 15 minutes with data under way, up to about 30 after a long pause. `TestDeadPeers` drops the packets in its own network namespace and needs root, so **CI may skip it**.
+
+**UDP answers leave from the address the client wrote to** (`IP_PKTINFO`, `IPV6_PKTINFO`; one socket per family). IPv6 is proven only in CI.
 
 - **Reason for the forwarder's memory:** a listener is the feature, and only an admin opens one. "Background work" gets one row: a goroutine per open port, connection and UDP client, no timer. The single-node ceiling (200 MB) and both worker limits stay.
 - **Release binary: about +155 KB gzip** (A 35, B 5, C 30, D 65, E 8, actions 12), no new module. The slim agent gets only the name check, `pools`, the `NET_RAW` rule and E: about +6 KB.
@@ -654,7 +702,7 @@ Each is one session and ends with its tests green.
 | **C3** | The deploy path, the folder build, resync, clean-up, refusals |
 | **C4** | Serving, SPA, rules in front |
 | **D1** | The forwarder with every limit, without ServerDock. `security` approved D1 as written in its second review |
-| **D2** | `ports_apply`, its order in deploy, `revert` and delete, app ports with the live web port, activity |
+| **D2** | `ports_apply`, its order in deploy, `revert` and delete, app ports with the live web port, activity. The server's soft memory limit (`serverMemLimit`, 64 MiB) was set without the forwarder, whose worst case is 48 MB of heap and stacks on top of about 14 MB idle: **while ports are open, raise the soft limit by the forwarder's need, or prove by measurement that the garbage collector stays calm** |
 | **D3** | CA, Postgres, TLS from the first byte; the two refusal checks for these engines |
 | **D4** | `databases.open_access`, `accessGate`, the checks after each deploy, alert, state restore |
 | **D5** | MySQL: proof first, then pass-through and its refusal checks, or refused by name |
@@ -679,7 +727,7 @@ Each is one session and ends with its tests green.
 
 **Browser (Playwright with axe, all layouts):** processes with a limit error; log picker; rollback warning; new static site; opening and closing ports, one that fails, one held; database access from off to on with a code; a member sees none of it.
 
-**By hand on a 1 GB VPS:** 2 replicas and a worker deployed blue-green with memory watched; idle memory with nothing used (must equal today), then with a static site, 5 TCP ports and a UDP port, then under 500 app and 100 database connections; a database reached from another network, with `ufw` on; IPv6 at a provider with router advertisements, the server's own IPv6 checked an hour later.
+**By hand on a 1 GB VPS:** 2 replicas and a worker deployed blue-green with memory watched; idle memory with nothing used (must equal today), then with a static site, 5 TCP ports and a UDP port, then under 300 app and 100 database connections; a database reached from another network, with `ufw` on; IPv6 at a provider with router advertisements, the server's own IPv6 checked an hour later.
 
 ## Reviews required
 
@@ -737,6 +785,6 @@ Read on 2026-12-23 through `raw.githubusercontent.com` by a model that quoted th
 | ARP poisoning works today and stops with the drop; `ping` in the common images | S3 |
 | Docker's DNS returns all replicas for one name | A2 |
 | Clients of Redis, MongoDB and ClickHouse work when TLS ends in front of the server | D3 |
-| MySQL's image makes its own `ca.pem` and has TLS on; whether MySQL blocks the gateway after broken handshakes | D5 |
+| MySQL's image makes its own `ca.pem` and has TLS on; whether MySQL blocks the gateway after broken handshakes | D5: confirmed with MySQL 8.4.6 and 9.7.4. The image runs with `skip_name_resolve`, so nothing is blocked. After the TLS request, MySQL's own `connect_timeout` bounds the handshake |
 | Isolation between apps over IPv6 in practice | E1 |
 | All sizes and memory figures | M2 |

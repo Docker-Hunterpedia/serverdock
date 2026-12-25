@@ -18,6 +18,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -65,6 +66,9 @@ type Container struct {
 	State   string // running, restarting, or Docker's word (exited, created, ...)
 	IP      string // "" when it cannot be trusted
 	ImageID string
+	// StartedAt is when the container last started: a database is checked anew after
+	// every start, Docker's own restarts included.
+	StartedAt string
 }
 
 // ContainerFromInspect turns a container_inspect result into a state map entry.
@@ -83,7 +87,7 @@ func ContainerFromInspect(st agentops.ContainerState) (Container, bool) {
 	if err1 != nil || err2 != nil || svc < 1 || dep < 1 {
 		return Container{}, false
 	}
-	c := Container{ID: st.ID, Service: svc, Deploy: dep, State: st.State, ImageID: st.ImageID}
+	c := Container{ID: st.ID, Service: svc, Deploy: dep, State: st.State, ImageID: st.ImageID, StartedAt: st.StartedAt}
 	switch {
 	case st.Restarting:
 		c.State = StateRestarting
@@ -113,6 +117,54 @@ type StateMap struct {
 	// fact as needs_attention = delete_interrupted, kept in memory in case that write
 	// failed too): the reconciler never starts their containers.
 	deleteFailed map[int64]struct{}
+	// filesGone holds the static sites whose live folder is not there (plan 0043 C). It
+	// stands apart from needs_attention, which may hold another reason: the resync, a
+	// delete, a publish again and the commit keep it.
+	filesGone map[int64]struct{}
+	// filesUnseen holds the static sites whose folders could not be listed: they are not
+	// shown as published until a list has worked.
+	filesUnseen map[int64]struct{}
+}
+
+// SetFilesGone records whether the live folder of a static site is missing.
+func (s *StateMap) SetFilesGone(service int64, gone bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.filesUnseen, service) // whoever says this has seen
+	if !gone {
+		delete(s.filesGone, service)
+		return
+	}
+	if s.filesGone == nil {
+		s.filesGone = map[int64]struct{}{}
+	}
+	s.filesGone[service] = struct{}{}
+}
+
+// SetFilesUnseen records that the folders of a static site could not be listed.
+func (s *StateMap) SetFilesUnseen(service int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.filesUnseen == nil {
+		s.filesUnseen = map[int64]struct{}{}
+	}
+	s.filesUnseen[service] = struct{}{}
+}
+
+// FilesUnseen reports whether the folders of a static site could not be listed.
+func (s *StateMap) FilesUnseen(service int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.filesUnseen[service]
+	return ok
+}
+
+// FilesGone reports whether the live folder of a static site is missing.
+func (s *StateMap) FilesGone(service int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.filesGone[service]
+	return ok
 }
 
 // MarkDeleteFailed records that a delete of the service failed.
@@ -371,6 +423,14 @@ type Routes struct {
 	// ProjectPool is --project-pool, on this server's routes: no trusted proxy of an app may
 	// be in it. Set before the first apply.
 	ProjectPool netip.Prefix
+	// PortAlerts, when set, is told about public ports that need a person.
+	PortAlerts PortAlerts
+	// DatabaseCheck asks a running database whether it may be opened to the outside (plan
+	// 0043, D). nil: none can be checked, so no database port opens.
+	DatabaseCheck func(ctx context.Context, service int64, addr string) error
+	// PrepareDatabaseCA makes or reads the certificate authority of database ports,
+	// before the first one is saved.
+	PrepareDatabaseCA func() error
 }
 
 // NewRoutes returns a Routes. Nothing is applied until Sync (or Replace-style
@@ -379,7 +439,12 @@ func NewRoutes(db *store.Store, px RouteApplier, log *slog.Logger) *Routes {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Routes{db: db, px: px, log: log, lock: make(chan struct{}, 1), overrides: map[int64]Override{}, lastHash: hashRoutes(nil), failed: map[int]bool{}}
+	r := &Routes{db: db, px: px, log: log, lock: make(chan struct{}, 1), overrides: map[int64]Override{}, lastHash: hashRoutes(nil), failed: map[int]bool{}}
+	// Only this server's own client can open ports; an enrolled server's applier cannot.
+	if a, ok := px.(PortsAgent); ok {
+		r.enablePorts(a)
+	}
+	return r
 }
 
 // NewServerRoutes is NewRoutes for an enrolled server: its own route lock, state map and
@@ -397,6 +462,7 @@ func (r *Routes) ForgetApplied(ctx context.Context) {
 		return
 	}
 	r.lastHash = ""
+	r.ports.unknown = len(r.ports.sent)+len(r.ports.unsure) > 0
 	r.forgetGuards()
 	r.release()
 }
@@ -611,8 +677,9 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	// Plan 0043: forwards that are gone close before a route may take their port.
 	// Neither call fails the apply: a service without a forward cannot fail by one. Whoever
 	// is about to move or stop a container asks portsConfirm for its own service.
-	if err := r.portsBefore(ctx); err != nil {
-		r.log.Warn("public ports could not be closed", "err", err.Error())
+	closeErr := r.portsBefore(ctx)
+	if closeErr != nil {
+		r.log.Warn("public ports could not be closed", "err", closeErr.Error())
 	}
 	// Plan 0040: the policies, then the routes, then what the routes no longer need.
 	after, err := r.pushGuards(ctx)
@@ -626,7 +693,14 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	}
 	if err == nil {
 		after(ctx)
-		if perr := r.portsAfter(ctx); perr != nil {
+	}
+	// After a send that failed, a second would only cost its bound again: the retry has it.
+	if err == nil && closeErr == nil {
+		// A retry of the routes also tries the ports that could not be opened.
+		r.ports.retry = retry
+		perr := r.portsAfter(ctx)
+		r.ports.retry = false
+		if perr != nil {
 			r.log.Warn("the public ports could not be sent", "err", perr.Error())
 		}
 	}
@@ -849,6 +923,7 @@ type routeRow struct {
 	containerPort int
 	deploy        int64 // the active deploy, 0 if none
 	ip            string
+	static        bool // a static site (plan 0043 C)
 }
 
 // rows reads this server's routes only: a service of a project on a remote server (plan 0031
@@ -861,7 +936,7 @@ func (r *Routes) rows(ctx context.Context) ([]routeRow, error) {
 	// container was built to listen on), falling back to the service's setting.
 	rs, err := r.db.R.QueryContext(ctx, `
 		SELECT s.id, s.public_port, COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.container_port') END, s.container_port, 0),
-		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, '')
+		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, ''), s.static_json IS NOT NULL
 		FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 		WHERE s.public_port IS NOT NULL AND p.server_name IS NULL ORDER BY s.public_port`)
 	if err != nil {
@@ -871,7 +946,7 @@ func (r *Routes) rows(ctx context.Context) ([]routeRow, error) {
 	var out []routeRow
 	for rs.Next() {
 		var x routeRow
-		if err := rs.Scan(&x.service, &x.port, &x.containerPort, &x.deploy, &x.ip); err != nil {
+		if err := rs.Scan(&x.service, &x.port, &x.containerPort, &x.deploy, &x.ip, &x.static); err != nil {
 			return nil, err
 		}
 		out = append(out, x)
@@ -894,9 +969,13 @@ func (r *Routes) build(ctx context.Context) ([]agentops.Route, error) {
 		rules := r.rules.at[x.service]
 		guard, closed := r.guards.of(x.service)
 		deploy, ip, port := x.deploy, x.ip, x.containerPort
-		if site, err := r.staticRef(ctx, x.service); err != nil {
-			return nil, err
-		} else if site != nil {
+		var site *proxyspec.SiteRef
+		if x.static {
+			if site, err = r.staticRef(ctx, x.service); err != nil {
+				return nil, err
+			}
+		}
+		if site != nil {
 			out = append(out, agentops.Route{Port: x.port, Rules: rules, Guard: guard, Closed: closed, Site: site})
 			continue
 		}

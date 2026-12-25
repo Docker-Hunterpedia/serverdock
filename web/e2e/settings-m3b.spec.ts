@@ -74,6 +74,8 @@ test.describe('Settings: Resources', () => {
 		await page.getByRole('switch', { name: 'No new privileges' }).check();
 		await page.getByRole('button', { name: 'Save resources' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Saved. The limits apply at the next deploy: memory 256 MB, CPU 0.5, no new privileges on.' })).toBeVisible();
+		// Save is at the foot of the section and the result at its top: the keyboard goes to the result.
+		await expect(page.getByRole('status').filter({ hasText: 'Saved. The limits apply' })).toBeFocused();
 		expect(sent[0]).toEqual({ service: REF, memory_mb: 256, cpus_milli: 500, no_new_privileges: true });
 		await expect(page.getByRole('button', { name: 'Deploy now' })).toBeVisible();
 		// Clearing both limits sends no limit at all, and still says no_new_privileges.
@@ -466,7 +468,7 @@ test.describe('Roll back: variables warnings', () => {
 		const d = await askRollback(page);
 		await expect(d).toContainText('It runs with environment version 6, the version in use now.');
 		await expect(d).not.toContainText('differs');
-		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(d);
 		await expectNoAxeViolations(page, 'rollback, same variables');
 	});
 

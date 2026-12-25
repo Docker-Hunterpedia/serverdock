@@ -55,6 +55,7 @@ type fakeOps struct {
 	dbRefused  bool
 	dbNotReady int // how many times db_ready says no first
 	fakeTasks
+	fakeSites
 	mu          sync.Mutex
 	calls       []string
 	ctxErrs     map[string][]error         // ctx.Err() seen by an op, by op name (a fresh context has none)
@@ -68,26 +69,27 @@ type fakeOps struct {
 	pullPrivate []bool   // the allow_private of each pull, in order
 	proxyCalls  atomic.Int32
 
-	pullFn       func(ctx context.Context, ref string, on func(agentops.PullProgress)) (agentops.PullResult, error)
-	createFn     func(ctx context.Context, name string, spec dockerapi.CreateSpec, ip string) (agentops.CreateResult, error, bool) // handled
-	startFn      func(c *fcont)                                                                                                    // after start: change the state (crash, ...)
-	healthFn     func(ctx context.Context, a agentops.HealthArgs) (agentops.HealthResult, error)
-	inspectFn    func(ctx context.Context, id string) (agentops.ContainerState, error, bool)
-	listErr      error
-	removeErr    error
-	removeFn     func(id string) error                // an error for a removal of this container id
-	restartAfter []error                              // ctx.Err() of each restart after its hook ran
-	stopAfter    []error                              // ctx.Err() of each stop after its hook ran
-	startWait    func(ctx context.Context, id string) // blocks inside container_start (a slow start)
-	restartFn    func(c *fcont, grace int) error      // container_restart: nil leaves the container running
-	stopGraceFn  func(grace int)
-	stopErrFn    func(id string) error // an error for a stop of this container id
-	startErrFn   func(id string) error // an error for a start of this container id
-	imagesGone   atomic.Bool           // the local image store has no image (inspect by id says not found)
-	imageLabels  []string              // reserved label keys the image reports
-	netMissing   atomic.Bool           // the app network is "pruned": create and network_inspect say so
-	labelsSeen   []map[string]string
-	specs        []dockerapi.CreateSpec // every create the runner sent
+	pullFn        func(ctx context.Context, ref string, on func(agentops.PullProgress)) (agentops.PullResult, error)
+	createFn      func(ctx context.Context, name string, spec dockerapi.CreateSpec, ip string) (agentops.CreateResult, error, bool) // handled
+	startFn       func(c *fcont)                                                                                                    // after start: change the state (crash, ...)
+	healthFn      func(ctx context.Context, a agentops.HealthArgs) (agentops.HealthResult, error)
+	imageVersions map[string]string // by image id
+	inspectFn     func(ctx context.Context, id string) (agentops.ContainerState, error, bool)
+	listErr       error
+	removeErr     error
+	removeFn      func(id string) error                // an error for a removal of this container id
+	restartAfter  []error                              // ctx.Err() of each restart after its hook ran
+	stopAfter     []error                              // ctx.Err() of each stop after its hook ran
+	startWait     func(ctx context.Context, id string) // blocks inside container_start (a slow start)
+	restartFn     func(c *fcont, grace int) error      // container_restart: nil leaves the container running
+	stopGraceFn   func(grace int)
+	stopErrFn     func(id string) error // an error for a stop of this container id
+	startErrFn    func(id string) error // an error for a start of this container id
+	imagesGone    atomic.Bool           // the local image store has no image (inspect by id says not found)
+	imageLabels   []string              // reserved label keys the image reports
+	netMissing    atomic.Bool           // the app network is "pruned": create and network_inspect say so
+	labelsSeen    []map[string]string
+	specs         []dockerapi.CreateSpec // every create the runner sent
 	// Config files (plan 0038): what files_put wrote into each container, and its error.
 	files    map[string][]agentops.FileMount
 	filesErr error
@@ -190,7 +192,7 @@ func (f *fakeOps) ImageInspect(ctx context.Context, ref string, byID bool) (agen
 	if byID && f.imagesGone.Load() {
 		return agentops.ImageInfo{}, &agent.OpError{Code: agent.CodeNotFound, Msg: "no such image"}
 	}
-	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}, ReservedLabelKeys: f.imageLabels, Engines: map[string]string{"mysql": "9.7.4"}}, nil
+	return agentops.ImageInfo{ID: testImageID, Version: f.imageVersions[ref], ExposedPorts: []string{"8080/tcp"}, ReservedLabelKeys: f.imageLabels, Engines: map[string]string{"mysql": "9.7.4"}}, nil
 }
 
 func (f *fakeOps) ContainerCreate(ctx context.Context, name string, spec dockerapi.CreateSpec, ip, _ string) (agentops.CreateResult, error) {

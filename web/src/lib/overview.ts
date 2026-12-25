@@ -157,7 +157,10 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 	}
 	out.push(...panelEntries(i.panel));
 	for (const a of i.maintenance?.attention ?? []) {
-		out.push({ key: `maintenance:${a.code}`, kind: 'maintenance', icon: attentionIcon(a), text: a.text, href: currentHref(a.link), hrefText: attentionLinkText(a), notice: a.severity === 'info' && !!a.dismiss_key, dismissKey: a.severity === 'info' ? a.dismiss_key : undefined });
+		// A server can send "/" for a port and nothing for IPv6: the nearest page then.
+		const link = a.link === '/' && a.code.startsWith('port_') ? '/services' : a.link === '/' && a.code === 'database_unchecked' ? '/databases' : !a.link && a.code === 'app_ipv6' ? '/servers/local' : a.link;
+		// The text is part of the key: there is one line per port that could not be opened.
+		out.push({ key: `maintenance:${a.code}:${a.text}`, kind: 'maintenance', icon: attentionIcon(a), text: a.text, href: currentHref(link), hrefText: attentionLinkText({ ...a, link }), notice: a.severity === 'info' && !!a.dismiss_key, dismissKey: a.severity === 'info' ? a.dismiss_key : undefined });
 	}
 	return out;
 }
@@ -252,6 +255,8 @@ export function factsOf(i: FactInput): Fact[] {
 	const out: Fact[] = [];
 	const list = i.services ?? [];
 	const running = list.filter((s) => s.state === 'running').length;
+	// A static site runs nothing: it is counted as published, not as running or stopped.
+	const apps = list.filter((s) => s.state !== 'published').length;
 	const others = new Map<string, number>();
 	for (const s of list) {
 		if (s.state === 'running') continue;
@@ -259,7 +264,7 @@ export function factsOf(i: FactInput): Fact[] {
 		const word = several && several.word !== 'Stopped' ? 'partly running' : stateInfo(s.state).word.toLowerCase();
 		others.set(word, (others.get(word) ?? 0) + 1);
 	}
-	out.push({ key: 'services', label: 'Services', href: '/services', text: list.length ? `${running} of ${list.length} running` : 'None yet', sub: [[...others].map(([w, n]) => `${n} ${w}`).join(', ')].filter(Boolean) });
+	out.push({ key: 'services', label: 'Services', href: '/services', text: apps ? `${running} of ${apps} running` : list.length ? `${list.length} published` : 'None yet', sub: [[...others].map(([w, n]) => `${n} ${w}`).join(', ')].filter(Boolean) });
 
 	if (!i.databases) out.push(unknown('databases', 'Databases', '/databases'));
 	else {
@@ -371,7 +376,7 @@ export function activityLine(it: ActivityItem, i: number, domains: Domain[] | un
 			if (it.active_number) parts.push(`#${it.active_number} still serving`);
 		}
 	}
-	if (ref && it.kind !== 'service_deleted' && (it.kind === 'deploy' || it.kind.startsWith('service_') || /^(environment|resources|volumes|source|processes|public_port)_changed$/.test(it.kind))) subjectHref = servicePath(ref);
+	if (ref && it.kind !== 'service_deleted' && (it.kind === 'deploy' || it.kind.startsWith('service_') || /^(environment|resources|volumes|source|processes|public_port)_changed$/.test(it.kind) || it.kind.startsWith('port_'))) subjectHref = servicePath(ref);
 	if (it.kind.startsWith('domain_') || it.kind === 'certificate_uploaded' || it.kind === 'certificate_event') {
 		const d = it.kind === 'domain_removed' ? undefined : domains?.find((x) => x.name === it.subject);
 		if (d) subjectHref = domainPath(d.service, d.name);

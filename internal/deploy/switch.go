@@ -338,9 +338,13 @@ func (rn *run) revert(f *failure) *failure {
 		}
 	}
 	if err != nil && !errors.Is(err, ErrRoutesNotReady) {
-		rn.r.cfg.Log.Warn("the previous routes could not be re-applied; the new container is kept", "deploy", rn.deploy, "err", err.Error())
+		what := "container"
+		if rn.snap.Static != nil {
+			what = "version"
+		}
+		rn.r.cfg.Log.Warn("the previous routes could not be re-applied; the new "+what+" is kept", "deploy", rn.deploy, "err", err.Error())
 		f.keep, f.appSafe = true, AppSafeUnknown
-		f.msg += "; ServerDock could not confirm that the previous routes are back, so the new container is kept until it can check"
+		f.msg += "; ServerDock could not confirm that the previous routes are back, so the new " + what + " is kept until it can check"
 		return f
 	}
 	f.appSafe = rn.appSafe(nil)
@@ -411,7 +415,7 @@ func (rn *run) commitTx(ctx context.Context) error {
 			if rn.snap.After != nil {
 				next = StageAfter
 			}
-		case rn.stopFirst:
+		case rn.stopFirst || rn.snap.Static != nil: // a static site has nothing to drain
 			next = StageStopOld // the previous container is already stopped: no drain stage
 		}
 		res, err = tx.ExecContext(ctx, `UPDATE deploys SET committed_at = ?, stage = ? WHERE id = ? AND status = 'running'`, now, next, rn.deploy)
@@ -470,6 +474,7 @@ func (rn *run) commit(ctx context.Context) *failure {
 			// Committed, but the send after it failed (the routes are marked stale: the
 			// proxy may not match the database until an apply succeeds).
 			rn.r.cfg.Log.Warn("the proxy did not confirm the routes after the commit", "deploy", rn.deploy, "err", err.Error())
+			rn.unconfirmed = true
 			rn.warn("the proxy did not confirm the final routes; use Try again if the app does not answer")
 		}
 		return nil

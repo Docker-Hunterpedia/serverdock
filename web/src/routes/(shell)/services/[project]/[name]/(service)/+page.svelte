@@ -1,6 +1,7 @@
 <script lang="ts">
 	// A service's General tab: the live version at a glance, then how it is reached beside its container and image updates, then usage.
 	import { onDestroy, tick } from 'svelte';
+	import StaticSite from '../../../../../../lib/StaticSite.svelte';
 	import Card from '../../../../../../lib/Card.svelte';
 	import DomainState from '../../../../../../lib/DomainState.svelte';
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
@@ -64,12 +65,18 @@
 	onDestroy(() => clearTimeout(copyTimer));
 </script>
 
+{#if svc.static}
+	<StaticSite {ctx} />
+{:else}
 {#if !ctx.loadError}
 	<Card landmark={false} subpage id="c-running" title="Live version" testid="card-running">
 		{#snippet actions()}{#if rt}<span class="when">Read <time datetime={rt.sampled_at}>{clock(rt.sampled_at)}</time></span>{/if}{/snippet}
 		{#if live}
 			<!-- What is wrong comes first; the state itself is the badge beside the page's title. -->
 			<div class="cardtext problem">
+				{#if svc.last_restart?.state === 'failed'}
+					<p class="warn" data-testid="restart-failed"><StatusIcon name="error" /> The last restart failed{svc.last_restart.reason ? `: ${svc.last_restart.reason}` : ''}. See Recent activity.</p>
+				{/if}
 				{#if several}
 					{#if several.missing.length}
 						<p class="warn" data-testid="state-missing"><span aria-hidden="true">◆</span> Missing: {names(several.missing)}. ServerDock cannot find {several.missing.length === 1 ? 'that container' : 'those containers'}; a restart cannot bring {several.missing.length === 1 ? 'it' : 'them'} back. <button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy to create {several.missing.length === 1 ? 'it' : 'them'} again</button></p>
@@ -262,6 +269,7 @@
 {/if}
 
 {#key ctx.ref}<UsageCard service={ctx.ref} />{/key}
+{/if}
 
 <style>
 	.row.two > :global(*) {

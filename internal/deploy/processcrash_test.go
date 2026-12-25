@@ -265,6 +265,12 @@ func TestARestartStopsAtTheContainerThatDoesNotComeBack(t *testing.T) {
 	if last == nil || last.State != jobs.StateFailed || !strings.Contains(last.Reason, "container 2 of 4") {
 		t.Fatalf("%+v", last)
 	}
+	// A deploy that succeeded afterwards replaced those containers: the failure is not shown on.
+	mustExec(t, g.st, `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
+		SELECT ?, lock_key, ?, actor_kind, actor_id, actor_blob, enqueued_at, '{}', run_after, timeout_s, created_at FROM jobs WHERE id = ?`, jobs.KindDeploy, jobs.StateSucceeded, job)
+	if last = must2[ServiceOut](t, g, "services.get", m{"service": "p/web"}).LastRestart; last != nil {
+		t.Fatalf("%+v", last)
+	}
 	g.ops.restartFn = nil
 	if s := g.wait(g.restartJob()); s != jobs.StateSucceeded {
 		t.Fatal(s)

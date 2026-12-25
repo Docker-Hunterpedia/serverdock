@@ -2,16 +2,17 @@
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
 	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onDestroy, tick, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { bar } from '../../../../../../lib/bar.svelte';
 	import Alerts from '../../../../../../lib/Alerts.svelte';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import FormDialog from '../../../../../../lib/FormDialog.svelte';
 	import Card from '../../../../../../lib/Card.svelte';
+	import StepUpDialog from '../../../../../../lib/StepUpDialog.svelte';
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
 	import { partlyBack, summary } from '../../../../../../lib/processes';
-	import { ApiError, runAction } from '../../../../../../lib/api';
+	import { ApiError, Cancelled, runAction, setStepUpFallback, withStepUp } from '../../../../../../lib/api';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
 	import {
 		DATABASE_OPEN,
@@ -27,7 +28,8 @@
 		sharesPanelText,
 		strategyConsequence,
 		strategyWord,
-		type QueuedDeploy
+		type QueuedDeploy,
+		type Service
 	} from '../../../../../../lib/services';
 	import { absolute } from '../../../../../../lib/time';
 	import { METRICS_TEXT, getServer, refusalText, serverPath } from '../../../../../../lib/servers';
@@ -44,6 +46,22 @@
 	let formDialog: FormDialog | undefined = $state();
 	ctx.focusAlert = () => alerts?.focus();
 	ctx.redeploy = () => void redeploy();
+	// Deploy is offered on every tab; a tab without a code dialog of its own uses this one.
+	// It is there only while it asks: two of them on one page would share their ids.
+	let stepUp: StepUpDialog | undefined = $state();
+	let asking = $state(false);
+	onMount(() => {
+		setStepUpFallback(async (why, verb) => {
+			asking = true;
+			await tick();
+			try {
+				return await stepUp!.ask(why, verb);
+			} finally {
+				asking = false;
+			}
+		});
+		return () => setStepUpFallback(undefined);
+	});
 
 	// Loaded when another service is opened and by Refresh; no polling. Moving between
 	// Deploys and Settings keeps the same service, so it asks nothing.
@@ -57,6 +75,7 @@
 			ctx.project = p;
 			ctx.name = n;
 			ctx.service = undefined;
+			ctx.restartQueued = false;
 			ctx.runtime = undefined;
 			ctx.runtimeFailed = false;
 			ctx.deploys = undefined;
@@ -120,7 +139,8 @@
 		['settings', 'Settings']
 	];
 	// Settings holds nothing a member may use.
-	const sections = $derived(SECTIONS.filter(([key]) => key !== 'settings' || isAdmin()));
+	// A static site has no output to follow; only one built from an image can have commands around a deploy.
+	const sections = $derived(SECTIONS.filter(([key]) => (key !== 'settings' || isAdmin()) && !(svc?.static && (key === 'logs' || (key === 'jobs' && !svc.static.dir.startsWith('/'))))));
 	/** A member beside a folder of the server: only Redeploy and Restart (plan 0039). */
 	const folder = $derived(!isAdmin() && usesServerFolder(svc));
 	const section = $derived(page.route.id?.split('/(service)')[1]?.slice(1) ?? '');
@@ -138,6 +158,8 @@
 		getServer(server, c.signal).then((d) => (lastSeen = d.last_seen_at), () => {});
 		return () => c.abort();
 	});
+
+	const consequence = (s: Service) => (s.static ? 'The old files keep being served until the new ones are ready.' : strategyConsequence(s.strategy));
 
 	/** Runs one action: the label is spoken while it runs; the result is said only if this service is still the page. */
 	async function act<T>(ref: string, label: string, fn: () => Promise<T>, done: (out: T) => string) {
@@ -164,7 +186,7 @@
 			title: `Build and deploy ${ref}?`,
 			lines: [
 				`Builds the newest commit of ${cur.git?.branch} from ${cur.git?.repo_url}, then deploys it when the build succeeds. The build runs in the background; its log is on the Builds tab.`,
-				strategyConsequence(cur.strategy)
+				consequence(cur)
 			],
 			confirm: 'Build and deploy'
 		});
@@ -197,7 +219,7 @@
 				lines: [
 					`Starts a new deploy of ${ref}. It pulls the image below again, so a moving tag such as latest may bring a newer version.`,
 					`The repository stays ${repo}. Change only the tag or digest here; to use another repository, use Settings.`,
-					strategyConsequence(cur.strategy)
+					consequence(cur)
 				],
 				label: 'Tag or digest',
 				hint: `For example ${repo}:1.2 or ${repo}@sha256:…`,
@@ -210,13 +232,17 @@
 				const end = ctx.begin('Deploy request sent, waiting for the answer…');
 				if (!end) return 'Another action on this service is still running. Wait for it to finish, then try again.';
 				try {
-					const out = await runAction<QueuedDeploy>('services.deploy', { service: ref, ...(image !== cur.image_ref ? { image_ref: image } : {}) });
+					const out = await withStepUp(() => runAction<QueuedDeploy>('services.deploy', { service: ref, ...(image !== cur.image_ref ? { image_ref: image } : {}) }), `to deploy another image of ${ref}`, 'Deploy');
 					if (ctx.ref === ref) {
 						await ctx.load(false);
 						ctx.say(queuedMessage('Deploy', out));
 					}
 					return undefined;
 				} catch (e) {
+					if (e instanceof Cancelled) {
+						ctx.status = '';
+						return 'No code was entered, so nothing was deployed.';
+					}
 					if (!(e instanceof ApiError) || e.status === 401) {
 						if (ctx.ref === ref) await ctx.fail(e);
 						return undefined;
@@ -242,8 +268,8 @@
 		const ok = await confirmDialog?.ask({
 			title: `Redeploy ${ref}?`,
 			lines: [
-				`Starts a new deploy that reuses the exact image of live deploy #${l.number} (${l.image_ref}) with its settings, in a fresh container. Nothing is pulled again.`,
-				strategyConsequence(cur.strategy)
+				`Starts a new deploy that reuses the exact image of live deploy #${l.number} (${l.image_ref}) with its settings${cur.static ? '' : ', in a fresh container'}. Nothing is pulled again.`,
+				consequence(cur)
 			],
 			confirm: 'Redeploy'
 		});
@@ -272,7 +298,11 @@
 			confirm: 'Restart now'
 		});
 		if (ok && ctx.ref === ref)
-			await act(ref, 'Restarting…', () => runAction<{ status: string }>('services.restart', { service: ref }), () => (list?.length ? 'Restart queued. The containers restart one at a time. It runs in the background: use Refresh to see how far it is.' : `Restart queued. The app is briefly down while it restarts. It runs in the background: use Refresh to see how it goes.`));
+			await act(ref, 'Restarting…', async () => {
+				const out = await runAction<{ status: string }>('services.restart', { service: ref });
+				ctx.restartQueued = true;
+				return out;
+			}, () => (list?.length ? 'Restart queued. The containers restart one at a time. It runs in the background: use Refresh to see how far it is.' : `Restart queued. The app is briefly down while it restarts. It runs in the background: use Refresh to see how it goes.`));
 	}
 </script>
 
@@ -282,6 +312,7 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 <FormDialog bind:this={formDialog} />
+{#if asking}<StepUpDialog bind:this={stepUp} />{/if}
 
 {#if ctx.notFound}
 	<PageHeading>Service not found</PageHeading>
@@ -298,7 +329,7 @@
 	<div class="head">
 		<div>
 			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} instances={svc.instances} />{/if}</PageHeading>
-			{#if svc}<p class="sub">{svc.git ? 'Git build' : 'Docker image'} · {strategyWord(svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
+			{#if svc}<p class="sub">{svc.git ? 'Git build' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
 		</div>
 		<div class="actions">
 			<button type="button" onclick={() => {
@@ -306,7 +337,9 @@
 				void ctx.load(true);
 				ctx.extraRefresh?.();
 			}} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>
-			<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Restart</button>
+			{#if !svc?.static}
+				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Restart</button>
+			{/if}
 			<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Redeploy</button>
 			{#if !folder}
 				<button type="button" class="primary" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={!svc || ctx.busy || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : undefined}>Deploy</button>
@@ -319,7 +352,7 @@
 		</div>
 	{/if}
 	{#if folder}<p class="hint" data-testid="folder-reason">{FOLDER_REASON}</p>{/if}
-	{#if svc && !live}<p id="no-live" class="hint">Redeploy and Restart need a live version. {noLive}</p>{/if}
+	{#if svc && !live}<p id="no-live" class="hint">{svc.static ? 'Redeploy needs' : 'Redeploy and Restart need'} a live version. {noLive}</p>{/if}
 
 	<Alerts error={ctx.error} links={ctx.links} status={ctx.status} bind:this={alerts} />
 
@@ -337,6 +370,9 @@
 		{#if !ctx.loadError}
 		{#if svc.database_open}
 			<div class="banner" data-testid="database-open"><p><StatusIcon name="error" /> <strong>Urgent:</strong> {DATABASE_OPEN}</p></div>
+		{/if}
+		{#if svc.needs_attention === 'site_files_missing'}
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> The site’s files are missing. ServerDock tries to publish them again by itself. <button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy the site</button></p></div>
 		{/if}
 		{#if svc.restart}
 			<p class="banner" data-testid="restart-progress"><StatusIcon name="info" /> Restarting one container at a time: container {svc.restart.container} of {svc.restart.of}. Use Refresh to see how far it is.</p>

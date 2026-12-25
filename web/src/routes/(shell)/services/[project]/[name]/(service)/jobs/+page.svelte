@@ -51,6 +51,8 @@
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		const service = ctx.ref;
+		// A static site runs nothing: it has no jobs and no one-off commands to read.
+		if (ctx.service?.static) return '';
 		try {
 			const [j, r, o] = await Promise.all([runAction<{ jobs: CronJob[] }>('cron.list', { service }, c.signal), runAction<{ runs: TaskRun[] }>('cron.runs', { service, limit: 20 }, c.signal), may ? runAction<{ runs: OneOff[] }>('services.command_runs', { service }, c.signal) : { runs: [] }]);
 			if (c !== ctrl) return '';
@@ -243,6 +245,7 @@
 	<Mark symbol={m.symbol} icon={m.icon} /> {m.word}{#if r.reason}<span class="small">{r.reason}</span>{/if}
 {/snippet}
 
+{#if !ctx.service?.static}
 <Card id="jobs" title="Scheduled jobs" subpage>
 	{#snippet actions()}{#if may}<button type="button" class="primary" onclick={() => edit()}>Add job</button>{/if}{/snippet}
 	{#if !may}<p class="hint">Adding and changing jobs, the commands around a deploy and one-off commands need an administrator.</p>{/if}
@@ -275,10 +278,13 @@
 	{:else if !loadError}<p class="note">Loading the jobs…</p>{/if}
 </Card>
 
+{/if}
+
 {#if may}
-<Card id="around" title="Before and after a deploy">
+<Card id="around" title="Before and after a deploy" subpage={!!ctx.service?.static}>
 	<form novalidate onsubmit={saveDeploy}>
-		<CommandField id="dc-before" label="Before the new version goes live" bind:line={before} error={dErrs.before} hint="For example a database migration. If it fails, the deploy stops and the old version keeps running. It may run twice after an interruption, so it must be safe to repeat." />
+		<CommandField id="dc-before" label="Before the new version starts (migrations)" bind:line={before} error={dErrs.before} describedby="dc-before-more" hint="Runs once per deploy, in the new image with the new variables, so it must be safe to run twice." />
+		<p class="hint" id="dc-before-more">If it fails, the old version keeps serving, but the database may already be changed; after an interruption the next deploy runs it again. {ctx.service?.strategy === 'stop_first' ? 'The old version serves until it is stopped, so the change must work with it until then.' : 'The old version serves while it runs, and for a moment beside the new one, so the change must work with both: add first, remove in a later release.'}</p>
 		{#if before.text.trim()}<Field id="dc-beforeS" label="Stop it after (seconds)" bind:value={beforeS} inputmode="numeric" error={dErrs.beforeS} />{/if}
 		<CommandField id="dc-after" label="After the new version is live" bind:line={after} error={dErrs.after} hint="For example warming a cache. If it fails, the new version stays and you get an alert." />
 		{#if after.text.trim()}<Field id="dc-afterS" label="Stop it after (seconds)" bind:value={afterS} inputmode="numeric" error={dErrs.afterS} />{/if}
@@ -302,7 +308,7 @@
 	</Card>
 {/if}
 
-{#if may}
+{#if may && !ctx.service?.static}
 <Card id="once" title="Run a command once" subpage>
 	<form novalidate class="once" onsubmit={runOnce}>
 		<p class="hint">Runs in its own short-lived copy of the live version, with the same variables, volumes and limits. Nothing can be typed into it. It is stopped after one hour.</p>

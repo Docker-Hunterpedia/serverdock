@@ -318,6 +318,13 @@ func (rc *Reconciler) serviceResync(ctx context.Context, service int64) error {
 		rc.lateBusy(service)
 		return nil // another job holds it: that job's own resync follows
 	}
+	if rc.cfg.Server == "" { // deferred first, so it runs when the lock is free again
+		defer func() {
+			if _, _, static, err := rc.liveSite(ctx, service); static && err == nil {
+				rc.queueSites(ctx, false, service)
+			}
+		}()
+	}
 	defer unlock()
 	rc.lateDone(service)
 	items, err := rc.collect(ctx, service)
@@ -867,28 +874,33 @@ func (p *pass) raiseAppSafe(sv *rsvc, mine []*rcItem) {
 			running[it.c.IP] = true
 		}
 	}
-	ctx := p.ctx
-	recorded, err := recordedContainers(ctx, p.rc.cfg.DB.R, sv.active)
+	recorded, err := recordedContainers(p.ctx, p.rc.cfg.DB.R, sv.active)
 	if err != nil || !webServes(recorded, running) {
 		return
 	}
+	p.raiseUnknownSafe(sv.id, sv.active)
+}
+
+// raiseUnknownSafe is raiseAppSafe's write, once the live version is seen to serve.
+func (p *pass) raiseUnknownSafe(service, active int64) {
+	rc, ctx := p.rc, p.ctx
 	where := `id = (SELECT MAX(id) FROM deploys WHERE service_id = ?) AND id > ?
 		AND status = 'failed' AND committed_at IS NULL AND app_safe = 'unknown' AND reason_code IN ('interrupted', 'job_failed')`
-	args := []any{sv.id, sv.active}
-	if !p.rc.cfg.Since.IsZero() {
+	args := []any{service, active}
+	if !rc.cfg.Since.IsZero() {
 		where += ` AND finished_at >= ?`
-		args = append(args, jobs.FormatTime(p.rc.cfg.Since))
+		args = append(args, jobs.FormatTime(rc.cfg.Since))
 	}
 	var one int
-	if err := p.rc.cfg.DB.R.QueryRowContext(ctx, `SELECT 1 FROM deploys WHERE `+where, args...).Scan(&one); err != nil {
+	if err := rc.cfg.DB.R.QueryRowContext(ctx, `SELECT 1 FROM deploys WHERE `+where, args...).Scan(&one); err != nil {
 		return // nothing to raise (or unreadable: the next pass looks again)
 	}
-	err = p.rc.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+	err := rc.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE deploys SET app_safe = 'yes' WHERE `+where, args...)
 		return err
 	})
 	if err != nil {
-		p.rc.cfg.Log.Warn("a deploy's app_safe could not be updated", "service", sv.id, "err", err.Error())
+		rc.cfg.Log.Warn("a deploy's app_safe could not be updated", "service", service, "err", err.Error())
 	}
 }
 

@@ -15,6 +15,7 @@
 	let ticked = $state(false);
 	export const checked = () => ticked;
 	let cancelButton: HTMLButtonElement | undefined = $state();
+	let heading: HTMLHeadingElement | undefined = $state();
 	let spec: Spec = $state({ title: '', lines: [], confirm: '', warnings: [], danger: false });
 	// Unique ids: the shell and the Security page each have an instance.
 	const uid = Math.random().toString(36).slice(2, 8);
@@ -29,7 +30,12 @@
 		await tick(); // the new title and body are in the DOM before the dialog is announced
 		const answer = new Promise<boolean>((r) => (resolve = r));
 		dialog?.showModal();
-		cancelButton?.focus();
+		// Cancel is at the end: in a dialog taller than the screen, focusing it would open at the bottom, past what is to be
+		// read. Then the heading takes the focus and the dialog starts at the top.
+		if (dialog && dialog.scrollHeight > dialog.clientHeight) {
+			heading?.focus();
+			dialog.scrollTop = 0;
+		} else cancelButton?.focus();
 		return answer;
 	}
 	/** Closes the dialog as if Cancel was chosen (the page navigated away). */
@@ -50,7 +56,7 @@
 </script>
 
 <dialog bind:this={dialog} aria-labelledby="confirm-title-{uid}" aria-describedby="confirm-body-{uid}" oncancel={(e) => { e.preventDefault(); finish(false); }} onclose={() => finish(false)}>
-	<h2 id="confirm-title-{uid}">{spec.title}</h2>
+	<h2 id="confirm-title-{uid}" bind:this={heading} tabindex="-1">{spec.title}</h2>
 	<div id="confirm-body-{uid}">
 		{#each spec.lines as line, i (i)}<p>{line}</p>{/each}
 		{#each spec.warnings ?? [] as w, i (i)}<p class="warn"><StatusIcon name="warn" /> {w}</p>{/each}
@@ -66,6 +72,9 @@
 </dialog>
 
 <style>
+	h2:focus {
+		outline: none;
+	}
 	dialog {
 		max-width: min(32rem, calc(100vw - 2rem));
 		padding: 1.5rem;

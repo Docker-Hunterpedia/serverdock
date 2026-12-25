@@ -16,6 +16,7 @@
 	import TargetSelect from '../../../../../lib/TargetSelect.svelte';
 	import { leftWords, type Target, type Targets, type TargetUse } from '../../../../../lib/targets';
 	import DatabaseUpgrade from '../../../../../lib/DatabaseUpgrade.svelte';
+	import DatabaseAccess from '../../../../../lib/DatabaseAccess.svelte';
 	import PoolerCard from '../../../../../lib/PoolerCard.svelte';
 	import PageHeading from '../../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
@@ -43,6 +44,7 @@
 	let targets: Target[] = $state([]);
 	let targetChoice = $state('0');
 	let pooler: PoolerCard | undefined = $state();
+	let access: DatabaseAccess | undefined = $state();
 	/** A target was saved and could not be read back: the one shown before is not the truth. */
 	let targetStale = $state(false);
 	let ctrl: AbortController | undefined;
@@ -254,7 +256,7 @@
 		{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a> · times are UTC</p>{/if}
 	</div>
 	<div class="actions">
-		<button type="button" onclick={() => (void pooler?.load(), void load(true))}>Refresh</button>
+		<button type="button" onclick={() => (void pooler?.load(), void access?.load(), void load(true))}>Refresh</button>
 	</div>
 </div>
 
@@ -293,6 +295,17 @@
 	{#if db?.upgrade_to || db?.undo_to || db?.upgrade}
 		<DatabaseUpgrade
 			{db}
+			onstatus={(s) => ((alert = null), (links = []), (status = s))}
+			onalert={showAlert}
+			onstep={(why, verb) => ((stepWhy = why), (stepVerb = verb))}
+		/>
+	{/if}
+
+	{#if may && db}
+		<DatabaseAccess
+			bind:this={access}
+			database={ref}
+			engine={db.engine}
 			onstatus={(s) => ((alert = null), (links = []), (status = s))}
 			onalert={showAlert}
 			onstep={(why, verb) => ((stepWhy = why), (stepVerb = verb))}

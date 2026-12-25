@@ -16,7 +16,7 @@ func TestRenewAndRekeyHooksOnlyInTesthookBuilds(t *testing.T) {
 		t.Skip("no go tool")
 	}
 	files := func(tags string) map[string]string {
-		cmd := exec.Command(goBin, "list", "-tags", tags, "-f", `{{$d := .Dir}}{{range .GoFiles}}{{$d}}/{{.}}{{"\n"}}{{end}}`, "./cmd/serverdock", "./internal/deploy")
+		cmd := exec.Command(goBin, "list", "-tags", tags, "-f", `{{$d := .Dir}}{{range .GoFiles}}{{$d}}/{{.}}{{"\n"}}{{end}}`, "./cmd/serverdock", "./internal/deploy", "./internal/build")
 		cmd.Dir = "../.."
 		out, err := cmd.Output()
 		if err != nil {
@@ -29,7 +29,7 @@ func TestRenewAndRekeyHooksOnlyInTesthookBuilds(t *testing.T) {
 		return m
 	}
 	shipped, hooked := files("nobadger,nomysql,nopgx"), files("testhooks,nobadger,nomysql,nopgx")
-	for _, f := range []string{"deploy/renewhook_on.go", "serverdock/rekeyhook_on.go"} {
+	for _, f := range []string{"deploy/renewhook_on.go", "serverdock/rekeyhook_on.go", "build/testhook_git_on.go"} {
 		if _, ok := shipped[f]; ok {
 			t.Errorf("a shipped build compiles %s", f)
 		}
@@ -42,7 +42,7 @@ func TestRenewAndRekeyHooksOnlyInTesthookBuilds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, v := range []string{"SERVERDOCK_TESTHOOK_RENEW", "SERVERDOCK_TESTHOOK_REKEY"} {
+		for _, v := range []string{"SERVERDOCK_TESTHOOK_RENEW", "SERVERDOCK_TESTHOOK_REKEY", "SERVERDOCK_TESTHOOK_GIT_URL"} {
 			if strings.Contains(string(b), v) {
 				t.Errorf("%s, part of a shipped build, names %s", name, v)
 			}

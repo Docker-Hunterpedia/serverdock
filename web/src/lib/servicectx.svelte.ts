@@ -38,6 +38,8 @@ export class ServiceCtx {
 	/** Set by a sub-page that has its own data (Domains): the toolbar's Refresh asks it to reload too. */
 	extraRefresh: (() => void) | undefined;
 	private ctrl: AbortController | undefined;
+	/** A restart was queued from this page and its end has not been said yet. */
+	restartQueued = false;
 
 	get ref() {
 		return `${this.project}/${this.name}`;
@@ -58,7 +60,10 @@ export class ServiceCtx {
 		try {
 			const [s, d] = await Promise.all([getService(ref, c.signal), listDeploys(ref, c.signal)]);
 			if (c !== this.ctrl) return;
-			const news = announce ? restartNews(this.service, s) : '';
+			// A restart queued here is told even when no Refresh saw it running.
+			const before = this.restartQueued && !s.restart && s.last_restart ? { restart: { container: 0, of: 0 } } : this.service;
+			const news = announce ? restartNews(before, s) : '';
+			if (announce && s.last_restart) this.restartQueued = false;
 			this.service = s;
 			this.deploys = d;
 			void this.loadRuntime(c, ref, !!d.find((x) => x.active));

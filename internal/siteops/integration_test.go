@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -33,20 +34,17 @@ func itDocker(t *testing.T, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// cpArchive reads the folder with `docker cp`, which calls the archive endpoint that plan
-// 0042's ArchiveGet calls. It notes what the helper has mounted while it is there.
-type cpArchive struct {
+// lookedArchive is the real ArchiveGet, noting what the helper has mounted while it is
+// there (before the call: Docker holds the container's lock while the archive is read).
+type lookedArchive struct {
 	t      *testing.T
+	docker *dockerapi.Client
 	mounts []string
 }
 
-func (c *cpArchive) ArchiveGet(ctx context.Context, id, path string) (io.ReadCloser, error) {
+func (c *lookedArchive) ArchiveGet(ctx context.Context, id, path string) (io.ReadCloser, error) {
 	c.mounts = append(c.mounts, itDocker(c.t, "inspect", "-f", "{{range .Mounts}}{{.Type}}:{{.Destination}} {{end}}", id))
-	out, err := exec.CommandContext(ctx, "docker", "cp", id+":"+path, "-").Output()
-	if err != nil {
-		return nil, dockerapi.ErrNotFound
-	}
-	return io.NopCloser(bytes.NewReader(out)), nil
+	return c.docker.ArchiveGet(ctx, id, path)
 }
 
 // A real image of files alone, with links, pipes, devices and nested volumes, one of them
@@ -92,6 +90,10 @@ func TestIntegrationSitePut(t *testing.T) {
 		{Name: "site/null", Typeflag: tar.TypeChar, Devmajor: 1, Devminor: 3, Mode: 0o666},
 		{Name: "site/data/", Typeflag: tar.TypeDir, Mode: 0o755},
 		{Name: "site/data/x", Typeflag: tar.TypeReg, Mode: 0o644, Size: 4},
+		{Name: "od d&path=#?%2e/", Typeflag: tar.TypeDir, Mode: 0o755},
+		{Name: "od d&path=#?%2e/index.html", Typeflag: tar.TypeReg, Mode: 0o644, Size: 4},
+		{Name: "bulk/", Typeflag: tar.TypeDir, Mode: 0o755},
+		{Name: "bulk/big", Typeflag: tar.TypeReg, Mode: 0o644, Size: 64 << 20},
 		{Name: "v/", Typeflag: tar.TypeDir, Mode: 0o755},
 		{Name: "v/a/", Typeflag: tar.TypeDir, Mode: 0o755},
 		{Name: "v/a/big", Typeflag: tar.TypeReg, Mode: 0o644, Size: 4},
@@ -100,8 +102,10 @@ func TestIntegrationSitePut(t *testing.T) {
 		if err := w.WriteHeader(h); err != nil {
 			t.Fatal(err)
 		}
-		if h.Size > 0 {
+		if h.Size == 4 {
 			_, _ = w.Write([]byte("home"))
+		} else if h.Size > 0 {
+			_, _ = w.Write(make([]byte, h.Size))
 		}
 	}
 	if err := w.Close(); err != nil {
@@ -117,7 +121,7 @@ func TestIntegrationSitePut(t *testing.T) {
 	// A container that is not ours carries the label.
 	itDocker(t, "create", "--name", foreign, "--network", "none", "--label", policy.LabelSite+"=1", tag, "/x")
 
-	arch := &cpArchive{t: t}
+	arch := &lookedArchive{t: t, docker: docker}
 	data := t.TempDir()
 	sites := New(Deps{Docker: docker, Instance: inst, Data: data, Log: quiet, Archive: arch})
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -150,9 +154,33 @@ func TestIntegrationSitePut(t *testing.T) {
 		}
 		return nil
 	})
-	if _, err := put(3, "/nothing"); err == nil {
-		t.Error("a folder that is not there was published")
+	if _, err := put(3, "/nothing"); err == nil || !strings.Contains(err.Error(), "the image has no folder /nothing") {
+		t.Errorf("a folder that is not there: %v", err)
 	}
+	// A name that a URL would cut apart is one folder.
+	if res, err := put(4, "/od d&path=#?%2e"); err != nil || res.Files != 1 {
+		t.Errorf("an odd folder name: %+v %v", res, err)
+	}
+	// The archive itself: what is not there is ErrNotFound, and a cancel ends a read.
+	id := itDocker(t, "create", "--network", "none", "--label", agentops.LabelInstance+"="+inst, tag, "/x")
+	full := itDocker(t, "inspect", "-f", "{{.Id}}", id)
+	if _, err := docker.ArchiveGet(ctx, full, "/nothing"); !errors.Is(err, dockerapi.ErrNotFound) {
+		t.Errorf("a missing path: %v", err)
+	}
+	cctx, stop := context.WithCancel(ctx)
+	r, err := docker.ArchiveGet(cctx, full, "/bulk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(r, make([]byte, 1<<20)); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	if n, err := io.Copy(io.Discard, r); err == nil {
+		t.Errorf("a cancelled read went on to its end: %d bytes", n)
+	}
+	_ = r.Close()
+	itDocker(t, "rm", id)
 	// Ours is gone with each call; the foreign one stays.
 	if got := itDocker(t, ourHelpers...); got != "" {
 		t.Errorf("our helpers are left: %s", got)

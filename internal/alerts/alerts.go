@@ -84,6 +84,14 @@ const (
 	KindServerCertsUnknown = "server_certs_unchecked"
 	// Plan 0041: the panel was restored from a backup and changes nothing at Cloudflare.
 	KindDNSRestoreHold = "dns_restore_hold"
+	// KindPortRefusals: a public port refused many connections (plan 0043).
+	KindPortRefusals = "port_refusals"
+	// KindPortUnconfirmed: closing or limiting a public port is not confirmed (plan 0043).
+	KindPortUnconfirmed = "port_unconfirmed"
+	// KindPortOpenedByToken: an API token opened a port to everyone (plan 0043).
+	KindPortOpenedByToken = "port_opened_by_token"
+	// KindDatabaseAccessClosed: ServerDock removed the access to a database from outside.
+	KindDatabaseAccessClosed = "database_access_closed"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).
@@ -140,6 +148,9 @@ type Alert struct {
 	// failed backup), not one ongoing condition: every occurrence with a new detail is
 	// sent, behind the flap guard only.
 	Event bool
+	// Every marks a notice that is sent each time, the flap guard aside: what it reports
+	// was done again, on purpose. It never takes the slots kept for failures.
+	Every bool
 }
 
 // DNS01Refused says why ServerDock stopped making DNS records that a server asks for (plan
@@ -389,6 +400,40 @@ func (e *Engine) Wait() {
 // Raise queues an occurrence.
 func (e *Engine) Raise(a Alert) { e.enqueue(func(ctx context.Context) { e.raise(ctx, a) }) }
 
+// Record writes an alert in the caller's transaction, so that what it reports and the
+// report are one change. Raise sends it; SendRecorded sends one that a stop left unsent.
+func Record(ctx context.Context, tx *sql.Tx, a Alert, now time.Time) error {
+	var svc any
+	if a.Service > 0 {
+		svc = a.Service
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO alerts(key, kind, service_id, title, detail, first_at, last_at, count, quiet) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0)
+		ON CONFLICT(key) DO UPDATE SET title = excluded.title, detail = excluded.detail, service_id = excluded.service_id, last_at = excluded.last_at,
+		resolved_at = NULL, last_sent_at = NULL, send_state = NULL, digested_at = NULL`,
+		a.Key, a.Kind, svc, a.Title, a.Detail, now.Unix(), now.Unix())
+	return err
+}
+
+// SendRecorded raises the alerts of a kind that were recorded and never sent.
+func (e *Engine) SendRecorded(ctx context.Context, kind string) error {
+	if e == nil {
+		return nil
+	}
+	rows, err := e.DB.R.QueryContext(ctx, `SELECT key, ifnull(service_id, 0), title, detail FROM alerts WHERE kind = ? AND send_state IS NULL AND resolved_at IS NULL`, kind)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		a := Alert{Kind: kind}
+		if err := rows.Scan(&a.Key, &a.Service, &a.Title, &a.Detail); err != nil {
+			return err
+		}
+		e.Raise(a)
+	}
+	return rows.Err()
+}
+
 // Resolve queues the end of a condition (nothing is sent).
 func (e *Engine) Resolve(key string) { e.enqueue(func(ctx context.Context) { e.resolve(ctx, key) }) }
 
@@ -491,7 +536,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		e.outcome(ctx, a.Key, SendDigest, nil, nil, 0) // never sent on its own: the daily digest carries it
 		return
 	}
-	if lastSent.Valid && now.Sub(time.Unix(lastSent.Int64, 0)) < DedupeWindow {
+	if !a.Every && lastSent.Valid && now.Sub(time.Unix(lastSent.Int64, 0)) < DedupeWindow {
 		e.suppress(ctx, a.Key)
 		return
 	}
@@ -503,7 +548,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 	if wasOpen && lastSent.Valid && sendState.String == SendSent {
 		age := now.Sub(time.Unix(lastSent.Int64, 0))
 		switch {
-		case a.Event && a.Detail != oldDetail:
+		case a.Every || a.Event && a.Detail != oldDetail:
 		case !a.Quiet && age >= RemindAfter-DedupeWindow:
 			repeat = true
 		case a.Quiet && !a.Event && a.Detail != oldDetail:
@@ -522,7 +567,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		e.outcome(ctx, a.Key, SendNoChannels, nil, nil, 0) // shown in the panel; nothing to send to
 		return
 	}
-	if !e.takeSlot(now, !a.Quiet) {
+	if !e.takeSlot(now, !a.Quiet && !a.Every) {
 		e.suppress(ctx, a.Key)
 		e.outcome(ctx, a.Key, SendCapped, nil, nil, 0)
 		e.log().Warn("alerts: hourly notification cap reached; the alert is shown in the panel only", "kind", a.Kind)

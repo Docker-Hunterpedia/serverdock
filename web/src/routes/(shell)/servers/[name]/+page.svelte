@@ -431,6 +431,13 @@
 					<dt>ServerDock</dt>
 					<dd>{s.hub_version ?? 'unknown'}</dd>
 				{/if}
+				<dt>IPv6 for apps</dt>
+				<dd>
+					<!-- absent: not switched on there, an older agent, or not checked yet -->
+					{#if s.app_ipv6?.on}On{#if s.app_ipv6.warning}<span class="sl"><StatusIcon name="warn" /> <bdi>{s.app_ipv6.warning}</bdi></span>{/if}
+					{:else if s.app_ipv6?.reason}<StatusIcon name="warn" /> Off, although it was asked for.<span class="sl"><bdi>{s.app_ipv6.reason}</bdi></span>
+					{:else}Not reported as on<span class="sl">It is for apps that call out over IPv6, and is switched on where {local ? 'ServerDock' : 'the agent'} starts. Visitors need none of it.</span>{/if}
+				</dd>
 				<dt>Projects</dt>
 				<dd>{s.projects}</dd>
 				<dt>Services</dt>

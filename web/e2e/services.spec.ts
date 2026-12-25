@@ -585,7 +585,7 @@ test.describe('keyboard and targets', () => {
 		await expect(page).toHaveURL(/\/services\/new$/);
 		await expect(page.getByRole('heading', { name: 'Deploy a Docker image', level: 1 })).toBeFocused();
 		// The four kinds are links and come first; then the order follows the visual order of the fields
-		for (const kind of ['Docker image', 'Git repository', 'Docker Compose', 'Database']) {
+		for (const kind of ['Docker image', 'Git repository', 'Docker Compose', 'Database', 'Static site']) {
 			await tab(page);
 			await expect(page.getByRole('navigation', { name: 'What to add' }).getByRole('link', { name: kind })).toBeFocused();
 		}

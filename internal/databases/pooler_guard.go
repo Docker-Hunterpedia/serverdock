@@ -61,6 +61,7 @@ var poolerRules = map[string]int{
 	"services.set_login":       poolerRefused,
 	"services.remove_login":    poolerRefused,
 	"services.set_redirects":   poolerRefused,
+	"services.set_static":      poolerRefused,
 }
 
 const poolerRefusal = "this service is a database's connection pooler: change it with the Connection pooler card on the database's page"

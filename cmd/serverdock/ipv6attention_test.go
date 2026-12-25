@@ -20,7 +20,7 @@ func TestIPv6WarningNeedsAttention(t *testing.T) {
 		}
 		for _, a := range out.Attention {
 			if a.Code == "app_ipv6" {
-				return a.Severity == "warning" && a.Text == "A check failed." && a.DismissKey == ""
+				return a.Severity == "warning" && a.Text == "A check failed." && a.DismissKey == "" && a.Link == "/servers/local"
 			}
 		}
 		return false

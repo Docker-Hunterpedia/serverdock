@@ -8,6 +8,8 @@
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import Field from '../../../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
+	import PortsSection from '../../../../../../../lib/PortsSection.svelte';
+	import StaticSiteForm from '../../../../../../../lib/StaticSiteForm.svelte';
 	import ProcessesForm from '../../../../../../../lib/ProcessesForm.svelte';
 	import ResourcesForm from '../../../../../../../lib/ResourcesForm.svelte';
 	import VolumeBackups from '../../../../../../../lib/VolumeBackups.svelte';
@@ -49,7 +51,7 @@
 			(d) => (docker = d),
 			() => undefined
 		);
-		setStepUpHandler(() => stepUp!.ask(stepUpFor));
+		setStepUpHandler((why = stepUpFor, verb) => stepUp!.ask(why, verb));
 		// "Open Settings to try again" lands on the port section.
 		if (location.hash === '#port') document.getElementById('h-port')?.focus();
 		return () => setStepUpHandler(undefined);
@@ -202,11 +204,15 @@
 		}
 		iBusy = true;
 		try {
-			const out = await runAction<ServiceChange>('services.set_source', { service: ctx.ref, image_ref: image.trim() });
+			const out = await withStepUp(() => runAction<ServiceChange>('services.set_source', { service: ctx.ref, image_ref: image.trim() }), `to change the image of ${ctx.ref}`, 'Save image');
 			ctx.service = out.service;
 			image = out.service.image_ref;
 			iStatus = out.notice || 'Saved. Deploy to apply.';
 		} catch (err) {
+			if (err instanceof Cancelled) {
+				iStatus = 'Cancelled. Nothing was changed.';
+				return;
+			}
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
 				await ctx.fail(err);
@@ -310,7 +316,7 @@
 		if (n === undefined) {
 			pError = svc.public_port ? 'Enter a port, or use "Stop exposing" to make the app private.' : 'Enter a port from 1024 to 65535.';
 		} else if (n === 'bad' || n === 80 || n === 443) pError = 'Enter a port from 1024 to 65535 (not 80 or 443).';
-		else if (!svc.container_port) pError = 'A public port needs the port your app listens on. Set it under Service settings first.';
+		else if (!svc.container_port && !svc.static) pError = 'A public port needs the port your app listens on. Set it under Service settings first.';
 		else if (n === svc.public_port) pError = `The app is already exposed on port ${n}.`;
 		if (pError) {
 			pSummary = 'The public port was not changed. Fix the field below and try again.';
@@ -500,6 +506,9 @@
 <StepUpDialog bind:this={stepUp} />
 
 <div class="settings">
+	{#if svc.static}
+		<StaticSiteForm {ctx} />
+	{:else}
 	<section aria-labelledby="h-fields">
 		<h2 id="h-fields" tabindex="-1" data-subpage>Service settings</h2>
 		<p class="note">Changes are saved now and used by the next deploy.</p>
@@ -550,13 +559,17 @@
 
 	<VolumeBackups {ctx} reason={(why) => (stepUpFor = why)} />
 
+	{/if}
+
 	<AutoUpdateSection {ctx} reason={(why) => (stepUpFor = why)} />
 
+	{#if !svc.static}
 	<section aria-labelledby="h-network">
 		<h2 id="h-network" tabindex="-1">Network</h2>
 		<p data-testid="network-text">Other services in project {ctx.project} reach this service at <code>{svc.dns_name ?? ctx.name}</code>. During a blue-green deploy, the name also answers from the new version until the old one stops.</p>
 		<p class="hint">Services in other projects cannot reach it. Its public port, if any, is set under Public port.</p>
 	</section>
+	{/if}
 
 	<section aria-labelledby="h-source">
 		<h2 id="h-source">Image repository</h2>
@@ -604,6 +617,12 @@
 		</form>
 	</section>
 
+	{#if ctx.service?.database}
+		<p class="note">To reach this database from outside, use <a href="/databases/{ctx.ref}#access">Access from outside</a> on its page.</p>
+	{:else if !svc.static && (!svc.server || svc.server === 'local')}
+		<PortsSection {ctx} />
+	{/if}
+
 	<section aria-labelledby="h-danger" class="danger">
 		<h2 id="h-danger">Danger zone</h2>
 		{#if svc.needs_attention === 'delete_confirm_again'}<p><StatusIcon name="warn" /> A delete of this service was queued and did not run: it needed a fresh confirmation. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
@@ -614,6 +633,11 @@
 </div>
 
 <style>
+	/* the public port's address has no spaces to wrap at (320 px with 200 % text) */
+	#port {
+		overflow-wrap: anywhere;
+		min-width: 0;
+	}
 	.inline {
 		align-self: center;
 		color: var(--muted);

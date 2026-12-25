@@ -79,7 +79,7 @@ export function signedOutReason(code: string | undefined): string {
 
 let csrf = '';
 
-type Options = { signal?: AbortSignal; body?: unknown; confirm?: string };
+type Options = { signal?: AbortSignal; body?: unknown; confirm?: string; dryRun?: boolean };
 
 async function call<T>(method: string, path: string, opts: Options = {}): Promise<T> {
 	const headers: Record<string, string> = { Accept: 'application/json' };
@@ -87,6 +87,7 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 		headers['Content-Type'] = 'application/json';
 		if (csrf) headers['X-SD-CSRF'] = csrf;
 		if (opts.confirm) headers['SD-Confirm'] = opts.confirm;
+		if (opts.dryRun) headers['SD-Dry-Run'] = '1';
 	}
 	let res: Response;
 	try {
@@ -170,6 +171,11 @@ export async function runAction<T>(...[name, input = {}, signal, confirm]: Actio
 	return res.data;
 }
 
+/** The same action run dry: every check, no change; the answer says what would happen. */
+export async function planAction(...[name, input = {}, signal]: ActionCall): Promise<{ summary: string; steps?: string[] | null }> {
+	return (await call<{ plan: { summary: string; steps?: string[] | null } }>('POST', `/api/v1/actions/${encodeURIComponent(name)}`, { body: input, signal, dryRun: true })).plan;
+}
+
 export const systemInfo = (signal?: AbortSignal) => runAction<SystemInfo>('system.info', {}, signal);
 
 // ---- first run and sign-in (public routes) ------------------------------------
@@ -242,6 +248,12 @@ export function setStepUpHandler(fn: AskStepUp | undefined) {
 	askStepUp = fn;
 }
 
+let askFallback: AskStepUp | undefined;
+/** The dialog of a layout, for the pages under it that have none of their own. A page's handler goes first. */
+export function setStepUpFallback(fn: AskStepUp | undefined) {
+	askFallback = fn;
+}
+
 /**
  * Runs fn; on 403 mfa_required asks for a fresh code and retries once. Throws Cancelled if declined.
  * `why` and `verb` name what the code is for, on a page whose handler takes them.
@@ -250,8 +262,9 @@ export async function withStepUp<T>(fn: () => Promise<T>, why?: string, verb?: s
 	try {
 		return await fn();
 	} catch (e) {
-		if (!(e instanceof ApiError) || !e.needsStepUp || !askStepUp) throw e;
-		if (!(await askStepUp(why, verb))) throw new Cancelled();
+		const ask = askStepUp ?? askFallback;
+		if (!(e instanceof ApiError) || !e.needsStepUp || !ask) throw e;
+		if (!(await ask(why, verb))) throw new Cancelled();
 		return fn();
 	}
 }

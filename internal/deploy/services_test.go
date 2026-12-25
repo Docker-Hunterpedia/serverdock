@@ -934,23 +934,28 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"services.files_get": {actions.RiskRead, actions.ScopeWrite}, "services.files_set": {actions.RiskMutate, actions.ScopeAdmin}, "services.file_reveal": {actions.RiskRead, actions.ScopeAdmin},
 		"services.set_deploy_commands": {actions.RiskMutate, actions.ScopeAdmin}, "services.command_output": {actions.RiskRead, actions.ScopeWrite},
 		"services.site": {actions.RiskRead, actions.ScopeRead}, "services.set_maintenance": {actions.RiskMutate, actions.ScopeWrite},
-		"services.set_login": {actions.RiskMutate, actions.ScopeAdmin}, "services.remove_login": {actions.RiskMutate, actions.ScopeAdmin},
+		"services.set_static": {actions.RiskMutate, actions.ScopeAdmin},
+		"services.set_login":  {actions.RiskMutate, actions.ScopeAdmin}, "services.remove_login": {actions.RiskMutate, actions.ScopeAdmin},
 		"services.set_redirects": {actions.RiskMutate, actions.ScopeAdmin},
 		"cron.list":              {actions.RiskRead, actions.ScopeRead}, "cron.runs": {actions.RiskRead, actions.ScopeRead},
 		"cron.create": {actions.RiskMutate, actions.ScopeAdmin}, "cron.update": {actions.RiskMutate, actions.ScopeAdmin}, "cron.remove": {actions.RiskMutate, actions.ScopeAdmin},
 		"cron.run": {actions.RiskMutate, actions.ScopeWrite}, "cron.stop": {actions.RiskMutate, actions.ScopeWrite},
+		// Plan 0043, D: opening is a signed-in person's with a fresh code; closing only takes away.
+		"databases.open_access": {actions.RiskMutate, actions.ScopeAdmin}, "databases.close_access": {actions.RiskMutate, actions.ScopeAdmin},
+		"databases.access_ca": {actions.RiskRead, actions.ScopeAdmin},
 	}
-	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true, "services.file_reveal": true, "projects.clone": true, "environments.create": true}
+	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true, "services.file_reveal": true, "projects.clone": true, "environments.create": true, "databases.open_access": true}
+	sessionOnly := map[string]bool{"databases.open_access": true}
 	for name, w := range want {
 		info, ok := g.reg.Lookup(name)
-		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive != sensitive[name] || info.SessionOnly || info.System != "" {
+		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive != sensitive[name] || info.SessionOnly != sessionOnly[name] || info.System != "" {
 			t.Errorf("%s: %+v", name, info)
 		}
 	}
 	got := 0
 	for _, info := range g.reg.List() {
 		if !strings.HasPrefix(info.Name, "domains.") && !strings.HasPrefix(info.Name, "acme.") &&
-			!strings.HasPrefix(info.Name, "panel.") && !strings.HasPrefix(info.Name, "certificates.") && info.Name != "auth.totp_reenrol_dismiss" && !strings.HasPrefix(info.Name, "dns.") && !strings.HasPrefix(info.Name, "tunnel.") { // the domain, acme, panel, certificate, DNS and tunnel actions have their own tests
+			!strings.HasPrefix(info.Name, "panel.") && !strings.HasPrefix(info.Name, "certificates.") && info.Name != "auth.totp_reenrol_dismiss" && !strings.HasPrefix(info.Name, "dns.") && !strings.HasPrefix(info.Name, "tunnel.") && !strings.HasPrefix(info.Name, "ports.") { // the domain, acme, panel, certificate, DNS, tunnel and port actions have their own tests
 			got++
 		}
 	}

@@ -123,9 +123,6 @@ var furtherName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompi
 // checkContainers is where a queued deploy is refused for the limits of its project and
 // server (plan 0043, "Limits"). The check stage asks again, and asks the server's agent.
 func checkContainers(ctx context.Context, q queryer, service int64, f frozen) error {
-	if err := unservedStatic(f.static); err != nil {
-		return actions.Conflict("%v", err)
-	}
 	return containerLimits(ctx, q, service, len(slotsOf(f.replicas, f.processes)))
 }
 

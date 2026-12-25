@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, nextCode, signIn, test } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test } from './fixtures';
 import { deployFixture, mockAction, mockActionError, mockActivity, mockServiceDetail, mockServices, seedService, serviceFixture } from './seed';
 import type { TestServer } from './server';
 
@@ -140,12 +140,16 @@ test('Logs: a picker when there are several containers, for the live output and 
 	await open(page, server, '/logs');
 	const picker = page.getByLabel('Container to read');
 	await expect(picker.getByRole('option')).toHaveText(['ServerDock picks one (web.1, or one that runs)', 'web.1', 'web.2', 'worker.1 (exited)']);
-	await picker.selectOption('worker.1');
 	let asked = '';
 	await page.routeWebSocket(/logs\/live/, (ws) => {
 		asked = ws.url();
 		ws.send('a line of worker.1\n');
 	});
+	// Left to ServerDock, the page does not claim to know which container it reads.
+	await page.getByTestId('live-toggle').click();
+	await expect(page.getByTestId('live-status')).toContainText('from web.1 or another container that runs; which one is not reported');
+	await page.getByTestId('live-toggle').click();
+	await picker.selectOption('worker.1');
 	await page.getByTestId('live-toggle').click();
 	await expect(page.getByTestId('live-status')).toContainText('container worker.1');
 	expect(asked).toContain('instance=worker.1');
@@ -235,15 +239,16 @@ test('Recent activity names a change of copies and workers', async ({ page, serv
 });
 
 test('A command that needs a fresh code: asked with the reason, what was typed stays, and it is sent again', async ({ page, server, admin }) => {
-	seeded(server, 'shop');
+	const id = seeded(server, 'shop');
+	// A folder of the server: a new or changed command there needs a fresh code.
+	server.sql("INSERT INTO service_volumes(service_id, kind, host_path, target, created_at) VALUES (?, 'bind', '/srv/data', '/data', 'x')", id);
 	await signIn(page, server, admin);
 	await open(page, server, '/settings');
 	const card = page.getByRole('region', { name: 'Copies and workers' });
 	await card.getByRole('button', { name: 'Add a worker' }).click();
 	await card.getByLabel('Name', { exact: true }).fill('worker');
 	await card.getByLabel('Command', { exact: true }).fill('run jobs');
-	// The server asks only for an app with a folder of the server; here its answer is faked, twice.
-	await mockActionError(page, 'services.set_processes', 403, 'mfa_required', 'fresh two-factor confirmation required', 2);
+	expireStepUp(server);
 	const save = card.getByRole('button', { name: 'Save copies and workers' });
 	await save.click();
 	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
@@ -257,6 +262,13 @@ test('A command that needs a fresh code: asked with the reason, what was typed s
 	await step.getByRole('button', { name: 'Confirm' }).click();
 	await expect(card.getByRole('status')).toContainText('Saved.');
 	expect(server.query('SELECT processes_json FROM services')).toEqual([{ processes_json: expect.stringContaining('"run jobs"') }]);
+	// Only the copies change: no code is asked, although the last one has expired.
+	expireStepUp(server);
+	await card.getByLabel('Copies of the app (web)').fill('1');
+	await card.locator('fieldset').getByLabel('Copies').fill('1');
+	await save.click();
+	await expect(card.getByRole('status')).toContainText('Saved.');
+	await expect(step).toHaveCount(0);
 });
 
 test('A member sees the containers and the saved set, and is offered no change', async ({ page, server, admin }) => {
@@ -307,4 +319,21 @@ test('Long names: the phone bar keeps the app name readable, and nothing overflo
 	await sound(page, 'the overview with long names');
 	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
 	await sound(page, 'the overview with long names at 200% text');
+});
+
+test('A restart that failed stays said on the overview, and one queued here is told on the next Refresh', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const all = [at('web.1', 'running', 'yes'), at('web.2', 'running', 'yes')];
+	await mockServiceDetail(page, several(all), live);
+	await runtime(page, []);
+	await open(page, server);
+	await expect(page.getByTestId('restart-failed')).toHaveCount(0);
+	await mockAction(page, 'services.restart', { status: 'queued' });
+	await mockAction(page, 'services.get', several(all, { last_restart: { state: 'failed', reason: 'the app is not healthy' } }));
+	await page.getByRole('button', { name: 'Restart', exact: true }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Restart now' }).click();
+	await expect(page.getByTestId('restart-failed')).toContainText('The last restart failed: the app is not healthy.');
+	await page.getByRole('button', { name: 'Refresh' }).click();
+	await expect(page.locator('main .alerts [role="status"]').first()).toHaveText('Updated. The restart failed: the app is not healthy. 2 of 2 containers run.');
+	await sound(page, 'a failed restart');
 });

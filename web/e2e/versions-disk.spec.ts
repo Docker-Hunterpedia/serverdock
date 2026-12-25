@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, test } from './fixtures';
+import { expectDialogStart, countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, test } from './fixtures';
 import { deployFixture, mockAction, mockActionError, mockServiceDetail, seedHistory, serviceFixture } from './seed';
 
 // Plan 0019 batch 3: the Versions kept setting, the service page's Kept versions card and its delete flows, the Deploys
@@ -173,7 +173,7 @@ test.describe('Kept versions card', () => {
 		const opener = row(page, V10.image_id).getByRole('button', { name: 'Delete version #10' });
 		await opener.click();
 		const d = dialog(page, 'Delete version #10 of shop/api?');
-		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(d);
 		await expect(d).toContainText('Image 333333333333…, up to 296 MiB.');
 		await expect(d).toContainText('#10 was built here: it can no longer be rolled back to.');
 		await expect(d).toContainText('Recorded in the audit log.');
@@ -469,7 +469,7 @@ test.describe('Disk use', () => {
 		const opener = du(page).getByRole('button', { name: 'Empty build cache' });
 		await opener.click();
 		const d = dialog(page, /Empty ServerDock's build cache \(about 1\.4 GiB\)\?/);
-		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(d);
 		await expect(d).toContainText('The next git build downloads and builds everything again, so it takes longer. Nothing else changes.');
 		await expectNoAxeViolations(page, 'empty build cache, dialog');
 		await d.getByRole('button', { name: 'Empty build cache' }).click();
