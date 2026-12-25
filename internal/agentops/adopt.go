@@ -32,10 +32,12 @@ const (
 	adoptMaxEnv     = 2 * policy.MaxEnvVars // the image's own come on top
 	adoptMaxNames   = 40                    // names of one list: labels, peers, sharers
 	adoptMaxArgs    = policy.MaxCommandArgs
-	adoptShownArg   = 512
 	adoptNameLen    = 128
 	adoptPathLen    = 1024
 	adoptMaxSecrets = 4 // a shorter value cannot be told from ordinary text
+	// adoptFileWait bounds one look at the host's file system: a dead network disk must not
+	// hold the op.
+	adoptFileWait = 3 * time.Second
 	// AdoptMaxFile is the largest single mounted file that becomes a secret config file.
 	AdoptMaxFile = policy.MaxFileBytes
 )
@@ -95,8 +97,12 @@ type AdoptMount struct {
 	ReadOnly   bool     `json:"read_only,omitempty"`
 	Anonymous  bool     `json:"anonymous,omitempty"`
 	FileBytes  int64    `json:"file_bytes,omitempty"`
-	SharedWith []string `json:"shared_with,omitempty"`
-	Refused    string   `json:"refused,omitempty"`
+	SharedWith []string `json:"shared_with,omitempty"` // refused: they change the data, or hold the same
+	// ReadBy are containers outside the request that read a folder above this one.
+	ReadBy []string `json:"read_by,omitempty"`
+	// Unchecked are containers with a folder that cannot be resolved: it may be this data.
+	Unchecked []string `json:"unchecked,omitempty"`
+	Refused   string   `json:"refused,omitempty"`
 }
 
 // AdoptNetwork is a network of the person's own that the container is on.
@@ -107,13 +113,20 @@ type AdoptNetwork struct {
 
 // AdoptHealth is a health check that is not the image's own.
 type AdoptHealth struct {
-	Disabled      bool     `json:"disabled,omitempty"`
-	Command       []string `json:"command,omitempty"` // masked
-	Shell         string   `json:"shell,omitempty"`   // masked
-	IntervalNS    int64    `json:"interval_ns,omitempty"`
-	TimeoutNS     int64    `json:"timeout_ns,omitempty"`
-	StartPeriodNS int64    `json:"start_period_ns,omitempty"`
-	Retries       int      `json:"retries,omitempty"`
+	Disabled        bool     `json:"disabled,omitempty"`
+	Command         []string `json:"command,omitempty"` // masked
+	Shell           string   `json:"shell,omitempty"`   // masked
+	IntervalNS      int64    `json:"interval_ns,omitempty"`
+	TimeoutNS       int64    `json:"timeout_ns,omitempty"`
+	StartPeriodNS   int64    `json:"start_period_ns,omitempty"`
+	StartIntervalNS int64    `json:"start_interval_ns,omitempty"`
+	Retries         int      `json:"retries,omitempty"`
+}
+
+// AdoptHidden is an argument in which something that looks like a secret was hidden.
+type AdoptHidden struct {
+	Field string `json:"field"` // entrypoint, command or healthcheck
+	Arg   int    `json:"arg"`   // from 0
 }
 
 // AdoptContainer is what adopt_read says about one container. Command, Entrypoint and the
@@ -135,19 +148,20 @@ type AdoptContainer struct {
 	ComposeOneOff  bool     `json:"compose_one_off,omitempty"`
 	DependsOn      []string `json:"depends_on,omitempty"`
 
-	Entrypoint []string     `json:"entrypoint,omitempty"`
-	Command    []string     `json:"command,omitempty"`
-	Health     *AdoptHealth `json:"health,omitempty"`
-	User       string       `json:"user,omitempty"`
-	WorkingDir string       `json:"working_dir,omitempty"`
-	Init       bool         `json:"init,omitempty"`
-	TTY        bool         `json:"tty,omitempty"`
-	StdinOpen  bool         `json:"stdin_open,omitempty"`
-	NoNewPrivs bool         `json:"no_new_privileges,omitempty"`
-	StopGraceS int          `json:"stop_grace_s"` // -1: not set
-	MemoryB    int64        `json:"memory_b,omitempty"`
-	NanoCPUs   int64        `json:"nano_cpus,omitempty"`
-	ShmB       int64        `json:"shm_b,omitempty"`
+	Entrypoint []string      `json:"entrypoint,omitempty"`
+	Command    []string      `json:"command,omitempty"`
+	Health     *AdoptHealth  `json:"health,omitempty"`
+	Hidden     []AdoptHidden `json:"hidden,omitempty"`
+	User       string        `json:"user,omitempty"`
+	WorkingDir string        `json:"working_dir,omitempty"`
+	Init       bool          `json:"init,omitempty"`
+	TTY        bool          `json:"tty,omitempty"`
+	StdinOpen  bool          `json:"stdin_open,omitempty"`
+	NoNewPrivs bool          `json:"no_new_privileges,omitempty"`
+	StopGraceS int           `json:"stop_grace_s"` // -1: not set
+	MemoryB    int64         `json:"memory_b,omitempty"`
+	NanoCPUs   int64         `json:"nano_cpus,omitempty"`
+	ShmB       int64         `json:"shm_b,omitempty"`
 
 	Env      []AdoptEnv     `json:"env,omitempty"`
 	Ports    []AdoptPort    `json:"ports,omitempty"`
@@ -276,7 +290,7 @@ func (a *adopter) one(ctx context.Context, r AdoptRef, def dockerapi.AdoptDefaul
 		return AdoptContainer{}, errors.New("adopt: bad image answer")
 	}
 	c := judgeContainer(in, img, def)
-	if err := a.mounts(ctx, &c, in, sh); err != nil {
+	if err := a.mounts(ctx, &c, in, sh, chosen); err != nil {
 		return AdoptContainer{}, err
 	}
 	if err := a.networks(ctx, &c, in, sh, chosen); err != nil {
@@ -380,6 +394,7 @@ type imageConfig struct {
 type healthJSON struct {
 	Test                           []string
 	Interval, Timeout, StartPeriod int64
+	StartInterval                  int64
 	Retries                        int
 }
 
@@ -454,32 +469,6 @@ func names(in []string) []string {
 			break
 		}
 		out = append(out, agent.CleanText(s, adoptNameLen))
-	}
-	return out
-}
-
-// ---- masking ----
-
-type secretValue struct{ name, value string }
-
-// masker replaces every value a variable of the container has with the variable's name.
-// The longest first, so a value inside another does not leave the rest of it.
-type masker []secretValue
-
-func (m masker) mask(s string) string {
-	for _, v := range m {
-		s = strings.ReplaceAll(s, v.value, "[value of "+v.name+"]")
-	}
-	return s
-}
-
-func (m masker) argv(in []string) []string {
-	if len(in) > adoptMaxArgs+1 {
-		in = in[:adoptMaxArgs+1] // one more than allowed, so it is still refused
-	}
-	out := make([]string, len(in))
-	for i, a := range in {
-		out[i] = agent.CleanText(m.mask(a), adoptShownArg)
 	}
 	return out
 }
@@ -585,13 +574,16 @@ func judgeEnv(env, image []string) (out []AdoptEnv, hide masker, problem string)
 				e.Problem = "its value cannot be kept: too long, or not text"
 			}
 			kept = append(kept, policy.EnvVar{Name: k, Value: v})
-			if len(v) >= adoptMaxSecrets {
-				hide = append(hide, secretValue{e.Name, v})
-			}
+			hide.add(e.Name, v)
 		}
 		out = append(out, e)
 	}
-	slices.SortStableFunc(hide, func(a, b secretValue) int { return len(b.value) - len(a.value) })
+	// A variable of the image that the container lacks would come back with the new one.
+	for _, k := range slices.Sorted(maps.Keys(own)) {
+		if _, has := values[k]; !has && len(out) < adoptMaxEnv {
+			out = append(out, AdoptEnv{Name: agent.CleanText(k, adoptNameLen), Problem: "the image's variable was removed, which ServerDock cannot do"})
+		}
+	}
 	size := 0
 	for _, v := range kept {
 		size += len(v.Name) + len(v.Value) + 2
@@ -616,11 +608,27 @@ func escapeRefs(in []string) []string {
 	return out
 }
 
-func (j judge) argv(field string, argv []string) []string {
+// argv is a command as it may be shown. What the person confirms is all of it: an argument
+// that cannot be shown as it is, is refused.
+func (j judge) argv(field, kind string, argv []string) []string {
 	if err := policy.ValidateCommand(escapeRefs(argv)); err != nil {
 		j.refuse(field, "%v", err) // never the argument itself
 	}
-	return j.hide.argv(argv)
+	return j.shown(field, kind, argv)
+}
+
+func (j judge) shown(field, kind string, argv []string) []string {
+	out, hidden := j.hide.argv(argv)
+	for _, i := range hidden {
+		j.c.Hidden = append(j.c.Hidden, AdoptHidden{Field: kind, Arg: i})
+	}
+	for i, a := range out {
+		if agent.CleanText(a, len(a)+1) != a {
+			j.refuse(field, "an argument holds characters that cannot be shown, so it cannot be confirmed")
+			out[i] = agent.CleanText(a, len(a)+1)
+		}
+	}
+	return out
 }
 
 func (j judge) config(in inspected, img imageConfig) {
@@ -684,15 +692,16 @@ func (j judge) config(in inspected, img imageConfig) {
 	}
 	// An entrypoint of its own drops the image's command, so the command is then said too.
 	switch {
-	case len(entry) > 0 && !slices.Equal(entry, img.Entrypoint):
-		c.Entrypoint = j.argv("Entrypoint", entry)
+	// Stated too where only the image's command was removed: saying the entrypoint drops it.
+	case len(entry) > 0 && (!slices.Equal(entry, img.Entrypoint) || len(cmd) == 0 && len(img.Cmd) > 0):
+		c.Entrypoint = j.argv("Entrypoint", "entrypoint", entry)
 		if len(cmd) > 0 {
-			c.Command = j.argv("Cmd", cmd)
+			c.Command = j.argv("Cmd", "command", cmd)
 		}
 	case len(entry) == 0 && len(img.Entrypoint) > 0:
 		j.refuse("Entrypoint", "the image's entrypoint was removed, which ServerDock cannot do")
 	case len(cmd) > 0 && !slices.Equal(cmd, img.Cmd):
-		c.Command = j.argv("Cmd", cmd)
+		c.Command = j.argv("Cmd", "command", cmd)
 	case len(cmd) == 0 && len(img.Cmd) > 0 && len(entry) == 0:
 		j.refuse("Cmd", "the image's command was removed, which ServerDock cannot do")
 	}
@@ -752,9 +761,9 @@ func (j judge) health(v any, image *healthJSON) {
 	}
 	for _, k := range keys(v) {
 		switch k {
-		case "Test", "Interval", "Timeout", "StartPeriod", "Retries":
+		case "Test", "Interval", "Timeout", "StartPeriod", "StartInterval", "Retries":
 		default:
-			if m, _ := v.(map[string]any); !isZero(m[k]) && k != "StartInterval" {
+			if m, _ := v.(map[string]any); !isZero(m[k]) {
 				j.refuse("Healthcheck."+k, "%s", unknownSetting)
 			}
 		}
@@ -763,20 +772,20 @@ func (j judge) health(v any, image *healthJSON) {
 	if image != nil {
 		own = *image
 	}
-	if slices.Equal(h.Test, own.Test) && h.Interval == own.Interval && h.Timeout == own.Timeout && h.StartPeriod == own.StartPeriod && h.Retries == own.Retries {
+	if slices.Equal(h.Test, own.Test) && h.Interval == own.Interval && h.Timeout == own.Timeout && h.StartPeriod == own.StartPeriod && h.StartInterval == own.StartInterval && h.Retries == own.Retries {
 		return
 	}
-	out := &AdoptHealth{IntervalNS: h.Interval, TimeoutNS: h.Timeout, StartPeriodNS: h.StartPeriod, Retries: h.Retries}
+	out := &AdoptHealth{IntervalNS: h.Interval, TimeoutNS: h.Timeout, StartPeriodNS: h.StartPeriod, StartIntervalNS: h.StartInterval, Retries: h.Retries}
 	switch {
 	case len(h.Test) == 1 && h.Test[0] == "NONE":
 		out.Disabled = true
 	case len(h.Test) >= 2 && h.Test[0] == "CMD":
-		out.Command = j.argv("Healthcheck", h.Test[1:])
+		out.Command = j.argv("Healthcheck", "healthcheck", h.Test[1:])
 	case len(h.Test) == 2 && h.Test[0] == "CMD-SHELL":
 		if policy.ValidateCommand(escapeRefs(h.Test[1:])) != nil {
 			j.refuse("Healthcheck", "its shell line cannot be kept: too long, or with a line break or another control character")
 		}
-		out.Shell = j.hide.argv(h.Test[1:])[0]
+		out.Shell = j.shown("Healthcheck", "healthcheck", h.Test[1:])[0]
 	default:
 		j.refuse("Healthcheck", "its times are set but not its test")
 		return
@@ -937,25 +946,57 @@ func (j judge) ports(v any) {
 type shares struct {
 	peers []dockerapi.AdoptPeer
 	// sources are the host paths each container mounts, by container; volumes the names.
-	sources, volumes map[string][]string
+	sources map[string][]source
+	volumes map[string][]string
 }
 
-// resolved is a path with its links followed, or cleaned where this user cannot.
-func resolved(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
+type source struct {
+	path             string
+	writes, resolved bool
+}
+
+// onDisk looks at the file system without waiting for it longer than adoptFileWait. A look
+// that hangs stays behind until the disk answers.
+func onDisk[T any](ctx context.Context, look func() (T, error)) (T, error) {
+	type answer struct {
+		v   T
+		err error
 	}
-	return path.Clean(p)
+	ch := make(chan answer, 1)
+	go func() {
+		v, err := look()
+		ch <- answer{v, err}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, adoptFileWait)
+	defer cancel()
+	select {
+	case a := <-ch:
+		return a.v, a.err
+	case <-ctx.Done():
+		var none T
+		return none, ctx.Err()
+	}
+}
+
+// resolved is a path with its links followed; ok false: this user cannot, and it is only
+// cleaned.
+func resolved(ctx context.Context, p string) (string, bool) {
+	r, err := onDisk(ctx, func() (string, error) { return filepath.EvalSymlinks(p) })
+	if err != nil {
+		return path.Clean(p), false
+	}
+	return r, true
 }
 
 func (a *adopter) sources(ctx context.Context, peers []dockerapi.AdoptPeer) (shares, error) {
-	sh := shares{peers: peers, sources: map[string][]string{}, volumes: map[string][]string{}}
-	devices := map[string]string{} // volume -> the folder it is bound to
+	sh := shares{peers: peers, sources: map[string][]source{}, volumes: map[string][]string{}}
+	devices := map[string]source{} // volume -> the folder it is bound to
 	for _, p := range peers {
 		for _, m := range p.Mounts {
 			switch m.Type {
 			case "bind":
-				sh.sources[p.ID] = append(sh.sources[p.ID], resolved(m.Source))
+				at, ok := resolved(ctx, m.Source)
+				sh.sources[p.ID] = append(sh.sources[p.ID], source{at, m.RW, ok})
 			case "volume":
 				sh.volumes[p.ID] = append(sh.volumes[p.ID], m.Name)
 				dev, seen := devices[m.Name]
@@ -966,14 +1007,15 @@ func (a *adopter) sources(ctx context.Context, peers []dockerapi.AdoptPeer) (sha
 					}
 					// A volume bound to a folder (o=bind) is that folder under another name.
 					if d := v.Options["device"]; strings.HasPrefix(d, "/") {
-						dev = resolved(d)
+						dev.path, dev.resolved = resolved(ctx, d)
 					}
 					devices[m.Name] = dev
 				}
-				for _, s := range []string{dev, m.Source} {
-					if s != "" {
-						sh.sources[p.ID] = append(sh.sources[p.ID], path.Clean(s))
-					}
+				if dev.path != "" {
+					sh.sources[p.ID] = append(sh.sources[p.ID], source{dev.path, m.RW, dev.resolved})
+				}
+				if m.Source != "" {
+					sh.sources[p.ID] = append(sh.sources[p.ID], source{path.Clean(m.Source), m.RW, true})
 				}
 			}
 		}
@@ -981,19 +1023,37 @@ func (a *adopter) sources(ctx context.Context, peers []dockerapi.AdoptPeer) (sha
 	return sh, nil
 }
 
-// sharers are the containers that mount the volume or anything in, above or below source.
-func (sh shares) sharers(id, volume, source string) []string {
-	var out []string
+// share says who else has the data of one mount. A container that only reads a folder above
+// it, and is not adopted itself, does not stand against the adoption: it is said instead.
+func (sh shares) share(out *AdoptMount, id, volume, at string, chosen map[string]bool) {
+	var with, readBy, unchecked []string
 	for _, p := range sh.peers {
 		if p.ID == id {
 			continue
 		}
-		if (volume != "" && slices.Contains(sh.volumes[p.ID], volume)) ||
-			slices.ContainsFunc(sh.sources[p.ID], func(s string) bool { return overlaps(s, source) }) {
-			out = append(out, peerName(p))
+		holds := volume != "" && slices.Contains(sh.volumes[p.ID], volume)
+		above, unknown := false, false
+		for _, s := range sh.sources[p.ID] {
+			switch {
+			case underPath(s.path, at): // the same, or a part of it
+				holds = true
+			case underPath(at, s.path) && (s.writes || chosen[p.ID]):
+				holds = true
+			case underPath(at, s.path):
+				above = true
+			}
+			unknown = unknown || !s.resolved
+		}
+		switch {
+		case holds:
+			with = append(with, peerName(p))
+		case above:
+			readBy = append(readBy, peerName(p))
+		case unknown && !chosen[p.ID]:
+			unchecked = append(unchecked, peerName(p))
 		}
 	}
-	return names(out)
+	out.SharedWith, out.ReadBy, out.Unchecked = names(with), names(readBy), names(unchecked)
 }
 
 func peerName(p dockerapi.AdoptPeer) string {
@@ -1049,10 +1109,23 @@ func (j judge) mountOptions(in inspected) {
 	}
 }
 
-func (a *adopter) mounts(ctx context.Context, c *AdoptContainer, in inspected, sh shares) error {
+func (a *adopter) mounts(ctx context.Context, c *AdoptContainer, in inspected, sh shares, chosen map[string]bool) error {
 	j := judge{c: c}
 	j.mountOptions(in)
-	list := in.Mounts
+	// The host's clock setting is left out, not adopted: ServerDock mounts nothing from /etc.
+	var list []inspectMount
+	var clock []string
+	for _, m := range in.Mounts {
+		if m.Type == "bind" && m.Source == m.Destination && (m.Source == "/etc/localtime" || m.Source == "/etc/timezone") {
+			clock = append(clock, m.Source)
+			continue
+		}
+		list = append(list, m)
+	}
+	if len(clock) > 0 {
+		slices.Sort(clock)
+		j.drop("host_time", clock)
+	}
 	slices.SortFunc(list, func(x, y inspectMount) int { return strings.Compare(x.Destination, y.Destination) })
 	if len(list) > adoptMaxMounts {
 		j.refuse("Mounts", "it has over %d mounts", adoptMaxMounts)
@@ -1083,17 +1156,17 @@ func (a *adopter) mounts(ctx context.Context, c *AdoptContainer, in inspected, s
 				out.Refused = "it is a volume of a ServerDock install"
 			}
 			source = path.Clean(m.Source)
-			out.SharedWith = sh.sharers(c.ID, m.Name, source)
+			sh.share(&out, c.ID, m.Name, source, chosen)
 		case "bind":
 			out.Kind, out.Source = AdoptFolder, agent.CleanText(m.Source, adoptPathLen)
-			real, err := a.Folder(m.Source)
+			real, err := onDisk(ctx, func() (string, error) { return a.Folder(m.Source) })
 			if err != nil {
 				out.Refused = agent.CleanText(err.Error(), 300)
 				break
 			}
 			source = real
 			out.Source = agent.CleanText(real, adoptPathLen)
-			st, err := os.Stat(real)
+			st, err := onDisk(ctx, func() (os.FileInfo, error) { return os.Stat(real) })
 			switch {
 			case err != nil:
 				out.Refused = "the path cannot be read"
@@ -1105,7 +1178,7 @@ func (a *adopter) mounts(ctx context.Context, c *AdoptContainer, in inspected, s
 			case !st.IsDir():
 				out.Refused = "it is not a folder or an ordinary file (a socket or a device)"
 			}
-			out.SharedWith = sh.sharers(c.ID, "", source)
+			sh.share(&out, c.ID, "", source, chosen)
 		default:
 			out.Kind, out.Refused = AdoptVolume, agent.CleanText(m.Type, 16)+" mounts are not supported"
 		}

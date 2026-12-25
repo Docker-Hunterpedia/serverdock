@@ -173,7 +173,7 @@ volumes: {data: {}}
 	docker(t, "run", "-d", "--name", "sd-44d-it-local", "sd-44d-it-built", "sleep", "1000")
 	t.Cleanup(func() { docker(t, "rm", "-f", "-v", "sd-44d-it-local") })
 	out = g.plan(PlanIn{Containers: []string{docker(t, "inspect", "-f", "{{.Id}}", "sd-44d-it-local")}, Project: "built", Names: nil})
-	if out.Ready || !strings.Contains(reasons(out), "Built on this server") {
+	if out.Ready || !strings.Contains(reasons(out), "Its registry did not give this image") {
 		t.Fatalf("%s", reasons(out))
 	}
 }

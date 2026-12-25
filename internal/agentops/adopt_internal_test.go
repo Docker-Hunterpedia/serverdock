@@ -255,7 +255,7 @@ func TestAdoptNoValueInTheAnswer(t *testing.T) {
 	img.Env = append(slices.Clone(img.Env), "PUBLIC="+inImage)
 	m := adoptFixture(t)
 	cfg := sub(m, "Config")
-	cfg["Env"] = []any{"PASSWORD=" + marker, "DSN=db://u:" + marker + "@h/x", "PUBLIC=" + inImage, "PIN=4711", "BAD=" + marker + "\x00"}
+	cfg["Env"] = []any{"PASSWORD=" + marker, "DSN=db://u:" + marker + "@h/x", "PUBLIC=" + inImage, "PIN=4711", "BAD=" + marker + "\x00", img.Env[0]}
 	cfg["Entrypoint"] = []any{"/bin/" + marker}
 	cfg["Cmd"] = []any{"--password=" + marker, "--url", "db://u:" + marker + "@h/x", "--multi\n" + marker, "$(" + marker + ")"}
 	cfg["Healthcheck"] = map[string]any{"Test": []any{"CMD-SHELL", "check -p " + marker + "\nsecond"}}
@@ -283,7 +283,7 @@ func TestAdoptNoValueInTheAnswer(t *testing.T) {
 			states = append(states, e.Name)
 		}
 	}
-	if want := []string{"PASSWORD", "DSN", "PUBLIC:image", "PIN:short", "BAD:problem"}; !slices.Equal(states, want) {
+	if want := []string{"PASSWORD", "DSN", "PUBLIC:image", "PIN:short", "BAD:problem", "PATH:image"}; !slices.Equal(states, want) {
 		t.Fatalf("%v, want %v", states, want)
 	}
 }

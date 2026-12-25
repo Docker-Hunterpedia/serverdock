@@ -73,13 +73,14 @@ type BindConfig struct {
 // denied set is resolved once at construction and the Docker root is asked for
 // on each check.
 type BindRules struct {
-	fs       BindFS
-	roots    []string // resolved
-	unusable []UnusableRoot
-	denied   []string // resolved; "/" is denied as itself only
-	dockerR  func() string
-	uid      uint32
-	gid      uint32
+	fs          BindFS
+	inContainer bool
+	roots       []string // resolved
+	unusable    []UnusableRoot
+	denied      []string // resolved; "/" is denied as itself only
+	dockerR     func() string
+	uid         uint32
+	gid         uint32
 }
 
 // UnusableRoot is a root that was left out (BindConfig.LeaveOut), as far as it resolves, and why.
@@ -112,7 +113,7 @@ func NewBindRules(cfg BindConfig) (*BindRules, error) {
 	if f == nil {
 		f = osBindFS{}
 	}
-	r := &BindRules{fs: f, dockerR: cfg.DockerRootDir, uid: cfg.UID, gid: cfg.GID}
+	r := &BindRules{fs: f, inContainer: cfg.InContainer, dockerR: cfg.DockerRootDir, uid: cfg.UID, gid: cfg.GID}
 	if len(cfg.Roots) > 0 && cfg.InContainer {
 		return nil, errors.New("bind roots are not supported while ServerDock runs in a container: Docker would mount host paths, not the ones this container sees")
 	}
@@ -258,6 +259,9 @@ func (r *BindRules) ResolveMany(srcs []string) ([]string, error) {
 // an adoption copies): its real path, refused when it cannot be resolved or is equal to, above
 // or below a denied path, Docker's data root included. No bind root is needed.
 func (r *BindRules) Outside(src string) (string, error) {
+	if r.inContainer {
+		return "", errors.New("ServerDock runs in a container and does not see the host's folders, so none can be adopted (volumes can)")
+	}
 	if err := ValidateBindSourceShape(src); err != nil {
 		return "", err
 	}

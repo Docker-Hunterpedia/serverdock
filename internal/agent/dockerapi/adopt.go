@@ -44,6 +44,7 @@ func (c *Client) AdoptImage(ctx context.Context, id string) ([]byte, error) {
 // AdoptMount is one mount of a container of the list.
 type AdoptMount struct {
 	Type, Name, Source, Destination string
+	RW                              bool
 }
 
 // AdoptPeer is one container of the list: what sharing and reachability are judged from.

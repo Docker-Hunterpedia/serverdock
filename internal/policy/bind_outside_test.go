@@ -50,6 +50,14 @@ func TestOutside(t *testing.T) {
 			t.Errorf("%s was taken (%s)", p, real)
 		}
 	}
+	// In a container the paths seen are not the host's: a plain folder here can be a link there.
+	inside, err := NewBindRules(BindConfig{InContainer: true, DockerRootDir: func() string { return filepath.Join(dir, "docker") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if real, err := inside.Outside(want); err == nil {
+		t.Errorf("judged in a container: %s", real)
+	}
 	root = ""
 	if _, err := rules.Outside(want); err == nil {
 		t.Error("judged without knowing Docker's data directory")

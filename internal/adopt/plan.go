@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -48,6 +49,9 @@ const (
 	maxLeave        = dockerapi.InvMaxContainers
 	// registryBound is all the time one plan spends asking registries.
 	registryBound = 90 * time.Second
+	// digestFormat changes when what a container becomes changes, so that an older plan is
+	// not taken for the same.
+	digestFormat = 2
 )
 
 // ServiceName is the name a person gives a service.
@@ -137,11 +141,13 @@ type PlanMount struct {
 	Bytes     *int64 `json:"bytes,omitempty" doc:"absent: not known"`
 }
 
-// PlanDrop is something the new container will not have. Each is confirmed by itself.
+// PlanDrop is something the person ticks: what the new container will not have, or what
+// else reads its data. Each is confirmed by itself, named by key and target.
 type PlanDrop struct {
-	Key   string   `json:"key"`
-	Names []string `json:"names,omitempty"`
-	Text  string   `json:"text"`
+	Key    string   `json:"key"`
+	Target string   `json:"target,omitempty"`
+	Names  []string `json:"names,omitempty"`
+	Text   string   `json:"text"`
 }
 
 // PlanCommand is a command of the container that is not the image's. The person says for
@@ -151,6 +157,9 @@ type PlanCommand struct {
 	Field string   `json:"field" enum:"entrypoint,command,healthcheck"`
 	Args  []string `json:"args" sd:"secret"`
 	Shell bool     `json:"shell,omitempty" doc:"args is one shell line"`
+	// Hidden are the arguments, from 0, in which something that looks like a secret is not
+	// shown. Moving it to a variable is what is suggested.
+	Hidden []int `json:"hidden,omitempty"`
 }
 
 // PlanService is one container and the service it becomes.
@@ -219,6 +228,7 @@ var notCarried = []string{
 	"The old containers, volumes, folders, images and networks stay as they are. Nothing is deleted.",
 	"Files changed inside a container, outside its volumes and folders, are not copied.",
 	"Access control lists, extended attributes and sockets in volumes and folders are not copied.",
+	"Sparse files are copied at their full size, so a copy can need more space than the sizes shown here.",
 }
 
 // Register adds the adoption actions: adopt.plan.
@@ -247,6 +257,8 @@ type selection struct {
 	refs   []agentops.AdoptRef
 	copies map[string]bool // ids of a Compose service that runs more than once
 	left   []LeftAlone
+	leftID []string
+	names  map[string]string // of the chosen, as the list has them
 }
 
 func choose(inv agentops.InventoryResult, in PlanIn) (selection, error) {
@@ -270,29 +282,39 @@ func choose(inv agentops.InventoryResult, in PlanIn) (selection, error) {
 			projects[p] = true
 		}
 	}
-	replicas := map[[2]string]int{}
-	for _, c := range list.Items {
-		if c.Compose.Project != "" && !c.Compose.OneOff {
-			replicas[[2]string{c.Compose.Project, c.Compose.Service}]++
-		}
-	}
-	sel.copies = map[string]bool{}
+	sel.copies, sel.names = map[string]bool{}, map[string]string{}
 	var picked []dockerapi.InvContainer
 	for _, c := range list.Items {
 		asked := slices.Contains(in.Containers, c.ID)
 		if !asked && !projects[c.Compose.Project] {
 			continue
 		}
-		name := agent.CleanText(c.Name, 128)
+		why := ""
 		switch {
 		case slices.Contains(in.Leave, c.ID):
-			sel.left = append(sel.left, LeftAlone{name, "you chose to leave it alone"})
+			why = "you chose to leave it alone"
 		case c.Compose.OneOff && !asked:
-			sel.left = append(sel.left, LeftAlone{name, "a one-off run of Compose"})
-		default:
-			picked = append(picked, c)
-			sel.copies[c.ID] = replicas[[2]string{c.Compose.Project, c.Compose.Service}] > 1
+			why = "a one-off run of Compose"
+		case !asked && (c.State == "exited" || c.State == "created"):
+			why = "it is stopped"
 		}
+		if why != "" {
+			sel.left = append(sel.left, LeftAlone{agent.CleanText(c.Name, 128), why})
+			sel.leftID = append(sel.leftID, c.ID)
+			continue
+		}
+		picked = append(picked, c)
+		sel.names[c.ID] = agent.CleanText(c.Name, 128)
+	}
+	// Copies of one service among those that would be adopted: a leftover does not count.
+	replicas := map[[2]string]int{}
+	for _, c := range picked {
+		if c.Compose.Project != "" && !c.Compose.OneOff {
+			replicas[[2]string{c.Compose.Project, c.Compose.Service}]++
+		}
+	}
+	for _, c := range picked {
+		sel.copies[c.ID] = replicas[[2]string{c.Compose.Project, c.Compose.Service}] > 1
 	}
 	if len(picked) == 0 {
 		return sel, actions.InvalidInput("containers: every chosen container is left alone")
@@ -353,9 +375,9 @@ func members(read []agentops.AdoptContainer, in PlanIn) []member {
 	return out
 }
 
-// judgeImage holds the image to the rules a deploy holds it to, and asks its registry for the
-// very content that runs: a later deploy pulls it by digest.
-func judgeImage(ctx, registry context.Context, d Deps, c agentops.AdoptContainer) (pinned string, database bool, refused string) {
+// judgeImage holds the image to the rules a deploy holds it to, as far as this server can
+// tell. pinned is the digest a later deploy would pull.
+func judgeImage(ctx context.Context, d Deps, c agentops.AdoptContainer) (pinned string, database bool, refused string) {
 	info, err := d.Ops.ImageInspect(ctx, c.ImageID, true)
 	if err != nil {
 		return "", false, "its image cannot be read"
@@ -364,7 +386,6 @@ func judgeImage(ctx, registry context.Context, d Deps, c agentops.AdoptContainer
 	if _, err := policy.CheckImage(policy.ImageFacts{LabelKeys: info.ReservedLabelKeys}); err != nil {
 		return "", database, err.Error()
 	}
-	const built = "Built on this server. Deploy it from Git or with `serverdock up`"
 	want, _, _ := strings.Cut(c.Image, "@")
 	for _, rd := range info.RepoDigests {
 		if pinned == "" || policy.SameRepository(rd, want) {
@@ -375,21 +396,27 @@ func judgeImage(ctx, registry context.Context, d Deps, c agentops.AdoptContainer
 		}
 	}
 	if pinned == "" {
-		return "", database, built
+		return "", database, "Built on this server. Deploy it from Git or with `serverdock up`"
 	}
 	if _, err := policy.ValidateImageRef(pinned, d.Policy); err != nil {
 		return "", database, "the image's registry is refused: " + err.Error()
 	}
-	auth, _, err := d.Auth(registry, pinned)
-	if err != nil {
-		return "", database, "the image's registry is refused: " + agent.CleanText(err.Error(), 300)
-	}
-	// Docker's containerd store gives an image that was built here a digest too, so the digest
-	// alone does not say that it can be pulled.
-	if _, err := d.Ops.ImageDistribution(registry, pinned, auth); err != nil {
-		return "", database, "its registry does not give this image (" + built + "; or it needs a saved login, or the registry cannot be reached now)"
-	}
 	return pinned, database, ""
+}
+
+// askRegistry asks the image's registry for the very content that runs. Docker's containerd
+// store gives an image that was built here a digest too, so the digest alone does not say that
+// it can be pulled. It is asked only for a container that nothing else refuses: the image's
+// name is its author's, and the question carries a saved login.
+func askRegistry(ctx context.Context, d Deps, pinned string) string {
+	auth, _, err := d.Auth(ctx, pinned)
+	if err != nil {
+		return "the image's registry is refused: " + agent.CleanText(err.Error(), 300)
+	}
+	if _, err := d.Ops.ImageDistribution(ctx, pinned, auth); err != nil {
+		return "Its registry did not give this image. It was built here (deploy it from Git or with `serverdock up`), needs a saved login, or the registry cannot be reached now"
+	}
+	return ""
 }
 
 // held are the containers of the list that an adoption still holds.
@@ -434,7 +461,13 @@ var dropTexts = map[string]string{
 	"hostname":         "The new container will not have the old host name",
 	"log_options":      "The new container will not have these log settings",
 	"labels":           "The new container will not have these labels",
+	"host_time":        "The app will not get this server's clock setting: scheduled work inside it will run at another hour",
 }
+
+const (
+	readByText    = "These read this folder and will only see the old data. If one of them makes your backups, change it"
+	uncheckedText = "It cannot be checked whether these use this data: a folder of theirs cannot be resolved"
+)
 
 func planPorts(c agentops.AdoptContainer, database bool) []PlanPort {
 	var out []PlanPort
@@ -475,6 +508,13 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 	if err != nil {
 		return PlanOut{}, err
 	}
+	// A container that could not be judged has no image: it keeps the name the list gave it and
+	// stays out of the stack, so nothing is said about settings nobody read.
+	for i := range read.Containers {
+		if c := &read.Containers[i]; c.ImageID == "" {
+			c.Name = sel.names[c.ID]
+		}
+	}
 	ms := members(read.Containers, in)
 	out := PlanOut{Project: in.Project, Services: []PlanService{}, Left: sel.left, NotCarried: notCarried, ByHand: []string{}}
 	for _, m := range ms {
@@ -489,8 +529,6 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 		out.Project = nameOf(out.Source)
 	}
 
-	registry, done := context.WithTimeout(ctx, registryBound)
-	defer done()
 	var sizes map[string]int64
 	services := make([]PlanService, len(ms))
 	for i := range ms {
@@ -515,7 +553,7 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 		database := false
 		if c.ImageID != "" {
 			var why string
-			ms[i].image, database, why = judgeImage(ctx, registry, d, c)
+			ms[i].image, database, why = judgeImage(ctx, d, c)
 			if why != "" {
 				refuse("image", why)
 			}
@@ -546,6 +584,14 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 			}
 			s.Commands = append(s.Commands, pc)
 		}
+		for _, h := range c.Hidden {
+			for k := range s.Commands {
+				if s.Commands[k].Field == h.Field {
+					s.Commands[k].Hidden = append(s.Commands[k].Hidden, h.Arg)
+					s.Notes = append(s.Notes, Finding{h.Field, fmt.Sprintf("argument %d holds what looks like a secret, which is not shown: move it to a variable", h.Arg+1)})
+				}
+			}
+		}
 		s.Ports = planPorts(c, database)
 		for _, mt := range c.Mounts {
 			if mt.Refused != "" {
@@ -567,6 +613,12 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 				}
 			}
 			s.Mounts = append(s.Mounts, pm)
+			if len(mt.ReadBy) > 0 {
+				s.Confirm = append(s.Confirm, PlanDrop{Key: "read_by", Target: mt.Target, Names: mt.ReadBy, Text: readByText})
+			}
+			if len(mt.Unchecked) > 0 {
+				s.Confirm = append(s.Confirm, PlanDrop{Key: "sharing_unchecked", Target: mt.Target, Names: mt.Unchecked, Text: uncheckedText})
+			}
 		}
 		for _, dr := range c.Drops {
 			text, ok := dropTexts[dr.Key]
@@ -576,11 +628,15 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 			}
 			s.Confirm = append(s.Confirm, PlanDrop{Key: dr.Key, Names: dr.Names, Text: text})
 		}
-		if !c.Running {
+		if !c.Running && c.ImageID != "" {
 			s.Notes = append(s.Notes, Finding{"state", "it is stopped now: adopting would start it, and keep it running"})
 		}
-		if c.ComposeService != "" && s.Name != "" && s.Name != c.ComposeService {
-			out.Unreachable = append(out.Unreachable, fmt.Sprintf("Apps of the new project reach %s as %s, no longer as %s.", c.Name, s.Name, agent.CleanText(c.ComposeService, 128)))
+		was := c.ComposeService // the name others use for it
+		if was == "" {
+			was = c.Name
+		}
+		if c.ImageID != "" && s.Name != "" && s.Name != was {
+			out.Unreachable = append(out.Unreachable, fmt.Sprintf("Apps of the new project reach %s as %s, no longer as %s.", c.Name, s.Name, agent.CleanText(was, 128)))
 		}
 		if len(c.Peers) > 0 {
 			out.Unreachable = append(out.Unreachable, fmt.Sprintf("%s and %s will no longer reach each other.", c.Name, strings.Join(c.Peers, ", ")))
@@ -589,14 +645,32 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 	}
 
 	// The reader's checks, over the whole stack.
-	stack, problems, notes, err := loadStack(orName(out.Project), ms)
-	if err != nil {
-		return PlanOut{}, err
+	var judged []member
+	for _, m := range ms {
+		if m.c.ImageID != "" {
+			judged = append(judged, m)
+		}
+	}
+	var stack *compose.Stack
+	problems, notes := map[string][]Finding{}, map[string][]Finding{}
+	if len(judged) > 0 {
+		if stack, problems, notes, err = loadStack(orName(out.Project), judged); err != nil {
+			return PlanOut{}, err
+		}
 	}
 	out.Refused = problems[""]
 	for i := range services {
 		services[i].Refused = append(services[i].Refused, problems[ms[i].name]...)
 		services[i].Notes = append(services[i].Notes, notes[ms[i].name]...)
+	}
+	registry, done := context.WithTimeout(ctx, registryBound)
+	defer done()
+	for i := range services {
+		if len(services[i].Refused) == 0 && ms[i].image != "" {
+			if why := askRegistry(registry, d, ms[i].image); why != "" {
+				services[i].Refused = append(services[i].Refused, Finding{"image", why})
+			}
+		}
 	}
 	more, err := judgeProject(ctx, d, out.Project, len(ms))
 	if err != nil {
@@ -642,7 +716,9 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 			}
 		}
 		out.Services = append(out.Services, s)
-		out.ByHand = append(out.ByHand, byHand(ms[i].c)...)
+		if ms[i].c.ImageID != "" {
+			out.ByHand = append(out.ByHand, byHand(ms[i].c)...)
+		}
 	}
 	if down.CopyBytes > 0 {
 		free, err := d.Free(ctx)
@@ -653,12 +729,12 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 			out.Refused, out.Ready = append(out.Refused, Finding{"space", fmt.Sprintf("the copy needs %s and %s must stay free, but only %s are", mib(uint64(down.CopyBytes)), mib(policy.MinFreeBytes), mib(free))}), false
 		}
 	}
-	down.Text = fmt.Sprintf("The app is down from the first stop until the new one runs, at most %d minutes; after that it goes back by itself. Data of known size to copy: %s.", down.LimitMin, mib(uint64(down.CopyBytes)))
+	down.Text = fmt.Sprintf("The app is down from the first stop until the new one runs, at most %d minutes; after that it goes back by itself. Data of known size to copy: at least %s.", down.LimitMin, mib(uint64(down.CopyBytes)))
 	if down.SizeUnknown {
 		down.Text += " There is more data whose size is not known, so how long this takes cannot be said."
 	}
 	out.Downtime = down
-	out.Digest = digest(out.Project, ms)
+	out.Digest = digest(out.Project, in.LimitMin, sel.leftID, ms)
 	return out, nil
 }
 
@@ -705,22 +781,25 @@ func byHand(c agentops.AdoptContainer) []string {
 	return out
 }
 
-// digest is what adopt.start compares: the project, the services' names and everything read
-// of the containers that decides what they become.
-func digest(project string, ms []member) string {
+// digest is what adopt.start compares: all the person confirms. The project, the outage
+// limit, what is left alone, the services' names, the images they would be pulled by and
+// everything read of the containers. It holds no value of a variable.
+func digest(project string, limit int, left []string, ms []member) string {
 	type one struct {
-		Name string
-		C    agentops.AdoptContainer
+		Name, Image string
+		C           agentops.AdoptContainer
 	}
 	list := make([]one, len(ms))
 	for i, m := range ms {
 		m.c.Changed, m.c.ChangedMore = 0, false // files change while an app runs
-		list[i] = one{m.name, m.c}
+		list[i] = one{m.name, m.image, m.c}
 	}
 	b, _ := json.Marshal(struct {
-		Project string
-		List    []one
-	}{project, list})
+		Format, Limit int
+		Project       string
+		Left          []string
+		List          []one
+	}{digestFormat, limit, project, slices.Sorted(slices.Values(left)), list})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }

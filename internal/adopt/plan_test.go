@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
@@ -28,10 +29,12 @@ type fakeOps struct {
 	sizes   map[string]int64
 	missing map[string]bool // references the registry does not give
 	asked   []agentops.AdoptRef
+	failed  bool
+	logins  map[string]string // the login each reference was asked with
 }
 
 func (f *fakeOps) Inventory(context.Context) (agentops.InventoryResult, error) {
-	return agentops.InventoryResult{Containers: dockerapi.InvList[dockerapi.InvContainer]{Items: f.list, Total: len(f.list), Truncated: f.cut}}, nil
+	return agentops.InventoryResult{Containers: dockerapi.InvList[dockerapi.InvContainer]{Items: f.list, Total: len(f.list), Truncated: f.cut, Failed: f.failed}}, nil
 }
 
 func (f *fakeOps) AdoptRead(_ context.Context, refs []agentops.AdoptRef) (agentops.AdoptReadResult, error) {
@@ -59,7 +62,8 @@ func (f *fakeOps) ImageInspect(_ context.Context, id string, _ bool) (agentops.I
 	return i, nil
 }
 
-func (f *fakeOps) ImageDistribution(_ context.Context, ref, _ string) (string, error) {
+func (f *fakeOps) ImageDistribution(_ context.Context, ref, auth string) (string, error) {
+	f.logins[ref] = auth
 	if f.missing[ref] {
 		return "", errors.New("denied: requested access to the resource is denied")
 	}
@@ -72,7 +76,7 @@ func digestOf(c string) string { return "sha256:" + strings.Repeat(c, 64) }
 
 // shop is a Compose project of two containers: web, which waits for db.
 func shop() *fakeOps {
-	f := &fakeOps{facts: map[string]agentops.AdoptContainer{}, images: map[string]agentops.ImageInfo{}, sizes: map[string]int64{}, missing: map[string]bool{}}
+	f := &fakeOps{facts: map[string]agentops.AdoptContainer{}, images: map[string]agentops.ImageInfo{}, sizes: map[string]int64{}, missing: map[string]bool{}, logins: map[string]string{}}
 	f.add("a", agentops.AdoptContainer{Name: "shop-web-1", Image: "nginx:1.27", ComposeProject: "shop", ComposeService: "web", DependsOn: []string{"db"},
 		Env:      []agentops.AdoptEnv{{Name: "PATH", FromImage: true}, {Name: "API_KEY"}, {Name: "DEBUG", Short: true}},
 		Ports:    []agentops.AdoptPort{{Container: 80, Protocol: "tcp", HostIP: "127.0.0.1", Host: 8080}},
@@ -93,7 +97,7 @@ func (f *fakeOps) add(c string, a agentops.AdoptContainer) {
 	a.ID, a.ImageID, a.Running, a.Restart, a.StopGraceS = id(c), digestOf(c), true, "always", -1
 	a.Created, a.StartedAt = "2026-12-01T10:00:00Z", "2026-12-01T10:00:01Z"
 	f.facts[a.ID] = a
-	f.list = append(f.list, dockerapi.InvContainer{ID: a.ID, Name: a.Name, Created: 100, Compose: dockerapi.ComposeInfo{Project: a.ComposeProject, Service: a.ComposeService, OneOff: a.ComposeOneOff}})
+	f.list = append(f.list, dockerapi.InvContainer{ID: a.ID, Name: a.Name, Created: 100, State: "running", Compose: dockerapi.ComposeInfo{Project: a.ComposeProject, Service: a.ComposeService, OneOff: a.ComposeOneOff}})
 	repo, _, _ := strings.Cut(a.Image, ":")
 	f.images[a.ImageID] = agentops.ImageInfo{ID: a.ImageID, RepoDigests: []string{repo + "@" + digestOf("1")}}
 }
@@ -105,12 +109,14 @@ func (f *fakeOps) edit(c string, fn func(*agentops.AdoptContainer)) {
 }
 
 type rig struct {
-	t    *testing.T
-	st   *store.Store
-	reg  *actions.Registry
-	log  *audit.Logger
-	ops  *fakeOps
-	free uint64
+	t       *testing.T
+	st      *store.Store
+	reg     *actions.Registry
+	log     *audit.Logger
+	ops     *fakeOps
+	free    uint64
+	freeErr error
+	authErr error
 }
 
 func newRig(t *testing.T, ops *fakeOps) *rig {
@@ -130,8 +136,8 @@ func newRig(t *testing.T, ops *fakeOps) *rig {
 func (g *rig) use(ops Ops, opts policy.Options) {
 	g.reg = actions.New(g.log, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	Register(g.reg, Deps{DB: g.st, Ops: ops, Policy: opts,
-		Auth: func(context.Context, string) (string, bool, error) { return "", false, nil },
-		Free: func(context.Context) (uint64, error) { return g.free, nil }})
+		Auth: func(context.Context, string) (string, bool, error) { return "a-login", false, g.authErr },
+		Free: func(context.Context) (uint64, error) { return g.free, g.freeErr }})
 }
 
 func (g *rig) exec(sql string, args ...any) {
@@ -261,7 +267,7 @@ func TestPlanRefuses(t *testing.T) {
 		{"an image without a digest", func(g *rig) {
 			g.ops.images[digestOf("a")] = agentops.ImageInfo{ID: digestOf("a")}
 		}, "Built on this server"},
-		{"a digest its registry does not give", func(g *rig) { g.ops.missing["nginx@"+digestOf("1")] = true }, "Built on this server"},
+		{"a digest its registry does not give", func(g *rig) { g.ops.missing["nginx@"+digestOf("1")] = true }, "Its registry did not give this image"},
 		{"a registry on this machine", func(g *rig) {
 			g.ops.images[digestOf("a")] = agentops.ImageInfo{ID: digestOf("a"), RepoDigests: []string{"127.0.0.1:5000/x@" + digestOf("1")}}
 		}, "registry is refused"},
@@ -313,6 +319,19 @@ func TestPlanRefuses(t *testing.T) {
 		{"an empty argument", func(g *rig) {
 			g.ops.edit("a", func(c *agentops.AdoptContainer) { c.Command = []string{"run", ""} })
 		}, "shop-web-1: command"},
+		{"a registry whose address is refused", func(g *rig) { g.authErr = errors.New("that address is not allowed") }, "registry is refused: that address"},
+		{"free space that cannot be read", func(g *rig) { g.freeErr = errors.New("x") }, "cannot be read"},
+		{"too many services", func(g *rig) {
+			g.exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'full', 0)`)
+			g.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < ?) INSERT INTO services(project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at) SELECT 1, 's'||i, 'x', 'running', 60, 1, 'rolling', 10, 10, 0, 0 FROM n`, policy.MaxServices-1)
+		}, "at most"},
+		{"too many settings for one stack", func(g *rig) {
+			g.ops.edit("a", func(c *agentops.AdoptContainer) {
+				for i := range 700 {
+					c.Env = append(c.Env, agentops.AdoptEnv{Name: fmt.Sprintf("V%0100d", i)})
+				}
+			})
+		}, "too many settings together"},
 		{"a setting without a text", func(g *rig) {
 			g.ops.edit("a", func(c *agentops.AdoptContainer) { c.Drops = []agentops.AdoptDrop{{Key: "unheard_of"}} })
 		}, "cannot be carried over"},
@@ -501,5 +520,135 @@ func TestPlanWhoMayAndWhatIsRecorded(t *testing.T) {
 		if err := g.st.R.QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil || n != 0 {
 			t.Errorf("%s: %d %v", table, n, err)
 		}
+	}
+}
+
+// A container that was not judged says why, and nothing about settings nobody read.
+func TestPlanOfAContainerThatCouldNotBeJudged(t *testing.T) {
+	g := newRig(t, shop())
+	g.ops.facts[id("a")] = agentops.AdoptContainer{ID: id("a"), Changed: -1, Refused: []agentops.AdoptFinding{{Field: "container", Reason: "it is gone"}}}
+	out := g.plan(PlanIn{})
+	web := service(t, out, "shop-web-1")
+	if out.Ready || len(web.Notes) != 0 || len(web.Refused) != 1 || len(out.Refused) != 0 || len(out.ByHand) != 2 {
+		t.Fatalf("%+v %v %v", web, out.Refused, out.ByHand)
+	}
+}
+
+// A stopped container that only comes with its Compose project is left alone; the one that was
+// chosen is adopted, with a note. A leftover does not count as a second copy.
+func TestPlanStoppedAndLeftover(t *testing.T) {
+	f := shop()
+	f.add("c", agentops.AdoptContainer{Name: "shop-web-old", Image: "nginx:1.27", ComposeProject: "shop", ComposeService: "web"})
+	f.list[len(f.list)-1].State = "exited"
+	g := newRig(t, f)
+	out := g.plan(PlanIn{})
+	if !out.Ready || len(out.Services) != 2 || len(out.Left) != 1 || out.Left[0].Reason != "it is stopped" {
+		t.Fatalf("%v %v %s", out.Ready, out.Left, reasons(out))
+	}
+	if out = g.plan(PlanIn{Leave: []string{id("c")}}); !out.Ready {
+		t.Fatal(reasons(out))
+	}
+	g.ops.edit("c", func(c *agentops.AdoptContainer) {
+		c.Running = false
+		c.ComposeService = "batch"
+		c.Restart = "on-failure"
+		c.RestartMax = 3
+	})
+	f.list[len(f.list)-1].Compose.Service = "batch"
+	out = g.plan(PlanIn{Containers: []string{id("a"), id("c")}})
+	old := service(t, out, "shop-web-old")
+	if len(old.Notes) != 1 || !strings.Contains(old.Notes[0].Reason, "stopped") || !slices.Contains(out.ByHand, "docker update --restart=on-failure:3 shop-web-old") {
+		t.Fatalf("%+v %v", old.Notes, out.ByHand)
+	}
+}
+
+func TestPlanRenamedPlainContainerIsUnreachable(t *testing.T) {
+	f := shop()
+	f.add("c", agentops.AdoptContainer{Name: "my_db", Image: "nginx:1.27"})
+	g := newRig(t, f)
+	out := g.plan(PlanIn{Containers: []string{id("c")}, Project: "site", Names: []ServiceName{{id("c"), "my-db"}}})
+	if len(out.Unreachable) != 1 || !strings.Contains(out.Unreachable[0], "my_db as my-db") {
+		t.Fatalf("%v", out.Unreachable)
+	}
+}
+
+// The image is asked for by the digest of the repository the container was made from, with the
+// saved login, and only for a container that nothing else refuses.
+func TestPlanRegistryQuestion(t *testing.T) {
+	g := newRig(t, shop())
+	img := g.ops.images[digestOf("a")]
+	img.RepoDigests = []string{"other.example/nginx@" + digestOf("9"), "nginx@" + digestOf("1")}
+	g.ops.images[digestOf("a")] = img
+	g.ops.edit("b", func(c *agentops.AdoptContainer) {
+		c.Refused = []agentops.AdoptFinding{{Field: "Privileged", Reason: "x"}}
+	})
+	g.plan(PlanIn{})
+	if len(g.ops.logins) != 1 || g.ops.logins["nginx@"+digestOf("1")] != "a-login" {
+		t.Fatalf("%v", g.ops.logins)
+	}
+}
+
+// Everything the person confirms is in the digest.
+func TestPlanDigestCoversWhatIsConfirmed(t *testing.T) {
+	g := newRig(t, shop())
+	g.ops.add("c", agentops.AdoptContainer{Name: "shop-migrate-run-1", Image: "nginx:1.27", ComposeProject: "shop", ComposeOneOff: true})
+	first := g.plan(PlanIn{}).Digest
+	seen := map[string]string{first: "the plan"}
+	differs := func(what string, out PlanOut) {
+		t.Helper()
+		if other, ok := seen[out.Digest]; ok {
+			t.Errorf("%s gives the digest of %s", what, other)
+		}
+		seen[out.Digest] = what
+	}
+	differs("another limit", g.plan(PlanIn{LimitMin: 60}))
+	g.ops.add("d", agentops.AdoptContainer{Name: "shop-seed-run-1", Image: "nginx:1.27", ComposeProject: "shop", ComposeOneOff: true})
+	differs("another container left alone", g.plan(PlanIn{}))
+	img := g.ops.images[digestOf("a")]
+	img.RepoDigests = []string{"other.example/nginx@" + digestOf("1")}
+	g.ops.images[digestOf("a")] = img
+	differs("another registry", g.plan(PlanIn{}))
+}
+
+func TestPlanWhatIsToTickAndWhatIsHidden(t *testing.T) {
+	g := newRig(t, shop())
+	g.ops.edit("a", func(c *agentops.AdoptContainer) {
+		c.Mounts[0].ReadBy, c.Mounts[0].Unchecked = []string{"backup"}, []string{"odd"}
+		c.Drops = []agentops.AdoptDrop{{Key: "host_time", Names: []string{"/etc/localtime"}}}
+		c.Command, c.Hidden = []string{"run", "--token=[hidden]"}, []agentops.AdoptHidden{{Field: "command", Arg: 1}}
+		c.Health = &agentops.AdoptHealth{Command: []string{"ok"}, IntervalNS: 600e9, TimeoutNS: 60e9, Retries: 3, StartIntervalNS: 2e9}
+	})
+	out := g.plan(PlanIn{})
+	web := service(t, out, "shop-web-1")
+	var keys []string
+	for _, d := range web.Confirm {
+		keys = append(keys, d.Key+" "+d.Target)
+	}
+	if !out.Ready || !slices.Equal(keys, []string{"read_by /srv", "sharing_unchecked /srv", "host_time "}) {
+		t.Fatalf("%v %v %s", out.Ready, keys, reasons(out))
+	}
+	var notes []string
+	for _, n := range web.Notes {
+		notes = append(notes, n.Field)
+	}
+	if !slices.Equal(web.Commands[0].Hidden, []int{1}) || !slices.Contains(notes, "command") {
+		t.Errorf("%+v %v", web.Commands, notes)
+	}
+	// What the reader says about a health check it changes or leaves out is passed on.
+	if !slices.ContainsFunc(notes, func(f string) bool { return strings.HasPrefix(f, "healthcheck") }) {
+		t.Errorf("%v", notes)
+	}
+}
+
+// Two volumes whose names would become one do not: the second gets a name of its own.
+func TestPlanTwoVolumesNeverGetOneName(t *testing.T) {
+	g := newRig(t, shop())
+	g.ops.edit("a", func(c *agentops.AdoptContainer) {
+		c.Mounts = []agentops.AdoptMount{{Target: "/d", Kind: "volume", Source: "shop_db-data"}}
+	})
+	out := g.plan(PlanIn{})
+	a, b := service(t, out, "shop-web-1").Mounts[0].NewVolume, service(t, out, "shop-db-1").Mounts[0].NewVolume
+	if !out.Ready || a == "" || a == b {
+		t.Fatalf("%q %q %s", a, b, reasons(out))
 	}
 }

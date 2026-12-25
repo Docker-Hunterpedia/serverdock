@@ -84,7 +84,7 @@ func stackDocument(members []member) ([]byte, error) {
 			default:
 				check["test"] = []string{"CMD-SHELL", literal(h.Shell)}
 			}
-			for key, ns := range map[string]int64{"interval": h.IntervalNS, "timeout": h.TimeoutNS, "start_period": h.StartPeriodNS} {
+			for key, ns := range map[string]int64{"interval": h.IntervalNS, "timeout": h.TimeoutNS, "start_period": h.StartPeriodNS, "start_interval": h.StartIntervalNS} {
 				if ns != 0 && !h.Disabled {
 					check[key] = duration(ns)
 				}
@@ -199,7 +199,7 @@ func stackDocument(members []member) ([]byte, error) {
 }
 
 // keptNotes are the reader's notes that say something about a running container.
-var keptNotes = []string{".restart", ".tty", ".stdin_open", ".healthcheck.interval"}
+var keptNotes = []string{".restart", ".tty", ".stdin_open", ".healthcheck"}
 
 // loadStack reads the members as a stack. problems are by service name, "" for the project.
 func loadStack(project string, members []member) (st *compose.Stack, problems, notes map[string][]Finding, err error) {
@@ -214,6 +214,10 @@ func loadStack(project string, members []member) (st *compose.Stack, problems, n
 			service, field, _ = strings.Cut(rest, ".")
 		}
 		to[service] = append(to[service], Finding{Field: field, Reason: text})
+	}
+	if len(doc) > compose.MaxFile {
+		problems[""] = []Finding{{Field: "project", Reason: fmt.Sprintf("too many settings together (one stack is at most %d KiB): leave some containers alone", compose.MaxFile>>10)}}
+		return nil, problems, notes, nil
 	}
 	st, err = compose.Load(compose.Inline(doc), project, nil)
 	var bad *compose.Error
