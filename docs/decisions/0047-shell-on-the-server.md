@@ -1,6 +1,6 @@
 # 0047 — A shell on the server, turned on at the console
 
-**Date:** 2026-12-25 · **Status:** proposed (plan 0047, track B) · **Amends:** [0028](0028-host-helper.md)
+**Date:** 2026-12-25 · **Status:** proposed (plan 0047, track B) · **Amends:** [0028](0028-host-updates-from-the-panel.md)
 
 ## Context
 
