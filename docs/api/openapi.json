@@ -3375,6 +3375,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -9278,6 +9282,10 @@
                 "description": "why the proxy leaves this name out",
                 "type": "string"
               },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
+              },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                 "type": "string"
@@ -10217,6 +10225,10 @@
                 "description": "why the proxy leaves this name out",
                 "type": "string"
               },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
+              },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                 "type": "string"
@@ -10611,6 +10623,10 @@
                   "description": "why the proxy leaves this name out",
                   "type": "string"
                 },
+                "serves_names": {
+                  "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                  "type": "integer"
+                },
                 "service": {
                   "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                   "type": "string"
@@ -10877,6 +10893,10 @@
               "route_error": {
                 "description": "why the proxy leaves this name out",
                 "type": "string"
+              },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -11268,6 +11288,10 @@
                 "description": "why the proxy leaves this name out",
                 "type": "string"
               },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
+              },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                 "type": "string"
@@ -11653,6 +11677,10 @@
               "route_error": {
                 "description": "why the proxy leaves this name out",
                 "type": "string"
+              },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -12050,6 +12078,10 @@
                 "description": "why the proxy leaves this name out",
                 "type": "string"
               },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
+              },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                 "type": "string"
@@ -12439,6 +12471,10 @@
               "route_error": {
                 "description": "why the proxy leaves this name out",
                 "type": "string"
+              },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -12843,6 +12879,10 @@
                 "description": "why the proxy leaves this name out",
                 "type": "string"
               },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
+              },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                 "type": "string"
@@ -13228,6 +13268,10 @@
               "route_error": {
                 "description": "why the proxy leaves this name out",
                 "type": "string"
+              },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -13619,6 +13663,10 @@
               "route_error": {
                 "description": "why the proxy leaves this name out",
                 "type": "string"
+              },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -19061,8 +19109,16 @@
           "reason_code": {
             "type": "string"
           },
+          "server": {
+            "description": "the server the preview is on, or will be made on; empty: this one",
+            "type": "string"
+          },
           "state": {
             "description": "waiting, limit, creating, active, failed, removing or closed",
+            "type": "string"
+          },
+          "status_error": {
+            "description": "why the last commit status could not be sent",
             "type": "string"
           }
         },
@@ -19189,8 +19245,16 @@
                 "reason_code": {
                   "type": "string"
                 },
+                "server": {
+                  "description": "the server the preview is on, or will be made on; empty: this one",
+                  "type": "string"
+                },
                 "state": {
                   "description": "waiting, limit, creating, active, failed, removing or closed",
+                  "type": "string"
+                },
+                "status_error": {
+                  "description": "why the last commit status could not be sent",
                   "type": "string"
                 }
               },
@@ -19294,8 +19358,16 @@
           "reason_code": {
             "type": "string"
           },
+          "server": {
+            "description": "the server the preview is on, or will be made on; empty: this one",
+            "type": "string"
+          },
           "state": {
             "description": "waiting, limit, creating, active, failed, removing or closed",
+            "type": "string"
+          },
+          "status_error": {
+            "description": "why the last commit status could not be sent",
             "type": "string"
           }
         },
@@ -19391,8 +19463,16 @@
           "reason_code": {
             "type": "string"
           },
+          "server": {
+            "description": "the server the preview is on, or will be made on; empty: this one",
+            "type": "string"
+          },
           "state": {
             "description": "waiting, limit, creating, active, failed, removing or closed",
+            "type": "string"
+          },
+          "status_error": {
+            "description": "why the last commit status could not be sent",
             "type": "string"
           }
         },
@@ -19485,6 +19565,10 @@
             "type": "string"
           },
           "open_previews": {
+            "type": "integer"
+          },
+          "preview_memory_mb": {
+            "description": "what one preview may use in all: every container's limit added up, with the floor of each database",
             "type": "integer"
           },
           "project": {
@@ -19657,7 +19741,7 @@
             "type": "integer"
           },
           "memory_mb": {
-            "description": "the most a container may use, 64 to 65536 (default 512)",
+            "description": "the most a container may use, 64 to 65536 (default 512); a database gets at least what its engine needs (MySQL and MongoDB 1024)",
             "type": "integer"
           },
           "project": {
@@ -19808,6 +19892,10 @@
             "type": "string"
           },
           "open_previews": {
+            "type": "integer"
+          },
+          "preview_memory_mb": {
+            "description": "what one preview may use in all: every container's limit added up, with the floor of each database",
             "type": "integer"
           },
           "project": {
@@ -23069,6 +23157,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -24722,6 +24814,10 @@
                   "description": "why the proxy leaves this name out",
                   "type": "string"
                 },
+                "serves_names": {
+                  "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                  "type": "integer"
+                },
                 "service": {
                   "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                   "type": "string"
@@ -25830,6 +25926,10 @@
                       "route_error": {
                         "description": "why the proxy leaves this name out",
                         "type": "string"
+                      },
+                      "serves_names": {
+                        "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                        "type": "integer"
                       },
                       "service": {
                         "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -27367,6 +27467,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -28842,6 +28946,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -30231,6 +30339,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -31485,6 +31597,10 @@
                     "route_error": {
                       "description": "why the proxy leaves this name out",
                       "type": "string"
+                    },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
                     },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -32981,6 +33097,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -34193,6 +34313,10 @@
                     "route_error": {
                       "description": "why the proxy leaves this name out",
                       "type": "string"
+                    },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
                     },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -35547,6 +35671,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -36817,6 +36945,10 @@
                       "description": "why the proxy leaves this name out",
                       "type": "string"
                     },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
+                    },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
                       "type": "string"
@@ -38023,6 +38155,10 @@
                     "route_error": {
                       "description": "why the proxy leaves this name out",
                       "type": "string"
+                    },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
                     },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -39239,6 +39375,10 @@
                     "route_error": {
                       "description": "why the proxy leaves this name out",
                       "type": "string"
+                    },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
                     },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -40475,6 +40615,10 @@
                     "route_error": {
                       "description": "why the proxy leaves this name out",
                       "type": "string"
+                    },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
                     },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
@@ -41835,6 +41979,10 @@
                     "route_error": {
                       "description": "why the proxy leaves this name out",
                       "type": "string"
+                    },
+                    "serves_names": {
+                      "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                      "type": "integer"
                     },
                     "service": {
                       "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
