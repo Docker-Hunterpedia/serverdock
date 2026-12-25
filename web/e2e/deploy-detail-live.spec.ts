@@ -32,7 +32,7 @@ const announced = (page: Page) => page.evaluate(() => (window as unknown as { __
 /** The page's clock stands still (from a fixed time) until a test moves it: no timer fires by itself. */
 async function freeze(page: Page) {
 	const t0 = new Date('2026-11-27T10:00:00Z');
-	await page.clock.install({ time: t0 });
+	await page.clock.install({ time: new Date(t0.getTime() - 60_000) }); // it runs until the pause, however slow the machine is
 	await page.clock.pauseAt(new Date(t0.getTime() + 1));
 }
 

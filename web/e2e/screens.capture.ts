@@ -671,7 +671,7 @@ function assertAllMocked(page: Page, what: string) {
 async function open(page: Page, server: TestServer): Promise<Secrets> {
 	const token = server.token(); // read before the first run consumes it
 	const admin = await server.firstRun();
-	await page.clock.install({ time: NOW });
+	await page.clock.install({ time: new Date(NOW.getTime() - 60_000) }); // it runs until the pause, however slow the machine is
 	await page.clock.pauseAt(new Date(NOW.getTime() + 1));
 	await signIn(page, server, admin);
 	const session = await page.request.get(`${server.baseURL}/api/v1/auth/session`);
