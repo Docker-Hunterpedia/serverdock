@@ -6,10 +6,12 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"hash"
 	"io"
+	"net"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -104,10 +106,32 @@ const uploadExtra = 10 * time.Minute
 // serverPath is an absolute path inside a sentence; the slashes of a URL do not start one.
 var serverPath = regexp.MustCompile(`(^|[\s"'(=])/[^/\s"'),:][^\s"'),:]*`)
 
-// targetReason is a target's error for the copy's row, which members and read tokens see:
-// no path of this server. The secret is already taken out.
-func targetReason(msg string) string {
-	return agent.CleanText(serverPath.ReplaceAllString(msg, "${1}(a path on the server)"), 250)
+// targetReason is why the target did not take a copy. Read tokens and MCP read it on the
+// copy's row, and it goes out in the alert: a network error names hosts, addresses and the
+// DNS server, so it becomes fixed words. The other sentences (ServerDock's own, and an S3
+// status and code) are kept, without a path of this server. text is err with the secret
+// taken out; the whole of it is only in the log.
+func targetReason(err error, text string) string {
+	var ne *stream.NetError
+	cause := err
+	if errors.As(err, &ne) {
+		cause = ne.Cause
+	}
+	var dns *net.DNSError
+	var op *net.OpError
+	var cert *tls.CertificateVerificationError
+	var late net.Error
+	switch {
+	case errors.As(cause, &dns):
+		return "its name was not found"
+	case errors.As(cause, &cert):
+		return "its certificate was not accepted"
+	case ne == nil && !errors.As(cause, &op):
+		return serverPath.ReplaceAllString(agent.CleanText(text, 250), "${1}(a path on the server)")
+	case errors.Is(cause, context.DeadlineExceeded), errors.As(cause, &late) && late.Timeout():
+		return "it did not answer in time"
+	}
+	return "the target could not be reached"
 }
 
 // copyOut streams the volume to the target under key. On any error nothing is left there.
@@ -148,7 +172,7 @@ func (d *Deps) copyOut(parent context.Context, key string, target, estimate int6
 			return &said{msg: agent.CleanText(oe.Msg, 300)}
 		}
 		d.Log.Warn("a volume copy could not be stored", "err", place.Scrub(err))
-		return &said{msg: "the copy could not be stored in the backup target: " + targetReason(place.Scrub(err))}
+		return &said{msg: "the copy could not be stored in the backup target: " + targetReason(err, place.Scrub(err))}
 	}
 	place, err = d.Open(ctx, target, estimate, func(n int) { progress.Add(int64(n)) })
 	if err != nil {
