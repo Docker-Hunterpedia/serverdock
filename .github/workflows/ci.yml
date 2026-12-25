@@ -883,6 +883,14 @@ jobs:
           echo "PEBBLE_CERTS=$certs" >> "$GITHUB_ENV"
           echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
           echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
+      - name: a preview of a branch from its event to its removal, checked to have run (plan 0045)
+        if: ${{ !cancelled() }}
+        # Pebble (above) issues the previews' certificates; the second run uses the remote-agent rig.
+        run: |
+          set -euo pipefail
+          SD_PEBBLE_REQUIRED=1 PEBBLE_VA_NOSLEEP=1 PEBBLE_WFE_NONCEREJECT=0 \
+            go test -race -tags integration -count=1 -timeout 25m -v -run '^TestPreview(OfABranch|OnAnEnrolledServer)$' ./cmd/serverdock 2>&1 | grep -v '^{' | tee preview.log
+          .github/scripts/pass-check.sh preview.log TestPreviewOfABranch TestPreviewOnAnEnrolledServer
       - name: the M10b remote integration tests (plan 0036)
         if: ${{ !cancelled() }}
         # -v prints the PASS lines the next step checks. No test-hook variable is set here: the tests pass
