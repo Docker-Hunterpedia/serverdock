@@ -142,3 +142,35 @@ test('an app with a published password: no domain at install and no claim button
 	await expectNoAxeViolations(page, 'templates, password not changed yet');
 	await noHorizontalScroll(page);
 });
+
+test('the memory an app needs, another build of an image, and what a template project loses as a Compose stack', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/templates/wordpress`);
+	await expect(page.getByRole('region', { name: 'What is installed' })).toContainText('About 520 MB when we tried it');
+	await noHorizontalScroll(page);
+
+	await page.getByLabel("New project's name").fill('site');
+	await page.getByRole('checkbox', { name: 'Deploy now' }).uncheck();
+	await page.getByRole('button', { name: 'Install', exact: true }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'site' })).toBeVisible();
+
+	await page.route('**/api/v1/actions/templates.status', async (route) => {
+		const res = await route.fetch();
+		const body = (await res.json()) as { data: Record<string, unknown> };
+		await route.fulfill({ response: res, json: { ...body, data: { ...body.data, account: 'claimed' } } });
+	});
+	await page.route('**/api/v1/actions/templates.update_check', async (route) => {
+		const res = await route.fetch({ url: route.request().url().replace('update_check', 'status'), postData: JSON.stringify({ project: 'site' }) });
+		const body = (await res.json()) as { data: Record<string, unknown> };
+		await route.fulfill({ status: 200, json: { ...body, data: { ...body.data, account: 'claimed', ok: true, changes: [], services: [], volumes: [], errors: [], digest: 'd', new_images: ['site/wordpress'] } } });
+	});
+	await page.reload();
+	await page.getByRole('button', { name: 'Check for changes' }).click();
+	await expect(page.getByText('site/wordpress has another tested build of the same tag: updating deploys it.')).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: 'No setting differs; there is another tested build of an image.' })).toBeVisible();
+	await expectNoAxeViolations(page, 'templates, another build');
+	await noHorizontalScroll(page);
+
+	await page.goto(`${server.baseURL}/compose`);
+	await expect(page.getByLabel('Stack name (project)')).toHaveAccessibleDescription(/template updates stop/);
+});
