@@ -155,6 +155,7 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await step.getByRole('button', { name: 'Confirm' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Saved. The new mounts apply at the next deploy.' })).toContainText('Because data is writable, the next deploy runs stop-first: the app is briefly down.');
 		await expect(r).toContainText('◆ Saved, applies at next deploy');
+		await expect(page.getByTestId('storage-forces')).toHaveText('◆ data is writable, so deploys run stop-first.');
 		await expect(page.getByRole('button', { name: 'Deploy now' })).toBeVisible();
 		await expect(page.getByTestId('storage-unsaved')).toHaveCount(0);
 		// Strategy: blue-green is aria-disabled with its reason; a click or an arrow key that checks it is undone.

@@ -223,7 +223,7 @@ func (s *S3) do(ctx context.Context, op, method string, u *url.URL, body []byte)
 	s.sign(req, hashHex(body))
 	resp, err := s.hc.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %s", ErrS3, op, netText(err))
+		return nil, &NetError{Op: op, Cause: err}
 	}
 	if resp.StatusCode/100 == 2 {
 		return resp, nil
@@ -253,6 +253,18 @@ func cleanCode(s string) string {
 	}
 	return b.String()
 }
+
+// NetError is an ErrS3 whose request got no answer. Its text can name hosts and addresses;
+// Cause lets a caller say what happened without them.
+type NetError struct {
+	Op    string
+	Cause error
+}
+
+func (e *NetError) Error() string { return fmt.Sprintf("%s: %s: %s", ErrS3, e.Op, netText(e.Cause)) }
+
+// Is makes a NetError an ErrS3.
+func (e *NetError) Is(target error) bool { return target == ErrS3 }
 
 // netText is a short description of a transport error with no URL in it (the URL
 // names the bucket and key, which are not secret, but keep the text short).

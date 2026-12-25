@@ -61,7 +61,7 @@ export class GuardForm {
 
 	/** After a change: the server's answer is loaded before anything is claimed about the state. */
 	saved = async (message: string) => {
-		if ((await this.load()) && this.guard) this.ctx.say(message ? `${message} State: ${stateSentence(this.guard.status)}` : '');
+		if ((await this.load()) && this.guard) this.ctx.say(message ? `${message} Protection: ${stateSentence(this.guard.status)}` : '');
 		else if (message) this.ctx.say(`${message} The state could not be loaded: use Refresh.`);
 	};
 

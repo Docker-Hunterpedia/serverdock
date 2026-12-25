@@ -122,7 +122,8 @@
 		if (!isAdmin()) getService(of).then((s) => (folder = of === ref && usesServerFolder(s)), () => {});
 	});
 	const unfinished = $derived(d ? isUnfinished(d.status) : false);
-	const result = $derived(d ? deployResult(d) : undefined);
+	// A first version that failed had no app to be safe or not.
+	const result = $derived(d ? (d.status === 'failed' && d.app_safe === 'unknown' && d.reason_code !== 'interrupted' && watch.previous === 0 ? { ...deployResult(d), word: 'Failed' } : deployResult(d)) : undefined);
 	const reason = $derived(watch.data ? cancelReason(watch.data, watch.cancelAsked) : null);
 	const staleWhy = 'The status is unknown right now: this page could not reach the server. Use Check again.';
 	const stage = $derived(watch.data ? currentStage(watch.data) : '');

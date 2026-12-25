@@ -132,6 +132,9 @@ func queueCheck(ctx context.Context, tx *sql.Tx, h *DataHooks, service int64, sn
 	if err := keptCheck(ctx, tx, service, snap.Strategy); err != nil {
 		return err
 	}
+	if err := portNeeded(ctx, tx, service, snap); err != nil {
+		return err
+	}
 	found, err := foundVolume(ctx, tx, service)
 	if err != nil {
 		return err
@@ -182,6 +185,14 @@ type RunImage struct {
 func (rn *run) checkData(ctx context.Context, img RunImage) *failure {
 	if f := rn.checkDatabaseRun(ctx); f != nil {
 		return f
+	}
+	// A domain or a public port may have been added since the deploy was queued.
+	if err := portNeeded(ctx, rn.r.cfg.DB.R, rn.svc.id, rn.snap); err != nil {
+		var ue *actions.UserError
+		if errors.As(err, &ue) {
+			return &failure{code: CodePolicy, msg: ue.Msg}
+		}
+		return rn.dbFailure(ctx, err)
 	}
 	h := rn.r.cfg.Hooks
 	if sw := rn.snap.Switch; sw != nil {

@@ -213,10 +213,17 @@ export class DeployWatch {
 		}
 		const finished = !isUnfinished(d.deploy.status);
 		if (finished && wasOpen !== false) {
+			// Whether a version was ever live before a failed one: asked first, so that it is not announced
+			// with a "previous version" that never was.
+			if (d.deploy.status === 'failed' && d.deploy.app_safe === 'unknown') {
+				const opened = this.opened;
+				await this.loadNeverLive(d);
+				if (opened !== this.opened) return;
+			}
 			// What "kept serving" names, and the log: asked once, when the deploy has finished (never by the timer).
 			void this.loadExtras(d);
 		}
-		const say = announcementFor(prev, d, undefined);
+		const say = announcementFor(prev, d, this.previous === 0 ? 0 : undefined);
 		if (say.alert) {
 			this.status = '';
 			this.alert = say.alert;
@@ -227,6 +234,19 @@ export class DeployWatch {
 		}
 		if (wasUnknown) this.unknownSaid = false;
 		if (!finished) this.cancelAsked = this.cancelAsked && !d.cancellable;
+	}
+
+	/** Sets previous to 0 when the whole history is here and nothing before this deploy was ever live. */
+	private async loadNeverLive(d: DeployGet) {
+		const opened = this.opened;
+		try {
+			const list = await listDeploys(this.ref, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+			// The list is the newest 50: one that does not reach #1 cannot tell.
+			const all = list.some((x) => x.number === 1) || list.length < 50;
+			if (opened === this.opened && all && previousLive(list, d.deploy.number) === undefined) this.previous = 0;
+		} catch {
+			/* it then stays "unknown" */
+		}
 	}
 
 	private async loadExtras(d: DeployGet) {
