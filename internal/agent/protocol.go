@@ -130,6 +130,13 @@ const (
 	OpNetdataPut    = "netdata_put"
 	// Plan 0044, D: what a container ServerDock did not make is made of. Local-only.
 	OpAdoptRead = "adopt_read"
+	// Plan 0044, D: what an adoption does to a foreign container, and the copy of its data.
+	// Local-only, like adopt_read.
+	OpAdoptPolicy = "adopt_policy"
+	OpAdoptStop   = "adopt_stop"
+	OpAdoptStart  = "adopt_start"
+	OpAdoptCopy   = "adopt_copy"
+	OpAdoptFile   = "adopt_file"
 )
 
 // OpSpec describes one stream op. The zero value is local-only: the hub refuses
@@ -267,6 +274,13 @@ var opSpecs = []OpSpec{
 	{Name: OpDockerRemove, Timeout: 6 * time.Minute},
 	// Plan 0044, D. At most AdoptMaxRead containers: a few reads each, and one list of all.
 	{Name: OpAdoptRead, MaxResult: 2 << 20, Timeout: 2 * time.Minute},
+	// Each names one container by id and creation time. A stop is waited for, up to its grace
+	// time and 30 s more; a copy is bounded like a volume copy. A file is at most 32 KiB.
+	{Name: OpAdoptPolicy, Timeout: shortOpTimeout},
+	{Name: OpAdoptStop, Timeout: stopOpTimeout},
+	{Name: OpAdoptStart, Timeout: shortOpTimeout},
+	{Name: OpAdoptCopy, Timeout: volumeStreamOpTimeout},
+	{Name: OpAdoptFile, MaxResult: 64 << 10, Timeout: shortOpTimeout},
 	// Plan 0042. A Stop copy runs at most 6 hours and a running one 6 hours; the dump and load
 	// of an upgrade are bounded like a backup.
 	{Name: OpVolumeOut, EnrolledOK: true, Timeout: volumeStreamOpTimeout, Data: true},

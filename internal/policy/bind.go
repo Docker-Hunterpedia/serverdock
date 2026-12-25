@@ -282,6 +282,28 @@ func (r *BindRules) Outside(src string) (string, error) {
 	return real, nil
 }
 
+// Copyable is Outside for a path that is about to be read for a copy (plan 0044, D). Docker
+// follows the path again when it reads, so a parent that any user can write into refuses it:
+// that user could swap what is below it between the check and the read.
+func (r *BindRules) Copyable(src string) (string, error) {
+	real, err := r.Outside(src)
+	if err != nil {
+		return "", err
+	}
+	for cur := path.Dir(real); ; cur = path.Dir(cur) {
+		st, err := r.fs.Stat(cur)
+		if err != nil {
+			return "", fmt.Errorf("%s cannot be checked", shown(cur))
+		}
+		if st.Mode&0o002 != 0 {
+			return "", fmt.Errorf("%s is writable by every user of this server, so what is below it cannot be trusted while it is copied", shown(cur))
+		}
+		if cur == "/" {
+			return real, nil
+		}
+	}
+}
+
 // Normalise is the freshly resolved form of a bind source that was recorded
 // earlier: its real path when it still exists, otherwise the cleaned path. It
 // never fails and never judges, so the overlap rule can still compare a source

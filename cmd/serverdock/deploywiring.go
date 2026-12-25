@@ -71,7 +71,7 @@ func loadInstallID(ctx context.Context, st *store.Store) (string, error) {
 //
 // databaseAccess is asked before a container made with raw sockets is started (plan 0043).
 //
-// folder judges a path an adoption would read (policy.BindRules.Outside); nil: no adopt_read.
+// folder judges a path an adoption would read (policy.BindRules.Copyable); nil: no adoption ops.
 //
 // bindCheck is the bind-source hook, asked once per create (policy.BindRules.Checker:
 // Docker's data root is read once, not once per mount); nil keeps bind mounts off.
@@ -85,6 +85,7 @@ func localOps(docker *dockerapi.Client, instance, data string, appIPv6, allowLoo
 		d.Tunnel = tunnel.New(docker, instance, data, log)
 		d.Guard = guard
 	}
+	d.AdoptFolder = folder
 	ops, err := agentops.Handlers(d)
 	if err != nil {
 		return nil, err

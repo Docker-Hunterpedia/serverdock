@@ -18,8 +18,10 @@ func TestThisServersAgentReadsForAnAdoption(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, has := ops[agent.OpAdoptRead]; has != (folder != nil) {
-			t.Errorf("adopt_read served: %v with a folder rule %v", has, folder != nil)
+		for _, op := range []string{agent.OpAdoptRead, agent.OpAdoptPolicy, agent.OpAdoptStop, agent.OpAdoptStart, agent.OpAdoptCopy, agent.OpAdoptFile} {
+			if _, has := ops[op]; has != (folder != nil) {
+				t.Errorf("%s served: %v with a folder rule %v", op, has, folder != nil)
+			}
 		}
 	}
 }
