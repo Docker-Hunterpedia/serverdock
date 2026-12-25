@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -524,5 +525,28 @@ func TestCopyTransfer(t *testing.T) {
 				t.Fatal("both apps run")
 			}
 		})
+	}
+}
+
+// The image clean-up, of this server and of every other, waits while a "service:" job is
+// queued or running. A move's and a copy's job is one from the start to its end, so no
+// image of either app is removed while it is built, pulled or read.
+func TestCopyJobPausesTheImageCleanup(t *testing.T) {
+	ctx := context.Background()
+	m := newMoveRig(t)
+	out, err := m.copyIt(adminActor(), theCopy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"queued", "running"} {
+		mustExec(t, m.st, `UPDATE jobs SET state = '`+state+`' WHERE id = `+strconv.FormatInt(out.Job, 10))
+		var n int
+		if err := m.st.R.QueryRow(`SELECT count(*) FROM jobs j JOIN app_moves a ON a.job_id = j.id
+			WHERE j.id = ? AND j.lock_key = 'service:' || a.to_service_id`, out.Job).Scan(&n); err != nil || n != 1 {
+			t.Fatal("the job does not hold the new app's lock", n, err)
+		}
+		if busy, err := busyJobs(ctx, m.st.R); err != nil || busy != 1 {
+			t.Fatal(state, "the clean-up does not wait", busy, err)
+		}
 	}
 }
