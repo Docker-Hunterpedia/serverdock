@@ -13859,6 +13859,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -14427,6 +14429,8 @@ export interface components {
             memory_mb?: number;
             /** @description not_available for a service on another server: CPU and memory are not read from it yet */
             metrics?: string;
+            /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+            move_left?: string;
             name: string;
             needs_attention?: string;
             /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -14822,6 +14826,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -15351,6 +15357,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -15870,6 +15878,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -16354,6 +16364,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -16799,6 +16811,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -17313,6 +17327,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -17742,6 +17758,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -18214,6 +18232,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -18667,6 +18687,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -19094,6 +19116,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -19523,6 +19547,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -19960,6 +19986,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -20430,6 +20458,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */

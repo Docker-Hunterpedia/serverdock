@@ -384,6 +384,7 @@
 	{/if}
 	{#if folder}<p class="hint" data-testid="folder-reason">{FOLDER_REASON}</p>{/if}
 	{#if moved}<p class="banner" data-testid="moved"><StatusIcon name="info" /> This app was moved to another server. It does not run here, so it cannot be deployed or restarted here. Its data is still kept on this server.</p>{/if}
+	{#if svc?.move_left}<p class="banner" data-testid="move-left"><StatusIcon name="info" /> This app is {svc.move_left}.</p>{/if}
 	{#if svc && !live && !ctx.noStart}<p id="no-live" class="hint">{svc.static ? 'Redeploy needs' : 'Redeploy and Restart need'} a live version. {noLive}</p>{/if}
 
 	<Alerts error={ctx.error} links={ctx.links} status={ctx.status} bind:this={alerts} />

@@ -155,3 +155,13 @@ test('a switched move says how long the app was down and what the old server kee
 	await expect(card.getByRole('link')).toHaveCount(0);
 	await noSideways(page);
 });
+
+test('an app a failed move left behind says so and offers no deploy', async ({ page, server, admin }) => {
+	await mockServiceDetail(page, serviceFixture({ project: 'shop-2', name: 'api', active_deploy: null, move_left: 'from a move that failed, will be removed when web-1 is back' }));
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop-2/api`);
+	await expect(page.getByTestId('move-left')).toContainText('This app is from a move that failed, will be removed when web-1 is back.');
+	await expect(page.getByRole('button', { name: /^(Deploy|Redeploy|Restart)$/ })).toHaveCount(0);
+	await noSideways(page);
+	await expectNoAxeViolations(page, 'left by a failed move');
+});

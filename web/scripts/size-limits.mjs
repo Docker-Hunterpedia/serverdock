@@ -263,7 +263,10 @@ export const JS_TRACKS = {
 	composeChanges: 3_400,
 	// The tracks of 45-C4 and 45-F were measured apart; in one build they take 0.5 KB more than their sum. Then the C4 reviews
 	// (where a build was made, the build a queued one waits for, a revoked builder): +0.5 KB (544.9 -> 545.4 KB).
-	merged0045: 1_100
+	merged0045: 1_100,
+	// Plan 0046 F (own certificates, the restore hold, Docker of a connected server, moving an app): measured +8,400 B for 46-F
+	// (545.8 -> 554.2 KB) and +8,200 B for the move pages (F3), lazy route chunks. BUDGET is raised where the tracks are added up.
+	serversAndMoves: 16_600
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
