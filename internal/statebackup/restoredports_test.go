@@ -60,6 +60,14 @@ func TestRestoreClosesClaimedTemplateApps(t *testing.T) {
 	stack("public", "template", "claimed")
 	behind := stack("behind", "template", "claimed")
 	stack("generated", "template", nil)
+	// A public port and no domain is in public too.
+	ported := stack("ported", "template", "claimed")
+	if _, err := st.W.Exec(`DELETE FROM domains WHERE service_id = ?`, ported); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.W.Exec(`UPDATE services SET public_port = 3999 WHERE id = ?`, ported); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.W.Exec(`INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (?, 'owner', 'h', 1, 1)`, behind); err != nil {
 		t.Fatal(err)
 	}
@@ -74,13 +82,13 @@ func TestRestoreClosesClaimedTemplateApps(t *testing.T) {
 	if err := after.R.QueryRow(`SELECT group_concat(p.name) FROM services s JOIN projects p ON p.id = s.project_id WHERE s.maintenance = 1`).Scan(&got); err != nil {
 		t.Fatal(err)
 	}
-	if got != "public" {
+	if got != "public,ported" {
 		t.Errorf("in maintenance: %q", got)
 	}
 	if err := after.R.QueryRow(`SELECT group_concat(p.name || ':' || ifnull(c.account, '-')) FROM (SELECT * FROM compose_stacks ORDER BY project_id) c JOIN projects p ON p.id = c.project_id`).Scan(&got); err != nil {
 		t.Fatal(err)
 	}
-	if got != "public:unclaimed,behind:claimed,generated:-" {
+	if got != "public:unclaimed,behind:unclaimed,generated:-,ported:unclaimed" {
 		t.Errorf("accounts: %q", got)
 	}
 }

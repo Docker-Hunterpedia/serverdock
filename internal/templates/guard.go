@@ -140,8 +140,14 @@ func (d Deps) otherVolumes(ctx context.Context, project, service string, want []
 		return false, err
 	}
 	// A volume that goes away or changes; one more, as a template update adds it, takes
-	// nothing away.
-	return slices.ContainsFunc(now, func(v string) bool { return !slices.Contains(want, v) }), nil
+	// nothing away, unless it is mounted inside one that is there and hides what it holds.
+	target := func(v string) string { return v[strings.LastIndex(v, ":")+1:] }
+	hides := func(w string) bool {
+		return !slices.Contains(now, w) && slices.ContainsFunc(now, func(v string) bool {
+			return strings.HasPrefix(target(w), strings.TrimSuffix(target(v), "/")+"/")
+		})
+	}
+	return slices.ContainsFunc(now, func(v string) bool { return !slices.Contains(want, v) }) || slices.ContainsFunc(want, hides), nil
 }
 
 // emptied handles other volumes for a claimed app whose first account the first visitor

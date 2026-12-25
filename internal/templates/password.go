@@ -194,8 +194,19 @@ func Restoring(d Deps) (replacing func(context.Context, int64) error, restored f
 			return err
 		}
 		t, account, err := d.recipeOf(ctx, project)
-		if err != nil || t == nil || account != "claimed" {
+		if err != nil || t == nil {
 			return err
+		}
+		// An address added while the job waited, after a step that was just finishing.
+		open, err := d.openAt(ctx, project, false)
+		if err != nil {
+			return err
+		}
+		if open != "" {
+			return actions.Conflict("the data that comes can have the published password of %s: remove the project's domain and ports first (now: %s)", t.Name, open)
+		}
+		if account != "claimed" {
+			return nil
 		}
 		return d.setAccount(ctx, project, "claimed", "unclaimed")
 	}

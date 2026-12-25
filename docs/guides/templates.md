@@ -30,7 +30,7 @@ A copy of a project starts over: sign-up is open in it again and nothing is clai
 
 **Restores.** An older copy of a volume or a database can bring back an app that has no account yet. After a restore, check that sign-up is closed and your account is there. For Umami, a restore is refused while the project has a domain or a port; ServerDock changes the password again afterwards, and after every deploy. Other volumes (the service's Volumes card) can start an app over: ServerDock asks for a site login first and for the account to be claimed again.
 
-After a **restore of the whole server** the volumes are not there. Apps from templates that had a domain without a site login are in maintenance and count as not claimed: add a site login, deploy, end maintenance, check your account, claim it, remove the login.
+After a **restore of the whole server** the volumes are not there. Every app from a template whose first account was claimed counts as not claimed again, and those with a domain or a public port and no site login are in maintenance. For each: add a site login, deploy, end maintenance, check your account, claim it, remove the login.
 
 Applying a Compose file of your own to a template's project (`compose.deploy`) makes it an ordinary stack: none of these protections apply to it any more.
 
