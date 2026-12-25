@@ -67,7 +67,17 @@ func TestRemoteApplyUploadedNames(t *testing.T) {
 	if refused(`{"uploaded":["mine.example.com"]}`) {
 		t.Error("its own certificate's name was refused")
 	}
-	if !refused(`{"uploaded":["mine.example.com","theirs.example.com"]}`) {
-		t.Error("a name it holds no certificate for was taken")
+	// One it holds none for does not stop the list: it becomes a block row and is reported.
+	a := ApplyArgs{Uploaded: []string{"mine.example.com", "lost.example.com"},
+		Domains: []DomainSpec{{Host: "mine.example.com"}, {Host: "lost.example.com", Upstream: "10.200.0.2:80"}}}
+	gone := h.withoutCert(&a)
+	if !slices.Equal(gone, []string{"lost.example.com"}) || !slices.Equal(a.Uploaded, []string{"mine.example.com"}) ||
+		a.Domains[1] != (DomainSpec{Host: "lost.example.com", Block: true}) || a.Domains[0].Block {
+		t.Errorf("%v %+v", gone, a)
+	}
+	// A server that can hold none takes no uploaded name at all.
+	h.SiteCerts = nil
+	if !refused(`{"uploaded":["mine.example.com"]}`) {
+		t.Error("a server with no certificates of its own took an uploaded name")
 	}
 }

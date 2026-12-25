@@ -974,6 +974,8 @@ type DomainStatus struct {
 	IgnoredEvents int64
 	Applied       map[string]bool
 	Paused        map[string]bool
+	// Uploaded are the uploaded names of the committed part.
+	Uploaded map[string]bool
 	// Attention lists problems of the upload map the control plane could not fix.
 	Attention []string
 }
@@ -990,6 +992,7 @@ func (r *Routes) DomainStatus() DomainStatus {
 	for k := range d.applied {
 		out.Applied[k] = true
 	}
+	out.Uploaded = maps.Clone(d.committedUploaded)
 	for k := range d.appliedPaused {
 		out.Paused[k] = true
 	}
@@ -1069,6 +1072,19 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	r.statusMu.Lock()
 	r.failed = failed
 	r.statusMu.Unlock()
+	if r.server != "" && len(res.NoCert) > 0 { // plan 0046 D: it holds no certificate for these
+		// Only names this list sent as uploaded: an agent names nothing else.
+		for _, name := range res.NoCert {
+			i := slices.Index(part.uploaded, name)
+			if i < 0 {
+				continue
+			}
+			part.uploaded = slices.Delete(slices.Clone(part.uploaded), i, i+1)
+			if err := d.cfg.Store.LoseSiteCert(context.WithoutCancel(ctx), r.server, name); err != nil {
+				r.log.Warn("a lost certificate could not be recorded", "name", name, "err", err.Error())
+			}
+		}
+	}
 	d.mu.Lock()
 	d.configErr = res.ConfigError
 	if res.ConfigError == "" {

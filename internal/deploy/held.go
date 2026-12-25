@@ -47,6 +47,9 @@ var heldRules = map[string]heldRef{
 	"domains.set_via":         heldDomain,
 	"domains.use_automatic":   heldDomain,
 	"domains.use_certificate": heldDomain,
+	// Plan 0046 D: they change which certificate the app's name is served with.
+	"certificates.site_request": heldDomain,
+	"certificates.site_install": heldDomain,
 
 	"services.promote": heldNone, // "from" and "to" are services
 
@@ -66,7 +69,7 @@ var heldRules = map[string]heldRef{
 	"backups.target_default": heldNone, "backups.target_probe_host": heldNone, "backups.target_remove": heldNone,
 	"backups.target_set": heldNone, "backups.target_test": heldNone,
 	"builds.upload_info": heldNone, "builds.clear_cache": heldNone, "builds.settings_set": heldNone, "builds.set_builders": heldNone,
-	"certificates.add": heldNone, "certificates.site_request": heldNone, "certificates.site_install": heldNone, "certificates.delete": heldNone, "certificates.replace": heldNone,
+	"certificates.add": heldNone, "certificates.delete": heldNone, "certificates.replace": heldNone,
 	"cf_analytics.zone_remove": heldNone, "cf_analytics.zone_set": heldNone,
 	"changes.approve": heldNone, "changes.reject": heldNone, // what is approved is asked here again
 	"cleanup.run": heldNone, "docker.prune": heldNone, "requests.prune": heldNone,

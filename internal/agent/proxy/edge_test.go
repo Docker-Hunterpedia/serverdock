@@ -40,14 +40,11 @@ func TestEdgeConfigGolden(t *testing.T) {
 
 func TestEdgeConfigValidation(t *testing.T) {
 	bad := map[string]func(*Config){
-		"same listen": func(c *Config) { c.Edge.HTTPSListen = c.Listen },
-		"bad https":   func(c *Config) { c.Edge.HTTPSListen = "nowhere" },
-		"panel":       func(c *Config) { c.Panel = &Panel{Listen: ":8443", CertFile: "/x.pem"} },
-		"app routes":  func(c *Config) { c.Apps = []AppRoute{{Port: 9000, Static: NotRunning()}} },
-		"upstream":    func(c *Config) { c.Upstream = "127.0.0.1:1" },
-		"uploaded": func(c *Config) {
-			c.TLS = TLSPart{Domains: []Domain{{Host: "a.example.com"}}, Uploaded: []string{"a.example.com"}}
-		},
+		"same listen":  func(c *Config) { c.Edge.HTTPSListen = c.Listen },
+		"bad https":    func(c *Config) { c.Edge.HTTPSListen = "nowhere" },
+		"panel":        func(c *Config) { c.Panel = &Panel{Listen: ":8443", CertFile: "/x.pem"} },
+		"app routes":   func(c *Config) { c.Apps = []AppRoute{{Port: 9000, Static: NotRunning()}} },
+		"upstream":     func(c *Config) { c.Upstream = "127.0.0.1:1" },
 		"panel domain": func(c *Config) { c.TLS = TLSPart{PanelDomain: "p.example.com"} },
 		"brace email": func(c *Config) {
 			c.TLS = TLSPart{ACME: ACME{Email: "{env.X}@example.com"}, Domains: []Domain{{Host: "a.example.com"}}}
@@ -165,5 +162,67 @@ func TestEdgeServesItsDomainsAndNothingElse(t *testing.T) {
 	resp, _ := s.plainDo(t, "GET", "app.example.com", "/.well-known/serverdock/probe/"+strings.Repeat("a", 32))
 	if resp.StatusCode != 308 {
 		t.Errorf("the probe path must be an ordinary path of the app: %d", resp.StatusCode)
+	}
+}
+
+// Plan 0046 D: the real edge proxy serves a certificate made on its server, across a
+// renewal and a restart without the panel.
+func TestEdgeServesACertificateOfThisServer(t *testing.T) {
+	data, ca := t.TempDir(), newSiteCA(t)
+	certs := openSites(t, data)
+	const host = "own.example.com"
+	install := func() {
+		t.Helper()
+		csr, err := certs.Request(host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := certs.Install(host, ca.sign(t, csr, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install()
+	s := edgeSite(t, TLSPart{})
+	part := s.domains(true, "app.example.com")
+	part.Domains = append(part.Domains, Domain{Host: host, Upstream: part.Domains[0].Upstream})
+	part.Uploaded = []string{host}
+	served := func() string {
+		t.Helper()
+		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", s.tlsAddr, &tls.Config{ServerName: host, InsecureSkipVerify: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		return conn.ConnectionState().PeerCertificates[0].SerialNumber.String()
+	}
+	s.apply(t, Desired{TLS: part})
+	first := served()
+	if want := servedSerial(host); first != want {
+		t.Fatalf("served %s, installed %s", first, want)
+	}
+	if resp, body := s.tlsDo(t, host, host, "/", nil); resp.StatusCode != 200 || body != "app:"+host {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	if resp, _ := s.tlsDo(t, "app.example.com", "app.example.com", "/", nil); resp.StatusCode != 200 {
+		t.Fatalf("the other app: %d", resp.StatusCode)
+	}
+	install() // a renewal needs no apply
+	second := served()
+	if second == first || second != servedSerial(host) {
+		t.Fatal("the renewed certificate is not served")
+	}
+	// The program starts again: the files are read, then the saved routes applied.
+	if err := s.ap.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	siteMap.Store(nil)
+	certs = openSites(t, data)
+	s.ap = NewApplier(s.cfg)
+	if err := s.ap.Start(); err != nil {
+		t.Fatal(err)
+	}
+	s.apply(t, Desired{TLS: part})
+	if served() != second {
+		t.Fatal("after a restart the certificate is not served")
 	}
 }

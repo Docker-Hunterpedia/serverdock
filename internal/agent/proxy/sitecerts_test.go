@@ -233,3 +233,34 @@ func TestSiteCertificateWildcardAndLimit(t *testing.T) {
 		}
 	}
 }
+
+// A kill during a write leaves a temporary file with a key; a request nobody signed leaves a
+// waiting one. Neither stays for good.
+func TestSiteCertificateLeftovers(t *testing.T) {
+	data := t.TempDir()
+	s := openSites(t, data)
+	for _, h := range []string{"old.example.com", "new.example.com"} {
+		if _, err := s.Request(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(data, "site-certs")
+	tmp := filepath.Join(dir, ".tmp-123")
+	if err := os.WriteFile(tmp, []byte("key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(dir, siteHash("old.example.com")+".next")
+	past := time.Now().Add(-91 * 24 * time.Hour)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+	openSites(t, data)
+	for _, gone := range []string{tmp, old} {
+		if _, err := os.Stat(gone); !errors.Is(err, fs.ErrNotExist) {
+			t.Error("kept:", filepath.Base(gone), err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, siteHash("new.example.com")+".next")); err != nil {
+		t.Error("a waiting key of today was dropped:", err)
+	}
+}
