@@ -75,10 +75,10 @@ func (r *Registry) Add(i Info, end func(Reason)) (remove func()) {
 	}
 }
 
-// EndFor ends the selected terminals. A nil Registry has none.
-func (r *Registry) EndFor(o Of, why Reason) {
+// EndFor ends the selected terminals and says how many there were. A nil Registry has none.
+func (r *Registry) EndFor(o Of, why Reason) int {
 	if r == nil {
-		return
+		return 0
 	}
 	var ends []func(Reason)
 	r.mu.Lock()
@@ -92,4 +92,5 @@ func (r *Registry) EndFor(o Of, why Reason) {
 	for _, end := range ends {
 		end(why)
 	}
+	return len(ends)
 }

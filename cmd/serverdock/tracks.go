@@ -51,6 +51,8 @@ type trackDeps struct {
 	Hub       *hub.Hub
 	Terminals *terminal.Registry
 	Alerts    *alerts.Engine
+	// LiveLogs knows the containers of the apps; it is made after the wiring.
+	LiveLogs func() *deploy.LiveLogs
 }
 
 // tracks are what server.go calls of the tracks: the data hooks of the deploy side and the

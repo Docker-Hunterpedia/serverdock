@@ -1,0 +1,856 @@
+package terminal_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/localops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
+	"github.com/Docker-Hunterpedia/serverdock/internal/terminal"
+)
+
+// The panel's side of the terminal (plan 0047 A3), through the real hub, agent protocol and
+// exec_tty handler; Docker is a fake whose shell echoes what it is given, and the browser is
+// a fake of the WebSocket.
+
+var (
+	container = strings.Repeat("c", 64)
+	execID    = strings.Repeat("e", 64)
+)
+
+// docker is the fake Docker: one running container of service 1.
+type docker struct {
+	mu      sync.Mutex
+	stopped bool
+	noShell bool
+	marker  int // the exit code of the marker script
+	marked  int // how often it ran
+	shell   *shell
+	sizes   []string
+}
+
+func (d *docker) ContainerInspect(context.Context, string) (dockerapi.ContainerInfo, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	info := dockerapi.ContainerInfo{ID: container, Labels: map[string]string{policy.LabelManaged: "1", policy.LabelInstance: "me", policy.LabelService: "1", policy.LabelDeploy: "1"}}
+	info.State.Running = !d.stopped
+	return info, nil
+}
+
+func (d *docker) ExecCreate(_ context.Context, _ string, argv, _ []string) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(argv) == 6 { // the marker script
+		d.marked++
+		return strings.Repeat("a", 64), nil
+	}
+	return strings.Repeat("b", 64), nil
+}
+
+func (d *docker) ExecStart(_ context.Context, id string, _, _ io.Writer) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if id[0] == 'a' {
+		return d.marker, nil
+	}
+	if d.noShell {
+		return 127, nil
+	}
+	return 0, nil
+}
+
+func (d *docker) ExecExitCode(context.Context, string) (int, error) { return 0, nil }
+func (d *docker) ExecCreateTTY(context.Context, string, []string, []string) (string, error) {
+	return execID, nil
+}
+
+func (d *docker) ExecAttachTTY(context.Context, string) (io.ReadWriteCloser, error) {
+	pr, pw := io.Pipe()
+	s := &shell{PipeReader: pr, out: pw, in: make(chan []byte, 64), closed: make(chan struct{})}
+	go s.run()
+	d.mu.Lock()
+	d.shell = s
+	d.mu.Unlock()
+	return s, nil
+}
+
+func (d *docker) ExecResize(_ context.Context, _ string, cols, rows int) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.sizes = append(d.sizes, string(agentops.TTYSize{Cols: cols, Rows: rows}.Payload()))
+	return nil
+}
+
+// shell echoes its input; "exit" ends it and "flood" makes it print without end.
+type shell struct {
+	*io.PipeReader
+	out    *io.PipeWriter
+	in     chan []byte
+	once   sync.Once
+	closed chan struct{}
+}
+
+func (s *shell) run() {
+	for {
+		select {
+		case p := <-s.in:
+			switch string(p) {
+			case "exit\r":
+				_ = s.out.Close()
+				return
+			case "flood\r":
+				chunk := bytes.Repeat([]byte("y"), 8<<10)
+				for {
+					if _, err := s.out.Write(chunk); err != nil {
+						return
+					}
+				}
+			}
+			if _, err := s.out.Write(p); err != nil {
+				return
+			}
+		case <-s.closed:
+			return
+		}
+	}
+}
+
+func (s *shell) Write(p []byte) (int, error) {
+	select {
+	case s.in <- bytes.Clone(p):
+		return len(p), nil
+	case <-s.closed:
+		return 0, io.ErrClosedPipe
+	}
+}
+
+func (s *shell) Close() error {
+	s.once.Do(func() { close(s.closed); _ = s.PipeReader.Close(); _ = s.out.Close() })
+	return nil
+}
+
+// browser is the fake WebSocket.
+type browser struct {
+	toServer, toPage chan []byte
+	gone             chan struct{}
+	once             sync.Once
+}
+
+func newBrowser() *browser {
+	return &browser{toServer: make(chan []byte, 64), toPage: make(chan []byte, 1024), gone: make(chan struct{})}
+}
+
+func (b *browser) Read(ctx context.Context) ([]byte, error) {
+	select {
+	case m := <-b.toServer:
+		return m, nil
+	case <-b.gone:
+		return nil, io.EOF
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (b *browser) Write(ctx context.Context, msg []byte) error {
+	select {
+	case <-b.gone:
+		return io.ErrClosedPipe
+	default:
+	}
+	select {
+	case b.toPage <- bytes.Clone(msg):
+		return nil
+	case <-b.gone:
+		return io.ErrClosedPipe
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (b *browser) Ping(context.Context) error { return nil }
+func (b *browser) Close()                     { b.once.Do(func() { close(b.gone) }) }
+
+func (b *browser) send(typ byte, p string) { b.toServer <- append([]byte{typ}, p...) }
+
+// sessions is what PeekSession answers.
+type sessions struct {
+	mu   sync.Mutex
+	role actions.Role
+	err  error
+}
+
+func (s *sessions) PeekSession(context.Context, string) (*auth.Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return nil, s.err
+	}
+	return &auth.Session{Role: s.role}, nil
+}
+
+func (s *sessions) set(role actions.Role, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.role, s.err = role, err
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+type rig struct {
+	t         *testing.T
+	st        *store.Store
+	dir       string
+	docker    *docker
+	sessions  *sessions
+	terms     *terminal.Terminals
+	reg       *terminal.Registry
+	actions   *actions.Registry
+	log       *lockedBuffer
+	killAgent context.CancelFunc
+	now       func() time.Time
+	ended     []agentops.ExecEndArgs
+	endResult bool
+}
+
+type ender struct{ r *rig }
+
+func (e ender) ExecEnd(_ context.Context, a agentops.ExecEndArgs) (agentops.ExecEndResult, error) {
+	e.r.ended = append(e.r.ended, a)
+	return agentops.ExecEndResult{Ended: e.r.endResult}, nil
+}
+
+type duplex struct{ h *hub.Hub }
+
+func (d duplex) CallDuplex(ctx context.Context, op string, args any, run func(io.Writer, *bufio.Reader, func() (json.RawMessage, error)) error) error {
+	s, ok := d.h.Get(hub.LocalID)
+	if !ok {
+		return errors.New("no agent")
+	}
+	return s.CallDuplex(ctx, op, args, run)
+}
+
+type noLogs struct{}
+
+func (noLogs) Logs(context.Context, string, int, io.Writer) error { return nil }
+
+func newRig(t *testing.T, change ...func(*terminal.Limits)) *rig {
+	t.Helper()
+	dir := t.TempDir()
+	r := &rig{t: t, dir: dir, st: storetest.OpenIn(t, dir), docker: &docker{}, sessions: &sessions{role: actions.RoleAdmin},
+		reg: &terminal.Registry{}, log: &lockedBuffer{}, now: time.Now}
+	for _, q := range []string{
+		`INSERT INTO users(id, username, password_hash, totp_confirmed_at, created_at) VALUES (1, 'ada', 'x', 1, 1), (2, 'ben', 'x', 1, 1), (3, 'cy', 'x', 1, 1)`,
+		`INSERT INTO projects(id, name, created_at) VALUES (1, 'shop', 'x')`,
+		`INSERT INTO services(id, project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+			VALUES (1, 1, 'web', 'i', 80, 'tcp', 1, 1, 'blue-green', 1, 1, 'x', 'x')`,
+	} {
+		if _, err := r.st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	quiet := slog.New(slog.NewTextHandler(r.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx, cancel := context.WithCancel(context.Background())
+	actx, akill := context.WithCancel(ctx)
+	r.killAgent = akill
+	h := hub.New(ctx, quiet)
+	a, b := net.Pipe()
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = h.Attach(ctx, hub.LocalID, a, 0) })
+	wg.Go(func() {
+		_ = agent.Serve(actx, b, agent.Config{Logs: noLogs{}, Mode: agent.ModeLocal, Ops: localops.Handlers(localops.Deps{Docker: r.docker, TTY: r.docker, Instance: "me"})}, 0, quiet)
+	})
+	t.Cleanup(func() { cancel(); wg.Wait() })
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if s, ok := h.Get(hub.LocalID); ok {
+			<-s.HelloDone()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no agent")
+		}
+	}
+	l := terminal.DefaultLimits()
+	for _, c := range change {
+		c(&l)
+	}
+	r.terms = terminal.New(terminal.Config{DB: r.st, Registry: r.reg, Agent: duplex{h}, Sessions: r.sessions, Ender: ender{r}, Log: quiet, Limits: l,
+		Now:    func() time.Time { return r.now() },
+		Target: func(context.Context, string, string) (int64, string, error) { return 1, container, nil }})
+	sink, err := audit.New(r.st, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.actions = actions.New(sink, quiet)
+	terminal.RegisterActions(r.actions, r.terms)
+	return r
+}
+
+func admin(user, session string) actions.Actor {
+	return actions.UserSessionActor(user, session, actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
+}
+
+func session(user int64, id string) *auth.Session {
+	return &auth.Session{PublicID: id, UserID: user, Role: actions.RoleAdmin}
+}
+
+func (r *rig) invoke(a actions.Actor, name, in string) (actions.Result, error) {
+	return r.actions.Invoke(context.Background(), a, name, json.RawMessage(in), actions.Options{})
+}
+
+func (r *rig) open(user, sess string) (string, error) {
+	res, err := r.invoke(admin(user, sess), "terminal.open", `{"service":"shop/web"}`)
+	if err != nil {
+		return "", err
+	}
+	return res.Out.(terminal.OpenOut).ID, nil
+}
+
+// row is "state reason may_still_run" of a terminal.
+func (r *rig) row(id string) (s string) {
+	r.t.Helper()
+	if err := r.st.R.QueryRow(`SELECT state || ' ' || ifnull(end_reason, '-') || ' ' || may_still_run FROM terminal_sessions WHERE public_id = ?`, id).Scan(&s); err != nil {
+		r.t.Fatal(err)
+	}
+	return s
+}
+
+// live is one attached terminal of user 1.
+type live struct {
+	r    *rig
+	id   string
+	b    *browser
+	done chan struct{}
+}
+
+func (r *rig) attach() *live {
+	r.t.Helper()
+	id, err := r.open("1", "sess-1")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	p, err := r.terms.Claim(context.Background(), id, session(1, "sess-1"))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	l := &live{r: r, id: id, b: newBrowser(), done: make(chan struct{})}
+	go func() {
+		defer close(l.done)
+		p.Run(context.Background(), l.b)
+	}()
+	return l
+}
+
+// next is the next message to the page of one of the types.
+func (l *live) next(types ...byte) (byte, []byte) {
+	l.r.t.Helper()
+	for {
+		select {
+		case m := <-l.b.toPage:
+			if bytes.IndexByte(types, m[0]) >= 0 {
+				return m[0], m[1:]
+			}
+		case <-time.After(10 * time.Second):
+			l.r.t.Fatalf("no message; the log: %s", l.r.log.b.String())
+		}
+	}
+}
+
+// echo types text and waits until the shell has printed it back.
+func (l *live) echo(text string) {
+	l.r.t.Helper()
+	l.b.send(agentops.TTYData, text)
+	got := ""
+	for !strings.Contains(got, text) {
+		_, p := l.next(agentops.TTYData)
+		got += string(p)
+	}
+}
+
+func (l *live) end() terminal.End {
+	l.r.t.Helper()
+	_, p := l.next(agentops.TTYEnd)
+	var e terminal.End
+	if err := json.Unmarshal(p, &e); err != nil {
+		l.r.t.Fatal(err)
+	}
+	select {
+	case <-l.done:
+	case <-time.After(10 * time.Second):
+		l.r.t.Fatal("the terminal did not return")
+	}
+	return e
+}
+
+func (l *live) wantEnd(why terminal.Reason, may bool) {
+	l.r.t.Helper()
+	e := l.end()
+	m := "0"
+	if may {
+		m = "1"
+	}
+	if e.Reason != why || e.MayStillRun != may || l.r.row(l.id) != "ended "+string(why)+" "+m {
+		l.r.t.Errorf("ended %+v, row %q; want %s", e, l.r.row(l.id), why)
+	}
+}
+
+func (d *docker) marks() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.marked
+}
+
+func TestTerminalTypingResizeAndClose(t *testing.T) {
+	r := newRig(t)
+	l := r.attach()
+	l.echo("ls\r")
+	l.b.send(agentops.TTYResize, string(agentops.TTYSize{Cols: 132, Rows: 43}.Payload()))
+	l.b.send(agentops.TTYResize, "junk")
+	l.echo("pwd\r")
+	var exec string
+	if err := r.st.R.QueryRow(`SELECT exec_id FROM terminal_sessions WHERE public_id = ?`, l.id).Scan(&exec); err != nil || exec != execID {
+		t.Error("the exec id is not recorded:", exec, err)
+	}
+	l.b.send(agentops.TTYEnd, "")
+	l.wantEnd(terminal.Closed, false)
+	if r.docker.marks() != 1 || len(r.docker.sizes) != 1 || len(r.ended) != 0 {
+		t.Errorf("markers %d, resizes %d, exec_end %d", r.docker.marks(), len(r.docker.sizes), len(r.ended))
+	}
+}
+
+// Every way a terminal ends, with what the row says and that the marker script ran.
+func TestEndReasons(t *testing.T) {
+	short := func(l *terminal.Limits) { l.Check = 20 * time.Millisecond }
+	for name, c := range map[string]struct {
+		limits func(*terminal.Limits)
+		do     func(r *rig, l *live)
+		why    terminal.Reason
+		may    bool
+	}{
+		"the shell exits": {do: func(_ *rig, l *live) { l.b.send(agentops.TTYData, "exit\r") }, why: terminal.Exited},
+		"the container stops": {do: func(r *rig, l *live) {
+			r.docker.mu.Lock()
+			r.docker.stopped = true
+			r.docker.mu.Unlock()
+			l.b.send(agentops.TTYData, "exit\r")
+		}, why: terminal.ContainerStopped},
+		"the browser goes":      {do: func(_ *rig, l *live) { l.b.Close() }, why: terminal.ConnectionLost},
+		"revoked":               {do: func(r *rig, _ *live) { r.reg.EndFor(terminal.Of{Session: "sess-1"}, terminal.SignedOut) }, why: terminal.SignedOut},
+		"the person removed":    {do: func(r *rig, _ *live) { r.reg.EndFor(terminal.Of{User: 1}, terminal.SignedOut) }, why: terminal.SignedOut},
+		"the app deleted":       {do: func(r *rig, _ *live) { r.reg.EndFor(terminal.Of{Service: 1}, terminal.ContainerStopped) }, why: terminal.ContainerStopped},
+		"the session ended":     {limits: short, do: func(r *rig, _ *live) { r.sessions.set(0, &auth.SessionError{Reason: "idle_expired"}) }, why: terminal.SignedOut},
+		"no longer an admin":    {limits: short, do: func(r *rig, _ *live) { r.sessions.set(actions.RoleMember, nil) }, why: terminal.SignedOut},
+		"an unreadable session": {limits: short, do: func(r *rig, _ *live) { r.sessions.set(0, errors.New("disk")) }, why: terminal.Failed},
+		"an admin ends it": {do: func(r *rig, l *live) {
+			if _, err := r.invoke(admin("2", "other"), "terminal.end", `{"id":"`+l.id+`"}`); err != nil {
+				r.t.Error(err)
+			}
+		}, why: terminal.EndedByAdmin},
+		"a process stays": {do: func(r *rig, l *live) {
+			r.docker.mu.Lock()
+			r.docker.marker = 5
+			r.docker.mu.Unlock()
+			l.b.send(agentops.TTYEnd, "")
+		}, why: terminal.Closed, may: true},
+		"too much at once":  {do: func(_ *rig, l *live) { l.b.send(99, "") }, why: terminal.Failed},
+		"nothing is typed":  {limits: func(l *terminal.Limits) { l.Idle = 300 * time.Millisecond }, do: func(*rig, *live) {}, why: terminal.Idle},
+		"the longest it is": {limits: func(l *terminal.Limits) { l.Max = 300 * time.Millisecond }, do: func(*rig, *live) {}, why: terminal.TimeLimit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var change []func(*terminal.Limits)
+			if c.limits != nil {
+				change = append(change, c.limits)
+			}
+			r := newRig(t, change...)
+			l := r.attach()
+			l.echo("a")
+			start := time.Now()
+			c.do(r, l)
+			if name == "the browser goes" { // nobody to tell
+				<-l.done
+				if got := r.row(l.id); got != "ended connection_lost 0" {
+					t.Error(got)
+				}
+			} else {
+				l.wantEnd(c.why, c.may)
+			}
+			want := 1
+			if name == "the container stops" { // a stopped container has no process left
+				want = 0
+			}
+			if r.docker.marks() != want {
+				t.Error("the marker script ran", r.docker.marks(), "times")
+			}
+			if d := time.Since(start); d > 2*time.Second {
+				t.Error("it took", d)
+			}
+		})
+	}
+}
+
+func TestImageWithoutShell(t *testing.T) {
+	r := newRig(t)
+	r.docker.noShell = true
+	l := r.attach()
+	e := l.end()
+	if e.Reason != terminal.Failed || e.Message != "This image has no shell" || e.MayStillRun || r.row(l.id) != "ended failed 0" || r.docker.marks() != 0 {
+		t.Errorf("%+v, row %q", e, r.row(l.id))
+	}
+}
+
+// The agent stops under a terminal: it ends the shell itself; the panel cannot know that, so
+// it asks once, and says "may still run" when that is not confirmed.
+func TestAgentStops(t *testing.T) {
+	for _, confirmed := range []bool{true, false} {
+		r := newRig(t)
+		r.endResult = confirmed
+		if !confirmed {
+			r.docker.marker = 4
+		}
+		l := r.attach()
+		l.echo("a")
+		r.killAgent()
+		l.wantEnd(terminal.ConnectionLost, !confirmed)
+		// The panel asks only when the stream broke before the agent could answer.
+		if len(r.ended) > 1 || len(r.ended) == 1 && (r.ended[0].ExecID != execID || r.ended[0].AgeSeconds < 1) {
+			t.Errorf("exec_end: %+v", r.ended)
+		}
+		for deadline := time.Now().Add(5 * time.Second); r.docker.marks() != 1; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the agent did not end the shell")
+			}
+		}
+	}
+}
+
+// The id works once, for the session that made it, within 30 seconds, for an admin.
+func TestClaim(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	id, err := r.open("1", "sess-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := session(1, "sess-1")
+	member.Role = actions.RoleMember
+	for name, s := range map[string]*auth.Session{"another session": session(1, "sess-2"), "another person": session(2, "sess-1"), "a member": member, "nobody": nil} {
+		if _, err := r.terms.Claim(ctx, id, s); !errors.Is(err, terminal.ErrGone) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := r.terms.Claim(ctx, id, session(1, "sess-1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.terms.Claim(ctx, id, session(1, "sess-1")); !errors.Is(err, terminal.ErrGone) {
+		t.Error("a second use:", err)
+	}
+	late, _ := r.open("1", "sess-1")
+	r.now = func() time.Time { return time.Now().Add(31 * time.Second) }
+	if _, err := r.terms.Claim(ctx, late, session(1, "sess-1")); !errors.Is(err, terminal.ErrGone) {
+		t.Error("after 31 seconds:", err)
+	}
+}
+
+// Access taken away between the claim and the start of the shell is not missed.
+func TestRevokedBeforeItRuns(t *testing.T) {
+	r := newRig(t)
+	id, _ := r.open("1", "sess-1")
+	p, err := r.terms.Claim(context.Background(), id, session(1, "sess-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.sessions.set(0, &auth.SessionError{Reason: "revoked"})
+	b := newBrowser()
+	p.Run(context.Background(), b)
+	if m := <-b.toPage; m[0] != agentops.TTYEnd || r.row(id) != "ended signed_out 0" || r.docker.shell != nil {
+		t.Errorf("row %q", r.row(id))
+	}
+}
+
+func TestOpenLimitsAndWhoMay(t *testing.T) {
+	r := newRig(t)
+	for i := range 2 {
+		if _, err := r.open("1", "s"); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	if _, err := r.open("1", "s"); err == nil || !strings.Contains(err.Error(), "for one person") {
+		t.Error("a third of one person:", err)
+	}
+	for range 2 {
+		if _, err := r.open("2", "s2"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := r.open("3", "s3"); err == nil || !strings.Contains(err.Error(), "at once") {
+		t.Error("a fifth:", err)
+	}
+	// Four that were never attached hold no place after 30 seconds.
+	r.now = func() time.Time { return time.Now().Add(31 * time.Second) }
+	if _, err := r.open("3", "s3"); err != nil {
+		t.Error("expired waiting rows block:", err)
+	}
+	var n int
+	if err := r.st.R.QueryRow(`SELECT count(*) FROM terminal_sessions WHERE end_reason = 'not_opened'`).Scan(&n); err != nil || n != 4 {
+		t.Error(n, err)
+	}
+	for who, a := range map[string]actions.Actor{
+		"a token":                     actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin),
+		"an AI client":                actions.MCPActor("t", actions.RoleAdmin),
+		"a member":                    actions.UserSessionActor("1", "s", actions.RoleMember, actions.ScopeWrite, time.Now().Add(time.Hour)),
+		"an admin without a new code": actions.UserSessionActor("1", "s", actions.RoleAdmin, actions.ScopeAdmin, time.Time{}),
+	} {
+		for _, name := range []string{"terminal.open", "terminal.list", "terminal.end"} {
+			if who == "an admin without a new code" && name != "terminal.open" {
+				continue
+			}
+			in := map[string]string{"terminal.open": `{"service":"shop/web"}`, "terminal.list": `{}`, "terminal.end": `{"id":"abcdefghijklmnopqrstuvwx"}`}[name]
+			if _, err := r.invoke(a, name, in); !errors.Is(err, actions.ErrDenied) {
+				t.Errorf("%s, %s: %v", who, name, err)
+			}
+		}
+	}
+	res, err := r.invoke(admin("1", "s"), "terminal.list", `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := res.Out.(terminal.ListOut).Terminals
+	if len(list) != 5 || list[0].User != "cy" || list[0].State != "waiting" || list[0].Target != "shop/web" || list[4].Reason != "not_opened" {
+		t.Errorf("%+v", list)
+	}
+}
+
+// A program that asks the terminal questions does not keep it open: an answer is no typing,
+// only the three answers are passed on, and the idle end is warned and comes.
+func TestAnswersAndIdle(t *testing.T) {
+	r := newRig(t, func(l *terminal.Limits) { l.Idle, l.IdleWarn = 600*time.Millisecond, 300*time.Millisecond })
+	l := r.attach()
+	for _, a := range []string{"\x1b[12;40R", "\x1b[0n", "\x1b[?1;2c"} {
+		l.b.send(agentops.TTYAnswer, a)
+		got := ""
+		for got != a {
+			_, p := l.next(agentops.TTYData)
+			got += string(p)
+		}
+	}
+	for _, bad := range []string{"rm -rf /\r", "\x1b[12;40R\r", "\x1b]52;c;aGk=\a", "\x1b[?" + strings.Repeat("1;", 20) + "c"} {
+		l.b.send(agentops.TTYAnswer, bad)
+	}
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case l.b.toServer <- append([]byte{agentops.TTYAnswer}, "\x1b[0n"...):
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+	}()
+	defer close(stop)
+	var warned bool
+	for {
+		typ, p := l.next(agentops.TTYData, agentops.TTYNotice, agentops.TTYEnd)
+		switch typ {
+		case agentops.TTYData:
+			if strings.ContainsAny(string(p), "\r\a") {
+				t.Errorf("passed on: %q", p)
+			}
+		case agentops.TTYNotice:
+			var n terminal.Notice
+			_ = json.Unmarshal(p, &n)
+			warned = warned || n.Warning == terminal.WarnIdle
+		case agentops.TTYEnd:
+			if !warned || r.row(l.id) != "ended idle 0" {
+				t.Errorf("warned %v, row %q", warned, r.row(l.id))
+			}
+			<-l.done
+			return
+		}
+	}
+}
+
+func TestLimitWarnings(t *testing.T) {
+	r := newRig(t, func(l *terminal.Limits) {
+		l.Max, l.MaxWarns = 900*time.Millisecond, [2]time.Duration{600 * time.Millisecond, 300 * time.Millisecond}
+	})
+	l := r.attach()
+	for i := range 2 {
+		_, p := l.next(agentops.TTYNotice)
+		var n terminal.Notice
+		if err := json.Unmarshal(p, &n); err != nil || n.Warning != terminal.WarnLimit {
+			t.Errorf("warning %d: %s", i, p)
+		}
+	}
+	l.wantEnd(terminal.TimeLimit, false)
+}
+
+// Output the page does not acknowledge stops at the window: the shell waits, nothing is
+// dropped, and an acknowledgement lets it go on.
+func TestOutputWaitsForTheBrowser(t *testing.T) {
+	r := newRig(t)
+	l := r.attach()
+	l.b.send(agentops.TTYData, "flood\r")
+	read := func() (total int) {
+		for {
+			select {
+			case m := <-l.b.toPage:
+				total += len(m) - 1
+			case <-time.After(500 * time.Millisecond):
+				return total
+			}
+		}
+	}
+	first := read()
+	if first > 256<<10 || first < 256<<10-agentops.TTYMaxPayload {
+		t.Fatalf("%d bytes without an acknowledgement", first)
+	}
+	l.b.send(agentops.TTYAck, string(binary.BigEndian.AppendUint32(nil, uint32(first))))
+	if again := read(); again < 256<<10-agentops.TTYMaxPayload || again > 256<<10 {
+		t.Errorf("%d bytes after it", again)
+	}
+	l.b.send(agentops.TTYEnd, "")
+	l.wantEnd(terminal.Closed, false)
+}
+
+// Neither what was typed nor what was shown is in the database, the audit log or the log.
+func TestNothingTypedIsKept(t *testing.T) {
+	const secret = "Sd47-typed-sentinel-9q"
+	r := newRig(t)
+	l := r.attach()
+	l.echo(secret + "\r")
+	l.b.send(agentops.TTYEnd, "")
+	l.wantEnd(terminal.Closed, false)
+	if _, err := r.st.W.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	_ = filepath.WalkDir(r.dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		seen++
+		if bytes.Contains(b, []byte(secret)) {
+			t.Error("kept in", path)
+		}
+		return nil
+	})
+	r.log.mu.Lock()
+	defer r.log.mu.Unlock()
+	if seen == 0 || strings.Contains(r.log.b.String(), secret) {
+		t.Error(seen, "files; the log:", r.log.b.String())
+	}
+}
+
+// Nothing of a terminal runs on after it: no goroutine, no timer.
+func TestNothingLeftRunning(t *testing.T) {
+	r := newRig(t)
+	warm := r.attach() // the first use starts what the connection needs once
+	warm.echo("a")
+	warm.b.send(agentops.TTYEnd, "")
+	warm.end()
+	time.Sleep(200 * time.Millisecond)
+	before := runtime.NumGoroutine()
+	for range 3 {
+		l := r.attach()
+		l.echo("a")
+		l.b.Close()
+		<-l.done
+	}
+	for deadline := time.Now().Add(10 * time.Second); runtime.NumGoroutine() > before; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			buf := make([]byte, 1<<20)
+			t.Fatalf("%d goroutines, %d before:\n%s", runtime.NumGoroutine(), before, buf[:runtime.Stack(buf, true)])
+		}
+	}
+}
+
+// At the start: what was left open is closed, and its shell ended.
+func TestSweep(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	old := time.Now().Add(-time.Hour).Unix()
+	add := func(id, state string, service any, exec string, may int) {
+		t.Helper()
+		var opened, ended, reason any
+		if state != "waiting" {
+			opened = old
+		}
+		if state == "ended" {
+			ended, reason = old, "connection_lost"
+		}
+		if _, err := r.st.W.Exec(`INSERT INTO terminal_sessions(public_id, kind, user_id, session_ref, service_id, target, container_id, exec_id, state, created_at, opened_at, ended_at, end_reason, may_still_run)
+			VALUES (?, 'container', 1, 's', ?, 'shop/web', ?, ?, ?, ?, ?, ?, ?, ?)`, id, service, container, exec, state, old, opened, ended, reason, may); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("aaaaaaaaaaaaaaaaaaaaaaaa", "open", 1, execID, 0)
+	add("bbbbbbbbbbbbbbbbbbbbbbbb", "waiting", 1, "", 0)
+	add("cccccccccccccccccccccccc", "ended", 1, "", 1)
+	add("dddddddddddddddddddddddd", "open", nil, execID, 0) // the app is gone
+	upTo, err := r.terms.LastID(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add("ffffffffffffffffffffffff", "open", 1, execID, 0) // made after the start
+	r.endResult = true
+	r.terms.Sweep(ctx, upTo)
+	for id, want := range map[string]string{
+		"aaaaaaaaaaaaaaaaaaaaaaaa": "ended panel_restarted 0",
+		"bbbbbbbbbbbbbbbbbbbbbbbb": "ended not_opened 0",
+		"cccccccccccccccccccccccc": "ended connection_lost 0",
+		"dddddddddddddddddddddddd": "ended panel_restarted 0",
+		"ffffffffffffffffffffffff": "open - 0",
+	} {
+		if got := r.row(id); got != want {
+			t.Errorf("%s: %q, want %q", id[:1], got, want)
+		}
+	}
+	if len(r.ended) != 2 || r.ended[0].AgeSeconds < 3500 || r.ended[0].ID[0] != 'a' || r.ended[1].ID[0] != 'c' || r.ended[1].ExecID != "" {
+		t.Errorf("exec_end: %+v", r.ended)
+	}
+	// Not confirmed: it stays, to be tried at the next start.
+	r.endResult = false
+	add("gggggggggggggggggggggggg", "open", 1, execID, 0)
+	upTo, _ = r.terms.LastID(ctx)
+	r.terms.Sweep(ctx, upTo)
+	if got := r.row("gggggggggggggggggggggggg"); got != "ended panel_restarted 1" {
+		t.Error(got)
+	}
+}

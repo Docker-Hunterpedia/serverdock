@@ -107,6 +107,8 @@ type ExecTTYResult struct {
 	Ended bool `json:"ended"`
 	// ContainerStopped: the container itself stopped or is gone.
 	ContainerStopped bool `json:"container_stopped"`
+	// Interrupted: the agent ended it (it stops, or the op's time is up), not the shell.
+	Interrupted bool `json:"interrupted,omitempty"`
 }
 
 // MsgNoShell is the message of the failed result of exec_tty in an image without a shell.

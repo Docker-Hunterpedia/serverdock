@@ -135,6 +135,7 @@ func (h *handlers) execTTY(ctx context.Context, raw json.RawMessage, o *agent.Ou
 	conn.Close()
 
 	var res agentops.ExecTTYResult
+	res.Interrupted = ctx.Err() != nil // the agent stops, or the op's time is up: the shell did not exit
 	res.Ended = end()
 	// Still on a context of its own: ctx may be cancelled.
 	ictx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ttyPeerWait)
