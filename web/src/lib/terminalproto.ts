@@ -109,5 +109,17 @@ export function guardQueries(term: Terminal, answer: (text: string) => void) {
 	for (const osc of [4, 10, 11, 12, 52]) p.registerOscHandler(osc, swallow);
 }
 
+/**
+ * Text that arrived by any way but a single key press (a paste, a drop, a phone keyboard's clipboard bar, dictation)
+ * without its control characters, tab and line breaks apart: one of them can end a bracketed paste early and another
+ * run the line, without anybody having pressed Enter.
+ */
+export const cleanText = (text: string) => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '');
+
+// What one key, or the mouse, sends: one character, ESC and one more (Alt), one of the sequences of the special keys, or
+// arrows in a row (a click with Alt moves the cursor so).
+export const isKeyPress = (data: string) =>
+	data.length === 1 || /^(?:\x1b[[O][ABCD])+$/.test(data) || /^\x1b(?:[\s\S]|\[[0-9;<>?]*[A-Za-z~]|O[0-9;]*[A-Za-z]|\[M[\s\S]{3})$/.test(data);
+
 /** Focus reports are not typing. */
 export const isFocusReport = (data: string) => data === '\x1b[I' || data === '\x1b[O';

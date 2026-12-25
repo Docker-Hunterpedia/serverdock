@@ -55,7 +55,8 @@
 	}
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="confirm-title-{uid}" aria-describedby="confirm-body-{uid}" oncancel={(e) => { e.preventDefault(); finish(false); }} onclose={() => finish(false)}>
+<!-- The close event comes later than close(): one that arrives after the dialog was opened again is not about it. -->
+<dialog bind:this={dialog} aria-labelledby="confirm-title-{uid}" aria-describedby="confirm-body-{uid}" oncancel={(e) => { e.preventDefault(); finish(false); }} onclose={() => !dialog?.open && finish(false)}>
 	<h2 id="confirm-title-{uid}" bind:this={heading} tabindex="-1">{spec.title}</h2>
 	<div id="confirm-body-{uid}">
 		{#each spec.lines as line, i (i)}<p>{line}</p>{/each}

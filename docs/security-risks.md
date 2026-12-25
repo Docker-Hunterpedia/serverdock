@@ -96,6 +96,14 @@ These are found in this review and not yet covered by plan 0002. Each has a seve
 - **Install and release trust (M7a, plan 0009 step 15):** a one-line `install.sh` run trusts the script from GitHub (verify-first avoids it; updates and repairs never run a new script); an install that never upgrades keeps trusting a retired key; a compromised maintainer workstation can sign what it builds (CI cannot); the build image is a trust root; a downgrade or install over `DATA` runs what the operator restored, and an older database removes newer apps' containers; Docker's apt repository stays root-trusted once installed; attestations are optional; IPv6-only hosts need a mirror; Try again on a name paused before any validation can wait up to 70 minutes (M4a Y4, QM7a-11).
 - **State archives and self-update (M7b, plan 0010, not reviewed):** archives stay on the server's disk; a stolen archive with a weak passphrase can be guessed offline (argon2id 64 MiB and a 12-character minimum slow it); during an update trial app domains wait until it passes; writes made in a failed trial are discarded (the rollback audit row records the window).
 
+## Accepted risks: the web terminal (plan 0047)
+
+- **A stolen session cookie (T1):** within 5 minutes after the owner entered a second-factor code, its holder can open a terminal in a container. The owner sees it in the list of terminals. Accepted: `services.run_command` already runs any program there and asks for less.
+- **A script injected into the panel (T3):** the CSP and the code asked at opening stand against it, but while a terminal is open such a script could type into it.
+- **A shell that outlives its session (T7):** the shell and what it started are found by a marker in their environment and their session, ended, and confirmed with Docker; otherwise the terminal says "may still run", and it is tried again at the next start. A process that cleared its environment and left the session is not found.
+- **A panel that is taken over (T11):** through the terminal it can do in containers what it can already do through Docker.
+- **xterm.js is pinned to an exact version** (`web/package.json`). Programs in a container can ask a terminal questions, and the page answers three and swallows the rest (`web/src/lib/terminalproto.ts`). A newer xterm.js may answer more: an update needs the comparison of every place where it sends data to the program with those handlers again.
+
 ## Open items from the Phase 0 review
 
 These were found in the systems/security review of plan 0001 (2026-11-20). The status is as of Phase 1 M1 ([plan 0002](plans/0002-phase-1-mvp-solo.md)). Rows 1–2 and 4–6 are closed in code, tests and the bench. Row 4 has a follow-up, **G1** (yamux ping flood), found in this review.

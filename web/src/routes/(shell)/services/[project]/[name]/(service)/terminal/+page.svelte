@@ -3,6 +3,7 @@
 	// The Tab key belongs to the shell, so Shift+F6 leaves it (WCAG 2.1.2), both ways. A lost connection is said; the
 	// page never opens another terminal by itself.
 	import { onDestroy, tick, untrack } from 'svelte';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
@@ -21,7 +22,10 @@
 	let target = $state('');
 	let error = $state('');
 	let announcement = $state('');
+	let alarm = $state('');
 	let warning = $state('');
+	let warningKind = '';
+	let ending = $state(false);
 	let left = $state('');
 	let ended = $state<{ text: string; unsure: boolean }>();
 	let screenReader = $state(remembered());
@@ -29,7 +33,8 @@
 	let box: HTMLDivElement | undefined = $state();
 	let toolbar: HTMLDivElement | undefined = $state();
 	let endHeading: HTMLHeadingElement | undefined = $state();
-	let confirmPaste: ConfirmDialog | undefined = $state();
+	let confirmDialog: ConfirmDialog | undefined = $state();
+	let openButton: HTMLButtonElement | undefined = $state();
 
 	let term: Terminal | undefined;
 	let socket: WebSocket | undefined;
@@ -37,6 +42,10 @@
 	let clock: ReturnType<typeof setInterval> | undefined;
 	let resize: ReturnType<typeof setTimeout> | undefined;
 	let gone = false;
+	let asking = false;
+	let leaving = false;
+	// Focus came by the keyboard (Tab or Shift+F6): only then is the way out said again.
+	let arrived = false;
 
 	function remembered() {
 		try {
@@ -49,18 +58,93 @@
 	const send = (msg: Uint8Array<ArrayBuffer>) => {
 		if (socket?.readyState === WebSocket.OPEN) socket.send(msg);
 	};
-	const type = (text: string) => proto.dataFrames(text).forEach(send);
+	function type(text: string) {
+		// Typing restarts the idle time, so that warning is over. The time limit's stays.
+		if (warningKind === 'idle') warning = warningKind = '';
+		proto.dataFrames(text).forEach(send);
+	}
 	const say = (text: string) => {
 		announcement = '';
 		void tick().then(() => (announcement = text));
 	};
+	// A time warning interrupts: busy output read by a screen reader must not hide it.
+	const sayNow = (text: string) => {
+		alarm = '';
+		void tick().then(() => (alarm = text));
+	};
+
+	// Set while xterm.js sends what this page itself gave it to paste.
+	let pasting = false;
+
+	/**
+	 * Everything that reaches the shell passes xterm.js's data event. A single key press goes as it is; anything else
+	 * is text from somewhere (a paste, a phone keyboard's clipboard bar, dictation) and is taken as such.
+	 */
+	function fromTerminal(data: string) {
+		if (proto.isFocusReport(data)) return;
+		if (pasting || proto.isKeyPress(data)) type(data);
+		else void take(data, type);
+	}
+
+	function paste(text: string) {
+		pasting = true;
+		term?.paste(text);
+		pasting = false;
+	}
+
+	/** The one way in for text: cleaned, and asked about first when it has a line break. */
+	async function take(raw: string, deliver: (text: string) => void) {
+		const text = proto.cleanText(raw);
+		if (!/[\r\n]/.test(text)) {
+			if (text) deliver(text);
+			return;
+		}
+		if (asking) return;
+		asking = true;
+		const all = text.replace(/(\r\n|\r|\n)$/, '').split(/\r\n|\r|\n/);
+		const shown = all.slice(0, 3).map((l) => (l.length > 80 ? `${l.slice(0, 80)}…` : l));
+		const ok = await confirmDialog?.ask({
+			title: all.length < 2 ? `Paste a line that runs at once into ${target}?` : `Paste ${all.length} lines into ${target}?`,
+			lines: ['The shell may run each line as it arrives. It begins:', ...shown.filter((l) => l.trim()), ...(all.length > 3 ? ['…'] : [])],
+			confirm: 'Paste'
+		});
+		asking = false;
+		if (ok && phase === 'open') deliver(text);
+		term?.focus();
+	}
+
+	// Paste, drop and input with a line break are taken before xterm.js sees them.
+	function guardText(node: HTMLElement) {
+		const taken = (e: Event, text: string) => {
+			e.preventDefault();
+			e.stopImmediatePropagation();
+			void take(text, paste);
+		};
+		const onPaste = (e: ClipboardEvent) => taken(e, e.clipboardData?.getData('text/plain') ?? '');
+		const onDrop = (e: DragEvent) => taken(e, e.dataTransfer?.getData('text/plain') ?? '');
+		const onInput = (e: InputEvent) => {
+			const text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
+			if (e.inputType !== 'insertCompositionText' && /[\r\n]/.test(text)) taken(e, text);
+		};
+		node.addEventListener('paste', onPaste, true);
+		node.addEventListener('drop', onDrop, true);
+		node.addEventListener('beforeinput', onInput, true);
+		return {
+			destroy() {
+				node.removeEventListener('paste', onPaste, true);
+				node.removeEventListener('drop', onDrop, true);
+				node.removeEventListener('beforeinput', onInput, true);
+			}
+		};
+	}
 
 	async function open() {
 		if (phase === 'opening' || phase === 'open') return;
 		release();
 		phase = 'opening';
 		error = '';
-		warning = '';
+		warning = warningKind = alarm = '';
+		ending = false;
 		ended = undefined;
 		const ref = ctx.ref;
 		const which = containers.length > 1 ? instance || containers[0].name : '';
@@ -76,21 +160,27 @@
 		} catch (e) {
 			if (gone) return;
 			phase = 'closed';
-			if (e instanceof Cancelled) return;
-			error = e instanceof ApiError ? e.message : 'The terminal could not be loaded. Reload the page and try again.';
+			if (!(e instanceof Cancelled)) error = e instanceof ApiError ? e.message : 'The terminal could not be loaded. Reload the page and try again.';
+			await tick();
+			openButton?.focus();
 		}
 	}
 
 	function attach(xterm: typeof import('../../../../../../../lib/terminal/xterm'), id: string, maxSeconds: number) {
-		const style = getComputedStyle(document.documentElement);
-		const colour = (name: string) => style.getPropertyValue(name).trim();
+		const theme = () => {
+			const style = getComputedStyle(document.documentElement);
+			const colour = (name: string) => style.getPropertyValue(name).trim();
+			return { background: colour('--surface'), foreground: colour('--text'), cursor: colour('--text'), selectionBackground: colour('--line') };
+		};
 		const t = new xterm.Terminal({
 			cursorBlink: !matchMedia('(prefers-reduced-motion: reduce)').matches,
 			minimumContrastRatio: matchMedia('(prefers-contrast: more)').matches ? 7 : 4.5,
 			screenReaderMode: screenReader,
 			fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
 			scrollback: 1000,
-			theme: { background: colour('--surface'), foreground: colour('--text'), cursor: colour('--text'), selectionBackground: colour('--line') },
+			// The size follows the page's text size.
+			fontSize: Math.round(parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.9375),
+			theme: theme(),
 			// Links that a program prints are text.
 			linkHandler: { activate: () => {} }
 		});
@@ -102,11 +192,23 @@
 		t.open(box!);
 		fit.fit();
 		t.textarea?.setAttribute('aria-describedby', 'terminal-keys');
-		t.textarea?.addEventListener('focus', () => say('In the terminal. Shift+F6 leaves it.'));
-		t.attachCustomKeyEventHandler((e) => !(e.key === 'F6' && e.shiftKey));
-		t.onData((data) => {
-			if (!proto.isFocusReport(data)) type(data);
+		t.textarea?.setAttribute('aria-label', `Terminal input, ${target}`);
+		t.textarea?.addEventListener('focus', () => {
+			if (arrived) say('In the terminal. Shift+F6 leaves it.');
+			arrived = false;
 		});
+		// The theme can change while the terminal is open, by the switch or by the system.
+		const recolour = () => (t.options.theme = theme());
+		const switched = new MutationObserver(recolour);
+		switched.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+		const system = matchMedia('(prefers-color-scheme: dark)');
+		system.addEventListener('change', recolour);
+		unwatch = () => {
+			switched.disconnect();
+			system.removeEventListener('change', recolour);
+		};
+		t.attachCustomKeyEventHandler((e) => !(e.key === 'F6' && e.shiftKey));
+		t.onData(fromTerminal);
 		t.onResize(({ cols, rows }) => {
 			clearTimeout(resize);
 			resize = setTimeout(() => send(proto.sizeFrame(cols, rows)), 200);
@@ -124,8 +226,11 @@
 		const decoder = new TextDecoder();
 		s.onopen = () => {
 			send(proto.sizeFrame(t.cols, t.rows));
-			say(`Terminal open in ${target}. Shift+F6 moves between the terminal and its buttons.`);
+			if (ending) return send(proto.frame(proto.END));
+			// Focus first, then the one message with the target and the way out.
+			arrived = false;
 			t.focus();
+			say(`Terminal open in ${target}. Shift+F6 moves between the terminal and its buttons.`);
 		};
 		s.onmessage = (m) => {
 			if (s !== socket) return;
@@ -141,8 +246,11 @@
 					}
 				});
 			} else if (msg[0] === proto.NOTICE) {
-				warning = proto.noticeText(JSON.parse(decoder.decode(payload)) as proto.Notice);
-				say(warning);
+				const n = JSON.parse(decoder.decode(payload)) as proto.Notice;
+				warningKind = n.warning;
+				warning = proto.noticeText(n);
+				if (n.warning === 'input_dropped') say(warning);
+				else sayNow(warning);
 			} else if (msg[0] === proto.END) {
 				end = JSON.parse(decoder.decode(payload)) as proto.End;
 				void finished(end);
@@ -171,7 +279,10 @@
 		endHeading?.focus();
 	}
 
+	let unwatch = () => {};
+
 	function release() {
+		unwatch();
 		clearInterval(clock);
 		clearTimeout(resize);
 		observer?.disconnect();
@@ -215,6 +326,38 @@
 		}
 	}
 
+	function endNow() {
+		ending = true;
+		send(proto.frame(proto.END));
+	}
+
+	async function endTerminal() {
+		if (ending) return;
+		const ok = await confirmDialog?.ask({
+			title: `End the terminal in ${target}?`,
+			lines: ['The shell stops, and so do the programs you started from it, also those in the background.'],
+			confirm: 'End terminal',
+			danger: true
+		});
+		if (ok && phase === 'open') endNow();
+	}
+
+	// Another page of the panel ends the terminal: ask first. Leaving the panel is asked by the browser.
+	beforeNavigate((nav) => {
+		if (phase !== 'open' || leaving || nav.to?.url.pathname.startsWith('/signed-out')) return;
+		const to = nav.to?.url;
+		nav.cancel();
+		if (nav.willUnload || !to) return;
+		void confirmDialog
+			?.ask({ title: `Leave and end the terminal in ${target}?`, lines: ['The terminal ends when you leave this page.'], confirm: 'Leave', danger: true })
+			.then(async (ok) => {
+				if (!ok) return;
+				leaving = true;
+				await goto(to);
+				leaving = false;
+			});
+	});
+
 	function key(sequence: string) {
 		type(sequence);
 		term?.focus();
@@ -223,36 +366,23 @@
 	const arrow = (letter: string) => key(`${ESC}${term?.modes.applicationCursorKeysMode ? 'O' : '['}${letter}`);
 
 	function leaveOrEnter(e: KeyboardEvent) {
-		if (e.key !== 'F6' || !e.shiftKey || phase !== 'open') return;
+		if (phase !== 'open') return;
+		const inside = box?.contains(document.activeElement);
+		if (e.key === 'Tab' && !inside) arrived = true;
+		if (e.key !== 'F6' || !e.shiftKey) return;
 		e.preventDefault();
-		if (box?.contains(document.activeElement)) toolbar?.querySelector('button')?.focus();
-		else term?.focus();
-	}
-
-	// A paste of several lines runs them: ask first. This listener runs before xterm's own.
-	function guardPaste(node: HTMLElement) {
-		const paste = async (e: ClipboardEvent) => {
-			const text = e.clipboardData?.getData('text/plain') ?? '';
-			const lines = text.replace(/(\r?\n|\r)$/, '').split(/\r?\n|\r/).length;
-			if (lines < 2 && !/[\r\n]$/.test(text)) return;
-			e.preventDefault();
-			e.stopImmediatePropagation();
-			const ok = await confirmPaste?.ask({
-				title: lines < 2 ? 'Paste a line that runs at once?' : `Paste ${lines} lines?`,
-				lines: ['The shell may run each line as it arrives.'],
-				confirm: 'Paste'
-			});
-			if (ok) term?.paste(text);
+		if (inside) toolbar?.querySelector('button')?.focus();
+		else {
+			arrived = true;
 			term?.focus();
-		};
-		node.addEventListener('paste', paste, true);
-		return { destroy: () => node.removeEventListener('paste', paste, true) };
+		}
 	}
 </script>
 
-<svelte:window onkeydown={leaveOrEnter} />
-<ConfirmDialog bind:this={confirmPaste} />
+<svelte:window onkeydown={leaveOrEnter} onkeyup={(e) => e.key === 'Tab' && (arrived = false)} />
+<ConfirmDialog bind:this={confirmDialog} />
 <p class="sr" role="status">{announcement}</p>
+<p class="sr" role="alert">{alarm}</p>
 
 <Card id="terminal" title="Terminal" subpage testid="terminal">
 	{#if ctx.service?.server && ctx.service.server !== 'local'}
@@ -262,7 +392,7 @@
 	{:else}
 		{#if error}<p class="txt" role="alert"><StatusIcon name="error" /> {error}</p>{/if}
 		{#if phase === 'closed' || phase === 'opening'}
-			<p class="txt">A shell inside the app's container, with the app's own user. ServerDock records that you opened this terminal, not what you type. The shell uses the app's own memory limit. Programs you start in the background end with it.</p>
+			<p class="txt">A shell inside the app's container, with the app's own user. ServerDock records that you opened this terminal, not what you type. The shell uses the app's own memory limit. Programs you start in the background end with it. It ends after 15 minutes without typing, and after 1 hour at the latest.</p>
 			{#if containers.length > 1}
 				<p class="pick">
 					<label for="terminal-instance">Container</label>
@@ -272,11 +402,11 @@
 					</select>
 				</p>
 			{/if}
-			<div class="acts"><button type="button" class="primary" onclick={open} aria-disabled={phase === 'opening' ? 'true' : undefined}>{phase === 'opening' ? 'Opening…' : 'Open terminal'}</button></div>
+			<div class="acts"><button type="button" class="primary" bind:this={openButton} onclick={open} aria-disabled={phase === 'opening' ? 'true' : undefined}>{phase === 'opening' ? 'Opening…' : 'Open terminal'}</button></div>
 		{:else if phase === 'open'}
 			<p class="txt" id="terminal-keys">Tab goes to the shell. Press Shift+F6 to move between the terminal and these buttons.</p>
 			<div class="acts keys" role="group" aria-label="Terminal keys" bind:this={toolbar}>
-				<button type="button" aria-pressed={screenReader} onclick={toggleScreenReader}>Easier for screen readers</button>
+				<button type="button" class="reader" aria-pressed={screenReader} onclick={toggleScreenReader}>{#if screenReader}<span aria-hidden="true">✓</span>{' '}{/if}Easier for screen readers</button>
 				<button type="button" onclick={() => key(ESC)}>Esc</button>
 				<button type="button" onclick={() => key('\t')}>Tab</button>
 				<button type="button" onclick={() => key('\x03')}>Ctrl-C</button>
@@ -284,14 +414,14 @@
 				<button type="button" onclick={() => arrow('A')} aria-label="Up arrow">↑</button>
 				<button type="button" onclick={() => arrow('B')} aria-label="Down arrow">↓</button>
 				<button type="button" onclick={() => arrow('C')} aria-label="Right arrow">→</button>
-				<button type="button" onclick={() => send(proto.frame(proto.END))}>End</button>
+				<button type="button" class="end" onclick={endTerminal} aria-disabled={ending ? 'true' : undefined}>{ending ? 'Ending…' : 'End terminal'}</button>
 			</div>
 			<p class="note">{left}</p>
 			{#if warning}<p class="txt" data-testid="terminal-warning"><StatusIcon name="warn" /> {warning}</p>{/if}
 			<a class="skip" href="#after-terminal">Skip the terminal</a>
 			<figure class="frame">
 				<figcaption>{target}</figcaption>
-				<div class="screen" data-testid="terminal-screen" bind:this={box} use:guardPaste></div>
+				<div class="screen" data-testid="terminal-screen" bind:this={box} use:guardText></div>
 			</figure>
 			<span id="after-terminal" tabindex="-1"></span>
 		{:else if ended}
@@ -310,6 +440,17 @@
 	}
 	.keys {
 		flex-wrap: wrap;
+	}
+	.reader[aria-pressed='true'] {
+		border: 2px solid var(--text);
+		font-weight: 700;
+	}
+	.end {
+		margin-inline-start: auto;
+	}
+	.frame:focus-within {
+		outline: var(--focus-width) solid var(--focus);
+		outline-offset: 2px;
 	}
 	.skip {
 		display: inline-block;
