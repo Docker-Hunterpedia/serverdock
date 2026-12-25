@@ -366,7 +366,8 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 	const grace = 20
 	r.admin.reauth()
 	r.admin.must("services.update", map[string]any{"service": ref, "stop_grace_s": grace})
-	r.admin.must("services.redeploy", map[string]any{"service": ref})
+	// deploy, not redeploy: a redeploy keeps the live version's settings, the old grace too.
+	r.admin.must("services.deploy", map[string]any{"service": ref})
 	r.waitSucceeded(ref, 5, 3*time.Minute)
 	serves(time.Minute)
 	cutStop := copyNow("stop")
