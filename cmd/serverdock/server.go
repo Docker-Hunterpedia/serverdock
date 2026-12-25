@@ -1004,6 +1004,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	authStore.OnRevoked(func(r auth.Revoked) {
 		terminals.EndFor(terminal.Of{Session: r.Session, User: r.User, ExceptSession: r.Except}, terminal.SignedOut)
 	})
+	routes.SessionsEnded = func(keep string) {
+		terminals.EndFor(terminal.Of{All: true, ExceptSession: keep}, terminal.SignedOut)
+	}
 	tr.wire(trackDeps{DB: st, Box: box, Ops: opsClient, Jobs: sched, Reg: reg, Instance: installID, Log: log, S3Dial: s3Dial, Dirs: dirs, Refresh: authStore,
 		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) },
 		Runner:      func() *deploy.Runner { return runner }, Locks: func() *deploy.ServiceLocks { return trackLocks },

@@ -34,3 +34,20 @@ func TestEndFor(t *testing.T) {
 	var none *Registry
 	none.EndFor(Of{User: 1}, SignedOut)
 }
+
+// The panel leaving a name ends everybody's but the one session that stays.
+func TestEndForAll(t *testing.T) {
+	var r Registry
+	var ended []string
+	for _, id := range []string{"a", "b"} {
+		r.Add(Info{ID: id, Session: "s-" + id, User: 1}, func(Reason) { ended = append(ended, id) })
+	}
+	r.EndFor(Of{All: true, ExceptSession: "s-a"}, SignedOut)
+	if len(ended) != 1 || ended[0] != "b" {
+		t.Error(ended)
+	}
+	r.EndFor(Of{All: true}, SignedOut)
+	if len(ended) != 2 {
+		t.Error(ended)
+	}
+}

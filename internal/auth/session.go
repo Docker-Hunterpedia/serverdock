@@ -76,6 +76,8 @@ func (s *Store) createSession(ctx context.Context, tx *sql.Tx, userID int64, ipK
 		idHash, public, userID, t, t, sess.IdleExpiresAt.Unix(), sess.AbsExpiresAt.Unix(), sess.MFAFreshUntil.Unix(), sess.IPKey, sess.UserAgent, noticeJSON); err != nil {
 		return "", sess, err
 	}
+	// A session that goes here for being the 21st is told to nobody: what runs for it looks at
+	// its session again within 30 seconds (plan 0047).
 	// Keep the 20 most recently seen (oldest last_seen_at beyond 20 go).
 	if err := exec(`DELETE FROM sessions WHERE user_id = ? AND rowid NOT IN
 		(SELECT rowid FROM sessions WHERE user_id = ? ORDER BY last_seen_at DESC, rowid DESC LIMIT ?)`, userID, userID, MaxSessionsPerUser); err != nil {
@@ -338,6 +340,8 @@ type LoginInput struct {
 type LoginResult struct {
 	SessionSecret string
 	Session       Session
+	// replaced is the session this sign-in took the browser from; "" for none.
+	replaced string
 }
 
 // LoginError wraps ErrBadCode (or ErrPendingInvalid) with what the caller needs
@@ -463,6 +467,7 @@ func (s *Store) CompleteLogin(ctx context.Context, in LoginInput) (LoginResult, 
 		}
 		return LoginResult{}, &LoginError{Err: err, UserID: info.UserID, TriesLeft: info.TriesLeft}
 	}
+	s.replacedSession(out)
 	return out, nil
 }
 
@@ -470,7 +475,12 @@ func (s *Store) CompleteLogin(ctx context.Context, in LoginInput) (LoginResult, 
 // transaction: it revokes a presented old session, moves the failed-second-factor
 // notice into a NEW session, and remembers the IP as known.
 func (s *Store) finishLoginTx(ctx context.Context, tx *sql.Tx, userID int64, oldSession, ipKey, userAgent string, now int64) (LoginResult, error) {
+	replaced := ""
 	if oldSession != "" {
+		err := tx.QueryRowContext(ctx, `SELECT public_id FROM sessions WHERE id_hash = ?`, hashSecret(oldSession)).Scan(&replaced)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return LoginResult{}, err
+		}
 		// Somebody else's browser now: the person before gets no more messages on it.
 		if err := dropDevices(ctx, tx, `DELETE FROM push_subscriptions WHERE session_ref IN (SELECT public_id FROM sessions WHERE id_hash = ? AND user_id <> ?)`, hashSecret(oldSession), userID); err != nil {
 			return LoginResult{}, err
@@ -505,7 +515,7 @@ func (s *Store) finishLoginTx(ctx context.Context, tx *sql.Tx, userID int64, old
 		(SELECT ip_key FROM auth_known_ips WHERE user_id = ? ORDER BY last_ok_at DESC, rowid DESC LIMIT ?)`, userID, userID, maxKnownIPs); err != nil {
 		return LoginResult{}, err
 	}
-	return LoginResult{SessionSecret: secret, Session: sess}, nil
+	return LoginResult{SessionSecret: secret, Session: sess, replaced: replaced}, nil
 }
 
 // RecordSecondFactorFailure counts a wrong second factor after a correct

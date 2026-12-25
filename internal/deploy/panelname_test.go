@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +89,8 @@ func TestSessionsMadeWhileTheChangeFailedEndWhenItLoads(t *testing.T) {
 	for _, atBoot := range []bool{false, true} {
 		g := newDomRig(t)
 		ctx := context.Background()
+		var told []string // plan 0047: who is kept, each time sessions ended
+		g.routes.SessionsEnded = func(keep string) { told = append(told, keep) }
 		mustExec(t, g.st, `INSERT INTO users(id, username, password_hash, totp_confirmed_at, created_at) VALUES (1, 'ada', 'x', 1, 1)`)
 		signIn := func(public string) {
 			mustExec(t, g.st, `INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, reauth_failures, ip_key, user_agent)
@@ -126,6 +129,10 @@ func TestSessionsMadeWhileTheChangeFailedEndWhenItLoads(t *testing.T) {
 		}
 		if got := g.rowsOf(`SELECT count(*) FROM push_subscriptions WHERE session_ref = 'mine'`)*10 + g.rowsOf(`SELECT count(*) FROM push_subscriptions`); got != 11 {
 			t.Errorf("boot %v: subscriptions %d", atBoot, got)
+		}
+		// Once by the change itself and once when it loaded, both keeping the caller's.
+		if !slices.Equal(told, []string{"mine", "mine"}) {
+			t.Errorf("boot %v: told %q", atBoot, told)
 		}
 		signIn("after") // the mark is gone: a later apply ends nothing
 		if err := g.routes.RefreshNoRetry(ctx); err != nil || count("after") != 1 {

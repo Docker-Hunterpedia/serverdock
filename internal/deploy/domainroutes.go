@@ -538,8 +538,10 @@ func (r *Routes) BootPart(ctx context.Context) (proxy.TLSPart, bool, error) {
 	if r.dom == nil {
 		return proxy.TLSPart{}, false, nil
 	}
-	if err := endSessionsForDroppedHosts(ctx, r.db, r.dom.cfg.PanelHosts()); err != nil {
+	if ended, err := endSessionsForDroppedHosts(ctx, r.db, r.dom.cfg.PanelHosts()); err != nil {
 		r.log.Warn("the sessions of a removed --panel-host could not be ended", "err", err.Error())
+	} else if ended {
+		r.sessionsEnded("")
 	}
 	p, err := r.dom.build(ctx, r, true)
 	if err != nil {
@@ -600,9 +602,7 @@ func (r *Routes) BootLoaded(startErr error, reason string) {
 	d.committedUploaded = setOf(d.bootPart.uploaded)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := endLateSessions(ctx, r.db); err != nil {
-		r.log.Warn("the sessions of the old panel name could not be ended", "err", err.Error())
-	}
+	r.endLateSessions(ctx)
 }
 
 // BootBudget runs the restart budget over the names the base config would include,
@@ -1070,9 +1070,7 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	}
 	d.mu.Unlock()
 	if res.ConfigError == "" && r.server == "" { // the stored panel name is what the proxy has
-		if err := endLateSessions(context.WithoutCancel(ctx), r.db); err != nil {
-			r.log.Warn("the sessions of the old panel name could not be ended", "err", err.Error())
-		}
+		r.endLateSessions(context.WithoutCancel(ctx))
 	}
 	if len(failed) > 0 {
 		r.log.Warn("some app ports could not be opened", "ports", res.FailedPorts)

@@ -376,6 +376,7 @@ func (s *Store) PasskeyLogin(ctx context.Context, in PasskeyAssertion, rpID, ori
 	if err != nil {
 		return LoginResult{}, &PasskeyLoginError{Err: err, UserID: u.userID}
 	}
+	s.replacedSession(out)
 	return out, nil
 }
 

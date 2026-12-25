@@ -235,6 +235,9 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 			if err != nil {
 				return PanelDomainOut{}, err
 			}
+			if signedOut && d.Routes != nil {
+				d.Routes.sessionsEnded(keep)
+			}
 			out := PanelDomainOut{Changed: changed, Applied: applied, Notice: notice}
 			if changed && old != "" && d.DNS != nil && d.DNS.DB != nil {
 				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)

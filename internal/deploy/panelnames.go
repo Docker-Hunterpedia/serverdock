@@ -54,16 +54,16 @@ func setMetaTx(ctx context.Context, tx *sql.Tx, key, value string) error {
 // endLateSessions runs once the proxy has committed the stored panel name: the sessions made
 // while it may still have answered the old one end now. No time is compared (a clock that was
 // set back would hide them): all go but the one that was kept.
-func endLateSessions(ctx context.Context, db *store.Store) error {
+func endLateSessions(ctx context.Context, db *store.Store) (kept string, ended bool, err error) {
 	var keep string
-	err := db.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, metaPanelLeft).Scan(&keep)
+	err = db.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, metaPanelLeft).Scan(&keep)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return "", false, nil
 	}
 	if err != nil {
-		return err
+		return "", false, err
 	}
-	return db.WriteTx(ctx, func(tx *sql.Tx) error {
+	err = db.WriteTx(ctx, func(tx *sql.Tx) error {
 		keep, ok, err := metaTx(ctx, tx, metaPanelLeft)
 		if err != nil || !ok {
 			return err
@@ -71,14 +71,16 @@ func endLateSessions(ctx context.Context, db *store.Store) error {
 		if err := endSessionsTx(ctx, tx, keep); err != nil {
 			return err
 		}
+		kept, ended = keep, true
 		_, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, metaPanelLeft)
 		return err
 	})
+	return kept, ended && err == nil, err
 }
 
 // endSessionsForDroppedHosts is the same rule for a --panel-host that is gone since the last
 // start. An IP address is left out: no app can be given it.
-func endSessionsForDroppedHosts(ctx context.Context, db *store.Store, hosts []string) error {
+func endSessionsForDroppedHosts(ctx context.Context, db *store.Store, hosts []string) (ended bool, err error) {
 	var now []string
 	for _, h := range hosts {
 		k, ok := domains.NormaliseHost(h)
@@ -91,7 +93,7 @@ func endSessionsForDroppedHosts(ctx context.Context, db *store.Store, hosts []st
 		}
 	}
 	slices.Sort(now)
-	return db.WriteTx(ctx, func(tx *sql.Tx) error {
+	err = db.WriteTx(ctx, func(tx *sql.Tx) error {
 		before, _, err := metaTx(ctx, tx, metaPanelHosts)
 		if err != nil {
 			return err
@@ -105,9 +107,29 @@ func endSessionsForDroppedHosts(ctx context.Context, db *store.Store, hosts []st
 				if err := endSessionsTx(ctx, tx, ""); err != nil {
 					return err
 				}
+				ended = true
 				break
 			}
 		}
 		return setMetaTx(ctx, tx, metaPanelHosts, strings.Join(now, ","))
 	})
+	return ended && err == nil, err
+}
+
+// sessionsEnded tells what runs for a signed-in person (plan 0047: the terminals) that
+// every session but keep has ended. Called after the commit.
+func (r *Routes) sessionsEnded(keep string) {
+	if r.SessionsEnded != nil {
+		r.SessionsEnded(keep)
+	}
+}
+
+func (r *Routes) endLateSessions(ctx context.Context) {
+	keep, ended, err := endLateSessions(ctx, r.db)
+	if err != nil {
+		r.log.Warn("the sessions of the old panel name could not be ended", "err", err.Error())
+	}
+	if ended {
+		r.sessionsEnded(keep)
+	}
 }

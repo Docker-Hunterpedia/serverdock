@@ -27,6 +27,13 @@ func (s *Store) revoked(r Revoked) {
 	}
 }
 
+// replacedSession tells of the session a committed sign-in took the browser from.
+func (s *Store) replacedSession(r LoginResult) {
+	if r.replaced != "" {
+		s.revoked(Revoked{Session: r.replaced})
+	}
+}
+
 // The statements that delete subscriptions. A subscription belongs to the session that last
 // confirmed it.
 const (

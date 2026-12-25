@@ -377,6 +377,10 @@ type Routes struct {
 
 	ports portsState // plan 0043, D (ports.go)
 
+	// SessionsEnded is told when the panel leaving a name signed everybody out but keep
+	// (plan 0047). Set once, before BootPart.
+	SessionsEnded func(keep string)
+
 	state StateMap
 
 	lock      chan struct{} // the global route lock: a token in it means held (capacity 1)

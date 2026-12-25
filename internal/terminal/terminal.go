@@ -29,16 +29,18 @@ type Info struct {
 	User, Service int64
 }
 
-// Of selects terminals: every field that is set has to match, and a zero Of matches none.
+// Of selects terminals: every field that is set has to match, and a zero Of matches none; All
+// selects without another field.
 // ExceptSession leaves one session's terminals out of what the other fields select.
 type Of struct {
 	ID, Session   string
 	User, Service int64
 	ExceptSession string
+	All           bool // every terminal (but ExceptSession's)
 }
 
 func (o Of) matches(i Info) bool {
-	if o.ID == "" && o.Session == "" && o.User == 0 && o.Service == 0 {
+	if !o.All && o.ID == "" && o.Session == "" && o.User == 0 && o.Service == 0 {
 		return false
 	}
 	return (o.ID == "" || o.ID == i.ID) && (o.Session == "" || o.Session == i.Session) &&

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth/webauthntest"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 )
 
@@ -230,5 +231,32 @@ func TestAdminResetEndsTerminalsAndDevices(t *testing.T) {
 		if n := e.count(q); n != want {
 			t.Errorf("%s = %d, want %d", q, n, want)
 		}
+	}
+}
+
+// A sign-in in a browser that still has a session ends that one, and says so (security S2).
+func TestSignInOverASessionIsTold(t *testing.T) {
+	e := newEnv(t)
+	e.user(1)
+	k := webauthntest.NewES256()
+	e.enrolPasskey(k)
+	var told []Revoked
+	e.s.OnRevoked(func(r Revoked) { told = append(told, r) })
+	login := func(old string) LoginResult {
+		t.Helper()
+		res, err := e.s.PasskeyLogin(ctx, asr(k.Assert(e.loginChallenge(), webauthntest.Opts{Origin: pkOrigin, RPID: pkRP})), pkRP, pkOrigin, old, "1.2.3.4", "ua")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	first := login("")
+	login("a cookie of no session")
+	if len(told) != 0 {
+		t.Fatalf("told %+v", told)
+	}
+	login(first.SessionSecret)
+	if !slices.Equal(told, []Revoked{{Session: first.Session.PublicID}}) {
+		t.Errorf("told %+v, want the replaced session %s", told, first.Session.PublicID)
 	}
 }
