@@ -39,10 +39,6 @@ func (x *Runner) giveBack(ctx context.Context, j jobs.Job) error {
 	err = a.giveBack(ctx, chosen)
 	if err != nil && !errors.Is(err, errNotOurs) {
 		a.sayWayBack(context.WithoutCancel(ctx), err.Error())
-		if j.Attempt >= j.MaxAttempts && a.Alert != nil {
-			a.Alert(a.project, "The old app of "+a.source+" could not be brought back: "+agent.CleanText(err.Error(), 300)+
-				". Open its adoption; the commands that start it by hand are in DATA/adoptions.")
-		}
 		return jobs.Retryable(err) // ten tries, each of which does what is missing
 	}
 	return err
@@ -59,6 +55,13 @@ func (a *adoption) sayWayBack(ctx context.Context, text string) {
 	if _, err := a.DB.W.ExecContext(ctx, `UPDATE adoptions SET reason = concat_ws('`+wayBack+`', `+firstReason+`, ?) WHERE id = ? AND job_id = ?`,
 		agent.CleanText(text, 500), a.id, a.job); err != nil {
 		return // the job's error says it too
+	}
+}
+
+// resolve ends the alert of an adoption that no longer needs anybody.
+func (d Deps) resolve(adoption int64) {
+	if d.Resolve != nil {
+		d.Resolve(jobs.AdoptionAlertKey(adoption))
 	}
 }
 
@@ -108,6 +111,7 @@ func (a *adoption) giveBack(ctx context.Context, chosen string) error {
 		return err
 	}
 	_ = RemoveByHand(a.Data, a.id) // left behind, it only says what is already done
+	a.resolve(a.id)
 	return nil
 }
 

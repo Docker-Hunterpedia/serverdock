@@ -777,7 +777,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	for _, u := range dirs.Unusable {
 		log.Warn("a --backup-root is left out until the next start", "root", u.Root, "reason", u.Reason)
 	}
-	var adoptRun *adopt.Runner // made with the actions; the jobs run only after that
+	var adoptRun *adopt.Runner     // made with the actions; the jobs run only after that
+	var alertEngine *alerts.Engine // made below; a job that ends and the people actions raise through it
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		switch j.Kind {
 		case jobs.KindHousekeeping:
@@ -808,6 +809,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	},
 		OnDone: func(j jobs.Job) {
 			builds.engine.DeployDone(j) // a build's final commit status (non-blocking)
+			if j.Kind == jobs.KindAdoptReturn {
+				sendAdoptionAlerts(context.WithoutCancel(ctx), alertEngine, log)
+			}
 			svc := deploy.ServiceOfJob(j)
 			if runner == nil {
 				rec.ResyncService(svc)
@@ -889,7 +893,6 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				RenewSoon: time.Until(panel.NotAfter) < pki.PanelRenewBefore}
 		}
 	}
-	var alertEngine *alerts.Engine // made below; the people actions raise an alert through it
 	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched, PersonJobs: sched, OnPromoted: func(id int64, name string) { promotedAlert(alertEngine)(id, name) }, OnReenrolled: routes.ReenrolledOn, OnReenrollBegun: routes.ReenrollBegun, PanelDomain: routes.PanelDomain})
 	registerLifecycleAction(reg, st)
 	if cfg.hooks.Registry != nil {
@@ -1016,9 +1019,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		},
 		Box: box, Jobs: jobStore, Notify: sched.Notify, Refresh: authStore, Data: cfg.Data, Audit: auditLog,
 		Flagged: func() { sched.CancelFlagged(cpCtx) },
-		Alert: func(project, detail string) {
-			alertEngine.Raise(alerts.Alert{Key: alerts.KindAdoption + ":" + project, Kind: alerts.KindAdoption, Title: "Adoption needs attention: " + project, Detail: detail})
-		}}
+		Resolve: alertEngine.Resolve}
 	adopt.Register(reg, adoptDeps)
 	adoptRun = adopt.RegisterStart(reg, adoptDeps)
 	// One-click databases (plan 0008): services made from pinned templates, through the same actions.
@@ -1110,6 +1111,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	routes.ProjectPool = pool // plan 0040
 	// Plan 0043: ports that need a person, and no retry once the server stops.
 	portAlerts(ctx, routes, alertEngine, log)
+	sendAdoptionAlerts(ctx, alertEngine, log) // of a state restore, or a stop before they went out
 	routes.DatabaseCheck = deploy.DatabaseCheck(st, box, routes.DatabaseAuthority, refusalChecks)
 	defer routes.StopPorts()
 	projects := deploy.NewProjectNets(deploy.ProjectNetsConfig{DB: st, Instance: installID, Ops: opsClient, Docker: docker, Pool: pool, Log: log, Made: routes.ResendPorts})
@@ -1614,4 +1616,11 @@ func projectRange(pool netip.Prefix) netip.Prefix {
 		return pool
 	}
 	return netip.MustParsePrefix(deploy.DefaultPool)
+}
+
+// sendAdoptionAlerts sends the alerts that were recorded with an adoption's state.
+func sendAdoptionAlerts(ctx context.Context, engine *alerts.Engine, log *slog.Logger) {
+	if err := engine.SendRecorded(ctx, alerts.KindAdoption); err != nil {
+		log.Warn("alerts: a recorded alert could not be sent", "err", err.Error())
+	}
 }

@@ -676,20 +676,22 @@ func TestRestoreEndsOldAccess(t *testing.T) {
 	}
 	db := reopen(t, dir).R
 	for q, want := range map[string]int{
-		`SELECT count(*) FROM sessions`:                              0,
-		`SELECT count(*) FROM auth_pending`:                          0,
-		`SELECT count(*) FROM member_invites`:                        0,
-		`SELECT count(*) FROM adoptions WHERE state = 'attention'`:   1,
-		`SELECT count(*) FROM adoptions WHERE state = 'adopted'`:     1,
-		`SELECT count(*) FROM api_tokens WHERE revoked_at IS NULL`:   0,
-		`SELECT count(*) FROM api_tokens`:                            1,
-		`SELECT count(*) FROM jobs WHERE state = 'queued'`:           0,
-		`SELECT count(*) FROM jobs WHERE state = 'cancelled'`:        1,
-		`SELECT count(*) FROM jobs WHERE state = 'succeeded'`:        1,
-		`SELECT count(*) FROM deploys WHERE status = 'cancelled'`:    1,
-		`SELECT count(*) FROM builds WHERE status = 'cancelled'`:     1,
-		`SELECT count(*) FROM deploys WHERE status = 'succeeded'`:    1,
-		`SELECT count(*) FROM users WHERE password_hash IS NOT NULL`: 1,
+		`SELECT count(*) FROM sessions`:                            0,
+		`SELECT count(*) FROM auth_pending`:                        0,
+		`SELECT count(*) FROM member_invites`:                      0,
+		`SELECT count(*) FROM adoptions WHERE state = 'attention'`: 1,
+		// The console cannot send it: it waits, unsent, for the server's next start.
+		`SELECT count(*) FROM alerts WHERE kind = 'adoption_attention' AND send_state IS NULL`: 1,
+		`SELECT count(*) FROM adoptions WHERE state = 'adopted'`:                               1,
+		`SELECT count(*) FROM api_tokens WHERE revoked_at IS NULL`:                             0,
+		`SELECT count(*) FROM api_tokens`:                                                      1,
+		`SELECT count(*) FROM jobs WHERE state = 'queued'`:                                     0,
+		`SELECT count(*) FROM jobs WHERE state = 'cancelled'`:                                  1,
+		`SELECT count(*) FROM jobs WHERE state = 'succeeded'`:                                  1,
+		`SELECT count(*) FROM deploys WHERE status = 'cancelled'`:                              1,
+		`SELECT count(*) FROM builds WHERE status = 'cancelled'`:                               1,
+		`SELECT count(*) FROM deploys WHERE status = 'succeeded'`:                              1,
+		`SELECT count(*) FROM users WHERE password_hash IS NOT NULL`:                           1,
 	} {
 		if n := count(t, db, q); n != want {
 			t.Errorf("%s = %d, want %d", q, n, want)

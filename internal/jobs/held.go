@@ -282,7 +282,10 @@ func endAdoptionJobTx(ctx context.Context, tx *sql.Tx, job int64, now time.Time)
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE adoptions SET state = ?1, finished_at = CASE WHEN ?1 = 'attention' THEN ?2 ELSE finished_at END WHERE id = ?3`,
 			to, FormatTime(now), adoption)
-		return nil, err
+		if err != nil || to != AdoptionAttention {
+			return nil, err
+		}
+		return nil, RecordAttentionTx(ctx, tx, adoption, now)
 	}
 	return nil, nil
 }

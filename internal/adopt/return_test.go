@@ -234,11 +234,12 @@ func TestAdoptReturnRules(t *testing.T) {
 	}
 }
 
-// M3, SHOULD 6: every old container is tried; the last try that fails raises the alert.
+// M3, SHOULD 6: every old container is tried; when the last try ends the job, one alert is
+// recorded, and the end of the adoption resolves it.
 func TestAdoptReturnTriesEveryContainer(t *testing.T) {
 	g, j := returned(t)
-	var alerted []string
-	g.d.Alert = func(project, _ string) { alerted = append(alerted, project) }
+	var resolved []string
+	g.d.Resolve = func(key string) { resolved = append(resolved, key) }
 	g.register()
 	g.w.on = func(_ context.Context, call string) error {
 		if call == "start b" {
@@ -247,15 +248,23 @@ func TestAdoptReturnTriesEveryContainer(t *testing.T) {
 		return nil
 	}
 	err := g.run.Run(context.Background(), j)
-	if err == nil || !strings.Contains(err.Error(), "could not be started") || !slices.Contains(g.w.calls, "start a") || len(alerted) != 0 {
-		t.Fatalf("%v, %q, alerts %q", err, g.w.calls, alerted)
+	if err == nil || !strings.Contains(err.Error(), "could not be started") || !slices.Contains(g.w.calls, "start a") {
+		t.Fatalf("%v, %q", err, g.w.calls)
 	}
-	j.Attempt = j.MaxAttempts
-	if err := g.run.Run(context.Background(), j); err == nil || !slices.Equal(alerted, []string{"shop"}) {
-		t.Errorf("the last try: %v, alerts %q", err, alerted)
+	if n := g.count("alerts"); n != 0 {
+		t.Fatalf("%d alerts before the last try ended", n)
 	}
 	if err := g.jobs.Finish(context.Background(), j.ID, jobs.StateFailed, "x"); err != nil || g.state() != jobs.AdoptionAttention {
-		t.Errorf("%v, state %s", err, g.state())
+		t.Fatalf("%v, state %s", err, g.state())
+	}
+	if got := g.text(`SELECT kind, title, instr(detail, 'could not be started') > 0 FROM alerts`); got != "adoption_attention|Adoption needs attention: shop|1" {
+		t.Errorf("alert %s", got)
+	}
+	if _, err := g.invoke1(fresh(), "adopt.close", `{"project":"shop"}`, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	if len(resolved) != 1 || resolved[0] != g.text(`SELECT key FROM alerts`) {
+		t.Errorf("resolved %q", resolved)
 	}
 }
 
@@ -338,4 +347,12 @@ func TestAdoptReturnRetriesAndLeavesUntouchedOnesAlone(t *testing.T) {
 			t.Errorf("an untouched container was changed: %q", c)
 		}
 	}
+}
+
+func (g *starter) invoke1(a actions.Actor, name, raw, confirm string) (any, error) {
+	res, err := g.reg.Invoke(context.Background(), a, name, []byte(raw), actions.Options{Confirm: confirm})
+	if err != nil {
+		return nil, err
+	}
+	return res.Out, nil
 }

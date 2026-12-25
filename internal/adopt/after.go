@@ -150,5 +150,6 @@ func (x *Runner) close(ctx context.Context, in CloseIn) error {
 		return actions.Conflict("the adoption changed meanwhile; look at it again")
 	}
 	_ = RemoveByHand(x.d.Data, id)
+	x.d.resolve(id)
 	return nil
 }

@@ -426,3 +426,42 @@ func TestAdoptEndIsWrittenInTheEnd(t *testing.T) {
 		t.Errorf("job %s, adoption %s, %s", r.state(t, r.job), state, job)
 	}
 }
+
+// SHOULD 6: whatever leaves an adoption to a person records its alert, once: a return that
+// panicked as much as one that failed, and a second time changes nothing.
+func TestAttentionRecordsOneAlert(t *testing.T) {
+	ctx := context.Background()
+	r := newAdoption(t, AdoptionCopying)
+	alerts := func() (n, unsent int) {
+		if err := r.st.R.QueryRow(`SELECT count(*), count(*) FILTER (WHERE send_state IS NULL) FROM alerts WHERE key = ?`, AdoptionAlertKey(r.id)).Scan(&n, &unsent); err != nil {
+			t.Fatal(err)
+		}
+		return n, unsent
+	}
+	sched, err := NewScheduler(Config{Store: r.js, Run: func(context.Context, Job) error { panic("boom") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { sched.Run(run); close(done) }()
+	defer func() { cancel(); <-done }()
+	sched.OpenGate()
+	deadline := time.Now().Add(15 * time.Second)
+	for state := ""; state != AdoptionAttention; state, _ = r.adoption(t) {
+		if time.Now().After(deadline) {
+			t.Fatal("still", state)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n, unsent := alerts(); n != 1 || unsent != 1 {
+		t.Fatal(n, unsent)
+	}
+	r.exec(t, `UPDATE alerts SET send_state = 'sent'`)
+	if err := r.st.WriteTx(ctx, func(tx *sql.Tx) error { return RecordAttentionTx(ctx, tx, r.id, time.Now()) }); err != nil {
+		t.Fatal(err)
+	}
+	if n, unsent := alerts(); n != 1 || unsent != 0 {
+		t.Error("a second alert was recorded", n, unsent)
+	}
+}

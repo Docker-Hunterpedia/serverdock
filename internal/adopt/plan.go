@@ -69,8 +69,8 @@ type Deps struct {
 	}
 	// Audit takes a row for every change of a container that an adoption makes.
 	Audit audit.Appender
-	// Alert says that an adoption needs attention.
-	Alert func(project, detail string)
+	// Resolve ends the alert of an adoption that is over (jobs.AdoptionAlertKey).
+	Resolve func(key string)
 	// Flagged closes the running jobs a go_back cancelled (the scheduler's).
 	Flagged  func()
 	Instance string
