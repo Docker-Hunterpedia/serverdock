@@ -217,33 +217,24 @@ func (t *Terminals) endLeft(ctx context.Context, id, container, execID string, s
 	return r.Ended
 }
 
-// LastID is the newest terminal there is: what Sweep may touch after a start.
-func (t *Terminals) LastID(ctx context.Context) (id int64, err error) {
-	err = t.c.DB.R.QueryRowContext(ctx, `SELECT ifnull(max(id), 0) FROM terminal_sessions`).Scan(&id)
-	return id, err
-}
-
-// Sweep runs once when the panel starts, for the terminals made before it (ids up to upTo):
-// it closes what a stop or a crash left open, and ends the shells that may still run.
-func (t *Terminals) Sweep(ctx context.Context, upTo int64) {
-	now := t.c.Now().Unix()
-	err := t.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE terminal_sessions SET state = 'ended', ended_at = ?, end_reason = ? WHERE state = 'waiting' AND id <= ?`, now, NotOpened, upTo); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE terminal_sessions SET state = 'ended', ended_at = ?, end_reason = ?, may_still_run = (kind = 'container')
-			WHERE state = 'open' AND id <= ?`, now, PanelRestarted, upTo)
+// CloseOpen runs when the panel starts, before it serves a request: every row that a stop
+// or a crash left waiting or open is closed. Shells that were open may still run.
+func (t *Terminals) CloseOpen(ctx context.Context) error {
+	return t.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE terminal_sessions SET state = 'ended', ended_at = ?, end_reason = ?,
+			may_still_run = (kind = 'container' AND state = 'open') WHERE state <> 'ended'`, t.c.Now().Unix(), PanelRestarted)
 		return err
 	})
-	if err != nil {
-		t.c.Log.Error("the terminals of before the start were not closed", "err", err)
-		return
-	}
+}
+
+// Sweep runs once after a start: it ends the shells of ended terminals that may still run,
+// one after another. One that cannot be confirmed waits for the next start.
+func (t *Terminals) Sweep(ctx context.Context) {
 	type left struct {
 		id, container, exec string
 		service, opened     int64
 	}
-	rows, err := t.c.DB.R.QueryContext(ctx, `SELECT public_id, container_id, exec_id, ifnull(service_id, 0), ifnull(opened_at, created_at) FROM terminal_sessions WHERE may_still_run = 1 AND id <= ?`, upTo)
+	rows, err := t.c.DB.R.QueryContext(ctx, `SELECT public_id, container_id, exec_id, ifnull(service_id, 0), ifnull(opened_at, created_at) FROM terminal_sessions WHERE state = 'ended' AND may_still_run = 1`)
 	if err != nil {
 		t.c.Log.Error("the left-over terminals cannot be read", "err", err)
 		return

@@ -801,8 +801,9 @@ func TestNothingLeftRunning(t *testing.T) {
 	}
 }
 
-// At the start: what was left open is closed, and its shell ended.
-func TestSweep(t *testing.T) {
+// At the start: what was left open is closed before anything is served; afterwards the
+// shells that may still run are ended, and no terminal made since is touched.
+func TestCloseOpenAndSweep(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	old := time.Now().Add(-time.Hour).Unix()
@@ -824,33 +825,54 @@ func TestSweep(t *testing.T) {
 	add("bbbbbbbbbbbbbbbbbbbbbbbb", "waiting", 1, "", 0)
 	add("cccccccccccccccccccccccc", "ended", 1, "", 1)
 	add("dddddddddddddddddddddddd", "open", nil, execID, 0) // the app is gone
-	upTo, err := r.terms.LastID(ctx)
-	if err != nil {
+	if err := r.terms.CloseOpen(ctx); err != nil {
 		t.Fatal(err)
 	}
+	want := func(rows map[string]string) {
+		t.Helper()
+		for id, want := range rows {
+			if got := r.row(id); got != want {
+				t.Errorf("%s: %q, want %q", id[:1], got, want)
+			}
+		}
+	}
+	want(map[string]string{
+		"aaaaaaaaaaaaaaaaaaaaaaaa": "ended panel_restarted 1",
+		"bbbbbbbbbbbbbbbbbbbbbbbb": "ended panel_restarted 0",
+		"cccccccccccccccccccccccc": "ended connection_lost 1",
+		"dddddddddddddddddddddddd": "ended panel_restarted 1",
+	})
 	add("ffffffffffffffffffffffff", "open", 1, execID, 0) // made after the start
 	r.endResult = true
-	r.terms.Sweep(ctx, upTo)
-	for id, want := range map[string]string{
+	r.terms.Sweep(ctx)
+	want(map[string]string{
 		"aaaaaaaaaaaaaaaaaaaaaaaa": "ended panel_restarted 0",
-		"bbbbbbbbbbbbbbbbbbbbbbbb": "ended not_opened 0",
 		"cccccccccccccccccccccccc": "ended connection_lost 0",
 		"dddddddddddddddddddddddd": "ended panel_restarted 0",
 		"ffffffffffffffffffffffff": "open - 0",
-	} {
-		if got := r.row(id); got != want {
-			t.Errorf("%s: %q, want %q", id[:1], got, want)
-		}
-	}
+	})
 	if len(r.ended) != 2 || r.ended[0].AgeSeconds < 3500 || r.ended[0].ID[0] != 'a' || r.ended[1].ID[0] != 'c' || r.ended[1].ExecID != "" {
 		t.Errorf("exec_end: %+v", r.ended)
 	}
-	// Not confirmed: it stays, to be tried at the next start.
-	r.endResult = false
-	add("gggggggggggggggggggggggg", "open", 1, execID, 0)
-	upTo, _ = r.terms.LastID(ctx)
-	r.terms.Sweep(ctx, upTo)
-	if got := r.row("gggggggggggggggggggggggg"); got != "ended panel_restarted 1" {
-		t.Error(got)
+	// Not confirmed: it stays, and is tried once per start.
+	r.endResult, r.ended = false, nil
+	add("gggggggggggggggggggggggg", "ended", 1, execID, 1)
+	r.terms.Sweep(ctx)
+	if got := r.row("gggggggggggggggggggggggg"); got != "ended connection_lost 1" || len(r.ended) != 1 {
+		t.Error(got, r.ended)
+	}
+}
+
+// A terminal that a reset or a restart closed keeps that reason when its own end comes.
+func TestAReasonOfOthersStays(t *testing.T) {
+	r := newRig(t)
+	l := r.attach()
+	l.echo("a")
+	if err := r.terms.CloseOpen(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	l.b.send(agentops.TTYEnd, "")
+	if e := l.end(); e.Reason != terminal.Closed || r.row(l.id) != "ended panel_restarted 1" {
+		t.Errorf("%+v, row %q", e, r.row(l.id))
 	}
 }

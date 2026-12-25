@@ -13,8 +13,8 @@ import (
 )
 
 // wireTerminal is plan 0047's track A: it registers the terminal's actions, sets
-// t.TerminalAttach (the WebSocket) and t.Start (close what a restart left open and end its
-// shells). Track B adds the server's shell to it. Nothing of it runs while no terminal is open.
+// t.TerminalAttach (the WebSocket) and t.Start (end the shells a restart left). The rows it
+// left are closed here, before anything is served. Track B adds the server's shell to it. Nothing of it runs while no terminal is open.
 func wireTerminal(t *tracks, d trackDeps) {
 	terms := terminal.New(terminal.Config{
 		DB: d.DB, Registry: d.Terminals, Agent: localDuplex{d.Hub}, Sessions: d.Auth, Ender: d.Ops, Log: d.Log,
@@ -24,13 +24,10 @@ func wireTerminal(t *tracks, d trackDeps) {
 	})
 	terminal.RegisterActions(d.Reg, terms)
 	t.TerminalAttach = api.TerminalAttach(terms)
-	// What is there now is from before this start: only that is swept.
-	last, err := terms.LastID(context.Background())
-	if err != nil {
-		d.Log.Error("the terminals of before the start cannot be read", "err", err)
-		return
+	if err := terms.CloseOpen(context.Background()); err != nil {
+		d.Log.Error("the terminals of before the start were not closed", "err", err)
 	}
-	t.Start = func(ctx context.Context) { terms.Sweep(ctx, last) }
+	t.Start = terms.Sweep
 }
 
 // localDuplex is the duplex call of this server's own agent.
