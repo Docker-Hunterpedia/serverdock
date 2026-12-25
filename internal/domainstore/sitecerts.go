@@ -76,13 +76,14 @@ func (s *Store) RequestSiteCert(ctx context.Context, domainID int64, server stri
 	})
 }
 
-// FailSiteCert records why the last certificate was not installed.
+// FailSiteCert records why the last certificate was not installed. The state stays: a request
+// that waits keeps its key, and only an explicit new request replaces it.
 func (s *Store) FailSiteCert(ctx context.Context, domainID int64, server, reason string) error {
 	if r := []rune(reason); len(r) > 300 {
 		reason = string(r[:300])
 	}
 	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE site_certificates SET state = 'failed', reason = ? WHERE domain_id = ? AND ifnull(server_name, '') = ? COLLATE NOCASE`, reason, domainID, server)
+		_, err := tx.ExecContext(ctx, `UPDATE site_certificates SET reason = ? WHERE domain_id = ? AND ifnull(server_name, '') = ? COLLATE NOCASE`, reason, domainID, server)
 		return err
 	})
 }
@@ -158,7 +159,7 @@ func (s *Store) ShownUploads(ctx context.Context) (map[string]UploadSummary, err
 		if err := rows.Scan(&u.Name, &chain, &u.SHA256, &na); err != nil {
 			return nil, err
 		}
-		u.NotAfter, u.Issuer = parseT(na), domains.IssuerOf([]byte(chain))
+		u.NotAfter, u.Issuer, u.Site = parseT(na), domains.IssuerOf([]byte(chain)), true
 		out[u.Name] = u
 	}
 	return out, rows.Err()
@@ -207,7 +208,7 @@ func (s *Store) loseSiteCerts(ctx context.Context, ids []int64) error {
 	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		for _, id := range ids {
 			if _, err := tx.ExecContext(ctx, `UPDATE site_certificates SET state = 'failed', chain_pem = NULL, sha256 = NULL, not_after = NULL,
-				reason = 'the key of this certificate is not on this server; make a new signing request' WHERE id = ?`, id); err != nil {
+				reason = 'the server does not hold this certificate. Install the same certificate again; if it is refused, make a new signing request' WHERE id = ?`, id); err != nil {
 				return err
 			}
 		}

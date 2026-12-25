@@ -29,6 +29,7 @@ import (
 func TestAnAgentServesItsOwnCertificateWithoutThePanel(t *testing.T) {
 	data, cert, env := enrolledAgentData(t, "web1")
 	const host = "own.example.com"
+	proxy.RegisterCertCheck() // as main does; without it this test passes only after another one
 	certs := proxy.OpenSiteCerts(data, slog.New(slog.DiscardHandler))
 	csrPEM, err := certs.Request(host)
 	if err != nil {

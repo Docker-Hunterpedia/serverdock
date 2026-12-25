@@ -1074,6 +1074,8 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	r.failed = failed
 	r.statusMu.Unlock()
 	if r.server != "" && len(res.NoCert) > 0 { // plan 0046 D: it holds no certificate for these
+		// What was sent is not what the server serves: a new certificate for the same list must go out.
+		r.lastHash = ""
 		// Only names this list sent as uploaded: an agent names nothing else.
 		for _, name := range res.NoCert {
 			i := slices.Index(part.uploaded, name)

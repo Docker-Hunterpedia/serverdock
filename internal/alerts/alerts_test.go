@@ -640,3 +640,20 @@ func TestPreviewServiceRaisesNoAlert(t *testing.T) {
 		t.Fatalf("sent %+v", f.sent)
 	}
 }
+
+// A server that serves another certificate than recorded is said, also while the served one lasts long.
+func TestCertDiffers(t *testing.T) {
+	e, f, c, _ := rig(t)
+	now := c.Now()
+	e.Certs([]Cert{{Domain: "far.example.com", Upload: true, Differs: true, NotAfter: now.Add(200 * 24 * time.Hour)}})
+	e.Wait()
+	if f.count() != 1 || !strings.Contains(f.sent[0].Title, "Another certificate is served: far.example.com") {
+		t.Fatalf("sent %+v", f.sent)
+	}
+	e.Certs([]Cert{{Domain: "old.example.com", Upload: true, Differs: true, NotAfter: now.Add(48 * time.Hour)}})
+	e.Wait()
+	last := f.sent[len(f.sent)-1]
+	if !strings.Contains(last.Title, "expires in 2 days: old.example.com") || !strings.Contains(last.Text, "another certificate") {
+		t.Fatalf("sent %+v", last)
+	}
+}

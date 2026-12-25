@@ -218,6 +218,7 @@ type UploadSummary struct {
 	NotAfter time.Time
 	Issuer   string
 	Origin   bool
+	Site     bool // the key was made on the server and only it holds it (plan 0046 D)
 }
 
 // Uploads returns the stored certificate of every upload domain that has one, by domain

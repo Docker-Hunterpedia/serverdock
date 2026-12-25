@@ -1097,7 +1097,12 @@ type Cert struct {
 	// the alert is then one per certificate, not one per domain.
 	StoredID   int64
 	StoredName string
+	// Differs: the server serves another certificate than the recorded one; NotAfter is that of
+	// the served one (plan 0046 D).
+	Differs bool
 }
+
+const otherCert = "serves another certificate than the one ServerDock recorded, as after restoring the server or ServerDock: install the current one again."
 
 // CertKeyPrefix is the alert key prefix of a stored certificate: "cert_expiring:cert:<id>".
 const CertKeyPrefix = KindCertExpiring + ":cert:"
@@ -1158,12 +1163,17 @@ func (e *Engine) Certs(cs []Cert) {
 			}
 			key := KindCertExpiring + ":" + c.Domain
 			left := c.NotAfter.Sub(now)
-			if left >= CertDays*24*time.Hour {
+			if left >= CertDays*24*time.Hour && !c.Differs {
 				e.resolve(ctx, key)
 				continue
 			}
 			days := int(left.Hours() / 24)
 			var title, d string
+			if c.Differs && left >= CertDays*24*time.Hour {
+				e.raise(ctx, Alert{Key: key, Kind: KindCertExpiring, Service: c.Service, Title: "Another certificate is served: " + c.Domain,
+					Detail: "The server of " + c.Domain + " " + otherCert + " It expires on " + c.NotAfter.UTC().Format("2006-01-02") + "."})
+				continue
+			}
 			if left <= 0 {
 				title = "Certificate expired: " + c.Domain
 				d = "The certificate of " + c.Domain + " expired on " + c.NotAfter.UTC().Format("2006-01-02") + ". Browsers refuse the site."
@@ -1171,7 +1181,9 @@ func (e *Engine) Certs(cs []Cert) {
 				title = fmt.Sprintf("Certificate expires in %d days: %s", days, c.Domain)
 				d = "The certificate of " + c.Domain + " expires on " + c.NotAfter.UTC().Format("2006-01-02") + "."
 			}
-			if c.Upload {
+			if c.Differs {
+				d += " The server " + otherCert
+			} else if c.Upload {
 				d += " It is an uploaded certificate: upload a new one in the panel."
 			} else {
 				d += " Automatic renewal has not succeeded: the domain's page in the panel says why."
