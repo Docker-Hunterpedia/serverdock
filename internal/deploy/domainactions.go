@@ -1123,13 +1123,14 @@ func (d *svcDeps) retry(ctx context.Context, in DomainRefIn) (DomainChangeOut, e
 			}
 			return DomainChangeOut{}, actions.Conflict("Try again now is not available yet: %s. It is available from %s UTC.", why, rr.Until.UTC().Format("2006-01-02 15:04"))
 		case errors.Is(err, domainstore.ErrNotPaused):
+			// The name's own server first: a standing error of this server's proxy is not its own.
+			if o, sent, rerr := d.retryServer(ctx, n.ASCII); sent || rerr != nil {
+				return o, rerr
+			}
 			if _, gerr := d.DomainStore.Get(ctx, n.ASCII); gerr == nil && d.Routes.DomainStatus().ConfigError != "" {
 				// Not paused, but the proxy could not apply the latest domain settings: this is
 				// the retry of that standing config error (the agent tries the failed part again).
 				return d.retryConfig(ctx, n.ASCII)
-			}
-			if o, sent, rerr := d.retryServer(ctx, n.ASCII); sent || rerr != nil {
-				return o, rerr
 			}
 			return DomainChangeOut{}, actions.Conflict("this domain is not paused: ServerDock keeps retrying automatically")
 		}

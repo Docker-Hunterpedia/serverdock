@@ -312,6 +312,7 @@ func TestFakeHasNoCertificateForAPausedName(t *testing.T) {
 }
 
 // "Try again now" a second time, after the server did not get the list: it is sent again.
+// A standing error of this server's own proxy does not come in between.
 func TestSecondRetrySendsAgain(t *testing.T) {
 	g, deaf := pausedOnWeb1(t)
 	deaf.Store(true)
@@ -319,6 +320,10 @@ func TestSecondRetrySendsAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	deaf.Store(false)
+	own := g.routes.dom
+	own.mu.Lock()
+	own.configErr = "bad"
+	own.mu.Unlock()
 	// A minute later: a fresh set of actions has a fresh limit.
 	log := slog.New(slog.DiscardHandler)
 	al, err := audit.New(g.DB, log)
