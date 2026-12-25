@@ -49,7 +49,9 @@ func (f *fakeApps) Clear(_ context.Context, services []int64) ([]string, error) 
 	return f.left, f.clear
 }
 
-func (f *fakeApps) Runs(_ context.Context, service int64) (bool, error) { return !f.stopped[service], nil }
+func (f *fakeApps) Runs(_ context.Context, service int64) (bool, error) {
+	return !f.stopped[service], nil
+}
 
 func (f *fakeApps) Resync(int64) { f.calls = append(f.calls, "resync") }
 

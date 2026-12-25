@@ -9,6 +9,7 @@ package adopt
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -28,6 +29,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -129,8 +131,20 @@ func runner(t *testing.T, st *store.Store, sock, data string) (*actions.Registry
 	Register(reg, deps)
 	x := RegisterStart(reg, deps)
 	x.SetInvoker(reg.SystemInvoker())
+	x.SetApps(noDeploys{})
 	return reg, x, queue
 }
+
+// noDeploys ends the job after the copy: the deploys are proven with the runner's own tests,
+// and here nothing new ever starts.
+type noDeploys struct{}
+
+func (noDeploys) QueueStep(context.Context, actions.Actor, int64, string, string, string) (int64, error) {
+	return 0, ErrNotBuilt
+}
+func (noDeploys) Clear(context.Context, []int64) ([]string, error) { return nil, nil }
+func (noDeploys) Runs(context.Context, int64) (bool, error)        { return false, nil }
+func (noDeploys) Resync(int64)                                     {}
 
 // TestAdoptKillChild runs the queued job in a process of its own, for the parent to kill.
 func TestAdoptKillChild(t *testing.T) {
@@ -301,7 +315,7 @@ func TestIntegrationAdoptRunAndKills(t *testing.T) {
 				if err != nil || !ok {
 					t.Fatal(ok, err)
 				}
-				if err := x.Run(context.Background(), j); err == nil || !strings.Contains(err.Error(), "cannot be deployed yet") {
+				if err := x.Run(context.Background(), j); !errors.Is(err, ErrNotBuilt) {
 					t.Fatalf("run: %v", err)
 				}
 				onlyStopsAndSets(t, px.seen, app)
@@ -403,8 +417,22 @@ func TestIntegrationAdoptRunAndKills(t *testing.T) {
 					t.Errorf("mount %s", got)
 				}
 			}
-			// The commands of the file bring the old app back by hand.
-			if c.rows != "0 0,0 0" || c.kill == nil {
+			// The commands of the file bring the old app back by hand (rows 0 and 3); the
+			// others are brought back by the return, after what a start does.
+			byHand := c.kill == nil || strings.HasPrefix(name, "3")
+			if !byHand {
+				returnAfterStart(t, st, px.sock, data)
+				if got := column(t, st, `SELECT state FROM adoptions`); got != "returned" {
+					t.Errorf("after the return: %s, %s", got, column(t, st, `SELECT coalesce(reason, '') FROM adoptions`))
+				}
+				if app.state(app.web) != up+"unless-stopped" || app.state(app.db) != up+"always" || app.sums() != sums {
+					t.Errorf("returned: web %q db %q", app.state(app.web), app.state(app.db))
+				}
+				if left := docker(t, "volume", "ls", "-q", "--filter", "label="+agentops.LabelInstance+"="+runInstance); left != "" {
+					t.Errorf("new volumes are left though nothing new started: %s", left)
+				}
+			}
+			if byHand {
 				b, err := os.ReadFile(byHandPath(data, adoption))
 				if err != nil || strings.Contains(string(b), marker) {
 					t.Fatalf("by hand: %v", err)
@@ -420,6 +448,28 @@ func TestIntegrationAdoptRunAndKills(t *testing.T) {
 			}
 			_ = st.Close()
 		})
+	}
+}
+
+// returnAfterStart is what the server does when it starts again: the boot pass ends the
+// killed job and queues the return, and the scheduler runs it.
+func returnAfterStart(t *testing.T, st *store.Store, sock, data string) {
+	t.Helper()
+	ctx := context.Background()
+	al, err := audit.New(st, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deploy.ResolveInterrupted(ctx, st, "parent", time.Now(), al); err != nil {
+		t.Fatal(err)
+	}
+	_, x, queue := runner(t, st, sock, data)
+	j, ok, err := queue.Pick(ctx, "parent")
+	if err != nil || !ok || j.Kind != jobs.KindAdoptReturn {
+		t.Fatal(j.Kind, ok, err)
+	}
+	if err := x.Run(ctx, j); err != nil {
+		t.Errorf("the return: %v", err)
 	}
 }
 
