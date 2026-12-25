@@ -1108,3 +1108,40 @@ func TestRevokedServersRecordsEnd(t *testing.T) {
 		t.Fatalf("%+v %v", left, err)
 	}
 }
+
+// The daily job leaves on a server what a rollback of a built app there needs: the images of
+// its earlier versions. What never became a version goes.
+func TestDailyCleanKeepsWhatARollbackNeedsThere(t *testing.T) {
+	ctx := context.Background()
+	b := newBuildRig(t)
+	b.createGit("web", m{"deploy": true})
+	mustExec(t, b.st, `UPDATE builds SET status = 'succeeded'`)
+	var svc int64
+	if err := b.st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&svc); err != nil {
+		t.Fatal(err)
+	}
+	onServer(t, b, "box")
+	lt := newSendTarget(t, t.TempDir())
+	b.e.Servers = lt
+	mustExec(t, b.st, `INSERT INTO builds(service_id, number, status, trigger, ref, actor_kind, actor_id, created_at)
+		SELECT service_id, n.value, 'succeeded', trigger, ref, actor_kind, actor_id, created_at FROM builds, json_each('[2,3]') n WHERE service_id = ? AND number = 1`, svc)
+	var names []string
+	for n := 1; n <= 3; n++ {
+		name := fmt.Sprintf("serverdock.invalid/s%d:b%d", svc, n)
+		names = append(names, name)
+		id, err := b.e.sendSink(RemoteServer("box"), name, build.NewLogBuffer(nil))(ctx,
+			bytes.NewReader(sendArchive(name, name, "", layerTar(int64(n*100)))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n < 3 { // versions 1 and 2 ran; build 3 was never deployed
+			mustExec(t, b.st, `INSERT INTO deploys(service_id, number, kind, snapshot_json, status, image_id, actor_kind, actor_id, created_at, committed_at)
+				VALUES (?, ?, 'deploy', json_object('image_ref', ?, 'image_id', ?), 'succeeded', ?, 'user', 'u', 'x', 'x')`, svc, n, name, id, id)
+		}
+	}
+	mustExec(t, b.st, `UPDATE services SET active_deploy_id = (SELECT id FROM deploys WHERE service_id = ?1 AND number = 2) WHERE id = ?1`, svc)
+	b.e.CleanBuiltImages(ctx)
+	if got := lt.d.named(); !slices.Equal(got, names[:2]) {
+		t.Fatalf("%v, want %v", got, names[:2])
+	}
+}
