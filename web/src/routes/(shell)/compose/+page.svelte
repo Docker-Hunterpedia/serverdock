@@ -187,7 +187,11 @@
 		portsOf = file;
 	}
 	function stateWords(s: StackCheck['services'][number]) {
-		if (s.exists) return s.changes.length ? 'exists, compared below' : 'unchanged';
+		if (s.exists) {
+			if (s.changes.length) return 'exists, compared below';
+			// "Unchanged" only for what was compared in full: the view of what the file changes says so.
+			return check?.diff?.unchanged.includes(short(s.service)) ? 'unchanged' : 'exists, no setting to apply';
+		}
 		const gone = s.changes.find((c) => c.setting === 'service');
 		return !gone ? 'created' : gone.kind === 'keep' ? 'left out' : 'was deleted';
 	}

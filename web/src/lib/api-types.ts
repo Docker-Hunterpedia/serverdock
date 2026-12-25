@@ -7012,6 +7012,8 @@ export interface components {
         ComposeCheckOutput: {
             /** @description what the file changes in the applied state (absent when the file is refused); of a variable only its name */
             diff?: {
+                /** @description what of a file is never compared, a sentence to show with the view */
+                never_compared: string;
                 /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
                 services: {
                     /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
@@ -7023,7 +7025,7 @@ export interface components {
                         change: string;
                         /** @description it depends on a variable that is not there: new is the text as written in the file */
                         depends_on_variable?: boolean;
-                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env */
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env */
                         field: string;
                         /** @description of env: values are never shown */
                         hidden?: boolean;
@@ -11703,6 +11705,8 @@ export interface components {
             /** @description the commit the compared file is from */
             commit?: string;
             diff?: {
+                /** @description what of a file is never compared, a sentence to show with the view */
+                never_compared: string;
                 /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
                 services: {
                     /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
@@ -11714,7 +11718,7 @@ export interface components {
                         change: string;
                         /** @description it depends on a variable that is not there: new is the text as written in the file */
                         depends_on_variable?: boolean;
-                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env */
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env */
                         field: string;
                         /** @description of env: values are never shown */
                         hidden?: boolean;
@@ -20178,6 +20182,8 @@ export interface components {
             databases: string[];
             /** @description what the file changes in the applied state (absent when the file is refused); of a variable only its name */
             diff?: {
+                /** @description what of a file is never compared, a sentence to show with the view */
+                never_compared: string;
                 /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
                 services: {
                     /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
@@ -20189,7 +20195,7 @@ export interface components {
                         change: string;
                         /** @description it depends on a variable that is not there: new is the text as written in the file */
                         depends_on_variable?: boolean;
-                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env */
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env */
                         field: string;
                         /** @description of env: values are never shown */
                         hidden?: boolean;

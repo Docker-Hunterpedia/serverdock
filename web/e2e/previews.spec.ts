@@ -265,6 +265,10 @@ const CHANGES: NonNullable<ComposeDiff['diff']> = {
 				{ field: 'user', change: 'changed', old: 'app', new: '${RUN_AS}', depends_on_variable: true },
 				{ field: 'env_file', change: 'not_compared', new: 'prod.env' },
 				{ field: 'working_dir', change: 'changed', old: '/a', new: '/a', unshown: true },
+				{ field: 'depends_on', change: 'changed', old: 'db', new: 'db, cache' },
+				{ field: 'volume', change: 'not_compared', new: '["${DIR}:/x"]', depends_on_variable: true },
+				{ field: 'source', change: 'changed', old: 'image x', new: 'built from the repository' },
+				{ field: 'image', change: 'not_compared', new: 'shop/web:built' },
 				...['A', 'B', 'C', 'D', 'E', 'F'].map((name) => ({ field: 'env', name, change: 'changed', hidden: true }))
 			]
 		},
@@ -272,7 +276,8 @@ const CHANGES: NonNullable<ComposeDiff['diff']> = {
 		{ service: 'old', status: 'removed', fields: [] }
 	],
 	unchanged: ['db'],
-	truncated: true
+	truncated: true,
+	never_compared: 'Never compared: build arguments and labels.'
 };
 /** previews.compose_diff answers what `answer` gives; the calls are counted. Registered after mock(). */
 async function mockDiff(page: Page, answer: (input: { number: number }) => Partial<ComposeDiff>) {
@@ -304,14 +309,20 @@ test('[mocked previews] the Compose changes: read when opened, every state in wo
 
 	await section(14).locator('summary').first().press('Enter');
 	const diff = section(14).getByTestId('compose-diff');
+	await expect(section(14).getByRole('status')).toHaveText('Changes read: 3 services listed, new access to the server.');
 	for (const text of [
 		'web: changed. Compared with the last applied file.',
 		'Other published ports: changed',
 		'New access to the server: production gets this.',
 		'Before: not shown: it holds or looks like a secret. Look at the file.',
 		'(cut, look at the file)',
-		'Not checked: it depends on a variable that is not there.',
+		'It depends on a variable that is not there.',
 		'As written in the file: ${RUN_AS}',
+		'Volume: not checked',
+		'What the file would be refused for here was not looked at.',
+		'Start order (depends_on): changed',
+		'The name given to what is built.',
+		'Never compared: build arguments and labels.',
 		'Env files: not compared',
 		'ServerDock cannot say whether it differs.',
 		'The two differ in characters or in a part that is not shown.',
@@ -340,11 +351,57 @@ test('[mocked previews] the Compose changes: read when opened, every state in wo
 	await section(12).locator('summary').first().click();
 	await expect(section(12)).toContainText('This commit is not approved');
 	expect(asked).toEqual([14, 13, 12]);
+	// "Not shown" is asked again at the next opening; what was shown is kept.
+	for (const n of [12, 14]) {
+		await section(n).locator('summary').first().click();
+		await section(n).locator('summary').first().click();
+	}
+	await expect.poll(() => asked).toEqual([14, 13, 12, 12]);
+});
+
+test('[mocked previews] the Compose changes: try again keeps the focus, another state is read again', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	await open(page, server, admin);
+	await mock(page, STATES, { ...SETTINGS, compose_path: 'compose.yaml' });
+	let calls = 0;
+	await page.route('**/api/v1/actions/previews.compose_diff', (route) =>
+		++calls === 1
+			? route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'no luck', request_id: 'x' } } })
+			: route.fulfill(json({ project: 'shop', number: 14, available: false, reason: 'not_read', message: 'nothing was read yet.' }))
+	);
+	await goto(page, server);
+	const summary = page.getByText('What changes in the Compose file: pull request 14', { exact: true });
+	await summary.click();
+	await page.getByRole('button', { name: 'Try again' }).click();
+	await expect(page.getByText('Not shown. Nothing was read yet.')).toBeVisible();
+	await expect(summary).toBeFocused();
+	// The preview's state changes: the section closes, and opening it asks again.
+	const changed = STATES.map((p) => (p.number === 14 ? { ...p, state: 'creating' as const } : p));
+	await page.route('**/api/v1/actions/previews.list', (route) => route.fulfill(json({ previews: changed })));
+	await page.getByRole('button', { name: 'Refresh' }).click();
+	await expect(page.getByText('Not shown. Nothing was read yet.')).toBeHidden();
+	await summary.click();
+	await expect.poll(() => calls).toBe(3);
+});
+
+test('[mocked previews] the approval of a fork that was never approved says why nothing is shown', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	await mock(page, STATES, { ...SETTINGS, compose_path: 'compose.yaml' });
+	const asked = await mockDiff(page, () => ({ available: true, commit: OLD, diff: CHANGES }));
+	await goto(page, server);
+	await page.getByTestId('card-previews').getByRole('button', { name: 'Approve pull request 12' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Approve this commit' });
+	await expect(dialog).toContainText('not shown: nothing of a fork is fetched before its commit is approved');
+	await expect(dialog.getByText('What changes in the Compose file', { exact: true })).toHaveCount(0);
+	await expectNoAxeViolations(page, 'previews, approval of a fork');
+	await noHScroll(page);
+	expect(asked).toEqual([]);
 });
 
 test('[mocked previews] the Compose changes in the approval dialog, before the code', async ({ page, server, admin }) => {
 	await open(page, server, admin);
-	await mock(page, STATES, { ...SETTINGS, compose_path: 'compose.yaml' });
+	const approved = STATES.map((p) => (p.number === 12 ? { ...p, approved_commit: OLD, applied_commit: OLD } : p));
+	await mock(page, approved, { ...SETTINGS, compose_path: 'compose.yaml' });
 	const asked = await mockDiff(page, () => ({ available: true, commit: OLD, diff: CHANGES }));
 	await goto(page, server);
 	await page.getByTestId('card-previews').getByRole('button', { name: 'Approve pull request 12' }).click();
@@ -352,8 +409,13 @@ test('[mocked previews] the Compose changes in the approval dialog, before the c
 	await expect(dialog).toBeVisible();
 	expect(asked).toEqual([]);
 	await dialog.getByText('What changes in the Compose file', { exact: true }).click();
+	const status = dialog.getByRole('status').filter({ hasText: 'not of the commit you are approving' });
+	await expect(status).toContainText('These changes are of commit 9f8e7d6, not of the commit you are approving.');
+	await expect(status).toContainText('Changes read: 3 services listed, new access to the server.');
+	// The older commit's list is folded under a summary of its own.
+	await expect(dialog.getByTestId('compose-diff')).toBeHidden();
+	await dialog.getByText('Changes of the older commit 9f8e7d6', { exact: true }).click();
 	await expect(dialog.getByTestId('compose-diff')).toContainText('New access to the server');
-	await expect(dialog).toContainText('These changes are of commit 9f8e7d6, not of the commit you are approving.');
 	const summary = await dialog.getByText('What changes in the Compose file', { exact: true }).boundingBox();
 	const code = await dialog.getByLabel('Code from your authenticator').boundingBox();
 	expect(summary!.y).toBeLessThan(code!.y);

@@ -313,7 +313,11 @@
 			</ul>
 			<p>It gets no variable marked secret, no git or registry credential and no copy of a database.</p>
 			<p>You also approve whatever this commit downloads while it builds and runs. Rebuild downloads it again.</p>
-			{#if composed}<ComposeChanges {project} number={asked.number} commit={asked.commit} approving />{/if}
+			{#if composed && asked.fork && !asked.approved_commit && !asked.applied_commit}
+				<p>What changes in the Compose file is not shown: nothing of a fork is fetched before its commit is approved. Look at the change at your Git host.</p>
+			{:else if composed}
+				<ComposeChanges {project} number={asked.number} commit={asked.commit} approving />
+			{/if}
 		</div>
 	{/if}
 </StepUpDialog>
@@ -394,7 +398,7 @@
 			</ResponsiveTable>
 			{#if composed}
 				{#each open as p (p.number)}
-					<ComposeChanges {project} number={p.number} commit={p.commit} label="What changes in the Compose file: {name(p)}" />
+					<ComposeChanges {project} number={p.number} commit={p.commit} since="{p.state} {p.approved_commit ?? ''} {p.applied_commit ?? ''}" label="What changes in the Compose file: {name(p)}" />
 				{/each}
 			{/if}
 			{#if isAdmin() && settings && !settings.enabled && open.length}

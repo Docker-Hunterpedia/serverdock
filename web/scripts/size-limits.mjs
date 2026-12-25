@@ -260,8 +260,9 @@ export const JS_TRACKS = {
 	ciSteps: 9_500,
 	// Plan 0045 F1, F2: the preview screens (see BUDGET above); 12.2 KB over the allowance without this track.
 	previewScreens: 15_200,
-	// Plan 0045: what a Compose file changes (previews, the approval dialog, the Compose page), measured +3.3 KB.
-	composeChanges: 3_400,
+	// Plan 0045: what a Compose file changes (previews, the approval dialog, the Compose page), measured +3.3 KB; the
+	// accessibility review's points (a result said aloud, the older commit's list folded, a fork's sentence) +0.5 KB.
+	composeChanges: 4_000,
 	// The tracks of 45-C4 and 45-F were measured apart; in one build they take 0.5 KB more than their sum. Then the C4 reviews
 	// (where a build was made, the build a queued one waits for, a revoked builder): +0.5 KB (544.9 -> 545.4 KB).
 	merged0045: 1_100,
