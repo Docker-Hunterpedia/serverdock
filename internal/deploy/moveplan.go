@@ -33,6 +33,9 @@ const (
 	tickLive     = "files_may_not_fit" // a copy of volumes only
 )
 
+// engineShown is how a warning names an engine that an image says it carries.
+var engineShown = map[string]string{"postgres": "PostgreSQL", "mysql": "MySQL", "redis": "Redis", "mongodb": "MongoDB", "clickhouse": "ClickHouse"}
+
 // The modes of app_moves.
 const (
 	modeMove = "move"
@@ -624,6 +627,17 @@ func (d *svcDeps) judgeServers(ctx context.Context, out *MovePlanOut, s moveSubj
 			out.Free = &room.Free
 		}
 		out.Blocks = append(out.Blocks, roomBlocks(out.Volumes, room, out.From, out.To)...)
+	}
+	// An app that runs a database by hand, not as a managed one, gets the stronger warning.
+	if s.mode == modeCopy && s.volumes > 0 && reachable && d.Hooks != nil && d.Hooks.MoveEngines != nil {
+		if engines := d.Hooks.MoveEngines(ctx, s.live, s.from); len(engines) > 0 {
+			name := cmp.Or(engineShown[engines[0]], "a database")
+			for i := range out.Ticks {
+				if out.Ticks[i].Key == tickLive {
+					out.Ticks[i].Text = "This looks like " + name + ": a copy of its files made while it runs may not start or may be damaged."
+				}
+			}
+		}
 	}
 	// A builder of the target's processor, and room for the image there.
 	if s.commit != "" {

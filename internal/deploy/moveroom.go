@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -37,6 +39,25 @@ func (r *Runner) moveRoom(ctx context.Context, service int64, from, to string) M
 	dst, doneDst := r.pick(ctx, OfProject(to, to != ""))
 	defer doneDst()
 	return r.readRoom(ctx, service, src, dst)
+}
+
+// moveEngines is DataHooks.MoveEngines. It only words a warning: what cannot be asked
+// names nothing.
+func (r *Runner) moveEngines(ctx context.Context, deploy int64, from string) []string {
+	var image string
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT COALESCE(image_id, '') FROM deploys WHERE id = ?`, deploy).Scan(&image); err != nil || image == "" {
+		return nil
+	}
+	src, done := r.pick(ctx, OfProject(from, from != ""))
+	defer done()
+	if src.pickErr != nil {
+		return nil
+	}
+	info, err := src.cfg.Ops.ImageInspect(src.leaseCtx(ctx), image, true)
+	if err != nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(info.Engines))
 }
 
 // readRoom asks src for the volumes' sizes and dst for its free space.

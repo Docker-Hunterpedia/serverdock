@@ -78,6 +78,7 @@ func TestCopyPlan(t *testing.T) {
 func TestCopyOfLiveFiles(t *testing.T) {
 	m := newMoveRig(t)
 	m.runner.cfg.Hooks.Copies = true
+	m.ops.noEngines = true
 	planned := func() MovePlanOut {
 		t.Helper()
 		res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.plan", []byte(`{"service":"p/web","server":"web2","mode":"copy"}`), actions.Options{})
@@ -93,6 +94,21 @@ func TestCopyOfLiveFiles(t *testing.T) {
 	}
 	if _, err := m.copyIt(adminActor(), CopyIn{Service: "p/web", Server: "web2", Accept: []string{tickTwice}}); err == nil || !strings.Contains(err.Error(), tickLive) {
 		t.Fatal("without the tick", err)
+	}
+
+	// An image that says it is a database gets the stronger sentence.
+	mustExec(t, m.st, `UPDATE deploys SET image_id = '`+testImageID+`'`)
+	said := func() string {
+		p := planned()
+		return p.Ticks[slices.IndexFunc(p.Ticks, func(k MoveTick) bool { return k.Key == tickLive })].Text
+	}
+	m.ops.noEngines = false
+	if got := said(); !strings.Contains(got, "looks like MySQL") || !strings.Contains(got, "may not start or may be damaged") {
+		t.Fatal(got)
+	}
+	m.ops.noEngines = true
+	if got := said(); strings.Contains(got, "looks like") {
+		t.Fatal(got)
 	}
 
 	mustExec(t, m.st, `UPDATE service_volumes SET detached_at = 'x'`)
