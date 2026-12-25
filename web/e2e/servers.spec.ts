@@ -298,6 +298,7 @@ test.describe('Servers', () => {
 		await page.goto(`${server.baseURL}/servers/web-2`);
 		await page.getByRole('button', { name: 'Revoke web-2' }).click();
 		const confirm = page.getByRole('dialog', { name: 'Revoke web-2?' });
+		await expect(confirm).toContainText('revoke the certificate at your own authority');
 		await expect(confirm).toContainText('1 project with 2 services run on it. They keep running there, unmanaged');
 		await confirm.getByRole('button', { name: 'Revoke web-2' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Revoked web-2. Its connection was closed.' })).toBeVisible();
