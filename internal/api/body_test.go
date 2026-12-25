@@ -5,8 +5,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 )
 
 // serveFixture serves the fixture's handler on a real socket, as the server runs it: only
@@ -325,6 +328,77 @@ func TestUnfinishedDeliveriesStopTheirSender(t *testing.T) {
 		}
 	}
 	t.Error("40 unfinished deliveries, and the sender is not stopped")
+}
+
+// workingHooks holds a delivery that has arrived until work closes, and says how it went.
+type workingHooks struct {
+	fakeHooks
+	started chan struct{}
+	work    chan struct{}
+}
+
+func (h *workingHooks) Generic(ctx context.Context, _ string, _ http.Header, _ []byte) ([]webhook.Call, error) {
+	h.started <- struct{}{}
+	<-h.work
+	time.Sleep(50 * time.Millisecond) // a cut reaches the request's context a moment later
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return nil, webhook.Ignored("nothing to start")
+}
+
+// The places are taken by deliveries whose bodies are there and which are being worked on: a new
+// one is refused, and says so in the log, instead of cutting one off.
+func TestADeliveryThatArrivedIsNotCutOff(t *testing.T) {
+	for name, body := range map[string]string{"small": "xx", "large": strings.Repeat("x", smallDelivery+1)} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, true)
+			h := &workingHooks{started: make(chan struct{}, 2), work: make(chan struct{})}
+			f.srv.cfg.Hooks = h
+			var out lockedBuffer
+			f.srv.log = slog.New(slog.NewTextHandler(&out, nil))
+			full := newPlaces(1, 1)
+			full.slow = 0
+			if name == "small" {
+				f.srv.openBodies = full
+			} else {
+				f.srv.largeDeliveries = full
+			}
+			addr := serveFixture(t, f.h)
+			first := hold(t, addr, "/api/v1/hooks/abc", body, restCred{})
+			if _, err := io.WriteString(first.conn, first.rest); err != nil {
+				t.Fatal(err)
+			}
+			<-h.started
+			if code, b := hold(t, addr, "/api/v1/hooks/abc", body, restCred{}).answer(); code != 429 {
+				t.Errorf("one more: %d %s", code, b)
+			}
+			if !strings.Contains(out.String(), "a webhook delivery was refused") {
+				t.Errorf("the lost delivery is not in the log: %q", out.String())
+			}
+			close(h.work)
+			if code, b := first.answer(); code >= 300 {
+				t.Errorf("the one that had arrived: %d %s", code, b)
+			}
+		})
+	}
+}
+
+// A delivery that does not say how long it is counts as a large one.
+func TestADeliveryWithoutALengthIsALargeOne(t *testing.T) {
+	f := newFixture(t, true)
+	f.srv.cfg.Hooks = &fakeHooks{}
+	f.srv.largeDeliveries = newPlaces(0, 0)
+	for length, want := range map[int64]int{2: 401, -1: 429} {
+		r := httptest.NewRequest("POST", "/api/v1/hooks/abc", strings.NewReader("xx"))
+		r.Host, r.ContentLength = "127.0.0.1:8443", length
+		r.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		f.h.ServeHTTP(rec, r)
+		if rec.Code != want {
+			t.Errorf("length %d: %d %s, not %d", length, rec.Code, rec.Body, want)
+		}
+	}
 }
 
 func heldPlaces(p *places) int {

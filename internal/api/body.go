@@ -38,7 +38,8 @@ const (
 
 // slowBody is how long a body may be on its way before it makes room for another one. A sign-in
 // or a delivery is there in far less; a client that holds bodies back is cut off when the
-// places are taken, so it cannot keep the others out.
+// places are taken. One that keeps opening deliveries it does not finish is stopped by its
+// address after about ten; until then others may be asked to try again.
 const slowBody = 2 * time.Second
 
 // places are what clients occupy, in all and per address, oldest first.
@@ -121,8 +122,9 @@ func timedOut(err error) bool {
 
 // timedBody lifts the time limit when the whole body is there (net/http does so too for
 // HTTP/1): from then on the server watches the connection for a client that goes away, and a
-// deadline passing there would end the request itself. After a failed read the limit stays, because the server reads what is left of
-// a body before it sends the answer, and would wait for it without end.
+// deadline passing there would end the request itself. After a failed read the limit stays,
+// because the server reads what is left of a body before it sends the answer, and would wait
+// for it without end.
 type timedBody struct {
 	io.ReadCloser
 	rc    *http.ResponseController
@@ -179,6 +181,9 @@ func (s *Server) receive(w http.ResponseWriter, r *http.Request, rt Route, p *Pr
 		at, ok := s.openBodies.take(limits.ClientIP(r), cutter(rc))
 		if !ok {
 			body.leave()
+			if rt.Auth == Signature {
+				s.deliveryLost("too many requests were arriving at once")
+			}
 			tooManyBodies(w)
 			return nil, leave, false
 		}

@@ -44,6 +44,7 @@ func (s *Server) hookHandler(github bool) http.Handler {
 		// a guesser is stopped before any lookup or HMAC.
 		ip := limits.ClientIP(r)
 		if blocked, wait := s.badTokens.BlockedIfTracked(ip); blocked {
+			s.deliveryLost("its address sent too many that failed")
 			tooMany(w, wait)
 			return
 		}
