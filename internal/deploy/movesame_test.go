@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
 // A move and a way back run the same version on copied data: no command before or after.
@@ -244,5 +245,80 @@ func TestGoBackNamesASecondWebhook(t *testing.T) {
 	mustExec(t, m.st, `UPDATE servers SET cert_serial = '09'`)
 	if _, err := m.back(adminActor(), `{"service":"p-2/web","accept":["server_away"]}`); err == nil || !strings.Contains(err.Error(), "each have a webhook") {
 		t.Fatal(err)
+	}
+}
+
+// Both machines are compared before anything is sent to either: no image is pulled and no
+// container made for one that was enrolled again while the job waited.
+func TestMoveAndGoBackCompareTheMachinesFirst(t *testing.T) {
+	sent := func(m *moveRig) bool {
+		for _, c := range m.ops.names() {
+			if strings.HasPrefix(c, "pull") || strings.HasPrefix(c, "create") || strings.HasPrefix(c, "volume_") {
+				return true
+			}
+		}
+		return false
+	}
+	t.Run("move", func(t *testing.T) {
+		m := newMoveRig(t)
+		res, err := m.move()
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, m.st, `UPDATE servers SET cert_serial = '03'`)
+		m.sched.OpenGate()
+		if state := m.wait(res.(MoveOut).Job); state != jobs.StateFailed || sent(m) {
+			t.Fatal(state, m.ops.names())
+		}
+	})
+	t.Run("way back", func(t *testing.T) {
+		m := newMoveRig(t)
+		m.switched(t)
+		out, err := m.back(adminActor(), `{"service":"p-2/web","accept":["server_away"]}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The old server is this one in the rig: say it was another, which is gone.
+		mustExec(t, m.st, `UPDATE app_moves SET from_server = 'web9', from_instance = 'cccccccccccccccc', from_cert_serial = '07'`)
+		m.sched.OpenGate()
+		if state := m.wait(out.Job); state != jobs.StateFailed || sent(m) {
+			t.Fatal(state, m.ops.names())
+		}
+	})
+}
+
+// A container made for an empty volume fills it from the image, so the new app's is made
+// after the copy, also when it has config files.
+func TestMoveMakesTheContainerAfterTheCopy(t *testing.T) {
+	m := newMoveRig(t)
+	if _, err := m.invoke(adminActor(), "services.files_set", map[string]any{"service": "p/web", "base_version": 0,
+		"files": []map[string]any{{"path": "/etc/app.conf", "content": "x"}}}); err != nil {
+		t.Fatal(err)
+	}
+	from := volumeName(instance, m.old, "data", "")
+	m.runner.cfg.Box = testBox(t, 1) // the actions' box, to read the files back
+	m.runner.cfg.Ops = &moveOpsFake{fakeOps: m.ops, vols: map[string][]byte{from: volumeTar()}}
+	res, err := m.move()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.sched.OpenGate()
+	if state := m.wait(res.(MoveOut).Job); state != jobs.StateSucceeded {
+		var why string
+		_ = m.st.R.QueryRow(`SELECT COALESCE(reason, '') FROM deploys WHERE job_id = ?`, res.(MoveOut).Job).Scan(&why)
+		t.Fatal(state, why, m.ops.names())
+	}
+	calls := m.ops.names()
+	copied, made := -1, -1
+	for i, c := range calls {
+		if strings.HasPrefix(c, "volume_in:") {
+			copied = i
+		}
+		if strings.HasPrefix(c, "create:") && made < 0 {
+			made = i
+		}
+	}
+	if copied < 0 || made < copied {
+		t.Fatal(copied, made, calls)
 	}
 }
