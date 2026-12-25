@@ -816,6 +816,9 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 						if err := d.DNS.AddedTx(ctx, tx, row, in); err != nil {
 							return err
 						}
+						if err := keptShut(ctx, tx, sv.id); err != nil {
+							return err
+						}
 						return checkEdgeTx(ctx, tx, row.Name, sv.id)
 					}})
 				return e
@@ -918,6 +921,9 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			applied, notice, err := d.applyDomainChange(ctx, func() error {
 				return d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 					if err := checkEdgeTx(ctx, tx, in.Name, sv.id); err != nil {
+						return err
+					}
+					if err := keptShut(ctx, tx, sv.id); err != nil {
 						return err
 					}
 					return d.DomainStore.MoveTx(ctx, tx, in.Name, sv.id)

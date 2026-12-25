@@ -1520,6 +1520,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			if err := newAppGuard(ctx, tx, id, d.Now()); err != nil {
 				return err
 			}
+			if in.PublicPort != nil || in.Domain != "" {
+				if err := keptShut(ctx, tx, id); err != nil {
+					return err
+				}
+			}
 			if in.Git != nil {
 				if err := d.Builds.saveGit(ctx, tx, id, *in.Git, inst, now); err != nil {
 					return err
@@ -1913,6 +1918,11 @@ func (d *svcDeps) setPublicPort(ctx context.Context, in PublicPortIn) (ServiceCh
 // route lock is taken) and takes no service or allocation lock.
 func (d *svcDeps) writePort(ctx context.Context, id int64, port sql.NullInt64) error {
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if port.Valid {
+			if err := keptShut(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE services SET public_port = ?, updated_at = ? WHERE id = ?`, port, d.stamp(), id)
 		return err
 	})
