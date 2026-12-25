@@ -24,6 +24,18 @@ const (
 	DockerPageClean = "clean"
 )
 
+const msgNotBrought = "ServerDock did not bring this image to this server"
+
+// KeptReason is why an agent kept an image that no container uses, "" for Docker's own refusal
+// of one in use (and for anything that is no conflict).
+func KeptReason(err error) string {
+	var oe *agent.OpError
+	if errors.As(err, &oe) && oe.Code == agent.CodeConflict && (oe.Msg == msgImageBusy || oe.Msg == msgNotBrought) {
+		return oe.Msg
+	}
+	return ""
+}
+
 const msgNotClean = "this server does not let the panel remove what ServerDock does not manage: its root decides that with --docker-page=clean"
 
 // dockerMode is the server's choice; anything that is not view or clean shows the least.
@@ -35,7 +47,7 @@ func (h *handlers) dockerMode() string {
 	return DockerPageOwn
 }
 
-// dockerCaps is server_ops/1: an enrolled agent serves the seven Docker ops, by its mode.
+// dockerCaps is server_ops/1: an enrolled agent serves the Docker ops, by its mode.
 func (h *handlers) dockerCaps() []string {
 	if !h.Remote {
 		return nil
@@ -46,6 +58,16 @@ func (h *handlers) dockerCaps() []string {
 // dockerPageOp: an op of the Docker page. A docker_ op added later is one of them.
 func dockerPageOp(op string) bool {
 	return strings.HasPrefix(op, "docker_") || op == agent.OpImageList || op == agent.OpImageRemove || op == agent.OpDiskUsage
+}
+
+// answerOf is an op's answer in the type its gate filters. One of another type is refused,
+// never passed on unfiltered.
+func answerOf[T any](v any, err error) (T, error) {
+	res, ok := v.(T)
+	if err == nil && !ok {
+		err = opErr(agent.CodeConflict, "the answer of this Docker op cannot be limited, so it is not given")
+	}
+	return res, err
 }
 
 // dockerGate puts the server's mode in front of one op.
@@ -89,10 +111,11 @@ func (h *handlers) dockerGates() map[string]dockerGate {
 	return map[string]dockerGate{
 		agent.OpDockerInventory: func(inner agent.Handler) agent.Handler {
 			return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
-				v, err := inner(ctx, raw, out)
-				res, ok := v.(InventoryResult)
-				if err != nil || !ok {
-					return v, err
+				// What root removed by hand is no longer what ServerDock brought.
+				h.forgetGone(ctx)
+				res, err := answerOf[InventoryResult](inner(ctx, raw, out))
+				if err != nil {
+					return nil, err
 				}
 				if own {
 					h.keepOwn(&res)
@@ -119,10 +142,9 @@ func (h *handlers) dockerGates() map[string]dockerGate {
 		},
 		agent.OpDockerVolumeSizes: ownOnly(func(inner agent.Handler) agent.Handler {
 			return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
-				v, err := inner(ctx, raw, out)
-				res, ok := v.(VolumeSizesResult)
-				if err != nil || !ok {
-					return v, err
+				res, err := answerOf[VolumeSizesResult](inner(ctx, raw, out))
+				if err != nil {
+					return nil, err
 				}
 				mine, err := h.ownVolumes(ctx)
 				if err != nil {
@@ -132,29 +154,19 @@ func (h *handlers) dockerGates() map[string]dockerGate {
 				return res, nil
 			}
 		}),
-		agent.OpDockerPrunePreview: ownOnly(func(inner agent.Handler) agent.Handler {
-			return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
-				return h.ownPreview(ctx, raw, out, inner)
+		// The panel offers no removal in this mode, so there is nothing to preview.
+		agent.OpDockerPrunePreview: ownOnly(func(agent.Handler) agent.Handler {
+			return func(context.Context, json.RawMessage, *agent.Out) (any, error) {
+				return nil, opErr(agent.CodeConflict, msgNotClean)
 			}
 		}),
 		agent.OpDiskUsage: ownOnly(func(inner agent.Handler) agent.Handler {
 			return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
-				v, err := inner(ctx, raw, out)
-				if res, ok := v.(DiskUsageResult); err == nil && ok {
-					res.Images = nil // every image's id
-					return res, nil
+				res, err := answerOf[DiskUsageResult](inner(ctx, raw, out))
+				if err != nil {
+					return nil, err
 				}
-				return v, err
-			}
-		}),
-		agent.OpImageList: ownOnly(func(inner agent.Handler) agent.Handler {
-			return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
-				v, err := inner(ctx, raw, out)
-				res, ok := v.(ImageListResult)
-				if err != nil || !ok {
-					return v, err
-				}
-				res.Images = slices.DeleteFunc(res.Images, func(i ImageEntry) bool { return !h.isOwnImage(i.ID, i.RepoTags) })
+				res.Images = nil // every image's id
 				return res, nil
 			}
 		}),
@@ -177,21 +189,28 @@ func (h *handlers) removeBrought(ctx context.Context, raw json.RawMessage, out *
 	default:
 		return nil, opErr(agent.CodeConflict, msgImageBusy)
 	}
+	// Removed by hand or by this call: what comes back later was brought by somebody else.
+	forget := func() {
+		if derr := h.own.drop(a.ImageID); derr != nil {
+			h.Log.Warn("the list of pulled images could not be saved", "err", agent.CleanText(derr.Error(), 128))
+		}
+	}
 	f, err := h.Docker.ImageFacts(ctx, a.ImageID)
+	if errors.Is(err, dockerapi.ErrNotFound) {
+		forget()
+	}
 	if err != nil {
 		return nil, h.fail(ctx, agent.OpImageRemove, err)
 	}
 	switch {
 	case !h.isOwnImage(a.ImageID, f.Tags):
-		return nil, opErr(agent.CodeConflict, "ServerDock did not bring this image to this server")
+		return nil, opErr(agent.CodeConflict, msgNotBrought)
 	case h.loadingName(f.Tags):
 		return nil, opErr(agent.CodeConflict, msgImageBusy)
 	}
 	v, err := inner(ctx, raw, out)
-	if err == nil {
-		if derr := h.own.drop(a.ImageID); derr != nil {
-			h.Log.Warn("the list of pulled images could not be saved", "err", agent.CleanText(derr.Error(), 128))
-		}
+	if err == nil || IsCode(err, agent.CodeNotFound) {
+		forget()
 	}
 	return v, err
 }
@@ -204,16 +223,25 @@ func (h *handlers) ownLabels(sd dockerapi.SDFacts) bool {
 }
 
 func (h *handlers) ownVolume(v dockerapi.InvVolume) bool {
-	return h.ownLabels(v.SD) || build.IsCacheVolume(v.Name, h.Instance) || strings.HasPrefix(v.Name, "sd-"+h.Instance[:8]+"-s")
+	return h.ownLabels(v.SD) || OwnVolumeName(h.Instance, v.Name)
 }
 
 func (h *handlers) ownNetwork(n dockerapi.InvNetwork) bool {
-	_, project := policy.ParseProjectNetworkName(h.Instance, n.Name)
-	return h.ownLabels(n.SD) || project || n.Name == policy.AppNetworkName(h.Instance)
+	return h.ownLabels(n.SD) || h.ownNetworkName(n.Name)
+}
+
+// OwnVolumeName: the name alone says it is this install's (a build cache or an app's volume).
+func OwnVolumeName(install, name string) bool {
+	return build.IsCacheVolume(name, install) || strings.HasPrefix(name, "sd-"+install[:8]+"-s")
+}
+
+func (h *handlers) ownNetworkName(name string) bool {
+	_, project := policy.ParseProjectNetworkName(h.Instance, name)
+	return project || name == policy.AppNetworkName(h.Instance)
 }
 
 func (h *handlers) ownVolumes(ctx context.Context) (map[string]bool, error) {
-	l, err := h.Docker.VolumeListAll(ctx)
+	l, err := h.Docker.VolumeListWhere(ctx, h.mine().volume)
 	if err != nil {
 		return nil, err
 	}
@@ -246,52 +274,34 @@ func keep[T any](l *dockerapi.InvList[T], mine func(*T) bool) {
 	}
 }
 
-// ownPreview is docker_prune_preview in the mode own.
-func (h *handlers) ownPreview(ctx context.Context, raw json.RawMessage, out *agent.Out, inner agent.Handler) (any, error) {
-	var a PreviewArgs
-	if err := decode(raw, &a); err != nil {
-		return nil, err
-	}
-	// The build cache is Docker's: nothing of it is ServerDock's to show.
-	if a.What == "build_cache" {
-		return PreviewResult{Cache: &BuildCacheSummary{}}, nil
-	}
-	mine, err := h.ownObjects(ctx)
-	if err != nil {
-		return nil, h.fail(ctx, agent.OpDockerPrunePreview, err)
-	}
-	// Asking who uses another's object would tell that it exists.
-	if a.What == "users" && slices.ContainsFunc(a.Refs, func(ref string) bool { return !mine.refs[ref] }) {
-		return nil, opErr(agent.CodeInvalid, "not one of ServerDock's objects on this server")
-	}
-	v, err := inner(ctx, raw, out)
-	res, ok := v.(PreviewResult)
-	if err != nil || !ok {
-		return v, err
-	}
-	if res.Containers != nil {
-		keep(res.Containers, func(c *dockerapi.InvContainer) bool {
-			if !mine.refs[c.ID] {
-				return false
-			}
-			mine.strip(c)
-			return true
-		})
-	}
-	for i := range res.Users {
-		// Another program's container still counts as a user; its name is not told.
-		res.Users[i].Names = slices.DeleteFunc(res.Users[i].Names, func(n string) bool { return !mine.containers[n] })
-	}
-	return res, nil
+// ownFilter keeps ServerDock's own, applied to a Docker list before it is cut to its cap: on
+// a large server the cut must not hide them. The zero value keeps everything.
+type ownFilter struct {
+	container func(*dockerapi.InvContainer) bool
+	image     func(*dockerapi.InvImage) bool
+	volume    func(*dockerapi.InvVolume) bool
+	network   func(*dockerapi.InvNetwork) bool
 }
 
-// owned is what of the server's Docker is ServerDock's, as it is now.
-type owned struct {
-	refs       map[string]bool // ids of containers, images and networks, names of volumes
-	containers map[string]bool // names
-	volumes    map[string]bool // names
-	networks   map[string]bool // names
+func (h *handlers) mine() ownFilter {
+	return ownFilter{
+		container: func(c *dockerapi.InvContainer) bool { return h.ownLabels(c.SD) },
+		image:     func(i *dockerapi.InvImage) bool { return h.isOwnImage(i.ID, i.Tags) },
+		volume:    func(v *dockerapi.InvVolume) bool { return h.ownVolume(*v) },
+		network:   func(n *dockerapi.InvNetwork) bool { return h.ownNetwork(*n) },
+	}
 }
+
+// ownCut is the filter of a list that this agent's mode limits to ServerDock's own.
+func (h *handlers) ownCut() ownFilter {
+	if h.Remote && h.dockerMode() == DockerPageOwn {
+		return h.mine()
+	}
+	return ownFilter{}
+}
+
+// owned is the volumes and networks of the server that are ServerDock's, by name.
+type owned struct{ volumes, networks map[string]bool }
 
 // strip leaves an own container only its joins to ServerDock's volumes and networks.
 func (o owned) strip(c *dockerapi.InvContainer) {
@@ -299,52 +309,26 @@ func (o owned) strip(c *dockerapi.InvContainer) {
 	c.Networks = slices.DeleteFunc(c.Networks, func(n dockerapi.InvNet) bool { return !o.networks[n.Name] })
 }
 
-// ownObjects reads the four lists and says what in them is ServerDock's.
-func (h *handlers) ownObjects(ctx context.Context) (owned, error) {
-	var inv InventoryResult
-	var errs [4]error
-	inv.Containers, errs[0] = h.Docker.ContainerListAll(ctx)
-	inv.Images, errs[1] = h.Docker.ImageListShared(ctx)
-	inv.Volumes, errs[2] = h.Docker.VolumeListAll(ctx)
-	inv.Networks, errs[3] = h.Docker.NetworkListAll(ctx)
-	if err := errors.Join(errs[:]...); err != nil {
-		return owned{}, err
-	}
-	return h.keepOwn(&inv), nil
-}
-
 // keepOwn filters an inventory to the mode own: ServerDock's containers, volumes and
 // networks, and the images on the own list.
-func (h *handlers) keepOwn(res *InventoryResult) owned {
-	o := owned{refs: map[string]bool{}, containers: map[string]bool{}, volumes: map[string]bool{}, networks: map[string]bool{}}
+func (h *handlers) keepOwn(res *InventoryResult) {
+	m, o := h.mine(), owned{volumes: map[string]bool{}, networks: map[string]bool{}}
 	keep(&res.Volumes, func(v *dockerapi.InvVolume) bool {
-		if !h.ownVolume(*v) {
-			return false
-		}
-		o.volumes[v.Name], o.refs[v.Name] = true, true
-		return true
+		ok := m.volume(v)
+		o.volumes[v.Name] = o.volumes[v.Name] || ok
+		return ok
 	})
 	keep(&res.Networks, func(n *dockerapi.InvNetwork) bool {
-		if !h.ownNetwork(*n) {
-			return false
-		}
-		o.networks[n.Name], o.refs[n.ID] = true, true
-		return true
+		ok := m.network(n)
+		o.networks[n.Name] = o.networks[n.Name] || ok
+		return ok
 	})
 	keep(&res.Containers, func(c *dockerapi.InvContainer) bool {
-		if !h.ownLabels(c.SD) {
+		if !m.container(c) {
 			return false
 		}
-		o.containers[c.Name], o.refs[c.ID] = true, true
 		o.strip(c)
 		return true
 	})
-	keep(&res.Images, func(i *dockerapi.InvImage) bool {
-		if !h.isOwnImage(i.ID, i.Tags) {
-			return false
-		}
-		o.refs[i.ID] = true
-		return true
-	})
-	return o
+	keep(&res.Images, m.image)
 }

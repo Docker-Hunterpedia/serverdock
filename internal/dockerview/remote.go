@@ -2,15 +2,14 @@ package dockerview
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
-	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
-	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 )
 
 // Plan 0046 C: the Docker page of an enrolled server. What the page may see and remove there
@@ -20,15 +19,6 @@ import (
 // notCleanNote says why nothing is offered on a server that keeps others' objects.
 const notCleanNote = "This server does not let the panel remove what ServerDock does not manage. Its root decides that with serverdock agent --docker-page=clean."
 
-var errBadServer = errors.New("server is the name of an enrolled server")
-
-func validServer(name string) error {
-	if name != "" && !pki.ValidAgentName(name) {
-		return errBadServer
-	}
-	return nil
-}
-
 // enrolled is FullOps of an enrolled server: one lease per call, bound to its session.
 type enrolled struct {
 	servers deploy.ServerLeases
@@ -36,16 +26,7 @@ type enrolled struct {
 }
 
 func (e enrolled) lease(ctx context.Context) (*deploy.Lease, error) {
-	l, err := e.servers.For(ctx, deploy.RemoteServer(e.server), agent.CapServerOps)
-	switch {
-	case errors.Is(err, deploy.ErrAgentTooOld):
-		return nil, actions.Unavailable("%s has an agent that is too old for this page: upgrade it", e.server)
-	case errors.Is(err, deploy.ErrServerOffline):
-		return nil, actions.Unavailable("%s is not connected. Its Docker objects are not known now.", e.server)
-	case err != nil:
-		return nil, actions.Unavailable("%s cannot be asked now: %s", e.server, agent.CleanText(err.Error(), 200))
-	}
-	return l, nil
+	return deploy.LeaseDockerServer(ctx, e.servers, e.server)
 }
 
 func leased[T any](ctx context.Context, e enrolled, f func(*agentops.Client) (T, error)) (T, error) {
@@ -105,10 +86,25 @@ func (v *View) On(ctx context.Context, server string) (*View, error) {
 		return nil, err
 	}
 	l.Release()
+	// The server's agent labels what it makes with its own install id, not the panel's.
+	var instance string
+	if err := v.DB.R.QueryRowContext(ctx, `SELECT COALESCE(instance_id, '') FROM servers WHERE name = ? COLLATE NOCASE`, server).Scan(&instance); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if len(instance) < 8 {
+		return nil, actions.Unavailable("%s is still being checked: try again in a moment", server)
+	}
+	if v.other != nil && v.other.Install != instance { // enrolled again
+		v.other.Invalidate()
+		v.other = nil
+	}
 	if v.other == nil {
 		d := v.Deps
+		d.Install = instance
 		d.Servers, d.Ops, d.Full = nil, e, e
-		d.Managed = func(ctx context.Context) (map[string]string, error) { return deployedOn(ctx, v.DB, server) }
+		d.Gate = v.Gate.For(server)
+		// managed_images names this server's images only: there, loadFacts takes the deploys'.
+		d.Managed = func(context.Context) (map[string]string, error) { return map[string]string{}, nil }
 		v.other = New(d)
 		v.other.server = server
 	}

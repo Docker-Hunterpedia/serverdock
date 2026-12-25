@@ -58,12 +58,17 @@ func (a farAgent) Call(_ context.Context, op string, _ any, _ func(agent.Line)) 
 	return json.Marshal(v)
 }
 
+const otherInstall = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+
 // farRig is a panel with two enrolled servers; image 2 is one a deploy on "web1" ran.
 func farRig(t *testing.T) (*rig, *farServers) {
 	g := newRig(t)
 	f := &farServers{mode: map[string]string{"web1": agentops.DockerPageClean, "web2": agentops.DockerPageView}}
 	g.v.Servers = f
 	g.onServer("shop", "web", "web1")
+	// Every enrolled agent has an install id of its own.
+	g.exec(`INSERT OR IGNORE INTO servers(name, state, created_at, updated_at) VALUES ('web2', 'pending', 'x', 'x')`)
+	g.exec(`UPDATE servers SET instance_id = ?`, otherInstall)
 	g.exec(`INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, image_id, server_name)
 		VALUES ((SELECT id FROM services WHERE name = 'web'), 1, 'deploy', '{}', 'succeeded', 'user', 'u', '2026-01-01T00:00:00.000Z', ?, 'web1')`, "sha256:"+strings.Repeat("2", 64))
 	return g, f
@@ -142,10 +147,17 @@ func TestPruningOnAnEnrolledServer(t *testing.T) {
 			t.Errorf("%s on a view server: %+v", kind, p)
 		}
 	}
+	f.asked = nil
 	p := preview("web1", "images")
+	if n := len(slices.DeleteFunc(slices.Clone(f.asked), func(s string) bool { return s != "web1 "+agent.OpDockerInventory })); n != 1 {
+		t.Errorf("one preview read the inventory %d times", n)
+	}
 	if len(p.Items) != 1 || p.Items[0].Ref != "sha256:"+strings.Repeat("3", 64) {
 		t.Fatalf("%+v", p)
 	}
+	// An image that this server's history names too: a removal over there says nothing of it.
+	g.exec(`INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, image_id)
+		VALUES (70, 1, 70, 'deploy', '{}', 'succeeded', 'user', 'u', '2026-01-01T00:00:00.000Z', ?)`, "sha256:"+strings.Repeat("3", 64))
 	on, _ := g.v.On(ctx, "web1")
 	on.HK = &deploy.Housekeeping{DB: g.st}
 	out, err := on.prune(ctx, actions.Call{Actor: actions.UserActor("u", actions.RoleAdmin, actions.ScopeAdmin, g.clk.Now())}, PruneIn{Kind: "images", Server: "web1", Items: []PruneItem{
@@ -155,5 +167,26 @@ func TestPruningOnAnEnrolledServer(t *testing.T) {
 	}
 	if n := len(slices.DeleteFunc(slices.Clone(f.asked), func(s string) bool { return s != "web1 "+agent.OpDockerRemove })); n != 1 {
 		t.Fatalf("asked %v", f.asked)
+	}
+	var marked int
+	if err := g.st.R.QueryRow(`SELECT count(*) FROM deploys WHERE image_removed_at IS NOT NULL`).Scan(&marked); err != nil || marked != 0 {
+		t.Fatalf("marked %d %v", marked, err)
+	}
+}
+
+// What a person types names the enrolled server.
+func TestAPruneOnAnEnrolledServerNamesIt(t *testing.T) {
+	for _, c := range []struct {
+		in   PruneIn
+		want string
+	}{
+		{PruneIn{Kind: "images", Items: []PruneItem{{Ref: "a"}, {Ref: "b"}}}, "prune 2 images"},
+		{PruneIn{Kind: "images", Items: []PruneItem{{Ref: "a"}, {Ref: "b"}}, Server: "web1"}, "prune 2 images on web1"},
+		{PruneIn{Kind: "volumes", Items: []PruneItem{{Ref: "data"}}, Server: "web1"}, "data on web1"},
+		{PruneIn{Kind: "build_cache", Server: "web1"}, "prune build cache on web1"},
+	} {
+		if got := pruneTarget(c.in); got != c.want {
+			t.Errorf("%q, want %q", got, c.want)
+		}
 	}
 }

@@ -646,7 +646,7 @@ func TestRemoteLostProjectNetworkGetsItsRangeBack(t *testing.T) {
 	}
 }
 
-// Plan 0046 C: an enrolled agent serves the seven Docker ops only through the mode gate, and
+// Plan 0046 C: an enrolled agent serves its Docker ops only through the mode gate, and
 // the certificate ops not yet. In the mode own, and in one it does not know, nothing that is
 // not ServerDock's is removed; a docker_ op without a gate is not served at all.
 func TestAnEnrolledAgentServesNoDockerPageBeyondItsOwn(t *testing.T) {
@@ -657,7 +657,7 @@ func TestAnEnrolledAgentServesNoDockerPageBeyondItsOwn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for op, served := range map[string]bool{agent.OpImageList: true, agent.OpImageRemove: true, agent.OpDiskUsage: true, agent.OpDockerInventory: true,
+		for op, served := range map[string]bool{agent.OpImageRemove: true, agent.OpDiskUsage: true, agent.OpDockerInventory: true,
 			agent.OpDockerVolumeSizes: true, agent.OpDockerPrunePreview: true, agent.OpDockerRemove: true, agent.OpSiteCertRequest: false, agent.OpSiteCertInstall: false} {
 			if s, ok := agent.SpecFor(op); !ok || !s.EnrolledOK {
 				t.Errorf("%s is not EnrolledOK", op)
@@ -665,6 +665,9 @@ func TestAnEnrolledAgentServesNoDockerPageBeyondItsOwn(t *testing.T) {
 			if _, has := ops[op]; has != served {
 				t.Errorf("an enrolled agent serves %s: %v", op, has)
 			}
+		}
+		if _, has := ops[agent.OpImageList]; has {
+			t.Error("an enrolled agent serves image_list, which nothing asks it for")
 		}
 		_, err = ops[agent.OpDockerRemove](context.Background(), json.RawMessage(`{}`), nil)
 		var oe *agent.OpError

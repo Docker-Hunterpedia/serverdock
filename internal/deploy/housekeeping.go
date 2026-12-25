@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -124,9 +125,14 @@ type Housekeeping struct {
 	// docker.prune's own path): the Docker page drops its cached answers there.
 	OnRemoved func()
 
-	mu    sync.Mutex
-	parts []string // the summary of the daily run under way
-	ok    bool
+	mu sync.Mutex
+	// disks is the last complete disk use of each enrolled server; diskGen counts removals.
+	disks   map[string]serverDiskAnswer
+	diskGen int
+	// lastServer is where the last daily run of the enrolled servers got to.
+	lastServer string
+	parts      []string // the summary of the daily run under way
+	ok         bool
 	// asked is how each server answered the certificate check of this run, so that
 	// SiteCertsTask does not ask it again.
 	asked map[string]error
@@ -379,7 +385,7 @@ type CleanupImage struct {
 	Refs    []string `json:"refs" doc:"its tags, or the reference ServerDock pulled it as"`
 	Size    int64    `json:"size" doc:"bytes; layers shared with kept images are not freed, so the total is an upper bound"`
 	Created string   `json:"created,omitempty"`
-	Outcome string   `json:"outcome,omitempty" doc:"run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone"`
+	Outcome string   `json:"outcome,omitempty" doc:"run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone; absent: not removed, and summary or skipped says why"`
 }
 
 // CleanupOut is the output of cleanup.preview and cleanup.run.
@@ -399,7 +405,7 @@ type CleanupIn struct {
 }
 
 // Validate implements actions.Validator.
-func (in CleanupIn) Validate() error { return validServerInput(in.Server) }
+func (in CleanupIn) Validate() error { return ValidServerName(in.Server) }
 
 // DiskIn is the input of housekeeping.disk.
 type DiskIn struct {
@@ -407,7 +413,7 @@ type DiskIn struct {
 }
 
 // Validate implements actions.Validator.
-func (in DiskIn) Validate() error { return validServerInput(in.Server) }
+func (in DiskIn) Validate() error { return ValidServerName(in.Server) }
 
 // planState is what plan read besides the images to remove: the repair pass of
 // cleanup.run uses it. plan itself writes nothing.
@@ -429,6 +435,8 @@ type planState struct {
 	remove  func(ctx context.Context, id string) error
 	mark    func(ctx context.Context, id string) error
 	release func()
+	// there asks an enrolled server whether it has an image its list does not show.
+	there func(ctx context.Context, id string) bool
 }
 
 // busySQL counts the service jobs that make image removal unsafe.
@@ -444,6 +452,13 @@ func busyJobs(ctx context.Context, q busyQuerier) (int, error) {
 	var n int
 	err := q.QueryRowContext(ctx, busySQL).Scan(&n)
 	return n, err
+}
+
+// agentAnswered reports that the agent said the op failed. Without that (the connection is gone,
+// or the op ran out of time) Docker may have done it.
+func agentAnswered(err error) bool {
+	var oe *agent.OpError
+	return errors.As(err, &oe) && oe.Code != agent.CodeTimeout && oe.Code != agent.CodeStalled && oe.Code != agent.CodeCancelled
 }
 
 // RemovalBusy is the 409 text of a removal that finds another one running.
@@ -480,6 +495,9 @@ func (h *Housekeeping) LockRemovals(ctx context.Context, wait bool) (unlock func
 // page's caches are stale then.
 func (h *Housekeeping) removed() {
 	h.Disk.Invalidate()
+	h.mu.Lock()
+	h.disks, h.diskGen = nil, h.diskGen+1
+	h.mu.Unlock()
 	if h.OnRemoved != nil {
 		h.OnRemoved()
 	}
@@ -742,6 +760,11 @@ func (h *Housekeeping) run(ctx context.Context, server string) (CleanupOut, erro
 	}
 	defer unlock()
 	defer h.removed()
+	if server != "" { // one slow server must not keep the removal slot
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, serverRemovalBound)
+		defer cancel()
+	}
 	out, ps, err := h.plan(ctx, server)
 	defer ps.release()
 	if err != nil {
@@ -751,14 +774,24 @@ func (h *Housekeeping) run(ctx context.Context, server string) (CleanupOut, erro
 	// The repair comes first, right after the plan: what it records is already true, and a
 	// later failure of a removal must not lose it.
 	var rep repairResult
-	if !planSkipped && server == "" {
-		rep = h.repairRemoved(ctx, ps)
+	if !planSkipped {
+		if server == "" {
+			rep = h.repairRemoved(ctx, ps)
+		} else {
+			rep = h.repairServer(ctx, ps, server)
+		}
 	}
 	removed, inUse, unrecorded := 0, 0, rep.failed
+	var kept []string // why the agent kept images that are not in use
+	notRemoved := 0
 	var freed int64
 	stopped := ""
 	for i := range out.Images {
 		if planSkipped || rep.stopped {
+			break
+		}
+		if server != "" && ctx.Err() != nil {
+			stopped = fmt.Sprintf(serverTimeUp, removed)
 			break
 		}
 		// The busy rule before EACH removal: a deploy may have started since the plan.
@@ -777,14 +810,33 @@ func (h *Housekeeping) run(ctx context.Context, server string) (CleanupOut, erro
 			img.Outcome, removed, freed = "removed", removed+1, freed+img.Size
 		case agentops.IsCode(err, agent.CodeNotFound):
 			img.Outcome = "gone"
+		case agentops.KeptReason(err) != "":
+			// Kept, but not because a container uses it: no outcome, the summary says why.
+			why := agentops.KeptReason(err)
+			if !slices.Contains(kept, why) {
+				kept = append(kept, why)
+			}
+			notRemoved++
+			continue
 		case agentops.IsCode(err, agent.CodeConflict):
 			img.Outcome, inUse = "in_use", inUse+1
 			continue
 		default:
+			if server != "" && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				// Whether this one went is not known, so it gets no outcome: the next run finds out.
+				stopped = fmt.Sprintf(serverTimeUp, removed)
+				break // of the switch: the loop ends below
+			}
 			if ctx.Err() != nil {
 				return out, ctx.Err()
 			}
+			if server != "" && !agentAnswered(err) {
+				return out, actions.Unavailable("no answer from %s: it is not known whether image %s was removed there; %d removed before it, the rest were not tried", server, shortImageID(img.ID), removed)
+			}
 			return out, actions.Unavailable("Docker did not remove image %s; %d removed before it", shortImageID(img.ID), removed)
+		}
+		if img.Outcome == "" { // no answer within the bound
+			break
 		}
 		// Right after its own removal, so a later failure cannot lose it. A failed write
 		// is never ignored: the image is gone from Docker, so say so.
@@ -802,7 +854,7 @@ func (h *Housekeeping) run(ctx context.Context, server string) (CleanupOut, erro
 	if stopped != "" {
 		out.Skipped = stopped
 	}
-	if removed == 0 && inUse == 0 && rep.marked == 0 && unrecorded == 0 && out.Skipped == "" && !rep.incomplete {
+	if removed == 0 && inUse == 0 && notRemoved == 0 && rep.marked == 0 && unrecorded == 0 && out.Skipped == "" && !rep.incomplete {
 		out.Summary = "Nothing to remove."
 		return out, nil
 	}
@@ -813,6 +865,9 @@ func (h *Housekeeping) run(ctx context.Context, server string) (CleanupOut, erro
 	s := fmt.Sprintf("%s removed (up to %s)", plural(removed, "image", "images"), sizeText(freed))
 	if inUse > 0 {
 		s += fmt.Sprintf(", %d kept because a container uses them", inUse)
+	}
+	if notRemoved > 0 {
+		s += fmt.Sprintf(", %d kept: %s", notRemoved, strings.Join(kept, "; "))
 	}
 	if rep.marked > 0 {
 		s += fmt.Sprintf("; %s no longer on this server recorded", plural(rep.marked, "image", "images"))
@@ -1137,9 +1192,14 @@ func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
 		},
 	})
 	actions.Register(r, actions.Def[CleanupIn, CleanupOut]{
-		Name: "cleanup.run", Summary: "Remove what cleanup.preview lists. Images are never forced (an image a container uses is kept) and nothing is touched while a deploy, restart or delete is queued or running. The daily housekeeping run does the same when automatic cleanup is on.",
+		Name: "cleanup.run", Summary: "Remove what cleanup.preview lists. Confirm equals 'images', or 'images on <server>' for an enrolled server. Images are never forced (an image a container uses is kept) and nothing is touched while a deploy, restart or delete is queued or running. The daily housekeeping run does the same when automatic cleanup is on.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, System: CleanupReason,
-		Target:     func(CleanupIn) string { return "images" },
+		Target: func(in CleanupIn) string {
+			if in.Server != "" {
+				return "images on " + in.Server
+			}
+			return "images"
+		},
 		AuditExtra: func(in CleanupIn) map[string]any { return map[string]any{"server": in.Server} },
 		DryRun: func(ctx context.Context, _ actions.Call, in CleanupIn) (actions.Plan, error) {
 			p, err := h.preview(ctx, in.Server)

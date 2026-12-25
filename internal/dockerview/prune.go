@@ -12,7 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
-	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
 
 // docker.prune (plan 0022 D8, D9, ADR 0025): the one path that can remove a Docker object
@@ -75,7 +75,7 @@ func validTime(s string) bool {
 
 // Validate implements actions.Validator.
 func (in PruneIn) Validate() error {
-	if err := validServer(in.Server); err != nil {
+	if err := deploy.ValidServerName(in.Server); err != nil {
 		return err
 	}
 	max := MaxPreviewItems
@@ -125,7 +125,13 @@ func (in PruneIn) Validate() error {
 
 // pruneTarget is the typed confirmation. It is built from the items AS SENT: the admin
 // confirms the number they ticked, and every one of them gets an outcome.
+// pruneTarget is what the person types: it names the enrolled server it happens on.
 func pruneTarget(in PruneIn) string {
+	if in.Server != "" {
+		on := in.Server
+		in.Server = ""
+		return pruneTarget(in) + " on " + on
+	}
 	n := len(in.Items)
 	switch in.Kind {
 	case agentops.KindBuildCache:
@@ -189,7 +195,7 @@ func plural(n int, kind string) string {
 
 // ourVolumeName: a volume name only ServerDock's own code creates.
 func ourVolumeName(install, name string) bool {
-	return build.IsCacheVolume(name, install) || strings.HasPrefix(name, "sd-"+install[:8]+"-s")
+	return agentops.OwnVolumeName(install, name)
 }
 
 // keptByDatabase: the control plane's own check, before the agent is called. It never adds
@@ -325,8 +331,9 @@ func (v *View) removeOne(ctx context.Context, in PruneIn, it PruneItem, oc *Prun
 		InstanceID: v.Install, Cutoff: in.Cutoff})
 	var oe *agent.OpError
 	switch {
-	case errors.As(rerr, &oe) && oe.Code == agent.CodeInvalid:
-		// The agent refused the input before it touched anything: nothing happened to this item.
+	case errors.As(rerr, &oe) && (oe.Code == agent.CodeInvalid || oe.Code == agent.CodeConflict):
+		// The agent refused before it touched anything (the input, or what its root now
+		// allows): nothing happened to this item.
 		oc.Status, oc.Reason = StatusNotTried, agent.CleanText(oe.Msg, 200)
 	case rerr != nil:
 		// Not about the item (the agent, Docker or the network): the outcome is unknown.
@@ -398,7 +405,22 @@ func pruneSummary(kind string, o PruneOut) string {
 	if o.Stopped != "" {
 		parts = append(parts, o.Stopped)
 	} else if o.NotTried > 0 {
-		parts = append(parts, fmt.Sprintf("%d not tried (time limit).", o.NotTried))
+		reasons := map[string]bool{}
+		var only string
+		for _, c := range o.Outcomes {
+			if c.Status == StatusNotTried {
+				reasons[c.Reason] = true
+				only = c.Reason
+			}
+		}
+		switch {
+		case len(reasons) > 1:
+			parts = append(parts, fmt.Sprintf("%d not tried, for different reasons (see the list).", o.NotTried))
+		case only == "not tried (time limit)":
+			parts = append(parts, fmt.Sprintf("%d not tried (time limit).", o.NotTried))
+		default:
+			parts = append(parts, fmt.Sprintf("%d not tried: %s.", o.NotTried, only))
+		}
 	}
 	return strings.Join(parts, " ")
 }
@@ -503,7 +525,7 @@ func (v *View) logf(msg string, args ...any) {
 // RegisterPrune registers docker.prune.
 func RegisterPrune(r *actions.Registry, v *View) {
 	actions.Register(r, actions.Def[PruneIn, PruneOut]{
-		Name: "docker.prune", Summary: "Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune <N> <kind>', 'prune build cache', the volume's name (one volume) or 'delete <N> volumes'; API tokens, MCP and webhooks are always denied, and it never runs unattended.",
+		Name: "docker.prune", Summary: "Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune <N> <kind>', 'prune build cache', the volume's name (one volume) or 'delete <N> volumes', each followed by ' on <server>' for an enrolled server; API tokens, MCP and webhooks are always denied, and it never runs unattended.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin,
 		Target: pruneTarget,
 		AuditExtra: func(in PruneIn) map[string]any {
