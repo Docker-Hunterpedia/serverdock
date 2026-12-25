@@ -25,6 +25,10 @@ Text with line breaks is asked about before it reaches the shell, because each l
 it arrives. Control characters are removed from pasted text. One paste holds at most 64 KB; put
 more into a file.
 
+## In a database's terminal
+
+PostgreSQL is the first process of its container and restarts the database, dropping every connection for a moment, when a process that was left to it ends badly. **End terminal** and leaving the page avoid that. Do not type `exit`, or let a script leave, while a program you started still runs in the background: ending that program then restarts the database, and so does that program failing by itself.
+
 ## How it ends
 
 - **End terminal**, `exit`, or leaving the page.

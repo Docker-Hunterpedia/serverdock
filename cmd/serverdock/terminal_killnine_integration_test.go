@@ -144,6 +144,12 @@ func TestKillNineTerminal(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = c.CloseNow() })
 		attach(c, key)
+		// Heard from before the second try, which could else come first.
+		fctx, fcancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer fcancel()
+		if _, m, err := c.Read(fctx); err != nil || len(m) == 0 || m[0] != agentops.TTYData {
+			t.Fatal("no output of the shell:", err)
+		}
 		again, err := dial(id, "https://"+addr)
 		if err != nil {
 			t.Fatal("dial:", redactErr(err))

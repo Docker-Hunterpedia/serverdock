@@ -191,6 +191,13 @@ test('Every warning is announced and written; a lost connection never says only 
 	expect(f.sockets, 'no silent reconnect').toBe(1);
 });
 
+test('A database says before the terminal opens what can make it restart', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', database: true }), live);
+	await open(page, server);
+	await expect(page.getByTestId('terminal')).toContainText('do not type exit while a program you started here still runs in the background');
+});
+
 test('A connection that went silent is said to be lost, also before the browser notices', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await page.clock.install();

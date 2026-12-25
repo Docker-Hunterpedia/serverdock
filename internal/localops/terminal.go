@@ -143,6 +143,12 @@ func (h *handlers) execTTY(ctx context.Context, raw json.RawMessage, o *agent.Ou
 	ictx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ttyPeerWait)
 	defer cancel()
 	now, err := h.Docker.ContainerInspect(ictx, a.Container)
+	// The stream of a shell ends a moment before Docker says that its container stopped:
+	// what could not be confirmed is asked about once more, for a short while.
+	for i := 0; i < 5 && !res.Ended && err == nil && now.State.Running && now.State.StartedAt.Equal(info.State.StartedAt); i++ {
+		time.Sleep(100 * time.Millisecond)
+		now, err = h.Docker.ContainerInspect(ictx, a.Container)
+	}
 	res.ContainerStopped = errors.Is(err, dockerapi.ErrNotFound) || err == nil && !now.State.Running
 	// Stopped and started again meanwhile: nothing of the terminal is left (systems S3).
 	if err == nil && !info.State.StartedAt.IsZero() && !now.State.StartedAt.Equal(info.State.StartedAt) {
