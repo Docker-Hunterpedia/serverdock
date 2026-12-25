@@ -60,6 +60,10 @@ func (s *Server) hookHandler(github bool) http.Handler {
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, webhook.MaxBody))
 		arrived()
+		var tooLarge *http.MaxBytesError
+		if err != nil && !errors.As(err, &tooLarge) { // it never came whole: a client that keeps doing this is stopped
+			s.badTokens.Take(ip)
+		}
 		if timedOut(err) {
 			s.deliveryLost("it took too long to arrive")
 			tooSlow(w)

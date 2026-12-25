@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
 )
 
 // serveFixture serves the fixture's handler on a real socket, as the server runs it: only
@@ -303,6 +304,27 @@ func TestStrangersCannotHoldThePanelsMemoryOrConnections(t *testing.T) {
 	if code, body := slow[0].answer(); code != 408 {
 		t.Errorf("the oldest held one: %d %s", code, body)
 	}
+}
+
+// A client that keeps opening deliveries it does not finish is stopped like one that guesses.
+func TestUnfinishedDeliveriesStopTheirSender(t *testing.T) {
+	f := newFixture(t, true)
+	f.srv.cfg.Hooks = &fakeHooks{}
+	addr := serveFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = "198.51.100.1:1" // the limits leave the server's own addresses alone
+		f.h.ServeHTTP(w, r)
+	}))
+	f.srv.bodyTime = 20 * time.Millisecond
+	f.srv.badTokens = limits.NewKeyed(5, 10, 0, nil) // the server's own limit; the fixture has none
+	for i := range 40 {
+		if code, _ := hold(t, addr, "/api/v1/hooks/abc", strings.Repeat("x", smallDelivery+1), restCred{}).answer(); code == 429 {
+			if i < 5 {
+				t.Errorf("stopped after only %d", i)
+			}
+			return
+		}
+	}
+	t.Error("40 unfinished deliveries, and the sender is not stopped")
 }
 
 func heldPlaces(p *places) int {
