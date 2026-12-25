@@ -145,14 +145,14 @@
 	const FIELDS: Record<string, [string, string]> = {
 		repository: ['pv-repository', 'Repository'],
 		base_domain: ['pv-domain', 'Domain for previews'],
-		compose_path: ['pv-compose', 'Compose file'],
+		compose_path: ['pv-compose', 'Compose file (optional)'],
 		server: ['pv-server', 'Server'],
 		credential: ['pv-credential', 'Token that fetches'],
 		status_credential: ['pv-status', 'Token that sends commit statuses'],
 		max_open: ['pv-max', 'Previews open at once'],
-		max_age_days: ['pv-age', 'Days before removal'],
+		max_age_days: ['pv-age', 'Days after the last push before removal'],
 		memory_mb: ['pv-memory', 'Memory per container'],
-		cpus_milli: ['pv-cpus', 'Processor limit'],
+		cpus_milli: ['pv-cpus', 'Processor per container'],
 		login_user: ['pv-user', 'User name'],
 		login_password: ['pv-password', 'Password']
 	};

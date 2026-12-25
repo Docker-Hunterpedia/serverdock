@@ -191,7 +191,19 @@ test('[mocked previews] every state in words; rebuild and remove name what they 
 	await page.keyboard.press('Enter');
 	await expect(page.getByRole('status').filter({ hasText: 'is being made again' })).toBeVisible();
 	// Also beside the button that was pressed.
-	await expect(card.getByTestId('rebuilt').filter({ visible: true })).toHaveText('The preview of pull request 17 is being made again.');
+	const beside = card.getByTestId('rebuilt').filter({ visible: true });
+	await expect(beside).toHaveText('The preview of pull request 17 is being made again.');
+	// It goes with a Refresh, and with a question that is asked and cancelled; a refusal does not read as success.
+	await page.getByRole('button', { name: 'Refresh' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Updated.' })).toBeVisible();
+	await expect(card.getByTestId('rebuilt')).toHaveCount(0);
+	await page.route('**/api/v1/actions/previews.rebuild', (route) => route.fulfill(refuse(409, 'conflict', 'previews are switched off for shop')), { times: 1 });
+	await card.getByRole('button', { name: 'Rebuild pull request 17' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Rebuild' }).click();
+	await expect(beside).toHaveText('Not rebuilt: previews are switched off for shop');
+	await card.getByRole('button', { name: 'Rebuild pull request 17' }).click();
+	await page.keyboard.press('Escape');
+	await expect(card.getByTestId('rebuilt')).toHaveCount(0);
 	await card.getByRole('button', { name: 'Remove pull request 14' }).focus();
 	await page.keyboard.press('Enter');
 	const ask = page.getByRole('dialog', { name: 'Remove the preview of shop, pull request 14?' });

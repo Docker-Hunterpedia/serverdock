@@ -10,6 +10,7 @@
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import PreviewSettingsForm from '../../../../lib/PreviewSettings.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
+	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import { goto } from '$app/navigation';
@@ -32,7 +33,7 @@
 	/** The field a refusal named, as a link beside the message. */
 	let links: { id: string; text: string }[] = $state([]);
 	/** What became of a Rebuild, shown beside its button too: in a long list the status line is screens away. */
-	let rebuilt: { number: number; text: string } | undefined = $state();
+	let rebuilt: { number: number; refused: boolean; text: string } | undefined = $state();
 	let busy = $state(false);
 	let settingUp = $state(false);
 	/** The preview whose approval is asked for: the dialog says what its code can reach. */
@@ -61,6 +62,7 @@
 			previews = settings = undefined;
 			services = [];
 			said = {};
+			rebuilt = undefined;
 			settingUp = false;
 			status = '';
 			error = null;
@@ -74,6 +76,7 @@
 		const c = (ctrl = new AbortController());
 		const p = project;
 		loadFailed = false;
+		rebuilt = undefined;
 		if (announce) say('Refreshing…');
 		try {
 			const [l, s] = await Promise.all([
@@ -192,16 +195,22 @@
 		}
 	}
 	async function rebuild(p: Preview) {
+		rebuilt = undefined;
+		if (busy) return;
 		const ok = await confirmDialog?.ask({
 			title: `Rebuild the preview of ${name(p)}?`,
 			lines: ['Its commit is built and deployed again. What the commit downloads while it builds is downloaded again.'],
 			confirm: 'Rebuild'
 		});
 		if (!ok) return say('Cancelled. Nothing was rebuilt.');
-		rebuilt = undefined;
-		await change('Asking for a rebuild…', `The preview of ${name(p)} is being made again.`, () => runAction('previews.rebuild', { project: p.project, number: p.number }));
+		const at = shown;
+		let refused = true;
+		await change('Asking for a rebuild…', `The preview of ${name(p)} is being made again.`, async () => {
+			await runAction('previews.rebuild', { project: p.project, number: p.number });
+			refused = false;
+		});
 		// Seen, not said: the status line or the alert has said it.
-		rebuilt = { number: p.number, text: error ?? status };
+		if (shown === at) rebuilt = { number: p.number, refused, text: refused ? `Not rebuilt: ${error}` : status };
 	}
 	/** A removal needs a fresh code: asked for when the last one is old. */
 	const ask = (p: Preview) =>
@@ -359,8 +368,8 @@
 						{@const s = previewState(p.state)}
 						<Badge symbol={s.symbol} icon={s.icon} word={s.word} />
 						{#each previewNotes(p, settings?.enabled !== false) as note (note)}<br /><span class="brk">{note}</span>{/each}
-						{#if p.state === 'failed' && said[p.number]}<br /><span class="brk">The build's last words, which may quote the author: <bdi>{said[p.number]}</bdi></span>{/if}
 						{#if p.reason}<br /><span class="brk">Reason, which may quote the author: <bdi>{p.reason}</bdi></span>{/if}
+						{#if p.state === 'failed' && said[p.number]}<br /><span class="brk">The build's last words, which may quote the author: <bdi>{said[p.number]}</bdi></span>{/if}
 					{:else if key === 'commit'}
 						<code>{p.commit.slice(0, 7)}</code>
 					{:else if key === 'address'}
@@ -372,7 +381,7 @@
 						<div class="actions">
 							{#if p.needs_approval && can('previews.approve') && isAdmin()}<button type="button" class="primary" onclick={() => void approve(p)}>Approve<span class="sr"> {name(p)}</span></button>{/if}
 							{#if can('previews.rebuild') && canRebuild(p)}<button type="button" onclick={() => void rebuild(p)}>Rebuild<span class="sr"> {name(p)}</span></button>{/if}
-							{#if rebuilt?.number === p.number}<span class="brk" aria-hidden="true" data-testid="rebuilt">{rebuilt.text}</span>{/if}
+							{#if rebuilt?.number === p.number}<span class="brk" aria-hidden="true" data-testid="rebuilt">{#if rebuilt.refused}<StatusIcon name="warn" />{' '}{/if}{rebuilt.text}</span>{/if}
 							{#if isAdmin() && p.state !== 'closed'}<button type="button" onclick={() => void remove(p)}>Remove<span class="sr"> {name(p)}</span></button>{/if}
 							{#each services.filter((s) => s.project === p.preview) as s (s.service)}<a href={servicePath(s)}>{s.name}<span class="sr">{' '}of {name(p)}</span></a>{/each}
 						</div>

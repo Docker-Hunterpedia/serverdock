@@ -136,12 +136,16 @@
 
 <style>
 	dialog {
-		max-width: min(28rem, calc(100vw - 2rem));
-		padding: 1.5rem;
+		/* In vw on a narrow screen: with large text, rem margins would leave no room for a word on a button. */
+		max-width: min(28rem, calc(100vw - min(2rem, 5vw)));
+		padding: min(1.5rem, 5vw);
 		color: var(--text);
 		background: var(--surface);
 		border: 2px solid var(--field);
 		border-radius: 0.75rem;
+	}
+	.actions button {
+		padding-inline: min(1rem, 3vw);
 	}
 	dialog::backdrop {
 		background: var(--qr-fg);
