@@ -53,6 +53,14 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 	r.admin.mustConfirm("services.set_volumes", ref, map[string]any{"service": ref, "volumes": []any{map[string]any{"kind": "volume", "name": "data", "target": "/data"}}})
 	r.admin.must("services.deploy", map[string]any{"service": ref})
 	r.waitSucceeded(ref, 1, 180*time.Second)
+	// The app's own domain: what a visitor gets, not only whether a container runs.
+	const host = "web.rv.example.com"
+	r.admin.must("domains.add", map[string]any{"service": ref, "name": host})
+	serves := func(within time.Duration) {
+		t.Helper()
+		r.waitAnswer(host, within, appAnswer)
+	}
+	serves(90 * time.Second)
 	orig := "sd-" + a.instance[:8] + "-s" + i64s(r.serviceID(ref)) + "-data"
 	g := &volRig{killRig: &killRig{t: t, instance: a.instance}}
 	g.sh(orig, volumeFixture)
@@ -246,20 +254,25 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 		return strings.Fields(r.docker("ps", "-aq", "--filter", "label=serverdock.instance="+a.instance, "--filter", "label="+policy.LabelVolumeCopy))
 	}
 
-	// 8. The agent is killed (SIGKILL) during a copy with Stop: the app is down and its helper is
-	// left. The agent that starts again runs the app; the job failed, nothing of the copy is
-	// kept, and the next one works.
+	// 8. The agent is killed (SIGKILL) while the volume of a stopped app is read, and starts
+	// again at once: the app runs and answers again (not the maintenance page) as soon as the job
+	// ends, though the job held the service's lock through both looks of the new session. The job
+	// failed, nothing of the copy is kept, and the next one works.
 	var puts atomic.Int32
-	release = make(chan struct{})
-	front.Store(func(q *http.Request) {
-		if q.Method == http.MethodPut && strings.Contains(q.URL.Path, "/volumes/") && puts.Add(1) == 1 {
-			select {
-			case <-release:
-			case <-q.Context().Done():
-			case <-time.After(time.Minute):
+	hold := func() {
+		puts.Store(0)
+		release = make(chan struct{})
+		front.Store(func(q *http.Request) {
+			if q.Method == http.MethodPut && strings.Contains(q.URL.Path, "/volumes/") && puts.Add(1) == 1 {
+				select {
+				case <-release:
+				case <-q.Context().Done():
+				case <-time.After(2 * time.Minute):
+				}
 			}
-		}
-	})
+		})
+	}
+	hold()
 	cutCopy := copyNow("stop")
 	r.waitFor("the copy's first upload", 2*time.Minute, func() bool { return puts.Load() > 0 })
 	if n := len(r.runningOf(a.instance, r.serviceID(ref))); n != 0 {
@@ -269,11 +282,16 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 	if h := helpers(); len(h) != 1 {
 		t.Fatalf("helpers left by the killed agent: %v", h)
 	}
+	r.startAgent(a)
+	r.waitSynced(server, 2*time.Minute)
+	time.Sleep(20 * time.Second) // past the second look, with the lock still held by the job
 	close(release)
 	front.Store(func(*http.Request) {})
 	if st := jobEnds(cutCopy, 3*time.Minute); st != "failed" {
 		t.Errorf("the job of a copy without its agent ended %s", st)
 	}
+	serves(30 * time.Second)
+	running(restored)
 	_, state, reason := lastBackup()
 	var key string
 	r.scan(`SELECT object_key FROM volume_backups ORDER BY id DESC LIMIT 1`, nil, &key)
@@ -283,15 +301,30 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 	if bucket.Object(key) != nil || bucket.Pending() != 0 {
 		t.Errorf("something of the cut copy is in the target: %v bytes, %d uploads open", len(bucket.Object(key)), bucket.Pending())
 	}
-	r.startAgent(a)
-	r.waitSynced(server, 2*time.Minute)
-	running(restored)
 	r.waitFor("no helper left", time.Minute, func() bool { return len(helpers()) == 0 })
 	if st := jobEnds(copyNow("stop"), 5*time.Minute); st != "succeeded" {
 		_, _, reason := lastBackup()
 		t.Fatalf("the copy after the killed agent ended %s: %s", st, reason)
 	}
+	serves(30 * time.Second)
+
+	// 8b. The same with ServerDock away when the agent comes back: the agent starts the app by
+	// itself, before it has anybody to ask.
+	hold()
+	copyNow("stop")
+	r.waitFor("the copy's first upload", 2*time.Minute, func() bool { return puts.Load() > 0 })
+	r.killAgent(a)
+	r.stopHub()
+	close(release)
+	front.Store(func(*http.Request) {})
+	r.startAgent(a)
+	r.waitFor("the app started by the agent alone", time.Minute, func() bool {
+		return len(r.runningOf(a.instance, r.serviceID(ref))) == 1 && len(helpers()) == 0
+	})
+	r.startHub()
+	r.waitSynced(server, 2*time.Minute)
 	running(restored)
+	serves(time.Minute)
 
 	// 9. A helper of a copy is left over, naming the version that runs, and the agent restarts in
 	// the middle of a later deploy, between the stop of the old version and the start of the new:
@@ -324,5 +357,32 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 	}
 	r.admin.must("services.redeploy", map[string]any{"service": ref})
 	r.waitSucceeded(ref, 4, 3*time.Minute)
+	running(restored)
+	serves(time.Minute)
+
+	// 10. The agent is killed while Docker still stops the app for a copy (the test app ignores
+	// SIGTERM, so the stop takes its whole grace), and starts again at once: it sees the app
+	// running, Docker stops it after that, and ServerDock starts it again.
+	const grace = 20
+	r.admin.reauth()
+	r.admin.must("services.update", map[string]any{"service": ref, "stop_grace_s": grace})
+	// deploy, not redeploy: a redeploy keeps the live version's settings, the old grace too.
+	r.admin.must("services.deploy", map[string]any{"service": ref})
+	r.waitSucceeded(ref, 5, 3*time.Minute)
+	serves(time.Minute)
+	cutStop := copyNow("stop")
+	r.waitFor("the helper of the copy", 2*time.Minute, func() bool { return len(helpers()) == 1 })
+	time.Sleep(2 * time.Second)
+	if n := len(r.runningOf(a.instance, r.serviceID(ref))); n != 1 {
+		t.Fatalf("%d containers run while Docker should still be stopping the app", n)
+	}
+	r.killAgent(a)
+	killed := time.Now()
+	r.startAgent(a)
+	if st := jobEnds(cutStop, 3*time.Minute); st != "failed" {
+		t.Errorf("the job of a copy whose agent died in the stop ended %s", st)
+	}
+	time.Sleep(time.Until(killed.Add(grace * time.Second))) // Docker's stop has ended by now
+	serves(90 * time.Second)
 	running(restored)
 }

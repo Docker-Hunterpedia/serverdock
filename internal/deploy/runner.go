@@ -174,6 +174,9 @@ type Runner struct {
 	// bundled is true for the per-job copy of a Runner made for an enrolled server; pickErr is
 	// why that server could not be used (the job then ends failed before it touches anything).
 	bundled bool
+	// lost, set on a copy of the runner that holds an app of an enrolled server, is closed when
+	// that server's session ends.
+	lost    <-chan struct{}
 	pickErr error
 	server  Server
 	lease   *Lease // the bundle's lease: route applies made under the job's context use it

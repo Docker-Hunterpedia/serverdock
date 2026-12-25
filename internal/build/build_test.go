@@ -215,6 +215,8 @@ type fakeDocker struct {
 	buildCode   int
 	tar         string
 	loadErr     error
+	loadEarly   bool  // loadErr comes before the image is read, as on a full disk
+	streamErr   error // the build's stream to Docker breaks
 	loadedBytes int
 	hasReserved bool
 	// imagesRemoved are the ids ImageRemove was asked for.
@@ -420,6 +422,9 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 		}
 	}
 	_, _ = io.WriteString(stderr, f.buildOut)
+	if f.streamErr != nil {
+		return -1, f.streamErr
+	}
 	if f.dieOnBuild {
 		f.mu.Lock()
 		f.running = false
@@ -433,6 +438,9 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 	return f.buildCode, nil
 }
 func (f *fakeDocker) ImageLoad(ctx context.Context, r io.Reader) (dockerapi.LoadedImage, error) {
+	if f.loadEarly {
+		return dockerapi.LoadedImage{}, f.loadErr
+	}
 	b, err := io.ReadAll(r)
 	f.mu.Lock()
 	f.loadedBytes = len(b)

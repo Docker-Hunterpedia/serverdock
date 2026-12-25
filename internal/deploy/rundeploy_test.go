@@ -110,6 +110,7 @@ type fakeOps struct {
 	gone         map[string]bool // volumes that do not exist
 	dbOpen       bool            // the database takes any password
 	dbChecked    []agentops.DBCheckArgs
+	dbErr        error
 	unmade       bool // a volume with a part does not exist until it is named made
 	made         string
 	volRemoveFn  func(name string) error
@@ -1900,7 +1901,7 @@ func (f *fakeOps) DBCheck(_ context.Context, a agentops.DBCheckArgs) (agentops.D
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.dbChecked = append(f.dbChecked, a)
-	return agentops.DBCheckResult{OK: f.dbOpen}, nil
+	return agentops.DBCheckResult{OK: f.dbOpen}, f.dbErr
 }
 
 func (f *fakeOps) DBReady(ctx context.Context, a agentops.DBReadyArgs) (agentops.DBReadyResult, error) {

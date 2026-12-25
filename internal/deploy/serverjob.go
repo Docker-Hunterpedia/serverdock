@@ -417,6 +417,14 @@ func (ss *ServerSync) CertStatus(ctx context.Context, server string, hosts []str
 		return nil, err
 	}
 	defer lease.Release()
+	return certStatusOn(ctx, lease, server, hosts)
+}
+
+// certStatusOn is cert_status under a lease of that server.
+func certStatusOn(ctx context.Context, lease *Lease, server string, hosts []string) ([]agentops.HostCertStatus, error) {
+	if !lease.HasCap(agent.CapProxy) {
+		return nil, serr(server, ErrAgentTooOld)
+	}
 	if lease.HasCap(agent.CapDNS01) { // an older agent refuses the field
 		return lease.Ops.CertStatusFailures(ctx, hosts)
 	}

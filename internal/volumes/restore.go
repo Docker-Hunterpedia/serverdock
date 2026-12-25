@@ -344,9 +344,11 @@ func (d *Deps) fill(parent context.Context, c storedCopy, name string) error {
 	case errors.Is(context.Cause(ctx), errStalled):
 		return failf("the restore made no progress for %s", d.stall)
 	case errors.Is(context.Cause(ctx), errTrickle):
-		return failf("%s", errTrickle)
+		return failf("the restore %s", errTrickle)
 	case parent.Err() != nil:
 		return parent.Err()
+	case errors.Is(err, deploy.ErrServerDisconnected):
+		return failf("%s", serverGone)
 	}
 	if err != nil {
 		var oe *agent.OpError
