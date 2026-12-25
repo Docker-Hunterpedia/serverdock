@@ -6857,6 +6857,8 @@ export interface components {
             service: string;
         };
         DatabasesRegisterOutput: {
+            /** @description it accepted a wrong password over the network */
+            database_open?: boolean;
             db_name?: string;
             engine: string;
             notice: string;
@@ -18060,6 +18062,7 @@ export interface components {
             missing: string[];
             /** @description left out when the template left the catalog: no more updates come */
             name?: string;
+            new_images: string[];
             /** @description about the first account */
             note?: string;
             /** @description keys that are accepted and have no effect, or not quite the one they say */

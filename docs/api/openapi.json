@@ -6452,6 +6452,10 @@
       "DatabasesRegisterOutput": {
         "additionalProperties": false,
         "properties": {
+          "database_open": {
+            "description": "it accepted a wrong password over the network",
+            "type": "boolean"
+          },
           "db_name": {
             "type": "string"
           },
@@ -40858,6 +40862,12 @@
             "description": "left out when the template left the catalog: no more updates come",
             "type": "string"
           },
+          "new_images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "note": {
             "description": "about the first account",
             "type": "string"
@@ -41157,7 +41167,8 @@
           "services",
           "notes",
           "ports",
-          "env_files"
+          "env_files",
+          "new_images"
         ],
         "type": "object"
       },
