@@ -95,6 +95,7 @@ func TestAFloodDoesNotEndActiveSessions(t *testing.T) {
 	stop := make(chan struct{})
 	var clients, up sync.WaitGroup
 	var moved atomic.Int64
+	var atTheEnd []func() // one answer from each client, once the flood is over
 	for i := range 232 {
 		c, err := net.DialUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 41, 0, byte(1+i%8))}, to)
 		if err != nil {
@@ -119,14 +120,26 @@ func TestAFloodDoesNotEndActiveSessions(t *testing.T) {
 				}
 			}
 		})
+		changed := false
+		atTheEnd = append(atTheEnd, func() {
+			b := make([]byte, 64)
+			// What is still queued was answered before the end.
+			for {
+				_ = c.SetReadDeadline(time.Now().Add(time.Millisecond))
+				if _, err := c.Read(b); err != nil {
+					break
+				}
+			}
+			_ = c.SetReadDeadline(time.Time{})
+			if changed || !bytes.Equal(ask(c, []byte("d"), 3*time.Second), socket) {
+				moved.Add(1)
+			}
+		})
 		clients.Go(func() {
-			b, changed := make([]byte, 64), false
+			b := make([]byte, 64)
 			for {
 				select {
 				case <-stop:
-					if changed {
-						moved.Add(1)
-					}
 					return
 				default:
 				}
@@ -150,6 +163,9 @@ func TestAFloodDoesNotEndActiveSessions(t *testing.T) {
 	}
 	close(stop)
 	clients.Wait()
+	for _, ask := range atTheEnd {
+		ask()
+	}
 	if n := moved.Load(); n > 0 {
 		t.Fatalf("%d of 232 active clients lost their session", n)
 	}

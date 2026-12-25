@@ -889,7 +889,9 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Its steps' own -timeout add up to 65 minutes: the job must outlast them, so that
+    # a test that hangs is named by go test and not lost when the job is cut.
+    timeout-minutes: 75
     permissions:
       contents: read
     env:
