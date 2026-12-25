@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/tls"
@@ -78,6 +79,7 @@ type rigAgent struct {
 	httpAddr   string // the proxy's HTTP and HTTPS listen addresses (a proxy agent only)
 	httpsAddr  string
 	url        string // dialled instead of the hub's own address (a relay)
+	dockerSock string // used instead of the daemon's own socket (a relay)
 	instance   string
 	proc       *testbin.Proc
 }
@@ -110,6 +112,7 @@ type remoteRig struct {
 	armed       []string
 	agents      []*rigAgent
 	via         string // the url of the agents added from now on (a relay); enrollment stays direct
+	viaDocker   string // the Docker socket of the agents added from now on
 	secMu       sync.Mutex
 	secrets     map[string]string
 }
@@ -284,7 +287,7 @@ func (r *remoteRig) addAgent(name string, proxy bool, env ...string) *rigAgent {
 		r.t.Fatalf("servers.add gave no token or fingerprint (keys: %v)", keysOf(data))
 	}
 	r.addSecret("enrollment token "+name, tok)
-	a := &rigAgent{name: name, data: filepath.Join(r.dir, "agent-"+name), proxy: proxy, env: env, url: r.via}
+	a := &rigAgent{name: name, data: filepath.Join(r.dir, "agent-"+name), proxy: proxy, env: env, url: r.via, dockerSock: r.viaDocker}
 	tokFile := filepath.Join(r.dir, "token-"+name)
 	f, err := os.OpenFile(tokFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -319,7 +322,7 @@ func (r *remoteRig) agentArgs(a *rigAgent) []string {
 	if a.url != "" {
 		url = a.url
 	}
-	args := []string{"agent", "--data", a.data, "--server", url, "--ca-fingerprint", r.fp, "--docker-socket", "/var/run/docker.sock"}
+	args := []string{"agent", "--data", a.data, "--server", url, "--ca-fingerprint", r.fp, "--docker-socket", cmp.Or(a.dockerSock, "/var/run/docker.sock")}
 	if a.proxy {
 		args = append(args, "--proxy", "--http-listen", a.httpAddr, "--https-listen", a.httpsAddr)
 	}
