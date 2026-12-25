@@ -82,9 +82,9 @@ func TestApprove(t *testing.T) {
 		t.Errorf("%v %+v", err, out)
 	}
 	for name, c := range map[string]struct{ set, with string }{
-		"closed":   {`state = 'closed', reason_code = 'closed', closed_at = 'x'`, "reopen the pull request"},
-		"removing": {`state = 'removing', reason_code = 'age', closed_at = NULL`, "reopen the pull request"},
-		"reopened": {`state = 'removing', reason_code = 'reopened', closed_at = NULL`, "still being removed"},
+		"closed":   {`state = 'closed', reason_code = 'closed', closed_at = 'x', fork = 1`, "reopen the pull request"},
+		"removing": {`state = 'removing', reason_code = 'age', closed_at = NULL, fork = 1`, "reopen the pull request"},
+		"reopened": {`state = 'removing', reason_code = 'reopened', closed_at = NULL, fork = 1`, "still being removed"},
 		"own":      {`state = 'creating', reason_code = NULL, fork = 0`, "needs no approval"},
 	} {
 		g.exec(`UPDATE previews SET ` + c.set)
