@@ -27,7 +27,15 @@ type SiteCert struct {
 	SHA256    string
 	NotAfter  string
 	Requested string
+	Source    string // SiteOwn or SiteInternal
+	CAID      int64  // of an internal one
 }
+
+// Who signs a site certificate.
+const (
+	SiteOwn      = "own"
+	SiteInternal = "internal"
+)
 
 // siteOf matches a site_certificates row s to the domain d and the server its app is on now.
 const siteOf = `FROM site_certificates s JOIN domains d ON d.id = s.domain_id
@@ -43,8 +51,8 @@ func (s *Store) GetSiteCert(ctx context.Context, name string) (c SiteCert, ok bo
 	if err != nil {
 		return c, false, nil
 	}
-	err = s.DB.R.QueryRowContext(ctx, `SELECT s.state, coalesce(s.reason, ''), coalesce(s.chain_pem, ''), coalesce(s.sha256, ''), coalesce(s.not_after, ''), s.requested_at `+
-		siteOf+` AND d.name = ?`, key).Scan(&c.State, &c.Reason, &c.Chain, &c.SHA256, &c.NotAfter, &c.Requested)
+	err = s.DB.R.QueryRowContext(ctx, `SELECT s.state, coalesce(s.reason, ''), coalesce(s.chain_pem, ''), coalesce(s.sha256, ''), coalesce(s.not_after, ''), s.requested_at, s.source, coalesce(s.ca_id, 0) `+
+		siteOf+` AND d.name = ?`, key).Scan(&c.State, &c.Reason, &c.Chain, &c.SHA256, &c.NotAfter, &c.Requested, &c.Source, &c.CAID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, false, nil
 	}
@@ -81,7 +89,7 @@ func (s *Store) FailSiteCert(ctx context.Context, domainID int64, server, reason
 
 // UseSiteCertTx records an installed certificate and makes the domain use it.
 func (s *Store) UseSiteCertTx(ctx context.Context, tx *sql.Tx, d Domain, server string, c *domains.SiteChain) error {
-	res, err := tx.ExecContext(ctx, `UPDATE site_certificates SET state = 'installed', reason = NULL, chain_pem = ?, sha256 = ?, not_after = ?, installed_at = ?
+	res, err := tx.ExecContext(ctx, `UPDATE site_certificates SET source = 'own', ca_id = NULL, state = 'installed', reason = NULL, chain_pem = ?, sha256 = ?, not_after = ?, installed_at = ?
 		WHERE domain_id = ? AND ifnull(server_name, '') = ? COLLATE NOCASE`, string(c.PEM), c.SHA256, fmtT(c.NotAfter), fmtT(s.Now()), d.ID, server)
 	if err != nil {
 		return err

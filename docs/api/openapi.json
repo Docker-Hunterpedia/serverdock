@@ -517,7 +517,7 @@
                   "type": "boolean"
                 },
                 "kind": {
-                  "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)",
+                  "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)",
                   "type": "string"
                 },
                 "last_at": {
@@ -15044,6 +15044,434 @@
         ],
         "type": "object"
       },
+      "DomainsUseInternalCaInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "the domain",
+            "type": "string"
+          },
+          "replace": {
+            "description": "also when a signing request for your own authority is waiting: the certificate signed for it can then not be installed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "DomainsUseInternalCaOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy serves this change now",
+            "type": "boolean"
+          },
+          "domain": {
+            "additionalProperties": false,
+            "properties": {
+              "certificate_id": {
+                "description": "upload: the stored certificate the domain uses",
+                "type": "integer"
+              },
+              "certificate_name": {
+                "type": "string"
+              },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                "type": "string"
+              },
+              "cloudflare_origin": {
+                "type": "boolean"
+              },
+              "code": {
+                "description": "the row of the diagnostics table that explains the state",
+                "type": "string"
+              },
+              "days_left": {
+                "type": "integer"
+              },
+              "detail": {
+                "description": "the CA's cleaned problem text for the last failure",
+                "type": "string"
+              },
+              "dns": {
+                "additionalProperties": false,
+                "properties": {
+                  "checked_at": {
+                    "description": "when the check ran (UTC)",
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "happened": {
+                        "type": "string"
+                      },
+                      "heading": {
+                        "description": "the state symbol and word",
+                        "type": "string"
+                      },
+                      "todo": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "heading",
+                      "happened",
+                      "todo"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "code",
+                  "message"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "message": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "happened": {
+                    "type": "string"
+                  },
+                  "heading": {
+                    "description": "the state symbol and word",
+                    "type": "string"
+                  },
+                  "todo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "heading",
+                  "happened",
+                  "todo"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "name": {
+                "description": "the ASCII name",
+                "type": "string"
+              },
+              "not_after": {
+                "type": "string"
+              },
+              "not_before": {
+                "type": "string"
+              },
+              "obtained_at": {
+                "type": "string"
+              },
+              "paused_until": {
+                "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                "type": "string"
+              },
+              "primary": {
+                "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
+                "type": "boolean"
+              },
+              "proxied": {
+                "description": "marked as behind Cloudflare's proxy",
+                "type": "boolean"
+              },
+              "records": {
+                "description": "ServerDock's DNS records of this name, as last seen",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "redirect_permanent": {
+                "type": "boolean"
+              },
+              "redirect_to": {
+                "description": "the domain of the same service this one sends its visitors to; absent: it serves the app",
+                "type": "string"
+              },
+              "retry_available_at": {
+                "description": "when Try again now becomes available, if it is not available now",
+                "type": "string"
+              },
+              "route_error": {
+                "description": "why the proxy leaves this name out",
+                "type": "string"
+              },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "site_certificate": {
+                "additionalProperties": false,
+                "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                "properties": {
+                  "installed": {
+                    "description": "the server holds a certificate for this name",
+                    "type": "boolean"
+                  },
+                  "not_after": {
+                    "description": "when the installed one ends",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "why the last one was not installed",
+                    "type": "string"
+                  },
+                  "requested_at": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "requested_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "source": {
+                "description": "automatic or upload",
+                "type": "string"
+              },
+              "state": {
+                "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                "type": "string"
+              },
+              "test_certs": {
+                "description": "uses Let's Encrypt's test service",
+                "type": "boolean"
+              },
+              "unicode": {
+                "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              },
+              "via": {
+                "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                "type": "string"
+              },
+              "via_to": {
+                "description": "where a moving name is going: tunnel or direct",
+                "type": "string"
+              },
+              "zone": {
+                "description": "the stored Cloudflare zone this name is in",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "service",
+              "source",
+              "state"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "description": "what happened to the DNS records",
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "domain",
+          "applied"
+        ],
+        "type": "object"
+      },
       "EnvironmentsCreateInput": {
         "additionalProperties": false,
         "properties": {
@@ -17659,6 +18087,302 @@
           "exists",
           "repository",
           "registry_credential"
+        ],
+        "type": "object"
+      },
+      "InternalCaCreateInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "1 to 64 characters; devices show it",
+            "type": "string"
+          },
+          "zones": {
+            "description": "one to ten domains, such as corp.internal: no name outside them can be signed",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "zones"
+        ],
+        "type": "object"
+      },
+      "InternalCaCreateOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "SHA-256 of the root certificate",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "names": {
+            "description": "the domains served with a certificate of it",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "not_after": {
+            "description": "when the root ends",
+            "type": "string"
+          },
+          "root_pem": {
+            "description": "the root certificate to install on devices",
+            "type": "string"
+          },
+          "state": {
+            "description": "active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more",
+            "type": "string"
+          },
+          "zones": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "zones",
+          "state",
+          "root_pem",
+          "fingerprint",
+          "not_after",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "InternalCaGetInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "InternalCaGetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "cas": {
+            "description": "the newest first; empty while none was made",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "created_at": {
+                  "type": "string"
+                },
+                "fingerprint": {
+                  "description": "SHA-256 of the root certificate",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "names": {
+                  "description": "the domains served with a certificate of it",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "not_after": {
+                  "description": "when the root ends",
+                  "type": "string"
+                },
+                "root_pem": {
+                  "description": "the root certificate to install on devices",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more",
+                  "type": "string"
+                },
+                "zones": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "zones",
+                "state",
+                "root_pem",
+                "fingerprint",
+                "not_after",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cas"
+        ],
+        "type": "object"
+      },
+      "InternalCaRemoveInput": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "description": "of its root, as internal_ca.get shows it",
+            "type": "string"
+          },
+          "name": {
+            "description": "the authority",
+            "type": "string"
+          },
+          "removed_everywhere": {
+            "description": "the root was removed from every device that had it",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "fingerprint",
+          "removed_everywhere"
+        ],
+        "type": "object"
+      },
+      "InternalCaRemoveOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "cas": {
+            "description": "the newest first; empty while none was made",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "created_at": {
+                  "type": "string"
+                },
+                "fingerprint": {
+                  "description": "SHA-256 of the root certificate",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "names": {
+                  "description": "the domains served with a certificate of it",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "not_after": {
+                  "description": "when the root ends",
+                  "type": "string"
+                },
+                "root_pem": {
+                  "description": "the root certificate to install on devices",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more",
+                  "type": "string"
+                },
+                "zones": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "zones",
+                "state",
+                "root_pem",
+                "fingerprint",
+                "not_after",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cas"
+        ],
+        "type": "object"
+      },
+      "InternalCaReplaceInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "1 to 64 characters; devices show it",
+            "type": "string"
+          },
+          "zones": {
+            "description": "one to ten domains, such as corp.internal: no name outside them can be signed",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "zones"
+        ],
+        "type": "object"
+      },
+      "InternalCaReplaceOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "SHA-256 of the root certificate",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "names": {
+            "description": "the domains served with a certificate of it",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "not_after": {
+            "description": "when the root ends",
+            "type": "string"
+          },
+          "root_pem": {
+            "description": "the root certificate to install on devices",
+            "type": "string"
+          },
+          "state": {
+            "description": "active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more",
+            "type": "string"
+          },
+          "zones": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "zones",
+          "state",
+          "root_pem",
+          "fingerprint",
+          "not_after",
+          "created_at"
         ],
         "type": "object"
       },
@@ -70090,6 +70814,185 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/domains.use_internal_ca": {
+      "post": {
+        "operationId": "domains.use_internal_ca",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainsUseInternalCaInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainsUseInternalCaOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Serve a domain with a certificate of the internal CA: its server makes a new key, which never leaves it, and ServerDock signs for that one name. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "domains"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
     "/api/v1/actions/environments.create": {
       "post": {
         "operationId": "environments.create",
@@ -76064,6 +76967,734 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/internal_ca.create": {
+      "post": {
+        "operationId": "internal_ca.create",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalCaCreateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/InternalCaCreateOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Make a certificate authority for private names: a root, whose key is thrown away, and an issuer that can sign only server certificates for names inside the zones. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "internal_ca"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/internal_ca.get": {
+      "post": {
+        "operationId": "internal_ca.get",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalCaGetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/InternalCaGetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The internal certificate authorities: names, zones, dates and the root certificate to install on devices.",
+        "tags": [
+          "internal_ca"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/internal_ca.remove": {
+      "post": {
+        "operationId": "internal_ca.remove",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "the exact target of the action",
+            "in": "header",
+            "name": "SD-Confirm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalCaRemoveInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/InternalCaRemoveOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Remove a certificate authority that no domain uses, after its root was removed from every device. The name is typed to confirm; API tokens are always denied.",
+        "tags": [
+          "internal_ca"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "destructive",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/internal_ca.replace": {
+      "post": {
+        "operationId": "internal_ca.replace",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalCaReplaceInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/InternalCaReplaceOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Make a new certificate authority beside the present one, which then signs no more. Install the new root on the devices, switch the names, then remove the old root. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "internal_ca"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/investigate.changes": {

@@ -1,0 +1,270 @@
+package domainstore
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
+	"github.com/Docker-Hunterpedia/serverdock/internal/internalca"
+)
+
+// The panel's authority for private names (plan 0046 G). The only key here is the issuer's,
+// sealed; the root's is kept nowhere.
+
+// The states of an internal_ca row.
+const (
+	CAActive  = "active"
+	CARetired = "retired" // replaced: its root is still on devices
+	CALost    = "lost"    // its key cannot be opened any more
+)
+
+var (
+	// ErrPrivateName: a private name outside the zones of the active authority, or with a
+	// certificate source that cannot serve it.
+	ErrPrivateName = errors.New("domainstore: a private name needs a certificate of the internal CA, and a zone of it that holds the name")
+	// ErrCAExists: there is an active authority already, or an older root is still listed.
+	ErrCAExists = errors.New("domainstore: an internal CA exists")
+	// ErrCAInUse: a name is served with a certificate of this authority.
+	ErrCAInUse = errors.New("domainstore: a name uses a certificate of this internal CA")
+)
+
+// CA is an internal_ca row without its key.
+type CA struct {
+	ID        int64
+	Name      string
+	Zones     []string
+	RootPEM   string
+	IssuerPEM string
+	State     string
+	NotAfter  string
+	CreatedAt string
+}
+
+const caCols = `id, name, zones_json, root_pem, issuer_pem, state, not_after, created_at`
+
+func scanCA(row interface{ Scan(...any) error }) (CA, error) {
+	var c CA
+	var zones string
+	if err := row.Scan(&c.ID, &c.Name, &zones, &c.RootPEM, &c.IssuerPEM, &c.State, &c.NotAfter, &c.CreatedAt); err != nil {
+		return c, err
+	}
+	return c, json.Unmarshal([]byte(zones), &c.Zones)
+}
+
+// CAs lists every authority, the newest first.
+func (s *Store) CAs(ctx context.Context) ([]CA, error) {
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT `+caCols+` FROM internal_ca ORDER BY id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CA
+	for rows.Next() {
+		c, err := scanCA(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+type queryRow interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func activeCA(ctx context.Context, q queryRow) (CA, bool, error) {
+	c, err := scanCA(q.QueryRowContext(ctx, `SELECT `+caCols+` FROM internal_ca WHERE state = 'active'`))
+	if errors.Is(err, sql.ErrNoRows) {
+		return CA{}, false, nil
+	}
+	return c, err == nil, err
+}
+
+// ActiveCA is the authority that signs; ok is false with none.
+func (s *Store) ActiveCA(ctx context.Context) (CA, bool, error) { return activeCA(ctx, s.DB.R) }
+
+// SealedCAKey is the issuer key of an active authority, still sealed.
+func (s *Store) SealedCAKey(ctx context.Context, id int64) ([]byte, error) {
+	var b []byte
+	err := s.DB.R.QueryRowContext(ctx, `SELECT issuer_key FROM internal_ca WHERE id = ? AND state = 'active'`, id).Scan(&b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return b, err
+}
+
+// AddCA stores a new active authority. seal gets the row's id, which the key is bound to.
+// With replace the active one becomes retired; without it there must be no active one.
+// A retired or lost authority may stay beside a new one only when it was lost: a replacement
+// waits until the older root is removed.
+func (s *Store) AddCA(ctx context.Context, c CA, replace bool, seal func(id int64) ([]byte, error)) (CA, error) {
+	zones, err := json.Marshal(c.Zones)
+	if err != nil {
+		return CA{}, err
+	}
+	var out CA
+	err = s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		var active, retired int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE state = 'active'), count(*) FILTER (WHERE state <> 'active') FROM internal_ca`).Scan(&active, &retired); err != nil {
+			return err
+		}
+		switch {
+		case !replace && active > 0, replace && (active == 0 || retired > 0):
+			return ErrCAExists
+		case replace:
+			if _, err := tx.ExecContext(ctx, `UPDATE internal_ca SET state = 'retired', issuer_key = NULL WHERE state = 'active'`); err != nil {
+				return err
+			}
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO internal_ca(name, zones_json, root_pem, issuer_pem, state, not_after, created_at)
+			VALUES (?, ?, ?, ?, 'retired', ?, ?)`, c.Name, string(zones), c.RootPEM, c.IssuerPEM, c.NotAfter, fmtT(s.Now()))
+		if err != nil {
+			return err
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		key, err := seal(id)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE internal_ca SET state = 'active', issuer_key = ? WHERE id = ?`, key, id); err != nil {
+			return err
+		}
+		out, err = scanCA(tx.QueryRowContext(ctx, `SELECT `+caCols+` FROM internal_ca WHERE id = ?`, id))
+		return err
+	})
+	return out, err
+}
+
+// caInUse matches the site certificates of an authority that their domain is served with, on
+// whichever server.
+const caInUse = `FROM site_certificates s JOIN domains d ON d.id = s.domain_id
+	WHERE s.ca_id = ? AND s.chain_pem IS NOT NULL AND d.kind = 'app' AND d.cert_source = 'upload' AND d.certificate_id IS NULL`
+
+// CANames are the names served with a certificate of the authority.
+func (s *Store) CANames(ctx context.Context, id int64) ([]string, error) {
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT DISTINCT d.name `+caInUse+` ORDER BY d.name`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// RemoveCA deletes an authority that no name uses, with the rows of certificates it signed
+// that are no longer in use. A private name must stay inside the zones of an active one.
+func (s *Store) RemoveCA(ctx context.Context, id int64) error {
+	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		var used bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 `+caInUse+`)`, id).Scan(&used); err != nil {
+			return err
+		}
+		if used {
+			return ErrCAInUse
+		}
+		// A row that is waiting for a certificate keeps the domain's request: it becomes the
+		// admin's own to answer.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM site_certificates WHERE ca_id = ?`, id); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM internal_ca WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+// privateAllowed says whether an app may be served under the private name: only with an
+// uploaded certificate, inside a zone of the active authority.
+func privateAllowed(ctx context.Context, tx *sql.Tx, name, source string) error {
+	if !domains.Private(name) {
+		return nil
+	}
+	c, ok, err := activeCA(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if !ok || source != SourceUpload || !internalca.InZones(c.Zones, name) {
+		return ErrPrivateName
+	}
+	return nil
+}
+
+// ZoneOverName is the authority that may sign name, "" for none: the panel's address may not
+// move inside one (plan 0046 G). Every listed root counts, also a retired one: devices still
+// trust it.
+func (s *Store) ZoneOverName(ctx context.Context, name string) (string, error) {
+	cas, err := s.CAs(ctx)
+	if err != nil {
+		return "", err
+	}
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	for _, c := range cas {
+		if internalca.InZones(c.Zones, name) {
+			return c.Name, nil
+		}
+	}
+	return "", nil
+}
+
+// UseInternalCertTx records a certificate the authority signed for a key on server, and makes
+// the domain use it. It takes over the row of an earlier certificate of the pair.
+func (s *Store) UseInternalCertTx(ctx context.Context, tx *sql.Tx, d Domain, server string, caID int64, c *domains.SiteChain) error {
+	var active bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM internal_ca WHERE id = ? AND state = 'active')`, caID).Scan(&active); err != nil {
+		return err
+	}
+	if !active {
+		return ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO site_certificates(domain_id, server_name, source, state, requested_at) VALUES (?, nullif(?, ''), 'own', 'requested', ?)
+		ON CONFLICT DO NOTHING`, d.ID, server, fmtT(s.Now())); err != nil {
+		return err
+	}
+	if err := s.UseSiteCertTx(ctx, tx, d, server, c); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE site_certificates SET source = 'internal', ca_id = ? WHERE domain_id = ? AND ifnull(server_name, '') = ? COLLATE NOCASE`, caID, d.ID, server)
+	return err
+}
+
+// InternalDue are the domains to sign again: served with the active authority, and their
+// certificate ends before the given time or their server holds none any more. A signing
+// request of the admin's own, made in the last two weeks, is left its key.
+func (s *Store) InternalDue(ctx context.Context, before time.Time) ([]string, error) {
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT d.name `+siteOf+` AND s.ca_id = (SELECT id FROM internal_ca WHERE state = 'active')
+		AND d.kind = 'app' AND d.cert_source = 'upload' AND d.certificate_id IS NULL AND (s.chain_pem IS NULL OR s.not_after < ?) AND NOT (s.state = 'requested' AND s.requested_at > ?) ORDER BY d.name`,
+		fmtT(before), fmtT(s.Now().Add(-14*24*time.Hour)))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}

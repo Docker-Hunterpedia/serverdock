@@ -683,6 +683,8 @@ func mapDomainErr(err error) error {
 		return actions.ConflictCode("name_needs_gate", "%s: add it on the service's Domains page", CoveredGateMessage)
 	case errors.Is(err, domainstore.ErrNoZone):
 		return actions.Conflict("%s", err.Error())
+	case errors.Is(err, domainstore.ErrPrivateName):
+		return actions.Conflict("a private name is served only with a certificate of the internal CA: it needs an active authority whose zones hold the name")
 	case errors.Is(err, domainstore.ErrNotUploadDomain):
 		return actions.Conflict("this domain doesn't use an uploaded certificate")
 	}
@@ -832,6 +834,19 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if in.Source == "upload" {
 				src = domainstore.SourceUpload
 			}
+			// A private name (plan 0046 G): no public authority is asked, and nothing of it
+			// goes into public DNS. It is signed with domains.use_internal_ca.
+			private := false
+			if n, err := domains.ParseDomainName(in.Name); err == nil && domains.Private(n.ASCII) {
+				private = true
+				if in.Source == "automatic" || in.Test {
+					return DomainChangeOut{}, actions.InvalidInput("a private name cannot get a public certificate: it uses the internal CA")
+				}
+				if in.Via == "tunnel" || in.dns().Create || in.dns().Proxied {
+					return DomainChangeOut{}, actions.InvalidInput("a private name gets no public DNS record and no tunnel")
+				}
+				src = domainstore.SourceUpload
+			}
 			server, err := d.serverOfServiceID(ctx, sv.id)
 			if err != nil {
 				return DomainChangeOut{}, err
@@ -846,7 +861,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				}
 			}
 			if server != "" {
-				if src == domainstore.SourceUpload {
+				if src == domainstore.SourceUpload && !private {
 					return DomainChangeOut{}, actions.Conflict("an uploaded certificate cannot be used for an app on %s: its private key would have to be sent there. Use an automatic certificate", agent.CleanText(server, 64))
 				}
 				// The server must be able to serve it before the row exists (plan 0031 D9).
@@ -855,6 +870,13 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				}
 				if err := d.proxyGate(ctx, server); err != nil {
 					return DomainChangeOut{}, err
+				}
+				if private {
+					_, release, err := d.siteOps(ctx, server)
+					if err != nil {
+						return DomainChangeOut{}, err
+					}
+					release()
 				}
 				if zone != 0 {
 					if err := d.dns01Gate(ctx, server); err != nil {

@@ -101,6 +101,9 @@ func (s *Store) SwitchToAutomaticTx(ctx context.Context, tx *sql.Tx, name string
 	if err != nil {
 		return err
 	}
+	if domains.Private(key) {
+		return ErrPrivateName
+	}
 	if !gated {
 		if has, err := s.certExists(ctx, tx, key); err != nil {
 			return err

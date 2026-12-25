@@ -1,0 +1,408 @@
+package deploy
+
+import (
+	"context"
+	"crypto/x509"
+	"database/sql"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/internalca"
+)
+
+// Plan 0046 G: the panel's authority for private names. It signs on the panel, for keys made
+// on the servers (the two ops of D). The issuer key is sealed, is opened only to sign, and is
+// in no answer, log line or error.
+
+// InternalRenewReason is why the daily run may sign a certificate again unattended.
+const InternalRenewReason = "a certificate of the internal CA ends soon or its server lost it: the daily run signs a new one for the same name"
+
+// InternalCAOut is one authority. There is nothing secret in it.
+type InternalCAOut struct {
+	Name        string   `json:"name"`
+	Zones       []string `json:"zones"`
+	State       string   `json:"state" doc:"active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more"`
+	RootPEM     string   `json:"root_pem" doc:"the root certificate to install on devices"`
+	Fingerprint string   `json:"fingerprint" doc:"SHA-256 of the root certificate"`
+	NotAfter    string   `json:"not_after" doc:"when the root ends"`
+	CreatedAt   string   `json:"created_at"`
+	Names       []string `json:"names,omitempty" doc:"the domains served with a certificate of it"`
+}
+
+// InternalCAsOut is the output of internal_ca.get.
+type InternalCAsOut struct {
+	CAs []InternalCAOut `json:"cas" doc:"the newest first; empty while none was made"`
+}
+
+// InternalCAIn makes an authority.
+type InternalCAIn struct {
+	Name  string   `json:"name" doc:"1 to 64 characters; devices show it"`
+	Zones []string `json:"zones" doc:"one to ten domains, such as corp.internal: no name outside them can be signed"`
+}
+
+// Validate implements actions.Validator.
+func (in InternalCAIn) Validate() error {
+	n := strings.TrimSpace(in.Name)
+	// 57: "<name> issuer" must fit a common name.
+	if n == "" || n != in.Name || len(n) > 57 || strings.ContainsFunc(n, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return errors.New("the name is 1 to 57 printable characters with no space at its ends")
+	}
+	if len(in.Zones) == 0 || len(in.Zones) > internalca.MaxZones {
+		return errors.New("give one to ten zones")
+	}
+	for _, z := range in.Zones {
+		if len(z) > domains.MaxNameLen+1 {
+			return errors.New("a zone is too long")
+		}
+	}
+	return nil
+}
+
+// InternalCARemoveIn removes a root from the list, once it is gone from the devices.
+type InternalCARemoveIn struct {
+	Name              string `json:"name" doc:"the authority"`
+	Fingerprint       string `json:"fingerprint" doc:"of its root, as internal_ca.get shows it"`
+	RemovedEverywhere bool   `json:"removed_everywhere" doc:"the root was removed from every device that had it"`
+}
+
+// Validate implements actions.Validator.
+func (in InternalCARemoveIn) Validate() error {
+	if in.Name == "" || len(in.Name) > 64 || len(in.Fingerprint) != 64 {
+		return errors.New("give the authority's name and the fingerprint of its root")
+	}
+	return nil
+}
+
+// UseInternalCAIn serves a domain with a certificate of the authority.
+type UseInternalCAIn struct {
+	Name    string `json:"name" doc:"the domain"`
+	Replace bool   `json:"replace,omitempty" doc:"also when a signing request for your own authority is waiting: the certificate signed for it can then not be installed"`
+}
+
+// Validate implements actions.Validator.
+func (in UseInternalCAIn) Validate() error { return (DomainRefIn{Name: in.Name}).Validate() }
+
+// RenewInternalIn names one domain to sign again.
+type RenewInternalIn struct {
+	Name string `json:"name"`
+}
+
+// Validate implements actions.Validator.
+func (in RenewInternalIn) Validate() error { return (DomainRefIn{Name: in.Name}).Validate() }
+
+func registerInternalCAActions(r *actions.Registry, d *svcDeps) {
+	actions.Register(r, actions.Def[actions.None, InternalCAsOut]{
+		Name: "internal_ca.get", Summary: "The internal certificate authorities: names, zones, dates and the root certificate to install on devices.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
+		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (InternalCAsOut, error) {
+			return d.internalCAs(ctx)
+		},
+	})
+	for _, v := range []struct {
+		name, summary string
+		replace       bool
+	}{
+		{"internal_ca.create", "Make a certificate authority for private names: a root, whose key is thrown away, and an issuer that can sign only server certificates for names inside the zones. Needs fresh two-factor confirmation; API tokens are always denied.", false},
+		{"internal_ca.replace", "Make a new certificate authority beside the present one, which then signs no more. Install the new root on the devices, switch the names, then remove the old root. Needs fresh two-factor confirmation; API tokens are always denied.", true},
+	} {
+		actions.Register(r, actions.Def[InternalCAIn, InternalCAOut]{
+			Name: v.name, Summary: v.summary, Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+			Target: func(in InternalCAIn) string { return in.Name },
+			Execute: func(ctx context.Context, _ actions.Call, in InternalCAIn) (InternalCAOut, error) {
+				return d.newInternalCA(ctx, in, v.replace)
+			},
+		})
+	}
+	actions.Register(r, actions.Def[InternalCARemoveIn, InternalCAsOut]{
+		Name: "internal_ca.remove", Summary: "Remove a certificate authority that no domain uses, after its root was removed from every device. The name is typed to confirm; API tokens are always denied.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Target: func(in InternalCARemoveIn) string { return in.Name },
+		Execute: func(ctx context.Context, _ actions.Call, in InternalCARemoveIn) (InternalCAsOut, error) {
+			return d.removeInternalCA(ctx, in)
+		},
+	})
+	actions.Register(r, actions.Def[UseInternalCAIn, DomainChangeOut]{
+		Name: "domains.use_internal_ca", Summary: "Serve a domain with a certificate of the internal CA: its server makes a new key, which never leaves it, and ServerDock signs for that one name. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Target: func(in UseInternalCAIn) string { return in.Name },
+		Execute: func(ctx context.Context, _ actions.Call, in UseInternalCAIn) (DomainChangeOut, error) {
+			return d.useInternalCA(ctx, in.Name, in.Replace)
+		},
+	})
+	actions.Register(r, actions.Def[RenewInternalIn, DomainChangeOut]{
+		Name: "certificates.renew_internal", Summary: "Sign a domain's certificate of the internal CA again (the daily run).",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, System: InternalRenewReason, ConsoleOnly: true,
+		Target: func(in RenewInternalIn) string { return in.Name },
+		Execute: func(ctx context.Context, _ actions.Call, in RenewInternalIn) (DomainChangeOut, error) {
+			return d.renewInternal(ctx, in.Name)
+		},
+	})
+}
+
+func (d *svcDeps) internalCAs(ctx context.Context) (InternalCAsOut, error) {
+	out := InternalCAsOut{CAs: []InternalCAOut{}}
+	if err := d.needDomains(); err != nil {
+		return out, err
+	}
+	cas, err := d.DomainStore.CAs(ctx)
+	if err != nil {
+		return out, err
+	}
+	for _, c := range cas {
+		o, err := d.internalCAOut(ctx, c)
+		if err != nil {
+			return out, err
+		}
+		out.CAs = append(out.CAs, o)
+	}
+	return out, nil
+}
+
+func (d *svcDeps) internalCAOut(ctx context.Context, c domainstore.CA) (InternalCAOut, error) {
+	names, err := d.DomainStore.CANames(ctx, c.ID)
+	return InternalCAOut{Name: c.Name, Zones: c.Zones, State: c.State, RootPEM: c.RootPEM,
+		Fingerprint: internalca.Fingerprint(c.RootPEM), NotAfter: c.NotAfter, CreatedAt: c.CreatedAt, Names: names}, err
+}
+
+func caAAD(id int64) string { return "internal_ca/" + strconv.FormatInt(id, 10) + "/issuer_key" }
+
+// panelNames are the names no zone may hold: the --panel-host names and the panel's domain.
+func (d *svcDeps) panelNames(ctx context.Context) ([]string, error) {
+	hosts := slices.Clone(d.Routes.dom.cfg.PanelHosts())
+	row, ok, err := d.DomainStore.GetPanel(ctx)
+	if ok {
+		hosts = append(hosts, row.Name)
+	}
+	return hosts, err
+}
+
+func (d *svcDeps) newInternalCA(ctx context.Context, in InternalCAIn, replace bool) (InternalCAOut, error) {
+	var none InternalCAOut
+	if err := d.needDomains(); err != nil {
+		return none, err
+	}
+	if d.Box == nil {
+		return none, actions.Unavailable("secrets cannot be sealed on this server")
+	}
+	hosts, err := d.panelNames(ctx)
+	if err != nil {
+		return none, err
+	}
+	zones, err := internalca.Zones(in.Zones, hosts)
+	if err != nil {
+		return none, actions.InvalidInput("%v", err)
+	}
+	// A private name outside the new zones could never be signed again.
+	rows, err := d.DomainStore.List(ctx)
+	if err != nil {
+		return none, err
+	}
+	for _, row := range rows {
+		if domains.Private(row.Name) && !internalca.InZones(zones, row.Name) {
+			return none, actions.Conflict("%s is a private name outside these zones: add its zone, or remove the domain first", row.Name)
+		}
+	}
+	made, err := internalca.New(in.Name, zones, d.Now())
+	if err != nil {
+		return none, err
+	}
+	c, err := d.DomainStore.AddCA(ctx, domainstore.CA{Name: in.Name, Zones: zones, RootPEM: made.RootPEM, IssuerPEM: made.IssuerPEM,
+		NotAfter: made.NotAfter.Format(time.RFC3339)}, replace, func(id int64) ([]byte, error) { return d.Box.Seal(caAAD(id), made.IssuerKey) })
+	switch {
+	case errors.Is(err, domainstore.ErrCAExists) && !replace:
+		return none, actions.Conflict("there is an internal CA already; use replace to make a new one beside it")
+	case errors.Is(err, domainstore.ErrCAExists):
+		return none, actions.Conflict("replace needs an active internal CA and no older one: remove the old root first")
+	case err != nil:
+		return none, err
+	}
+	return d.internalCAOut(ctx, c)
+}
+
+func (d *svcDeps) removeInternalCA(ctx context.Context, in InternalCARemoveIn) (InternalCAsOut, error) {
+	var none InternalCAsOut
+	if err := d.needDomains(); err != nil {
+		return none, err
+	}
+	if !in.RemovedEverywhere {
+		return none, actions.InvalidInput("remove the root from every device first, then tick \"Removed everywhere\"")
+	}
+	cas, err := d.DomainStore.CAs(ctx)
+	if err != nil {
+		return none, err
+	}
+	i := slices.IndexFunc(cas, func(c domainstore.CA) bool {
+		return c.Name == in.Name && internalca.Fingerprint(c.RootPEM) == strings.ToLower(in.Fingerprint)
+	})
+	if i < 0 {
+		return none, actions.NotFound("no internal CA of that name with that root")
+	}
+	if cas[i].State == domainstore.CAActive {
+		rows, err := d.DomainStore.List(ctx)
+		if err != nil {
+			return none, err
+		}
+		for _, row := range rows {
+			if domains.Private(row.Name) {
+				return none, actions.Conflict("%s is a private name and can only be served with this authority: remove the domain first, or replace the authority", row.Name)
+			}
+		}
+	}
+	if err := d.DomainStore.RemoveCA(ctx, cas[i].ID); err != nil {
+		if errors.Is(err, domainstore.ErrCAInUse) {
+			names, _ := d.DomainStore.CANames(ctx, cas[i].ID)
+			return none, actions.Conflict("domains still use this authority: %s. Switch them to another certificate first", agent.CleanText(strings.Join(names, ", "), 300))
+		}
+		return none, mapDomainErr(err)
+	}
+	d.resolveAlert(alerts.KindInternalCAEnding + ":" + strconv.FormatInt(cas[i].ID, 10))
+	return d.internalCAs(ctx)
+}
+
+func (d *svcDeps) useInternalCA(ctx context.Context, name string, replace bool) (DomainChangeOut, error) {
+	var none DomainChangeOut
+	cur, server, err := d.siteDomain(ctx, name)
+	if err != nil {
+		return none, err
+	}
+	ca, ok, err := d.DomainStore.ActiveCA(ctx)
+	if err != nil {
+		return none, err
+	}
+	if !ok {
+		return none, actions.Conflict("there is no internal CA that can sign; make one first")
+	}
+	if !internalca.InZones(ca.Zones, cur.Name) {
+		return none, actions.Conflict("%s is outside the zones of the internal CA (%s)", cur.Name, strings.Join(ca.Zones, ", "))
+	}
+	have, ok, err := d.DomainStore.GetSiteCert(ctx, cur.Name)
+	if err != nil {
+		return none, err
+	}
+	// Only an admin's request leaves a row waiting: what the panel signs is recorded in one step.
+	if ok && !replace && have.State == domainstore.SiteRequested {
+		return none, actions.ConflictCode("site_request_waiting", "a signing request for %s is waiting for its certificate. Switching replaces its key, and a certificate signed for it cannot be installed: ask again with replace", cur.Name)
+	}
+	return d.signInternal(ctx, cur, server, ca)
+}
+
+// renewInternal signs again for a domain that is served with the active authority.
+func (d *svcDeps) renewInternal(ctx context.Context, name string) (DomainChangeOut, error) {
+	var none DomainChangeOut
+	cur, server, err := d.siteDomain(ctx, name)
+	if err != nil {
+		return none, err
+	}
+	ca, ok, err := d.DomainStore.ActiveCA(ctx)
+	if err != nil {
+		return none, err
+	}
+	have, has, err := d.DomainStore.GetSiteCert(ctx, cur.Name)
+	if err != nil {
+		return none, err
+	}
+	if !ok || !has || have.CAID != ca.ID || cur.CertSource != domainstore.SourceUpload || cur.CertificateID != 0 {
+		return none, actions.Conflict("%s is not served with a certificate of the active internal CA", cur.Name)
+	}
+	return d.signInternal(ctx, cur, server, ca)
+}
+
+// signInternal has the domain's server make a key, signs for exactly the domain's name, and
+// installs the chain there.
+func (d *svcDeps) signInternal(ctx context.Context, cur domainstore.Domain, server string, ca domainstore.CA) (DomainChangeOut, error) {
+	var none DomainChangeOut
+	sealed, err := d.DomainStore.SealedCAKey(ctx, ca.ID)
+	if err != nil {
+		return none, mapDomainErr(err)
+	}
+	key, err := d.Box.Open(caAAD(ca.ID), sealed)
+	if err != nil {
+		return none, actions.Conflict("the key of the internal CA cannot be opened; make a new authority")
+	}
+	defer clear(key)
+	ops, release, err := d.siteOps(ctx, server)
+	if err != nil {
+		return none, err
+	}
+	defer release()
+	csr, err := ops.SiteCertRequest(ctx, cur.Name)
+	if err != nil {
+		return none, siteOpError(err)
+	}
+	clean, err := checkSiteRequest(csr, cur.Name)
+	if err != nil {
+		return none, actions.Conflict("the server's signing request was refused: %v", err)
+	}
+	block, _ := pem.Decode([]byte(clean))
+	if block == nil {
+		return none, errors.New("internal CA: the checked request cannot be read")
+	}
+	req, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil {
+		return none, err
+	}
+	signed, err := internalca.Sign(ca.IssuerPEM, key, req.PublicKey, cur.Name, d.Now())
+	if err != nil {
+		return none, actions.Conflict("the certificate could not be signed: %v", err)
+	}
+	chain, err := domains.CheckSiteChain(cur.Name, []byte(signed), d.Now())
+	if err != nil {
+		return none, err
+	}
+	if err := ops.SiteCertInstall(ctx, cur.Name, string(chain.PEM)); err != nil {
+		return none, siteOpError(err)
+	}
+	return d.useInstalled(ctx, cur, server, func(tx *sql.Tx) error { return d.DomainStore.UseInternalCertTx(ctx, tx, cur, server, ca.ID, chain) })
+}
+
+// internalCADaily signs again what ends within 30 days or what a server lost, and says that
+// an authority ends soon. A server that is away is tried again the next day; the expiry alert
+// of its certificate is the usual one, 14 days before.
+func (h *Housekeeping) internalCADaily(ctx context.Context) error {
+	if h.DB == nil {
+		return nil
+	}
+	st := &domainstore.Store{DB: h.DB, Now: h.now}
+	cas, err := st.CAs(ctx)
+	if err != nil || len(cas) == 0 {
+		return err
+	}
+	now := h.now()
+	for _, c := range cas {
+		end, err := time.Parse(time.RFC3339, c.NotAfter)
+		if err == nil && h.Notice != nil && end.Sub(now) <= internalca.EndWarning {
+			a := alerts.InternalCAEnding(c.ID, c.Name, end)
+			h.Notice(a.Kind, a.Key, a.Title, a.Detail)
+		}
+	}
+	if h.Run == nil {
+		return nil
+	}
+	due, err := st.InternalDue(ctx, now.Add(internalca.RenewBefore))
+	if err != nil {
+		return err
+	}
+	for _, name := range due {
+		raw, err := json.Marshal(RenewInternalIn{Name: name})
+		if err != nil {
+			return err
+		}
+		// Each domain on its own: one server that is away holds back no other. A failure is
+		// audited and tried again the next day; the expiry alert tells the admin in time.
+		if _, err := h.Run.Invoke(ctx, "certificates.renew_internal", raw, actions.Options{}); err != nil && h.Log != nil {
+			h.Log.Warn("a certificate of the internal CA was not signed again", "domain", name, "err", agent.CleanText(err.Error(), 200))
+		}
+	}
+	return nil
+}

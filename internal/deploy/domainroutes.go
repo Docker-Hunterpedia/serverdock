@@ -376,7 +376,8 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		switch {
 		case func() bool { _, err := domains.CheckAppDomainName(x.name, panelHosts); return err != nil }():
 			reason = routeErrPanelHost
-		case proxyspec.ValidDomainName(x.name) != nil:
+		// A private name is served with an uploaded certificate only (plan 0046 G).
+		case proxyspec.ValidDomainName(x.name) != nil, domains.Private(x.name) && x.source != domainstore.SourceUpload:
 			reason = routeErrName
 		case x.containerPort <= 0 && !x.static:
 			reason = routeErrNoPort

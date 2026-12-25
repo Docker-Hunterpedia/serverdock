@@ -1340,6 +1340,9 @@ func recordName(raw string) (string, error) {
 	if err != nil {
 		return "", actions.InvalidInput("the domain name isn't valid")
 	}
+	if domains.Private(n.ASCII) {
+		return "", actions.InvalidInput("a private name gets no public DNS record")
+	}
 	return n.ASCII, nil
 }
 

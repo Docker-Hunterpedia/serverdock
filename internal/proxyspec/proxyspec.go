@@ -309,7 +309,8 @@ func SetPublicCertCheck(f func(string) bool) { publicCert = f }
 func ValidName(s string) error { return validName(s, domains.ParseName) }
 
 // ValidDomainName is ValidName for an app domain of the edge proxy, which may be a wildcard
-// (domains.ParseDomainName, plan 0041).
+// (domains.ParseDomainName, plan 0041) or a private name (domains.Private, plan 0046 G): one that
+// is served with an uploaded certificate only, so Automated never takes it.
 func ValidDomainName(s string) error { return validName(s, domains.ParseDomainName) }
 
 func validName(s string, parse func(string) (domains.Name, error)) error {
@@ -320,7 +321,7 @@ func validName(s string, parse func(string) (domains.Name, error)) error {
 	if err != nil || n.ASCII != s {
 		return fmt.Errorf("%q is not a domain name in its ASCII form", clip(s))
 	}
-	if publicCert == nil || !publicCert(s) {
+	if !domains.Private(n.ASCII) && (publicCert == nil || !publicCert(s)) {
 		return fmt.Errorf("%q does not qualify for a public certificate", clip(s))
 	}
 	return nil
@@ -378,9 +379,18 @@ func (p TLSPart) Validate() error {
 		return fmt.Errorf("at most %d domains", MaxDomains)
 	}
 	seen := map[string]bool{}
+	given := map[string]bool{}
+	for _, u := range p.Uploaded {
+		given[u] = true
+	}
 	for _, d := range p.Domains {
 		if err := ValidDomainName(d.Host); err != nil {
 			return err
+		}
+		// No authority is asked for a private name (plan 0046 G): it comes with a certificate
+		// that is uploaded, or only as a block row.
+		if domains.Private(d.Host) && !given[d.Host] && !d.Block {
+			return fmt.Errorf("a private name has no uploaded certificate")
 		}
 		if seen[d.Host] {
 			return fmt.Errorf("a domain appears twice")
@@ -499,7 +509,7 @@ func (p TLSPart) Automated(skip map[string]bool) (prod, test, left []string) {
 		up[u] = true
 	}
 	for _, d := range p.Domains {
-		if ValidDomainName(d.Host) != nil {
+		if ValidDomainName(d.Host) != nil || (domains.Private(d.Host) && !up[d.Host] && !d.Block && NeedsCertificate(d.Via)) {
 			left = append(left, d.Host)
 			continue
 		}

@@ -1,0 +1,186 @@
+package deploy
+
+import (
+	"context"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"io"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+)
+
+// caRig is an enrolled server that can hold certificates, with a service on it.
+func caRig(t *testing.T) (*remoteDomRig, *proxy.SiteCerts) {
+	t.Helper()
+	g := newRemoteDomRig(t)
+	sites := proxy.OpenSiteCerts(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	g.box.extra = siteAgentOps(sites)
+	g.box.caps = []string{agent.CapDeploy, agent.CapProxy, agent.CapSiteCerts}
+	g.start(t, "web1")
+	return g, sites
+}
+
+func (g *remoteDomRig) must(t *testing.T, name string, in any) any {
+	t.Helper()
+	out, err := g.call(name, in)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	// No answer holds a key.
+	if b, _ := json.Marshal(out); strings.Contains(string(b), "PRIVATE") {
+		t.Fatalf("%s answers a key", name)
+	}
+	return out
+}
+
+func (g *remoteDomRig) refused(t *testing.T, name string, in any, want string) {
+	t.Helper()
+	if _, err := g.call(name, in); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("%s %v: %v, want a refusal with %q", name, in, err, want)
+	}
+}
+
+// installed is the certificate the panel recorded for a name, checked against the root.
+func installed(t *testing.T, g *remoteDomRig, host, rootPEM string) *x509.Certificate {
+	t.Helper()
+	c, ok, err := g.ds.GetSiteCert(context.Background(), host)
+	if err != nil || !ok || c.State != "installed" || c.Source != domainstore.SiteInternal {
+		t.Fatalf("%+v %v %v", c, ok, err)
+	}
+	var certs []*x509.Certificate
+	for b, rest := pem.Decode([]byte(c.Chain)); b != nil; b, rest = pem.Decode(rest) {
+		x, err := x509.ParseCertificate(b.Bytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certs = append(certs, x)
+	}
+	roots, inter := x509.NewCertPool(), x509.NewCertPool()
+	roots.AppendCertsFromPEM([]byte(rootPEM))
+	inter.AddCert(certs[1])
+	if _, err := certs[0].Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, DNSName: host}); err != nil {
+		t.Fatal(err)
+	}
+	return certs[0]
+}
+
+func TestInternalCA(t *testing.T) {
+	g, sites := caRig(t)
+	const host = "wiki.corp.internal"
+	add := m{"service": "shop/api", "name": host}
+	g.refused(t, "domains.add", add, "internal CA")
+	g.refused(t, "internal_ca.create", m{"name": "home", "zones": []string{"com"}}, "")
+	ca := g.must(t, "internal_ca.create", m{"name": "home", "zones": []string{"corp.internal"}}).(InternalCAOut)
+	if ca.State != "active" || ca.Fingerprint == "" || !strings.Contains(ca.RootPEM, "BEGIN CERTIFICATE") {
+		t.Fatalf("%+v", ca)
+	}
+	g.refused(t, "internal_ca.create", m{"name": "two", "zones": []string{"lan"}}, "already")
+	// The stored key is sealed: it is not a key as it lies there.
+	var sealed []byte
+	if err := g.DB.R.QueryRow(`SELECT issuer_key FROM internal_ca`).Scan(&sealed); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(sealed), "PRIVATE KEY") {
+		t.Fatal("the issuer key is stored in the clear")
+	}
+
+	g.refused(t, "domains.add", m{"service": "shop/api", "name": "wiki.other.internal"}, "internal CA")
+	g.refused(t, "domains.add", m{"service": "shop/api", "name": host, "source": "automatic"}, "private name")
+	g.refused(t, "domains.add", m{"service": "shop/api", "name": host, "test_certs": true}, "private name")
+	out := g.must(t, "domains.add", add).(DomainChangeOut)
+	if out.Domain.Source != "upload" {
+		t.Fatalf("%+v", out.Domain)
+	}
+	g.refused(t, "domains.use_automatic", m{"name": host}, "internal CA")
+
+	got := g.must(t, "domains.use_internal_ca", m{"name": host}).(DomainChangeOut)
+	if !got.Applied || got.Domain.NotAfter == "" || !slices.Equal(lastUploaded(g), []string{host}) || !sites.Has(host) {
+		t.Fatalf("%+v %v", got, lastUploaded(g))
+	}
+	first := installed(t, g, host, ca.RootPEM)
+
+	// The root stays while a name uses it, and leaving the list takes the tick and the fingerprint.
+	rm := m{"name": "home", "fingerprint": ca.Fingerprint, "removed_everywhere": true}
+	g.refused(t, "internal_ca.remove", m{"name": "home", "fingerprint": ca.Fingerprint, "removed_everywhere": false}, "every device")
+	g.refused(t, "internal_ca.remove", m{"name": "home", "fingerprint": strings.Repeat("0", 64), "removed_everywhere": true}, "no internal CA")
+	g.refused(t, "internal_ca.remove", rm, "private name")
+
+	// The daily run: nothing while the certificate is young; signed again when it ends soon or
+	// the server lost it.
+	var raised []string
+	h := &Housekeeping{DB: g.DB, Run: g.reg.SystemInvoker(), Notice: func(kind, _, _, _ string) { raised = append(raised, kind) }}
+	daily := func(after time.Duration) {
+		t.Helper()
+		h.Now = func() time.Time { return time.Now().Add(after) }
+		if err := h.internalCADaily(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	serial := func() string { return installed(t, g, host, ca.RootPEM).SerialNumber.String() }
+	daily(0)
+	if serial() != first.SerialNumber.String() || len(raised) != 0 {
+		t.Fatal("signed again too early", raised)
+	}
+	daily(61 * 24 * time.Hour)
+	second := serial()
+	if second == first.SerialNumber.String() {
+		t.Fatal("not signed again at 30 days left")
+	}
+	if err := g.ds.LoseSiteCert(context.Background(), "web1", host); err != nil {
+		t.Fatal(err)
+	}
+	daily(0)
+	if serial() == second {
+		t.Fatal("a lost certificate was not signed again")
+	}
+	// A request for the admin's own authority keeps its key for two weeks, and switching asks first.
+	g.must(t, "certificates.site_request", m{"name": host})
+	g.refused(t, "domains.use_internal_ca", m{"name": host}, "ask again with replace")
+	g.must(t, "domains.use_internal_ca", m{"name": host, "replace": true})
+	daily(5*365*24*time.Hour - 89*24*time.Hour)
+	if !slices.Contains(raised, "internal_ca_ending") {
+		t.Fatal("no alert 90 days before the authority ends", raised)
+	}
+
+	// Replace: the new one stands beside the old, which stays until no name uses it.
+	g.refused(t, "internal_ca.replace", m{"name": "home", "zones": []string{"lan"}}, "outside these zones")
+	next := g.must(t, "internal_ca.replace", m{"name": "home", "zones": []string{"corp.internal", "lan"}}).(InternalCAOut)
+	g.refused(t, "internal_ca.replace", m{"name": "home", "zones": []string{"corp.internal"}}, "remove the old root")
+	g.refused(t, "internal_ca.remove", rm, host)
+	daily(61 * 24 * time.Hour) // the old authority signs no more
+	g.must(t, "domains.use_internal_ca", m{"name": host})
+	installed(t, g, host, next.RootPEM)
+	list := g.must(t, "internal_ca.remove", rm).(InternalCAsOut)
+	if len(list.CAs) != 1 || list.CAs[0].Fingerprint != next.Fingerprint || !slices.Equal(list.CAs[0].Names, []string{host}) {
+		t.Fatalf("%+v", list)
+	}
+
+	// The key is lost (admin reset): nothing is signed, and a new authority is made beside it.
+	mustExec(t, g.DB, `UPDATE internal_ca SET issuer_key = NULL, state = 'lost'`)
+	daily(61 * 24 * time.Hour)
+	g.refused(t, "domains.use_internal_ca", m{"name": host}, "no internal CA")
+	g.must(t, "internal_ca.create", m{"name": "home", "zones": []string{"corp.internal"}})
+
+	// No key in anything the panel recorded.
+	if n := count(t, g, `SELECT count(*) FROM audit_log WHERE args_json || error LIKE '%PRIVATE KEY%'`); n != 0 {
+		t.Fatal("a key is in the audit log")
+	}
+}
+
+func TestInternalCANeedsAnAgentThatCan(t *testing.T) {
+	g := newRemoteDomRig(t)
+	g.start(t, "web1") // proxy, no site_certs/1
+	g.must(t, "internal_ca.create", m{"name": "home", "zones": []string{"lan"}})
+	g.refused(t, "domains.add", m{"service": "shop/api", "name": "nas.lan"}, "upgrade it")
+	if n := count(t, g, `SELECT count(*) FROM domains WHERE name = 'nas.lan'`); n != 0 {
+		t.Fatal("the row was made")
+	}
+}

@@ -242,12 +242,18 @@ func (d *svcDeps) siteInstall(ctx context.Context, in SiteCertInstallIn) (Domain
 		out, err := d.oneDomainOut(ctx, cur.Name)
 		return DomainChangeOut{Domain: out, Applied: true}, err
 	}
+	return d.useInstalled(ctx, cur, server, func(tx *sql.Tx) error { return d.DomainStore.UseSiteCertTx(ctx, tx, cur, server, chain) })
+}
+
+// useInstalled records a certificate its server holds now and has the proxy serve it.
+func (d *svcDeps) useInstalled(ctx context.Context, cur domainstore.Domain, server string, record func(*sql.Tx) error) (DomainChangeOut, error) {
+	var none DomainChangeOut
 	if server != "" {
 		ctx = withDomainServer(ctx, server)
 	}
 	// The server holds it now: record that first, so that the next update of its proxy sends it
 	// even when the one below does not happen.
-	if err := d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error { return d.DomainStore.UseSiteCertTx(ctx, tx, cur, server, chain) }); err != nil {
+	if err := d.DomainStore.DB.WriteTx(ctx, record); err != nil {
 		return none, actions.Unavailable(siteNotInUse + " ServerDock could not record it. Install the same chain again.")
 	}
 	d.resolveAlert("cert_expiring:" + cur.Name)

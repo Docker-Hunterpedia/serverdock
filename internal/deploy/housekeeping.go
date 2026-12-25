@@ -1321,6 +1321,8 @@ func (h *Housekeeping) SiteCertsTask(ctx context.Context) (string, error) {
 	if h.DB == nil {
 		return "", housekeeping.ErrSkipped
 	}
+	// Plan 0046 G. A certificate that could not be signed again fails the task, after the rest.
+	renewErr := h.internalCADaily(ctx)
 	names, err := h.serverCertNames(ctx)
 	if err != nil {
 		return "", err
@@ -1373,6 +1375,9 @@ func (h *Housekeeping) SiteCertsTask(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if len(names) == 0 {
+		if renewErr != nil {
+			return "", renewErr
+		}
 		return "", housekeeping.ErrSkipped
 	}
 	summary := fmt.Sprintf("Asked %d other servers about their certificates.", len(names))
@@ -1380,7 +1385,7 @@ func (h *Housekeeping) SiteCertsTask(ctx context.Context) (string, error) {
 		sort.Strings(silent)
 		summary += " No answer from " + agent.CleanText(strings.Join(silent, ", "), 200) + "."
 	}
-	return summary, nil
+	return summary, renewErr
 }
 
 // serverCertNames are the automatic names with real certificates on each other server.

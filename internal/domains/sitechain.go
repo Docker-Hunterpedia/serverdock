@@ -51,3 +51,12 @@ func IssuerOf(chainPEM []byte) string {
 	}
 	return issuerName(certs[0])
 }
+
+// FingerprintOf is the SHA-256 of a chain's first certificate, "" when it cannot be read.
+func FingerprintOf(chainPEM []byte) string {
+	certs, err := parseChain(chainPEM)
+	if err != nil {
+		return ""
+	}
+	return fingerprint(certs[0])
+}
