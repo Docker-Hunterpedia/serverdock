@@ -1000,6 +1000,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	ups := uploads.New(uploads.Config{Dir: filepath.Join(cfg.Data, "uploads"), Free: uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot), InUse: deploy.UploadsInUse(st), Log: log})
 	builds.engine.Uploads = ups
 	builds.engine.RegisterUploads(reg, ups)
+	builds.engine.RegisterImageHooks(reg, func(a alerts.Alert) { // plan 0045: CI deploys
+		alertEngine.Raise(a)
+		alertEngine.Resolve(a.Key) // a notice, not a standing problem
+	})
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved})
 	deploy.RegisterPreviewGuard(reg, st) // plan 0045: previews and the servers of forks

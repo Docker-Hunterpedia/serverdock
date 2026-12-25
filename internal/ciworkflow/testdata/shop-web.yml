@@ -1,0 +1,50 @@
+# Written by ServerDock for the app shop/web. ServerDock does not change this file.
+# Keep both secrets in the environment "serverdock-shop-web" and limit it to the branch "main":
+# without that limit, everyone who can push to the repository can deploy.
+name: ServerDock deploy shop/web
+on:
+  push:
+    branches: ["main"]
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: serverdock-shop-web
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    environment: serverdock-shop-web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: "ghcr.io/acme/shop-web"
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build -t "$IMAGE:$GITHUB_SHA" -f "Dockerfile" "."
+          docker push "$IMAGE:$GITHUB_SHA"
+          ref=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$GITHUB_SHA" | grep -m1 -F "$IMAGE@sha256:")
+          echo "IMAGE_REF=$ref" >> "$GITHUB_ENV"
+      - name: Queue the deploy
+        env:
+          HOOK_URL: ${{ secrets.SERVERDOCK_HOOK_URL }}
+          HOOK_SECRET: ${{ secrets.SERVERDOCK_HOOK_SECRET }}
+        run: |
+          body="{\"image\":\"$IMAGE_REF\",\"commit\":\"$GITHUB_SHA\"}"
+          ts=$(date +%s)
+          id="gh-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          sig=$(printf '%s.%s.%s' "$ts" "$id" "$body" | openssl dgst -sha256 -hmac "$HOOK_SECRET" | sed 's/^.*= //')
+          if ! answer=$(curl -sS --fail-with-body --max-time 30 --retry 3 -X POST "$HOOK_URL" \
+            -H "Content-Type: application/json" -H "X-ServerDock-Timestamp: $ts" -H "X-ServerDock-Delivery: $id" \
+            -H "X-ServerDock-Signature: sha256=$sig" --data-binary "$body"); then
+            echo "$answer"
+            exit 1
+          fi
+          echo "$answer"
+          echo "$answer" | jq -e '.accepted == 1 or .ignored == "already queued"' > /dev/null
+          echo "Queued. The result is in ServerDock."
