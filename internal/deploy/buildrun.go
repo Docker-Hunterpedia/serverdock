@@ -102,6 +102,7 @@ type buildRow struct {
 	project, name, imageHint string
 	source                   string // git | upload
 	uploadID, uploadSum      string
+	uploadSize               int64
 	// What serverdock.toml gave the build: the row it is kept in, 0 for none.
 	configID int64
 }
@@ -114,9 +115,9 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	var commit, repo, provider sql.NullString
 	var inst sql.NullInt64
 	err := e.DB.R.QueryRowContext(ctx, `SELECT b.id, b.service_id, b.number, b.status, b.ref, b.commit_sha, b.status_repo, b.status_installation, b.status_provider, pr.name, s.name,
-		b.source, ifnull(b.upload_id, ''), ifnull(b.upload_sha256, '')
+		b.source, ifnull(b.upload_id, ''), ifnull(b.upload_sha256, ''), ifnull(b.upload_bytes, 0)
 		FROM builds b JOIN services s ON s.id = b.service_id JOIN projects pr ON pr.id = s.project_id WHERE b.job_id = ?`, in.Job).
-		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name, &b.source, &b.uploadID, &b.uploadSum)
+		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name, &b.source, &b.uploadID, &b.uploadSum, &b.uploadSize)
 	if err != nil {
 		return RunBuildOut{}, errors.New("the build could not be read")
 	}
@@ -181,7 +182,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		if e.Uploads == nil {
 			return fail(build.CodeSourceGone, "uploads are not available on this server")
 		}
-		src, err := e.Uploads.Source(ctx, b.service, b.uploadID, b.uploadSum)
+		src, err := e.Uploads.Source(ctx, b.service, b.uploadID, b.uploadSum, b.uploadSize)
 		if err != nil {
 			return fail(build.CodeSourceGone, "the uploaded files are gone; run serverdock up again")
 		}

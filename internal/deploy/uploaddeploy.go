@@ -64,6 +64,18 @@ func (d *svcDeps) deployUpload(ctx context.Context, c actions.Call, r svcRow) (D
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
 	return d.queueFrom(ctx, c, r, "deploy", 0, snap, f, true, func(ctx context.Context, tx *sql.Tx, _ frozen) error {
+		// The newest build may never have been live (its deploy failed): putting it beside a
+		// folder of the server is then a new program there, not a redeploy (bindGate).
+		var live bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ? AND d.image_id = ?)`,
+			r.id, image).Scan(&live); err != nil {
+			return err
+		}
+		if !live {
+			if err := d.bindGate(ctx, tx, c, r.id); err != nil {
+				return err
+			}
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ? AND image_ref = ?`, tag, d.stamp(), r.id, r.imageRef)
 		if err != nil {
 			return err

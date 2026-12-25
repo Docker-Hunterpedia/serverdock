@@ -96,7 +96,8 @@ func TestStartUploadQueuesABuildOfTheUploadAndTheSweepKeepsItsFile(t *testing.T)
 	if err := u.st.R.QueryRow(`SELECT source, upload_id, upload_sha256, upload_bytes FROM builds WHERE job_id = ?`, q.Job).Scan(&source, &upload, &got, &size); err != nil {
 		t.Fatal(err)
 	}
-	if pack, _ := onePack(t); source != "upload" || upload != id || got != sum || size != len(pack) {
+	// upload_bytes is the size of the stored tar, which the build holds the file to.
+	if st, err := os.Stat(filepath.Join(u.dir, upload+".tar")); err != nil || source != "upload" || upload != id || got != sum || int64(size) != st.Size() {
 		t.Fatalf("build row %s %s %s %d", source, upload, got, size)
 	}
 	// Used once.

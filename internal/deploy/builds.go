@@ -86,7 +86,7 @@ type BuildEngine struct {
 
 // UploadSources opens the files of an upload that a queued build names.
 type UploadSources interface {
-	Source(ctx context.Context, service int64, id, sha256 string) (build.Source, error)
+	Source(ctx context.Context, service int64, id, sha256 string, size int64) (build.Source, error)
 }
 
 // KeepBuildLogs is how many build logs are kept per service; KeepBuilds is how many

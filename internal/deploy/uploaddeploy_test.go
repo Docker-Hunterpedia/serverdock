@@ -153,3 +153,73 @@ func TestDeployOfAnUploadedAppKeepsItsConfigFile(t *testing.T) {
 		t.Errorf("another deploy than the build's own:\n%+v\n%+v", got, want)
 	}
 }
+
+// uploaded builds an app "p/laptop" from an upload whose deploy then fails, and gives the
+// image of that build.
+func (u *uploadRig) uploaded() (image string) {
+	u.t.Helper()
+	must[ServiceChangeOut](u.svcRig, "services.create", m{"project": "p", "name": "laptop", "upload": true, "container_port": 80})
+	id, sum := u.send(adminTok, "p/laptop")
+	q, err := callAs[BuildStartOut](u.svcRig, adminTok, "builds.start_upload", m{"service": "p/laptop", "upload": id, "sha256": sum})
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	if err := u.runJob(q.Job); err != nil {
+		u.t.Fatal(err)
+	}
+	if err := u.st.R.QueryRow(`SELECT image_id FROM builds WHERE job_id = ?`, q.Job).Scan(&image); err != nil {
+		u.t.Fatal(err)
+	}
+	mustExec(u.t, u.st, `UPDATE deploys SET status = 'failed'`)
+	mustExec(u.t, u.st, `UPDATE jobs SET state = 'failed'`)
+	return image
+}
+
+// The first deploy failed (a variable was missing, say): the image was never live, and it
+// is the only copy of the app, so clean-up keeps it for the next Deploy.
+func TestTheNewestUploadBuildIsKeptThoughNeverLive(t *testing.T) {
+	u := newUploadRig(t)
+	image := u.uploaded()
+	kept := func() bool {
+		ks, err := keepSet(context.Background(), u.st.R)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ks.Kept(image)
+	}
+	if !kept() {
+		t.Fatal("the image would be removed")
+	}
+	// A newer build takes its place; with a Git source the app can build again.
+	mustExec(t, u.st, `UPDATE builds SET status = 'failed'`)
+	if kept() {
+		t.Error("the image of a failed build is kept")
+	}
+	mustExec(t, u.st, `UPDATE builds SET status = 'succeeded'`)
+	mustExec(t, u.st, `UPDATE git_sources SET service_id = (SELECT id FROM services WHERE name = 'laptop')`)
+	if kept() {
+		t.Error("an app with a Git source is kept by its upload")
+	}
+}
+
+// Beside a folder of the server, a build that was never live is a new program there.
+func TestDeployOfAnUploadThatWasNeverLiveBesideAFolder(t *testing.T) {
+	u := newUploadRig(t)
+	u.e.svc.Images = &imageLooks{}
+	image := u.uploaded()
+	mustExec(t, u.st, `INSERT INTO service_volumes(service_id, kind, host_path, target, read_only, created_at) SELECT id, 'bind', '/srv/x', '/x', 0, 'x' FROM services WHERE name = 'laptop'`)
+	deploy := func() error {
+		_, err := callAs[DeployOut](u.svcRig, rigWrite, "services.deploy", m{"service": "p/laptop"})
+		return err
+	}
+	var de *actions.DeniedError
+	if err := deploy(); !errors.As(err, &de) || !strings.Contains(de.Reason, BindGateMessage) {
+		t.Fatalf("an image that was never live: %v", err)
+	}
+	// The one that is live may be deployed again, as before.
+	mustExec(t, u.st, `UPDATE deploys SET status = 'succeeded', image_id = '`+image+`'`)
+	mustExec(t, u.st, `UPDATE services SET active_deploy_id = (SELECT max(id) FROM deploys) WHERE name = 'laptop'`)
+	if err := deploy(); err != nil {
+		t.Errorf("the live image: %v", err)
+	}
+}
