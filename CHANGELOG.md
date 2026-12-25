@@ -4,6 +4,10 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Added
+- **AI clients can read logs, only if you allow it.** An administrator can let one token search the output of chosen projects, read a deploy log and follow a request ID. Off by default; secrets that ServerDock knows are removed. [Guide](docs/guides/mcp.md).
+- **Skills for Claude Code.** A plugin with two skills: `/serverdock:investigate` finds out what is wrong, `/serverdock:change` asks for a change that you approve in the panel. [Guide](docs/guides/mcp.md#skills-for-claude-code).
+
 ### Security
 - **A kept deploy log could show the second half of a secret.** When an app had written more than the kept tail, the log could begin in the middle of a very long line, where a cut secret was no longer recognised. The first line of such a tail is now left out. Logs kept before this update are not changed.
 - **Log search could show the second half of a secret** in the same way. It no longer searches the first line of what it reads from a container.

@@ -14,6 +14,18 @@ ServerDock has an [MCP](https://modelcontextprotocol.io) endpoint, so an AI clie
 
    Other clients: the endpoint is `POST https://<panel>/mcp` (Streamable HTTP, JSON responses), with the token in the `Authorization` header.
 
+## Skills for Claude Code
+
+The repository holds a plugin with two skills. It has no server address and no token: connect the server as above first.
+
+```sh
+claude plugin marketplace add Docker-Hunterpedia/serverdock
+claude plugin install serverdock@serverdock
+```
+
+- `/serverdock:investigate` finds out what runs and what fails. Claude may use it by itself. It reads logs only if the token may.
+- `/serverdock:change` asks for a change and reports what became of it. Only you start it, and nothing runs before you approve it in the panel.
+
 ## What it offers
 
 - One tool per read action with read scope, named like the action with `_` for `.` (`system_info`, `services_list`, `deploys_get`, ...). `tools/list` shows them with their input schemas.
