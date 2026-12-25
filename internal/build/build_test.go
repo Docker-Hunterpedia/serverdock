@@ -1137,6 +1137,8 @@ func TestFailedBuildTrimsTheCache(t *testing.T) {
 	}
 }
 
+func (f *fakeDocker) DataRoot(context.Context) (string, error) { return "/data-root", nil }
+
 func (f *fakeDocker) ExecCreateStdin(ctx context.Context, c string, argv, env []string) (string, error) {
 	return f.ExecCreate(ctx, c, argv, env)
 }

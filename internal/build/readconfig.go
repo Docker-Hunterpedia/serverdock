@@ -120,20 +120,12 @@ func (b *Builder) config(ctx context.Context, id string, req *Request, log *LogB
 }
 
 func configArgv(req Request, p string) []string {
-	base := req.Repo.FetchURL()
-	if u := testGitURL(); u != "" {
-		base = u
-	}
-	src := base + "#" + req.Ref
-	if req.Commit != "" {
-		src = base + "#" + req.Commit
-	}
 	argv := []string{
 		"buildctl", "--addr", buildkitSocket, "build", "--progress", "plain",
 		"--frontend", "dockerfile.v0",
 		"--local", "dockerfile=" + configDir,
 		"--local", "context=" + configDir, // only for .dockerignore; without it the log shows an error
-		"--opt", "context:src=" + src,
+		"--opt", "context:src=" + req.gitAddress(""),
 		"--opt", "build-arg:CONFIG_GLOB=" + configGlob(p),
 		"--output", "type=tar",
 	}

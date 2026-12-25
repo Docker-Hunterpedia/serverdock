@@ -18,6 +18,9 @@ import (
 type Preview struct {
 	Project int64 // the project the previews are of: its previews share one cache
 	Fork    bool  // a stranger's commit: a cache of its own, removed at the end
+	// Ref is where Request.Commit has to be: refs/heads/<branch> for the repository's own
+	// branch, refs/pull/<n>/head or refs/merge-requests/<n>/head for a fork.
+	Ref string
 }
 
 const (
@@ -67,7 +70,8 @@ func (c *capWriter) Write(p []byte) (int, error) {
 }
 
 // export leaves the repository's folder in exportDir. BuildKit's tar is piped to tar in the
-// same container, so nothing is held here and no more than exportMax reaches the disk.
+// same container, so nothing is held here and no more than exportMax reaches that folder.
+// What BuildKit fetches and checks out before that is not capped: watchDisk guards it.
 func (b *Builder) export(ctx context.Context, id string, req Request, log *LogBuffer, set Settings) error {
 	fail := func(msg string) error { return &Failure{Code: CodeBuild, Msg: msg} }
 	code, err := b.exec(ctx, id, []string{"sh", "-c", "rm -rf " + exportDir + " " + exportOwn + " && mkdir -m 700 " + exportDir + " " + exportOwn +

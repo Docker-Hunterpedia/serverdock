@@ -56,12 +56,25 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	}
 	bctx, cancel := context.WithTimeoutCause(ctx, time.Duration(set.TimeoutS)*time.Second, errBuildTimeout)
 	defer cancel()
+	// Ends the build like a cancel, with its own reason (a preview that fills the disk).
+	bctx, stopBuild := context.WithCancelCause(bctx)
+	defer stopBuild(nil)
 
 	onStage(StageBuilder)
 	// Registered before the builder is taken, so that it runs after the builder is given
 	// back, and also when taking it failed half way.
 	if req.Preview != nil && req.Preview.Fork {
 		defer b.endFork(ctx, log)
+	}
+	if req.Preview != nil {
+		unwatch, err := b.watchDisk(bctx, stopBuild, log)
+		if err != nil {
+			return Result{}, err
+		}
+		defer unwatch()
+		if req.Preview.Fork {
+			log.Line("== Submodules are not fetched for a pull request from a fork.")
+		}
 	}
 	id, release, err := b.acquireCache(bctx, set, b.cacheFor(req.Preview), log, req.Source != nil)
 	if err != nil {
@@ -280,15 +293,24 @@ func (b *Builder) untagFailed(ctx context.Context, tag string, log *LogBuffer) {
 var errBuildTimeout = errors.New("build: the build ran past its time budget")
 
 func refText(r Request) string {
-	if r.Commit != "" {
-		return r.Ref + " at " + r.Commit[:12]
+	ref := r.Ref
+	if r.Preview != nil {
+		ref = r.Preview.Ref
 	}
-	return r.Ref
+	if r.Commit != "" {
+		return ref + " at " + r.Commit[:12]
+	}
+	return ref
 }
 
 // ctxFailure turns an error after the context ended into the right failure.
 func (b *Builder) ctxFailure(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
+		var why *Failure // what the build itself was stopped for
+		if errors.As(context.Cause(ctx), &why) {
+			f := *why
+			return &f
+		}
 		if errors.Is(context.Cause(ctx), errBuildTimeout) {
 			return &Failure{Code: CodeTimeout, Msg: "the build ran past its time budget (Settings › Builds)"}
 		}

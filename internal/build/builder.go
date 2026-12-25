@@ -44,6 +44,8 @@ type Docker interface {
 	VolumeInspect(ctx context.Context, name string) (dockerapi.VolumeInfo, error)
 	VolumeRemove(ctx context.Context, name string) error
 	VolumeListAll(ctx context.Context) (dockerapi.InvList[dockerapi.InvVolume], error)
+	// DataRoot is Docker's data directory, whose disk a preview's build may not fill.
+	DataRoot(ctx context.Context) (string, error)
 }
 
 // Labels of the BuildKit container. It deliberately carries NO serverdock.managed or
@@ -71,9 +73,15 @@ type Config struct {
 	Policy func(ctx context.Context) (p netpolicy.Policy, complete bool, err error)
 	Log    *slog.Logger
 
+	// InContainer says that ServerDock itself runs in a container.
+	InContainer bool
+
 	// Test hooks.
-	idleStop  time.Duration
-	readyWait time.Duration
+	idleStop   time.Duration
+	readyWait  time.Duration
+	diskEach   time.Duration
+	freeDisk   func(path string) (free, total uint64, err error)
+	freeInodes func(path string) (uint64, bool)
 	// userNSRestricted replaces the kernel sysctl read (tests).
 	userNSRestricted func() bool
 }
@@ -94,6 +102,15 @@ type Builder struct {
 
 // New returns a Builder. It starts nothing.
 func New(cfg Config) *Builder {
+	if cfg.diskEach == 0 {
+		cfg.diskEach = diskEach
+	}
+	if cfg.freeDisk == nil {
+		cfg.freeDisk = diskFree
+	}
+	if cfg.freeInodes == nil {
+		cfg.freeInodes = freeInodes
+	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
@@ -199,7 +216,7 @@ func (b *Builder) retire(ctx context.Context, info dockerapi.ContainerInfo) erro
 		}
 	}
 	if err := b.cfg.Docker.BuilderRemove(ctx, info.ID); err != nil {
-		return errors.New("the stopped BuildKit container could not be removed (the next build reuses it): " + agent.CleanText(err.Error(), 200))
+		return errors.New("the stopped BuildKit container could not be removed: " + agent.CleanText(err.Error(), 200))
 	}
 	return nil
 }
