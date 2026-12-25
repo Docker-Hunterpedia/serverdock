@@ -508,6 +508,45 @@ func TestQueuedMoveEndsWithItsPersonsJobs(t *testing.T) {
 	}
 }
 
+// A sign-out everywhere, or a revoke of one session, ends a queued move as well.
+func TestQueuedMoveEndsWithItsRevokedSession(t *testing.T) {
+	for name, revoke := range map[string]func(m *moveRig) error{
+		"in the revoke's transaction": func(m *moveRig) error {
+			var after func()
+			err := m.st.WriteTx(context.Background(), func(tx *sql.Tx) (err error) {
+				after, err = m.sched.CancelSessionJobsTx(context.Background(), tx, []string{"sess-m"}, "revoked")
+				return err
+			})
+			if err == nil {
+				after()
+			}
+			return err
+		},
+		"on its own": func(m *moveRig) error {
+			_, err := m.sched.CancelSessionJobs(context.Background(), []string{"sess-m"}, "revoked")
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMoveRig(t)
+			mustExec(t, m.st, `INSERT OR IGNORE INTO users(id, username, scope, created_at) VALUES (1, 'admin', 'admin', 1)`)
+			mustExec(t, m.st, `INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
+				VALUES (x'01', 'sess-m', 1, 1, 1, 9, 9, 9, 'ip', 'ua')`)
+			sess := actions.UserSessionActor("1", "sess-m", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
+			if _, err := m.reg.Invoke(context.Background(), sess, "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := revoke(m); err != nil {
+				t.Fatal(err)
+			}
+			var state string
+			if err := m.st.R.QueryRow(`SELECT state FROM app_moves`).Scan(&state); err != nil || state != "failed" {
+				t.Fatal(state, err)
+			}
+		})
+	}
+}
+
 // The token of commit statuses goes with the app at the switch, and back on the way back.
 func TestMoveTakesTheStatusToken(t *testing.T) {
 	m := newMoveRig(t)

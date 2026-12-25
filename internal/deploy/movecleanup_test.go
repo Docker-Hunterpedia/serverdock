@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 )
@@ -19,6 +20,7 @@ func TestFailedMoveDeletesOnlyWhatItMade(t *testing.T) {
 	m := newMoveRig(t)
 	ctx := context.Background()
 	mustExec(t, m.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'logs', '/logs', 'x')`, m.old)
+	m.ops.volSizes = append(m.ops.volSizes, dockerapi.VolumeSize{Name: volumeName(instance, m.old, "logs", ""), Size: 1, SizeKnown: true})
 	res, err := m.move()
 	if err != nil {
 		t.Fatal(err)

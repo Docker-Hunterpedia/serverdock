@@ -266,6 +266,7 @@ func TestMoveBuildAsksWhichMachines(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := newBuiltRig(t)
 			out, _ := m.move(t)
+			m.fb.send = true
 			builds := 0
 			if during {
 				m.fb.during = func() { mustExec(t, m.st, enrolledAgain) }
@@ -280,8 +281,53 @@ func TestMoveBuildAsksWhichMachines(t *testing.T) {
 			if err := m.st.R.QueryRow(`SELECT (SELECT count(*) FROM jobs WHERE kind = ?), ifnull(reason, '') FROM builds WHERE job_id = ?`, jobs.KindDataDeploy, out.Job).Scan(&data, &reason); err != nil {
 				t.Fatal(err)
 			}
-			if data != 0 || len(m.fb.reqs) != builds || !during && !strings.Contains(reason, "not the machine") {
-				t.Fatal(data, len(m.fb.reqs), reason)
+			sent := m.e.Servers.(*sendTarget).d.named()
+			if data != 0 || len(m.fb.reqs) != builds || !strings.Contains(reason, "not the machine") || len(sent) != 0 {
+				t.Fatal(data, len(m.fb.reqs), reason, sent)
+			}
+		})
+	}
+}
+
+// A sign-out during the build does not stop the move: the deploy is queued for the same
+// person without the session, after the person was checked again against the build's time.
+// What makes the check refuse stops it.
+func TestMoveBuildOutlivesASignOut(t *testing.T) {
+	for name, refused := range map[string]error{"signed out": nil, "password changed": &actions.DeniedError{Reason: "the password changed"}} {
+		t.Run(name, func(t *testing.T) {
+			m := newBuiltRig(t)
+			m.fb.send = true
+			sess := seedSession(t, m.svcRig, "sess-m")
+			res, err := m.reg.Invoke(context.Background(), sess, "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := res.Out.(MoveOut)
+			check := m.e.Refresh.(*fakeRefresh)
+			m.fb.during = func() {
+				mustExec(t, m.st, `DELETE FROM sessions WHERE public_id = 'sess-m'`)
+				check.mu.Lock()
+				defer check.mu.Unlock()
+				check.err, check.errFrom = refused, len(check.calls)+1
+			}
+			mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+			if err := m.runJob(out.Job); (err != nil) != (refused != nil) {
+				t.Fatal(err)
+			}
+			var data, sessions int
+			if err := m.st.R.QueryRow(`SELECT count(*), count(actor_session) FROM jobs WHERE kind = ?`, jobs.KindDataDeploy).Scan(&data, &sessions); err != nil {
+				t.Fatal(err)
+			}
+			want := 1
+			if refused != nil {
+				want = 0
+			}
+			of, err := jobs.NewStore(m.st, nil).Get(context.Background(), out.Job)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if data != want || sessions != 0 || len(check.calls) < 2 || !check.calls[len(check.calls)-1].Equal(of.EnqueuedAt) {
+				t.Fatal(data, sessions, check.calls, of.EnqueuedAt)
 			}
 		})
 	}

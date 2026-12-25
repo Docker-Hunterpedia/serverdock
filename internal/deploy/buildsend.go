@@ -129,8 +129,10 @@ func (s *sourceReader) Read(p []byte) (int, error) {
 }
 
 // sendSink takes a build's archive to the app's server under tag. An error of the archive's
-// source is returned as it is: the build says what failed.
-func (e *BuildEngine) sendSink(srv Server, tag string, log *build.LogBuffer) build.Sink {
+// source is returned as it is: the build says what failed. ask (nil: nothing) is asked once
+// the target is held and before anything goes to it: what was confirmed about it can have
+// changed during the build.
+func (e *BuildEngine) sendSink(srv Server, tag string, log *build.LogBuffer, ask func(context.Context) error) build.Sink {
 	return func(ctx context.Context, archive io.Reader) (string, error) {
 		src := &sourceReader{r: archive}
 		in := bufio.NewReader(src)
@@ -152,6 +154,11 @@ func (e *BuildEngine) sendSink(srv Server, tag string, log *build.LogBuffer) bui
 			return failed(err)
 		}
 		defer lease.Release()
+		if ask != nil {
+			if err := ask(ctx); err != nil {
+				return "", &build.Failure{Code: build.CodePrecheck, Msg: agent.CleanText(err.Error(), 300)}
+			}
+		}
 		info, _, err := lease.Ops.ServerInfo(ctx)
 		if err != nil {
 			return failed(err)

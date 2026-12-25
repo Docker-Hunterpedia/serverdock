@@ -229,7 +229,7 @@ func (d *svcDeps) moveBuilt(ctx context.Context, tx *sql.Tx, next jobs.BuildNext
 	if err := movePins(ctx, tx, next.ID); err != nil {
 		return err
 	}
-	of, err := jobs.NewStore(d.DB, nil).Get(ctx, job)
+	by, err := d.movePerson(ctx, tx, job)
 	if err != nil {
 		return err
 	}
@@ -272,7 +272,7 @@ func (d *svcDeps) moveBuilt(ctx context.Context, tx *sql.Tx, next jobs.BuildNext
 		return err
 	}
 	bind := d.bindMove(next.ID, built.Service)
-	_, err = queue.EnqueueDataDeployTx(ctx, tx, jobs.NewDataDeploy{ServiceID: built.Service, Snapshot: raw, Actor: of.Actor, Confirm: from, AfterBuild: job,
+	_, err = queue.EnqueueDataDeployTx(ctx, tx, jobs.NewDataDeploy{ServiceID: built.Service, Snapshot: raw, Actor: by, Confirm: from, AfterBuild: job,
 		Bind: func(ctx context.Context, tx *sql.Tx, q jobs.Enqueued) error {
 			if _, err := tx.ExecContext(ctx, `UPDATE builds SET deploy_id = ? WHERE job_id = ?`, q.DeployID, job); err != nil {
 				return err
@@ -280,6 +280,39 @@ func (d *svcDeps) moveBuilt(ctx context.Context, tx *sql.Tx, next jobs.BuildNext
 			return bind(ctx, tx, q)
 		}})
 	return err
+}
+
+// movePerson is who the deploy of a built move is queued as: the person of its build job,
+// checked again now against the time that job was queued, so a password changed during the
+// build still stops the move. A session that has ended since (a sign-out) is left out: the
+// queue refuses a job of one, and only an explicit revoke, which cancels the job, is meant to
+// stop work.
+func (d *svcDeps) movePerson(ctx context.Context, tx *sql.Tx, job int64) (jobs.Actor, error) {
+	of, err := jobs.NewStore(d.DB, nil).Get(ctx, job)
+	if err != nil {
+		return jobs.Actor{}, err
+	}
+	a, err := of.RebuildActor(d.Builds.Inv)
+	if err == nil {
+		a, err = d.Builds.Refresh.RefreshJobActor(ctx, a, of.EnqueuedAt)
+	}
+	if err != nil {
+		return jobs.Actor{}, err
+	}
+	if a.Role() != actions.RoleAdmin {
+		return jobs.Actor{}, actions.Conflict("the person who started the move is not an administrator any more")
+	}
+	if a.SessionID() == "" {
+		return jobs.ActorOf(a), nil
+	}
+	var live bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE public_id = ?)`, a.SessionID()).Scan(&live); err != nil {
+		return jobs.Actor{}, err
+	}
+	if !live {
+		a = actions.UserSessionActor(a.ID(), "", a.Role(), a.Scope(), a.MFAFreshUntil()).WithHostKind(a.HostKind())
+	}
+	return jobs.ActorOf(a), nil
 }
 
 // movePins compares both machines of an open move with what was confirmed, before the app's
