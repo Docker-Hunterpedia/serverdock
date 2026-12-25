@@ -18,6 +18,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/mcp"
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/terminal"
@@ -51,6 +52,8 @@ type trackDeps struct {
 	Hub       *hub.Hub
 	Terminals *terminal.Registry
 	Alerts    *alerts.Engine
+	// Outbound is what a message to the outside may reach: the alert channels' policy.
+	Outbound func(context.Context) netpolicy.Policy
 	// LiveLogs knows the containers of the apps; it is made after the wiring.
 	LiveLogs func() *deploy.LiveLogs
 }

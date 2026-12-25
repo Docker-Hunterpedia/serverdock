@@ -261,6 +261,13 @@ type Engine struct {
 
 	afterSendForTest func() // tests: runs between the digest's send and its mark
 
+	// Plan 0047 E3 (phone.go): the phones, the pushes that wait for the queue to empty and
+	// the send times of the last hour.
+	phones  Phones
+	waiting map[string]phoneJob
+	order   []string
+	pushed  []time.Time
+
 	stop chan struct{} // closed by Close: a caller waiting on queued work stops waiting
 }
 
@@ -317,19 +324,24 @@ func (e *Engine) enqueue(fn func(context.Context)) bool {
 func (e *Engine) work() {
 	for {
 		e.mu.Lock()
-		if len(e.queue) == 0 {
+		var fn func(context.Context)
+		switch {
+		case len(e.queue) > 0:
+			fn = e.queue[0]
+			e.queue[0] = nil
+			e.queue = e.queue[1:]
+			if len(e.queue) == 0 {
+				e.queue = nil
+			}
+		case len(e.order) > 0: // a phone is taken only when no alert waits: mail never waits for a phone
+			fn = e.nextPhone()
+		default:
 			e.running = false
 			if e.idle != nil {
 				e.idle.Broadcast()
 			}
 			e.mu.Unlock()
 			return
-		}
-		fn := e.queue[0]
-		e.queue[0] = nil
-		e.queue = e.queue[1:]
-		if len(e.queue) == 0 {
-			e.queue = nil
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		e.cancel = cancel
@@ -365,7 +377,7 @@ func (e *Engine) Close() {
 	if n := len(e.queue); n > 0 {
 		e.log().Warn("alerts: stopping; queued alert facts were dropped", "dropped", n)
 	}
-	e.queue = nil
+	e.queue, e.waiting, e.order = nil, nil, nil
 	if e.cancel != nil {
 		e.cancel()
 	}
@@ -409,7 +421,7 @@ func Record(ctx context.Context, tx *sql.Tx, a Alert, now time.Time) error {
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO alerts(key, kind, service_id, title, detail, first_at, last_at, count, quiet) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0)
 		ON CONFLICT(key) DO UPDATE SET title = excluded.title, detail = excluded.detail, service_id = excluded.service_id, last_at = excluded.last_at,
-		resolved_at = NULL, last_sent_at = NULL, send_state = NULL, digested_at = NULL`,
+		resolved_at = NULL, last_sent_at = NULL, push_sent_at = NULL, send_state = NULL, digested_at = NULL`,
 		a.Key, a.Kind, svc, a.Title, a.Detail, now.Unix(), now.Unix())
 	return err
 }
@@ -497,7 +509,7 @@ func (e *Engine) takeSlot(now time.Time, loud bool) bool {
 func (e *Engine) raise(ctx context.Context, a Alert) {
 	now := e.now()
 	e.loadOpen(ctx)
-	var lastSent sql.NullInt64
+	var lastSent, lastPushed sql.NullInt64
 	var wasOpen bool // the row existed and was not resolved
 	var sendState sql.NullString
 	var oldDetail string
@@ -511,7 +523,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 	}
 	err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		var resolvedAt sql.NullInt64
-		err := tx.QueryRowContext(ctx, `SELECT last_sent_at, resolved_at, detail, send_state FROM alerts WHERE key = ?`, a.Key).Scan(&lastSent, &resolvedAt, &oldDetail, &sendState)
+		err := tx.QueryRowContext(ctx, `SELECT last_sent_at, resolved_at, detail, send_state, push_sent_at FROM alerts WHERE key = ?`, a.Key).Scan(&lastSent, &resolvedAt, &oldDetail, &sendState, &lastPushed)
 		wasOpen = err == nil && !resolvedAt.Valid
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -536,26 +548,23 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		e.outcome(ctx, a.Key, SendDigest, nil, nil, 0) // never sent on its own: the daily digest carries it
 		return
 	}
-	if !a.Every && lastSent.Valid && now.Sub(time.Unix(lastSent.Int64, 0)) < DedupeWindow {
+	// Whether a delivery is due is decided once for the channels, on last_sent_at, and once
+	// for the phones, on push_sent_at: a push never stops the retry of a failed mail, and a
+	// failed mail never makes the phone buzz again.
+	mail, repeat := due(a, now, lastSent, wasOpen && sendState.String == SendSent, oldDetail)
+	loud := !a.Quiet && !a.Every
+	phone := false
+	var phones Phones
+	if loud {
+		if phones = e.phoneSender(); phones != nil && phones.Gets(ctx, a.Kind) {
+			phone, _ = due(a, now, lastPushed, wasOpen, oldDetail)
+		} else {
+			phones = nil
+		}
+	}
+	if !mail && !phone {
 		e.suppress(ctx, a.Key)
 		return
-	}
-	// One notification per ongoing problem: an open alert that was delivered is not sent
-	// again, except an event with a new detail, a loud one as a reminder (a little under
-	// RemindAfter, so a daily check still reminds), or a quiet one whose detail changed.
-	// An alert whose last send failed, was capped or had no channel is tried again.
-	repeat := false
-	if wasOpen && lastSent.Valid && sendState.String == SendSent {
-		age := now.Sub(time.Unix(lastSent.Int64, 0))
-		switch {
-		case a.Every || a.Event && a.Detail != oldDetail:
-		case !a.Quiet && age >= RemindAfter-DedupeWindow:
-			repeat = true
-		case a.Quiet && !a.Event && a.Detail != oldDetail:
-		default:
-			e.suppress(ctx, a.Key)
-			return
-		}
 	}
 	chans, err := e.Sender.Enabled(ctx)
 	if err != nil {
@@ -563,11 +572,25 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		return
 	}
 	chans = e.route(ctx, a, chans)
+	job := phoneJob{alert: a, only: len(chans) == 0}
 	if len(chans) == 0 {
-		e.outcome(ctx, a.Key, SendNoChannels, nil, nil, 0) // shown in the panel; nothing to send to
+		switch {
+		case phone:
+			e.queuePhone(job) // its outcome is the alert's
+		case phones == nil:
+			e.outcome(ctx, a.Key, SendNoChannels, nil, nil, 0) // shown in the panel; nothing to send to
+		default:
+			e.suppress(ctx, a.Key)
+		}
 		return
 	}
-	if !e.takeSlot(now, !a.Quiet && !a.Every) {
+	if phone {
+		e.queuePhone(job)
+	}
+	if !mail {
+		return // the phones are behind, the channels are not
+	}
+	if !e.takeSlot(now, loud) {
 		e.suppress(ctx, a.Key)
 		e.outcome(ctx, a.Key, SendCapped, nil, nil, 0)
 		e.log().Warn("alerts: hourly notification cap reached; the alert is shown in the panel only", "kind", a.Kind)
@@ -577,7 +600,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 	if repeat {
 		title = "Still happening: " + title
 	}
-	m := notify.Message{Kind: a.Kind, Title: title, Text: a.Detail, Service: a.ServiceRef, At: now, Quiet: a.Quiet, Thread: notify.ThreadID(e.Install + "\x00" + a.Key), Repeat: repeat}
+	m := notify.Message{Kind: a.Kind, Title: title, Text: a.Detail, Service: a.ServiceRef, At: now, Quiet: a.Quiet, Thread: e.thread(a.Key), Repeat: repeat}
 	var sentTo, failures []string
 	for _, c := range chans {
 		if err := e.Sender.SendTo(ctx, c, m); err == nil {
@@ -592,6 +615,34 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		return
 	}
 	e.outcome(ctx, a.Key, SendSent, sentTo, failures, now.Unix())
+}
+
+// due decides whether an occurrence is delivered, given when the last one was (sent) and
+// whether the alert stayed open since a delivery (delivered). repeat: it is a reminder.
+// One notification per ongoing problem: an open alert that was delivered is not sent
+// again, except an event with a new detail, a loud one as a reminder (a little under
+// RemindAfter, so a daily check still reminds), or a quiet one whose detail changed.
+// An alert whose last send failed, was capped or had no channel is tried again.
+func due(a Alert, now time.Time, sent sql.NullInt64, delivered bool, oldDetail string) (send, repeat bool) {
+	if !sent.Valid {
+		return true, false
+	}
+	age := now.Sub(time.Unix(sent.Int64, 0))
+	if !a.Every && age < DedupeWindow {
+		return false, false
+	}
+	if !delivered {
+		return true, false
+	}
+	switch {
+	case a.Every || a.Event && a.Detail != oldDetail:
+		return true, false
+	case !a.Quiet && age >= RemindAfter-DedupeWindow:
+		return true, true
+	case a.Quiet && !a.Event && a.Detail != oldDetail:
+		return true, false
+	}
+	return false, false
 }
 
 // route keeps the channels an alert goes to: those for every alert, and those for the

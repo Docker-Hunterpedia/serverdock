@@ -311,7 +311,7 @@ func TestSendHangsAreUnreachable(t *testing.T) {
 	defer close(stop)
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	if o := s.Send(ctx, key, Subscription{good, rfcUAPublic, rfcAuth}, "t", nil); o != Unreachable {
+	if o := s.Send(ctx, key, Subscription{good, rfcUAPublic, rfcAuth}, "t", nil); o != TimedOut {
 		t.Fatal(o)
 	}
 }

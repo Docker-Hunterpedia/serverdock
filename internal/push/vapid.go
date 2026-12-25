@@ -44,10 +44,10 @@ type Key struct {
 	public  []byte // 65 bytes, uncompressed
 
 	mu     sync.Mutex
-	tokens map[string]token // by audience
+	tokens map[string]madeToken // by audience
 }
 
-type token struct {
+type madeToken struct {
 	made   time.Time
 	header string
 }
@@ -187,8 +187,8 @@ func (k *Key) authorization(endpoint *url.URL, now time.Time) (string, error) {
 	s.FillBytes(sig[32:])
 	header := "vapid t=" + signed + "." + b64(sig) + ", k=" + k.Public()
 	if k.tokens == nil || len(k.tokens) >= 64 {
-		k.tokens = map[string]token{} // a few hosts in practice
+		k.tokens = map[string]madeToken{} // a few hosts in practice
 	}
-	k.tokens[aud] = token{now, header}
+	k.tokens[aud] = madeToken{now, header}
 	return header, nil
 }

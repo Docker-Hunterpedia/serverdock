@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"net"
 	"net/http"
 	"strconv"
@@ -33,7 +34,8 @@ type Outcome string
 const (
 	Accepted    Outcome = ""
 	Gone        Outcome = "gone"         // 404 or 410: the subscription is over, delete it
-	Unreachable Outcome = "unreachable"  // no answer in time, or no connection
+	Unreachable Outcome = "unreachable"  // no connection
+	TimedOut    Outcome = "timeout"      // no answer in time; stored as unreachable
 	Refused     Outcome = "refused"      // an address or a request that is not accepted
 	Busy        Outcome = "busy"         // 429 or a fault of the push service
 	RejectedKey Outcome = "rejected_key" // 401 or 403: the token or the key (often the clock)
@@ -113,6 +115,10 @@ func (s *Sender) Send(ctx context.Context, key *Key, sub Subscription, topic str
 	}
 	resp, err := s.client(ctx).Do(req)
 	if err != nil {
+		var ne net.Error
+		if errors.As(err, &ne) && ne.Timeout() || errors.Is(err, context.DeadlineExceeded) {
+			return TimedOut
+		}
 		return Unreachable
 	}
 	// The status says all; the body is not read, so a service that stalls it holds nothing up.
