@@ -84,7 +84,7 @@ var heldRules = map[string]heldRef{
 	"notify.delete": heldNone, "notify.set": heldNone, "notify.test": heldNone,
 	"panel.dns_set": heldNone, "panel.record_keep_ip_flag": heldNone, "panel.set_domain": heldNone, "panel.set_keep_ip": heldNone,
 	"registries.delete": heldNone, "registries.set": heldNone, "registries.set_servers": heldNone,
-	"servers.add": heldNone, "servers.renew": heldNone, "servers.revoke": heldNone, "servers.sync": heldNone, "servers.upgrade_agent": heldNone,
+	"servers.add": heldNone, "servers.remove": heldNone, "servers.renew": heldNone, "servers.revoke": heldNone, "servers.sync": heldNone, "servers.upgrade_agent": heldNone,
 	"system.docker_ack": heldNone, "system.lifecycle_recorded": heldNone, "system.record_update_rollback": heldNone,
 	"system.restart_check": heldNone, "system.restart_recorded": heldNone, "system.update": heldNone, "system.update_check": heldNone,
 	"tokens.create": heldNone, "tokens.revoke": heldNone,
