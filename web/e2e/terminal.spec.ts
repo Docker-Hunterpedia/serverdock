@@ -309,6 +309,37 @@ test('Another page is asked about, and the focus returns to Open terminal after 
 	await expect(openButton(page)).toBeFocused();
 });
 
+test('A question that is open when the terminal ends is closed, and the focus is on the end', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const f = await running(page, server);
+	await page.getByRole('button', { name: 'End terminal' }).click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	f.say(END, JSON.stringify({ reason: 'exited', may_still_run: false }));
+	await expect(page.getByRole('dialog')).toBeHidden();
+	await expect(page.getByRole('heading', { name: 'The terminal ended' })).toBeFocused();
+});
+
+test('A refused paste is said, goes with the next typing, and never hides that the terminal ends soon', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const f = await running(page, server);
+	const paste = () =>
+		textarea(page).evaluate((node) => {
+			const data = new DataTransfer();
+			data.setData('text/plain', 'x'.repeat(70_000));
+			node.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+		});
+	const shown = page.getByTestId('terminal-warning');
+	await paste();
+	await expect(shown).toContainText('at most 64 KB');
+	await textarea(page).press('a');
+	await expect(shown).toHaveCount(0);
+	f.say(NOTICE, JSON.stringify({ warning: 'limit', seconds: 60 }));
+	await expect(shown).toContainText('ends in 1 minute');
+	await paste();
+	await expect(announced(page)).toContainText('at most 64 KB');
+	await expect(shown).toContainText('ends in 1 minute');
+});
+
 test('A terminal that ends leaves nothing behind, and a socket that never opens says so', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	const f = await running(page, server);
@@ -329,6 +360,10 @@ test('A terminal that ends leaves nothing behind, and a socket that never opens 
 	await page.getByRole('button', { name: 'Open a new one' }).click();
 	await expect(page.getByTestId('terminal-end')).toContainText('could not be opened');
 	await expect(page.getByTestId('terminal-unsure')).toHaveCount(0);
+	// No terminal ran, so none is said to have ended.
+	await expect(page.getByRole('heading', { name: 'The terminal did not open' })).toBeFocused();
+	await expect(announced(page)).toHaveText('The terminal could not be opened.');
+	await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
 });
 
 test('The update dialog says how many terminals the update ends', async ({ page, server, admin }) => {

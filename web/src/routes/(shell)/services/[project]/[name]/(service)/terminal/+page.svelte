@@ -27,7 +27,7 @@
 	let warningKind = '';
 	let ending = $state(false);
 	let left = $state('');
-	let ended = $state<{ text: string; unsure: boolean }>();
+	let ended = $state<{ text: string; unsure: boolean; never: boolean }>();
 	let screenReader = $state(remembered());
 
 	let box: HTMLDivElement | undefined = $state();
@@ -59,8 +59,8 @@
 		if (socket?.readyState === WebSocket.OPEN) socket.send(msg);
 	};
 	function type(text: string) {
-		// Typing restarts the idle time, so that warning is over. The time limit's stays.
-		if (warningKind === 'idle') warning = warningKind = '';
+		// Typing restarts the idle time, so that warning is over, and a refused paste's is past. The time limit's stays.
+		if (warningKind === 'idle' || warningKind === 'paste') warning = warningKind = '';
 		proto.dataFrames(text).forEach(send);
 	}
 	const say = (text: string) => {
@@ -96,9 +96,12 @@
 	async function take(raw: string, deliver: (text: string) => void) {
 		const text = proto.cleanText(raw);
 		if (new TextEncoder().encode(text).length > proto.MAX_PASTE) {
-			warningKind = '';
-			warning = proto.TOO_MUCH;
-			say(warning);
+			// Said, but never written over what says that the terminal is about to end.
+			if (warningKind !== 'idle' && warningKind !== 'limit') {
+				warningKind = 'paste';
+				warning = proto.TOO_MUCH;
+			}
+			say(proto.TOO_MUCH);
 			return;
 		}
 		if (!/[\r\n]/.test(text)) {
@@ -286,10 +289,13 @@
 	}
 
 	async function finished(e: proto.End) {
-		ended = { text: proto.endText(e), unsure: e.may_still_run };
+		const never = e.reason === 'not_opened';
+		ended = { text: proto.endText(e), unsure: e.may_still_run, never };
 		phase = 'ended';
+		// A question about a terminal that is over has no answer left.
+		confirmDialog?.close();
 		release();
-		say(`The terminal ended. ${ended.text}${e.may_still_run ? ` ${proto.MAY_STILL_RUN}` : ''}`);
+		say(never ? ended.text : `The terminal ended. ${ended.text}${e.may_still_run ? ` ${proto.MAY_STILL_RUN}` : ''}`);
 		await tick();
 		endHeading?.focus();
 	}
@@ -440,10 +446,10 @@
 			</figure>
 			<span id="after-terminal" tabindex="-1"></span>
 		{:else if ended}
-			<h3 tabindex="-1" bind:this={endHeading}>The terminal ended</h3>
+			<h3 tabindex="-1" bind:this={endHeading}>{ended.never ? 'The terminal did not open' : 'The terminal ended'}</h3>
 			<p class="txt" data-testid="terminal-end">{ended.text}</p>
 			{#if ended.unsure}<p class="txt" data-testid="terminal-unsure"><StatusIcon name="warn" /> {proto.MAY_STILL_RUN}</p>{/if}
-			<div class="acts"><button type="button" class="primary" onclick={open}>Open a new one</button></div>
+			<div class="acts"><button type="button" class="primary" onclick={open}>{ended.never ? 'Try again' : 'Open a new one'}</button></div>
 		{/if}
 	{/if}
 </Card>
