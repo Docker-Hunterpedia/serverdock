@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -139,6 +140,13 @@ func (g *ciRig) run(runID, image string) (string, error) {
 // post sends a signed delivery and returns the status code.
 func (g *ciRig) post(delivery, body string) int {
 	g.t.Helper()
+	code, _ := g.postBody(delivery, body)
+	return code
+}
+
+// postBody is post with the answer.
+func (g *ciRig) postBody(delivery, body string) (int, string) {
+	g.t.Helper()
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	req, _ := http.NewRequest("POST", g.url+g.path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -150,8 +158,8 @@ func (g *ciRig) post(delivery, body string) int {
 		g.t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
-	return resp.StatusCode
+	answer, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(answer)
 }
 
 // makeLive marks the deploy with number as the live one.
@@ -364,8 +372,11 @@ func TestCIWorkflowAction(t *testing.T) {
 }
 
 // Made-up digests cannot push out the versions that ran: after a prune, one that was live is
-// still refused. And one hook is good for so many deliveries in ten minutes.
+// still refused. Sending it again and again runs it only so often: refused deliveries are
+// given back and counted apart, 20 an hour per hook, and over that they stay remembered and
+// take places in the ordinary quota.
 func TestAFloodOfDigestsKeepsTheHistory(t *testing.T) {
+	const refusedAnHour = 20 // webhook.refusalQuota
 	g := newCIRig(t)
 	a := ciRepo + "@" + digestA
 	if out, err := g.run("run-0001", a); err != nil {
@@ -386,14 +397,50 @@ func TestAFloodOfDigestsKeepsTheHistory(t *testing.T) {
 	if err == nil || !strings.Contains(out, "refused the deploy") {
 		t.Fatalf("a version that was live came back: %v: %s", err, out)
 	}
-	// Nearly fill the quota: a refused delivery keeps its place, so only so many are answered.
-	g.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-		INSERT INTO webhook_deliveries(source, delivery, expires_at) SELECT ?, 'old ' || i, '2999-01-01T00:00:00.000Z' FROM n`,
-		webhook.ImageHookQuota-5-g.count(`SELECT COUNT(*) FROM webhook_deliveries`), "imagehook:"+strings.TrimPrefix(g.path, "/api/v1/hooks/"))
+
+	source := "imagehook:" + strings.TrimPrefix(g.path, "/api/v1/hooks/")
+	places := func() int {
+		return g.count(`SELECT COUNT(*) FROM webhook_deliveries WHERE source = '` + source + `'`)
+	}
+	apart := func() int {
+		return g.count(`SELECT COUNT(*) FROM webhook_deliveries WHERE source = 'refused:` + source + `'`)
+	}
+	history := func() int {
+		return g.count(`SELECT COUNT(*) FROM deploys WHERE service_id = 1 AND snapshot_json LIKE '%` + digestA + `%'`)
+	}
+	if places() != 2 || apart() != 1 || history() != 1 {
+		t.Fatalf("before the flood: %d places, %d refused, %d rows of the version that ran", places(), apart(), history())
+	}
+
+	// One delivery sent over and over.
+	ran, repeats := 0, 0
+	for range 2 * webhook.ImageHookQuota {
+		code, body := g.postBody("delivery-again", `{"image":"`+a+`"}`)
+		switch {
+		case code == http.StatusAccepted && strings.Contains(body, `"error":`):
+			ran++
+		case code == http.StatusAccepted && strings.Contains(body, string(webhook.IgnoredRepeat)):
+			repeats++
+		default:
+			t.Fatalf("%d %s", code, body)
+		}
+	}
+	if ran != refusedAnHour || repeats != 2*webhook.ImageHookQuota-refusedAnHour {
+		t.Errorf("the refusal ran %d times and %d were repeats", ran, repeats)
+	}
+	if places() != 3 || apart() != refusedAnHour || history() != 1 {
+		t.Errorf("after the flood: %d places, %d refused, %d rows of the version that ran", places(), apart(), history())
+	}
+	// The ordinary quota is not used up: a new version is still taken.
+	if code, body := g.postBody("delivery-new", `{"image":"`+ciRepo+`@sha256:`+strings.Repeat("e", 64)+`"}`); code != http.StatusAccepted || !strings.Contains(body, `"accepted":1`) {
+		t.Fatalf("a new version after the flood: %d %s", code, body)
+	}
+
+	// Over the separate limit a new delivery id stays and takes a place, so these end in 429.
+	free := webhook.ImageHookQuota - places()
 	answered, busy := 0, 0
-	for range 10 {
-		body := `{"image":"` + a + `"}`
-		switch code := g.post("delivery-again", body); code {
+	for i := range free + 5 {
+		switch code := g.post(fmt.Sprintf("delivery-%04d", i), `{"image":"`+a+`"}`); code {
 		case http.StatusAccepted:
 			answered++
 		case http.StatusTooManyRequests:
@@ -402,8 +449,8 @@ func TestAFloodOfDigestsKeepsTheHistory(t *testing.T) {
 			t.Fatalf("%d", code)
 		}
 	}
-	if answered != 5 || busy != 5 {
-		t.Errorf("%d answered, %d refused as too many", answered, busy)
+	if answered != free || busy != 5 || apart() != refusedAnHour || history() != 1 {
+		t.Errorf("%d answered of %d free, %d refused as too many, %d counted apart, %d rows", answered, free, busy, apart(), history())
 	}
 }
 
