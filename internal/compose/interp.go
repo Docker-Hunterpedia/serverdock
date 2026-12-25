@@ -24,6 +24,18 @@ type interpolator struct {
 	depth int // ${ within ${, against maxNesting
 	// missing are the names used with no value and no default, once per use.
 	missing []string
+	// lenient: a variable without a value or default stands as "1", so that the file can still
+	// be read, and a required one is only missing (loadStack's review). What it went into is
+	// known from missing and is never compared or shown.
+	lenient bool
+}
+
+// lacking is what a variable without a value stands as.
+func (ip *interpolator) lacking() string {
+	if ip.lenient {
+		return "1"
+	}
+	return ""
 }
 
 func newInterpolator(vars []Var) *interpolator {
@@ -93,6 +105,7 @@ func (ip *interpolator) expand(s string) (string, bool, error) {
 				secret = secret || v.Secret
 			} else {
 				ip.missing = append(ip.missing, s[i+1:j])
+				b.WriteString(ip.lacking())
 			}
 			i = j
 		default:
@@ -157,7 +170,7 @@ func (ip *interpolator) braced(expr string) (string, bool, error) {
 	case "":
 		if !set {
 			ip.missing = append(ip.missing, name)
-			return "", false, nil
+			return ip.lacking(), false, nil
 		}
 		return v.Value, v.Secret, nil
 	case ":-", "-":
@@ -172,6 +185,10 @@ func (ip *interpolator) braced(expr string) (string, bool, error) {
 		return "", false, nil
 	default: // ":?", "?"
 		if (op == ":?" && empty) || (op == "?" && !set) {
+			if ip.lenient {
+				ip.missing = append(ip.missing, name)
+				return ip.lacking(), false, nil
+			}
 			msg, sec, _ := ip.expand(rest)
 			if msg == "" || sec { // a message built from a secret is never shown
 				msg = "it is required"

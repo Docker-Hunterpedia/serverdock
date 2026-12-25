@@ -194,6 +194,9 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 		case "extends":
 			l.fileRefs(path, v, key)
 		default:
+			if key == "build" && l.review {
+				break
+			}
 			if text, ok := noted[key]; ok {
 				l.note(path, "%s", text)
 			} else if reason, ok := denied[key]; ok && reason != "" {

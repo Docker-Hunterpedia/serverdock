@@ -125,6 +125,13 @@ const (
 // name when the file has none (it must be a valid ServerDock name either way; a file
 // name that differs from project is refused, so the file cannot redirect a deploy).
 func Load(src Source, project string, vars []Var, files ...EnvFile) (*Stack, error) {
+	return loadStack(src, project, vars, files, false)
+}
+
+// loadStack is Load. review reads a file of a repository to show what it changes, without any
+// value: "build" is accepted and a required variable without a value is only missing.
+// Nothing that is read this way is ever applied.
+func loadStack(src Source, project string, vars []Var, files []EnvFile, review bool) (*Stack, error) {
 	data, err := src.File()
 	if err != nil {
 		return nil, err
@@ -139,7 +146,8 @@ func Load(src Source, project string, vars []Var, files ...EnvFile) (*Stack, err
 	if err := bounded(&doc); err != nil {
 		return nil, &Error{Problems: []Problem{{Path: "(file)", Reason: err.Error()}}}
 	}
-	l := &loader{src: src, ip: newInterpolator(vars)}
+	l := &loader{src: src, ip: newInterpolator(vars), review: review}
+	l.ip.lenient = review
 	l.takePasted(files)
 	st := l.top(doc.Content[0], project)
 	st.EnvFiles = l.files()
@@ -169,6 +177,7 @@ func yamlErr(err error) string {
 }
 
 type loader struct {
+	review   bool
 	src      Source
 	ip       *interpolator
 	problems []Problem
