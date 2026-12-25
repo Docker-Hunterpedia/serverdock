@@ -541,6 +541,124 @@
         ],
         "type": "object"
       },
+      "AdoptListInput": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "description": "only the adoptions of this project name",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AdoptListOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "adoptions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "actions": {
+                  "description": "go_back, close",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "finished_at": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "limit_min": {
+                  "type": "integer"
+                },
+                "project": {
+                  "type": "string"
+                },
+                "reason": {
+                  "description": "why it did not go on, or what the way back left",
+                  "type": "string"
+                },
+                "services": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "container": {
+                        "description": "the old container's name",
+                        "type": "string"
+                      },
+                      "deployed": {
+                        "description": "the new service has a live version",
+                        "type": "boolean"
+                      },
+                      "gone": {
+                        "description": "the old container was not there when the way back looked",
+                        "type": "boolean"
+                      },
+                      "service": {
+                        "description": "\u003cproject\u003e/\u003cservice\u003e; absent once deleted",
+                        "type": "string"
+                      },
+                      "was_running": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "container",
+                      "deployed",
+                      "was_running"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "source": {
+                  "description": "the Compose project's or the container's name",
+                  "type": "string"
+                },
+                "stage": {
+                  "description": "the state in plain words, with how far it is",
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "stopped_at": {
+                  "description": "when the first old container was stopped; going back returns to the data of this moment",
+                  "type": "string"
+                },
+                "working": {
+                  "description": "ServerDock is changing something now; look again",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "project",
+                "source",
+                "state",
+                "stage",
+                "working",
+                "limit_min",
+                "created_at",
+                "services",
+                "actions"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "adoptions"
+        ],
+        "type": "object"
+      },
       "AdoptPlanInput": {
         "additionalProperties": false,
         "properties": {
@@ -48511,6 +48629,188 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/adopt.list": {
+      "post": {
+        "operationId": "adopt.list",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdoptListInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/AdoptListOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List the adoptions of containers that ran already, newest first: the state and how far it is, times, the old containers' names, the new services and what a person can do now. No variables, commands or environment.",
+        "tags": [
+          "adopt"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
       }
     },
     "/api/v1/actions/adopt.plan": {

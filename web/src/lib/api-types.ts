@@ -191,6 +191,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/adopt.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** List the adoptions of containers that ran already, newest first: the state and how far it is, times, the old containers' names, the new services and what a person can do now. No variables, commands or environment. */
+        post: operations["adopt.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/adopt.plan": {
         parameters: {
             query?: never;
@@ -5171,6 +5188,43 @@ export interface components {
             job: number;
             /** @description the old app continues with its data of this moment; what was written later stays in the new volumes */
             since?: string;
+        };
+        AdoptListInput: {
+            /** @description only the adoptions of this project name */
+            project?: string;
+        };
+        AdoptListOutput: {
+            adoptions: {
+                /** @description go_back, close */
+                actions: string[];
+                created_at: string;
+                finished_at?: string;
+                id: number;
+                limit_min: number;
+                project: string;
+                /** @description why it did not go on, or what the way back left */
+                reason?: string;
+                services: {
+                    /** @description the old container's name */
+                    container: string;
+                    /** @description the new service has a live version */
+                    deployed: boolean;
+                    /** @description the old container was not there when the way back looked */
+                    gone?: boolean;
+                    /** @description <project>/<service>; absent once deleted */
+                    service?: string;
+                    was_running: boolean;
+                }[];
+                /** @description the Compose project's or the container's name */
+                source: string;
+                /** @description the state in plain words, with how far it is */
+                stage: string;
+                state: string;
+                /** @description when the first old container was stopped; going back returns to the data of this moment */
+                stopped_at?: string;
+                /** @description ServerDock is changing something now; look again */
+                working: boolean;
+            }[];
         };
         AdoptPlanInput: {
             /** @description container ids from docker.inventory; the rest of their Compose project comes along */
@@ -21310,6 +21364,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["AdoptGoBackOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "adopt.list": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdoptListInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["AdoptListOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
