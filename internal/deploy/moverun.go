@@ -620,8 +620,13 @@ func handOver(ctx context.Context, tx *sql.Tx, from, to int64) error {
 type AppMove struct {
 	ID         int64  `json:"id"`
 	Mode       string `json:"mode" enum:"move,copy"`
-	From       string `json:"from" doc:"<project>/<service> at the start"`
-	To         string `json:"to"`
+	From       string `json:"from" doc:"<project>/<service> of the app it was moved from, as it is called now; empty when it is deleted"`
+	To         string `json:"to" doc:"the same for the app it was moved to"`
+	FromID     int64  `json:"from_service_id,omitempty"`
+	ToID       int64  `json:"to_service_id,omitempty"`
+	Live       string `json:"live,omitempty" enum:"from,to,both" doc:"which of the two apps has a live version now"`
+	FromWas    string `json:"from_was" doc:"history: the name when the move started. Never name an app by it"`
+	ToWas      string `json:"to_was"`
 	FromServer string `json:"from_server"`
 	ToServer   string `json:"to_server"`
 	State      string `json:"state" enum:"preparing,running,switched,returning,returned,done,failed"`
@@ -640,15 +645,21 @@ type AppMovesOut struct {
 
 func (d *svcDeps) listMoves(ctx context.Context, _ actions.Call, _ actions.None) (AppMovesOut, error) {
 	out := AppMovesOut{Moves: []AppMove{}}
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, mode, from_ref, to_ref, COALESCE(from_server, 'local'), COALESCE(to_server, 'local'), state,
-		COALESCE(reason_code, ''), COALESCE(reason, ''), created_at, COALESCE(stopped_at, ''), COALESCE(up_at, ''), COALESCE(raw_bytes, 0) FROM app_moves ORDER BY id DESC LIMIT 50`)
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT m.id, m.mode, COALESCE(fp.name || '/' || f.name, ''), COALESCE(tp.name || '/' || t.name, ''),
+		COALESCE(f.id, 0), COALESCE(t.id, 0), CASE WHEN f.active_deploy_id IS NOT NULL AND t.active_deploy_id IS NOT NULL THEN 'both'
+			WHEN f.active_deploy_id IS NOT NULL THEN 'from' WHEN t.active_deploy_id IS NOT NULL THEN 'to' ELSE '' END,
+		m.from_ref, m.to_ref, COALESCE(m.from_server, 'local'), COALESCE(m.to_server, 'local'), m.state,
+		COALESCE(m.reason_code, ''), COALESCE(m.reason, ''), m.created_at, COALESCE(m.stopped_at, ''), COALESCE(m.up_at, ''), COALESCE(m.raw_bytes, 0)
+		FROM app_moves m LEFT JOIN services f ON f.id = m.from_service_id LEFT JOIN projects fp ON fp.id = f.project_id
+		LEFT JOIN services t ON t.id = m.to_service_id LEFT JOIN projects tp ON tp.id = t.project_id ORDER BY m.id DESC LIMIT 50`)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var m AppMove
-		if err := rows.Scan(&m.ID, &m.Mode, &m.From, &m.To, &m.FromServer, &m.ToServer, &m.State, &m.ReasonCode, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes); err != nil {
+		if err := rows.Scan(&m.ID, &m.Mode, &m.From, &m.To, &m.FromID, &m.ToID, &m.Live, &m.FromWas, &m.ToWas, &m.FromServer, &m.ToServer,
+			&m.State, &m.ReasonCode, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes); err != nil {
 			return out, err
 		}
 		out.Moves = append(out.Moves, m)

@@ -278,6 +278,11 @@ func registerMoveActions(r *actions.Registry, d *svcDeps) {
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true, Target: func(in MoveIn) string { return in.Service },
 		Execute: d.startMove,
 	})
+	actions.Register(r, actions.Def[GoBackPlanIn, GoBackPlanOut]{
+		Name: "moves.back_plan", Summary: "What going back would leave behind and what blocks it. It changes nothing.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, Target: func(in GoBackPlanIn) string { return in.Service },
+		Execute: d.planBack,
+	})
 	actions.Register(r, actions.Def[GoBackIn, GoBackOut]{
 		Name: "moves.go_back", Summary: "Give a moved app back to the server it came from: the old version is deployed there on its kept data. What was changed on the new server since the move stays there.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true, Target: func(in GoBackIn) string { return in.Service },

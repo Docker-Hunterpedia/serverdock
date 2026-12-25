@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,13 +27,18 @@ const CodeServerAway = "server_away"
 // GoBackIn names one of the two apps of a switched move.
 type GoBackIn struct {
 	Service string   `json:"service" doc:"<project>/<service>: the moved app, or the one it was moved from"`
-	Accept  []string `json:"accept,omitempty" doc:"server_away: go back although the new server cannot be asked to stop the app"`
+	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move"`
 }
 
 // Validate implements actions.Validator.
 func (in GoBackIn) Validate() error {
-	if len(in.Accept) > 1 || len(in.Accept) == 1 && in.Accept[0] != tickServerAway {
-		return errors.New("accept takes server_away only")
+	if len(in.Accept) > 2 {
+		return errors.New("too many ticks")
+	}
+	for _, k := range in.Accept {
+		if k != tickServerAway && k != tickChanged {
+			return errors.New("accept takes server_away and changed only")
+		}
 	}
 	_, _, err := splitRef(in.Service)
 	return err
@@ -182,11 +188,22 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 		return m, err
 	}
 	m.from, m.to, m.fromDeploy = from.Int64, to.Int64, dep.Int64
+	// The names as they are now: a swap, or a rename since, changes what the row says.
+	for _, a := range []struct {
+		id  int64
+		ref *string
+	}{{m.from, &m.fromRef}, {m.to, &m.toRef}} {
+		if err := q.QueryRowContext(ctx, `SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, a.id).
+			Scan(a.ref); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return m, err
+		}
+	}
 	if !from.Valid || !dep.Valid {
 		return m, actions.Conflict("the old app or its version is gone, so there is no way back")
 	}
 	var onward string
-	err = q.QueryRowContext(ctx, `SELECT to_ref FROM app_moves WHERE from_service_id = ? AND mode = 'move' AND state IN ('preparing', 'running', 'switched', 'returning') LIMIT 1`, m.to).Scan(&onward)
+	err = q.QueryRowContext(ctx, `SELECT COALESCE(p.name || '/' || s.name, a.to_ref) FROM app_moves a LEFT JOIN services s ON s.id = a.to_service_id
+		LEFT JOIN projects p ON p.id = s.project_id WHERE a.from_service_id = ? AND a.mode = 'move' AND a.state IN ('preparing', 'running', 'switched', 'returning') LIMIT 1`, m.to).Scan(&onward)
 	if err == nil {
 		return m, actions.Conflict("it is at %s now: go back there first", onward)
 	}
@@ -262,20 +279,14 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 	if err := d.serverGate(ctx, m.from); err != nil {
 		return out, err
 	}
-	// Unreachable, removed, enrolled again or another instance are handled alike.
-	away := false
-	if m.toServer != "" {
-		err := samePin(ctx, d.DB.R, m.toServer, m.toPin)
-		if err == nil && d.Gate != nil {
-			err = d.Gate.Check(ctx, RemoteServer(m.toServer))
-		}
-		// Sent by the person, it is honoured also for a server that is connected: one that
-		// is taken over answers and does not stop the app.
-		away = err != nil || len(in.Accept) > 0
-	}
-	if away && len(in.Accept) == 0 {
+	// Sent by the person, the tick is honoured also for a server that is connected: one that
+	// is taken over answers and does not stop the app.
+	ticked := slices.Contains(in.Accept, tickServerAway)
+	away := d.serverAway(ctx, m)
+	if away && !ticked {
 		return out, actions.ConflictCode(CodeServerAway, "%s cannot be asked to stop the app. It may still run there until that server is back: accept that to go back", agent.CleanText(m.toServer, 64))
 	}
+	away = away || ticked && m.toServer != ""
 	var src sourceDeploy
 	if err := d.DB.R.QueryRowContext(ctx, `SELECT id, number, snapshot_json, image_id, repo_digest FROM deploys WHERE id = ?`, m.fromDeploy).
 		Scan(&src.id, &src.number, &src.snapshot, &src.imageID, &src.repoDigest); err != nil {
@@ -310,6 +321,13 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		}
 		if again.id != m.id {
 			return actions.Conflict("the move changed while this was being queued; try again")
+		}
+		changed, err := d.backChanges(ctx, tx, again)
+		if err != nil {
+			return err
+		}
+		if len(changed) > 0 && !slices.Contains(in.Accept, tickChanged) {
+			return actions.ConflictCode(tickChanged, "tick %q first: %s", tickChanged, changedText(changed))
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'returning', step = '', reason_code = NULL, reason = NULL, choices_json = json_set(choices_json, '$.back', json(?))
 			WHERE id = ? AND state = 'switched'`, back, m.id); err != nil {
