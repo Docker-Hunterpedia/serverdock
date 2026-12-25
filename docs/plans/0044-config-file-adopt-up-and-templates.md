@@ -484,7 +484,7 @@ Also refused, with a reason:
 
 - a container that is already in an adoption that is not `returned` or `closed`;
 - `--rm` containers, more than one copy of a service, an image host that our rules refuse;
-- **an image without a repo digest**: "Built on this server. Deploy it from Git or with `serverdock up`";
+- **an image that its registry does not give**, asked by digest: "Built on this server. Deploy it from Git or with `serverdock up`". A missing repo digest is not enough (D1: Docker's containerd image store gives a locally built image one);
 - **a folder** that, after links are resolved, is equal to, above or below a path in `BindRules`' denied set (DATA, Docker's folder, `/etc`, `/root`, …) or cannot be resolved; a volume with driver options, because it can point anywhere;
 - **a volume or folder shared** with any other container, inside or outside the adoption, parents and children included;
 - known sizes that do not fit.
@@ -823,9 +823,10 @@ Many real containers may be refused by the strict field rule. The page names eac
 | Fact | Settled in |
 |---|---|
 | One file as a named Git context, with a private repository; an empty result for a missing file | **Proven** (43-C1 and A1: `internal/build/static_integration_test.go`; the call is in [0043, "C1: proven / not proven"](0043-app-shapes.md)). The path is given as a pattern (`serverdock.tom[l]`); a pinned commit reads that commit, not the branch head |
-| **The restart policy of a stopped container can be changed.** Docker's page speaks of running ones only (text supplied by the coordinator); it also says that `--rm` containers cannot be changed. ServerDock sets it before the stop; "go back" needs it after | D1 |
-| Whether Docker starts `on-failure` containers with the daemon | D1 |
-| Whether ServerDock's user can resolve folders in a private home; if not, they are refused | D1 |
+| The restart policy of a stopped container can be changed, and set back | **Proven** (D1, Engines 25.0.5, 27.5.1, 29.10.1): `POST /containers/{id}/update` to `no` and back, `MaximumRetryCount` too; a container started after that comes up again with the daemon. `--rm`: 409 for any policy but `no` |
+| Whether Docker starts `on-failure` containers with the daemon | **Proven** (D1, same three, a clean restart and a killed daemon): yes, when it ran at the stop **and when it had been stopped by hand** (exit 137); not after exit 0 or with its tries used up. `always` starts again although stopped by hand; `unless-stopped` does not; `no` never. So the policy `no` is needed for every other one, as designed |
+| Folders and volumes are read out of a stopped container | **Proven** (D1, same three): named, anonymous and folder mounts and a single file; numeric owners, set-id bits, hard links, FIFOs, links kept as links. `path=/x/.` gives names relative to the mount. Sockets are left out without a word; extended attributes are not carried; a sparse file arrives full size; **a mount inside the asked path is part of its stream** |
+| Whether ServerDock's user can resolve folders in a private home | **Proven** (D1): no. A parent with mode 0700 or 0750 ends resolution (0711 does not). `PrivateTmp=yes` hides `/tmp` and `/var/tmp` as well. Such folders are refused |
 | `tar` in the BuildKit image unpacks every entry that the writer keeps | C3 |
 | First accounts of Gitea, listmonk and Actual; the ones named come from the security review, WordPress from general knowledge | E2 |
 | Gitea's ports and variables; Uptime Kuma's final arm64 image; WordPress' licence text | E2 |
