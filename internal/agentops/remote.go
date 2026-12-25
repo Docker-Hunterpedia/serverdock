@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -274,8 +275,9 @@ func (h *handlers) pickAppSubnet(ctx context.Context) (string, error) {
 }
 
 // pickProjectSubnet is pickAppSubnet for a project network: an existing own network's
-// subnet, else the first free /25 of the pool.
-func (h *handlers) pickProjectSubnet(ctx context.Context, name string) (string, error) {
+// subnet, else the wanted one (the range the hub recorded for a network that is gone) while
+// it is a free /25 of the pool, else the first free one.
+func (h *handlers) pickProjectSubnet(ctx context.Context, name, wanted string) (string, error) {
 	n, err := h.Docker.NetworkInspect(ctx, name)
 	switch {
 	case err == nil:
@@ -287,7 +289,12 @@ func (h *handlers) pickProjectSubnet(ctx context.Context, name string) (string, 
 	if err != nil {
 		return "", err
 	}
-	c, ok := netpolicy.FirstFree25(netip.MustParsePrefix(netpolicy.DefaultPool), avoid)
+	pool := netip.MustParsePrefix(netpolicy.DefaultPool)
+	if w, err := netip.ParsePrefix(wanted); err == nil && w.Bits() == 25 && w == w.Masked() && pool.Contains(w.Addr()) &&
+		!slices.ContainsFunc(avoid, w.Overlaps) {
+		return w.String(), nil
+	}
+	c, ok := netpolicy.FirstFree25(pool, avoid)
 	if !ok {
 		return "", opErr(agent.CodeConflict, "no free /25 for the project network in %s", netpolicy.DefaultPool)
 	}

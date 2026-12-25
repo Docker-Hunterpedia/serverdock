@@ -125,7 +125,7 @@ func (h *handlers) projectNetworkEnsure(ctx context.Context, raw json.RawMessage
 	if h.Remote {
 		h.netMu.Lock()
 		defer h.netMu.Unlock()
-		picked, err := h.pickProjectSubnet(ctx, a.Name)
+		picked, err := h.pickProjectSubnet(ctx, a.Name, a.Subnet)
 		if err != nil {
 			return nil, err
 		}

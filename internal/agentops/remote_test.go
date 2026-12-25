@@ -615,3 +615,33 @@ func TestRemoteSubnetPickOfTwoProjectsAtOnce(t *testing.T) {
 		t.Errorf("both projects got %s", a)
 	}
 }
+
+// A project's network that was lost (docker network prune) is made again with the range the
+// hub recorded, as long as that range is a free one of the pool.
+func TestRemoteLostProjectNetworkGetsItsRangeBack(t *testing.T) {
+	for _, c := range []struct {
+		wanted string
+		code   string
+	}{
+		{"10.250.77.128/25", ""},
+		{"10.250.5.0/25", agent.CodeConflict},    // taken since
+		{"192.168.9.0/25", agent.CodeConflict},   // outside the pool
+		{"10.250.78.0/24", agent.CodeConflict},   // not a /25
+		{"10.250.77.129/25", agent.CodeConflict}, // not canonical
+	} {
+		r := remoteRig(t)
+		netList(r.fd, "10.250.5.0/24")
+		raw, err := r.rawCall(agent.OpProjectNetworkEnsure, ProjectNetworkArgs{Name: policy.ProjectNetworkName(testInstance, 12), Project: 12, Subnet: c.wanted})
+		if c.code != "" {
+			if opCode(err) != c.code {
+				t.Errorf("%s: %v", c.wanted, err)
+			}
+			continue
+		}
+		var got ProjectNetworkResult
+		_ = json.Unmarshal(raw, &got)
+		if err != nil || got.Subnet != c.wanted {
+			t.Errorf("%s: %q, %v", c.wanted, got.Subnet, err)
+		}
+	}
+}
