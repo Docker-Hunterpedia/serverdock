@@ -218,8 +218,10 @@ type PlanOut struct {
 	Left     []LeftAlone   `json:"left_alone,omitempty"`
 	// Unreachable says who will not reach whom any more.
 	Unreachable []string `json:"unreachable,omitempty"`
-	NotCarried  []string `json:"not_carried"`
-	Downtime    Downtime `json:"downtime"`
+	// Warnings is what stands beside the adoption and could get in its way.
+	Warnings   []string `json:"warnings,omitempty"`
+	NotCarried []string `json:"not_carried"`
+	Downtime   Downtime `json:"downtime"`
 	// ByHand brings the old containers back without ServerDock, in this order.
 	ByHand []string `json:"by_hand"`
 }
@@ -517,6 +519,9 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 	}
 	ms := members(read.Containers, in)
 	out := PlanOut{Project: in.Project, Services: []PlanService{}, Left: sel.left, NotCarried: notCarried, ByHand: []string{}}
+	if len(read.SocketBy) > 0 {
+		out.Warnings = []string{fmt.Sprintf("%s can control Docker: it could start or replace the old containers while their data is copied. Stop it until the adoption is done.", strings.Join(read.SocketBy, ", "))}
+	}
 	for _, m := range ms {
 		if out.Source == "" {
 			out.Source = m.c.ComposeProject
@@ -792,6 +797,7 @@ func digest(project string, limit int, left []string, ms []member) string {
 	list := make([]one, len(ms))
 	for i, m := range ms {
 		m.c.Changed, m.c.ChangedMore = 0, false // files change while an app runs
+		m.c.Newcomers = nil
 		list[i] = one{m.name, m.image, m.c}
 	}
 	b, _ := json.Marshal(struct {

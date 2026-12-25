@@ -31,6 +31,7 @@ const (
 	adoptMaxMounts  = 20
 	adoptMaxEnv     = 2 * policy.MaxEnvVars // the image's own come on top
 	adoptMaxNames   = 40                    // names of one list: labels, peers, sharers
+	adoptMaxOthers  = 64                    // ids of one mount's readers
 	adoptMaxArgs    = policy.MaxCommandArgs
 	adoptNameLen    = 128
 	adoptPathLen    = 1024
@@ -102,7 +103,17 @@ type AdoptMount struct {
 	ReadBy []string `json:"read_by,omitempty"`
 	// Unchecked are containers with a folder that cannot be resolved: it may be this data.
 	Unchecked []string `json:"unchecked,omitempty"`
-	Refused   string   `json:"refused,omitempty"`
+	// Others are the ids of the containers in ReadBy and Unchecked: a person ticks them by
+	// name, and the adoption later allows those and no new one. OthersMore: there are more.
+	Others     []string `json:"others,omitempty"`
+	OthersMore bool     `json:"others_more,omitempty"`
+	Refused    string   `json:"refused,omitempty"`
+}
+
+// AdoptOther is a container outside the request.
+type AdoptOther struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // AdoptNetwork is a network of the person's own that the container is on.
@@ -169,6 +180,9 @@ type AdoptContainer struct {
 	Networks []AdoptNetwork `json:"networks,omitempty"`
 	// Peers are containers outside the request that share one of these networks.
 	Peers []string `json:"peers,omitempty"`
+	// Newcomers are running containers outside the request that carry this one's Compose
+	// project and service: `docker compose up` makes them.
+	Newcomers []AdoptOther `json:"newcomers,omitempty"`
 
 	Refused []AdoptFinding `json:"refused,omitempty"`
 	Drops   []AdoptDrop    `json:"drops,omitempty"`
@@ -180,6 +194,9 @@ type AdoptContainer struct {
 // AdoptReadResult is the adopt_read result, in the order of the request.
 type AdoptReadResult struct {
 	Containers []AdoptContainer `json:"containers"`
+	// SocketBy are containers outside the request that have the Docker socket: they can
+	// start, stop or replace any container, the old ones included.
+	SocketBy []string `json:"socket_by,omitempty"`
 }
 
 // AdoptDeps is what adopt_read needs. Folder resolves a host path and refuses one that may
@@ -236,7 +253,7 @@ func (a *adopter) read(ctx context.Context, raw json.RawMessage, _ *agent.Out) (
 	if err != nil {
 		return nil, a.fail(err)
 	}
-	res := AdoptReadResult{Containers: []AdoptContainer{}}
+	res := AdoptReadResult{Containers: []AdoptContainer{}, SocketBy: names(socketBy(peers, chosen))}
 	for _, r := range in.Containers {
 		c, err := a.one(ctx, r, def, sh, chosen)
 		if err != nil {
@@ -296,6 +313,7 @@ func (a *adopter) one(ctx context.Context, r AdoptRef, def dockerapi.AdoptDefaul
 	if err := a.networks(ctx, &c, in, sh, chosen); err != nil {
 		return AdoptContainer{}, err
 	}
+	c.Newcomers = newcomers(sh.peers, c, chosen)
 	paths, more, err := a.Docker.AdoptChanges(ctx, r.ID)
 	if err != nil {
 		c.Changed = -1
@@ -303,6 +321,37 @@ func (a *adopter) one(ctx context.Context, r AdoptRef, def dockerapi.AdoptDefaul
 		c.Changed, c.ChangedMore = countChanged(paths, in.Mounts), more
 	}
 	return c, nil
+}
+
+func newcomers(peers []dockerapi.AdoptPeer, c AdoptContainer, chosen map[string]bool) []AdoptOther {
+	var out []AdoptOther
+	if c.ComposeProject == "" || c.ComposeService == "" {
+		return nil
+	}
+	for _, p := range peers {
+		if chosen[p.ID] || p.State == "exited" || p.State == "created" || p.State == "dead" || len(out) == adoptMaxNames {
+			continue
+		}
+		if agent.CleanText(p.Labels["com.docker.compose.project"], adoptNameLen) == c.ComposeProject &&
+			agent.CleanText(p.Labels["com.docker.compose.service"], adoptNameLen) == c.ComposeService {
+			out = append(out, AdoptOther{ID: p.ID, Name: peerName(p)})
+		}
+	}
+	return out
+}
+
+func socketBy(peers []dockerapi.AdoptPeer, chosen map[string]bool) []string {
+	var out []string
+	for _, p := range peers {
+		has := func(m dockerapi.AdoptMount) bool {
+			s := path.Clean(m.Source)
+			return m.Type == "bind" && (path.Base(s) == "docker.sock" || s == "/run" || s == "/var/run")
+		}
+		if !chosen[p.ID] && slices.ContainsFunc(p.Mounts, has) {
+			out = append(out, peerName(p))
+		}
+	}
+	return out
 }
 
 // madeAt: the list gives the creation time in whole seconds, inspect in nanoseconds.
@@ -1026,7 +1075,7 @@ func (a *adopter) sources(ctx context.Context, peers []dockerapi.AdoptPeer) (sha
 // share says who else has the data of one mount. A container that only reads a folder above
 // it, and is not adopted itself, does not stand against the adoption: it is said instead.
 func (sh shares) share(out *AdoptMount, id, volume, at string, chosen map[string]bool) {
-	var with, readBy, unchecked []string
+	var with, readBy, unchecked, others []string
 	for _, p := range sh.peers {
 		if p.ID == id {
 			continue
@@ -1048,12 +1097,13 @@ func (sh shares) share(out *AdoptMount, id, volume, at string, chosen map[string
 		case holds:
 			with = append(with, peerName(p))
 		case above:
-			readBy = append(readBy, peerName(p))
+			readBy, others = append(readBy, peerName(p)), append(others, p.ID)
 		case unknown && !chosen[p.ID]:
-			unchecked = append(unchecked, peerName(p))
+			unchecked, others = append(unchecked, peerName(p)), append(others, p.ID)
 		}
 	}
 	out.SharedWith, out.ReadBy, out.Unchecked = names(with), names(readBy), names(unchecked)
+	out.Others, out.OthersMore = others[:min(len(others), adoptMaxOthers)], len(others) > adoptMaxOthers
 }
 
 func peerName(p dockerapi.AdoptPeer) string {

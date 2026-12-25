@@ -3,6 +3,7 @@ package policy
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -61,5 +62,26 @@ func TestOutside(t *testing.T) {
 	root = ""
 	if _, err := rules.Outside(want); err == nil {
 		t.Error("judged without knowing Docker's data directory")
+	}
+}
+
+// D3-5: what Docker will follow again may not lie below a folder every user can write into.
+// A fake file system: a test's own folders are below /tmp, which is one.
+func TestCopyableRefusesAParentAnyoneWrites(t *testing.T) {
+	f := &fakeFS{dirs: map[string]BindStat{}, files: map[string]bool{}}
+	for _, p := range []string{"/", "/srv", "/srv/app", "/srv/app/data", "/srv/drop", "/srv/drop/app", "/srv/drop/app/data"} {
+		f.dirs[p] = BindStat{IsDir: true, Mode: 0o755}
+	}
+	f.dirs["/srv/drop"] = BindStat{IsDir: true, Mode: 0o777}
+	f.dirs["/srv/app/data"] = BindStat{IsDir: true, Mode: 0o777} // the folder itself may be
+	rules, err := NewBindRules(BindConfig{FS: f, DockerRootDir: func() string { return "/var/lib/docker" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if real, err := rules.Copyable("/srv/app/data"); err != nil || real != "/srv/app/data" {
+		t.Errorf("%q %v", real, err)
+	}
+	if _, err := rules.Copyable("/srv/drop/app/data"); err == nil || !strings.Contains(err.Error(), "/srv/drop is writable by every user") {
+		t.Errorf("below a world-writable folder: %v", err)
 	}
 }

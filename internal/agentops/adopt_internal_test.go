@@ -329,7 +329,10 @@ func (d *adoptDocker) serve(t *testing.T) *dockerapi.Client {
 		case p == "/containers/json":
 			list := []any{}
 			for id, c := range d.containers {
-				list = append(list, map[string]any{"Id": id, "Names": []any{c["Name"]}, "Mounts": c["Mounts"], "NetworkSettings": c["NetworkSettings"]})
+				state, _ := c["State"].(map[string]any)
+				config, _ := c["Config"].(map[string]any)
+				list = append(list, map[string]any{"Id": id, "Names": []any{c["Name"]}, "Mounts": c["Mounts"], "NetworkSettings": c["NetworkSettings"],
+					"Labels": config["Labels"], "State": state["Status"]})
 			}
 			v = list
 		case len(parts) == 3 && parts[2] == "changes":
