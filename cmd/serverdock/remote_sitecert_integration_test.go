@@ -143,13 +143,34 @@ func TestIntegrationRemoteOwnCertificate(t *testing.T) {
 	}
 	r.waitOwn(ca, host, appOf(c2), 60*time.Second)
 
+	// The internal CA (46-G): a private name of the same app, signed by the panel for a key of the server.
+	const private = "wiki.oc.internal"
+	root, _ := r.admin.must("internal_ca.create", map[string]any{"name": "home", "zones": []string{"oc.internal"}})["root_pem"].(string)
+	b, _ := pem.Decode([]byte(root))
+	if b == nil {
+		t.Fatal("no root to install")
+	}
+	rootCert, err := x509.ParseCertificate(b.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	internal := ownAuthority{cert: rootCert}
+	r.admin.must("domains.add", map[string]any{"service": ref, "name": private})
+	r.admin.must("domains.use_internal_ca", map[string]any{"name": private})
+	for _, k := range siteKeys(t, a.data) {
+		r.addSecret("a private key of the server", k)
+		keys = append(keys, k)
+	}
+	r.waitOwn(internal, private, appOf(c2), 60*time.Second)
+
 	r.stopHub()
 	r.killAgent(a)
 	r.startAgent(a)
 	r.waitOwn(ca, host, appOf(c2), 60*time.Second)
+	r.waitOwn(internal, private, appOf(c2), 60*time.Second)
 
 	// The hub's files hold no copy of the key.
-	err := filepath.WalkDir(r.hubData, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(r.hubData, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
 			return err
 		}

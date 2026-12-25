@@ -120,7 +120,7 @@ func TestInternalCA(t *testing.T) {
 	daily := func(after time.Duration) {
 		t.Helper()
 		h.Now = func() time.Time { return time.Now().Add(after) }
-		if err := h.internalCADaily(context.Background()); err != nil {
+		if _, err := h.internalCADaily(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}

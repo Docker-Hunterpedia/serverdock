@@ -1341,7 +1341,7 @@ func (h *Housekeeping) SiteCertsTask(ctx context.Context) (string, error) {
 		return "", housekeeping.ErrSkipped
 	}
 	// Plan 0046 G. A certificate that could not be signed again fails the task, after the rest.
-	renewErr := h.internalCADaily(ctx)
+	signed, renewErr := h.internalCADaily(ctx)
 	names, err := h.serverCertNames(ctx)
 	if err != nil {
 		return "", err
@@ -1396,6 +1396,9 @@ func (h *Housekeeping) SiteCertsTask(ctx context.Context) (string, error) {
 	if len(names) == 0 {
 		if renewErr != nil {
 			return "", renewErr
+		}
+		if signed > 0 {
+			return fmt.Sprintf("Signed %d certificates of the internal CA again.", signed), nil
 		}
 		return "", housekeeping.ErrSkipped
 	}

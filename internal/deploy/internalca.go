@@ -369,14 +369,14 @@ func (d *svcDeps) signInternal(ctx context.Context, cur domainstore.Domain, serv
 // internalCADaily signs again what ends within 30 days or what a server lost, and says that
 // an authority ends soon. A server that is away is tried again the next day; the expiry alert
 // of its certificate is the usual one, 14 days before.
-func (h *Housekeeping) internalCADaily(ctx context.Context) error {
+func (h *Housekeeping) internalCADaily(ctx context.Context) (signed int, err error) {
 	if h.DB == nil {
-		return nil
+		return 0, nil
 	}
 	st := &domainstore.Store{DB: h.DB, Now: h.now}
 	cas, err := st.CAs(ctx)
 	if err != nil || len(cas) == 0 {
-		return err
+		return 0, err
 	}
 	now := h.now()
 	for _, c := range cas {
@@ -387,22 +387,24 @@ func (h *Housekeeping) internalCADaily(ctx context.Context) error {
 		}
 	}
 	if h.Run == nil {
-		return nil
+		return 0, nil
 	}
 	due, err := st.InternalDue(ctx, now.Add(internalca.RenewBefore))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for _, name := range due {
 		raw, err := json.Marshal(RenewInternalIn{Name: name})
 		if err != nil {
-			return err
+			return signed, err
 		}
 		// Each domain on its own: one server that is away holds back no other. A failure is
 		// audited and tried again the next day; the expiry alert tells the admin in time.
-		if _, err := h.Run.Invoke(ctx, "certificates.renew_internal", raw, actions.Options{}); err != nil && h.Log != nil {
-			h.Log.Warn("a certificate of the internal CA was not signed again", "domain", name, "err", agent.CleanText(err.Error(), 200))
+		if _, err := h.Run.Invoke(ctx, "certificates.renew_internal", raw, actions.Options{}); err != nil {
+			h.log().Warn("a certificate of the internal CA was not signed again", "domain", name, "err", agent.CleanText(err.Error(), 200))
+			continue
 		}
+		signed++
 	}
-	return nil
+	return signed, nil
 }
