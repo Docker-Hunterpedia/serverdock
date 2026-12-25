@@ -24534,7 +24534,7 @@
         "additionalProperties": false,
         "properties": {
           "delete_volumes": {
-            "description": "also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted",
+            "description": "also delete the service's named volumes, detached ones included, and their data (default false: they are kept; a preview's service has its volumes deleted whatever this says). A volume still in use by a container is kept. Bind mounts are never deleted",
             "type": "boolean"
           },
           "forget": {
@@ -85819,7 +85819,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default. Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
+        "summary": "Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default, except a preview's, which are always deleted. Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
         "tags": [
           "services"
         ],

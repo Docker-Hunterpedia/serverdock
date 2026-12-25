@@ -124,7 +124,7 @@ type ServiceDeleteIn struct {
 	// DeleteVolumes also removes the service's named volumes (the detached ones too) and
 	// their data. It is asked for each delete and never remembered: a "delete again" after
 	// a refusal asks again. A volume that a container still uses is kept.
-	DeleteVolumes bool `json:"delete_volumes,omitempty" doc:"also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted"`
+	DeleteVolumes bool `json:"delete_volumes,omitempty" doc:"also delete the service's named volumes, detached ones included, and their data (default false: they are kept; a preview's service has its volumes deleted whatever this says). A volume still in use by a container is kept. Bind mounts are never deleted"`
 	// Forget removes the service's rows of a REVOKED server without touching that server: its
 	// containers and volumes there are left as they are. Refused in any other state.
 	Forget bool `json:"forget,omitempty" doc:"for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay)"`
@@ -195,6 +195,18 @@ func (d *svcDeps) queueDelete(ctx context.Context, c actions.Call, in ServiceDel
 		return DeleteOut{}, err
 	}
 	return DeleteOut{Service: target, Job: out.JobID, Status: jobs.StateQueued, Cancelled: len(out.Cancelled), Flagged: len(out.CancelRunning)}, nil
+}
+
+// auditDelete records that a preview's volumes go, though the request did not ask.
+func (d *svcDeps) auditDelete(in ServiceDeleteIn) map[string]any {
+	r, err := d.load(context.Background(), d.DB.R, in.Service)
+	if err != nil {
+		return nil
+	}
+	if preview, err := previewService(context.Background(), d.DB.R, r.id); err != nil || !preview {
+		return nil
+	}
+	return map[string]any{"preview_volumes_deleted": true}
 }
 
 // deletingError is the refusal of a second delete; it keeps the reason apart for

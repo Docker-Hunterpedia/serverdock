@@ -547,9 +547,9 @@ func (d Deps) settingsSet(ctx context.Context, actor actions.Actor, in SettingsI
 
 		var oldLoginUser, oldHash, public sql.NullString
 		var oldSecret []byte
-		var oldRepo, oldProvider string
-		err = tx.QueryRowContext(ctx, `SELECT repo_url, provider, login_user, login_hash, hook_public_id, hook_secret FROM preview_settings WHERE project_id = ?`, project).
-			Scan(&oldRepo, &oldProvider, &oldLoginUser, &oldHash, &public, &oldSecret)
+		var oldRepo, oldProvider, oldCompose string
+		err = tx.QueryRowContext(ctx, `SELECT repo_url, provider, login_user, login_hash, hook_public_id, hook_secret, ifnull(compose_path, '') FROM preview_settings WHERE project_id = ?`, project).
+			Scan(&oldRepo, &oldProvider, &oldLoginUser, &oldHash, &public, &oldSecret, &oldCompose)
 		fresh := errors.Is(err, sql.ErrNoRows)
 		if err != nil && !fresh {
 			return err
@@ -710,6 +710,12 @@ func (d Deps) settingsSet(ctx context.Context, actor actions.Actor, in SettingsI
 			}
 		}
 		now := d.stamp()
+		// A file read from another path or repository is not this one's.
+		if !fresh && (oldRepo != repo.url || oldCompose != in.ComposePath) {
+			if _, err := tx.ExecContext(ctx, `UPDATE previews SET read_sha = NULL, compose_file = NULL, updated_at = ? WHERE base_project = ? AND read_sha IS NOT NULL`, now, name); err != nil {
+				return err
+			}
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO preview_settings(project_id, enabled, enabled_by, provider, repo_url, github_installation, github_repo, credential_id, status_credential_id,
 				compose_path, server_name, base_domain, wildcard_id, shared_site_ok, forks, max_open, max_age_days, memory_mb, cpus_milli, env, env_names_json, seed_json,
 				login_user, login_hash, hook_public_id, hook_secret, created_at, updated_at)

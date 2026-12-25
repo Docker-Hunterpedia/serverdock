@@ -330,7 +330,7 @@ func (d Deps) rebuild(ctx context.Context, in NumberIn) (PreviewOut, error) {
 			expires = "" // age counts from the last push
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE previews SET state = ?1, reason_code = NULL, reason = NULL, closed_at = NULL, applied_sha = NULL, applied_at = NULL,
-			retries = 0, expires_at = CASE WHEN ?2 = '' THEN expires_at ELSE ?2 END, updated_at = ?3 WHERE id = ?4`, state, expires, now, r.id)
+			read_sha = NULL, compose_file = NULL, retries = 0, expires_at = CASE WHEN ?2 = '' THEN expires_at ELSE ?2 END, updated_at = ?3 WHERE id = ?4`, state, expires, now, r.id)
 		return err
 	})
 }

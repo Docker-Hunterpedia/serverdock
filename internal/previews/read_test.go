@@ -127,3 +127,64 @@ func TestReadFailuresAreFixedSentences(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Rebuild, and a change of the path, drop the file and read it again: also after a read
+// that failed.
+func TestReadAgain(t *testing.T) {
+	s, _ := readRig(t)
+	rebuild := func() {
+		t.Helper()
+		if _, err := (Deps{DB: s.st, Now: s.p.Now, Settle: s.p.Settle}).rebuild(context.Background(), NumberIn{Project: "shop", Number: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, end := range []string{"ok", "failed"} {
+		if err := s.read(shaA); err != nil {
+			t.Fatal(err)
+		}
+		if end == "ok" {
+			s.end("preview_read", ok)
+		} else {
+			s.end("preview_read", failed)
+		}
+		s.settle()
+		if s.pending() != "" {
+			t.Fatal(end, s.pending())
+		}
+		rebuild()
+		if got := s.pending(); got != "preview_read" || s.count("previews WHERE read_sha IS NOT NULL OR compose_file IS NOT NULL") != "0" {
+			t.Fatal(end, got, s.state())
+		}
+	}
+}
+
+// A file that arrives after the path was changed is not kept, and the new path is read.
+func TestReadOfAnOldPath(t *testing.T) {
+	s, _ := readRig(t)
+	s.p.ReadFile = func(context.Context, deploy.PreviewRead) ([]byte, bool, error) {
+		s.exec(`UPDATE preview_settings SET compose_path = 'other.yaml'`)
+		return []byte("x"), true, nil
+	}
+	if err := s.read(shaA); err != nil || s.count("previews WHERE read_sha IS NOT NULL") != "0" {
+		t.Fatal(err)
+	}
+	s.end("preview_read", ok)
+	s.settle()
+	if got := s.pending(); got != "preview_read" {
+		t.Fatal(got, s.state())
+	}
+}
+
+func TestReadSaysWhatIsWrongWithTheFile(t *testing.T) {
+	s, _ := readRig(t)
+	for said, want := range map[string]string{
+		"the file is over 64 KiB":                                  "the Compose file is over 64 KiB",
+		"the file is not a plain file (a folder, or a link)":       "the Compose path is not a plain file (a folder or a link)",
+		"the path of the file has a link or a file where a folder": "the Compose path is not a plain file (a folder or a link)",
+	} {
+		s.p.ReadFile = func(context.Context, deploy.PreviewRead) ([]byte, bool, error) { return nil, false, errors.New(said) }
+		if err := s.read(shaA); err == nil || err.Error() != want {
+			t.Error(said, err)
+		}
+	}
+}
