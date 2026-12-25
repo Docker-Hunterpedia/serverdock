@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -598,5 +599,26 @@ func TestActivityClockStepBackwardsBetweenStepsStillPairs(t *testing.T) {
 	out, raw := g.items()
 	if len(out.Items) != 1 || out.Items[0].Kind != "signed_in" {
 		t.Fatalf("%s", raw)
+	}
+}
+
+// Plan 0046 G: what is done with the internal CA is in the feed, like the other certificate
+// actions. The daily run's own signing is not.
+func TestActivityInternalCA(t *testing.T) {
+	g := newActRig(t)
+	g.ok("internal_ca.create", "home")
+	g.ok("domains.use_internal_ca", "wiki.corp.internal")
+	g.ok("internal_ca.replace", "home")
+	g.ok("internal_ca.confirm_server", "web-1")
+	g.ok("internal_ca.remove", "home")
+	g.ok("certificates.renew_internal", "wiki.corp.internal")
+	out, raw := g.items()
+	var got []string
+	for _, it := range out.Items {
+		got = append(got, it.Kind+" "+it.Subject)
+	}
+	want := []string{"internal_ca_removed home", "internal_ca_server_confirmed web-1", "internal_ca_replaced home", "internal_ca_used wiki.corp.internal", "internal_ca_created home"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("%q\n%s", got, raw)
 	}
 }
