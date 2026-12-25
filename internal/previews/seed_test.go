@@ -442,3 +442,24 @@ func TestSeedRecordGoesWithThePreview(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// Security S1: a copy is not queued beside a program's first build or deploy, and one that
+// broke off under a program that has run is failed, never active.
+func TestSeedNotBesideARunningProgram(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.backup()
+	s.open()
+	s.end("deploy", ok)
+	s.settle() // the web's build is queued
+	s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'u', login_hash = 'h'`)
+	s.settle()
+	if got := s.pending() + "|" + s.state(); strings.Contains(got, "preview_seed") || !strings.HasSuffix(got, "|creating") {
+		t.Fatal(got)
+	}
+	s.built(shaA)
+	s.exec(`UPDATE previews SET seed_started_at = 'x', seed_from = '{"db":1}'`) // begun beside it all the same
+	s.settle()
+	if got := s.state(); got != "failed: "+seedCut {
+		t.Fatal(got)
+	}
+}

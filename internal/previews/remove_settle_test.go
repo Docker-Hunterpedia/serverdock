@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"time"
 )
 
@@ -275,5 +277,30 @@ func TestDaily(t *testing.T) {
 	s.p.Daily(context.Background())
 	if got := s.count("previews"); got != "0" {
 		t.Fatal(got)
+	}
+}
+
+// Security L2: removing a preview stops a running copy, also when there is no program whose
+// delete would stop it.
+func TestRemovalStopsARunningCopy(t *testing.T) {
+	for _, programs := range []bool{true, false} {
+		s := newSettleRig(t, nil)
+		s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'u', login_hash = 'h'`)
+		s.backup()
+		s.open()
+		s.end("deploy", ok)
+		s.settle()
+		s.exec(`UPDATE jobs SET state = 'running' WHERE kind = 'preview_seed'`)
+		if !programs {
+			s.exec(`DELETE FROM services WHERE name = 'web' AND project_id IN (SELECT project_id FROM previews)`)
+		}
+		s.close(2)
+		if got := s.count("jobs WHERE kind = 'preview_seed' AND cancel_requested = 1 AND cancel_reason = ?", jobs.ReasonDeleted); got != "1" {
+			t.Fatal(programs, got, s.pending())
+		}
+		// Its database stays until the copy has ended.
+		if s.count("services WHERE name = 'db' AND project_id IN (SELECT project_id FROM previews)") != "1" || strings.Contains(s.pending(), "service_delete shop-pr-1/db") {
+			t.Fatal(programs, s.pending())
+		}
 	}
 }

@@ -280,7 +280,12 @@ func (b *Builder) ReadRepoFile(ctx context.Context, req Request, p string, log *
 	}
 	data, found, err = b.configFromGit(bctx, id, req, p, log, set)
 	if err != nil {
-		return nil, false, b.ctxFailure(bctx, err)
+		err = b.ctxFailure(bctx, err)
+		var f *Failure
+		if errors.As(err, &f) && f.Code == CodeConfig { // the reader is serverdock.toml's
+			err = &Failure{Code: f.Code, Msg: strings.ReplaceAll(f.Msg, "serverdock.toml", "the file")}
+		}
+		return nil, false, err
 	}
 	return data, found, nil
 }

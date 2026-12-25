@@ -50,6 +50,14 @@ func (s *settling) remove() error {
 	if err != nil {
 		return err
 	}
+	if reading {
+		// Also with no program to delete, whose delete would stop it too: a copy can take hours.
+		after, err := s.p.Jobs.CancelPreviewWorkTx(s.ctx, s.tx, s.id)
+		if err != nil {
+			return err
+		}
+		s.after = append(s.after, after)
+	}
 	if s.project != 0 {
 		// Only the project made for this preview. Read again by every delete job.
 		own, err := s.exists(`SELECT 1 FROM projects WHERE id = ?1 AND environment = 'pr-' || ?2 AND environment_of = ?3`, s.project, s.number, s.base)

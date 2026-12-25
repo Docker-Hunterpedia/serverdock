@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -66,6 +67,10 @@ func (p *Previews) read(ctx context.Context, _ actions.Call, j jobs.Job) error {
 	}
 	data, found, err := p.ReadFile(ctx, in)
 	switch {
+	case err != nil && strings.Contains(err.Error(), "is over 64 KiB"):
+		return errors.New("the Compose file is over 64 KiB")
+	case err != nil && (strings.Contains(err.Error(), "is not a plain file") || strings.Contains(err.Error(), "has a link or a file where")):
+		return errors.New("the Compose path is not a plain file (a folder or a link)")
 	case err != nil:
 		// What the builder said can quote the repository.
 		p.log().Warn("a preview's Compose file could not be read", "preview", step.Preview, "err", agent.CleanText(err.Error(), 200))
@@ -80,7 +85,9 @@ func (p *Previews) read(ctx context.Context, _ actions.Call, j jobs.Job) error {
 	// Only while the row still waits for this commit.
 	if err := p.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE previews SET read_sha = ?1, compose_file = ?2
-			WHERE id = ?3 AND state NOT IN ('closed', 'removing') AND CASE WHEN fork THEN approved_sha ELSE head_sha END = ?1`, step.Commit, sealed, step.Preview)
+			WHERE id = ?3 AND state NOT IN ('closed', 'removing') AND CASE WHEN fork THEN approved_sha ELSE head_sha END = ?1
+			AND EXISTS (SELECT 1 FROM preview_settings s JOIN projects b ON b.id = s.project_id WHERE b.name = previews.base_project AND s.compose_path = ?4 AND s.repo_url = ?5)`,
+			step.Commit, sealed, step.Preview, in.Path, in.Repo)
 		return err
 	}); err != nil {
 		return errors.New("the file could not be recorded")

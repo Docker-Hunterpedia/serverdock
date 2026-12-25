@@ -841,7 +841,7 @@ func (s *settling) deploy(want string) error {
 	}
 	// A copy that broke off, of a database the settings no longer name: nothing starts on
 	// what is half there.
-	if s.seededAt == "" && s.halfCopied() {
+	if s.seededAt == "" && (s.halfCopied() || s.seedFrom != "" && slices.ContainsFunc(services, func(x service) bool { return x.engine == "" && x.ran })) {
 		return s.set("failed", seedCut)
 	}
 	// Data is copied only under programs that never ran: what people did in a preview that
@@ -1022,6 +1022,13 @@ func (s *settling) openAddress() (bool, error) {
 // seeded reports whether the chosen databases hold their data; when not, it queues the copy
 // or records that it failed.
 func (s *settling) seeded(want string) (bool, error) {
+	// A build or deploy from before copies were switched on could go live during the copy.
+	if busy, err := s.exists(`SELECT 1 FROM jobs j JOIN services sv ON j.lock_key = 'service:' || sv.id WHERE sv.project_id = ?1
+		AND sv.id NOT IN (SELECT service_id FROM databases) AND j.state IN ('queued', 'running')`, s.project); err != nil {
+		return false, err
+	} else if busy {
+		return false, s.show("creating", "")
+	}
 	open, err := s.openAddress()
 	if err != nil {
 		return false, err
@@ -1069,16 +1076,19 @@ func (s *settling) step(kind, want, what string) error {
 		return s.show("creating", "")
 	}
 	var state, text string
-	since := s.appliedAt
+	// A read's outcome counts until the row is touched: Rebuild and a change of the settings
+	// ask for the file again.
+	column, since := "created_at", s.appliedAt
 	if kind == jobs.KindPreviewRead {
-		since = ""
+		column, since = "finished_at", s.updated
 	}
-	err := s.tx.QueryRowContext(s.ctx, `SELECT state, ifnull(error, '') FROM jobs WHERE lock_key = ? AND kind = ? AND json_extract(payload_json, '$.commit') = ? AND created_at >= ?
+	err := s.tx.QueryRowContext(s.ctx, `SELECT state, ifnull(error, '') FROM jobs WHERE lock_key = ? AND kind = ? AND json_extract(payload_json, '$.commit') = ? AND `+column+` >= ?
 		ORDER BY id DESC LIMIT 1`, jobs.PreviewLockKey(s.id), kind, want, since).Scan(&state, &text)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
 		return err
+	case state == jobs.StateSucceeded && kind == jobs.KindPreviewRead: // read, and the file was dropped since
 	case state == jobs.StateFailed && text == interruptedText && s.again():
 	default:
 		if text != "" && text != interruptedText {

@@ -312,3 +312,18 @@ func TestReadPreviewFileCredentials(t *testing.T) {
 		t.Fatal("a fork's file was read on this server: ", err)
 	}
 }
+
+// Security L1: the audit row of a delete says that a preview's volumes go, asked or not.
+func TestPreviewDeleteAuditSaysVolumes(t *testing.T) {
+	g := newBuildRig(t)
+	g.createGit("web", nil)
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: g.st}}
+	in := ServiceDeleteIn{Service: "p/web"}
+	if got := d.auditDelete(in); got != nil {
+		t.Fatal(got)
+	}
+	makePreview(t, g.st, "p", "active")
+	if got := d.auditDelete(in); got["preview_volumes_deleted"] != true {
+		t.Fatal(got)
+	}
+}
