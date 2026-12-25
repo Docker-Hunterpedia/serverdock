@@ -82,7 +82,7 @@ func TestAOneAppTokenCanDoNothingElse(t *testing.T) {
 var moreInputs = map[string]string{
 	`{"job":1}`: "backups.run_scheduled backups.run_scheduled_test jobs.run_auto_update jobs.run_backup jobs.run_data_deploy jobs.run_deploy " +
 		"jobs.run_preview_step jobs.run_restart jobs.run_restore_test jobs.run_volume_backup jobs.run_volume_restore volumes.run_scheduled",
-	`{"job":1,"service":"p/x"}`:             "jobs.run_build jobs.run_restore jobs.run_service_delete previews.remove_closed",
+	`{"job":1,"service":"p/x"}`:             "jobs.run_build jobs.run_move_cleanup jobs.run_restore jobs.run_service_delete previews.remove_closed",
 	`{"service":"p/x"}`:                     "logs.live metrics.service services.versions requests.search builds.upload_info",
 	`{"service":"p/x","all_but_live":true}`: "services.remove_versions",
 	`{"query":"q"}`:                         "logs.search",
