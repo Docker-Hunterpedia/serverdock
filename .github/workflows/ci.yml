@@ -613,6 +613,8 @@ jobs:
           go version -m "$f" | grep -q -- '-tags=spa,nobadger,nomysql,nopgx$' || { echo "built without -tags spa,nobadger,nomysql,nopgx"; exit 1; }
           if [ "${{ matrix.goarch }}" = amd64 ]; then ./"$f" version | tee /dev/stderr | grep -q ' ui=spa$'; fi
           go test -count=1 -tags spa,nobadger,nomysql,nopgx ./web
+          # The Go job has no web build, so this one skips itself there.
+          set -o pipefail; go test -count=1 -v -run '^TestBuiltSPAIsServedAndMeetsTheCSP$' ./internal/api | tee spa-test.log; grep -q -- '--- PASS: TestBuiltSPAIsServedAndMeetsTheCSP' spa-test.log
       - if: needs.changes.outputs.go == 'true'
         name: report sizes
         run: |

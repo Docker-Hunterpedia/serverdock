@@ -89,7 +89,8 @@
 	// Said once when the plan goes stale: the sentence at its top may be far off screen.
 	let wasStale = false;
 	$effect(() => {
-		if (stale !== wasStale) status = stale ? STALE : '';
+		// Only its own message is cleared: a new check has just said its result.
+		if (stale !== wasStale) status = stale ? STALE : status === STALE ? '' : status;
 		wasStale = stale;
 	});
 

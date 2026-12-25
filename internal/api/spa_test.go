@@ -225,32 +225,49 @@ func TestBuiltSPAIsServedAndMeetsTheCSP(t *testing.T) {
 	if !strings.Contains(csp, "img-src 'self'") {
 		t.Errorf("the CSP does not allow the favicon: %s", csp)
 	}
-	// Every .js and .css has a .gz that decompresses to it, and is served as such.
+	// The build keeps every .js and .css as its .gz alone (web/scripts/drop-plain.mjs). Each is served as it is to a
+	// client that accepts gzip and unpacked to one that does not, under the name without .gz.
 	n := 0
 	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !(strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css")) {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css") {
+			if _, err := os.Stat(p + ".gz"); err != nil {
+				t.Errorf("%s has no .gz", p)
+			}
+			return nil
+		}
+		name, ok := strings.CutSuffix(p, ".gz")
+		if !ok || !(strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".css")) {
 			return nil
 		}
 		n++
-		plain, _ := os.ReadFile(p)
-		gzb, err := os.ReadFile(p + ".gz")
+		gzb, _ := os.ReadFile(p)
+		zr, err := gzip.NewReader(bytes.NewReader(gzb))
 		if err != nil {
-			t.Errorf("%s has no .gz", p)
+			t.Errorf("%s: %v", p, err)
 			return nil
 		}
-		zr, _ := gzip.NewReader(bytes.NewReader(gzb))
-		if got, _ := io.ReadAll(zr); !bytes.Equal(got, plain) {
-			t.Errorf("%s.gz does not match", p)
+		plain, err := io.ReadAll(zr)
+		if err != nil || len(plain) == 0 {
+			t.Errorf("%s: %d bytes, %v", p, len(plain), err)
 		}
-		rel, _ := filepath.Rel(dir, p)
-		r := serve(t, h, "/"+filepath.ToSlash(rel), map[string]string{"Accept-Encoding": "gzip"})
-		if r.Header().Get("Content-Encoding") != "gzip" || r.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
-			t.Errorf("%s: %v", rel, r.Header())
+		if left, err := os.ReadFile(name); err == nil && !bytes.Equal(left, plain) {
+			t.Errorf("%s does not match its .gz", name)
+		}
+		rel, _ := filepath.Rel(dir, name)
+		for accept, want := range map[string][]byte{"gzip": gzb, "identity": plain} {
+			r := serve(t, h, "/"+filepath.ToSlash(rel), map[string]string{"Accept-Encoding": accept})
+			if r.Code != 200 || !bytes.Equal(r.Body.Bytes(), want) || (r.Header().Get("Content-Encoding") == "gzip") != (accept == "gzip") ||
+				r.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" || r.Header().Get("Vary") != "Accept-Encoding" {
+				t.Errorf("%s with %s: %d, %d bytes, %v", rel, accept, r.Code, r.Body.Len(), r.Header())
+			}
 		}
 		return nil
 	})
 	if n == 0 {
-		t.Error("no js or css in the build")
+		t.Error("no compressed js or css in the build")
 	}
 	// A deep link falls back to index.html with the CSP; an API-looking path does not.
 	if r := serve(t, h, "/settings/security", nil); r.Code != 200 || r.Header().Get("Content-Security-Policy") != csp {
