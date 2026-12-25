@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -41,8 +42,9 @@ const (
 	// browserWait bounds one write to the browser, and one ping of it.
 	browserWait = 30 * time.Second
 	pingWait    = 10 * time.Second
-	// agentWait is how long an ending terminal waits for the agent to have ended the shell.
-	agentWait = 20 * time.Second
+	// agentWait is how long an ending terminal waits for the agent to have ended the shell
+	// (systems A2): the end frame is sent and the stream is read to the result.
+	agentWait = 15 * time.Second
 	// Rate limits, per second.
 	resizeRate = 10
 	answerRate = 20
@@ -73,6 +75,8 @@ func (r *rate) take(now time.Time) bool {
 const (
 	WarnIdle  = "idle"
 	WarnLimit = "limit"
+	// WarnDropped: the program did not take what was typed or pasted, and some is gone.
+	WarnDropped = "input_dropped"
 )
 
 // Notice is the payload of a TTYNotice message.
@@ -103,6 +107,8 @@ type bridge struct {
 	unacked atomic.Int64
 	acked   chan struct{} // cap 1
 	input   chan inFrame
+	output  chan []byte   // messages of output, to the browser's writer
+	notes   chan []byte   // notices, to the browser's writer; one too many is left out
 	ending  chan struct{} // closed: output is dropped from here on
 	why     chan Reason   // cap 1: the first reason to end that is not the agent's
 	started atomic.Bool
@@ -124,7 +130,7 @@ func (p *Pending) Run(ctx context.Context, b Browser) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	br := &bridge{t: t, id: p.info.ID, b: b, acked: make(chan struct{}, 1), input: make(chan inFrame, inputFrames),
-		ending: make(chan struct{}), why: make(chan Reason, 1)}
+		output: make(chan []byte), notes: make(chan []byte, 4), ending: make(chan struct{}), why: make(chan Reason, 1)}
 	br.typed.Store(t.c.Now().UnixNano())
 	remove := t.c.Registry.Add(p.info, br.say)
 	defer remove()
@@ -139,6 +145,13 @@ func (p *Pending) Run(ctx context.Context, b Browser) {
 	go func() {
 		defer close(reading)
 		br.fromBrowser(ctx)
+	}()
+	// One goroutine writes to the browser while the terminal runs, so that a browser that
+	// stalls holds up neither the clock nor the reading of the agent's stream.
+	written, over := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(written)
+		br.toBrowser(ctx, over)
 	}()
 
 	actx, acancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -202,9 +215,11 @@ func (p *Pending) Run(ctx context.Context, b Browser) {
 			end.MayStillRun = !t.endLeft(ctx, p.info.ID, p.container, execID, p.info.Service, p.opened)
 		}
 	}
+	close(over)
 	br.tell(ctx, p.info.ID, end)
 	b.Close()
 	<-reading
+	<-written
 }
 
 // tell records the end and says it to the browser, if it still listens.
@@ -214,6 +229,27 @@ func (br *bridge) tell(ctx context.Context, id string, end End) {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pingWait)
 	defer cancel()
 	_ = br.b.Write(wctx, append([]byte{agentops.TTYEnd}, payload...))
+}
+
+// toBrowser writes output and notices until the terminal is ending, or over is closed.
+func (br *bridge) toBrowser(ctx context.Context, over <-chan struct{}) {
+	for {
+		var msg []byte
+		select {
+		case msg = <-br.notes:
+		case msg = <-br.output:
+		case <-br.ending:
+			return
+		case <-over:
+			return
+		}
+		wctx, cancel := context.WithTimeout(ctx, browserWait)
+		err := br.b.Write(wctx, msg)
+		cancel()
+		if err != nil {
+			br.say(ConnectionLost)
+		}
+	}
 }
 
 // refusal is what the page is told of an agent that would not open a shell.
@@ -308,7 +344,7 @@ func (br *bridge) fromBrowser(ctx context.Context) {
 // once the agent's frames have ended, with why the panel ended it ("" or Exited: it did not).
 func (br *bridge) serve(ctx, actx context.Context, session string, w io.Writer, r *bufio.Reader) (why Reason, err error) {
 	output := make(chan error, 1)
-	go func() { output <- br.fromAgent(ctx, actx, r) }()
+	go func() { output <- br.fromAgent(actx, r) }()
 
 	// One goroutine writes to the agent. The last frame it writes is TTYEnd.
 	done := make(chan struct{})
@@ -401,7 +437,7 @@ func (br *bridge) watch(ctx context.Context, session string, output <-chan error
 				next = earliest(next, due)
 			} else {
 				warned[i] = true
-				br.notice(ctx, Notice{WarnLimit, int(end.Sub(at).Round(time.Second) / time.Second)})
+				br.notice(Notice{WarnLimit, int(end.Sub(at).Round(time.Second) / time.Second)})
 			}
 		}
 		if idleWarned != typed {
@@ -409,7 +445,7 @@ func (br *bridge) watch(ctx context.Context, session string, output <-chan error
 				next = earliest(next, due)
 			} else {
 				idleWarned = typed
-				br.notice(ctx, Notice{WarnIdle, int(idleEnd.Sub(at).Round(time.Second) / time.Second)})
+				br.notice(Notice{WarnIdle, int(idleEnd.Sub(at).Round(time.Second) / time.Second)})
 			}
 		}
 		timer.Reset(max(next.Sub(at), time.Millisecond))
@@ -425,19 +461,19 @@ func earliest(t time.Time, more ...time.Time) time.Time {
 	return t
 }
 
-func (br *bridge) notice(ctx context.Context, n Notice) {
+func (br *bridge) notice(n Notice) {
 	payload, _ := json.Marshal(n)
-	wctx, cancel := context.WithTimeout(ctx, browserWait)
-	defer cancel()
-	if br.b.Write(wctx, append([]byte{agentops.TTYNotice}, payload...)) != nil {
-		br.say(ConnectionLost)
+	select {
+	case br.notes <- append([]byte{agentops.TTYNotice}, payload...):
+	default:
 	}
 }
 
 // fromAgent passes the shell's output on, at the pace the browser acknowledges it, until the
 // agent's TTYEnd.
-func (br *bridge) fromAgent(ctx, actx context.Context, r *bufio.Reader) error {
+func (br *bridge) fromAgent(actx context.Context, r *bufio.Reader) error {
 	buf := make([]byte, 1+agentops.TTYMaxPayload)
+	buf[0] = agentops.TTYData // a payload lies right behind it
 	for {
 		typ, p, err := agentops.ReadTTYFrame(r, buf[1:])
 		if err != nil {
@@ -461,13 +497,12 @@ func (br *bridge) fromAgent(ctx, actx context.Context, r *bufio.Reader) error {
 				continue
 			}
 			br.unacked.Add(int64(len(p)))
-			buf[0] = agentops.TTYData // the payload lies right behind it
-			wctx, cancel := context.WithTimeout(ctx, browserWait)
-			err := br.b.Write(wctx, buf[:1+len(p)])
-			cancel()
-			if err != nil {
-				br.say(ConnectionLost)
+			select {
+			case br.output <- bytes.Clone(buf[:1+len(p)]):
+			case <-br.ending:
 			}
+		case agentops.TTYNotice: // the agent dropped input
+			br.notice(Notice{Warning: WarnDropped})
 		case agentops.TTYEnd:
 			return nil
 		}

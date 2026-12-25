@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,13 +45,14 @@ var (
 
 // docker is the fake Docker: one running container of service 1.
 type docker struct {
-	mu      sync.Mutex
-	stopped bool
-	noShell bool
-	marker  int // the exit code of the marker script
-	marked  int // how often it ran
-	shell   *shell
-	sizes   []string
+	mu        sync.Mutex
+	stopped   bool
+	noShell   bool
+	marker    int // the exit code of the marker script
+	marked    int // how often it ran
+	shell     *shell
+	sizes     []string
+	deafShell bool // prints a prompt and takes no input
 }
 
 func (d *docker) ContainerInspect(context.Context, string) (dockerapi.ContainerInfo, error) {
@@ -91,7 +93,15 @@ func (d *docker) ExecCreateTTY(context.Context, string, []string, []string) (str
 func (d *docker) ExecAttachTTY(context.Context, string) (io.ReadWriteCloser, error) {
 	pr, pw := io.Pipe()
 	s := &shell{PipeReader: pr, out: pw, in: make(chan []byte, 64), closed: make(chan struct{})}
-	go s.run()
+	d.mu.Lock()
+	deaf := d.deafShell
+	d.mu.Unlock()
+	if deaf {
+		s.in = nil
+		go func() { _, _ = pw.Write([]byte("$ ")) }()
+	} else {
+		go s.run()
+	}
 	d.mu.Lock()
 	d.shell = s
 	d.mu.Unlock()
@@ -155,6 +165,7 @@ func (s *shell) Close() error {
 
 // browser is the fake WebSocket.
 type browser struct {
+	deaf             atomic.Bool // a ping is not answered
 	toServer, toPage chan []byte
 	gone             chan struct{}
 	once             sync.Once
@@ -191,8 +202,13 @@ func (b *browser) Write(ctx context.Context, msg []byte) error {
 	}
 }
 
-func (b *browser) Ping(context.Context) error { return nil }
-func (b *browser) Close()                     { b.once.Do(func() { close(b.gone) }) }
+func (b *browser) Ping(context.Context) error {
+	if b.deaf.Load() {
+		return io.ErrClosedPipe
+	}
+	return nil
+}
+func (b *browser) Close() { b.once.Do(func() { close(b.gone) }) }
 
 func (b *browser) send(typ byte, p string) { b.toServer <- append([]byte{typ}, p...) }
 
@@ -473,6 +489,7 @@ func TestEndReasons(t *testing.T) {
 		"the session ended":     {limits: short, do: func(r *rig, _ *live) { r.sessions.set(0, &auth.SessionError{Reason: "idle_expired"}) }, why: terminal.SignedOut},
 		"no longer an admin":    {limits: short, do: func(r *rig, _ *live) { r.sessions.set(actions.RoleMember, nil) }, why: terminal.SignedOut},
 		"an unreadable session": {limits: short, do: func(r *rig, _ *live) { r.sessions.set(0, errors.New("disk")) }, why: terminal.Failed},
+		"no ping comes back":    {limits: short, do: func(_ *rig, l *live) { l.b.deaf.Store(true) }, why: terminal.ConnectionLost},
 		"an admin ends it": {do: func(r *rig, l *live) {
 			if _, err := r.invoke(admin("2", "other"), "terminal.end", `{"id":"`+l.id+`"}`); err != nil {
 				r.t.Error(err)
@@ -743,6 +760,29 @@ func TestOutputWaitsForTheBrowser(t *testing.T) {
 	}
 	l.b.send(agentops.TTYEnd, "")
 	l.wantEnd(terminal.Closed, false)
+}
+
+// A shell that takes no input: the paste is dropped and said so, and "end" is still heard
+// (systems A1).
+func TestPasteIntoAProgramThatDoesNotRead(t *testing.T) {
+	r := newRig(t)
+	r.docker.deafShell = true
+	l := r.attach()
+	l.next(agentops.TTYData) // the prompt
+	for range 12 {           // 192 KiB
+		l.b.send(agentops.TTYData, strings.Repeat("x", agentops.TTYMaxPayload))
+	}
+	_, p := l.next(agentops.TTYNotice)
+	var n terminal.Notice
+	if err := json.Unmarshal(p, &n); err != nil || n.Warning != terminal.WarnDropped {
+		t.Errorf("%s", p)
+	}
+	start := time.Now()
+	l.b.send(agentops.TTYEnd, "")
+	l.wantEnd(terminal.Closed, false)
+	if d := time.Since(start); d > 5*time.Second || r.docker.marks() != 1 {
+		t.Error(d, r.docker.marks())
+	}
 }
 
 // Neither what was typed nor what was shown is in the database, the audit log or the log.

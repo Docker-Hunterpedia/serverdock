@@ -217,6 +217,40 @@ func TestIntegrationTerminal(t *testing.T) {
 	}
 	r.noneLeft(t, "the flood")
 
+	// A paste into a program that does not read its input, then "end" (systems A1): 100 KB,
+	// and then far more than every buffer on the way holds.
+	for _, frames := range []int{7, 512} {
+		var took time.Duration
+		notices := 0
+		res, err = r.open(t, s, func(x *term) error {
+			x.send(agentops.TTYData, []byte("stty raw -echo; echo go-$((1+1)); sleep 300\r"))
+			x.until("go-2")
+			for range frames {
+				x.send(agentops.TTYData, bytes.Repeat([]byte("p"), agentops.TTYMaxPayload))
+			}
+			time.Sleep(500 * time.Millisecond)
+			began := time.Now()
+			x.send(agentops.TTYEnd, nil)
+			for {
+				switch typ, _ := x.frame(); typ {
+				case agentops.TTYNotice:
+					notices++
+				case agentops.TTYEnd:
+					took = time.Since(began)
+					return nil
+				}
+			}
+		})
+		if err != nil || res == nil || !res.Ended || took > 15*time.Second {
+			t.Fatalf("a paste of %d frames into sleep: %+v %v after %s", frames, res, err, took)
+		}
+		if frames > 100 && notices == 0 {
+			t.Error("input was dropped and nothing said so")
+		}
+		t.Logf("%d frames into sleep: ended after %s, %d notices", frames, took, notices)
+		r.noneLeft(t, "a paste into sleep")
+	}
+
 	// The agent stops.
 	if _, err := r.open(t, s, func(x *term) error {
 		background(x)
