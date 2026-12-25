@@ -117,6 +117,12 @@ func AppColumns() []Column {
 		{Table: "service_config_files", Column: "body", Class: "service_config_files", Key: []string{"service_id", "sha256"},
 			AAD: func(k []string) string { return "service_config_files/" + k[0] + "/" + k[1] + "/body" }, Match: shape("service_config_files", "/body")},
 		{Table: "compose_stacks", Column: "applied", Class: "compose_stacks", Key: []string{"project_id"}, AAD: joinAAD("compose_stacks/", "/applied"), Match: shape("compose_stacks", "/applied")},
+		// Plan 0045: the variables of previews and their webhook's secret, the Compose file read
+		// at a commit, and the key of a CI deploy hook.
+		{Table: "preview_settings", Column: "env", Class: "preview_settings", Key: []string{"project_id"}, AAD: joinAAD("preview_settings/", "/env"), Match: shape("preview_settings", "/env")},
+		{Table: "preview_settings", Column: "hook_secret", Class: "preview_settings", Key: []string{"hook_public_id"}, AAD: joinAAD("preview_settings/", "/hook_secret"), Match: shape("preview_settings", "/hook_secret")},
+		{Table: "previews", Column: "compose_file", Class: "previews", Key: []string{"id"}, AAD: joinAAD("previews/", "/compose_file"), Match: shape("previews", "/compose_file")},
+		{Table: "image_hooks", Column: "secret", Class: "image_hooks", Key: []string{"public_id"}, AAD: joinAAD("image_hooks/", "/secret"), Match: shape("image_hooks", "/secret")},
 	}
 }
 

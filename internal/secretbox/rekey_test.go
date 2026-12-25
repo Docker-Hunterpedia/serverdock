@@ -81,7 +81,10 @@ func (r *rk) fill() {
 				cols, vals, ph = append(cols, `"id"`), append(vals, 1), append(ph, "?")
 				continue
 			}
-			if name == "id" || dflt.Valid || notnull == 0 && name != c.Column && name != "username" {
+			// Plan 0045: the two sealed columns of one row, and a column each CHECK ties to them.
+			paired := c.Table == "preview_settings" && (name == "env" || name == "hook_secret" || name == "hook_public_id") ||
+				c.Table == "previews" && name == "read_sha"
+			if name == "id" || dflt.Valid || notnull == 0 && name != c.Column && name != "username" && !paired {
 				continue
 			}
 			var v any
@@ -101,6 +104,18 @@ func (r *rk) fill() {
 			}
 			if name == "source" && c.Table == "compose_stacks" {
 				v = "file"
+			}
+			if name == "provider" { // CHECKed words and lengths (plan 0045)
+				v = "gitea"
+			}
+			if name == "state" && c.Table == "previews" {
+				v = "creating"
+			}
+			if name == "head_sha" || name == "read_sha" {
+				v = strings.Repeat("a", 40)
+			}
+			if name == "hook_public_id" || name == "public_id" && c.Table == "image_hooks" {
+				v = strings.Repeat("p", 24)
 			}
 			if name == "settings_json" { // CHECK: json (plan 0042)
 				v = "{}"

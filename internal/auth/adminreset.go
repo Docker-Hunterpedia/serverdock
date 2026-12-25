@@ -62,6 +62,10 @@ type AppSecretsReport struct {
 	Tunnels  []string
 	// Lookups are the zones with a token for Cloudflare lookups (plan 0040).
 	Lookups []string
+	// Previews are the projects whose preview variables, webhook secret or read Compose
+	// file are sealed, and ImageHooks the services with a CI deploy hook (plan 0045).
+	Previews   []string
+	ImageHooks []string
 }
 
 // AtRisk reports whether app ciphertexts exist and the key cannot be trusted with them.
@@ -157,7 +161,14 @@ func (s *Store) AppSecrets(ctx context.Context) (AppSecretsReport, error) {
 	if err != nil {
 		return rep, err
 	}
-	rep.Lookups, err = textColumn(ctx, s.st.R, `SELECT label FROM cf_analytics WHERE token IS NOT NULL ORDER BY label`)
+	if rep.Lookups, err = textColumn(ctx, s.st.R, `SELECT label FROM cf_analytics WHERE token IS NOT NULL ORDER BY label`); err != nil {
+		return rep, err
+	}
+	if rep.Previews, err = textColumn(ctx, s.st.R, `SELECT p.name FROM preview_settings x JOIN projects p ON p.id = x.project_id WHERE x.env IS NOT NULL OR x.hook_secret IS NOT NULL
+		UNION SELECT base_project FROM previews WHERE compose_file IS NOT NULL ORDER BY 1`); err != nil {
+		return rep, err
+	}
+	rep.ImageHooks, err = textColumn(ctx, s.st.R, `SELECT p.name || '/' || s.name FROM image_hooks h JOIN services s ON s.id = h.service_id JOIN projects p ON p.id = s.project_id ORDER BY 1`)
 	return rep, err
 }
 
@@ -252,6 +263,10 @@ type ResetResult struct {
 	TunnelsLost      []string `json:"tunnels_lost,omitempty"`
 	// LookupTokensCleared counts the lookup tokens cleared (plan 0040).
 	LookupTokensCleared int64 `json:"lookup_tokens_cleared,omitempty"`
+	// Plan 0045: projects whose previews were switched off with their variables and webhook
+	// secret deleted, and CI deploy hooks deleted.
+	PreviewsCleared   int64 `json:"previews_cleared,omitempty"`
+	ImageHooksDeleted int64 `json:"image_hooks_deleted,omitempty"`
 }
 
 // AdminResetSystemReason is the written reason the console recovery action may run
@@ -452,6 +467,19 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 			if _, err = tx.ExecContext(ctx, `UPDATE compose_stacks SET applied = NULL`); err != nil {
 				return err
 			}
+			// Plan 0045: previews stay off until somebody saves them again, a read Compose file is
+			// read again, and a CI deploy hook is made again.
+			if r, err = tx.ExecContext(ctx, `UPDATE preview_settings SET env = NULL, hook_secret = NULL, enabled = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`); err != nil {
+				return err
+			}
+			res.PreviewsCleared, _ = r.RowsAffected()
+			if _, err = tx.ExecContext(ctx, `UPDATE previews SET compose_file = NULL, read_sha = NULL WHERE compose_file IS NOT NULL`); err != nil {
+				return err
+			}
+			if r, err = tx.ExecContext(ctx, `DELETE FROM image_hooks`); err != nil {
+				return err
+			}
+			res.ImageHooksDeleted, _ = r.RowsAffected()
 		}
 		if rep.Key == secretbox.KeyOK {
 			// The key is not changing, so the recorded id stays valid.
