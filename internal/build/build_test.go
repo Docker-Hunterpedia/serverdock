@@ -231,6 +231,7 @@ type fakeDocker struct {
 	stdin         []byte // what was fed to tar
 	tarCode       int
 	blockBuild    chan struct{}
+	pruneCode     int  // of the prune of the kept build folders
 	dieOnBuild    bool // the build stops the container (buildkitd killed)
 	oomKilled     bool // State.OOMKilled
 	exitCode      int  // State.ExitCode
@@ -400,6 +401,9 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 		}
 		return 0, nil
 	case "prune":
+		if slices.Contains(argv, "--filter") {
+			return f.pruneCode, nil
+		}
 		return 0, nil
 	}
 	if f.blockBuild != nil {

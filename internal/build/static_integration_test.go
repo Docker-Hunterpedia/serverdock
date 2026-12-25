@@ -263,7 +263,7 @@ func newC1Rig(t *testing.T) *c1Rig {
 	defer cancel()
 	log := NewLogBuffer(nil)
 	// Never released: no idle stop is armed, which could reach into a repeated run.
-	id, _, err := b.acquire(ctx, set, log)
+	id, _, err := b.acquire(ctx, set, log, false)
 	if err != nil {
 		text, _ := log.Text()
 		t.Fatalf("%v\n%s", err, text)

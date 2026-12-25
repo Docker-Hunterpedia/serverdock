@@ -54,7 +54,7 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	defer cancel()
 
 	onStage(StageBuilder)
-	id, release, err := b.acquire(bctx, set, log)
+	id, release, err := b.acquire(bctx, set, log, req.Source != nil)
 	if err != nil {
 		return Result{}, b.ctxFailure(bctx, err)
 	}
@@ -90,6 +90,10 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	if req.Source != nil {
 		if err := refuseLinks(bctx, req.Source, req.ContextDir, path.Join(req.ContextDir, req.Dockerfile)); err != nil {
 			return Result{}, b.ctxFailure(bctx, &Failure{Code: CodeBuild, Msg: err.Error()})
+		}
+		noteSyntax(bctx, req.Source, path.Join(req.ContextDir, req.Dockerfile), log)
+		if err := b.forgetSources(bctx, id); err != nil {
+			return Result{}, b.ctxFailure(bctx, err)
 		}
 		defer b.removeUpload(context.WithoutCancel(ctx), id)
 		log.Line("== unpacking the uploaded folder")
@@ -257,6 +261,9 @@ func (b *Builder) builderStopped(ctx context.Context, id string, set Settings) *
 func (b *Builder) classify(log *LogBuffer, code int, set Settings) *Failure {
 	if code == 137 || log.Contains("exit code: 137") || log.Contains("signal: killed") || log.Contains("cannot allocate memory") || log.Contains("OOM") {
 		return &Failure{Code: CodeOOM, Msg: fmt.Sprintf("the build ran out of memory (the build limit is %d MB; Settings › Builds). The server itself was not affected.", set.MemoryMB)}
+	}
+	if log.Contains("source denied by policy") {
+		return &Failure{Code: CodeBuild, Msg: "the Dockerfile adds files from a Git repository (ADD with a Git address), which a build of an uploaded folder may not do: put the files in the folder, or build the app from Git"}
 	}
 	tail := log.Tail(3)
 	msg := "the build failed"

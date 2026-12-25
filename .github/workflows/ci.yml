@@ -738,6 +738,13 @@ jobs:
         # internal/deploy: its Docker tests run first, alone and in order; the others in parts after them.
         run: |
           go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/uploads ./internal/siteops
+      - name: go test -race -tags integration, uploads share nothing in the builder
+        # Plan 0044: by name, so that a test that was skipped or renamed fails the run.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 15m -v -run '^TestReal(BuildsOfTwoAppsShareNothing|UploadsNeverShareTheirFiles|UploadsShareNoCacheWithGitBuilds)$' ./internal/build 2>&1 | grep -v '^{' | tee uploads-share.log
+          .github/scripts/pass-check.sh uploads-share.log TestRealBuildsOfTwoAppsShareNothing TestRealUploadsNeverShareTheirFiles TestRealUploadsShareNoCacheWithGitBuilds
       - name: go test -race -tags integration, internal/deploy
         # Also TestRealDeployFromAConfigFile (plan 0044): a deploy from serverdock.toml on the real
         # BuildKit, with the profile loaded above.
@@ -1131,6 +1138,13 @@ jobs:
         # records what the newest engine does (plan 0005 Revision 3).
         run: |
           go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/build/... ./internal/uploads ./internal/siteops
+      - name: go test -race -tags integration, uploads share nothing in the builder
+        # Plan 0044: by name, so that a test that was skipped or renamed fails the run.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 15m -v -run '^TestReal(BuildsOfTwoAppsShareNothing|UploadsNeverShareTheirFiles|UploadsShareNoCacheWithGitBuilds)$' ./internal/build 2>&1 | grep -v '^{' | tee uploads-share.log
+          .github/scripts/pass-check.sh uploads-share.log TestRealBuildsOfTwoAppsShareNothing TestRealUploadsNeverShareTheirFiles TestRealUploadsShareNoCacheWithGitBuilds
       - name: go test -race -tags integration, internal/deploy
         if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
         run: .github/scripts/split-tests.sh ./internal/deploy 4 integration

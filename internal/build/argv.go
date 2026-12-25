@@ -63,7 +63,7 @@ type Request struct {
 type BuildSecret struct{ Name, Value string }
 
 // The limits of build arguments and secrets. They keep the exec within Docker's limits here
-// (64 arguments of 4,096 bytes, 8 variables).
+// (dockerapi.MaxExecArgs arguments of 4,096 bytes, 8 variables).
 const (
 	MaxBuildArgs     = 16
 	MaxBuildSecrets  = 6
@@ -165,8 +165,14 @@ func (r Request) Argv() ([]string, error) {
 	} else {
 		argv = append(argv, "--opt", "context="+r.gitContext())
 	}
-	app := r.app()
-	argv = append(argv, "--opt", "build-arg:BUILDKIT_CACHE_MOUNT_NS="+app)
+	mounts := r.app()
+	if r.Source != nil {
+		// An upload's cache mounts are not the Git builds' of the same app: a RUN step that
+		// names a mount by id has no app in its cache key in a Git build, so what an upload
+		// wrote there would reach other apps through the Git build's layer.
+		mounts = "u" + strings.TrimPrefix(mounts, "s")
+	}
+	argv = append(argv, "--opt", "build-arg:BUILDKIT_CACHE_MOUNT_NS="+mounts)
 	// An upload may come from a one-app token, and the builder is every app's (plan 0044).
 	if r.Source != nil {
 		// cmdline: what BuildKit sets for a frontend it has already started, so no
@@ -174,7 +180,10 @@ func (r Request) Argv() ([]string, error) {
 		// add-hosts: a mount's own id is not in the cache key of a RUN step, so a step
 		// filled from this app's cache would be handed to an app that runs the same
 		// line. A host name of the app is in the key.
-		argv = append(argv, "--opt", "cmdline=builtin", "--opt", "add-hosts=sd-cache-"+app+".invalid=127.0.0.1")
+		argv = append(argv, "--opt", "cmdline=builtin", "--opt", "add-hosts=sd-cache-"+mounts+".invalid=127.0.0.1",
+			// ADD of a Git repository pinned to a commit is served from the cache without
+			// asking the repository, so it would hand over another app's private code.
+			"--source-policy-file", uploadPolicyPath)
 	}
 	argv = append(argv, "--opt", "filename="+r.Dockerfile, "--output", "type=docker,name="+r.Tag)
 	if r.Token != "" {
@@ -230,6 +239,11 @@ func (r Request) buildSecretValues() []string {
 // pruneArgv keeps the cache under capMB.
 func pruneArgv(capMB int) []string {
 	return []string{"buildctl", "--addr", buildkitSocket, "prune", "--keep-storage", strconv.Itoa(capMB)}
+}
+
+// pruneSourcesArgv drops the copies of build folders that BuildKit keeps between builds.
+func pruneSourcesArgv() []string {
+	return []string{"buildctl", "--addr", buildkitSocket, "prune", "--filter", "type==source.local"}
 }
 
 // readyArgv answers once buildkitd is up.
