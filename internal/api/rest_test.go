@@ -363,6 +363,8 @@ func validInput(name string) string {
 		return `{"service":"p/x","backup":1}`
 	case "terminal.open":
 		return `{"service":"p/x"}`
+	case "terminal.open_host":
+		return `{"code":"123456"}`
 	case "terminal.end":
 		return `{"id":"abcdefghijklmnopqrstuvwx"}`
 	case "host.updates_upgrade":

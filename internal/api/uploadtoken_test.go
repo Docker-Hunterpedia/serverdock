@@ -93,6 +93,7 @@ var moreInputs = map[string]string{
 	`{"name":"n"}`:                      "notify.delete notify.test",
 	`{"service":"p/x","instance":""}`:   "terminal.open",
 	`{"id":"abcdefghijklmnopqrstuvwx"}`: "terminal.end",
+	`{"code":"123456"}`:                 "terminal.open_host",
 	`{"name":"n","kind":"ntfy","server":"https://ntfy.sh","topic":"t"}`: "notify.set",
 	`{"name":"web1"}`: "servers.add servers.get servers.renew servers.revoke servers.sync servers.upgrade_agent",
 	`{"id":"0123456789abcdef0123456789abcdef"}`:    "requests.trace",
