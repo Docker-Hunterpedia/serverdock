@@ -41,12 +41,13 @@ func (p *Previews) report(ctx context.Context, id int64) {
 	defer cancel()
 	var state, reason, code, head, approved, base, sent, failed, ref string
 	var fork bool
+	var number int
 	var project, installation, credential, maxOpen sql.NullInt64
 	var st commitstatus.Status
-	err := p.DB.R.QueryRowContext(ctx, `SELECT v.state, ifnull(v.reason, ''), ifnull(v.reason_code, ''), v.head_sha, ifnull(v.approved_sha, ''), v.fork, v.head_ref, v.base_project,
+	err := p.DB.R.QueryRowContext(ctx, `SELECT v.state, ifnull(v.reason, ''), ifnull(v.reason_code, ''), v.head_sha, ifnull(v.approved_sha, ''), v.fork, v.head_ref, v.number, v.base_project,
 		v.project_id, v.provider, v.status_host, v.status_repo, v.status_installation, ifnull(v.status_sent, ''), ifnull(v.status_error, ''), s.status_credential_id, s.max_open
 		FROM previews v LEFT JOIN projects b ON b.name = v.base_project LEFT JOIN preview_settings s ON s.project_id = b.id WHERE v.id = ?`, id).
-		Scan(&state, &reason, &code, &head, &approved, &fork, &ref, &base, &project, &st.Provider, &st.Host, &st.Repo, &installation, &sent, &failed, &credential, &maxOpen)
+		Scan(&state, &reason, &code, &head, &approved, &fork, &ref, &number, &base, &project, &st.Provider, &st.Host, &st.Repo, &installation, &sent, &failed, &credential, &maxOpen)
 	if err != nil {
 		return
 	}
@@ -90,6 +91,12 @@ func (p *Previews) report(ctx context.Context, id int64) {
 			p.recordStatus(ctx, id, key, "") // the provider has what the row says
 		}
 		return
+	}
+	// GitLab makes a pipeline on the ref a status names, protected like the ref. A fork's
+	// branch name is a stranger's and can be that of a protected branch here: a fork's
+	// status names the merge request's own ref.
+	if fork {
+		ref = fmt.Sprintf("refs/merge-requests/%d/head", number)
 	}
 	st.Context, st.Ref = statusContext, ref
 	if project.Valid {

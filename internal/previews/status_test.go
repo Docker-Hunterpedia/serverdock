@@ -172,3 +172,16 @@ func TestStatusSaysOnlyFixedTexts(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A fork's branch name never goes to the provider (security S2).
+func TestStatusOfAForkNamesTheMergeRequest(t *testing.T) {
+	s, box := statusRig(t, nil)
+	s.open()
+	s.p.sending.Wait()
+	s.exec(`UPDATE previews SET fork = 1, approved_sha = ?, approved_by = 1, approved_at = 'x', head_ref = 'main', status_sent = NULL`, shaA)
+	box.sent = nil
+	s.p.report(context.Background(), 1)
+	if len(box.sent) != 1 || box.sent[0].Ref != "refs/merge-requests/1/head" {
+		t.Fatalf("%+v", box.sent)
+	}
+}
