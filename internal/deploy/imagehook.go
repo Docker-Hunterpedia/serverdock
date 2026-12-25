@@ -42,40 +42,17 @@ type ImageHookCreateOut struct {
 // WorkflowIn is the input of ci.workflow.
 type WorkflowIn struct {
 	Service    string `json:"service" doc:"<project>/<service>"`
-	Image      string `json:"image,omitempty" doc:"ghcr.io/<owner>/<name>, the repository of the service's image (the default)"`
 	Branch     string `json:"branch" doc:"the branch whose pushes deploy"`
-	Dockerfile string `json:"dockerfile,omitempty" doc:"in the repository; default Dockerfile"`
+	Dockerfile string `json:"dockerfile,omitempty" doc:"the Dockerfile's path inside the context (default Dockerfile)"`
 	Context    string `json:"context,omitempty" doc:"the folder to build, in the repository; default ."`
 	Arch       string `json:"arch,omitempty" doc:"amd64 or arm64, the processor of the app's server; needed for an app on an enrolled server"`
 }
 
-// Validate implements actions.Validator.
+// Validate implements actions.Validator. The rest is checked where the file is written
+// (ciworkflow.Generate), and answered as invalid input too.
 func (in WorkflowIn) Validate() error {
-	if _, _, err := splitRef(in.Service); err != nil {
-		return err
-	}
-	if err := ciworkflow.CheckBranch(in.Branch); err != nil {
-		return err
-	}
-	if in.Image != "" {
-		if err := ciworkflow.CheckImage(in.Image); err != nil {
-			return err
-		}
-	}
-	if in.Dockerfile != "" {
-		if err := ciworkflow.CheckPath("dockerfile", in.Dockerfile); err != nil {
-			return err
-		}
-	}
-	if in.Context != "" {
-		if err := ciworkflow.CheckPath("context", in.Context); err != nil {
-			return err
-		}
-	}
-	if in.Arch != "" && in.Arch != "amd64" && in.Arch != "arm64" {
-		return errors.New("arch: amd64 or arm64")
-	}
-	return nil
+	_, _, err := splitRef(in.Service)
+	return err
 }
 
 // WorkflowOut is the file and what has to be set up beside it.
@@ -237,11 +214,8 @@ func (e *BuildEngine) workflow(ctx context.Context, d *svcDeps, in WorkflowIn) (
 	if err != nil {
 		return WorkflowOut{}, err
 	}
-	image := in.Image
-	if image == "" {
-		image = hook.Repository
-	}
-	if ciworkflow.CheckImage(image) != nil || !policy.SameRepository(r.imageRef, image) {
+	image := hook.Repository
+	if ciworkflow.CheckImage(image) != nil {
 		return WorkflowOut{}, actions.Conflict("the workflow pushes to GitHub's registry: give the app an image ghcr.io/<owner>/<name> first (services.set_source)")
 	}
 	arch := in.Arch
@@ -269,21 +243,24 @@ func (e *BuildEngine) workflow(ctx context.Context, d *svcDeps, in WorkflowIn) (
 	environment := ciworkflow.Name(r.project, r.name)
 	return WorkflowOut{
 		Service: hook.Service, File: ciworkflow.File(r.project, r.name), Workflow: text, Environment: environment,
-		Secrets: []string{ciworkflow.SecretURL, ciworkflow.SecretSecret}, Warnings: ciWarnings(environment, in.Branch), ImageHookOut: hook,
+		Secrets: []string{ciworkflow.SecretURL, ciworkflow.SecretSecret}, Warnings: ciWarnings(environment, in.Branch, hook.RegistryCredential), ImageHookOut: hook,
 	}, nil
 }
 
 // ciWarnings is what the page must say: what ServerDock cannot see or check.
-func ciWarnings(environment, branch string) []string {
-	return []string{
+func ciWarnings(environment, branch string, credential bool) []string {
+	out := []string{
 		fmt.Sprintf("Before the first run, create the environment %q, put both secrets in it and limit it to the branch %q: GitHub makes a missing environment by itself, without a limit. Without this limit, everyone who can push to the repository can deploy. ServerDock cannot see whether it is set. GitHub has such limits for public repositories, and for private ones from GitHub Pro or Team on.", environment, branch),
 		fmt.Sprintf("With the limit, everyone who can push to the branch %q can still deploy and can read both secrets: protect the branch too.", branch),
 		"ServerDock cannot check how an image was built, or that it was built from the commit the job names.",
 		"Whoever has the hook's secret can deploy any image of this repository, old ones too. ServerDock refuses only a digest that ran here before, and the same program can have another digest. Replace or delete the hook if the secret may have leaked.",
 		"An image deployed this way runs with this app's variables, secrets and volumes.",
-		"A queued deploy is not a finished one: the result is in ServerDock.",
-		"A private package needs a registry credential for ghcr.io here.",
+		"Running an old workflow again builds its old commit anew and deploys it.",
 	}
+	if !credential {
+		out = append(out, "A private package needs a registry credential for ghcr.io here.")
+	}
+	return out
 }
 
 // deployImage queues a deploy of the image a CI job pushed. The repository is the

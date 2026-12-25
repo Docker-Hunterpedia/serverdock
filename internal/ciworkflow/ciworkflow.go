@@ -6,6 +6,7 @@ package ciworkflow
 import (
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ const (
 )
 
 // Params is what the file is written for. Arch is the processor of the app's server.
+// Folder is the context in the repository; Dockerfile is the path inside it, as for Git apps.
 type Params struct {
 	Project, Service                  string
 	Image, Branch, Dockerfile, Folder string
@@ -92,7 +94,7 @@ func Generate(p Params) (string, error) {
 	}
 	return strings.NewReplacer(
 		"@NAME@", Name(p.Project, p.Service), "@APP@", p.Project+"/"+p.Service, "@BRANCH@", p.Branch, "@RUNNER@", runner,
-		"@CHECKOUT@", Checkout, "@VERSION@", CheckoutVersion, "@IMAGE@", p.Image, "@DOCKERFILE@", p.Dockerfile, "@CONTEXT@", p.Folder,
+		"@CHECKOUT@", Checkout, "@VERSION@", CheckoutVersion, "@IMAGE@", p.Image, "@DOCKERFILE@", path.Join(p.Folder, p.Dockerfile), "@CONTEXT@", p.Folder,
 		"@URL@", SecretURL, "@SECRET@", SecretSecret,
 	).Replace(workflow), nil
 }
@@ -115,9 +117,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   deploy:
-    runs-on: @RUNNER@
+    runs-on: @RUNNER@ # the processor of the app's server
     timeout-minutes: 30
-    environment: @NAME@
+    environment: @NAME@ # holds both secrets
     steps:
       - uses: @CHECKOUT@ # @VERSION@
         with:
@@ -130,6 +132,7 @@ jobs:
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker build -t "$IMAGE:$GITHUB_SHA" -f "@DOCKERFILE@" "@CONTEXT@"
           docker push "$IMAGE:$GITHUB_SHA"
+          # the digest the registry gave
           ref=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$GITHUB_SHA" | grep -m1 -F "$IMAGE@sha256:")
           echo "IMAGE_REF=$ref" >> "$GITHUB_ENV"
       - name: Queue the deploy
@@ -137,6 +140,9 @@ jobs:
           HOOK_URL: ${{ secrets.@URL@ }}
           HOOK_SECRET: ${{ secrets.@SECRET@ }}
         run: |
+          : "${HOOK_URL:?add the secret @URL@ to the environment @NAME@}"
+          : "${HOOK_SECRET:?add the secret @SECRET@ to the environment @NAME@}"
+          # hide the panel's address in a public log
           h=${HOOK_URL#*://}; h=${h%%/*}
           echo "::add-mask::$h"
           echo "::add-mask::${h%:*}"
@@ -144,16 +150,16 @@ jobs:
           ts=$(date +%s)
           id="gh-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           sig=$(printf '%s.%s.%s' "$ts" "$id" "$body" | openssl dgst -sha256 -hmac "$HOOK_SECRET" | sed 's/^.*= //')
-          if ! answer=$(curl -sS --fail-with-body --max-time 30 --retry 3 -X POST "$HOOK_URL" \
+          if ! answer=$(curl -sS --fail --max-time 30 --retry 3 -X POST "$HOOK_URL" \
             -H "Content-Type: application/json" -H "X-ServerDock-Timestamp: $ts" -H "X-ServerDock-Delivery: $id" \
             -H "X-ServerDock-Signature: sha256=$sig" --data-binary "$body"); then
-            echo "ServerDock did not take the request: see ServerDock."
+            echo "ServerDock did not take the request. 401: wrong address or secret, or a wrong clock. 429: too many requests."
             exit 1
           fi
           # The job log may be public: nothing of a refusal is printed.
           echo "$answer" | jq -c '{accepted, ignored, status: .results[0].data.status, deploy: .results[0].data.deploy}'
           if ! echo "$answer" | jq -e '.accepted == 1 or .ignored == "already received"' > /dev/null; then
-            echo "ServerDock refused the deploy: the reason is in ServerDock."
+            echo "ServerDock refused the deploy: the reason is in ServerDock's audit log."
             exit 1
           fi
           echo "ServerDock has the request. The result is there."

@@ -522,7 +522,7 @@ After the pull or load, the image's processor is compared with the server's. A m
 
 ## 45-E. GitHub Actions
 
-`ci.workflow` `{service, image, branch, dockerfile, context}` returns the text of a file and the names of two secrets. **ServerDock writes nothing to GitHub.**
+`ci.workflow` `{service, branch, dockerfile, context}` (the image is the app's own repository; `dockerfile` is inside the context, as for Git apps) returns the text of a file and the names of two secrets. **ServerDock writes nothing to GitHub.**
 
 ```yaml
 name: ServerDock deploy
@@ -571,7 +571,7 @@ jobs:
 - The only foreign action is `actions/checkout`, by full commit id [22]. `GITHUB_TOKEN` may push packages with `packages: write` [23]. The arm64 runner label exists for public and private repositories [24].
 - Branch, paths and image may hold only letters, digits and `._/-`. Anything else is refused, not quoted.
 - **The deploy webhook** `/api/v1/hooks/<public id>` uses today's generic signature. The image must be a digest of **exactly the repository of the service's image**. It runs `services.deploy_image`, which queues an ordinary deploy with health gate and rollback, and sends a notice for each.
-- **Answers:** a repeat of an accepted delivery gets 200 "already received", so a retry is not an error. The live digest gets 200 and nothing happens. **A digest that was live earlier is refused:** going back belongs in the panel. Re-running an old workflow builds the old commit anew and deploys it; the page says so.
+- **Answers:** a repeat of an accepted delivery gets 202 "already received", so a retry is not an error. The live digest gets 202 and nothing happens. **A digest that was live earlier is refused:** going back belongs in the panel. Re-running an old workflow builds the old commit anew and deploys it; the page says so.
 - **As built (45-E, after its security review):** the image comes from `docker build`, `push` and `inspect`; the app is `serverdock-<project>.<service>`; the job log masks the panel's host and prints only `accepted`, `ignored`, `status` and `deploy`; one hook takes 30 deliveries in 10 minutes; `PruneDeploys` also keeps the newest 200 rows that were live, so a flood of made-up digests removes neither rollback targets nor the refusal of an earlier one.
 - A private package needs a registry credential here [23]; the page checks and says so. Switching from Git to CI goes through `services.set_source`.
 

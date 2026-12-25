@@ -58,7 +58,7 @@ func TestWorkflowStaysNarrow(t *testing.T) {
 	if len(uses) != 1 || !pinned.MatchString(uses[0][1]) || Checkout != "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" {
 		t.Errorf("uses: %q", uses)
 	}
-	if !strings.Contains(got, "persist-credentials: false") || !strings.Contains(got, "environment: serverdock-shop.web\n") {
+	if !strings.Contains(got, "persist-credentials: false") || !strings.Contains(got, "environment: serverdock-shop.web ") {
 		t.Error("the checkout keeps the token, or the job has no environment")
 	}
 	// The hook's secrets are read by the step that posts, not by the one that builds.
@@ -69,7 +69,7 @@ func TestWorkflowStaysNarrow(t *testing.T) {
 }
 
 func TestProcessorChoosesTheRunner(t *testing.T) {
-	for arch, runner := range map[string]string{"amd64": "ubuntu-24.04\n", "arm64": "ubuntu-24.04-arm\n"} {
+	for arch, runner := range map[string]string{"amd64": "ubuntu-24.04 ", "arm64": "ubuntu-24.04-arm "} {
 		p := shopWeb
 		p.Arch = arch
 		if got, err := Generate(p); err != nil || !strings.Contains(got, "runs-on: "+runner) {
@@ -123,5 +123,18 @@ func TestWorkflowSaysNothingOfThePanel(t *testing.T) {
 	}
 	if a, b := File("shop-web", "api"), File("shop", "web-api"); a == b {
 		t.Errorf("two apps share %s", a)
+	}
+}
+
+// The Dockerfile is named inside the context, as for Git apps.
+func TestWorkflowDockerfileIsInsideTheContext(t *testing.T) {
+	p := shopWeb
+	p.Folder = "svc"
+	got, err := Generate(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, `-f "svc/Dockerfile" "svc"`) {
+		t.Errorf("%s", got)
 	}
 }

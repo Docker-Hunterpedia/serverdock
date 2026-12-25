@@ -24,10 +24,6 @@ import (
 // maxImageBody is far above a reference and a commit.
 const maxImageBody = 4 << 10
 
-// IgnoredReceived answers a delivery that was accepted before, so a retry is no error. It
-// says no more: ServerDock may have stopped before the deploy was queued.
-const IgnoredReceived Ignored = "already received"
-
 // ImageHookQuota bounds the deliveries of one deploy hook in GenericReplayTTL (10 minutes):
 // each may add a deploy row, and a CI job sends one per push.
 const ImageHookQuota = 30
@@ -86,7 +82,9 @@ func ImageHook(db *store.Store, box *secretbox.Box, cache Replay, now func() tim
 		source := "imagehook:" + publicID
 		switch err := cache.Add(ctx, source, delivery, GenericReplayTTL, ImageHookQuota, at); {
 		case errors.Is(err, ErrUnauthorized):
-			return nil, true, IgnoredReceived
+			// A retry is no error. The answer says no more than "already received": ServerDock
+			// may have stopped before the deploy was queued.
+			return nil, true, IgnoredRepeat
 		case err != nil:
 			return nil, true, err
 		}
@@ -104,7 +102,7 @@ func ImageHook(db *store.Store, box *secretbox.Box, cache Replay, now func() tim
 			Commit  string `json:"commit,omitempty"`
 		}{ref, in.Image, in.Commit})
 		return []Call{{ActorID: source, Target: ref, Action: "services.deploy_image", Input: input,
-			// A call that did not run is forgotten, so the job may send it again.
-			Forget: func(ctx context.Context) error { return cache.Forget(ctx, source, []string{delivery}) }}}, true, nil
+			// A call that did not run may be sent again, and keeps its place in the quota.
+			Forget: refusedDelivery(cache, source, []string{delivery}, GenericReplayTTL, ImageHookQuota, at)}}, true, nil
 	}
 }

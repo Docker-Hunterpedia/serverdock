@@ -7,10 +7,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -131,6 +134,24 @@ func (g *ciRig) run(runID, image string) (string, error) {
 		"GITHUB_SHA=" + strings.Repeat("c", 40), "GITHUB_RUN_ID=" + runID, "GITHUB_RUN_ATTEMPT=1", "no_proxy=127.0.0.1"}
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+// post sends a signed delivery and returns the status code.
+func (g *ciRig) post(delivery, body string) int {
+	g.t.Helper()
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	req, _ := http.NewRequest("POST", g.url+g.path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(webhook.HeaderTimestamp, ts)
+	req.Header.Set(webhook.HeaderDelivery, delivery)
+	req.Header.Set(webhook.HeaderSignature, webhook.Sign([]byte(g.secret), ts, delivery, []byte(body)))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode
 }
 
 // makeLive marks the deploy with number as the live one.
@@ -289,7 +310,7 @@ func TestCIWorkflowAction(t *testing.T) {
 	}
 	rows.Close()
 	// The processor: this server's by itself; an enrolled server's has to be said.
-	if out, err := g.call("ci.workflow", `{"service":"shop/web","branch":"main","arch":"arm64"}`); err != nil || !strings.Contains(out.(deploy.WorkflowOut).Workflow, "runs-on: ubuntu-24.04-arm\n") {
+	if out, err := g.call("ci.workflow", `{"service":"shop/web","branch":"main","arch":"arm64"}`); err != nil || !strings.Contains(out.(deploy.WorkflowOut).Workflow, "runs-on: ubuntu-24.04-arm ") {
 		t.Errorf("arm64: %v", err)
 	}
 	g.exec(`INSERT INTO servers(name, state, created_at, updated_at, cert_serial, cert_sha256) VALUES ('edge', 'enrolled', 'x', 'x', 's', 's')`)
@@ -340,17 +361,125 @@ func TestAFloodOfDigestsKeepsTheHistory(t *testing.T) {
 	if err == nil || !strings.Contains(out, "refused the deploy") {
 		t.Fatalf("a version that was live came back: %v: %s", err, out)
 	}
-	accepted, busy := 0, false
-	for i := range webhook.ImageHookQuota + 1 {
-		if out, err := g.run("run-q"+strconv.Itoa(i), ciRepo+"@"+digestB); err == nil {
-			accepted++
-		} else if strings.Contains(out, "429") {
-			busy = true
+	// Nearly fill the quota: a refused delivery keeps its place, so only so many are answered.
+	g.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO webhook_deliveries(source, delivery, expires_at) SELECT ?, 'old ' || i, '2999-01-01T00:00:00.000Z' FROM n`,
+		webhook.ImageHookQuota-5-g.count(`SELECT COUNT(*) FROM webhook_deliveries`), "imagehook:"+strings.TrimPrefix(g.path, "/api/v1/hooks/"))
+	answered, busy := 0, 0
+	for range 10 {
+		body := `{"image":"` + a + `"}`
+		switch code := g.post("delivery-again", body); code {
+		case http.StatusAccepted:
+			answered++
+		case http.StatusTooManyRequests:
+			busy++
+		default:
+			t.Fatalf("%d", code)
 		}
 	}
-	// Two deliveries are remembered already (the refused one was forgotten).
-	if accepted != webhook.ImageHookQuota-2 || !busy {
-		t.Errorf("%d accepted, busy %v", accepted, busy)
+	if answered != 5 || busy != 5 {
+		t.Errorf("%d answered, %d refused as too many", answered, busy)
+	}
+}
+
+// A proxy in front of the panel that answers the first try with an error page: the retry is
+// answered, and the job succeeds.
+func TestTheStepSurvivesARetry(t *testing.T) {
+	g := newCIRig(t)
+	panel, err := url.Parse(g.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tries atomic.Int32
+	forward := httputil.NewSingleHostReverseProxy(panel)
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if tries.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, "<html><body>502 Bad Gateway</body></html>")
+			return
+		}
+		r.Host = panel.Host
+		forward.ServeHTTP(w, r)
+	}))
+	defer front.Close()
+	g.url = front.URL
+	out, err := g.run("run-0001", ciRepo+"@"+digestA)
+	if err != nil || tries.Load() != 2 || !strings.Contains(out, `"status":"queued"`) {
+		t.Fatalf("%v after %d tries: %s", err, tries.Load(), out)
+	}
+}
+
+// The first run without its secrets says which one is missing.
+func TestTheStepNamesAMissingSecret(t *testing.T) {
+	g := newCIRig(t)
+	g.url, g.path = "", ""
+	out, err := g.run("run-0001", ciRepo+"@"+digestA)
+	if err == nil || !strings.Contains(out, "add the secret SERVERDOCK_HOOK_URL to the environment serverdock-shop.web") {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+// Rules of the hook and of the workflow.
+func TestImageHookRules(t *testing.T) {
+	g := newCIRig(t)
+	if info, ok := g.reg.Lookup("image_hooks.create"); !ok || !info.Sensitive {
+		t.Error("creating a hook must need a fresh second factor")
+	}
+	refused := func(what, sqlSet, want string) {
+		t.Helper()
+		g.exec(sqlSet)
+		for _, name := range []string{"image_hooks.create", "ci.workflow"} {
+			in := `{"service":"shop/web"}`
+			if name == "ci.workflow" {
+				in = `{"service":"shop/web","branch":"main"}`
+			}
+			if _, err := g.call(name, in); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: %s: %v", what, name, err)
+			}
+		}
+		g.exec(`UPDATE services SET image_ref = '` + ciRepo + `:first'`)
+		g.exec(`DELETE FROM databases`)
+	}
+	refused("built here", `UPDATE services SET image_ref = 'serverdock.invalid/s1:b1'`, "was built here")
+	refused("a database", `INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (1, 'postgres', 'd', 'u', 'x')`, "a database is not deployed by a CI job")
+	// Another registry: the workflow has nowhere to push to.
+	g.exec(`UPDATE services SET image_ref = 'docker.io/acme/shop-web:first'`)
+	if _, err := g.call("ci.workflow", `{"service":"shop/web","branch":"main"}`); err == nil || !strings.Contains(err.Error(), "ghcr.io") {
+		t.Errorf("another registry: %v", err)
+	}
+	g.exec(`UPDATE services SET image_ref = '` + ciRepo + `:first'`)
+
+	// A stored entry without a password is no credential, and only then is one asked for.
+	warnings := func() (bool, string) {
+		t.Helper()
+		out, err := g.call("ci.workflow", `{"service":"shop/web","branch":"main"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := out.(deploy.WorkflowOut)
+		return w.RegistryCredential, strings.Join(w.Warnings, " ")
+	}
+	g.exec(`INSERT INTO registries(host, username, secret, allow_private, created_at, updated_at) VALUES ('ghcr.io', NULL, NULL, 0, 'x', 'x')`)
+	if has, text := warnings(); has || !strings.Contains(text, "needs a registry credential") || !strings.Contains(text, "old workflow again") {
+		t.Errorf("without a password: %v %s", has, text)
+	}
+	g.exec(`UPDATE registries SET username = 'u', secret = x'00'`)
+	if has, text := warnings(); !has || strings.Contains(text, "needs a registry credential") {
+		t.Errorf("with a password: %v %s", has, text)
+	}
+
+	// A delivery is noted on the hook.
+	if out, err := g.run("run-0001", ciRepo+"@"+digestA); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if n := g.count(`SELECT COUNT(*) FROM image_hooks WHERE last_used_at IS NOT NULL`); n != 1 {
+		t.Error("last_used_at was not written")
+	}
+	// An image that went live by its tag is known by the digest it ran with.
+	g.exec(`INSERT INTO deploys(service_id, number, kind, snapshot_json, repo_digest, status, committed_at, actor_kind, actor_id, created_at)
+		VALUES (1, 90, 'deploy', json_object('image_ref', ?), ?, 'succeeded', 'x', 'user', '1', 'x')`, ciRepo+":first", ciRepo+"@"+digestB)
+	if out, err := g.run("run-0002", ciRepo+"@"+digestB); err == nil || !strings.Contains(out, "refused the deploy") {
+		t.Fatalf("an image that was live by tag: %v: %s", err, out)
 	}
 }
 
