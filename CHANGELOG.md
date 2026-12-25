@@ -26,6 +26,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **`serverdock admin rekey-master` needs much less memory with a large database** (about 64 MB instead of 270 MB for 50 MB of data), and names older copies to delete when there is too little disk space.
 
 ### Changed
+- **A build is the first thing the server ends when it runs out of memory.** The builder has the highest out-of-memory score, so the kernel takes the build before an app. A build stopped that way says so, and names a builder server and GitHub Actions for builds too big for the server. The builder container is created anew once.
 - **`serverdock state restore` signs everyone out,** revokes every API token, cancels queued jobs, deletes open invitations and clears unused server enrolment tokens. It then lists who can sign in and which servers are enrolled. Passwords, two-factor setups, recovery codes and stored secrets are those of the backup's date: make later changes again. People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts.
 
 ### Volume backups and databases (plan 0042)

@@ -34,6 +34,7 @@ type BuilderSpec struct {
 	Memory      int64 // bytes; swap is the same (no swap)
 	NanoCPUs    int64
 	PidsLimit   int64
+	OomScoreAdj int // 0 to 1000: the higher, the sooner the kernel kills it
 	SecurityOpt []string
 	// UnmaskSystemPaths sends HostConfig.MaskedPaths and ReadonlyPaths as empty
 	// arrays: the Engine API form of the docker CLI's --security-opt
@@ -54,6 +55,7 @@ type builderBody struct {
 		MemorySwap    int64         `json:"MemorySwap"`
 		NanoCpus      int64         `json:"NanoCpus"`
 		PidsLimit     int64         `json:"PidsLimit"`
+		OomScoreAdj   int           `json:"OomScoreAdj"`
 		SecurityOpt   []string      `json:"SecurityOpt"`
 		MaskedPaths   *[]string     `json:"MaskedPaths,omitempty"`   // a pointer: empty must be sent as []
 		ReadonlyPaths *[]string     `json:"ReadonlyPaths,omitempty"` // (omitempty drops an empty slice)
@@ -86,6 +88,9 @@ func (c *Client) BuilderCreate(ctx context.Context, s BuilderSpec) (string, erro
 	if s.Memory < 64<<20 || s.NanoCPUs <= 0 || s.PidsLimit <= 0 {
 		return "", errors.New("dockerapi: builder: memory, CPU and PID caps are required")
 	}
+	if s.OomScoreAdj < 0 || s.OomScoreAdj > 1000 {
+		return "", errors.New("dockerapi: builder: the OOM score must be 0 to 1000")
+	}
 	for _, o := range s.SecurityOpt {
 		if !allowedBuilderSecurityOpt[o] {
 			return "", errors.New("dockerapi: builder: security option not allowed")
@@ -96,6 +101,7 @@ func (c *Client) BuilderCreate(ctx context.Context, s BuilderSpec) (string, erro
 	h := &b.HostConfig
 	h.NetworkMode, h.Memory, h.MemorySwap, h.NanoCpus, h.PidsLimit = s.Network, s.Memory, s.Memory, s.NanoCPUs, s.PidsLimit
 	h.SecurityOpt = s.SecurityOpt
+	h.OomScoreAdj = s.OomScoreAdj
 	if s.UnmaskSystemPaths {
 		h.MaskedPaths, h.ReadonlyPaths = &[]string{}, &[]string{}
 	}

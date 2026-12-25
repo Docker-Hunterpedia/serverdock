@@ -1,0 +1,233 @@
+package build
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
+)
+
+// Plan 0045 C5: caches apart, the source of a preview fetched on its own, the OOM score.
+
+const testToken = "ghs_SECRETSECRETSECRET123"
+
+func previewRig(t *testing.T) (*Builder, *fakeDocker) {
+	t.Helper()
+	f := &fakeDocker{getent: "140.82.112.3    STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3"), export: "the repository"}
+	b := newTestBuilder(f, netpolicy.Policy{})
+	b.cfg.idleStop = time.Hour
+	return b, f
+}
+
+func runReq(t *testing.T, b *Builder, r Request) error {
+	t.Helper()
+	_, err := b.Run(context.Background(), r, NewLogBuffer(r.Secrets()), nil)
+	return err
+}
+
+// builds are the buildctl builds that were started, split into fetches and image builds.
+func builds(f *fakeDocker) (fetches, images []int) {
+	for i, a := range f.execs {
+		switch {
+		case len(a) < 4 || a[0] != "buildctl" || a[3] != "build":
+		case slices.Contains(a, "type=tar,dest=-"):
+			fetches = append(fetches, i)
+		default:
+			images = append(images, i)
+		}
+	}
+	return
+}
+
+func TestPreviewFetchesApartAndBuildsWithoutTheToken(t *testing.T) {
+	b, f := previewRig(t)
+	r := req(t)
+	r.Username, r.Token, r.ContextDir = "x-access-token", testToken, "web"
+	r.Preview = &Preview{Project: 7}
+	if err := runReq(t, b, r); err != nil {
+		t.Fatal(err)
+	}
+	fetches, images := builds(f)
+	if len(fetches) != 1 || len(images) != 1 || fetches[0] > images[0] {
+		t.Fatalf("fetches %v, builds %v", fetches, images)
+	}
+	fetch, image := strings.Join(f.execs[fetches[0]], " "), strings.Join(f.execs[images[0]], " ")
+	if !strings.Contains(fetch, "context:src=https://github.com/acme/app.git#main:web") || !strings.Contains(fetch, "GIT_AUTH_HEADER.") || len(f.envs[fetches[0]]) != 1 {
+		t.Fatalf("the fetch: %s %v", fetch, f.envs[fetches[0]])
+	}
+	if strings.Contains(image, "GIT_AUTH") || strings.Contains(image, "github.com") || len(f.envs[images[0]]) != 0 {
+		t.Fatalf("the build got the source or the credential: %s %v", image, f.envs[images[0]])
+	}
+	if !strings.Contains(image, "--local context="+exportDir+" --local dockerfile="+exportDir) {
+		t.Fatalf("the build does not read the fetched folder: %s", image)
+	}
+	for _, a := range f.execs {
+		if strings.Contains(strings.Join(a, " "), testToken) {
+			t.Fatalf("the token is in a command: %v", a)
+		}
+	}
+	// The folder is removed after the build (and only the next steps of the builder follow).
+	if i := slices.IndexFunc(f.execs[images[0]:], func(a []string) bool { return a[0] == "rm" && slices.Contains(a, exportDir) }); i < 0 {
+		t.Fatal("the fetched folder was not removed")
+	}
+	if want := CacheVolumeName("inst") + "-p7"; f.created.VolumeName != want || f.created.OomScoreAdj != 1000 {
+		t.Fatalf("volume %q score %d", f.created.VolumeName, f.created.OomScoreAdj)
+	}
+	if !strings.Contains(strings.Join(f.created.Cmd, " "), "--oci-worker-gc-keepstorage=1024,0,2048") {
+		t.Fatalf("the cap of a preview's cache: %v", f.created.Cmd)
+	}
+
+	// Production after a preview: another container, on the volume it always had.
+	creates := f.creates
+	if err := runReq(t, b, req(t)); err != nil {
+		t.Fatal(err)
+	}
+	if f.creates != creates+1 || f.created.VolumeName != CacheVolumeName("inst") {
+		t.Fatalf("creates %d (was %d), volume %q", f.creates, creates, f.created.VolumeName)
+	}
+}
+
+func TestForkCacheIsFreshAndRemoved(t *testing.T) {
+	for _, code := range []int{0, 1} {
+		b, f := previewRig(t)
+		f.buildCode = code
+		var seen []string
+		for range 2 {
+			r := req(t)
+			r.Preview = &Preview{Project: 7, Fork: true}
+			if err := runReq(t, b, r); (err == nil) != (code == 0) {
+				t.Fatal(err)
+			}
+			seen = append(seen, f.created.VolumeName)
+			if f.exists || len(f.others) != 0 {
+				t.Fatalf("code %d: the container (%v) or its cache (%v) was left", code, f.exists, f.others)
+			}
+		}
+		if seen[0] == seen[1] || !strings.HasPrefix(seen[0], CacheVolumeName("inst")+"-f") {
+			t.Fatalf("the caches of two forks: %v", seen)
+		}
+	}
+	for name, edit := range map[string]func(*Request){
+		"a token":    func(r *Request) { r.Username, r.Token = "x-access-token", testToken },
+		"a secret":   func(r *Request) { r.BuildSecrets = []BuildSecret{{Name: "KEY", Value: "v"}} },
+		"no project": func(r *Request) { r.Preview.Project = 0 },
+		"an upload":  func(r *Request) { r.Source = TarFile("x") },
+	} {
+		r := req(t)
+		r.Preview = &Preview{Project: 7, Fork: true}
+		edit(&r)
+		if _, err := r.Argv(); err == nil {
+			t.Fatalf("%s was accepted", name)
+		}
+	}
+}
+
+func TestFetchThatFailsOrIsTooLargeBuildsNothing(t *testing.T) {
+	old := exportMax
+	t.Cleanup(func() { exportMax = old })
+	for name, tc := range map[string]struct {
+		set  func(*fakeDocker)
+		want string
+	}{
+		"too large": {func(f *fakeDocker) { exportMax = 3 }, "larger than 1 GB"},
+		"fetch":     {func(f *fakeDocker) { f.exportCode = 1 }, "the build failed"},
+		"unpack":    {func(f *fakeDocker) { f.tarCode = 2 }, "could not be unpacked"},
+	} {
+		exportMax = old
+		b, f := previewRig(t)
+		tc.set(f)
+		r := req(t)
+		r.Preview = &Preview{Project: 7}
+		err := runReq(t, b, r)
+		var fail *Failure
+		if !errors.As(err, &fail) || !strings.Contains(fail.Msg, tc.want) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, images := builds(f); len(images) != 0 {
+			t.Fatalf("%s: something was built", name)
+		}
+		if !slices.ContainsFunc(f.execs, func(a []string) bool { return a[0] == "rm" && slices.Contains(a, exportDir) }) {
+			t.Fatalf("%s: the folder was not removed", name)
+		}
+	}
+}
+
+func TestCachesAreRemovedByLabel(t *testing.T) {
+	base := CacheVolumeName("inst")
+	leave := func(f *fakeDocker) {
+		f.volExists, f.volLabeled = true, true
+		f.others = map[string]bool{base + "-p7": true, base + "-p8": true, base + "-fabc": true}
+	}
+	has := func(f *fakeDocker, names ...string) bool {
+		if len(f.others) != len(names) {
+			return false
+		}
+		for _, n := range names {
+			if !f.others[n] {
+				return false
+			}
+		}
+		return true
+	}
+	b, f := previewRig(t)
+	leave(f)
+	b.Sweep(context.Background())
+	if !f.volExists || !has(f, base+"-p7", base+"-p8") {
+		t.Fatalf("Sweep: production %v, others %v", f.volExists, f.others)
+	}
+
+	if removed, err := b.RemoveCache(context.Background(), 7); err != nil || !removed || !f.volExists || !has(f, base+"-p8") {
+		t.Fatalf("RemoveCache: %v %v, others %v", removed, err, f.others)
+	}
+	if removed, err := b.RemoveCache(context.Background(), 7); err != nil || removed {
+		t.Fatalf("RemoveCache again: %v %v", removed, err)
+	}
+
+	leave(f)
+	f.volCalls = 0
+	if removed, err := b.ClearCache(context.Background()); err != nil || !removed || f.volExists || !has(f) || f.volCalls != 4 {
+		t.Fatalf("ClearCache: %v %v, production %v, others %v, calls %d", removed, err, f.volExists, f.others, f.volCalls)
+	}
+	// Only previews have a cache: it is still emptied, and said so.
+	f.others = map[string]bool{base + "-p8": true}
+	if removed, err := b.ClearCache(context.Background()); err != nil || !removed || !has(f) {
+		t.Fatalf("ClearCache of previews only: %v %v %v", removed, err, f.others)
+	}
+	f.listErr = errors.New("boom /secret/path")
+	var ce *CacheError
+	if _, err := b.ClearCache(context.Background()); !errors.As(err, &ce) || strings.Contains(ce.Msg, "boom") {
+		t.Fatalf("a list that fails: %v", err)
+	}
+}
+
+func TestRemoveCacheRefusedWhileABuildRuns(t *testing.T) {
+	b, f := previewRig(t)
+	_, release, err := b.acquire(context.Background(), Defaults(), NewLogBuffer(nil), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release(false)
+	if _, err := b.RemoveCache(context.Background(), 7); !errors.Is(err, ErrBuildActive) || f.volCalls != 0 {
+		t.Fatalf("%v, %d calls", err, f.volCalls)
+	}
+}
+
+func TestOutOfMemoryNamesTheWaysOut(t *testing.T) {
+	msg := oomFailure("out at %d MB.", Defaults()).Msg
+	if msg != "out at 1024 MB. A build too big for this server can run on a builder server or in GitHub Actions." {
+		t.Fatal(msg)
+	}
+}
+
+func TestCacheVolumeNames(t *testing.T) {
+	base := CacheVolumeName("inst")
+	for name, want := range map[string]bool{base: true, base + "-p7": true, base + "-fab": true, base + "x": false, CacheVolumeName("other"): false, "": false} {
+		if IsCacheVolume(name, "inst") != want {
+			t.Errorf("%q: want %v", name, want)
+		}
+	}
+}

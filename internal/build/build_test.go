@@ -252,6 +252,13 @@ type fakeDocker struct {
 	volErr      error // VolumeRemove fails with it
 	stopErr     error // Stop fails with it
 	removeErr   error // BuilderRemove fails with it
+	// Plan 0045 C5: the cache volumes of previews, beside production's, and every one made.
+	others  map[string]bool
+	made    []string
+	listErr error
+	// What the fetch of a preview's source writes and answers.
+	export     string
+	exportCode int
 }
 
 const fakeBuilderID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -316,13 +323,24 @@ func (f *fakeDocker) BuildNetworkEnsure(ctx context.Context, n string, l map[str
 func (f *fakeDocker) VolumeCreate(ctx context.Context, n string, l map[string]string) (dockerapi.VolumeInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.made = append(f.made, n)
+	if n != CacheVolumeName("inst") {
+		if f.others == nil {
+			f.others = map[string]bool{}
+		}
+		f.others[n] = true
+		return dockerapi.VolumeInfo{}, nil
+	}
 	f.volExists, f.volLabeled = true, true
 	return dockerapi.VolumeInfo{}, nil
 }
 func (f *fakeDocker) VolumeInspect(ctx context.Context, n string) (dockerapi.VolumeInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.volExists {
+	if f.others[n] {
+		return dockerapi.VolumeInfo{Name: n, Labels: map[string]string{LabelBuilder: "inst"}}, nil
+	}
+	if !f.volExists || n != CacheVolumeName("inst") {
 		return dockerapi.VolumeInfo{}, dockerapi.ErrNotFound
 	}
 	if f.volLabeled {
@@ -335,6 +353,13 @@ func (f *fakeDocker) VolumeRemove(ctx context.Context, n string) error {
 	defer f.mu.Unlock()
 	f.volCalls++
 	_, f.volDeadline = ctx.Deadline()
+	if f.others[n] {
+		delete(f.others, n)
+		return nil
+	}
+	if n != CacheVolumeName("inst") {
+		return dockerapi.ErrNotFound
+	}
 	switch {
 	case f.volErr != nil:
 		return f.volErr
@@ -412,6 +437,12 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 		return 1, nil
 	case "sh": // an upload's folder is made, or the constant Dockerfile of a folder build
 		return f.prepareCode, nil
+	}
+	if slices.Contains(argv, "type=tar,dest=-") { // the fetch of a preview's source
+		if _, err := stdout.Write([]byte(f.export)); err != nil {
+			return -1, err
+		}
+		return f.exportCode, nil
 	}
 	if argv[0] == "killall" || argv[0] == "rm" {
 		return 0, nil
@@ -1104,3 +1135,28 @@ func (f *fakeDocker) ExecStdin(ctx context.Context, id string, stdin io.Reader, 
 }
 
 func (f *fakeDocker) ExecExitCode(context.Context, string) (int, error) { return f.tarCode, nil }
+
+func (f *fakeDocker) VolumeListAll(context.Context) (out dockerapi.InvList[dockerapi.InvVolume], err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return out, f.listErr
+	}
+	add := func(n string, ours bool) {
+		v := dockerapi.InvVolume{Name: n}
+		if ours {
+			v.SD.Labels = map[string]string{LabelBuilder: "inst"}
+		}
+		out.Items = append(out.Items, v)
+	}
+	if f.volExists {
+		add(CacheVolumeName("inst"), f.volLabeled)
+	}
+	for n := range f.others {
+		add(n, true)
+	}
+	// Somebody else's volume with a name like ours, and another install's.
+	add(CacheVolumeName("inst")+"-stranger", false)
+	add(CacheVolumeName("other")+"-p1", true)
+	return out, nil
+}

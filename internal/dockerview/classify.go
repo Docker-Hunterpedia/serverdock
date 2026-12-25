@@ -177,7 +177,7 @@ func (s *snapshot) classContainer(c dockerapi.InvContainer) ManagedOut {
 }
 
 func (s *snapshot) classVolume(v dockerapi.InvVolume) ManagedOut {
-	if v.Name == build.CacheVolumeName(s.f.Install) && v.SD.Labels[build.LabelBuilder] == s.f.Install && s.f.Install != "" {
+	if build.IsCacheVolume(v.Name, s.f.Install) && v.SD.Labels[build.LabelBuilder] == s.f.Install && s.f.Install != "" {
 		return ManagedOut{Class: ClassBuilder}
 	}
 	cl, labels := s.sdClass(v.SD)

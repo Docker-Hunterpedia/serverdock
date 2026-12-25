@@ -51,11 +51,19 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 			set = s
 		}
 	}
+	if req.Preview != nil {
+		set.CacheMB = PreviewCacheMB
+	}
 	bctx, cancel := context.WithTimeoutCause(ctx, time.Duration(set.TimeoutS)*time.Second, errBuildTimeout)
 	defer cancel()
 
 	onStage(StageBuilder)
-	id, release, err := b.acquire(bctx, set, log, req.Source != nil)
+	// Registered before the builder is taken, so that it runs after the builder is given
+	// back, and also when taking it failed half way.
+	if req.Preview != nil && req.Preview.Fork {
+		defer b.endFork(ctx, log)
+	}
+	id, release, err := b.acquireCache(bctx, set, b.cacheFor(req.Preview), log, req.Source != nil)
 	if err != nil {
 		return Result{}, b.ctxFailure(bctx, err)
 	}
@@ -100,7 +108,22 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	}
 
 	onStage(StageBuild)
-	if req.Source != nil {
+	if req.Preview != nil {
+		// BuildKit's copies of earlier folders have the same names for every service.
+		if err := b.forgetSources(bctx, id); err != nil {
+			return Result{}, b.ctxFailure(bctx, err)
+		}
+		log.Line("== fetching " + req.Repo.URL + " (" + refText(req) + ") in a run of its own")
+		defer b.removeExport(context.WithoutCancel(ctx), id)
+		if err := b.export(bctx, id, req, log, set); err != nil {
+			return Result{}, b.ctxFailure(bctx, err)
+		}
+		req.exported = true
+		if argv, err = req.Argv(); err != nil {
+			return Result{}, &Failure{Code: CodeBuild, Msg: "the build settings are not valid: " + agent.CleanText(err.Error(), 200)}
+		}
+		log.Line("== building the fetched folder")
+	} else if req.Source != nil {
 		if err := refuseLinks(bctx, req.Source, req.ContextDir, path.Join(req.ContextDir, req.Dockerfile)); err != nil {
 			return Result{}, b.ctxFailure(bctx, &Failure{Code: CodeBuild, Msg: err.Error()})
 		}
@@ -302,18 +325,25 @@ func (b *Builder) builderStopped(ctx context.Context, id string, set Settings) *
 	}
 	switch {
 	case info.State.OOMKilled:
-		return &Failure{Code: CodeOOM, Msg: fmt.Sprintf("the build ran out of memory: the kernel stopped the BuildKit container at its %d MB limit (raise it in Settings › Builds). The server itself was not affected.", set.MemoryMB)}
+		return oomFailure("the build ran out of memory: the kernel stopped the BuildKit container, whose limit is %d MB (Settings › Builds).", set)
 	case info.State.ExitCode == 137:
-		return &Failure{Code: CodeOOM, Msg: fmt.Sprintf("the BuildKit container was killed during the build (exit code 137), most likely out of memory at its %d MB limit (raise it in Settings › Builds). The server itself was not affected.", set.MemoryMB)}
+		return oomFailure("the BuildKit container was killed during the build (exit code 137), most likely out of memory: at its limit of %d MB (Settings › Builds), or because the server had none left.", set)
 	}
 	return &Failure{Code: CodeBuild, Msg: fmt.Sprintf("the build container stopped unexpectedly during the build (exit code %d); the next build starts it again", info.State.ExitCode)}
+}
+
+// oomFailure is a build that ran out of memory: what was seen, and the ways to build
+// somewhere else. The build is the first the kernel takes (OOMScoreAdj), so it may also
+// have ended below its own limit; what happened to the rest of the server is not measured.
+func oomFailure(what string, set Settings) *Failure {
+	return &Failure{Code: CodeOOM, Msg: fmt.Sprintf(what, set.MemoryMB) + " A build too big for this server can run on a builder server or in GitHub Actions."}
 }
 
 // classify explains a failed buildctl from its output: out of memory (a RUN step
 // killed by the cgroup, exit 137) or an ordinary failure with the last lines.
 func (b *Builder) classify(log *LogBuffer, code int, set Settings) *Failure {
 	if code == 137 || log.Contains("exit code: 137") || log.Contains("signal: killed") || log.Contains("cannot allocate memory") || log.Contains("OOM") {
-		return &Failure{Code: CodeOOM, Msg: fmt.Sprintf("the build ran out of memory (the build limit is %d MB; Settings › Builds). The server itself was not affected.", set.MemoryMB)}
+		return oomFailure("the build ran out of memory: at its limit of %d MB (Settings › Builds), or because the server had none left.", set)
 	}
 	if log.Contains("source denied by policy") {
 		return &Failure{Code: CodeBuild, Msg: "the Dockerfile adds files from a Git repository (ADD with a Git address), which a build of an uploaded folder may not do: put the files in the folder, or build the app from Git"}
