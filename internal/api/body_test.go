@@ -53,6 +53,9 @@ func hold(t *testing.T, addr, path, body string, c restCred) *held {
 	if c.session != "" {
 		head += "Origin: https://127.0.0.1:8443\r\nCookie: " + SessionCookie + "=" + c.session + "\r\n" + CSRFHeader + ": " + CSRFToken(c.session) + "\r\n"
 	}
+	for k, v := range c.headers {
+		head += k + ": " + v + "\r\n"
+	}
 	if c.token != "" {
 		head += "Authorization: Bearer " + c.token + "\r\n"
 	}
@@ -175,7 +178,7 @@ func TestABodyHasATimeLimitAndTheWorkAfterItHasNone(t *testing.T) {
 	if code, body := hold(t, addr, actionPath("t.write"), `{}`, restCred{session: f.freshSession()}).answer(); code != 408 {
 		t.Errorf("with a session: %d %s", code, body)
 	}
-	if code, body := hold(t, addr, "/api/v1/auth/login", `{"email":"a@b.example","password":"x"}`, restCred{}).answer(); code != 400 {
+	if code, body := hold(t, addr, "/api/v1/auth/login", `{"email":"a@b.example","password":"x"}`, restCred{}).answer(); code != 408 {
 		t.Errorf("without a credential: %d %s", code, body)
 	}
 	for _, kind := range []PrincipalKind{SessionPrincipal, Anonymous} {
@@ -210,10 +213,81 @@ func TestABodyHasATimeLimitAndTheWorkAfterItHasNone(t *testing.T) {
 // than a little over its own limit.
 func TestABodyTooLargeIsRefusedByItsRoute(t *testing.T) {
 	f := newFixture(t, true)
-	for _, n := range []int{actions.MaxInputBytes + 1, credentialBody - 1, credentialBody, credentialBody + 1, MaxBodyBytes} {
+	for _, n := range []int{actions.MaxInputBytes + 1, smallBody - 1, smallBody, smallBody + 1, MaxBodyBytes} {
 		r := f.rest("POST", actionPath("t.write"), `{"pass":"`+strings.Repeat("x", n-len(`{"pass":""}`))+`"}`, restCred{session: f.freshSession()})
 		if r.Code != 400 || !strings.Contains(r.Raw, "larger than 65536 bytes") {
 			t.Errorf("%d bytes: %d %.200s", n, r.Code, r.Raw)
 		}
+	}
+}
+
+// Without a credential, one address holds a limited number of requests open, and fewer large deliveries;
+// another address is not kept out by it, and a place is free again when its request ends.
+func TestStrangersCannotHoldThePanelsMemoryOrConnections(t *testing.T) {
+	f := newFixture(t, true)
+	f.srv.cfg.Hooks = &fakeHooks{}
+	client := "198.51.100.1"
+	addr := serveFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = r.Header.Get("X-Test-From") + ":1"
+		f.h.ServeHTTP(w, r)
+	}))
+	login, delivery := `{"username":"nobody","password":"x"}`, strings.Repeat("x", smallDelivery+1)
+	open := func(path, body string) *held {
+		return hold(t, addr, path, body, restCred{headers: map[string]string{"X-Test-From": client}})
+	}
+	occupied := func(p *places, n int) {
+		t.Helper()
+		for i := 0; ; i++ {
+			p.mu.Lock()
+			taken := p.taken
+			p.mu.Unlock()
+			if taken == n {
+				return
+			}
+			if i == 1000 {
+				t.Fatalf("%d places are taken, not %d", taken, n)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	for _, c := range []struct {
+		path, body string
+		p          *places
+		n          int
+	}{{"/api/v1/auth/login", login, f.srv.openBodies, openBodiesPerClient}, {"/api/v1/hooks/abc", delivery, f.srv.largeDeliveries, largeDeliveriesPerClient}} {
+		client = "198.51.100.1"
+		var waiting []*held
+		for range c.n {
+			waiting = append(waiting, open(c.path, c.body))
+		}
+		occupied(c.p, c.n)
+		if code, body := open(c.path, c.body).answer(); code != 429 {
+			t.Errorf("%s: one too many: %d %s", c.path, code, body)
+		}
+		client = "198.51.100.2"
+		if code, body := open(c.path, c.body).finish(); code == 429 {
+			t.Errorf("%s: another address: %d %s", c.path, code, body)
+		}
+		client = "198.51.100.1"
+		if code, body := waiting[0].finish(); code == 429 {
+			t.Errorf("%s: a held request: %d %s", c.path, code, body)
+		}
+		occupied(c.p, c.n-1)
+		if code, body := open(c.path, c.body).finish(); code == 429 {
+			t.Errorf("%s: after a place was free: %d %s", c.path, code, body)
+		}
+		for _, h := range waiting[1:] {
+			h.conn.Close()
+		}
+		occupied(c.p, 0)
+	}
+	p := newPlaces(3, 2)
+	for i := range 3 {
+		if _, ok := p.take(fmt.Sprint(i)); !ok {
+			t.Fatal("a place was refused")
+		}
+	}
+	if _, ok := p.take("another"); ok {
+		t.Error("more places than there are")
 	}
 }

@@ -16,7 +16,7 @@ import (
 // The webhook routes (plan 0007): POST /api/v1/hooks/github (the GitHub App) and
 // POST /api/v1/hooks/{id} (a service's generic webhook). Their credential is the
 // delivery's signature (AuthKind Signature): no cookie or token is read. The body is
-// read with a 2 MiB cap and verified BEFORE it is parsed; then each call it asks for
+// read with a 1 MiB cap and verified BEFORE it is parsed; then each call it asks for
 // runs as the webhook actor bound to one service, through the registry, so the
 // policy table applies (only builds.start, WebhookAllowed, for that one service).
 
@@ -46,9 +46,21 @@ func (s *Server) hookHandler(github bool) http.Handler {
 			tooMany(w, wait)
 			return
 		}
+		if r.ContentLength < 0 || r.ContentLength > smallDelivery {
+			free, ok := s.largeDeliveries.take(ip)
+			if !ok {
+				tooManyBodies(w)
+				return
+			}
+			defer free()
+		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, webhook.MaxBody))
+		if timedOut(err) {
+			tooSlow(w)
+			return
+		}
 		if err != nil {
-			WriteError(w, http.StatusRequestEntityTooLarge, "too_large", "the delivery is larger than 2 MiB")
+			WriteError(w, http.StatusRequestEntityTooLarge, "too_large", "the delivery is larger than 1 MiB")
 			return
 		}
 		var calls []webhook.Call

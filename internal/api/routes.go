@@ -144,11 +144,14 @@ type Server struct {
 	liveSlots chan struct{}
 	// bodyTime is how long a request body may take (a test shortens it).
 	bodyTime time.Duration
+	// openBodies and largeDeliveries bound what clients without a credential occupy (body.go).
+	openBodies, largeDeliveries *places
 }
 
 // New builds the route table and the servers' muxes from it.
 func New(cfg Config) *Server {
-	s := &Server{cfg: cfg, hosts: map[string]bool{}, log: cfg.Log, badTokens: cfg.BadTokens, liveSlots: make(chan struct{}, MaxLiveStreams), bodyTime: bodyTime}
+	s := &Server{cfg: cfg, hosts: map[string]bool{}, log: cfg.Log, badTokens: cfg.BadTokens, liveSlots: make(chan struct{}, MaxLiveStreams), bodyTime: bodyTime,
+		openBodies: newPlaces(openBodies, openBodiesPerClient), largeDeliveries: newPlaces(largeDeliveries, largeDeliveriesPerClient)}
 	if s.badTokens == nil {
 		s.badTokens = limits.NewKeyed(5, 10, 0, nil)
 	}

@@ -261,9 +261,7 @@ func (s *Server) wrap(rt Route) http.Handler {
 			return
 		}
 		unsafe := unsafeMethod(r.Method)
-		if unsafe && s.cfg.WritesClosed != nil && rt.Pattern != "/api/v1/actions/{name}" && s.cfg.WritesClosed() {
-			w.Header().Set("Retry-After", "60")
-			WriteError(w, http.StatusServiceUnavailable, "updating", "ServerDock is updating itself; try again in a minute")
+		if unsafe && s.updating(w, rt) {
 			return
 		}
 		// Origin, when present, must be this very host over https, on every unsafe
@@ -304,7 +302,12 @@ func (s *Server) wrap(rt Route) http.Handler {
 			WriteError(w, http.StatusForbidden, "origin", "the request's Origin is not this server")
 			return
 		}
-		if p, ok = s.receive(w, r, rt, p); !ok {
+		p, leave, ok := s.receive(w, r, rt, p)
+		if !ok {
+			return
+		}
+		defer leave()
+		if unsafe && s.updating(w, rt) { // it may have begun while the body arrived
 			return
 		}
 		rt.Handler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
@@ -413,4 +416,15 @@ func (s *Server) tokenPrincipal(w http.ResponseWriter, r *http.Request, p *Princ
 	}
 	p.Kind, p.Token = TokenPrincipal, info
 	return p, true
+}
+
+// updating answers 503 while ServerDock replaces itself: what is written now would be lost if
+// the update is rolled back. The actions' registry holds the same gate and answers itself.
+func (s *Server) updating(w http.ResponseWriter, rt Route) bool {
+	if s.cfg.WritesClosed == nil || rt.Pattern == "/api/v1/actions/{name}" || !s.cfg.WritesClosed() {
+		return false
+	}
+	w.Header().Set("Retry-After", "60")
+	WriteError(w, http.StatusServiceUnavailable, "updating", "ServerDock is updating itself; try again in a minute")
+	return true
 }
