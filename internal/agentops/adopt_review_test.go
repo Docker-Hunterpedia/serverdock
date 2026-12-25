@@ -26,7 +26,7 @@ func TestAdoptMaskingDoesNotGrow(t *testing.T) {
 	for i := range 40 {
 		env = append(env, fmt.Sprintf("%s%d=aaaa", strings.Repeat("a", 120), i))
 	}
-	got, _ := masking(env...).mask(strings.Repeat("a", 64), false)
+	got, _ := masking(env...).mask(strings.Repeat("a", 64), "")
 	if len(got) > 16*200 || strings.Count(got, "[value of ") > 16 {
 		t.Fatalf("%d bytes", len(got))
 	}
@@ -47,7 +47,7 @@ func TestAdoptMaskingKnowsTheFormsOfAValue(t *testing.T) {
 		if strings.HasPrefix(tc.env, "A=") {
 			env = strings.Split(tc.env, "\n")
 		}
-		if got, _ := masking(env...).mask(tc.arg, false); strings.Contains(got, tc.secret) {
+		if got, _ := masking(env...).mask(tc.arg, ""); strings.Contains(got, tc.secret) {
 			t.Errorf("%q in %q: %q", tc.env, tc.arg, got)
 		}
 	}
@@ -88,7 +88,7 @@ func TestAdoptHidesWhatLooksLikeASecret(t *testing.T) {
 	if b, _ := json.Marshal(c); strings.Contains(string(b), s) {
 		t.Fatalf("shown: %s", b)
 	}
-	if want := []AdoptHidden{{"healthcheck", 0}, {"command", 1}}; !slices.Equal(c.Hidden, want) {
+	if want := []AdoptHidden{{"healthcheck", 0, 0, "PASSWORD"}, {"command", 1, 0, "--password"}}; !slices.Equal(c.Hidden, want) {
 		t.Fatalf("%v", c.Hidden)
 	}
 }
@@ -274,5 +274,119 @@ func TestAdoptReadRefusesAnAnswerInAnotherOrder(t *testing.T) {
 	reply, _ := json.Marshal(AdoptReadResult{Containers: []AdoptContainer{{ID: adoptID('b')}, {ID: adoptID('a')}}})
 	if _, err := NewClient(&stub{result: reply}).AdoptRead(context.Background(), []AdoptRef{{ID: adoptID('a'), Created: 1}, {ID: adoptID('b'), Created: 1}}); err == nil {
 		t.Fatal("accepted")
+	}
+}
+
+// The work and the answer stay small whatever the variables are: a value is looked for once,
+// its hits are joined, and no more of a command is read than ServerDock takes.
+func TestAdoptMaskingIsBounded(t *testing.T) {
+	var same, pieces []string
+	text := strings.Repeat("abcdefghij", 408)
+	for i := range 200 {
+		same = append(same, fmt.Sprintf("V%d=aaaa", i))
+		pieces = append(pieces, fmt.Sprintf("P%d=%s", i, text[i%10:i%10+4+i%40]))
+	}
+	m := masking(same...)
+	if len(m) != 1 || len(m.hits(strings.Repeat("a", policy.MaxCommandArg), "")) != 1 {
+		t.Fatalf("%d values, %d hits", len(m), len(m.hits(strings.Repeat("a", policy.MaxCommandArg), "")))
+	}
+	// A value that overlaps itself is one hit that still names it, not one for every place.
+	if got, _ := m.mask(strings.Repeat("a", 4000), ""); got != "[value of V0]" {
+		t.Fatalf("%.80q", got)
+	}
+	if got, _ := masking(pieces...).mask(text, ""); len(got) > 2*len(text) {
+		t.Fatalf("%d bytes", len(got))
+	}
+	argv := make([]string, adoptMaxArgs)
+	for i := range argv {
+		argv[i] = strings.Repeat("x", policy.MaxCommandArg)
+	}
+	out, _ := m.argv(argv)
+	read := 0
+	for _, a := range out {
+		if a != "[too long]" {
+			read += len(a)
+		}
+	}
+	if read > policy.MaxCommandTotal {
+		t.Fatalf("%d bytes were masked", read)
+	}
+}
+
+// Only a variable's whole, exact value is its own: another form, or an overlap, is a hidden
+// part, since $(NAME) would not give the same text back.
+func TestAdoptOnlyAWholeValueStandsForItsVariable(t *testing.T) {
+	for _, tc := range []struct {
+		env   []string
+		arg   string
+		parts int
+	}{
+		{[]string{"P=hunter2xyz"}, "--x=hunter2xyz", 0},
+		{[]string{"DATABASE_URL=postgres://u:hunter2xyz@db/x"}, "--x=postgres://u:hunter2xyz@db/x", 0},
+		{[]string{"DATABASE_URL=postgres://u:hunter2xyz@db/x"}, "--x=hunter2xyz", 1},
+		{[]string{"P=p@ss/word1"}, "--x=p%40ss%2Fword1", 1},
+		{[]string{"P=padded-value\n"}, "--x=padded-value", 1},
+		{[]string{"A=abcdefgh", "B=efghijkl"}, "--x=abcdefghijkl", 1},
+		{[]string{"A=abab"}, "--x=ababab", 1},
+		// The whole value of one variable is preferred to a form of another's.
+		{[]string{"DATABASE_URL=postgres://u:hunter2xyz@db/x", "P=hunter2xyz"}, "--x=hunter2xyz", 0},
+	} {
+		got, parts := masking(tc.env...).mask(tc.arg, "")
+		if len(parts) != tc.parts || got == tc.arg {
+			t.Errorf("%q %q: %q %v", tc.env, tc.arg, got, parts)
+		}
+	}
+}
+
+// All of a secret is hidden, spaces, quotes and a leading "-" included.
+func TestAdoptHidesAllOfASecret(t *testing.T) {
+	for _, tc := range []struct {
+		argv []string
+		rest []string // nothing of these may be shown
+	}{
+		{[]string{"--password=correct horse battery"}, []string{"correct", "horse", "battery"}},
+		{[]string{`--password=ab"cdEFgh`}, []string{"cdEF"}},
+		{[]string{`sh`, `-c`, `app --password=ab"cd EF"gh -v`}, []string{"cd EF", "gh -v\x00"}},
+		{[]string{"--password=-Zz9typed"}, []string{"Zz9"}},
+		{[]string{"--token", "-Zz9typed"}, []string{"Zz9"}},
+		{[]string{"sh", "-c", "app --token -Zz9typed"}, []string{"Zz9"}},
+		{[]string{"sh", "-c", "PASSWORD=-Zz9typed app"}, []string{"Zz9"}},
+		{[]string{"git", "clone", "https://ghp_Zz9typedZz9typed@github.com/a/b"}, []string{"Zz9"}},
+		{[]string{"git", "clone", "https://ghp_Zz9typedZz9typed:x-oauth-basic@github.com/a/b"}, []string{"Zz9"}},
+	} {
+		got, hidden := masker(nil).argv(tc.argv)
+		for _, r := range tc.rest {
+			if len(hidden) == 0 || strings.Contains(strings.Join(got, " "), r) {
+				t.Errorf("%q: %q %v", tc.argv, got, hidden)
+			}
+		}
+	}
+	for _, argv := range [][]string{{"git", "clone", "ssh://git@github.com/a/b"}, {"app", "https://admin@host/x"}} {
+		if got, hidden := masker(nil).argv(argv); len(hidden) != 0 {
+			t.Errorf("%q: %q", argv, got)
+		}
+	}
+}
+
+// One argument can hold several hidden parts, each with its number and the name in front. The
+// count is of what was found, not of what the text shows.
+func TestAdoptCountsHiddenParts(t *testing.T) {
+	got, hidden := masker(nil).argv([]string{"sh", "-c", "A_TOKEN=aaaa1 B_SECRET=bbbb2 run [hidden]"})
+	want := []AdoptHidden{{Arg: 2, Part: 0, Name: "A_TOKEN"}, {Arg: 2, Part: 1, Name: "B_SECRET"}}
+	if !slices.Equal(hidden, want) || got[2] != "A_TOKEN=[hidden] B_SECRET=[hidden] run [hidden]" {
+		t.Fatalf("%q %v", got, hidden)
+	}
+	if _, parts := masking("P=secretword").mask("secretword=abcdefg", ""); !slices.Equal(parts, []string{""}) {
+		t.Errorf("a name that holds a value is shown: %q", parts)
+	}
+	m := adoptFixture(t)
+	var cmd []any
+	for i := range adoptMaxHidden {
+		cmd = append(cmd, fmt.Sprintf("TOKEN=aaaa%d", i))
+	}
+	sub(m, "Config")["Cmd"] = []any{"sh", "-c", "PASS=x1 PASS=x2"}
+	sub(m, "Config")["Entrypoint"] = cmd[:adoptMaxHidden-1]
+	if c := judgeFixture(t, m, adoptImage, adoptDefaults); len(c.Hidden) != adoptMaxHidden || len(c.Refused) == 0 {
+		t.Errorf("%d parts, refused %v", len(c.Hidden), c.Refused)
 	}
 }

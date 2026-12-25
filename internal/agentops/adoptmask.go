@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -16,7 +17,11 @@ import (
 
 const adoptHidden = "[hidden]"
 
-type secretValue struct{ name, value string }
+// part: value is not the variable's whole value, so $(NAME) cannot stand for it.
+type secretValue struct {
+	name, value string
+	part        bool
+}
 
 // masker holds every form of every value that must not be shown.
 type masker []secretValue
@@ -37,7 +42,8 @@ func (m *masker) add(name, value string) {
 		forms = append(forms, url.QueryEscape(f), url.PathEscape(f))
 	}
 	for _, f := range forms {
-		if v := (secretValue{name, f}); len(f) >= adoptMaxSecrets && !slices.Contains(*m, v) {
+		v := secretValue{name, f, f != value}
+		if len(f) >= adoptMaxSecrets && !slices.ContainsFunc(*m, func(o secretValue) bool { return o.value == f && (v.part || !o.part) }) {
 			*m = append(*m, v)
 		}
 	}
@@ -48,9 +54,13 @@ const secretWord = `[A-Za-z0-9_.-]*(?i:pass|secret|token|key|auth)[A-Za-z0-9_.-]
 var (
 	// scheme://user:PASSWORD@
 	urlPassword = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]*:([^\s/]+)@`)
-	// NAME=VALUE, --flag=VALUE, Name: VALUE and --flag VALUE, where the name says secret.
-	namedSecret = regexp.MustCompile(`(?:` + secretWord + `(?:=|:[ \t]+(?:(?i:bearer|basic|token)[ \t]+)?)|--?` + secretWord + `[ \t]+)("[^"]*"|'[^']*'|[^\s"'-][^\s"']*)`)
+	// http(s)://TOKEN@, as Git hosts take a token: the name of a user is shorter.
+	urlToken = regexp.MustCompile(`(?i)https?://([^/\s:@]{8,})(?::x-oauth-basic)?@`)
+	// NAME=VALUE, --flag=VALUE, Name: VALUE and --flag VALUE, where the name says secret. A
+	// value may begin with one "-", not with two: that is the next flag.
+	namedSecret = regexp.MustCompile(`(?:(` + secretWord + `)(?:=|:[ \t]+(?:(?i:bearer|basic|token)[ \t]+)?)|(--?` + secretWord + `)[ \t]+)((?:"[^"]*"|'[^']*'|-?[^\s"'-])(?:"[^"]*"|'[^']*'|[^\s"'])*)`)
 	secretFlag  = regexp.MustCompile(`^--?` + secretWord + `$`)
+	flagIs      = regexp.MustCompile(`^(--?` + secretWord + `)=`)
 	// A reference to a variable is not the secret itself.
 	onlyRef = regexp.MustCompile(`^["']?\$[{(]?[A-Za-z_][A-Za-z0-9_]*[})]?["']?$`)
 )
@@ -59,35 +69,51 @@ type span struct {
 	from, to int
 	text     string
 	guessed  bool
+	name     string // what stands in front of a guess
 }
 
-// mask is s as it may be shown; guessed: something was hidden that no variable names.
-// flagValue: s is what follows a flag that names a secret.
-func (m masker) mask(s string, flagValue bool) (out string, guessed bool) {
+// hits are the places in s that must not be shown, the earliest first. flag: the argument
+// before s, when it is a flag that names a secret.
+func (m masker) hits(s, flag string) []span {
 	var spans []span
 	for _, v := range m {
+		first := len(spans)
 		for at := 0; ; {
 			i := strings.Index(s[at:], v.value)
 			if i < 0 {
 				break
 			}
 			from := at + i
-			spans = append(spans, span{from: from, to: from + len(v.value), text: "[value of " + v.name + "]"})
 			at = from + 1
+			if n := len(spans); n > first && from < spans[n-1].to {
+				spans[n-1].to, spans[n-1].guessed = from+len(v.value), true // it overlaps itself
+				continue
+			}
+			spans = append(spans, span{from: from, to: from + len(v.value), text: "[value of " + v.name + "]", guessed: v.part})
 		}
 	}
-	guess := func(from, to int) {
-		if from < to && !onlyRef.MatchString(s[from:to]) {
-			spans = append(spans, span{from, to, adoptHidden, true})
+	guess := func(from, to int, name string) {
+		if from >= 0 && from < to && !onlyRef.MatchString(s[from:to]) {
+			spans = append(spans, span{from, to, adoptHidden, true, name})
 		}
 	}
-	for _, re := range []*regexp.Regexp{urlPassword, namedSecret} {
+	for _, re := range []*regexp.Regexp{urlPassword, urlToken} {
 		for _, f := range re.FindAllStringSubmatchIndex(s, -1) {
-			guess(f[2], f[3])
+			guess(f[2], f[3], "")
 		}
 	}
-	if flagValue && !strings.HasPrefix(s, "-") {
-		guess(0, len(s))
+	for _, f := range namedSecret.FindAllStringSubmatchIndex(s, -1) {
+		name := 2
+		if f[name] < 0 {
+			name = 4
+		}
+		guess(f[6], f[7], s[f[name]:f[name+1]])
+	}
+	if flag != "" && !strings.HasPrefix(s, "--") {
+		guess(0, len(s), flag)
+	}
+	if f := flagIs.FindStringSubmatchIndex(s); f != nil { // --password=all of the rest
+		guess(f[1], len(s), s[f[2]:f[3]])
 	}
 	// The earliest first and, at one place, the longest: what overlaps becomes one.
 	slices.SortStableFunc(spans, func(a, b span) int {
@@ -96,48 +122,73 @@ func (m masker) mask(s string, flagValue bool) (out string, guessed bool) {
 		}
 		return b.to - a.to
 	})
-	var b strings.Builder
-	done := 0
+	var out []span
 	for i := 0; i < len(spans); {
 		cur := spans[i]
-		text, known := cur.text, !cur.guessed
 		for i++; i < len(spans) && spans[i].from < cur.to; i++ {
 			next := spans[i]
-			if next.to > cur.to { // another one reaches further: name both
-				cur.to = next.to
-				if !strings.Contains(text, next.text) {
-					text += next.text
-				}
-				known = known && !next.guessed
-			} else if !next.guessed && !known && next.from == cur.from && next.to == cur.to {
-				text, known = next.text, true // a variable's name says more than "hidden"
+			if cur.name == "" {
+				cur.name = next.name
+			}
+			switch {
+			case next.to > cur.to: // another one reaches further
+				cur.to, cur.text, cur.guessed = next.to, adoptHidden, true
+			case !next.guessed && cur.guessed && next.from == cur.from && next.to == cur.to:
+				cur.text, cur.guessed = next.text, false // a variable's whole value says more
 			}
 		}
-		b.WriteString(s[done:cur.from])
-		b.WriteString(text)
-		done = cur.to
-		guessed = guessed || !known
+		out = append(out, cur)
 	}
-	b.WriteString(s[done:])
-	return b.String(), guessed
+	return out
 }
 
-// argv masks a command. hidden: the arguments something was hidden in without a variable.
+// mask is s as it may be shown, and the parts of it that no variable stands for, in order:
+// each gets an answer of its own. They are counted from the places found, never from the
+// shown text, which the container's author can write.
+func (m masker) mask(s, flag string) (out string, parts []string) {
+	var b strings.Builder
+	done := 0
+	for _, h := range m.hits(s, flag) {
+		b.WriteString(s[done:h.from])
+		b.WriteString(h.text)
+		done = h.to
+		if h.guessed {
+			parts = append(parts, m.shownName(h.name))
+		}
+	}
+	b.WriteString(s[done:])
+	return b.String(), parts
+}
+
+// shownName is the name in front of a hidden part, left out when it holds a value itself.
+func (m masker) shownName(name string) string {
+	if slices.ContainsFunc(m, func(v secretValue) bool { return strings.Contains(name, v.value) }) {
+		return ""
+	}
+	return agent.CleanText(name, adoptNameLen)
+}
+
+// argv masks a command. hidden: the parts that no variable stands for, without the field.
 // A command that is too long for ServerDock is cut here; it is refused anyway.
-func (m masker) argv(in []string) (out []string, hidden []int) {
+func (m masker) argv(in []string) (out []string, hidden []AdoptHidden) {
 	if len(in) > adoptMaxArgs+1 {
 		in = in[:adoptMaxArgs+1] // one more than allowed, so it is still refused
 	}
 	out = make([]string, len(in))
+	total := 0
 	for i, a := range in {
-		if len(a) > policy.MaxCommandArg {
+		if total += len(a); len(a) > policy.MaxCommandArg || total > policy.MaxCommandTotal {
 			out[i] = "[too long]"
 			continue
 		}
-		masked, guessed := m.mask(a, i > 0 && secretFlag.MatchString(in[i-1]))
+		flag := ""
+		if i > 0 && secretFlag.MatchString(in[i-1]) {
+			flag = in[i-1]
+		}
+		masked, parts := m.mask(a, flag)
 		out[i] = masked
-		if guessed {
-			hidden = append(hidden, i)
+		for n, name := range parts {
+			hidden = append(hidden, AdoptHidden{Arg: i, Part: n, Name: name})
 		}
 	}
 	return out, hidden
