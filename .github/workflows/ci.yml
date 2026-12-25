@@ -787,6 +787,12 @@ jobs:
         # BuildKit, with the profile loaded above.
         if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
         run: .github/scripts/split-tests.sh ./internal/deploy 4 integration
+      - name: adoption on real containers, checked to have run (plan 0044)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationAdopt' ./internal/adopt 2>&1 | grep -v '^{' | tee adopt.log
+          .github/scripts/pass-check.sh adopt.log TestIntegrationAdoptPlan TestIntegrationAdoptRead
       - name: app network isolation over IPv6, checked to have run (plan 0043)
         # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.
         if: ${{ !cancelled() }}

@@ -7,15 +7,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
-
-// Deps is what the adoption actions need.
-type Deps struct{}
-
-// Register adds the adoption actions: none yet.
-func Register(*actions.Registry, Deps) {}
 
 // ErrNotBuilt is why an adoption job fails: nothing can queue one yet, and one that is in the
 // database (a restored one) must not look done. A return that fails leaves the adoption in

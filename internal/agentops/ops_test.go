@@ -80,6 +80,11 @@ func TestEveryLocalOpHasAHandlerAndNoRemoteOpDoes(t *testing.T) {
 			if has {
 				t.Errorf("%s has a handler here", sp.Name)
 			}
+		case sp.Name == agent.OpAdoptRead:
+			// Only with the folder rule, from AdoptHandlers (adopt.go, plan 0044).
+			if has {
+				t.Errorf("%s is served with nothing to judge folders by", sp.Name)
+			}
 		case slices.Contains(guardOps, sp.Name):
 			// Only with a guard (guard_test.go, plan 0040).
 			if has {
