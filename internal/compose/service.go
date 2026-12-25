@@ -73,13 +73,14 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 	}
 	before := len(l.problems)
 	l.unset, l.written = map[string][]string{}, map[string]bool{}
+	l.asWritten = map[string]string{}
 	var uses []fileUse
 	var expose []int
 	var health *yaml.Node
 	for _, p := range ps {
 		key, path := p[0].Value, base+"."+p[0].Value
 		v := p[1]
-		used := len(l.ip.missing)
+		used, found := len(l.ip.missing), len(l.problems)
 		switch key {
 		case "image":
 			if s, ok := l.plain(path, v); ok {
@@ -195,6 +196,7 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 			l.fileRefs(path, v, key)
 		default:
 			if key == "build" && l.review {
+				svc.Build = l.build(path, v)
 				break
 			}
 			if text, ok := noted[key]; ok {
@@ -207,7 +209,9 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 		}
 		if key != "environment" { // it says which variable went into which entry itself
 			l.lacks(l.ip.missing[used:], keySettings[key]...)
+			l.keepWritten(v, keySettings[key]...)
 		}
+		l.forgive(used, found)
 	}
 	l.withFiles(base, &svc, uses)
 	if svc.Image == "" {
@@ -243,9 +247,11 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 		}
 	}
 	if health != nil {
-		used := len(l.ip.missing)
+		used, found := len(l.ip.missing), len(l.problems)
 		svc.Healthcheck = l.healthcheck(base+".healthcheck", health)
 		l.lacks(l.ip.missing[used:], sCheck)
+		l.keepWritten(health, sCheck)
+		l.forgive(used, found)
 	}
 	// Every mount of the service: which of them a volumes entry names is not kept apart.
 	if names, ok := l.unset[sVolume]; ok {
@@ -253,9 +259,15 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 		for _, v := range svc.Volumes {
 			l.unset[sVolume+v.Target] = names
 		}
+		if l.review { // a mount that could not be read is not one that is gone
+			l.unset[sVolume] = names
+		}
 	}
 	if len(l.unset) > 0 {
 		svc.Unset = l.unset
+	}
+	if len(l.asWritten) > 0 {
+		svc.AsWritten = l.asWritten
 	}
 	if len(svc.Env) > policy.MaxEnvVars {
 		l.bad(base+".environment", "at most %d variables", policy.MaxEnvVars)
@@ -293,9 +305,9 @@ func (l *loader) restart(path, s string) {
 // keySettings are the settings of the comparison a service key decides.
 var keySettings = map[string][]string{
 	"image": {sImage}, "command": {sCommand}, "entrypoint": {sEntrypoint}, "user": {sUser}, "working_dir": {sWorkdir},
-	"init": {sInit}, "shm_size": {sShm}, "ports": {sPort, sPublic}, "expose": {sPort}, "volumes": {sVolume},
+	"init": {sInit}, "shm_size": {sShm}, "ports": {sPort, sPublic, sPorts}, "expose": {sPort}, "volumes": {sVolume},
 	"mem_limit": {sMemory}, "cpus": {sCPUs}, "deploy": {sMemory, sCPUs, sReplicas}, "stop_grace_period": {sGrace},
-	"security_opt": {sNNP},
+	"security_opt": {sNNP}, "build": {sSource}, "env_file": {sEnvFile},
 }
 
 // lacks notes that the variables names, which have no value, went into these settings.
@@ -306,6 +318,114 @@ func (l *loader) lacks(names []string, settings ...string) {
 	for _, s := range settings {
 		l.unset[s] = append(l.unset[s], names...)
 	}
+}
+
+// forgive drops, of a file read to show what it changes, the problems of a value that a
+// variable without a value went into: what would stand there is not known. The setting is
+// answered as not compared, with the text as written.
+func (l *loader) forgive(used, found int) {
+	if l.review && len(l.ip.missing) > used && len(l.problems) > found {
+		l.problems = l.problems[:found]
+	}
+}
+
+// keepWritten notes the text of n for the settings it decides, when it names a variable.
+func (l *loader) keepWritten(n *yaml.Node, settings ...string) {
+	if len(settings) == 0 {
+		return
+	}
+	if text, ref := asText(n); ref {
+		for _, s := range settings {
+			l.asWritten[s] = text
+		}
+	}
+}
+
+// maxWritten bounds the text of one setting as written.
+const maxWritten = 16 << 10
+
+// asText is a node as one text, and whether it names a variable. What an alias stands for
+// is written out; the text stops at maxWritten.
+func asText(n *yaml.Node) (string, bool) {
+	var b strings.Builder
+	ref, visited := false, 0
+	var walk func(n *yaml.Node, depth int)
+	walk = func(n *yaml.Node, depth int) {
+		for n != nil && n.Kind == yaml.AliasNode && visited < maxNodes {
+			n, visited = n.Alias, visited+1
+		}
+		if visited++; n == nil || visited > maxNodes || depth > 16 || b.Len() > maxWritten {
+			return
+		}
+		switch n.Kind {
+		case yaml.ScalarNode:
+			ref = ref || strings.Contains(strings.ReplaceAll(n.Value, "$$", ""), "$")
+			b.WriteString(n.Value[:min(len(n.Value), maxWritten)])
+		case yaml.SequenceNode:
+			b.WriteByte('[')
+			for i, c := range n.Content {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				walk(c, depth+1)
+			}
+			b.WriteByte(']')
+		case yaml.MappingNode:
+			b.WriteByte('{')
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				walk(n.Content[i], depth+1)
+				b.WriteString(": ")
+				walk(n.Content[i+1], depth+1)
+			}
+			b.WriteByte('}')
+		}
+	}
+	walk(n, 0)
+	return b.String(), ref
+}
+
+// Build is where a file builds a service from.
+type Build struct {
+	Context, Dockerfile string
+	// Other are the further keys of build, by name: nothing is compared of them.
+	Other []string
+}
+
+// build reads "build" for the view of what a file changes. Nothing is refused: the ordinary
+// reader refuses the whole key.
+func (l *loader) build(path string, n *yaml.Node) *Build {
+	b := &Build{Context: ".", Dockerfile: "Dockerfile"}
+	n = l.deref(n)
+	if n.Kind == yaml.ScalarNode {
+		if s, ok := l.plain(path, n); ok && s != "" {
+			b.Context = s
+		}
+		return b
+	}
+	ps, ok := l.pairs(path, n)
+	if !ok {
+		return b
+	}
+	for _, kv := range ps {
+		switch kv[0].Value {
+		case "context":
+			if s, ok := l.plain(path+".context", kv[1]); ok && s != "" {
+				b.Context = s
+			}
+		case "dockerfile":
+			if s, ok := l.plain(path+".dockerfile", kv[1]); ok && s != "" {
+				b.Dockerfile = s
+			}
+		default:
+			if len(b.Other) < 12 {
+				b.Other = append(b.Other, clip(kv[0].Value, 40))
+			}
+		}
+	}
+	return b
 }
 
 // refs checks an argv and that every $(NAME) in it is one of the service's variables.
@@ -383,6 +503,7 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 		if !has {
 			// "NAME" alone takes the value from the variables of the request (Compose takes
 			// it from the shell; ServerDock never reads its own environment).
+			l.asWritten[sEnv+name] = name
 			v, ok := l.ip.vars[name]
 			if !ok {
 				l.ip.missing = append(l.ip.missing, name)
@@ -407,6 +528,7 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 			used := len(l.ip.missing)
 			v, sec, ok := l.scalar(path+"."+p[0].Value, p[1])
 			l.lacks(l.ip.missing[used:], sEnv+p[0].Value)
+			l.keepWritten(p[1], sEnv+p[0].Value)
 			if !ok {
 				continue
 			}
@@ -429,6 +551,9 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 			}
 			name, value, has := strings.Cut(s, "=")
 			l.lacks(lacking, sEnv+name)
+			if has {
+				l.keepWritten(l.deref(c), sEnv+name)
+			}
 			add(p, name, value, sec, has)
 		}
 	default:

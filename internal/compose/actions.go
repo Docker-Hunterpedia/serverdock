@@ -323,14 +323,14 @@ func Check(ctx context.Context, d Deps, c actions.Call, in StackIn) (CheckOut, e
 		return out, err
 	}
 	out.OK, out.Digest, out.Kept = true, sp.digest, sp.kept
-	values, err := projectValues(ctx, d, in.Project)
-	if err != nil {
-		return out, err
-	}
-	if out.Diff, err = sp.view(ctx, values); err != nil {
-		return out, err
-	}
 	out.Notes, out.Ports = append(out.Notes, st.Notes...), append(out.Ports, st.Suggestions...)
+	// A service the file does not touch whose variables cannot be read costs the view, not
+	// the check: no old text is shown that was not held against every value.
+	if values, err := projectValues(ctx, d, in.Project); err != nil {
+		out.Notes = append(out.Notes, Note{Path: "(view)", Text: "what the file changes is not shown: " + err.Error()})
+	} else if out.Diff, err = sp.view(ctx, values); err != nil {
+		return out, err
+	}
 	for _, s := range sp.services {
 		p := planned(in.Project, s.svc, s.exists)
 		p.Changes = append([]Change{}, s.changes...)

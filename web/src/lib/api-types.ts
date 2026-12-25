@@ -6546,14 +6546,18 @@ export interface components {
         ComposeCheckOutput: {
             /** @description what the file changes in the applied state (absent when the file is refused); of a variable only its name */
             diff?: {
-                /** @description only those that differ: the file's in its order, then the removed ones */
+                /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
                 services: {
                     /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
                     base?: string;
+                    /** @description not every variable that differs is listed */
+                    env_cut?: boolean;
                     fields: {
                         /** @description added, removed, changed or not_compared */
                         change: string;
-                        /** @description image, command, entrypoint, user, working_dir, container_port, public_port, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, init, shm_mb, healthcheck, replicas, env or volume */
+                        /** @description it depends on a variable that is not there: new is the text as written in the file */
+                        depends_on_variable?: boolean;
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env */
                         field: string;
                         /** @description of env: values are never shown */
                         hidden?: boolean;
@@ -6576,10 +6580,10 @@ export interface components {
                     }[];
                     /** @description the service's name */
                     service: string;
-                    /** @description added, removed (the file no longer lists it) or changed */
+                    /** @description added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared */
                     status: string;
                 }[];
-                /** @description there is more than is listed */
+                /** @description there is more than is listed: variables (see env_cut) or removed services */
                 truncated?: boolean;
                 /** @description services without a difference */
                 unchanged: string[];
@@ -11142,14 +11146,18 @@ export interface components {
             /** @description the commit the compared file is from */
             commit?: string;
             diff?: {
-                /** @description only those that differ: the file's in its order, then the removed ones */
+                /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
                 services: {
                     /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
                     base?: string;
+                    /** @description not every variable that differs is listed */
+                    env_cut?: boolean;
                     fields: {
                         /** @description added, removed, changed or not_compared */
                         change: string;
-                        /** @description image, command, entrypoint, user, working_dir, container_port, public_port, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, init, shm_mb, healthcheck, replicas, env or volume */
+                        /** @description it depends on a variable that is not there: new is the text as written in the file */
+                        depends_on_variable?: boolean;
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env */
                         field: string;
                         /** @description of env: values are never shown */
                         hidden?: boolean;
@@ -11172,10 +11180,10 @@ export interface components {
                     }[];
                     /** @description the service's name */
                     service: string;
-                    /** @description added, removed (the file no longer lists it) or changed */
+                    /** @description added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared */
                     status: string;
                 }[];
-                /** @description there is more than is listed */
+                /** @description there is more than is listed: variables (see env_cut) or removed services */
                 truncated?: boolean;
                 /** @description services without a difference */
                 unchanged: string[];
@@ -19551,14 +19559,18 @@ export interface components {
             databases: string[];
             /** @description what the file changes in the applied state (absent when the file is refused); of a variable only its name */
             diff?: {
-                /** @description only those that differ: the file's in its order, then the removed ones */
+                /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
                 services: {
                     /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
                     base?: string;
+                    /** @description not every variable that differs is listed */
+                    env_cut?: boolean;
                     fields: {
                         /** @description added, removed, changed or not_compared */
                         change: string;
-                        /** @description image, command, entrypoint, user, working_dir, container_port, public_port, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, init, shm_mb, healthcheck, replicas, env or volume */
+                        /** @description it depends on a variable that is not there: new is the text as written in the file */
+                        depends_on_variable?: boolean;
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env */
                         field: string;
                         /** @description of env: values are never shown */
                         hidden?: boolean;
@@ -19581,10 +19593,10 @@ export interface components {
                     }[];
                     /** @description the service's name */
                     service: string;
-                    /** @description added, removed (the file no longer lists it) or changed */
+                    /** @description added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared */
                     status: string;
                 }[];
-                /** @description there is more than is listed */
+                /** @description there is more than is listed: variables (see env_cut) or removed services */
                 truncated?: boolean;
                 /** @description services without a difference */
                 unchanged: string[];

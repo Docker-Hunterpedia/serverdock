@@ -41,7 +41,13 @@ type Note struct {
 type Service struct {
 	// Unset names, by setting of the comparison, the variables without a value that went
 	// into it.
-	Unset         map[string][]string
+	Unset map[string][]string
+	// Written is, by setting, the text of the file as written where it names a variable.
+	AsWritten map[string]string
+	// Build is "build" of the file, read only to show what a file changes (review).
+	Build *Build
+	// EnvFiles are the files env_file names, pasted or not.
+	EnvFiles      []string
 	Name          string
 	Image         string
 	Command       []string // nil: the image's own
@@ -156,6 +162,9 @@ func loadStack(src Source, project string, vars []Var, files []EnvFile, review b
 		missing = slices.Compact(slices.Sorted(slices.Values(l.ip.missing)))
 	}
 	if len(l.problems) > 0 {
+		if review { // a variable without a value is no refused place
+			missing = nil
+		}
 		for _, name := range missing {
 			l.bad("variables."+clip(name, 60), "no value was given")
 		}
@@ -191,6 +200,9 @@ type loader struct {
 	joined   map[string][]string
 	// unset collects, for the service being read, the settings a missing variable went into.
 	unset map[string][]string
+	// asWritten collects, for the service being read, the text of the settings that name a
+	// variable.
+	asWritten map[string]string
 	// pasted are the request's env_files, refFiles those the stack names.
 	pasted   map[string][]Var
 	refFiles map[string]*EnvFileRef
@@ -340,6 +352,7 @@ func (l *loader) top(root *yaml.Node, project string) *Stack {
 	var volumesNode, networksNode *yaml.Node
 	for _, p := range ps {
 		key, path := p[0].Value, p[0].Value
+		used, found := len(l.ip.missing), len(l.problems)
 		switch {
 		case key == "services":
 			servicesNode = p[1]
@@ -364,6 +377,7 @@ func (l *loader) top(root *yaml.Node, project string) *Stack {
 		default:
 			l.bad(path, "not supported by ServerDock")
 		}
+		l.forgive(used, found)
 	}
 	if err := policy.ValidateName(project); err != nil {
 		l.bad("name", "the stack name: %v", err)

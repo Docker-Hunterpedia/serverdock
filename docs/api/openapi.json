@@ -4597,13 +4597,17 @@
             "description": "what the file changes in the applied state (absent when the file is refused); of a variable only its name",
             "properties": {
               "services": {
-                "description": "only those that differ: the file's in its order, then the removed ones",
+                "description": "those that differ or could not be compared: the file's in its order, then the removed ones",
                 "items": {
                   "additionalProperties": false,
                   "properties": {
                     "base": {
                       "description": "applied: what the last applied file said; settings: what the app has, as no file was applied",
                       "type": "string"
+                    },
+                    "env_cut": {
+                      "description": "not every variable that differs is listed",
+                      "type": "boolean"
                     },
                     "fields": {
                       "items": {
@@ -4613,8 +4617,12 @@
                             "description": "added, removed, changed or not_compared",
                             "type": "string"
                           },
+                          "depends_on_variable": {
+                            "description": "it depends on a variable that is not there: new is the text as written in the file",
+                            "type": "boolean"
+                          },
                           "field": {
-                            "description": "image, command, entrypoint, user, working_dir, container_port, public_port, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, init, shm_mb, healthcheck, replicas, env or volume",
+                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env",
                             "type": "string"
                           },
                           "hidden": {
@@ -4669,7 +4677,7 @@
                       "type": "string"
                     },
                     "status": {
-                      "description": "added, removed (the file no longer lists it) or changed",
+                      "description": "added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared",
                       "type": "string"
                     }
                   },
@@ -4683,7 +4691,7 @@
                 "type": "array"
               },
               "truncated": {
-                "description": "there is more than is listed",
+                "description": "there is more than is listed: variables (see env_cut) or removed services",
                 "type": "boolean"
               },
               "unchanged": {
@@ -19222,13 +19230,17 @@
             "additionalProperties": false,
             "properties": {
               "services": {
-                "description": "only those that differ: the file's in its order, then the removed ones",
+                "description": "those that differ or could not be compared: the file's in its order, then the removed ones",
                 "items": {
                   "additionalProperties": false,
                   "properties": {
                     "base": {
                       "description": "applied: what the last applied file said; settings: what the app has, as no file was applied",
                       "type": "string"
+                    },
+                    "env_cut": {
+                      "description": "not every variable that differs is listed",
+                      "type": "boolean"
                     },
                     "fields": {
                       "items": {
@@ -19238,8 +19250,12 @@
                             "description": "added, removed, changed or not_compared",
                             "type": "string"
                           },
+                          "depends_on_variable": {
+                            "description": "it depends on a variable that is not there: new is the text as written in the file",
+                            "type": "boolean"
+                          },
                           "field": {
-                            "description": "image, command, entrypoint, user, working_dir, container_port, public_port, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, init, shm_mb, healthcheck, replicas, env or volume",
+                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env",
                             "type": "string"
                           },
                           "hidden": {
@@ -19294,7 +19310,7 @@
                       "type": "string"
                     },
                     "status": {
-                      "description": "added, removed (the file no longer lists it) or changed",
+                      "description": "added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared",
                       "type": "string"
                     }
                   },
@@ -19308,7 +19324,7 @@
                 "type": "array"
               },
               "truncated": {
-                "description": "there is more than is listed",
+                "description": "there is more than is listed: variables (see env_cut) or removed services",
                 "type": "boolean"
               },
               "unchanged": {
@@ -44573,13 +44589,17 @@
             "description": "what the file changes in the applied state (absent when the file is refused); of a variable only its name",
             "properties": {
               "services": {
-                "description": "only those that differ: the file's in its order, then the removed ones",
+                "description": "those that differ or could not be compared: the file's in its order, then the removed ones",
                 "items": {
                   "additionalProperties": false,
                   "properties": {
                     "base": {
                       "description": "applied: what the last applied file said; settings: what the app has, as no file was applied",
                       "type": "string"
+                    },
+                    "env_cut": {
+                      "description": "not every variable that differs is listed",
+                      "type": "boolean"
                     },
                     "fields": {
                       "items": {
@@ -44589,8 +44609,12 @@
                             "description": "added, removed, changed or not_compared",
                             "type": "string"
                           },
+                          "depends_on_variable": {
+                            "description": "it depends on a variable that is not there: new is the text as written in the file",
+                            "type": "boolean"
+                          },
                           "field": {
-                            "description": "image, command, entrypoint, user, working_dir, container_port, public_port, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, init, shm_mb, healthcheck, replicas, env or volume",
+                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env",
                             "type": "string"
                           },
                           "hidden": {
@@ -44645,7 +44669,7 @@
                       "type": "string"
                     },
                     "status": {
-                      "description": "added, removed (the file no longer lists it) or changed",
+                      "description": "added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared",
                       "type": "string"
                     }
                   },
@@ -44659,7 +44683,7 @@
                 "type": "array"
               },
               "truncated": {
-                "description": "there is more than is listed",
+                "description": "there is more than is listed: variables (see env_cut) or removed services",
                 "type": "boolean"
               },
               "unchanged": {

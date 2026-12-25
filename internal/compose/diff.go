@@ -14,7 +14,6 @@ package compose
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"maps"
 	"regexp"
@@ -46,29 +45,32 @@ const (
 
 // DiffView is what a file changes.
 type DiffView struct {
-	Services  []DiffService `json:"services" doc:"only those that differ: the file's in its order, then the removed ones"`
+	Services  []DiffService `json:"services" doc:"those that differ or could not be compared: the file's in its order, then the removed ones"`
 	Unchanged []string      `json:"unchanged" doc:"services without a difference"`
-	Truncated bool          `json:"truncated,omitempty" doc:"there is more than is listed"`
+	Truncated bool          `json:"truncated,omitempty" doc:"there is more than is listed: variables (see env_cut) or removed services"`
 }
 
-// DiffService is one service that differs.
+// DiffService is one service that differs, or of which something could not be compared.
 type DiffService struct {
 	Service string `json:"service" doc:"the service's name"`
-	Status  string `json:"status" doc:"added, removed (the file no longer lists it) or changed"`
+	Status  string `json:"status" doc:"added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared"`
 	// Base says what "old" is.
 	Base   string      `json:"base,omitempty" doc:"applied: what the last applied file said; settings: what the app has, as no file was applied"`
 	Fields []DiffField `json:"fields"`
+	EnvCut bool        `json:"env_cut,omitempty" doc:"not every variable that differs is listed"`
 }
 
 // DiffField is one setting that differs. Every text in it was written by whoever wrote the
 // file or set up the app.
 type DiffField struct {
-	Field  string `json:"field" doc:"image, command, entrypoint, user, working_dir, container_port, public_port, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, init, shm_mb, healthcheck, replicas, env or volume"`
+	Field  string `json:"field" doc:"source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env"`
 	Name   string `json:"name,omitempty" doc:"of env the variable's name as the file or the app writes it, of volume the path in the container"`
 	Change string `json:"change" doc:"added, removed, changed or not_compared"`
 	Old    string `json:"old,omitempty"`
 	New    string `json:"new,omitempty"`
-	Hidden bool   `json:"hidden,omitempty" doc:"of env: values are never shown"`
+	// Variable: new is the text as written in the file, with its ${...} standing.
+	Variable bool `json:"depends_on_variable,omitempty" doc:"it depends on a variable that is not there: new is the text as written in the file"`
+	Hidden   bool `json:"hidden,omitempty" doc:"of env: values are never shown"`
 	// Old and New apart: each is withheld, or cut, by itself.
 	OldHidden bool `json:"old_hidden,omitempty" doc:"the old text may hold a password or a stored value and is not shown"`
 	NewHidden bool `json:"new_hidden,omitempty" doc:"the new text looks as if it held a password and is not shown"`
@@ -80,13 +82,14 @@ type DiffField struct {
 
 // diffSide is one service of the file beside what was there before it.
 type diffSide struct {
-	name      string
-	exists    bool
-	built     bool // built from Git or an upload: there is no image to compare
-	f, p      state
-	last      *applied
-	unset     map[string][]string
-	newVolume []string
+	svc    Service // the file's
+	exists bool
+	built  bool // built from Git or an upload
+	f, p   state
+	last   *applied
+	// source is what a built app is built from, appPorts its further public ports.
+	source   string
+	appPorts []string
 }
 
 // base is the applied state: the record, and the app where the record does not say.
@@ -181,8 +184,7 @@ func plain(key, v string) string {
 }
 
 // shownText is a text of the answer: cleaned, and of a long one the start and the end.
-func shownText(key, v string) (string, bool) {
-	s := words(key, v)
+func shownText(s string) (string, bool) {
 	whole := agent.CleanText(s, len(s)*4+8)
 	r := []rune(whole)
 	if len(r) <= maxShown {
@@ -193,6 +195,177 @@ func shownText(key, v string) (string, bool) {
 
 func clean(s string) string { return agent.CleanText(s, maxShown) }
 
+// old puts the old text into d. heldAgainstValues: it is not what the app has now.
+func (d *DiffField) old(key, text string, heldAgainstValues bool, hide *stored) {
+	if text == "" {
+		return
+	}
+	if t := plain(key, text); shaped(key) && (looksSecret(t) || heldAgainstValues && hide.in(t)) {
+		d.OldHidden = true
+		return
+	}
+	d.Old, d.OldCut = shownText(words(key, text))
+}
+
+// new puts a new text into d, said as words. By its shape only: never held against a stored
+// value.
+func (d *DiffField) new(key, plainText, said string) {
+	if said == "" {
+		return
+	}
+	if shaped(key) && looksSecret(plainText) {
+		d.NewHidden = true
+		return
+	}
+	d.New, d.NewCut = shownText(said)
+}
+
+// sameText reports whether the setting stands in the file as it did when it was applied. It
+// counts only where a variable is not there: with its value, the values are compared.
+func (s diffSide) sameText(key string) bool {
+	if s.last == nil || s.last.File == nil {
+		return false
+	}
+	text, ok := s.svc.AsWritten[key]
+	return ok && s.last.File.Written[key] == writtenHash(text)
+}
+
+func (s diffSide) lacking(key string) bool {
+	_, ok := s.svc.Unset[key]
+	return ok
+}
+
+// dependent is a setting a variable without a value went into: the text as written, unless
+// it is the text that was applied.
+func (s diffSide) dependent(field, key, old string, held bool, hide *stored) []DiffField {
+	if s.sameText(key) {
+		return nil
+	}
+	d := DiffField{Field: field, Change: DiffUnknown}
+	d.Variable = len(s.svc.Unset[key]) > 0
+	d.old(key, old, held, hide)
+	d.new(key, s.svc.AsWritten[key], s.svc.AsWritten[key])
+	return []DiffField{d}
+}
+
+func changeOf(exists bool, old, is string) string {
+	switch {
+	case !exists || old == "":
+		return DiffAdded
+	case is == "":
+		return DiffRemoved
+	}
+	return DiffChanged
+}
+
+// sourceField compares where the image comes from, when one side builds it: nil when there
+// is nothing to say. handled: the image is said here and not as a setting of its own.
+func (s diffSide) sourceField(base state, hide *stored) (out []DiffField, handled bool) {
+	b := s.svc.Build
+	if b == nil && !(s.exists && s.built) {
+		return nil, false
+	}
+	old := ""
+	switch {
+	case s.exists && s.built:
+		old = s.source
+	case s.exists && base[sImage] != "":
+		old = "image " + base[sImage]
+	}
+	if b == nil {
+		// The image the file named when it was applied, unchanged, changes nothing: a file
+		// cannot replace a build.
+		if v, ok := s.last.lookup(sImage); ok && v == s.f[sImage] && !s.lacking(sImage) {
+			return nil, true
+		}
+		if s.lacking(sImage) {
+			return s.dependent("source", sImage, old, false, hide), true
+		}
+		d := DiffField{Field: "source", Change: changeOf(true, old, s.f[sImage]), Old: clean(old), New: clean("image " + s.f[sImage])}
+		return []DiffField{d}, true
+	}
+	if s.lacking(sSource) {
+		return s.dependent("source", sSource, old, false, hide), true
+	}
+	is := buildText(b.Context, b.Dockerfile)
+	if old == is && len(b.Other) == 0 {
+		return nil, true
+	}
+	d := DiffField{Field: "source", Change: changeOf(s.exists, old, is)}
+	if len(b.Other) > 0 {
+		if old == is {
+			d.Change = DiffUnknown
+		}
+		is += ", also sets (not compared): " + strings.Join(b.Other, ", ")
+	}
+	d.Old, d.OldCut = shownText(old)
+	d.New, d.NewCut = shownText(is)
+	return []DiffField{d}, true
+}
+
+// portsField compares the published ports besides the web one.
+func (s diffSide) portsField(hide *stored) []DiffField {
+	if s.lacking(sPorts) {
+		return s.dependent(sPorts, sPorts, "", false, hide)
+	}
+	is, applied := otherPorts(s.svc), s.last != nil && s.last.File != nil
+	var old []string
+	switch {
+	case applied:
+		old = s.last.File.Ports
+	case s.exists:
+		old = s.appPorts
+	}
+	more := slices.ContainsFunc(is, func(p string) bool { return !slices.Contains(old, p) })
+	// Without an applied file, a port somebody opened by hand is not the file's to close.
+	if slices.Equal(old, is) || !applied && !more {
+		return nil
+	}
+	d := DiffField{Field: sPorts, Change: changeOf(s.exists, strings.Join(old, ", "), strings.Join(is, ", ")), Host: more}
+	d.Old, d.OldCut = shownText(strings.Join(old, ", "))
+	d.New, d.NewCut = shownText(strings.Join(is, ", "))
+	return []DiffField{d}
+}
+
+// envFileField compares the names of the env_files. What they hold is never here.
+func (s diffSide) envFileField(hide *stored) []DiffField {
+	if s.lacking(sEnvFile) {
+		return s.dependent(sEnvFile, sEnvFile, "", false, hide)
+	}
+	is := strings.Join(s.svc.EnvFiles, ", ")
+	d := DiffField{Field: sEnvFile}
+	switch {
+	case s.last != nil && s.last.File != nil:
+		old := strings.Join(s.last.File.EnvFiles, ", ")
+		if old == is {
+			return nil
+		}
+		d.Change = changeOf(s.exists, old, is)
+		d.Old, d.OldCut = shownText(old)
+	case is == "":
+		return nil
+	case s.exists:
+		d.Change = DiffUnknown // nothing says which files the app's variables came from
+	default:
+		d.Change = DiffAdded
+	}
+	d.New, d.NewCut = shownText(is)
+	return []DiffField{d}
+}
+
+// fieldRank orders a service's differences: what runs and what it can reach first, the
+// variables last.
+func fieldRank(field string) int {
+	order := []string{"source", sImage, sCommand, sEntrypoint, sPorts, sPublic, sPort, "volume", sMemory, sCPUs}
+	if i := slices.Index(order, field); i >= 0 {
+		return i
+	}
+	if field == "env" {
+		return len(order) + 1
+	}
+	return len(order)
+}
+
 // fields lists where the file's state differs from the base.
 func (s diffSide) fields(base state, hide *stored) []DiffField {
 	keys := map[string]bool{}
@@ -202,13 +375,28 @@ func (s diffSide) fields(base state, hide *stored) []DiffField {
 	for k := range s.f {
 		keys[k] = true
 	}
-	for k := range s.unset {
+	for k := range s.svc.Unset {
 		keys[k] = true
 	}
-	out := []DiffField{}
+	// An env_file that was not pasted may hold any variable not written under environment.
+	unpasted := map[string]bool{}
+	if len(s.svc.NotPasted) > 0 {
+		for k := range keys {
+			if name, ok := strings.CutPrefix(k, sEnv); ok && !slices.Contains(s.svc.Written, name) {
+				unpasted[k] = true
+			}
+		}
+	}
+	out, sourceSaid := s.sourceField(base, hide)
+	allMounts, allPorts := s.lacking(sVolume), s.lacking(sPorts)
+	if allMounts {
+		out = append(out, s.dependent("volume", sVolume, "", false, hide)...)
+	}
+	out = append(out, s.portsField(hide)...)
+	out = append(out, s.envFileField(hide)...)
 	for _, k := range slices.Sorted(maps.Keys(keys)) {
 		old, is := base[k], s.f[k]
-		_, unknown := s.unset[k]
+		unknown := s.lacking(k) || unpasted[k]
 		d := DiffField{Field: k}
 		env := strings.HasPrefix(k, sEnv)
 		if env {
@@ -222,49 +410,46 @@ func (s diffSide) fields(base state, hide *stored) []DiffField {
 				}
 			}
 		} else if target, ok := strings.CutPrefix(k, sVolume); ok {
+			if allMounts {
+				continue
+			}
 			d.Field, d.Name = "volume", clean(target)
 		}
 		switch {
-		case k == sHealth: // said by healthcheck
+		case k == sHealth, k == sSource, k == sPorts, k == sEnvFile: // said elsewhere
 			continue
-		case k == sImage && s.built:
+		case k == sImage && sourceSaid:
+			continue
+		case (k == sPort || k == sPublic) && allPorts && unknown: // said by ports
 			continue
 		case k == sPort && is == "" && !unknown: // a file cannot take a port away
 			continue
 		case unknown:
-			d.Change = DiffUnknown
+			// The text that was applied stands there still: nothing to say of it.
+			if s.sameText(k) {
+				continue
+			}
+			d.Change, d.Variable = DiffUnknown, s.lacking(k)
 		case old == is:
 			continue
-		case !s.exists || old == "":
-			d.Change = DiffAdded
-		case is == "":
-			d.Change = DiffRemoved
 		default:
-			d.Change = DiffChanged
+			d.Change = changeOf(s.exists, old, is)
 		}
 		d.Host = d.Change != DiffRemoved && (k == sPublic || d.Field == "volume")
-		if !env && d.Change != DiffUnknown {
-			if old != "" {
-				// The app's current value is what services.get shows, and whoever may set it could
-				// write guesses there: only an older one is held against stored values.
-				if t := plain(k, old); shaped(k) && (looksSecret(t) || old != s.p[k] && hide.in(t)) {
-					d.OldHidden = true
-				} else {
-					d.Old, d.OldCut = shownText(k, old)
-				}
+		if !env {
+			// The app's current value is what services.get shows, and whoever may set it could
+			// write guesses there: only an older one is held against stored values.
+			d.old(k, old, old != s.p[k], hide)
+			if d.Change == DiffUnknown {
+				d.new(k, s.svc.AsWritten[k], s.svc.AsWritten[k])
+			} else if is != "" {
+				d.new(k, plain(k, is), words(k, is))
+				d.Unshown = d.Old != "" && d.Old == d.New
 			}
-			if is != "" {
-				// By its shape only: never held against a stored value.
-				if shaped(k) && looksSecret(plain(k, is)) {
-					d.NewHidden = true
-				} else {
-					d.New, d.NewCut = shownText(k, is)
-				}
-			}
-			d.Unshown = d.Old != "" && d.Old == d.New
 		}
 		out = append(out, d)
 	}
+	slices.SortStableFunc(out, func(a, b DiffField) int { return fieldRank(a.Field) - fieldRank(b.Field) })
 	return out
 }
 
@@ -295,32 +480,35 @@ func diffView(ctx context.Context, sides []diffSide, removed []string, others ..
 		hide.add(st)
 	}
 	out := &DiffView{Services: []DiffService{}, Unchanged: []string{}}
-	total := 0
+	variables := 0
 	for _, s := range sides {
 		if err := ctx.Err(); err != nil {
 			return nil, err
-		}
-		if total >= maxDiffFields {
-			out.Truncated = true
-			break
 		}
 		base, from := s.base()
 		if !s.exists {
 			base, from = state{}, ""
 		}
+		// Every service is compared: the limit is on the variables only.
 		fields := s.fields(base, hide)
-		if room := maxDiffFields - total; len(fields) > room {
-			fields, out.Truncated = fields[:room], true
+		one := DiffService{Service: clean(s.svc.Name), Status: DiffChanged, Base: from, Fields: fields}
+		first := slices.IndexFunc(fields, func(f DiffField) bool { return f.Field == "env" })
+		if first >= 0 {
+			if room := maxDiffFields - variables; len(fields)-first > room {
+				one.Fields, one.EnvCut, out.Truncated = fields[:first+room], true, true
+			}
+			variables += len(one.Fields) - first
 		}
-		total += len(fields)
-		status := DiffChanged
-		if !s.exists {
-			status = DiffAdded
-		} else if len(fields) == 0 {
-			out.Unchanged = append(out.Unchanged, clean(s.name))
+		switch {
+		case !s.exists:
+			one.Status = DiffAdded
+		case len(fields) == 0:
+			out.Unchanged = append(out.Unchanged, one.Service)
 			continue
+		case !slices.ContainsFunc(fields, func(f DiffField) bool { return f.Change != DiffUnknown }):
+			one.Status = DiffUnknown
 		}
-		out.Services = append(out.Services, DiffService{Service: clean(s.name), Status: status, Base: from, Fields: fields})
+		out.Services = append(out.Services, one)
 	}
 	slices.Sort(removed)
 	for _, name := range slices.Compact(removed) {
@@ -380,7 +568,7 @@ func (sp *stackPlan) view(ctx context.Context, values []state) (*DiffView, error
 	defer release()
 	sides := make([]diffSide, len(sp.services))
 	for i, s := range sp.services {
-		sides[i] = diffSide{name: s.svc.Name, exists: s.exists, built: s.built, f: s.f, p: s.p, last: s.last, unset: s.svc.Unset}
+		sides[i] = diffSide{svc: s.svc, exists: s.exists, built: s.built, f: s.f, p: s.p, last: s.last, source: s.source, appPorts: s.appPorts}
 	}
 	removed := make([]string, 0, len(sp.kept))
 	for _, ref := range sp.kept {
@@ -420,89 +608,51 @@ func Review(ctx context.Context, d Deps, c actions.Call, project string, file []
 		return nil, slices.Compact(refused), nil
 	}
 
-	have := map[string]int64{}
-	git := map[string]bool{}
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT s.name, s.id, EXISTS(SELECT 1 FROM git_sources g WHERE g.service_id = s.id)
-		FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ?`, project)
+	stack, err := readStack(ctx, d, project)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var name string
-		var id int64
-		var built bool
-		if err := rows.Scan(&name, &id, &built); err != nil {
-			return nil, nil, err
-		}
-		have[name], git[name] = id, built
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
-	}
-	rows.Close()
-	doc := appliedDoc{Services: map[string]*applied{}}
-	var pid int64
-	switch err := d.DB.R.QueryRowContext(ctx, `SELECT id FROM projects WHERE name = ?`, project).Scan(&pid); {
-	case errors.Is(err, sql.ErrNoRows):
+	if !stack.exists {
 		return nil, nil, actions.NotFound("there is no project %s", project)
-	case err != nil:
-		return nil, nil, err
-	default:
-		if doc, _, _, err = loadApplied(ctx, d.DB.R, d.Box, pid); err != nil {
-			return nil, nil, err
-		}
 	}
-
 	s := &stepper{ctx: ctx, reg: d.Registry, call: c}
-	apps := map[string]state{}
-	builtApps := map[string]bool{}
-	for name, id := range have {
-		ref := project + "/" + name
-		got, err := s.run("services.get", map[string]any{"service": ref})
+	apps := map[string]diffSide{}
+	for name, r := range stack.apps {
+		so, values, err := readApp(ctx, d, s, project+"/"+name, r.id)
 		if err != nil {
 			return nil, nil, err
-		}
-		so, ok := got.(deploy.ServiceOut)
-		if !ok {
-			return nil, nil, errors.New("compose: unexpected services.get output")
-		}
-		values, _, err := deploy.Current(ctx, d.DB, d.Box, id)
-		if err != nil {
-			return nil, nil, actions.Unavailable("the variables of %s cannot be read right now", ref)
 		}
 		vars := make([]deploy.EnvVarOut, 0, len(values))
 		for n := range values {
 			vars = append(vars, deploy.EnvVarOut{Name: n})
 		}
-		apps[name] = appState(so, vars, values)
-		builtApps[name] = git[name] || so.ImageRef == ""
+		ports, err := forwards(ctx, d, r.id)
+		if err != nil {
+			return nil, nil, err
+		}
+		apps[name] = diffSide{exists: true, built: r.git || so.ImageRef == "", p: appState(so, vars, values), source: r.source(), appPorts: ports}
 	}
 
 	listed := map[string]bool{}
 	sides := []diffSide{}
 	for _, svc := range st.Services {
 		listed[svc.Name] = true
-		last := doc.Services[svc.Name]
+		last := stack.doc.Services[svc.Name]
 		if err := pickWeb(&svc, last, nil); err != nil {
 			return nil, []string{place("services." + svc.Name + ".ports")}, nil
 		}
-		p, exists := apps[svc.Name]
-		// A service with "build" has no image to compare either.
-		sides = append(sides, diffSide{name: svc.Name, exists: exists, built: builtApps[svc.Name] || svc.Image == "",
-			f: fileState(svc), p: p, last: last, unset: svc.Unset})
+		side := apps[svc.Name]
+		side.svc, side.f, side.last = svc, fileState(svc), last
+		sides = append(sides, side)
 	}
-	removed := []string{}
-	others, err := projectValues(ctx, d, project)
-	if err != nil {
-		return nil, nil, err
-	}
-	for name := range apps {
+	removed, others := []string{}, []state{}
+	for name, app := range apps {
+		others = append(others, app.p)
 		if !listed[name] {
 			removed = append(removed, name)
 		}
 	}
-	for _, l := range doc.Services {
+	for _, l := range stack.doc.Services {
 		if l != nil {
 			others = append(others, l.Vals)
 		}

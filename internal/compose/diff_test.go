@@ -78,16 +78,19 @@ func noCanary(t *testing.T, v any) {
 func TestReviewAddedRemovedChangedRenamed(t *testing.T) {
 	g := newRig(t)
 	g.appliedShop()
-	// The same file again, without any variable: nothing differs, and what comes from a
-	// variable is said not to be compared.
+	// The same file again, without any variable: it stands as it was applied.
 	same, refused := g.review(diffBase)
-	if refused != nil || !reflect.DeepEqual(same.Unchanged, []string{"old", "worker"}) || len(same.Services) != 1 {
+	if refused != nil || !reflect.DeepEqual(same.Unchanged, []string{"old", "web", "worker"}) || len(same.Services) != 0 {
 		t.Fatalf("%v %+v", refused, same)
 	}
-	if f := diffOfField(diffOfService(same, "web"), "env", "API_KEY"); f == nil || f.Change != DiffUnknown || !f.Hidden {
-		t.Fatalf("%+v", same)
+	// Another variable in its place is a change of the file that cannot be compared.
+	other, _ := g.review(strings.Replace(diffBase, "${KEY}", "${OTHER}", 1))
+	if f := diffOfField(diffOfService(other, "web"), "env", "API_KEY"); f == nil || f.Change != DiffUnknown || !f.Hidden || f.New != "" ||
+		diffOfService(other, "web").Status != DiffUnknown {
+		t.Fatalf("%+v", other)
 	}
 	noCanary(t, same)
+	noCanary(t, other)
 
 	// web changes, old goes, worker is renamed to jobs.
 	v, refused := g.review(`
@@ -210,7 +213,7 @@ func TestReviewSaysWhatItCutAndCannotShow(t *testing.T) {
 	}
 	// The reader refuses such characters; what an older record holds could still differ in
 	// them only.
-	side := diffSide{name: "web", exists: true, f: state{sUser: "app"}, p: state{sUser: "a\u200bpp"}}
+	side := diffSide{svc: Service{Name: "web"}, exists: true, f: state{sUser: "app"}, p: state{sUser: "a\u200bpp"}}
 	if f := side.fields(side.p, newStored()); len(f) != 1 || f[0].Old != f[0].New || !f[0].Unshown {
 		t.Fatalf("%+v", f)
 	}

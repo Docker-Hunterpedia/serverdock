@@ -175,12 +175,18 @@ func (ip *interpolator) braced(expr string) (string, bool, error) {
 		return v.Value, v.Secret, nil
 	case ":-", "-":
 		if (op == ":-" && empty) || (op == "-" && !set) {
+			if ip.lenient && !set { // what stands there depends on a variable that is not there
+				ip.missing = append(ip.missing, name)
+			}
 			return ip.expand(rest)
 		}
 		return v.Value, v.Secret, nil
 	case ":+", "+":
 		if (op == ":+" && !empty) || (op == "+" && set) {
 			return ip.expand(rest)
+		}
+		if ip.lenient && !set {
+			ip.missing = append(ip.missing, name)
 		}
 		return "", false, nil
 	default: // ":?", "?"
