@@ -183,6 +183,22 @@ func InternalCAConfirm(server, enrolledAt, enrolledFrom string) Alert {
 		Detail: server + " was enrolled again at " + enrolledAt + " from " + cmp.Or(enrolledFrom, "an unknown address") + ". The internal CA signs nothing for it until an administrator confirms it. Confirm only if this is your server."}
 }
 
+// InternalCARestored says that after a restore the internal CA signs nothing until an admin
+// confirms it (plan 0046 G).
+func InternalCARestored(name, fingerprint string) Alert {
+	return Alert{Key: KindInternalCAConfirm + ":ca/restored", Kind: KindInternalCAConfirm,
+		Title:  "Confirm the internal CA " + name + " after the restore",
+		Detail: "ServerDock was restored from a backup. Is this still the authority your devices trust? The SHA-256 of its root is " + fingerprint + ". Nothing is signed until an administrator confirms it under Settings > Certificates, or replaces it."}
+}
+
+// InternalCAServedDiffers says that a name was not signed again, because its server serves a
+// certificate the panel does not know of.
+func InternalCAServedDiffers(domain string) Alert {
+	return Alert{Key: KindInternalCAConfirm + ":served/" + domain, Kind: KindInternalCAConfirm,
+		Title:  "Not signed again: " + domain,
+		Detail: "The server of " + domain + " serves another certificate than the one ServerDock has on record, and it is still valid. ServerDock may have been restored to an older state. To replace it, use the internal CA on the domain's Certificate page."}
+}
+
 // ServerCertsUnchecked is the line for a server whose certificates nobody could ask about
 // for days: a renewal that fails there would otherwise go unnoticed (plan 0041).
 func ServerCertsUnchecked(server string, days int) Alert {

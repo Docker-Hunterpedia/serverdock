@@ -610,6 +610,7 @@ func TestActivityInternalCA(t *testing.T) {
 	g.ok("domains.use_internal_ca", "wiki.corp.internal")
 	g.ok("internal_ca.replace", "home")
 	g.ok("internal_ca.confirm_server", "web-1")
+	g.ok("internal_ca.confirm", "home")
 	g.ok("internal_ca.remove", "home")
 	g.ok("certificates.renew_internal", "wiki.corp.internal")
 	out, raw := g.items()
@@ -617,7 +618,7 @@ func TestActivityInternalCA(t *testing.T) {
 	for _, it := range out.Items {
 		got = append(got, it.Kind+" "+it.Subject)
 	}
-	want := []string{"internal_ca_removed home", "internal_ca_server_confirmed web-1", "internal_ca_replaced home", "internal_ca_used wiki.corp.internal", "internal_ca_created home"}
+	want := []string{"internal_ca_removed home", "internal_ca_confirmed home", "internal_ca_server_confirmed web-1", "internal_ca_replaced home", "internal_ca_used wiki.corp.internal", "internal_ca_created home"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("%q\n%s", got, raw)
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -124,6 +125,10 @@ func (s *Store) AddCA(ctx context.Context, c CA, replace bool, seal func(id int6
 				return err
 			}
 		}
+		// A new authority is the admin's own of now: no restore's doubt is about it.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, CAUnconfirmedKey); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO internal_ca(name, zones_json, root_pem, issuer_pem, state, not_after, created_at)
 			VALUES (?, ?, ?, ?, 'retired', ?, ?)`, c.Name, string(zones), c.RootPEM, c.IssuerPEM, c.NotAfter, fmtT(s.Now()))
 		if err != nil {
@@ -144,6 +149,26 @@ func (s *Store) AddCA(ctx context.Context, c CA, replace bool, seal func(id int6
 		return err
 	})
 	return out, err
+}
+
+// CAUnconfirmedKey is the meta row that holds the id of the authority which was active when
+// ServerDock was restored from a backup (deploy.HoldRestored): an older state may name an
+// authority the devices no longer trust. Nothing is signed with it until an admin confirms.
+const CAUnconfirmedKey = "internal_ca_unconfirmed"
+
+// CAUnconfirmed reports whether the authority waits for that confirmation.
+func (s *Store) CAUnconfirmed(ctx context.Context, id int64) (bool, error) {
+	var held bool
+	err := s.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key = ? AND value = ?)`, CAUnconfirmedKey, strconv.FormatInt(id, 10)).Scan(&held)
+	return held, err
+}
+
+// ConfirmCA records that an admin confirmed the authority after a restore.
+func (s *Store) ConfirmCA(ctx context.Context, id int64) error {
+	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ? AND value = ?`, CAUnconfirmedKey, strconv.FormatInt(id, 10))
+		return err
+	})
 }
 
 // caInUse matches the site certificates of an authority that their domain is served with, on
@@ -274,17 +299,33 @@ type InternalRow struct {
 // server's enrolled_at at that moment.
 func confirmedKey(server string) string { return "internal_ca_confirmed:" + strings.ToLower(server) }
 
+// RequestKeeps is how long a signing request of the admin's own keeps its key: nothing is
+// signed for the name by itself meanwhile.
+const RequestKeeps = 14 * 24 * time.Hour
+
 // InternalRows lists the domains served with the active authority; before says what is due.
 func (s *Store) InternalRows(ctx context.Context, before time.Time) ([]InternalRow, error) {
 	held, err := s.HeldServers(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.R.QueryContext(ctx, `SELECT d.name, ifnull(s.server_name, ''), s.chain_pem IS NULL OR s.not_after < ?,
+	ca, _, err := s.ActiveCA(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// A certificate that already ends with the authority cannot be given a later end: it is
+	// not due, or every name would be signed again each day of the authority's last month.
+	var end time.Time
+	if ca.NotAfter != "" {
+		if end, err = time.Parse(time.RFC3339, ca.NotAfter); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT d.name, ifnull(s.server_name, ''), s.chain_pem IS NULL OR s.not_after < ? AND s.not_after < ?,
 		s.state = 'requested' AND s.requested_at > ? `+siteOf+`
 		AND s.ca_id = (SELECT id FROM internal_ca WHERE state = 'active')
 		AND d.kind = 'app' AND d.cert_source = 'upload' AND d.certificate_id IS NULL ORDER BY d.name`,
-		fmtT(before), fmtT(s.Now().Add(-14*24*time.Hour)))
+		fmtT(before), fmtT(end), fmtT(s.Now().Add(-RequestKeeps)))
 	if err != nil {
 		return nil, err
 	}

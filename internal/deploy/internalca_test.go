@@ -19,11 +19,15 @@ import (
 )
 
 // caRig is an enrolled server that can hold certificates, with a service on it.
-func caRig(t *testing.T) (*remoteDomRig, *proxy.SiteCerts) {
+// with may replace ops of the server before it connects.
+func caRig(t *testing.T, with ...func(map[string]agent.Handler)) (*remoteDomRig, *proxy.SiteCerts) {
 	t.Helper()
 	g := newRemoteDomRig(t)
 	sites := proxy.OpenSiteCerts(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	g.box.extra = siteAgentOps(sites)
+	for _, f := range with {
+		f(g.box.extra)
+	}
 	g.box.caps = []string{agent.CapDeploy, agent.CapProxy, agent.CapSiteCerts}
 	g.start(t, "web1")
 	// Enrolled a while ago, as any server that holds certificates was.
