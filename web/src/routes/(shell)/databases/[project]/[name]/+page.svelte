@@ -269,7 +269,7 @@
 <div class="head">
 	<div>
 		<PageHeading>{ref}</PageHeading>
-		{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a> · times are UTC</p>{/if}
+		{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a>{#if may && ['postgres', 'mysql', 'redis'].includes(db.engine)} · <a href="/databases/{ref}/data">Data</a>{/if} · times are UTC</p>{/if}
 	</div>
 	<div class="actions">
 		<button type="button" onclick={() => (void pooler?.load(), void access?.load(), void load(true))}>Refresh</button>
