@@ -57,6 +57,10 @@ func (s *settling) remove() error {
 			return err
 		}
 		s.after = append(s.after, after)
+		// One that was only queued is gone now, and nothing would settle the row again.
+		if reading, err = s.exists(`SELECT 1 FROM jobs WHERE lock_key = ? AND state IN ('queued', 'running')`, jobs.PreviewLockKey(s.id)); err != nil {
+			return err
+		}
 	}
 	if s.project != 0 {
 		// Only the project made for this preview. Read again by every delete job.

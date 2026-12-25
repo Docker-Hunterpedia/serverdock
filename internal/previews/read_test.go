@@ -240,3 +240,12 @@ func TestReadClockSetBack(t *testing.T) {
 		t.Fatal(got, s.state())
 	}
 }
+
+// Closed while its read is still queued: the row closes at once, not at the next settle.
+func TestCloseWithAQueuedRead(t *testing.T) {
+	s, _ := readRig(t)
+	s.close(2)
+	if got := s.state(); !strings.HasPrefix(got, "closed") || s.pending() != "" {
+		t.Fatal(got, s.pending())
+	}
+}
