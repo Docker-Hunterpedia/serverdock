@@ -223,6 +223,10 @@ func (p *Previews) serverBack(ctx context.Context, server string) {
 // Daily is the previews' part of the daily run: old previews end, failed deletes are tried
 // again, old rows and unused build caches go.
 func (p *Previews) Daily(ctx context.Context) {
+	// A Docker that hangs costs time for each image: the rest of the daily run does not wait
+	// for all of them.
+	ctx, cancel := context.WithTimeout(ctx, dailyBound)
+	defer cancel()
 	now := p.now().UTC()
 	err := p.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT id, state, ifnull(reason_code, ''), ifnull(approved_sha, ''), project_id IS NOT NULL, read_sha IS NOT NULL

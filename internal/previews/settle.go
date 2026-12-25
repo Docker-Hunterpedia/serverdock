@@ -83,6 +83,8 @@ const (
 	interruptedText = "interrupted by restart"
 	// How long the panel's Docker may take to answer with its id.
 	panelBound = 5 * time.Second
+	// How long the previews' part of the daily run may take.
+	dailyBound = 3 * time.Minute
 )
 
 func (p *Previews) now() time.Time {

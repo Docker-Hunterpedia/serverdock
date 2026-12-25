@@ -3,6 +3,7 @@ package previews
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,6 +111,18 @@ func TestServerBackRemoves(t *testing.T) {
 	s.p.sending.Wait()
 	if got := s.pending(); got != "service_delete shop-pr-1/web" {
 		t.Error(got, s.state())
+	}
+}
+
+// The preview of a revoked server is removed without a job, and its place is free.
+func TestRemovalOnARevokedServer(t *testing.T) {
+	s := remote(t)
+	s.end("deploy", ok)
+	s.settle()
+	s.exec(`UPDATE servers SET state = 'revoked', cert_serial = NULL, cert_sha256 = NULL`)
+	s.close(2)
+	if got := s.state() + "|" + s.count("projects") + " " + s.count("services") + " " + s.pending(); got != "closed|1 1 " {
+		t.Fatal(got, strings.Join(s.alerts, "; "))
 	}
 }
 

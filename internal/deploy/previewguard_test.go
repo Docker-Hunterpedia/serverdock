@@ -73,7 +73,8 @@ func TestPreviewRefusals(t *testing.T) {
 		{"services.update", m{"service": "base-pr-7/web", "strategy": "stop_first", "keep_versions": 2}, false},
 		{"services.update", m{"service": "other/web", "container_port": 9999}, false},
 		{"services.restart", m{"service": "base-pr-7/web"}, false},
-		{"services.delete", m{"service": "base-pr-7/web"}, false},
+		{"services.delete", m{"service": "base-pr-7/web"}, true},
+		{"services.delete", m{"service": "other/web"}, false},
 		{"services.remove_login", m{"service": "base-pr-7/web", "username": "a"}, false},
 		{"domains.add", m{"service": "base-pr-7/web", "name": "evil.example.net"}, true},
 		{"domains.add", m{"service": "other/web", "name": "shop.example.net"}, false},
@@ -93,6 +94,13 @@ func TestPreviewRefusals(t *testing.T) {
 			t.Errorf("%s %v: %v", c.action, c.in, err)
 		}
 	}
+	// Only a revoked server lets one service of a preview go by itself (plan 0045).
+	mustExec(t, st, `INSERT INTO servers(name, state, cert_serial, cert_sha256, created_at, updated_at) VALUES ('gone', 'revoked', 'g', 'x', 'x', 'x')`)
+	mustExec(t, st, `UPDATE projects SET server_name = 'gone' WHERE name = 'base-pr-7'`)
+	if err := guardErr(t, st, "services.delete", m{"service": "base-pr-7/web", "forget": true}); err != nil {
+		t.Error("on a revoked server: ", err)
+	}
+	mustExec(t, st, `UPDATE projects SET server_name = NULL WHERE name = 'base-pr-7'`)
 	// With a copy of a database the last login stays; a second one may go.
 	mustExec(t, st, `UPDATE previews SET seed_started_at = 'x'`) // begun, whole or not
 	mustExec(t, st, `INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (1, 'a', 'h', 1, 1)`)

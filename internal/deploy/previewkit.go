@@ -300,3 +300,25 @@ func (k *PreviewKit) Address(ctx context.Context, tx *sql.Tx, service int64, nam
 	_, err = tx.ExecContext(ctx, `UPDATE domains SET served_by_id = ?, acme_started_at = NULL WHERE name = ?`, servedBy, added.Name)
 	return err
 }
+
+// Forget removes the rows of a preview's service whose server is revoked, so that the preview
+// can be removed: nothing is sent there. after is called once tx is committed.
+func (k *PreviewKit) Forget(ctx context.Context, tx *sql.Tx, service int64) (after func(), err error) {
+	var revoked bool
+	var busy int
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services v JOIN projects p ON p.id = v.project_id JOIN previews w ON w.project_id = p.id
+			JOIN servers s ON s.name = p.server_name COLLATE NOCASE WHERE v.id = ?1 AND s.state = 'revoked'),
+		(SELECT count(*) FROM deploys WHERE service_id = ?1 AND status IN ('queued', 'running'))`, service).Scan(&revoked, &busy)
+	switch {
+	case err != nil:
+		return nil, err
+	case !revoked:
+		return nil, actions.Conflict("forget is only for a preview's service on a revoked server")
+	case busy > 0:
+		return nil, actions.Conflict("work is still queued or running for it")
+	}
+	if err := forgetRows(ctx, tx, service); err != nil {
+		return nil, err
+	}
+	return func() { k.d.forgotten(context.WithoutCancel(ctx), service) }, nil
+}
