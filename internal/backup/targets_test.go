@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
@@ -368,5 +369,30 @@ func TestBackupRunCarriesTheEstimate(t *testing.T) {
 	g.manualBackup()
 	if n := len(g.ops.runs); n != 2 || g.ops.runs[0].Estimate != 0 || g.ops.runs[1].Estimate != stream.LargeFrom+1 {
 		t.Fatalf("%d runs", n)
+	}
+}
+
+// A request that is given up while its folder is set up does not leave an empty marker.
+func TestMarkerOfACancelledRequest(t *testing.T) {
+	g := newRig(t)
+	g.deps.S3Dial = dialLoopback
+	srv, err := sftptest.Start(&sftptest.Server{Dir: t.TempDir(), Password: sftpPassword,
+		Delay: map[byte]time.Duration{3: time.Second}}) // the answer to "open"
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Close)
+	one := g.must(obj{"kind": "sftp", "name": "N", "host": "sftp.test", "port": srv.Port, "user": "backup", "auth": "password", "password": sftpPassword, "host_key": srv.HostKey})
+	read, err := g.deps.targetByID(context.Background(), one.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	_ = g.deps.ensurePlaced(ctx, &read) // storing it fails: the request is gone
+	time.Sleep(time.Second)             // a server still opens what it was asked to
+	got, err := os.ReadFile(filepath.Join(srv.Dir, ".serverdock-target"))
+	if err != nil || len(strings.TrimSpace(string(got))) != 32 {
+		t.Fatalf("%q %v", got, err)
 	}
 }

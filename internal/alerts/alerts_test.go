@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 type fakeSender struct {
@@ -47,11 +48,7 @@ func (c *clock) add(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unloc
 
 func rig(t *testing.T) (*Engine, *fakeSender, *clock, *store.Store) {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	f := &fakeSender{chans: []notify.Channel{{ID: 1, Name: "ops", Kind: notify.KindWebhook, Sealed: true}}}
 	c := &clock{t: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}
 	e := &Engine{DB: st, Sender: f, Now: c.Now}

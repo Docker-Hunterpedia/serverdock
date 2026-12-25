@@ -2,6 +2,7 @@ package dockerapi
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -10,7 +11,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -336,10 +339,26 @@ func (c *Client) ImageLoad(ctx context.Context, r io.Reader) (LoadedImage, error
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 		return LoadedImage{}, newAPIError("image load", resp.StatusCode, b)
 	}
+	return readLoad(resp.Body)
+}
+
+// renamedOld is what Docker's older image store says before it moves a name to the new image.
+var renamedOld = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^The image \S+ already exists, renaming the old one with ID sha256:[0-9a-f]{64} to empty string$`)
+})
+
+// readLoad reads the answer of an image load. A load can fail with status 200 and no error
+// field: the containerd store says "Loaded image: <ref>" and then, as an ordinary line,
+// "Error unpacking image <ref>: ...", and keeps the name. So only the lines a good load
+// gives are taken, and any other one fails it.
+func readLoad(r io.Reader) (LoadedImage, error) {
 	var out LoadedImage
-	sc := bufio.NewScanner(io.LimitReader(resp.Body, 1<<20))
+	fail := func(msg string) (LoadedImage, error) {
+		return LoadedImage{}, &APIError{Op: "image load", Status: http.StatusInternalServerError, Msg: agent.CleanText(msg, 300)}
+	}
+	sc := bufio.NewScanner(io.LimitReader(r, 1<<20))
 	sc.Buffer(make([]byte, 0, 4096), 64<<10)
-	for n := 0; sc.Scan() && n < MaxLoadMessages; n++ {
+	for n := 0; sc.Scan(); n++ {
 		var m struct {
 			Stream      string `json:"stream"`
 			Error       string `json:"error"`
@@ -347,18 +366,23 @@ func (c *Client) ImageLoad(ctx context.Context, r io.Reader) (LoadedImage, error
 				Message string `json:"message"`
 			} `json:"errorDetail"`
 		}
-		if json.Unmarshal(sc.Bytes(), &m) != nil {
-			continue
+		if n == MaxLoadMessages || json.Unmarshal(sc.Bytes(), &m) != nil {
+			return fail("Docker's answer to the load is not the one of a good load")
 		}
-		if m.Error != "" {
-			return LoadedImage{}, &APIError{Op: "image load", Status: http.StatusInternalServerError, Msg: agent.CleanText(m.Error, 300)}
+		if e := cmp.Or(m.Error, m.ErrorDetail.Message); e != "" {
+			return fail(e)
 		}
 		s := strings.TrimSpace(m.Stream)
-		for _, p := range []string{"Loaded image: ", "Loaded image ID: "} {
-			if v, ok := strings.CutPrefix(s, p); ok {
-				out.Names = append(out.Names, agent.CleanText(v, 256))
-			}
+		if v, ok := strings.CutPrefix(s, "Loaded image: "); ok {
+			out.Names = append(out.Names, agent.CleanText(v, 256))
+		} else if v, ok := strings.CutPrefix(s, "Loaded image ID: "); ok {
+			out.Names = append(out.Names, agent.CleanText(v, 256))
+		} else if !renamedOld().MatchString(s) {
+			return fail(cmp.Or(s, "Docker's answer to the load is not the one of a good load"))
 		}
+	}
+	if err := sc.Err(); err != nil {
+		return fail("Docker's answer to the load could not be read: " + err.Error())
 	}
 	if len(out.Names) == 0 {
 		return out, errors.New("dockerapi: image load: no image was loaded")

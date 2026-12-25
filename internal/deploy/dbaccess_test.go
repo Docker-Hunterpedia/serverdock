@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -964,5 +966,80 @@ func TestTheGateHoldsUntilTheCloseIsConfirmed(t *testing.T) {
 		if _, err := a.reg.Invoke(context.Background(), adminTok, "services.set_deploy_commands", raw, actions.Options{}); err != nil {
 			t.Fatal(action, "after the close was confirmed:", err)
 		}
+	}
+}
+
+// databases.create gives its service no container port: the database opens on its
+// engine's own, and a port that was set wins.
+func TestDatabaseAccessWithoutAContainerPort(t *testing.T) {
+	a := newAccessRig(t)
+	mustExec(t, a.st, `UPDATE services SET container_port = NULL WHERE id = ?`, a.db)
+	var snap string
+	if err := a.st.R.QueryRow(`SELECT json_set(json_remove(snapshot_json, '$.container_port'), '$.health.kind', 'running') FROM deploys WHERE id = ?`, a.deploy).Scan(&snap); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, a.st, `UPDATE deploys SET status = 'superseded' WHERE id = ?`, a.deploy)
+	a.deploy = addDeployWithSnap(t, a.st, a.db, 90, "succeeded", dbIP, snap)
+	mustExec(t, a.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, a.deploy, a.db)
+	a.start("2026-12-24T11:00:00Z")
+	a.open()
+	if n := a.num(`SELECT container_port FROM port_forwards`); n != 5432 {
+		t.Fatalf("forwarded to port %d, want the engine's 5432", n)
+	}
+	if want := []string{net.JoinHostPort(dbIP, "5432")}; !slices.Equal(a.chk.calls, want) {
+		t.Errorf("checked %q, want %q", a.chk.calls, want)
+	}
+}
+
+// trustOps is the database's container, and a database that takes any password.
+type trustOps struct {
+	RunnerOps
+	a *accessRig
+}
+
+func (o trustOps) ContainerList(context.Context) (agentops.ListResult, error) {
+	return agentops.ListResult{Containers: []agentops.ListedContainer{{ID: cid(9), ConfiguredIP: dbIP,
+		Labels: agentops.ListedLabels{Service: strconv.FormatInt(o.a.db, 10), Deploy: strconv.FormatInt(o.a.deploy, 10)}}}}, nil
+}
+
+func (o trustOps) ContainerInspect(context.Context, string) (agentops.ContainerState, error) {
+	return agentops.ContainerState{ID: cid(9), Running: true, ConfiguredIP: dbIP, Owned: true,
+		Labels: map[string]string{agentops.LabelService: strconv.FormatInt(o.a.db, 10), agentops.LabelDeploy: strconv.FormatInt(o.a.deploy, 10)}}, nil
+}
+
+func (o trustOps) DBCheck(context.Context, agentops.DBCheckArgs) (agentops.DBCheckResult, error) {
+	return agentops.DBCheckResult{OK: true}, nil // the wrong password was accepted
+}
+
+// Plan 0044, trust condition 4: what databases.register asks of a running Postgres with a
+// trust line is enough for open_access to refuse it, before it checks, stores or opens.
+func TestARegisteredDatabaseThatTakesAnyPasswordIsNeverOpened(t *testing.T) {
+	a := newAccessRig(t)
+	rn := &Runner{cfg: RunnerConfig{DB: a.st, Box: testBox(t, 7), Ops: trustOps{a: a}}}
+	open, err := rn.DatabaseOpen(context.Background(), a.db)
+	if err != nil || !open {
+		t.Fatal(open, err)
+	}
+	if got := must[ServiceOut](a.svcRig, "services.get", m{"service": "p/db"}); !got.DatabaseOpen {
+		t.Error("the service does not say it")
+	}
+	if _, err := callAs[PortChangeOut](a.svcRig, adminActor(), "databases.open_access", openIn); err == nil || !strings.Contains(err.Error(), acceptsWrongPassword) {
+		t.Fatal(err)
+	}
+	if _, sent := a.sent(); sent || a.rows() != 0 || a.chk.count() != 0 {
+		t.Error("something was opened, stored or asked")
+	}
+}
+
+// Condition 4, the case that matters: the first check could not run, so no flag stands, and
+// the live check at the opening finds the database open.
+func TestAnUnflaggedDatabaseThatTakesAnyPasswordIsNeverOpened(t *testing.T) {
+	a := newAccessRig(t)
+	a.chk.set(fmt.Errorf("a sign-in with a wrong password was not refused: %w", ErrDatabaseNotRefused))
+	if _, err := callAs[PortChangeOut](a.svcRig, adminActor(), "databases.open_access", openIn); err == nil || !strings.Contains(err.Error(), "was not opened") {
+		t.Fatal(err)
+	}
+	if _, sent := a.sent(); sent || a.rows() != 0 || a.chk.count() != 1 {
+		t.Error("something was opened or stored, or the database was not asked")
 	}
 }

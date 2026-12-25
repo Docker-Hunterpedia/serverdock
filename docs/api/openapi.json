@@ -22577,6 +22577,10 @@
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
+              "database_unchecked": {
+                "description": "whether the database refuses a wrong password could not be checked yet",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -24226,6 +24230,10 @@
             "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
             "type": "boolean"
           },
+          "database_unchecked": {
+            "description": "whether the database refuses a wrong password could not be checked yet",
+            "type": "boolean"
+          },
           "detached_volumes": {
             "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
             "items": {
@@ -25329,6 +25337,10 @@
                 },
                 "database_open": {
                   "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                  "type": "boolean"
+                },
+                "database_unchecked": {
+                  "description": "whether the database refuses a wrong password could not be checked yet",
                   "type": "boolean"
                 },
                 "detached_volumes": {
@@ -26863,6 +26875,10 @@
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
+              "database_unchecked": {
+                "description": "whether the database refuses a wrong password could not be checked yet",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -28334,6 +28350,10 @@
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
+              "database_unchecked": {
+                "description": "whether the database refuses a wrong password could not be checked yet",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -29719,6 +29739,10 @@
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
+              "database_unchecked": {
+                "description": "whether the database refuses a wrong password could not be checked yet",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -30968,6 +30992,10 @@
               },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
+              "database_unchecked": {
+                "description": "whether the database refuses a wrong password could not be checked yet",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -32461,6 +32489,10 @@
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
+              "database_unchecked": {
+                "description": "whether the database refuses a wrong password could not be checked yet",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -33668,6 +33700,10 @@
               },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
+              "database_unchecked": {
+                "description": "whether the database refuses a wrong password could not be checked yet",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -35019,6 +35055,10 @@
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
+              "database_unchecked": {
+                "description": "whether the database refuses a wrong password could not be checked yet",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -36285,6 +36325,10 @@
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
+              "database_unchecked": {
+                "description": "whether the database refuses a wrong password could not be checked yet",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -37486,6 +37530,10 @@
               },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
+              "database_unchecked": {
+                "description": "whether the database refuses a wrong password could not be checked yet",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -38698,6 +38746,10 @@
               },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
+              "database_unchecked": {
+                "description": "whether the database refuses a wrong password could not be checked yet",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -39930,6 +39982,10 @@
               },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
+              "database_unchecked": {
+                "description": "whether the database refuses a wrong password could not be checked yet",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -41286,6 +41342,10 @@
               },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
+              "database_unchecked": {
+                "description": "whether the database refuses a wrong password could not be checked yet",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -62217,7 +62277,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Check whether a database can be upgraded to the next major version ServerDock offers: it signs in to the live database with the stored password and lists what would not come along, and looks at the backup target and the free disk space. Changes nothing.",
+        "summary": "Check whether a database can be upgraded to the next major version ServerDock offers: it signs in to the live database with the stored password and lists what would not come along, and looks at the backup target and the free disk space. Changes nothing in the database; an SFTP folder that was never used is set up with a small marker file.",
         "tags": [
           "databases"
         ],

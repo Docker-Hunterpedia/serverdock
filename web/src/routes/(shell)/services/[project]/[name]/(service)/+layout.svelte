@@ -16,6 +16,7 @@
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
 	import {
 		DATABASE_OPEN,
+		DATABASE_UNCHECKED,
 		SEC6_DOCS_URL,
 		breakable,
 		appAddress,
@@ -142,7 +143,7 @@
 		return () => c.abort();
 	});
 
-	const consequence = (s: Service) => (s.static ? 'The old files keep being served until the new ones are ready.' : strategyConsequence(s.strategy));
+	const consequence = (s: Service) => (s.static ? 'The old files keep being served until the new ones are ready.' : strategyConsequence(s.effective_strategy ?? s.strategy));
 
 	/** Runs one action: the label is spoken while it runs; the result is said only if this service is still the page. */
 	async function act<T>(ref: string, label: string, fn: () => Promise<T>, done: (out: T) => string) {
@@ -196,7 +197,7 @@
 		const ref = ctx.ref;
 		const ok = await confirmDialog?.ask({
 			title: `Deploy ${ref}?`,
-			lines: [`Runs the image of the newest upload that built. Nothing is pulled. To deploy new code, run serverdock up again in the app's folder.`, strategyConsequence(svc.strategy)],
+			lines: [`Runs the image of the newest upload that built. Nothing is pulled. To deploy new code, run serverdock up again in the app's folder.`, strategyConsequence(svc.effective_strategy ?? svc.strategy)],
 			confirm: 'Deploy'
 		});
 		if (!ok || ctx.ref !== ref) return;
@@ -379,6 +380,8 @@
 		{#if !ctx.loadError}
 		{#if svc.database_open}
 			<div class="banner" data-testid="database-open"><p><StatusIcon name="error" /> <strong>Urgent:</strong> {DATABASE_OPEN}</p></div>
+		{:else if svc.database_unchecked}
+			<div class="banner" data-testid="database-unchecked"><p><StatusIcon name="warn" /> {DATABASE_UNCHECKED}</p></div>
 		{/if}
 		{#if svc.needs_attention === 'site_files_missing'}
 			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> The site’s files are missing. ServerDock tries to publish them again by itself. <button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy the site</button></p></div>

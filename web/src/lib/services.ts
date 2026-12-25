@@ -132,6 +132,7 @@ export function suggestedPort(imageRef: string): { image: string; port: number }
 
 /** The database let a wrong password in (its own field, beside needs_attention): the lists and the banners say the same. */
 export const DATABASE_OPEN = 'This database accepted a wrong password over the network: its own access rules let others in. Correct them inside the database, then deploy it again.';
+export const DATABASE_UNCHECKED = 'Whether this database refuses a wrong password could not be checked yet. Every deploy tries it until there is an answer.';
 
 /** What needs attention on a service, one entry per reason (the Overview list). */
 export type Attention = { symbol?: string; icon?: IconName; text: string };
@@ -164,6 +165,7 @@ export function attentionOf(s: Service): Attention[] {
 		out.push({ icon: 'error', text: `A process in ${s.service} ran out of memory at ${at}${detail}.` });
 	}
 	if (s.database_open) out.push({ icon: 'error', text: DATABASE_OPEN });
+	else if (s.database_unchecked) out.push({ icon: 'warn', text: DATABASE_UNCHECKED });
 	switch (s.needs_attention) {
 		case 'site_files_missing':
 			out.push({ icon: 'error', text: 'The site’s files are missing and could not be published again. Open it and use Redeploy.' });

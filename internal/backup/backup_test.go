@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 const secretSentinel = "S3-SECRET-sentinel-123456"
@@ -128,11 +130,7 @@ var admin = func() actions.Actor {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	al, err := audit.New(st, log)
 	if err != nil {
@@ -448,6 +446,9 @@ func TestRestoreNeedsConfirmationAndTakesAPreRestoreBackup(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 	r := g.ops.restores[0]
+	if !slices.Contains(r.Dump.Env, "PGOPTIONS=-c statement_timeout=0") {
+		t.Error("a time limit of the role can cut the restore's first statement")
+	}
 	if strings.Join(r.Dump.Cmd, " ") != "pg_restore --clean --if-exists --no-owner --single-transaction --exit-on-error -U app -d app" || r.RawBytes != 400 || len(r.DataKey) == 0 {
 		t.Fatalf("%v", r.Dump.Cmd)
 	}
@@ -886,10 +887,30 @@ func TestARestoreHoldsTheDatabaseClosed(t *testing.T) {
 	if strings.Join(during, ", ") != "held after 0, released after 1" {
 		t.Fatal(during)
 	}
+	// Plan 0044: told right before the data is replaced, and when the job has ended.
+	during = nil
+	g.deps.Replacing = func(context.Context, int64) error {
+		during = append(during, fmt.Sprint("replacing after ", len(g.ops.restores)))
+		return nil
+	}
+	g.deps.Restored = func(int64) { during = append(during, fmt.Sprint("ended after ", len(g.ops.restores))) }
+	before := len(g.ops.restores)
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("held after %d, replacing after %d, released after %d, ended after %d", before, before, before+1, before+1); strings.Join(during, ", ") != want {
+		t.Fatal(during)
+	}
+	g.deps.Replacing = func(context.Context, int64) error { return errors.New("the mark could not be written") }
+	during = nil
+	if err := restore(); err == nil || len(g.ops.restores) != before+1 || !strings.Contains(strings.Join(during, ", "), "ended") {
+		t.Fatal(err, during)
+	}
+	g.deps.Replacing, g.deps.Restored = nil, nil
 	g.deps.HoldDatabase = func(context.Context, int64) (func(), error) {
 		return nil, errors.New("the port could not be closed")
 	}
-	if err := restore(); err == nil || !strings.Contains(err.Error(), "nothing was restored: the port could not be closed") || len(g.ops.restores) != 1 {
+	if err := restore(); err == nil || !strings.Contains(err.Error(), "nothing was restored: the port could not be closed") || len(g.ops.restores) != before+1 {
 		t.Fatal(err, len(g.ops.restores))
 	}
 }

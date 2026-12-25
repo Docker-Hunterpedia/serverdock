@@ -5,12 +5,15 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ## Unreleased
 
 ### Security
+- **A build can no longer reach into another app's image through the image it hands over.** A build that broke out into the builder could name a layer, or claim the contents of a layer, without carrying it, and Docker filled it in from the images already on the server. Every part of the image is now checked against what the archive itself holds. A load that Docker could not unpack is also reported as a failed build; it was reported as a success. A base image with a layer compressed with a zstd window over 8 MiB (`zstd --long` or `--ultra`) is now refused.
 - **Each app's build has its own cache mounts.** All apps are built by one builder, and `RUN --mount=type=cache` folders were shared between them, so one app's build could put files into another's. The first build of an app after the update starts with empty cache mounts and takes as long as it did without them; the other cached steps are still used.
 - **An app that uses folders of the server (bind mounts):** changing its start command, or adding or changing the command of a worker, needs a signed-in admin with a fresh two-factor code, like changing its image. Until now an admin API token could change the start command. Copies, limits and removing a worker need no code.
 - **Images from a build are checked more strictly.** A build that broke out into the builder could hand over an archive that got past the check on image names, and so replace another image on the server. Only the exact form the builder writes is accepted now.
 - **More kinds of secrets are removed from build logs, MCP answers, the support bundle and change requests:** cookie headers, passwords given on a command line, `pass`, `pwd` and similar names, the bodies of private keys, JSON Web Tokens, and the usual keys of AWS, GitHub, GitLab, Slack, Stripe, OpenAI, Anthropic, Google, npm, PyPI, Docker Hub, Hugging Face and SendGrid. It stays a safety net: a secret in an unusual form can still show.
 
 ### Fixed
+- **An SFTP backup target whose folder could not be set up** (a full disk, a request that was cut off) left an empty marker file behind and failed from then on. The file is now removed or written at the next try.
+- **HTTPS of an app on a connected server** stopped after several restarts of ServerDock (each of them also waited a minute for that server), and "Try again now" said it had worked when it had not. Both are repaired; names paused this way are resumed by the upgrade.
 - **A build that is cancelled, times out or loses its stream now stops.** It could go on running in the builder, with its Git token and build secrets, until the builder was next restarted.
 - When the connection is lost during a change, the panel now says that the change may have gone through.
 - **A server with many long domain names:** its routes could grow past what one message to the agent holds, and then no change on that server was applied. The limit is now four times as large; an agent on another server has to be updated to take it.

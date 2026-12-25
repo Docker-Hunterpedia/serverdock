@@ -214,7 +214,7 @@ func (d *Deps) backup(ctx context.Context, job int64, kind string, p jobPayload,
 	if operr == nil {
 		place.Close()
 	}
-	key := place.Prefix + "volumes/" + v.ref + "/" + v.name + "/" + d.Now().UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(b[:]) + ".tar.gz.enc"
+	key := place.Prefix + "serverdock/volumes/" + v.ref + "/" + v.name + "/" + d.Now().UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(b[:]) + ".tar.gz.enc"
 	if id, err = d.insert(ctx, job, kind, p.Mode, key, place.ID, v); err != nil {
 		return 0, "", err
 	}
@@ -268,6 +268,10 @@ func (d *Deps) backup(ctx context.Context, job int64, kind string, p jobPayload,
 			var running *deploy.CommandRunningError
 			if errors.As(err, &running) {
 				return id, "", failf("%s", running.Error())
+			}
+			var ue *actions.UserError
+			if errors.As(err, &ue) {
+				return id, "", failf("%s", ue.Msg)
 			}
 			return id, "", err
 		}

@@ -220,6 +220,9 @@ type fakeDocker struct {
 	loadedBytes int
 	hasReserved bool
 	// imagesRemoved are the ids ImageRemove was asked for.
+	untagged      []string
+	untagErr      error
+	tagThere      bool // the build's name is taken before the load
 	imagesRemoved []string
 	created       dockerapi.BuilderSpec
 	createErr     error  // BuilderCreate fails with it
@@ -348,7 +351,18 @@ func (f *fakeDocker) ImageInspect(ctx context.Context, ref string) (dockerapi.Im
 	if ref == BuildKitImage {
 		return dockerapi.ImageInfo{ID: "sha256:bk"}, nil
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.loadedBytes == 0 && !f.loadEarly && !f.tagThere {
+		return dockerapi.ImageInfo{}, dockerapi.ErrNotFound
+	}
 	return dockerapi.ImageInfo{ID: "sha256:built", HasReservedLabel: f.hasReserved}, nil
+}
+func (f *fakeDocker) ImageUntag(_ context.Context, ref string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.untagged = append(f.untagged, ref)
+	return f.untagErr
 }
 func (f *fakeDocker) ImageRemove(ctx context.Context, id string) error {
 	f.mu.Lock()
@@ -456,18 +470,11 @@ func (f *fakeDocker) ImageLoad(ctx context.Context, r io.Reader) (dockerapi.Load
 
 // imageTar is a docker-archive tar naming tag (extra: more RepoTags).
 func imageTar(tag string, extra ...string) string {
-	var b bytes.Buffer
-	tw := tar.NewWriter(&b)
-	add := func(name, body string) {
-		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg})
-		_, _ = tw.Write([]byte(body))
-	}
-	add("blobs/sha256/"+strings.Repeat("a", 64), strings.Repeat("L", 100000))
+	layer := strings.Repeat("L", 100000)
+	a := newArchive(tag, layer, "sha256:"+sha(layer))
 	tags, _ := json.Marshal(append([]string{tag}, extra...))
-	add("manifest.json", `[{"Config":"blobs/sha256/`+strings.Repeat("a", 64)+`","RepoTags":`+string(tags)+`,"Layers":[]}]`)
-	add("index.json", `{"manifests":[{"annotations":{"io.containerd.image.name":"`+tag+`","org.opencontainers.image.ref.name":"b3"}}]}`)
-	_ = tw.Close()
-	return b.String()
+	a.list = strings.Replace(a.list, `"RepoTags":["`+tag+`"]`, `"RepoTags":`+string(tags), 1)
+	return a.pack()
 }
 
 func newTestBuilder(f *fakeDocker, pol netpolicy.Policy) *Builder {
@@ -829,9 +836,14 @@ func TestForeignImageNameIsRefused(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if loadedNamesOK([]string{"serverdock.invalid/s7:b3", "sha256:abc"}, "serverdock.invalid/s7:b3") != true ||
-		loadedNamesOK([]string{"nginx:latest"}, "serverdock.invalid/s7:b3") {
-		t.Fatal("loadedNamesOK")
+	const ours = "serverdock.invalid/s7:b3"
+	if !loadedOK([]string{ours}, ours) {
+		t.Fatal("loadedOK refuses the build's own tag")
+	}
+	for _, names := range [][]string{nil, {"nginx:latest"}, {ours, "sha256:abc"}, {ours, ours}, {"sha256:abc"}, {"docker.io/" + ours}, {"b3"}} {
+		if loadedOK(names, ours) {
+			t.Errorf("loadedOK takes %q", names)
+		}
 	}
 }
 
@@ -843,11 +855,13 @@ func TestRelayImageTakesOnlyTheLayoutBuildKitWrites(t *testing.T) {
 		name, body, link string
 		typ              byte
 	}
-	blob := entry{name: "blobs/sha256/" + strings.Repeat("a", 64), body: "layer"}
-	man := entry{name: "manifest.json", body: `[{"Config":"c","RepoTags":["` + tag + `"],"Layers":null}]`}
-	idx := entry{name: "index.json", body: `{"manifests":[{"annotations":{"io.containerd.image.name":"` + tag + `","org.opencontainers.image.ref.name":"b3"}}]}`}
+	real := newArchive(tag, "layer", "sha256:"+sha("layer"))
+	at := func(body string) entry { return entry{name: "blobs/sha256/" + sha(body), body: body} }
+	blob := at("layer")
+	man := entry{name: "manifest.json", body: real.list}
+	idx := entry{name: "index.json", body: real.index}
 	// What BuildKit v0.34.2 writes with --output type=docker, in its order.
-	good := []entry{{name: "blobs/", typ: tar.TypeDir}, {name: "blobs/sha256/", typ: tar.TypeDir}, blob, idx, man, {name: "oci-layout", body: "{}"}}
+	good := []entry{{name: "blobs/", typ: tar.TypeDir}, {name: "blobs/sha256/", typ: tar.TypeDir}, blob, at(real.config), at(real.manifest), idx, man, {name: "oci-layout", body: "{}"}}
 	evil := `[{"Config":"c","RepoTags":["postgres:16"],"Layers":null}]`
 	pack := func(es []entry) *bytes.Buffer {
 		var b bytes.Buffer
@@ -870,7 +884,7 @@ func TestRelayImageTakesOnlyTheLayoutBuildKitWrites(t *testing.T) {
 		return &b
 	}
 	var out bytes.Buffer
-	if err := relayImage(&out, pack(good), tag); err != nil {
+	if err := relayImage(context.Background(), &out, pack(good), tag); err != nil {
 		t.Fatal(err)
 	}
 	tr := tar.NewReader(&out)
@@ -900,7 +914,7 @@ func TestRelayImageTakesOnlyTheLayoutBuildKitWrites(t *testing.T) {
 		"two in the index":   {blob, man, {name: "index.json", body: `{"manifests":[{"annotations":{"io.containerd.image.name":"` + tag + `"}},{}]}`}},
 		"short name as name": {blob, man, {name: "index.json", body: `{"manifests":[{"annotations":{"io.containerd.image.name":"b3"}}]}`}},
 	} {
-		if err := relayImage(io.Discard, pack(es), tag); err == nil {
+		if err := relayImage(context.Background(), io.Discard, pack(es), tag); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -921,7 +935,7 @@ func TestRelayImageRefusesASparseFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := relayImage(io.Discard, zr, "serverdock.invalid/s7:b3"); !errors.Is(err, errArchive) {
+	if err := relayImage(context.Background(), io.Discard, zr, "serverdock.invalid/s7:b3"); !errors.Is(err, errArchive) {
 		t.Fatalf("%v", err)
 	}
 }
