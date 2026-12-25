@@ -394,7 +394,8 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	} else if next != nil && next.Kind != NextDeploy {
 		if err := e.followUp(b, *next, res, log); err != nil {
 			e.Log.Warn("what follows a build could not be queued", "build", b.id, "err", agent.CleanText(err.Error(), 200))
-			return fail("deploy_not_queued", "the image was built, but what follows this build could not be queued")
+			// A refusal says why (a server that is not the confirmed one, say).
+			return fail("deploy_not_queued", shownConfig(err, errors.New("the image was built, but what follows this build could not be queued")).Error())
 		}
 		return RunBuildOut{Build: b.number, Status: "succeeded"}, nil
 	}

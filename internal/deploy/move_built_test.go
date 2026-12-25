@@ -3,8 +3,10 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -372,5 +374,33 @@ func TestBuiltMoveRunsNoCommands(t *testing.T) {
 	snap, err := ParseSnapshot(raw)
 	if err != nil || snap.Before != nil || snap.After != nil {
 		t.Fatal(err, snap.Before, snap.After)
+	}
+}
+
+// Cancelling a move is an administrator's, also through the new app's build; a refusal at the
+// build's end says why; and moves.get names the move's build, not the app's newest.
+func TestBuiltMoveCancelAndReasons(t *testing.T) {
+	ctx := context.Background()
+	m := newBuiltRig(t)
+	out, newID := m.move(t)
+	for _, who := range []actions.Actor{
+		actions.UserActor("2", actions.RoleMember, actions.ScopeAdmin, time.Now().Add(time.Hour)),
+		actions.TokenActor("3", actions.RoleAdmin, actions.ScopeWrite),
+	} {
+		if _, err := m.reg.Invoke(ctx, who, "builds.cancel", []byte(`{"service":"p-2/web","number":1}`), actions.Options{}); err == nil || !strings.Contains(err.Error(), "administrator") {
+			t.Fatal("cancelled by", who.Kind(), err)
+		}
+	}
+	mustExec(t, m.st, `INSERT INTO builds(service_id, number, status, trigger, ref, actor_kind, actor_id, created_at) VALUES (`+strconv.FormatInt(newID, 10)+`, 7, 'failed', 'user', 'main', 'user', '1', 'x')`)
+	seen, err := m.reg.Invoke(ctx, adminActor(), "moves.get", []byte(`{"move":1}`), actions.Options{})
+	if err != nil || int64(seen.Out.(MoveGetOut).Build) != int64(out.Build) {
+		t.Fatal(err, seen.Out)
+	}
+	m.fb.during = func() { mustExec(t, m.st, `UPDATE servers SET cert_serial = '03' WHERE name = 'web2'`) }
+	mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+	_ = m.runJob(out.Job)
+	var reason string
+	if err := m.st.R.QueryRow(`SELECT ifnull(reason, '') FROM builds WHERE job_id = ?`, out.Job).Scan(&reason); err != nil || !strings.Contains(reason, "not the machine") {
+		t.Fatal(err, reason)
 	}
 }

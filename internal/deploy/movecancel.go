@@ -53,7 +53,8 @@ func (d *svcDeps) getMove(ctx context.Context, _ actions.Call, in MoveRefIn) (Mo
 	var out MoveGetOut
 	err := d.DB.R.QueryRowContext(ctx, `SELECT `+appMoveColumns+`, max_hold_min, COALESCE(finished_at, ''),
 			COALESCE((SELECT number FROM deploys d WHERE d.id = app_moves.deploy_id), 0),
-			COALESCE((SELECT MAX(number) FROM builds b WHERE b.service_id = app_moves.to_service_id), 0)
+			COALESCE((SELECT MIN(number) FROM builds b WHERE b.service_id = app_moves.to_service_id
+				AND (b.job_id = app_moves.job_id OR b.deploy_id = app_moves.deploy_id)), 0)
 		FROM app_moves WHERE id = ?`, in.Move).Scan(append(out.fields(), &out.MaxDownMin, &out.FinishedAt, &out.Deploy, &out.Build)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, actions.NotFound("no move %d", in.Move)
