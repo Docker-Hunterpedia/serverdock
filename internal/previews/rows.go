@@ -52,6 +52,7 @@ type PreviewOut struct {
 	Applied       string   `json:"applied_commit,omitempty" doc:"the commit the preview's settings were made from"`
 	Preview       string   `json:"preview,omitempty" doc:"the preview's own project"`
 	Addresses     []string `json:"addresses"`
+	Server        string   `json:"server,omitempty" doc:"the server the preview is on, or will be made on; empty: this one"`
 	// BehindLogin: every address asks for a login.
 	BehindLogin bool   `json:"behind_login"`
 	ExpiresAt   string `json:"expires_at"`
@@ -66,7 +67,9 @@ type ListOut struct {
 
 const previewColumns = `v.base_project, v.number, v.state, ifnull(v.reason_code, ''), ifnull(v.reason, ''), v.fork, v.head_ref, v.head_sha,
 	ifnull(v.approved_sha, ''), ifnull(v.applied_sha, ''), ifnull(p.name, ''), ifnull(v.project_id, 0), v.expires_at, v.created_at, ifnull(v.closed_at, ''),
-	ifnull(v.status_error, '')`
+	ifnull(v.status_error, ''),
+	CASE WHEN v.project_id IS NOT NULL THEN ifnull(p.server_name, '')
+		ELSE ifnull((SELECT x.server_name FROM preview_settings x JOIN projects b ON b.id = x.project_id WHERE b.name = v.base_project), '') END`
 
 // readPreviews answers the rows of where, the open ones first, then the last changed.
 func readPreviews(ctx context.Context, q querier, where string, args ...any) ([]PreviewOut, error) {
@@ -82,7 +85,7 @@ func readPreviews(ctx context.Context, q querier, where string, args ...any) ([]
 		var p PreviewOut
 		var project int64
 		if err := rows.Scan(&p.Project, &p.Number, &p.State, &p.ReasonCode, &p.Reason, &p.Fork, &p.Branch, &p.Commit,
-			&p.Approved, &p.Applied, &p.Preview, &project, &p.ExpiresAt, &p.CreatedAt, &p.ClosedAt, &p.StatusError); err != nil {
+			&p.Approved, &p.Applied, &p.Preview, &project, &p.ExpiresAt, &p.CreatedAt, &p.ClosedAt, &p.StatusError, &p.Server); err != nil {
 			return nil, err
 		}
 		p.Branch = agent.CleanText(p.Branch, 255)

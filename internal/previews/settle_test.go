@@ -914,3 +914,26 @@ func TestSettleActiveStaysWithoutAnEnabler(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// An open preview stays on its project's server when the settings name another one: that is
+// the server checked and said (security L2).
+func TestSettleKeepsTheProjectsServer(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.imagesOnly()
+	s.open()
+	s.server("other", "D2")
+	s.exec(`UPDATE preview_settings SET server_name = 'other'`)
+	list := func() string {
+		t.Helper()
+		out, err := readPreviews(context.Background(), s.st.R, "")
+		if err != nil || len(out) != 1 {
+			t.Fatal(out, err)
+		}
+		return out[0].Server
+	}
+	s.event(ev{"updated", shaB, 2, false})
+	s.settle()
+	if got := list() + "|" + s.text(`SELECT substr(applied_sha, 1, 1) FROM previews`) + "|" + s.state(); got != "edge|b|creating" {
+		t.Fatal(got)
+	}
+}

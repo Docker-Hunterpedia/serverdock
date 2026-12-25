@@ -210,6 +210,13 @@ func (s *settling) load() (bool, error) {
 		return false, err
 	}
 	s.hasSettings, s.wildcard = true, wildcard.Int64
+	// A project never changes its server: once there is one, it and not the settings says
+	// where the preview is, and what is checked.
+	if s.project != 0 {
+		if err := s.tx.QueryRowContext(s.ctx, `SELECT ifnull(server_name, '') FROM projects WHERE id = ?`, s.project).Scan(&s.server); err != nil {
+			return false, err
+		}
+	}
 	return true, json.Unmarshal([]byte(seed), &s.seed)
 }
 
