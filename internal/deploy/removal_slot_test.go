@@ -15,7 +15,7 @@ import (
 type runHK struct{ h *Housekeeping }
 
 func (r runHK) Invoke(ctx context.Context, _ string, _ json.RawMessage, _ actions.Options) (actions.Result, error) {
-	out, err := r.h.run(ctx)
+	out, err := r.h.run(ctx, "")
 	return actions.Result{Out: out}, err
 }
 
@@ -32,7 +32,7 @@ func TestRemovalSlotSerialises(t *testing.T) {
 	if _, err := g.hk.LockRemovals(context.Background(), false); !errors.Is(err, actions.ErrConflict) {
 		t.Fatalf("a second lock got the slot: %v", err)
 	}
-	if _, err := g.hk.run(context.Background()); !errors.Is(err, actions.ErrConflict) || err.Error() != RemovalBusy {
+	if _, err := g.hk.run(context.Background(), ""); !errors.Is(err, actions.ErrConflict) || err.Error() != RemovalBusy {
 		t.Fatalf("cleanup.run: %v", err)
 	}
 	if _, err := g.removeVersions(adminActor(), m{"service": "shop/web", "all_but_live": true}, "shop/web"); !errors.Is(err, actions.ErrConflict) || err.Error() != RemovalBusy {
@@ -90,7 +90,7 @@ func TestRemovalsRunTheOnRemovedHook(t *testing.T) {
 	g := versionsFixture(t)
 	n := 0
 	g.hk.OnRemoved = func() { n++ }
-	if _, err := g.hk.run(context.Background()); err != nil {
+	if _, err := g.hk.run(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if n != 1 {
