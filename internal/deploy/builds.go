@@ -91,6 +91,9 @@ type BuildEngine struct {
 
 	// FollowUps queue what follows a good build instead of its deploy, by BuildNext kind.
 	FollowUps map[string]FollowUp
+	// BeforeBuild is asked, by the same kind, before such a build sends the app's source or
+	// variables to a builder or an image to its server.
+	BeforeBuild map[string]func(ctx context.Context, next jobs.BuildNext) error
 
 	sendSilence  time.Duration // tests; 0: the default
 	builderLimit time.Duration // tests; 0: the build's time limit and builderMargin

@@ -249,6 +249,10 @@ func registerMoveActions(r *actions.Registry, d *svcDeps) {
 			e.FollowUps = map[string]FollowUp{}
 		}
 		e.FollowUps[nextMove] = d.moveBuilt
+		if e.BeforeBuild == nil {
+			e.BeforeBuild = map[string]func(context.Context, jobs.BuildNext) error{}
+		}
+		e.BeforeBuild[nextMove] = func(ctx context.Context, next jobs.BuildNext) error { return movePins(ctx, d.DB.R, next.ID) }
 	}
 	actions.Register(r, actions.Def[MoveIn, MovePlanOut]{
 		Name: "moves.plan", Summary: "What moving an app to another server would do and what blocks it. It changes nothing.",

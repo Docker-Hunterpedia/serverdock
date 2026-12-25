@@ -101,7 +101,7 @@ func TestMoveOfABuiltApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The new volume is recorded with the deploy, whose job will make it.
-	if kind != jobs.KindBuild || commit != builtCommit || !strings.Contains(payload, `"next":{"kind":"move"`) || filling != 0 {
+	if kind != jobs.KindBuild || commit != builtCommit || !strings.Contains(payload, `"next":{"kind":"app_move"`) || filling != 0 {
 		t.Fatal(kind, commit, payload, filling)
 	}
 	if err := mayRunMove(ctx, m.st.R, newID, out.Job); err != nil {
@@ -253,6 +253,35 @@ func TestCancelOfAMoveThatBuilds(t *testing.T) {
 			}
 			if state, _ := m.moveState(t); state != "failed" || data != 0 {
 				t.Fatal(state, data)
+			}
+		})
+	}
+}
+
+// A server that is not the machine that was confirmed gets no build, no variables and no
+// image: asked before the build starts, and again before its deploy is queued.
+func TestMoveBuildAsksWhichMachines(t *testing.T) {
+	const enrolledAgain = `UPDATE servers SET cert_serial = '03' WHERE name = 'web2'`
+	for name, during := range map[string]bool{"before the build": false, "during the build": true} {
+		t.Run(name, func(t *testing.T) {
+			m := newBuiltRig(t)
+			out, _ := m.move(t)
+			builds := 0
+			if during {
+				m.fb.during = func() { mustExec(t, m.st, enrolledAgain) }
+				builds = 1
+			} else {
+				mustExec(t, m.st, enrolledAgain)
+			}
+			mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+			_ = m.runJob(out.Job)
+			var data int
+			var reason string
+			if err := m.st.R.QueryRow(`SELECT (SELECT count(*) FROM jobs WHERE kind = ?), ifnull(reason, '') FROM builds WHERE job_id = ?`, jobs.KindDataDeploy, out.Job).Scan(&data, &reason); err != nil {
+				t.Fatal(err)
+			}
+			if data != 0 || len(m.fb.reqs) != builds || !during && !strings.Contains(reason, "not the machine") {
+				t.Fatal(data, len(m.fb.reqs), reason)
 			}
 		})
 	}

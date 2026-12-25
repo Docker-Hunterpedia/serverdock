@@ -34,7 +34,7 @@ type MoveOut struct {
 }
 
 // nextMove is the BuildNext kind of a move's build.
-const nextMove = "move"
+const nextMove = "app_move"
 
 // moveQueue is the scheduler's data deploy and build inside a transaction.
 type moveQueue interface {
@@ -208,6 +208,10 @@ func (d *svcDeps) moveBuilt(ctx context.Context, tx *sql.Tx, next jobs.BuildNext
 	if err != nil {
 		return err
 	}
+	// A machine can have been enrolled again while it was built.
+	if err := movePins(ctx, tx, next.ID); err != nil {
+		return err
+	}
 	of, err := jobs.NewStore(d.DB, nil).Get(ctx, job)
 	if err != nil {
 		return err
@@ -259,6 +263,22 @@ func (d *svcDeps) moveBuilt(ctx context.Context, tx *sql.Tx, next jobs.BuildNext
 			return bind(ctx, tx, q)
 		}})
 	return err
+}
+
+// movePins compares both machines of an open move with what was confirmed, before the app's
+// variables or an image of it go anywhere.
+func movePins(ctx context.Context, q jobs.RowQuerier, move int64) error {
+	var m openMove
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(from_server, ''), COALESCE(from_instance, ''), COALESCE(from_cert_serial, ''),
+			COALESCE(to_server, ''), COALESCE(to_instance, ''), COALESCE(to_cert_serial, '') FROM app_moves WHERE id = ? AND state = 'preparing'`, move).
+		Scan(&m.fromServer, &m.fromPin.instance, &m.fromPin.serial, &m.toServer, &m.toPin.instance, &m.toPin.serial)
+	if errors.Is(err, sql.ErrNoRows) {
+		return actions.Conflict("the move this build belongs to is not open any more")
+	}
+	if err != nil {
+		return err
+	}
+	return samePins(ctx, q, m)
 }
 
 // settleCancelled ends the move of a queued job that was cancelled: it never runs, so the
