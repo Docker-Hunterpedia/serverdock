@@ -413,7 +413,7 @@ func Register(r *actions.Registry, d Deps) {
 					d.Resolve(k + ":" + strings.ToLower(got.Name))
 				}
 			}
-			return RemoveOut{Name: got.Name, LostTunnels: got.LostTunnels}, nil
+			return RemoveOut(got), nil
 		},
 	})
 	actions.Register(r, actions.Def[RevokeIn, RevokeOut]{
