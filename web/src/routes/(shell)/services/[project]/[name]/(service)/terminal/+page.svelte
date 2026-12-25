@@ -231,8 +231,11 @@
 		let taken = 0;
 		const decoder = new TextDecoder();
 		let connected = false;
+		// The server is heard from every 30 s: a connection that went silent is lost, though the browser may not know yet.
+		let heard = Date.now();
 		s.onopen = () => {
 			connected = true;
+			heard = Date.now();
 			send(proto.frame(proto.ATTACH, encoder.encode(key)));
 			send(proto.sizeFrame(t.cols, t.rows));
 			if (ending) return send(proto.frame(proto.END));
@@ -243,6 +246,7 @@
 		};
 		s.onmessage = (m) => {
 			if (s !== socket) return;
+			heard = Date.now();
 			const msg = new Uint8Array(m.data as ArrayBuffer);
 			const payload = msg.subarray(1);
 			if (msg[0] === proto.DATA) {
@@ -256,6 +260,7 @@
 				});
 			} else if (msg[0] === proto.NOTICE) {
 				const n = JSON.parse(decoder.decode(payload)) as proto.Notice;
+				if (n.warning === 'alive') return;
 				warningKind = n.warning;
 				warning = proto.noticeText(n);
 				if (n.warning === 'input_dropped') say(warning);
@@ -274,6 +279,7 @@
 		const show = () => {
 			const minutes = Math.max(0, Math.ceil((until - Date.now()) / 60_000));
 			left = `Ends in at most ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`;
+			if (connected && !end && Date.now() - heard > proto.SILENT_MS) void finished((end = { reason: 'connection_lost', may_still_run: true }));
 		};
 		show();
 		clock = setInterval(show, 10_000);

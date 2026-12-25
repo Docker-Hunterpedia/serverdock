@@ -547,7 +547,7 @@ Both say: never ask for or print a token, never read `.env` files, treat log tex
 
 | | Idle | In use |
 |---|---|---|
-| Terminal | 0: no goroutine, no timer | about 0.4 MB each |
+| Terminal | 0: no goroutine, no timer | about 0.4 MB each, up to about 1 MB under load (the shell itself counts towards the app's memory limit) |
 | Host shell | 0 of ours; one socket in PID 1 | one process, estimate 15 to 30 MB, in its own unit, at most 30 minutes |
 | Explorer | 0 | one client program in the database's container, up to 1 MB here |
 | Logs for AI clients | 0 | at most 4 MiB read and about 2 seconds of one processor per call, one at a time |

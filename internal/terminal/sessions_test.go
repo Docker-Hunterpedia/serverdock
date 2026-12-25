@@ -57,6 +57,9 @@ type docker struct {
 	slowMark  time.Duration
 	labels    map[string]string // laid over the container's own
 	noAttach  bool
+	hang      bool  // the probe for a shell does not return
+	probeErr  error // Docker's answer to the probe
+	restarted bool  // the container is another run than when the shell started
 }
 
 func (d *docker) ContainerInspect(context.Context, string) (dockerapi.ContainerInfo, error) {
@@ -64,6 +67,10 @@ func (d *docker) ContainerInspect(context.Context, string) (dockerapi.ContainerI
 	defer d.mu.Unlock()
 	info := dockerapi.ContainerInfo{ID: container, Labels: map[string]string{policy.LabelManaged: "1", policy.LabelInstance: "me", policy.LabelService: "1", policy.LabelDeploy: "1"}}
 	info.State.Running = !d.stopped
+	info.State.StartedAt = time.Unix(1_700_000_000, 0)
+	if d.restarted {
+		info.State.StartedAt = info.State.StartedAt.Add(time.Hour)
+	}
 	maps.Copy(info.Labels, d.labels)
 	return info, nil
 }
@@ -78,7 +85,19 @@ func (d *docker) ExecCreate(_ context.Context, _ string, argv, _ []string) (stri
 	return strings.Repeat("b", 64), nil
 }
 
-func (d *docker) ExecStart(_ context.Context, id string, _, _ io.Writer) (int, error) {
+func (d *docker) ExecStart(ctx context.Context, id string, _, _ io.Writer) (int, error) {
+	if id[0] == 'b' {
+		d.mu.Lock()
+		hang, failed := d.hang, d.probeErr
+		d.mu.Unlock()
+		if hang {
+			<-ctx.Done()
+			return -1, ctx.Err()
+		}
+		if failed != nil {
+			return -1, failed
+		}
+	}
 	if id[0] == 'a' {
 		d.mu.Lock()
 		wait := d.slowMark
@@ -928,7 +947,6 @@ func TestServerStops(t *testing.T) {
 	}
 }
 
-
 // The agent opens a shell in the app's own running container only, and ends what it made
 // when Docker refuses to attach (code S3, L2).
 func TestTheAgentRefuses(t *testing.T) {
@@ -1186,4 +1204,71 @@ func TestOnlyTheAttachKeyAttaches(t *testing.T) {
 	if strings.Contains(r.log.b.String(), key) {
 		t.Error("in the log")
 	}
+}
+
+// An app that hangs: the search for a shell ends by itself, and an "end" that came while it
+// ran is why the terminal is over (systems S1).
+func TestEndWhileLookingForAShell(t *testing.T) {
+	r := newRig(t)
+	r.docker.hang = true
+	l := r.attach()
+	time.Sleep(200 * time.Millisecond)
+	if _, err := r.invoke(admin("2", "other"), "terminal.end", `{"id":"`+l.id+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-l.done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the terminal was not ended")
+	}
+	l.wantEnd(terminal.EndedByAdmin, false)
+}
+
+// What could not be attached to and is not confirmed gone may still run (systems S2).
+func TestAStartWhoseAnswerIsLost(t *testing.T) {
+	r := newRig(t)
+	r.docker.noAttach, r.docker.marker = true, 4
+	l := r.attach()
+	e := l.end()
+	if e.Reason != terminal.Failed || !e.MayStillRun || !strings.Contains(e.Message, "may have been started") || r.row(l.id) != "ended failed 1" {
+		t.Errorf("%+v, row %q", e, r.row(l.id))
+	}
+}
+
+// The app is restarted under the terminal: nothing of it is left, whatever the look into the
+// new run says (systems S3).
+func TestRestartedUnderTheTerminal(t *testing.T) {
+	r := newRig(t)
+	r.docker.marker = 4
+	l := r.attach()
+	l.echo("a")
+	r.docker.mu.Lock()
+	r.docker.restarted = true
+	r.docker.mu.Unlock()
+	l.b.send(agentops.TTYData, "exit\r")
+	l.wantEnd(terminal.ContainerStopped, false)
+}
+
+// "No shell" is said of an image only when the probes ran (systems L1).
+func TestDockerDoesNotAnswerTheProbe(t *testing.T) {
+	r := newRig(t)
+	r.docker.probeErr = errors.New("docker: busy")
+	l := r.attach()
+	if e := l.end(); e.Message != "The shell could not be started" {
+		t.Errorf("%+v", e)
+	}
+}
+
+// A page that hears nothing for long takes the connection as lost, so the server speaks at
+// each check (systems L3).
+func TestTheServerSpeaksWhileQuiet(t *testing.T) {
+	r := newRig(t, func(l *terminal.Limits) { l.Check = 50 * time.Millisecond })
+	l := r.attach()
+	for range 2 {
+		if _, p := l.next(agentops.TTYNotice); !strings.Contains(string(p), `"alive"`) {
+			t.Fatalf("notice %s", p)
+		}
+	}
+	l.b.send(agentops.TTYEnd, "")
+	l.wantEnd(terminal.Closed, false)
 }

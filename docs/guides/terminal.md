@@ -31,8 +31,8 @@ more into a file.
 - 15 minutes without typing, and 1 hour at the latest. You are warned before.
 - Signing out, a change of your role, removing your account, or the panel leaving the address
   you are on.
-- A new deploy that replaces the container, and a restart or update of ServerDock.
-- A lost connection.
+- A new deploy that replaces the container, the container stopping or restarting, and a restart or update of ServerDock.
+- A lost connection. A phone that locks its screen or switches to another app can lose the terminal within about 40 seconds, and the programs started in it end with it.
 
 When a terminal ends, the shell and what you started from it end too, also programs in the
 background. If ServerDock cannot confirm that, it says that a process **may still run**: restart

@@ -30,6 +30,10 @@ type TTYDocker interface {
 // The shells that are tried, in this order. No argv of the terminal comes from input.
 var shells = [...]string{"/bin/bash", "/bin/sh"}
 
+// shellSearch bounds the search for a shell: an app that hangs on its disk or at its memory
+// limit is when a terminal is wanted, and "end" must be heard (systems S1).
+const shellSearch = 10 * time.Second
+
 // ttyPeerWait is how long the handler waits, after its own end frame, for the panel's.
 const ttyPeerWait = 5 * time.Second
 
@@ -49,19 +53,9 @@ func (h *handlers) execTTY(ctx context.Context, raw json.RawMessage, o *agent.Ou
 	if !info.State.Running {
 		return nil, opErr(agent.CodeConflict, "the container is not running")
 	}
-	shell := ""
-	for _, s := range shells {
-		_, _, code, err := h.run(ctx, a.Container, []string{s, "-c", "exit 0"}, nil)
-		if err == nil && code == 0 {
-			shell = s
-			break
-		}
-		if ctx.Err() != nil {
-			return nil, dockerErr(ctx, ctx.Err())
-		}
-	}
-	if shell == "" {
-		return nil, opErr(agent.CodeConflict, "%s", agentops.MsgNoShell)
+	shell, err := h.findShell(ctx, a.Container)
+	if err != nil {
+		return nil, err
 	}
 
 	streamCtx, stopStream := context.WithCancel(ctx)
@@ -89,6 +83,10 @@ func (h *handlers) execTTY(ctx context.Context, raw json.RawMessage, o *agent.Ou
 	}()
 	conn, err := h.TTY.ExecAttachTTY(ctx, execID)
 	if err != nil {
+		// Docker may have started it and only its answer was lost (systems S2).
+		if !end() {
+			return nil, opErr(agent.CodeDocker, "%s", agentops.MsgShellLeft)
+		}
 		return nil, dockerErr(ctx, err)
 	}
 	defer conn.Close()
@@ -146,6 +144,10 @@ func (h *handlers) execTTY(ctx context.Context, raw json.RawMessage, o *agent.Ou
 	defer cancel()
 	now, err := h.Docker.ContainerInspect(ictx, a.Container)
 	res.ContainerStopped = errors.Is(err, dockerapi.ErrNotFound) || err == nil && !now.State.Running
+	// Stopped and started again meanwhile: nothing of the terminal is left (systems S3).
+	if err == nil && !info.State.StartedAt.IsZero() && !now.State.StartedAt.Equal(info.State.StartedAt) {
+		res.Ended, res.ContainerStopped = true, true
+	}
 
 	noticing.Wait()
 	_ = write(agentops.TTYEnd, nil)
@@ -156,6 +158,33 @@ func (h *handlers) execTTY(ctx context.Context, raw json.RawMessage, o *agent.Ou
 		<-read
 	}
 	return res, nil
+}
+
+// findShell is the first of shells that runs in the container. "No shell" is said only when
+// a probe ran and failed, not when Docker did not answer (systems L1).
+func (h *handlers) findShell(ctx context.Context, container string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, shellSearch)
+	defer cancel()
+	ran := false
+	var failed error
+	for _, s := range shells {
+		_, _, code, err := h.run(ctx, container, []string{s, "-c", "exit 0"}, nil)
+		if err == nil && code == 0 {
+			return s, nil
+		}
+		if ctx.Err() != nil {
+			return "", dockerErr(ctx, ctx.Err())
+		}
+		if err == nil {
+			ran = true
+		} else {
+			failed = err
+		}
+	}
+	if !ran {
+		return "", failed
+	}
+	return "", opErr(agent.CodeConflict, "%s", agentops.MsgNoShell)
 }
 
 // ttyQueue is how much input the shell may not have taken yet.

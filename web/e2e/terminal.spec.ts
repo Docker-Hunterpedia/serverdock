@@ -191,6 +191,23 @@ test('Every warning is announced and written; a lost connection never says only 
 	expect(f.sockets, 'no silent reconnect').toBe(1);
 });
 
+test('A connection that went silent is said to be lost, also before the browser notices', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await page.clock.install();
+	const f = await running(page, server);
+	// The server's word at each of its checks keeps the terminal open, and warns of nothing.
+	for (let i = 0; i < 3; i++) {
+		await page.clock.fastForward(60_000);
+		f.say(NOTICE, JSON.stringify({ warning: 'alive', seconds: 0 }));
+		f.say(DATA, `.${i}`);
+		await expect(screen(page)).toContainText(`.${i}`);
+	}
+	await expect(page.getByTestId('terminal-warning')).toHaveCount(0);
+	await page.clock.fastForward(120_000);
+	await expect(page.getByTestId('terminal-end')).toHaveText('The connection was lost.');
+	await expect(page.getByTestId('terminal-unsure')).toBeVisible();
+});
+
 test('Lines are asked about before they reach the shell, pasted or typed in by a phone keyboard', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	const f = await running(page, server);
