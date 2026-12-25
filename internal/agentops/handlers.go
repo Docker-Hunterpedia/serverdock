@@ -265,7 +265,7 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		d.ProxyState = d.ProxyStore.Status
 	}
 	if d.imageWait <= 0 {
-		d.imageWait = buildBusy
+		d.imageWait = imageBusy
 	}
 	if d.buildAlive <= 0 {
 		d.buildAlive = buildAlive

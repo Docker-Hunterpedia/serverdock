@@ -2479,6 +2479,27 @@
           },
           "cancellable": {
             "type": "boolean"
+          },
+          "waits_for_build": {
+            "additionalProperties": false,
+            "description": "while queued: the build that is running and has to end first",
+            "properties": {
+              "build": {
+                "type": "integer"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              }
+            },
+            "required": [
+              "service",
+              "build"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -7851,6 +7872,27 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "waits_for_build": {
+            "additionalProperties": false,
+            "description": "while queued: the running build of this app that has to end first",
+            "properties": {
+              "build": {
+                "type": "integer"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              }
+            },
+            "required": [
+              "service",
+              "build"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [

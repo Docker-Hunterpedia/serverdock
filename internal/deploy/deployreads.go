@@ -156,6 +156,7 @@ type DeploysGetOut struct {
 	Config      *DeployConfigOut `json:"config,omitempty" doc:"what the deploy's snapshot froze: env version number, mounts, limits (absent when it froze none)"`
 	FromFile    *FromFileOut     `json:"config_file,omitempty" doc:"what the deploy took from serverdock.toml: names of settings and numbers that were lowered"`
 	WaitsFor    []string         `json:"waits_for,omitempty" doc:"while queued: the apps (<project>/<service>) whose deploys have to succeed first"`
+	Ahead       *BuildAhead      `json:"waits_for_build,omitempty" doc:"while queued: the running build of this app that has to end first"`
 	by          string           // the queuing actor's id, for Deploy.By
 }
 
@@ -343,6 +344,9 @@ func (d *deployReads) get(ctx context.Context, in DeploysGetIn) (DeploysGetOut, 
 		return DeploysGetOut{}, err
 	}
 	out.Deploy = r.item
+	if out.Ahead, err = buildAhead(ctx, d.DB.R, "deploys", r.id); err != nil {
+		return DeploysGetOut{}, err
+	}
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT stage, state, started_at, finished_at, detail FROM deploy_stages WHERE deploy_id = ? ORDER BY rowid`, r.id)
 	if err != nil {
 		return DeploysGetOut{}, err

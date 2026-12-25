@@ -383,7 +383,7 @@ func TestCheckTargetRefusesWhatCannotBeSent(t *testing.T) {
 	}
 
 	noDisk := newSendTarget(t, filepath.Join(t.TempDir(), "gone"))
-	if _, err := (&BuildEngine{Servers: noDisk}).checkTarget(ctx, box); err == nil || !strings.Contains(err.Error(), build.ErrNoRoomKnown.Error()) {
+	if _, err := (&BuildEngine{Servers: noDisk}).checkTarget(ctx, box); err == nil || !strings.Contains(err.Error(), build.ErrNoRoomKnown.Error()[1:]) {
 		t.Fatalf("unknown free space: %v", err)
 	}
 	other := newSendTarget(t, t.TempDir(), func(ops map[string]agent.Handler) {
@@ -635,12 +635,14 @@ func TestUploadForAnotherServerAndItsJobLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	set := build.Defaults()
-	here, there := buildJobTimeout(set, false), buildJobTimeout(set, true)
-	if there-here != int(build.LoadMaxTime/time.Second) {
-		t.Fatalf("%d %d", here, there)
+	// The build, the load, the wait for a server that is away and the transfer, always: where
+	// the build runs and where the image goes are known only when the job runs.
+	want := set.TimeoutS + int((build.LoadMargin+targetWait+build.LoadMaxTime)/time.Second) + 120
+	if got := BuildJobTimeout(set); got != want {
+		t.Fatalf("%d, want %d", got, want)
 	}
 	set.TimeoutS = 7200
-	if buildJobTimeout(set, true) > jobs.MaxBuildTimeoutS {
+	if BuildJobTimeout(set) > jobs.MaxBuildTimeoutS {
 		t.Fatal("over the queue's bound")
 	}
 }
@@ -769,7 +771,7 @@ func TestJobLimitsAndUploadToAnotherServer(t *testing.T) {
 	b.e.svc.Gate = gateFunc(func() error { return nil })
 	must[BuildStartOut](b.svcRig, "builds.start", m{"service": "p/there"})
 	set := build.Defaults()
-	if got := limit("there") - limit("here"); got != int(build.LoadMaxTime/time.Second) || limit("here") != buildJobTimeout(set, false) {
+	if limit("there") != BuildJobTimeout(set) || limit("here") != BuildJobTimeout(set) {
 		t.Fatalf("%d %d", limit("here"), limit("there"))
 	}
 }
@@ -786,7 +788,7 @@ func TestAnAppForSentFoldersOnAnotherServer(t *testing.T) {
 		t.Fatalf("%+v %v", q, err)
 	}
 	var s int
-	if err := u.st.R.QueryRow(`SELECT timeout_s FROM jobs WHERE id = ?`, q.Job).Scan(&s); err != nil || s != buildJobTimeout(build.Defaults(), true) {
+	if err := u.st.R.QueryRow(`SELECT timeout_s FROM jobs WHERE id = ?`, q.Job).Scan(&s); err != nil || s != BuildJobTimeout(build.Defaults()) {
 		t.Fatalf("%d %v", s, err)
 	}
 }
@@ -927,8 +929,8 @@ func TestWhereABuildRuns(t *testing.T) {
 	check("the chosen builder", far, here, false, nil, box.String(), "", "")
 	check("a folder, builder chosen", far, here, true, nil, LocalServer().String(), "", "")
 	check("jobs have the transfer's time", box, here, false, nil, box.String(), "", "")
-	if !buildsElsewhere(ctx, b.st.R) {
-		t.Error("a builder is chosen")
+	if !slices.Contains(lt.took, "box "+agent.CapBuild) {
+		t.Errorf("the builder was not asked whether it is one: %v", lt.took)
 	}
 	if err := b.st.WriteTx(ctx, func(tx *sql.Tx) error { return build.SaveDefaultBuilder(ctx, tx, other, "box") }); err != nil {
 		t.Fatal(err)
@@ -942,7 +944,7 @@ func TestWhereABuildRuns(t *testing.T) {
 	check("a builder that is kept for forks", far, here, false, nil, "", build.CodeBuilder, "kept for the previews of forks")
 	mustExec(t, b.st, `DELETE FROM preview_settings`)
 	b.e.Servers = gone{}
-	check("the builder is away", far, here, false, nil, "", build.CodeBuilderOffline, "box cannot be used: box is not connected")
+	check("the builder is away", far, here, false, nil, "", build.CodeBuilderOffline, "The builder server box cannot be used. Build again when it is connected. Details: box is not connected.")
 }
 
 // gone is a Servers whose every server is away.
@@ -988,6 +990,13 @@ func TestChoosingTheDefaultBuilder(t *testing.T) {
 	if o, err := set(nil); err != nil || chosen(o) != "Box" {
 		t.Fatalf("left out: %+v %v", o, err)
 	}
+	// A saved builder that is away does not stop a save that names it again.
+	ready := b.e.Servers
+	b.e.Servers = gone{}
+	if o, err := set(m{here: "BOX", other: ""}); err != nil || chosen(o) != "Box" {
+		t.Fatalf("saved already: %+v %v", o, err)
+	}
+	b.e.Servers = ready
 	if o, err := set(m{here: ""}); err != nil || chosen(o) != "" {
 		t.Fatalf("none: %+v %v", o, err)
 	}
@@ -1008,7 +1017,7 @@ func TestDeliveryAndBuilderCodes(t *testing.T) {
 		&agent.OpError{Code: agent.CodeUnavailable}: build.CodeTransfer,
 		errors.New("box is not connected"):          build.CodeTransfer,
 	} {
-		if f := deliveryFailure(err, "box: no"); f.Code != want || f.Msg != "box: no" {
+		if f := deliveryFailure(err, "Not to box", "no"); f.Code != want || !strings.HasPrefix(f.Msg, "Not to box.") || !strings.HasSuffix(f.Msg, "Details: No.") && !strings.HasSuffix(f.Msg, "Details: no.") {
 			t.Errorf("%v: %+v", err, f)
 		}
 	}
@@ -1066,22 +1075,29 @@ func TestBuildRecorded(t *testing.T) {
 		return nil
 	}}
 	next := jobs.BuildNext{Kind: "move", ID: 5}
+	refused := func(_ jobs.BuildEnqueued, err error) error { return err }
 	for name, err := range map[string]error{
-		"a commit never built": b.e.BuildRecorded(ctx, call, web, strings.Repeat("d", 40), moved, next),
-		"no commit":            b.e.BuildRecorded(ctx, call, web, "", moved, next),
-		"an unknown kind":      b.e.BuildRecorded(ctx, call, web, commit, moved, jobs.BuildNext{Kind: "other"}),
+		"a commit never built": refused(b.e.BuildRecorded(ctx, call, web, strings.Repeat("d", 40), moved, next)),
+		"no commit":            refused(b.e.BuildRecorded(ctx, call, web, "", moved, next)),
+		"an unknown kind":      refused(b.e.BuildRecorded(ctx, call, web, commit, moved, jobs.BuildNext{Kind: "other"})),
 	} {
 		if err == nil {
 			t.Errorf("%s was accepted", name)
 		}
 	}
 	queue := func() (job int64) {
-		if err := b.e.BuildRecorded(ctx, call, web, commit, moved, next); err != nil {
+		q, err := b.e.BuildRecorded(ctx, call, web, commit, moved, next)
+		if err != nil {
 			t.Fatal(err)
 		}
 		var status sql.NullString
-		if err := b.st.R.QueryRow(`SELECT job_id, status_repo FROM builds WHERE service_id = ? ORDER BY id DESC LIMIT 1`, moved).Scan(&job, &status); err != nil || status.Valid {
+		var id int64
+		var limit int
+		if err := b.st.R.QueryRow(`SELECT b.id, b.job_id, b.status_repo, j.timeout_s FROM builds b JOIN jobs j ON j.id = b.job_id WHERE b.service_id = ? ORDER BY b.id DESC LIMIT 1`, moved).Scan(&id, &job, &status, &limit); err != nil || status.Valid {
 			t.Fatalf("%v %v", status, err)
+		}
+		if q.BuildID != id || q.JobID != job || limit != BuildJobTimeout(build.Defaults()) {
+			t.Fatalf("%+v: build %d, job %d, limit %d", q, id, job, limit)
 		}
 		return job
 	}
@@ -1109,6 +1125,37 @@ func TestBuildRecorded(t *testing.T) {
 	}
 	if len(followed) != 1 || followed[0].Service != moved || deploys != 0 {
 		t.Fatalf("%+v, %d deploys", followed, deploys)
+	}
+	var stored int
+	if err := b.st.R.QueryRow(`SELECT count(*) FROM build_logs l JOIN builds b ON b.id = l.build_id WHERE b.job_id = ?`, job).Scan(&stored); err != nil || stored != 1 {
+		t.Fatalf("the log of a build that something followed: %d %v", stored, err)
+	}
+	// Nothing follows a build whose job was asked to stop meanwhile, or that has ended.
+	job = queue()
+	b.fb.during = func() { mustExec(t, b.st, `UPDATE jobs SET cancel_requested = 1 WHERE id = ?`, job) }
+	_ = b.runJob(job)
+	var status string
+	if err := b.st.R.QueryRow(`SELECT status FROM builds WHERE job_id = ?`, job).Scan(&status); err != nil || status != "cancelled" || len(followed) != 1 {
+		t.Fatalf("after a cancel: %s, %d followed (%v)", status, len(followed), err)
+	}
+	job = queue()
+	b.fb.during = func() { mustExec(t, b.st, `UPDATE builds SET status = 'superseded' WHERE job_id = ?`, job) }
+	_ = b.runJob(job)
+	if len(followed) != 1 {
+		t.Fatalf("followed a build that had ended: %d", len(followed))
+	}
+	b.fb.during = nil
+	// No Git source to build from, or a server that cannot take the image: said at once.
+	mustExec(t, b.st, `UPDATE builds SET status = 'succeeded', commit_sha = ? WHERE service_id = ?`, commit, web)
+	onServer(t, b, "box")
+	b.e.Servers = gone{}
+	if _, err := b.e.BuildRecorded(ctx, call, web, commit, moved, next); err == nil || !strings.Contains(err.Error(), "cannot be sent to box") {
+		t.Errorf("a target that is away: %v", err)
+	}
+	mustExec(t, b.st, `UPDATE projects SET server_name = NULL`)
+	mustExec(t, b.st, `DELETE FROM git_sources WHERE service_id = ?`, moved)
+	if _, err := b.e.BuildRecorded(ctx, call, web, commit, moved, next); err == nil || !strings.Contains(err.Error(), "no Git source") {
+		t.Errorf("no source: %v", err)
 	}
 }
 
@@ -1165,5 +1212,235 @@ func TestDailyCleanKeepsWhatARollbackNeedsThere(t *testing.T) {
 	b.e.CleanBuiltImages(ctx)
 	if got := lt.d.named(); !slices.Equal(got, names[:2]) {
 		t.Fatalf("%v, want %v", got, names[:2])
+	}
+}
+
+// flaky refuses the first leases, as a server that is being upgraded does.
+type flaky struct {
+	*sendTarget
+	refuse atomic.Int32
+}
+
+func (f *flaky) For(ctx context.Context, srv Server, caps ...string) (*Lease, error) {
+	if f.refuse.Add(-1) >= 0 {
+		return nil, &ServerError{Server: srv.Name, Err: ErrServerOffline}
+	}
+	return f.sendTarget.For(ctx, srv, caps...)
+}
+
+// A server that is away for a moment when the image arrives does not cost the build.
+func TestSendingWaitsForAServerThatIsAway(t *testing.T) {
+	b := newBuildRig(t)
+	lt := &flaky{sendTarget: newSendTarget(t, t.TempDir())}
+	b.e.Servers, b.e.targetWait, b.e.targetEvery = lt, time.Second, time.Millisecond
+	name := "serverdock.invalid/s1:b1"
+	send := func() (string, error) {
+		log := build.NewLogBuffer(nil)
+		_, err := b.e.sendSink(RemoteServer("box"), name, log)(context.Background(), bytes.NewReader(sendArchive(name, name, "", layerTar(10))))
+		return logText(log), err
+	}
+	lt.refuse.Store(3)
+	if log, err := send(); err != nil || !strings.Contains(log, "waiting up to") || lt.leased.Load() != 0 {
+		t.Fatalf("%v %d %q", err, lt.leased.Load(), log)
+	}
+	lt.refuse.Store(1 << 30)
+	b.e.targetWait = 20 * time.Millisecond
+	_, err := send()
+	var f *build.Failure
+	if !errors.As(err, &f) || f.Code != build.CodeTransfer || !strings.Contains(f.Msg, "not connected") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// loads is a local builder whose Docker cannot take what a builder server sends.
+type loads struct {
+	*fakeBuilder
+	err error
+}
+
+func (l loads) LoadSink(string, *build.LogBuffer) build.Sink {
+	return func(_ context.Context, r io.Reader) (string, error) {
+		if l.err != nil {
+			return "", l.err
+		}
+		_, err := io.Copy(io.Discard, r)
+		return "sha256:" + strings.Repeat("c", 64), err
+	}
+}
+
+// builderThat answers build_run with the frames of send.
+func builderThat(t *testing.T, send func(ctx context.Context, w *agentops.FrameWriter) error) *sendTarget {
+	t.Helper()
+	s, _ := pipeAgent(t, map[string]agent.Handler{agent.OpBuildRun: func(ctx context.Context, _ json.RawMessage, out *agent.Out) (any, error) {
+		w, release, err := out.Data(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		fw := agentops.NewFrameWriter(w)
+		if err := send(ctx, fw); err != nil {
+			_ = fw.Abort()
+			return nil, &agent.OpError{Code: agent.CodeDocker, Msg: "the build failed"}
+		}
+		if err := fw.Close(); err != nil {
+			return nil, err
+		}
+		return struct{}{}, nil
+	}})
+	return &sendTarget{s: s}
+}
+
+// What goes wrong on a builder or here says whose it was; and the builder's time limit ends
+// with the first byte of the image, so that a good long transfer is not cut.
+func TestWhoseFaultABuilderBuildIs(t *testing.T) {
+	ctx := context.Background()
+	b := newBuildRig(t)
+	whole := func(context.Context, *agentops.FrameWriter) error { return nil }
+	sends := func(_ context.Context, w *agentops.FrameWriter) error {
+		_, err := w.Write([]byte("abytes"))
+		if err == nil {
+			_, err = w.Write([]byte("w\x01"))
+		}
+		return err
+	}
+	run := func(lt *sendTarget, local error) *build.Failure {
+		t.Helper()
+		b.e.Servers, b.e.Builder = lt, loads{b.fb, local}
+		_, err := b.e.runOn(ctx, RemoteServer("maker"), sendRequest(nil), build.NewLogBuffer(nil), func(string) {})
+		var f *build.Failure
+		if err != nil && !errors.As(err, &f) {
+			t.Fatal(err)
+		}
+		return f
+	}
+	for name, c := range map[string]struct {
+		send       func(context.Context, *agentops.FrameWriter) error
+		local      error
+		code, part string
+	}{
+		"this server's disk":   {sends, build.ErrLoadDiskFull, build.CodeDiskFull, "on this server: "},
+		"this server's Docker": {sends, errors.New("docker answered 500"), build.CodeLoad, "on this server: "},
+		"no image at all":      {whole, nil, build.CodeBuilderOffline, "The builder server maker was lost during the build. Build again when it is connected. Details: "},
+		"the builder's disk": {func(_ context.Context, w *agentops.FrameWriter) error {
+			_, _ = w.Write([]byte(`x{"code":"disk_full","msg":"no space"}`))
+			return errors.New("failed")
+		}, nil, build.CodeDiskFull, "maker: no space"},
+		"a newer builder's code": {func(_ context.Context, w *agentops.FrameWriter) error {
+			_, _ = w.Write([]byte("swarp"))
+			_, _ = w.Write([]byte(`x{"code":"railpack_failed","msg":"the plan failed"}`))
+			return errors.New("failed")
+		}, nil, build.CodeBuild, "the plan failed"},
+	} {
+		f := run(builderThat(t, c.send), c.local)
+		if f == nil || f.Code != c.code || !strings.Contains(f.Msg, c.part) || strings.HasPrefix(f.Msg, "maker: on this server") {
+			t.Errorf("%s: %+v", name, f)
+		}
+	}
+	b.e.builderLimit = 100 * time.Millisecond
+	slow := func(ctx context.Context, w *agentops.FrameWriter) error {
+		_, _ = w.Write([]byte("abytes"))
+		time.Sleep(300 * time.Millisecond)
+		_, err := w.Write([]byte("w\x01"))
+		return err
+	}
+	if f := run(builderThat(t, slow), nil); f != nil {
+		t.Errorf("a transfer longer than the builder's limit: %+v", f)
+	}
+}
+
+// A server without the capability of a builder is said to be none, not to need an upgrade.
+func TestAServerThatIsNoBuilderIsSaidSo(t *testing.T) {
+	b := newBuildRig(t)
+	b.e.Servers = tooOld{}
+	_, err := b.e.usableBuilder(context.Background(), RemoteServer("maker"), runtime.GOARCH)
+	var f *build.Failure
+	if !errors.As(err, &f) || f.Code != build.CodeBuilder || !strings.Contains(f.Msg, "maker is not a builder") {
+		t.Fatal(err)
+	}
+}
+
+type tooOld struct{}
+
+func (tooOld) For(_ context.Context, srv Server, _ ...string) (*Lease, error) {
+	return nil, &ServerError{Server: srv.Name, Err: ErrAgentTooOld}
+}
+
+// A build that the job's own limit stopped is not shown as cancelled by somebody.
+func TestABuildPastItsJobsLimitSaysSo(t *testing.T) {
+	b := newBuildRig(t)
+	b.createGit("web", m{"deploy": true})
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	b.fb.during = func() { cancel(jobs.ErrJobTimeout) }
+	b.fb.err = &build.Failure{Code: build.CodeCancelled, Msg: "the build was stopped"}
+	var id int64
+	if err := b.st.R.QueryRow(`SELECT job_id FROM builds`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	j, err := jobs.NewStore(b.st, nil).Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = b.e.Run(ctx, j)
+	var status, code, reason string
+	if err := b.st.R.QueryRow(`SELECT status, reason_code, reason FROM builds`).Scan(&status, &code, &reason); err != nil || status != "failed" || code != build.CodeTimeout || !strings.Contains(reason, "time limit") {
+		t.Fatalf("%s %s %q %v", status, code, reason, err)
+	}
+}
+
+// What a refusal says of an image names the server the app is on.
+func TestImageRefusalsNameTheAppsServer(t *testing.T) {
+	g := newRRig(t)
+	if _, err := g.st.W.Exec(`INSERT INTO servers(name, state, created_at, updated_at, info_json) VALUES ('box', 'pending', 'x', 'x', '{"arch":"arm64"}')`); err != nil {
+		t.Fatal(err)
+	}
+	rn := &run{r: &Runner{cfg: RunnerConfig{DB: g.st, Ops: g.ops, Tracker: g.routes, Now: time.Now}, server: RemoteServer("box")}, imageID: testImageID}
+	g.ops.arch = "mips64"
+	_, _, f := rn.judgeImage(context.Background())
+	if f == nil || f.code != CodeWrongArch || f.msg != "This image is for mips64; box is arm64. Deploy an image built for arm64." {
+		t.Fatalf("%+v", f)
+	}
+	g.ops.imagesGone.Store(true)
+	rn.snap = Snapshot{ImageRef: build.ImageHost + "/s1:b1", ImageID: testImageID}
+	if f := rn.pull(context.Background()); f == nil || f.code != "image_gone" || !strings.Contains(f.msg, "no longer on box") {
+		t.Fatalf("%+v", f)
+	}
+}
+
+// Whoever waits behind a build is told which one: a build behind any, a deploy behind one
+// of its own app.
+func TestAQueuedJobNamesTheBuildItWaitsFor(t *testing.T) {
+	ctx := context.Background()
+	b := newBuildRig(t)
+	b.createGit("web", m{"deploy": true})
+	b.createGit("api", m{"deploy": true})
+	get := func(name string) *BuildAhead {
+		return must[BuildGetOut](b.svcRig, "builds.get", m{"service": "p/" + name, "number": 1}).Ahead
+	}
+	if a := get("api"); a != nil {
+		t.Fatalf("nothing runs: %+v", a)
+	}
+	mustExec(t, b.st, `UPDATE jobs SET state = 'running' WHERE id = (SELECT job_id FROM builds WHERE service_id = (SELECT id FROM services WHERE name = 'web'))`)
+	if a := get("api"); a == nil || *a != (BuildAhead{Service: "p/web", Build: 1}) || get("web") != nil {
+		t.Fatalf("%+v", a)
+	}
+	var svc [2]int64
+	for i, name := range []string{"web", "api"} {
+		if err := b.st.R.QueryRow(`SELECT id FROM services WHERE name = ?`, name).Scan(&svc[i]); err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, b.st, `INSERT INTO jobs(kind, lock_key, payload_json, state, actor_kind, actor_id, actor_blob, enqueued_at, run_after, created_at, timeout_s, max_attempts)
+			SELECT 'deploy', 'service:' || ?, '{}', 'queued', actor_kind, actor_id, actor_blob, enqueued_at, run_after, created_at, 600, 1 FROM jobs LIMIT 1`, svc[i])
+		mustExec(t, b.st, `INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, job_id)
+			VALUES (?, 1, 'deploy', '{}', 'queued', 'user', 'u', '2026-01-01T00:00:00.000Z', last_insert_rowid())`, svc[i])
+	}
+	for i, want := range []bool{true, false} {
+		var id int64
+		if err := b.st.R.QueryRow(`SELECT id FROM deploys WHERE service_id = ?`, svc[i]).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if a, err := buildAhead(ctx, b.st.R, "deploys", id); err != nil || (a != nil) != want {
+			t.Errorf("deploy %d: %+v %v", i, a, err)
+		}
 	}
 }

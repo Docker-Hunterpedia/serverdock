@@ -260,8 +260,9 @@ export const JS_TRACKS = {
 	previewScreens: 15_200,
 	// Plan 0045: what a Compose file changes (previews, the approval dialog, the Compose page), measured +3.3 KB.
 	composeChanges: 3_400,
-	// The tracks of 45-C4 and 45-F were measured apart; in one build they take 0.5 KB more than their sum.
-	merged0045: 600
+	// The tracks of 45-C4 and 45-F were measured apart; in one build they take 0.5 KB more than their sum. Then the C4 reviews
+	// (where a build was made, the build a queued one waits for, a revoked builder): +0.5 KB (544.9 -> 545.4 KB).
+	merged0045: 1_100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

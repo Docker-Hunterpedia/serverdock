@@ -867,7 +867,7 @@ func (s *settling) queue(x service, want string) error {
 			ref = "pull-request"
 		}
 		_, after, err := s.p.Jobs.EnqueuePreviewBuildTx(s.ctx, s.tx, step, jobs.NewBuild{ServiceID: x.id, Ref: ref, Trigger: jobs.TriggerWebhook,
-			TimeoutS: set.TimeoutS + int(build.LoadMargin/time.Second) + 120})
+			TimeoutS: deploy.BuildJobTimeout(set)})
 		if err != nil {
 			return err
 		}

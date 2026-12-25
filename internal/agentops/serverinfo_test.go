@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -109,5 +110,15 @@ func TestServerInfoTellsABuildersLimits(t *testing.T) {
 	info, _, err = r.cl.ServerInfo(t.Context())
 	if err != nil || info.Builder == nil || *info.Builder != (agent.BuilderFacts{MemoryMB: 2048, CPUsMilli: 1500, CacheMB: 4096}) {
 		t.Fatalf("on: %+v %v", info.Builder, err)
+	}
+}
+
+// The processor of an image is what wrong_arch judges: the agent has to tell it.
+func TestImageInspectTellsTheProcessor(t *testing.T) {
+	r := newRig(t)
+	r.fd.images["x:1"] = `{"Id":"sha256:` + strings.Repeat("a", 64) + `","Architecture":"mips64"}`
+	info, err := r.cl.ImageInspect(t.Context(), "x:1", false)
+	if err != nil || info.Arch != "mips64" {
+		t.Fatalf("%+v %v", info, err)
 	}
 }
