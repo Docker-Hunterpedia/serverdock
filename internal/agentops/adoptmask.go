@@ -107,6 +107,11 @@ func (m masker) hits(s, flag string) []span {
 		if f[name] < 0 {
 			name = 4
 		}
+		// Inside something found already it is no name but a piece of the secret.
+		if in := func(x span) bool { return x.from < f[name+1] && f[name] < x.to }; slices.ContainsFunc(spans, in) {
+			guess(f[6], f[7], "")
+			continue
+		}
 		guess(f[6], f[7], s[f[name]:f[name+1]])
 	}
 	if flag != "" && !strings.HasPrefix(s, "--") {
