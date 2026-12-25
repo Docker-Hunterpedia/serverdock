@@ -1,4 +1,4 @@
-# 0044 — Logs for AI clients
+# 0046 — Logs for AI clients
 
 **Status:** accepted for [plan 0047](../plans/0047-terminal-explorer-push-and-ai-access.md), track D. **Date:** 2026-12-25. **Follows:** [ADR 0036](0036-approvals-config-files-and-restore-tests.md) point 3, which left log lines for a decision of their own with a switch per token. **Builds on:** [ADR 0006](0006-mcp-first-ai.md).
 

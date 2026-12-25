@@ -257,7 +257,7 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app, text string, win 
 			continue
 		}
 		got := aiRead(rc, c.label, stamped, &budget)
-		rc.Close()
+		_ = rc.Close()
 		if ctx.Err() != nil {
 			got.complete = false
 		}

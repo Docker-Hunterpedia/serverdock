@@ -43937,9 +43937,20 @@
             "description": "read scope only: an AI client with this token may ask for changes over MCP. Nothing is done before an admin approves it in the panel",
             "type": "boolean"
           },
+          "can_read_logs": {
+            "description": "read scope only, administrators only: an AI client with this token may read logs of the projects in log_projects over MCP. The lines leave this server",
+            "type": "boolean"
+          },
           "expires_in_days": {
             "description": "1 to 365; default 90",
             "type": "integer"
+          },
+          "log_projects": {
+            "description": "with can_read_logs: 1 to 20 project names; there is no way to name all",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "name": {
             "description": "what the token is for",
@@ -44023,6 +44034,13 @@
                     "string",
                     "null"
                   ]
+                },
+                "log_projects": {
+                  "description": "the projects whose logs an AI client with this token may read",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "name": {
                   "type": "string"

@@ -234,7 +234,7 @@ func (s *Store) LogProjects(ctx context.Context, tokenID int64) ([]string, error
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []string
 	for rows.Next() {
 		var name, userScope string

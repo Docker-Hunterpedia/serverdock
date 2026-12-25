@@ -134,7 +134,7 @@ func TestAISearchCutsAfterItRemoves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rc.Close()
+	_ = rc.Close()
 	if s := clean(strings.Repeat("y", MaxLogLine-5) + aiOwn); strings.Contains(s, aiOwn[:4]) {
 		t.Errorf("the panel cut before it removed: %q", s[len(s)-20:])
 	}

@@ -112,7 +112,7 @@ func TestLogReadsAreAuditedWithoutTheirText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var all []string
 	for rows.Next() {
 		var action, target, phase, args string
