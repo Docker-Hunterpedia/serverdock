@@ -64,15 +64,17 @@
 	async function update() {
 		const v = m?.update.latest ?? '';
 		// The restart cuts every open terminal (plan 0047): say how many. Not knowing does not stop the update.
-		const open = await runAction<{ terminals: { state: string }[] }>('terminal.list').then(
-			(o) => o.terminals.filter((t) => t.state !== 'ended').length,
-			() => 0
+		const list = await runAction<{ terminals: { state: string; kind: string }[] }>('terminal.list').then(
+			(o) => o.terminals.filter((t) => t.state !== 'ended'),
+			() => []
 		);
+		const open = list.length;
 		const ok = await confirmDialog?.ask({
 			title: `Update to ${v}?`,
 			lines: [
 				'Apps keep running. The proxy and this panel are away for a few seconds while ServerDock restarts, longer if its database is migrated.',
 				...(open ? [open === 1 ? '1 terminal is open: the update ends it.' : `${open} terminals are open: the update ends them.`] : []),
+				...(list.some((t) => t.kind === 'host') ? ['The shell on the server is open: what runs in it is cut off.'] : []),
 				'It first waits for running jobs (up to 10 minutes), verifies the signed release and checks the new program.',
 				'If the new version fails its trial, ServerDock puts the current version back by itself, and changes made during the trial are discarded.'
 			],

@@ -321,7 +321,7 @@ var shapes = []shape{
 	// {"name":"DB_PASSWORD","value":"x"}, also over two lines as in YAML.
 	{words: []string{"name"}, fold: true, span: keyValue, re: regexp.MustCompile(
 		`^((?i:name)` + assign + quote + `[A-Za-z0-9_.-]*(?i:pass|pwd|` + secretKeys + `)` + quote +
-			`\s*,?\s*` + quote + `(?i:value)` + assign + `)`)},
+			`\s*,?\s*` + quote + `(?i:value)` + assignWrap + `)`)},
 	// A key that ends in a word that names a secret, whatever stands before it.
 	{words: []string{"token", "passw", "passphrase", "secret", "api", "private", "encryption", "access", "account", "client"}, fold: true, span: keyValue,
 		re: regexp.MustCompile(`^((?i:` + secretKeys + `)` + assignWrap + `)`)},
@@ -491,7 +491,16 @@ func closesText(rest string) bool {
 	return rest[0] == ',' || len(rest) == 1 || strings.IndexByte(" ,)}]\r\n", rest[1]) >= 0
 }
 
-func keyValue(s string, i int, m []int) (int, int) { return valueAt(s, i+m[3]) }
+// reKeyLabel is a key that names a secret and nothing more, as "password:" asked twice.
+var reKeyLabel = regexp.MustCompile(`^(?i:[A-Za-z0-9_.-]*(?:pass|pwd|` + secretKeys + `)):$`)
+
+func keyValue(s string, i int, m []int) (int, int) {
+	from, to := valueAt(s, i+m[3])
+	if reKeyLabel.MatchString(s[from:to]) {
+		return from, from // the value follows the second label, which is tried next
+	}
+	return from, to
+}
 
 func lineEnd(s string, from int) int {
 	if j := strings.IndexAny(s[from:], "\r\n"); j >= 0 {
@@ -515,7 +524,15 @@ func headerValue(s string, i int, m []int) (int, int) {
 		}
 		return from, lineEnd(s, to)
 	}
-	return v, lineEnd(s, v)
+	to := lineEnd(s, v)
+	// "Authorization:", the scheme and the token on lines of their own: the token is the
+	// next line that holds something.
+	if w := strings.TrimRight(s[v:to], " \t"); strings.EqualFold(w, "bearer") || strings.EqualFold(w, "basic") || strings.EqualFold(w, "token") {
+		if rest := strings.TrimLeft(s[to:], " \t\r\n"); rest != "" {
+			to = lineEnd(s, len(s)-len(rest))
+		}
+	}
+	return v, to
 }
 
 func cookieValue(s string, i int, m []int) (int, int) {

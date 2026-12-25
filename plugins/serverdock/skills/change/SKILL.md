@@ -17,7 +17,7 @@ A change runs **only after a person approves it in the ServerDock panel**. You a
 
 ## Steps
 
-1. If `propose_change` is not there, this token may not ask. Say so. The person does it in the panel, or, under Settings > Security > API tokens, an administrator makes **one new token with both boxes ticked** ("Let this client read logs" and "May ask for changes"), which replaces this one; revoke the old one. Never two tokens for the same client.
+1. If `propose_change` is not there, this token may not ask. Say so. The person does it in the panel, or, under Settings > Security > API tokens, an administrator makes **one new token** with "May ask for changes" ticked, and "Let this client read logs" only if this client should also read logs; it replaces this one, so revoke the old one. Never two tokens for the same client.
 2. Find out what is true first, as `/serverdock:investigate` does, and agree with the person on what to ask for.
 3. `describe_change` without input lists what can be asked for. `describe_change {action}` shows the input of one action.
 4. `propose_change {action, input, reason}`. The reason is read by the person who decides: say what you saw and why this helps, in a few sentences. Do not copy log text into the reason; say that it comes from a log.

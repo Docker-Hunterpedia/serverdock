@@ -388,8 +388,9 @@ test('A terminal that ends leaves nothing behind, and a socket that never opens 
 test('The update dialog says how many terminals the update ends', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await mockAction(page, 'system.maintenance', { ...QUIET_MAINTENANCE, update: { ...QUIET_MAINTENANCE.update, newer: true, latest: 'v9.9.9', self_update: true } });
-	await mockAction(page, 'terminal.list', { terminals: [{ state: 'open' }, { state: 'waiting' }, { state: 'ended' }] });
+	await mockAction(page, 'terminal.list', { terminals: [{ state: 'open', kind: 'host' }, { state: 'waiting', kind: 'container' }, { state: 'ended', kind: 'container' }] });
 	await page.goto(`${server.baseURL}/settings/updates`);
 	await page.getByRole('button', { name: 'Update to v9.9.9' }).click();
 	await expect(page.getByRole('dialog')).toContainText('2 terminals are open: the update ends them.');
+	await expect(page.getByRole('dialog')).toContainText('The shell on the server is open: what runs in it is cut off.');
 });

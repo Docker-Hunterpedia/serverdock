@@ -145,3 +145,25 @@ func TestShapesAtOddPlaces(t *testing.T) {
 		t.Errorf("hostile text took %s", d)
 	}
 }
+
+// The spread-out forms: a secret that is not one of the known ones (security, 47-D A1).
+func TestSpreadOutForms(t *testing.T) {
+	r := NewRedactor(nil)
+	const v = "Zz9fakevalue"
+	for _, in := range []string{
+		"{\n  \"name\": \"DB_PASSWORD\",\n  \"value\":\n    \"" + v + "\"\n}",
+		"- name: API_TOKEN\n  value:\n    " + v,
+		"Authorization:\nBearer\n" + v,
+		"Authorization:\r\n  Basic \r\n\r\n  " + v,
+		"password:\npassword:\n" + v,
+		"DB_PASSWORD: password: " + v,
+	} {
+		got := r.Text(in)
+		if strings.Contains(got, v) || !strings.Contains(got, "[redacted]") {
+			t.Errorf("%q -> %q", in, got)
+		}
+		if again := r.Text(got); again != got {
+			t.Errorf("not stable: %q -> %q", got, again)
+		}
+	}
+}
