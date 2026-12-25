@@ -109,6 +109,7 @@ type moveSubject struct {
 	live           int64
 	snap           Snapshot
 	ref            string // the image reference the new server pulls
+	commit         string // set instead of ref: the recorded commit that is built again
 	volumes        int
 }
 
@@ -269,7 +270,23 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		}
 		switch {
 		case builtHere(s.snap.ImageRef):
-			block("moving an app that ServerDock built is not built yet")
+			// No image goes from one server to another: the recorded commit is built again.
+			var again bool
+			if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM builds WHERE service_id = ?1 AND commit_sha = ?2 AND status = 'succeeded' AND source = 'git')
+				AND EXISTS (SELECT 1 FROM git_sources WHERE service_id = ?1)`, app.id, s.snap.Commit).Scan(&again); err != nil {
+				return out, s, err
+			}
+			switch {
+			case !again || d.Builds == nil || s.snap.Commit == "":
+				wayOut := "Deploy it once from a Git repository or a registry, then move it."
+				if s.to == "" {
+					wayOut = "Run `serverdock up` there as a new app."
+				}
+				block("the running version has no registry digest and no commit that can be built again (it was uploaded or promoted). %s", wayOut)
+			default:
+				s.commit = s.snap.Commit
+				out.Image = fmt.Sprintf("%s gets a new build of commit %.7s. It can differ from the one that runs now, for example when a base image has changed since.", out.To, s.commit)
+			}
 		case digest.String == "":
 			block("the running version has no registry digest and no commit to build: deploy it once from a registry, then move it")
 		default:
@@ -303,6 +320,9 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 			out.From, out.To, in.holdMin(), out.From, out.From)
 	} else {
 		out.Outage = "The old app runs until the new one is healthy."
+	}
+	if s.commit != "" {
+		out.Outage = "First " + out.To + " gets a new build. The app keeps running meanwhile. " + out.Outage
 	}
 	if err := d.moveSiblings(ctx, q, &out, s); err != nil {
 		return out, s, err
@@ -444,6 +464,12 @@ func (d *svcDeps) judgeServers(ctx context.Context, out *MovePlanOut, s moveSubj
 			continue
 		}
 		if err := d.Gate.Check(ctx, RemoteServer(server), caps...); err != nil {
+			out.Blocks = append(out.Blocks, agent.CleanText(err.Error(), 300))
+		}
+	}
+	// A builder of the target's processor, and room for the image there.
+	if s.commit != "" {
+		if err := d.Builds.checkPlace(ctx, s.to); err != nil {
 			out.Blocks = append(out.Blocks, agent.CleanText(err.Error(), 300))
 		}
 	}

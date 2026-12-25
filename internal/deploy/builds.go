@@ -828,6 +828,7 @@ func (e *BuildEngine) cancel(ctx context.Context, d *svcDeps, in BuildRefIn) (Bu
 	if b.Status == "queued" {
 		out.Status = "cancelled"
 		e.cancelled(ctx, job.Int64)
+		d.settleCancelled(ctx, job.Int64)
 	}
 	return out, nil
 }

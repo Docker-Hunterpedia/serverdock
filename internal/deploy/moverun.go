@@ -28,12 +28,17 @@ const commandWait = 10 * time.Minute
 type MoveOut struct {
 	Move    int64  `json:"move"`
 	Service string `json:"service" doc:"the new app: follow its deploy like any other"`
-	Deploy  int    `json:"deploy"`
+	Deploy  int    `json:"deploy,omitempty"`
+	Build   int    `json:"build,omitempty" doc:"an app that is built again: the new app's build, whose end queues the deploy"`
 	Job     int64  `json:"job"`
 }
 
-// moveQueue is the scheduler's data deploy inside a transaction.
+// nextMove is the BuildNext kind of a move's build.
+const nextMove = "move"
+
+// moveQueue is the scheduler's data deploy and build inside a transaction.
 type moveQueue interface {
+	EnqueueBuildTx(ctx context.Context, tx *sql.Tx, n jobs.NewBuild) (jobs.BuildEnqueued, error)
 	EnqueueDataDeployTx(ctx context.Context, tx *sql.Tx, n jobs.NewDataDeploy) (jobs.Enqueued, error)
 	Notify()
 }
@@ -121,6 +126,10 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 	if out.Move, err = res.LastInsertId(); err != nil {
 		return err
 	}
+	out.Service = ref
+	if s.commit != "" {
+		return d.queueMoveBuild(ctx, tx, c, queue, id, s.commit, out)
+	}
 	r, err := d.load(ctx, tx, ref)
 	if err != nil {
 		return err
@@ -140,21 +149,127 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 		return err
 	}
 	q, err := queue.EnqueueDataDeployTx(ctx, tx, jobs.NewDataDeploy{ServiceID: id, Snapshot: raw, Actor: jobs.ActorOf(c.Actor), Confirm: in.Service,
-		Bind: func(ctx context.Context, tx *sql.Tx, q jobs.Enqueued) error {
-			if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET job_id = ?, deploy_id = ? WHERE id = ?`, q.JobID, q.DeployID, out.Move); err != nil {
-				return err
-			}
-			// The new volumes are recorded as being filled before anything makes them.
-			_, err := tx.ExecContext(ctx, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, job_id, created_at, since)
-				SELECT service_id, name, '', 'filling', 'move', target, ?, ?, ? FROM service_volumes WHERE service_id = ? AND kind = 'volume' AND detached_at IS NULL`,
-				q.JobID, now, now, id)
-			return err
-		}})
+		Bind: d.bindMove(out.Move, id)})
 	if err != nil {
 		return err
 	}
-	out.Service, out.Deploy, out.Job = ref, q.Number, q.JobID
+	out.Deploy, out.Job = q.Number, q.JobID
 	return nil
+}
+
+// bindMove records, with the move's deploy, which job and version are its own, and the new
+// volumes as being filled before anything makes them.
+func (d *svcDeps) bindMove(move, service int64) func(context.Context, *sql.Tx, jobs.Enqueued) error {
+	return func(ctx context.Context, tx *sql.Tx, q jobs.Enqueued) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET job_id = ?, deploy_id = ? WHERE id = ?`, q.JobID, q.DeployID, move); err != nil {
+			return err
+		}
+		now := d.stamp()
+		_, err := tx.ExecContext(ctx, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, job_id, created_at, since)
+			SELECT service_id, name, '', 'filling', 'move', target, ?, ?, ? FROM service_volumes WHERE service_id = ? AND kind = 'volume' AND detached_at IS NULL`,
+			q.JobID, now, now, service)
+		return err
+	}
+}
+
+// queueMoveBuild queues the new app's ordinary build of the old app's recorded commit (0045's
+// rule picks the place). Its end queues the move's deploy (moveBuilt), so job_id names the
+// build first and the deploy then.
+func (d *svcDeps) queueMoveBuild(ctx context.Context, tx *sql.Tx, c actions.Call, queue moveQueue, app int64, commit string, out *MoveOut) error {
+	n, err := recordedBuild(ctx, tx, c, app, commit, jobs.BuildNext{Kind: nextMove, ID: out.Move})
+	if err != nil {
+		return err
+	}
+	b, err := queue.EnqueueBuildTx(ctx, tx, n)
+	if err != nil {
+		return err
+	}
+	out.Build, out.Job = b.Number, b.JobID
+	_, err = tx.ExecContext(ctx, `UPDATE app_moves SET job_id = ? WHERE id = ?`, b.JobID, out.Move)
+	return err
+}
+
+// moveBuilt is the FollowUp of a move's build: in the transaction that ends the good build it
+// queues the move's deploy. The build still holds the new app's lock, so no moment has
+// neither job, and the image is named by a queued version before the build lets go of it.
+func (d *svcDeps) moveBuilt(ctx context.Context, tx *sql.Tx, next jobs.BuildNext, built Built) error {
+	queue, ok := d.Jobs.(moveQueue)
+	if !ok {
+		return errors.New("moving apps is not available on this server")
+	}
+	var ref, from string
+	var job int64
+	err := tx.QueryRowContext(ctx, `SELECT to_ref, from_ref, job_id FROM app_moves WHERE id = ? AND to_service_id = ? AND state = 'preparing' AND job_id IS NOT NULL`,
+		next.ID, built.Service).Scan(&ref, &from, &job)
+	if errors.Is(err, sql.ErrNoRows) {
+		return actions.Conflict("the move this build belongs to is not open any more")
+	}
+	if err != nil {
+		return err
+	}
+	of, err := jobs.NewStore(d.DB, nil).Get(ctx, job)
+	if err != nil {
+		return err
+	}
+	r, err := d.load(ctx, tx, ref)
+	if err != nil {
+		return err
+	}
+	f, err := loadFrozen(ctx, tx, built.Service)
+	if err != nil {
+		return err
+	}
+	if err := f.refuseLost(); err != nil {
+		return err
+	}
+	snap := d.snapshotOf(r, built.Tag, f)
+	snap.ImageID, snap.Commit, snap.Move = built.ImageID, built.Commit, next.ID
+	// As an ordinary deploy of a build takes its serverdock.toml and folder (queueBuilt).
+	if built.Config != 0 && f.configOn(false) {
+		if err := d.applyFile(ctx, built.Service, built.Config, &snap, f, false); err != nil {
+			return err
+		}
+	}
+	if built.Folder != "" && snap.Static != nil {
+		snap.Static = &StaticSpec{Dir: built.Folder, SPA: snap.Static.SPA}
+	}
+	if err := snap.Validate(); err != nil {
+		return actions.InvalidInput("%v", err)
+	}
+	raw, err := snap.Marshal()
+	if err != nil {
+		return err
+	}
+	if err := portNeeded(ctx, tx, built.Service, snap); err != nil {
+		return err
+	}
+	if err := checkFileRow(ctx, tx, built.Service, snap); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ?`, built.Tag, d.stamp(), built.Service); err != nil {
+		return err
+	}
+	bind := d.bindMove(next.ID, built.Service)
+	_, err = queue.EnqueueDataDeployTx(ctx, tx, jobs.NewDataDeploy{ServiceID: built.Service, Snapshot: raw, Actor: of.Actor, Confirm: from, AfterBuild: job,
+		Bind: func(ctx context.Context, tx *sql.Tx, q jobs.Enqueued) error {
+			if _, err := tx.ExecContext(ctx, `UPDATE builds SET deploy_id = ? WHERE job_id = ?`, q.DeployID, job); err != nil {
+				return err
+			}
+			return bind(ctx, tx, q)
+		}})
+	return err
+}
+
+// settleCancelled ends the move of a queued job that was cancelled: it never runs, so the
+// end of a job settles nothing.
+func (d *svcDeps) settleCancelled(ctx context.Context, job int64) {
+	del, ok := d.Jobs.(MoveDeleter)
+	if !ok {
+		return
+	}
+	if err := SettleMoves(context.WithoutCancel(ctx), d.DB, del, job, time.Now()); err != nil && d.Log != nil {
+		d.Log.Warn("a cancelled move could not be settled", "job", job, "err", agent.CleanText(err.Error(), 200))
+	}
 }
 
 // copyApp makes the new app: the settings, variables, files, volumes (empty), redirects,

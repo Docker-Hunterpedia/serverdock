@@ -311,3 +311,19 @@ func TestSettleMovesEndsACutMove(t *testing.T) {
 		t.Fatal(err, active)
 	}
 }
+
+// A move whose queued deploy is cancelled has failed at once: its job never runs, so no job's
+// end would settle it.
+func TestCancelOfAQueuedMoveDeployEndsTheMove(t *testing.T) {
+	m := newMoveRig(t)
+	if _, err := m.move(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.reg.Invoke(context.Background(), adminActor(), "deploys.cancel", []byte(`{"service":"p-2/web","number":1}`), actions.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	if err := m.st.R.QueryRow(`SELECT state FROM app_moves`).Scan(&state); err != nil || state != "failed" {
+		t.Fatal(state, err)
+	}
+}

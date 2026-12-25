@@ -233,6 +233,12 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 // registerMoveActions adds moves.plan, list and move. Cancel is deploys.cancel on the new app
 // for now; copy and go back are not built yet.
 func registerMoveActions(r *actions.Registry, d *svcDeps) {
+	if e := d.Builds; e != nil {
+		if e.FollowUps == nil {
+			e.FollowUps = map[string]FollowUp{}
+		}
+		e.FollowUps[nextMove] = d.moveBuilt
+	}
 	actions.Register(r, actions.Def[MoveIn, MovePlanOut]{
 		Name: "moves.plan", Summary: "What moving an app to another server would do and what blocks it. It changes nothing.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, Target: func(in MoveIn) string { return in.Service },
