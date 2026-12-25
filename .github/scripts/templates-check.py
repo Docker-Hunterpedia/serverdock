@@ -11,7 +11,7 @@ A template whose images are not locked is not in the binary; here it is tried wi
 digests its tags have now. templates-serverdock.py tries the ones in the binary through
 ServerDock itself. Standard library only.
 """
-import hashlib, json, os, pathlib, secrets, subprocess, sys, time, tomllib, urllib.error, urllib.request
+import hashlib, json, os, pathlib, re, secrets, subprocess, sys, time, tomllib, urllib.error, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2] / "templates"
 
@@ -20,10 +20,15 @@ class Failed(Exception):
     pass
 
 
+def quiet(text):
+    """The end of an error's text, without the query of a signed download address."""
+    return re.sub(r"[?]\S+", "?...", text.strip())[-600:]
+
+
 def run(*args, env=None):
     done = subprocess.run(args, capture_output=True, text=True, env=env)
     if done.returncode:
-        raise Failed(f"{' '.join(args[:2])}: {done.stderr.strip()[-600:]}")
+        raise Failed(f"{' '.join(args[:2])}: {quiet(done.stderr)}")
     return done.stdout
 
 
@@ -117,6 +122,8 @@ def try_version(folder, meta, images, older):
     label = f"{name} {'older' if older else 'current'}"
     try:
         for image in sorted(s["image"] for s in config["services"].values()):
+            if image not in images:
+                raise Failed(f"{image}: no digest, so it was not tried")
             run("docker", "pull", "-q", f"{image}@{images[image]}")
             run("docker", "tag", f"{image}@{images[image]}", image)
         run(*compose, "up", "-d", "--wait", "--wait-timeout", "300", env=env)
