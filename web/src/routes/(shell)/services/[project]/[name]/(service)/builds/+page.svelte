@@ -80,6 +80,14 @@
 	// A database has its own image, and a static site is built here.
 	const ciOffered = $derived(isAdmin() && !svc.database && !svc.static);
 
+	// The builders chosen for the whole panel; which one applies depends on the app's server's processor.
+	let builders: { server_amd64: string; server_arm64: string } | undefined = $state();
+	const runsOn = $derived.by(() => {
+		if (!builders) return 'Status unknown';
+		const chosen = (['amd64', 'arm64'] as const).filter((a) => builders![`server_${a}`]).map((a) => `${builders![`server_${a}`]} for ${a}`);
+		return chosen.length ? `${chosen.join(', ')}; otherwise this server` : 'This server';
+	});
+
 	async function loadHook() {
 		if (!ciOffered || !can('image_hooks.get')) return;
 		const ref = ctx.ref;
@@ -130,6 +138,13 @@
 			if (msg !== undefined && ctx.ref === ref) buildsError = msg;
 		}
 	}
+	async function loadBuilders() {
+		try {
+			builders = await runAction<{ server_amd64: string; server_arm64: string }>('builds.settings_get');
+		} catch {
+			builders = undefined; // said as unknown
+		}
+	}
 	async function loadChoices() {
 		// What the form offers: a convenience. Without them the form still opens and the server checks.
 		if (!can('services.set_git_source')) return;
@@ -153,6 +168,7 @@
 		void loadHook();
 		void loadBuilds();
 		void loadChoices();
+		void loadBuilders();
 		return () => {
 			ctx.extraRefresh = undefined;
 			setStepUpHandler(undefined);
@@ -317,6 +333,8 @@
 				<dt>Dockerfile</dt>
 				<dd><code>{git.dockerfile}</code>{#if mark(config, 'build.dockerfile')}<br />{mark(config, 'build.dockerfile')}{/if}</dd>
 			{/if}
+			<dt>Builds run on</dt>
+			<dd data-testid="builds-run-on">{runsOn} (<a href="/settings/builds">Settings, Builds</a>)</dd>
 			<dt>Context</dt>
 			<dd>{git.context_dir ? git.context_dir : 'The repository root'}</dd>
 			<dt>Access</dt>
@@ -442,9 +460,13 @@
 							<dt>Commit</dt>
 							<dd>{#if b.commit}<code>{b.commit}</code>{:else}<span aria-hidden="true">◌</span> Not fetched{/if}</dd>
 						{/if}
-						{#if b.builder}
+						<!-- The builder's name is recorded before it answers: only a good build was built there for certain. -->
+						{#if b.status === 'succeeded'}
 							<dt>Built on</dt>
-							<dd>{b.builder} (builder server)</dd>
+							<dd data-testid="built-on">{b.builder ? `${b.builder} (builder server)` : 'This server'}</dd>
+						{:else if b.builder}
+							<dt>Sent to</dt>
+							<dd data-testid="built-on">{b.builder} (builder server)</dd>
 						{/if}
 						<dt>Started</dt>
 						<dd>{b.started_at ? absolute(b.started_at) : 'Not started'}</dd>

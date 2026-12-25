@@ -403,7 +403,9 @@
 					<dd>{s.arch ? s.arch : unknown('not read from it yet')}</dd>
 					<dt>Builder</dt>
 					<dd data-testid="server-builder">
-						{#if s.builder}
+						{#if s.builder && !s.connected}
+							On when last read. It is not connected, so a build for it fails.
+						{:else if s.builder}
 							On: {s.builder.memory_mb} MB of memory, {cpusText(s.builder.cpus_milli)} CPUs, {s.builder.cache_mb} MB of build cache
 						{:else if !s.caps?.length}{unknown('not read from it yet')}
 						{:else if !s.caps.includes('image/1')}Off: its agent is too old to be a builder. Upgrade it.
