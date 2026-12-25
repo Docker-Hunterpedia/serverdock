@@ -50,6 +50,10 @@ var heldRules = map[string]heldRef{
 
 	"services.promote": heldNone, // "from" and "to" are services
 
+	// Previews (plan 0045): previews copy a project, so they are not set up on a held one.
+	// An event and a new hook secret change no service (settle asks before it copies).
+	"previews.settings_set": heldProject, "previews.hook_reset": heldNone, "previews.event": heldNone,
+
 	// The server, the panel, accounts and settings: no app.
 	"access.confirm": heldNone, "access.disable": heldNone, "access.set": heldNone, "access.set_hooks": heldNone,
 	"acme.set": heldNone, "attention.dismiss": heldNone,

@@ -1008,8 +1008,18 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved})
 	deploy.RegisterPreviewGuard(reg, st) // plan 0045: previews and the servers of forks
-	// Previews (plan 0045): 45-A's event and 45-B's hooks call its Settle.
-	_ = &previews.Previews{DB: st, Jobs: sched, CreateEnvironment: createEnv, Log: log}
+	// Previews (plan 0045): their event and the preview hooks call Settle.
+	previewRows := &previews.Previews{DB: st, Jobs: sched, CreateEnvironment: createEnv, Log: log}
+	previews.Register(reg, previews.Deps{DB: st, Box: box, Log: log, Settle: previewRows.Settle,
+		Installation: builds.github.InstallationFor,
+		PanelDockerID: func(ctx context.Context) (string, error) {
+			f, err := docker.Facts(ctx)
+			return f.ID, err
+		},
+		HostMemory: func() int64 {
+			n, _ := memTotal()
+			return int64(n)
+		}})
 	// Templates and adoption (plan 0044): their actions.
 	templateDeployed := templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS,
 		Password: opsClient.AppPassword})
