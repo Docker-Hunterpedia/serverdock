@@ -62,6 +62,13 @@ func TestWhatCanBeRegistered(t *testing.T) {
 		}, "entrypoint"},
 		"a user":    {func(s *deploy.ServiceOut, _ *[]deploy.EnvVarOut) { s.Run = &deploy.RunOptions{User: "0"} }, "entrypoint"},
 		"a command": {func(s *deploy.ServiceOut, _ *[]deploy.EnvVarOut) { s.Command = []string{"postgres"} }, "own command"},
+		"a working directory": {func(s *deploy.ServiceOut, _ *[]deploy.EnvVarOut) {
+			s.Run = &deploy.RunOptions{WorkingDir: "/tmp"}
+		}, "entrypoint"},
+		"a read-only volume": {func(s *deploy.ServiceOut, _ *[]deploy.EnvVarOut) { s.Volumes[0].ReadOnly = true }, "named volume"},
+		"a mount beside": {func(s *deploy.ServiceOut, _ *[]deploy.EnvVarOut) {
+			s.Volumes = append(s.Volumes, deploy.VolumeOut{Kind: "bind", Path: "/srv/x", Target: "/docker-entrypoint-initdb.d"})
+		}, "nothing else"},
 		"no volume": {func(s *deploy.ServiceOut, _ *[]deploy.EnvVarOut) { s.Volumes = nil }, "named volume"},
 		"a folder":  {func(s *deploy.ServiceOut, _ *[]deploy.EnvVarOut) { s.Volumes[0].Kind = "bind" }, "named volume"},
 		"a mount inside": {func(s *deploy.ServiceOut, _ *[]deploy.EnvVarOut) {

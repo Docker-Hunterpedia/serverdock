@@ -103,6 +103,8 @@ func judge(s deploy.ServiceOut, env []deploy.EnvVarOut) (RegisterOut, error) {
 	data := 0
 	for _, m := range s.Volumes {
 		switch {
+		case m.Target != v.DataDir && !strings.HasPrefix(m.Target, v.DataDir+"/"):
+			return out, refuse("%s mounts %s beside its data: a database has its data volume and nothing else", s.Service, m.Target)
 		case m.Target == v.DataDir && m.Kind == policy.MountVolume && !m.ReadOnly:
 			data++
 		case m.Target == v.DataDir || strings.HasPrefix(m.Target, v.DataDir+"/"):
@@ -171,6 +173,11 @@ func (d Deps) register(ctx context.Context, c actions.Call, in RegisterIn) (Regi
 	if s.Database {
 		return RegisterOut{}, refuse("%s is a database already", in.Service)
 	}
+	// What is judged is what is recorded: nothing of it may change in between.
+	before, err := judged(ctx, d.DB.R, project, name)
+	if err != nil {
+		return RegisterOut{}, err
+	}
 	res, err = d.call(ctx, c, "services.env_get", map[string]any{"service": in.Service})
 	if err != nil {
 		return RegisterOut{}, err
@@ -203,6 +210,27 @@ func (d Deps) register(ctx context.Context, c actions.Call, in RegisterIn) (Regi
 		case forwards > 0:
 			return refuse("%s has an open port: close it first", in.Service)
 		}
+		now, err := judged(ctx, tx, project, name)
+		if err != nil {
+			return err
+		}
+		switch {
+		case now != before:
+			return refuse("the service changed while it was being checked: try again")
+		case now.files:
+			// These engines have no settings files of ServerDock's own, and one of the app's
+			// could open the database to anyone.
+			return refuse("%s has its own config files, saved or running, which could open the database: remove them and deploy first", in.Service)
+		}
+		// A deploy that waits or runs goes live after the record: it must be this version.
+		if err := queuedImages(ctx, tx, id, func(ref string) error {
+			if e, v, ok := engineOf(ref); !ok || e != out.Engine || v.Version != out.Version {
+				return refuse("%s is being deployed with another version than its settings say: try again when that has finished", in.Service)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 		// What runs is what holds the data: its version must be the one that is recorded.
 		var live sql.NullString
 		if err := tx.QueryRowContext(ctx, `SELECT d.snapshot_json FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, id).Scan(&live); err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -226,4 +254,46 @@ func (d Deps) register(ctx context.Context, c actions.Call, in RegisterIn) (Regi
 	}
 	out.Notice = "Recorded as a database. Set a backup schedule on its page."
 	return out, nil
+}
+
+// facts are the settings of a service that decide whether it may be a database, as they are
+// stored.
+type facts struct {
+	image, command, run, processes, mounts string
+	publicPort, replicas, env, file        int64
+	files                                  bool
+}
+
+func judged(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, project, name string) (facts, error) {
+	var f facts
+	err := q.QueryRowContext(ctx, `SELECT s.image_ref, ifnull(s.command_json, ''), ifnull(s.run_json, ''), ifnull(s.processes_json, ''),
+		ifnull((SELECT group_concat(kind || ' ' || target || ' ' || read_only, char(10)) FROM (SELECT * FROM service_volumes WHERE service_id = s.id AND detached_at IS NULL ORDER BY target)), ''),
+		ifnull(s.public_port, 0), ifnull(s.replicas, 1), ifnull(s.env_version_id, 0), ifnull(s.file_version_id, 0),
+		EXISTS(SELECT 1 FROM service_file_versions v WHERE v.id = s.file_version_id AND json_array_length(v.paths_json) > 0)
+			OR EXISTS(SELECT 1 FROM deploys d JOIN service_file_versions v ON v.id = json_extract(d.snapshot_json, '$.file_version_id')
+				WHERE d.id = s.active_deploy_id AND json_array_length(v.paths_json) > 0)
+		FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).
+		Scan(&f.image, &f.command, &f.run, &f.processes, &f.mounts, &f.publicPort, &f.replicas, &f.env, &f.file, &f.files)
+	return f, err
+}
+
+// queuedImages calls f with the image of every deploy of a service that waits or runs.
+func queuedImages(ctx context.Context, tx *sql.Tx, service int64, f func(ref string) error) error {
+	rows, err := tx.QueryContext(ctx, `SELECT ifnull(json_extract(snapshot_json, '$.image_ref'), '') FROM deploys WHERE service_id = ? AND status IN ('queued', 'running')`, service)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return err
+		}
+		if err := f(ref); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }

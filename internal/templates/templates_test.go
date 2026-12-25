@@ -815,3 +815,95 @@ func TestAHalfAppliedUpdateKeepsTheOldVersion(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// databases.register judges again, in its transaction, what it judged: nothing that changed
+// in between, is open, or runs something else is recorded.
+func TestRegisterJudgesWhatIsThere(t *testing.T) {
+	const db = "p/db"
+	make := func(t *testing.T) *rig {
+		g := newRig(t)
+		g.session()
+		g.must("services.create", m{"project": "p", "name": "db", "image_ref": "postgres:17.6-alpine", "container_port": 5432,
+			"env": []m{{"name": "POSTGRES_PASSWORD", "value": login, "secret": true}}})
+		g.exec(`INSERT INTO service_volumes(service_id, kind, name, target, created_at) SELECT id, 'volume', 'data', '/var/lib/postgresql/data', 'now' FROM services`)
+		return g
+	}
+	t.Run("as it is", func(t *testing.T) {
+		make(t).must("databases.register", m{"service": db})
+	})
+	for name, c := range map[string]struct{ sql, want string }{
+		"an open port": {`INSERT INTO port_forwards(service_id, proto, public_port, container_port, mode, public, created_at, updated_at) SELECT id, 'tcp', 15432, 5432, 'plain', 1, 1, 1 FROM services`, "open port"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := make(t)
+			g.exec(c.sql)
+			g.refused("databases.register", m{"service": db}, c.want)
+		})
+	}
+	t.Run("a domain", func(t *testing.T) {
+		g := make(t)
+		g.must("domains.add", m{"service": db, "name": "db.example.com"})
+		g.refused("databases.register", m{"service": db}, "has a domain")
+	})
+	t.Run("another server", func(t *testing.T) {
+		g := make(t)
+		g.exec(`INSERT INTO servers(name, state, created_at, updated_at) VALUES ('far', 'pending', 'now', 'now')`)
+		g.exec(`DROP TRIGGER projects_server_fixed`)
+		g.exec(`UPDATE projects SET server_name = 'far'`)
+		g.refused("databases.register", m{"service": db}, "this server only")
+	})
+	t.Run("another version runs", func(t *testing.T) {
+		g := make(t)
+		g.exec(`DROP TRIGGER deploys_snapshot_immutable`)
+		g.ran("p")
+		g.exec(`UPDATE deploys SET snapshot_json = json_set(snapshot_json, '$.image_ref', 'postgres:18.1-alpine')`)
+		g.refused("databases.register", m{"service": db}, "runs another version")
+	})
+	t.Run("another version waits", func(t *testing.T) {
+		g := make(t)
+		g.exec(`DROP TRIGGER deploys_snapshot_immutable`)
+		g.must("services.deploy", m{"service": db})
+		g.exec(`UPDATE deploys SET snapshot_json = json_set(snapshot_json, '$.image_ref', 'postgres:18.1-alpine')`)
+		g.refused("databases.register", m{"service": db}, "being deployed with another version")
+	})
+	for name, change := range map[string]string{
+		"the image":  `UPDATE services SET image_ref = 'postgres:17.5-alpine'`,
+		"a port":     `UPDATE services SET public_port = 15432`,
+		"the copies": `UPDATE services SET replicas = 2`,
+	} {
+		t.Run(name+" changes meanwhile", func(t *testing.T) {
+			g := make(t)
+			// A registry that passes the two reads on, and makes the change between the look
+			// and the record.
+			al, err := audit.New(g.st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			proxy := actions.New(al, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			actions.Register(proxy, actions.Def[deploy.ServiceRefIn, deploy.ServiceOut]{
+				Name: "services.get", Summary: "x", Risk: actions.RiskRead, Scope: actions.ScopeRead,
+				Execute: func(_ context.Context, _ actions.Call, in deploy.ServiceRefIn) (deploy.ServiceOut, error) {
+					return g.must("services.get", in).(deploy.ServiceOut), nil
+				},
+			})
+			actions.Register(proxy, actions.Def[deploy.ServiceRefIn, deploy.EnvGetOut]{
+				Name: "services.env_get", Summary: "x", Risk: actions.RiskRead, Scope: actions.ScopeRead,
+				Execute: func(_ context.Context, _ actions.Call, in deploy.ServiceRefIn) (deploy.EnvGetOut, error) {
+					out := g.must("services.env_get", in).(deploy.EnvGetOut)
+					g.exec(change)
+					return out, nil
+				},
+			})
+			databases.RegisterRegistration(proxy, databases.Deps{DB: g.st, Registry: proxy})
+			_, err = proxy.Invoke(context.Background(), admin(), "databases.register", []byte(`{"service":"p/db"}`), actions.Options{})
+			if err == nil || !strings.Contains(err.Error(), "changed while it was being checked") {
+				t.Error(err)
+			}
+		})
+	}
+	t.Run("its own config file", func(t *testing.T) {
+		g := make(t)
+		g.must("services.files_set", m{"service": db, "base_version": 0, "files": []m{{"path": "/etc/postgresql/open.conf", "content": "x"}}})
+		g.refused("databases.register", m{"service": db}, "config files")
+	})
+}
