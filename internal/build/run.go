@@ -147,7 +147,7 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	rawR, rawW := io.Pipe()
 	relayed := make(chan error, 1)
 	go func() {
-		err := relayImage(pw, rawR, req.Tag)
+		err := relayImage(lctx, pw, rawR, req.Tag)
 		if err != nil {
 			pw.CloseWithError(err)
 			rawR.CloseWithError(err)
@@ -199,8 +199,8 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	if rerr != nil {
 		return Result{}, &Failure{Code: CodeLoad, Msg: "the build's image archive was refused: " + agent.CleanText(rerr.Error(), 200)}
 	}
-	if lr.err == nil && !loadedNamesOK(lr.names, req.Tag) {
-		return Result{}, &Failure{Code: CodeLoad, Msg: "Docker loaded an image name other than this build's"}
+	if lr.err == nil && !loadedOK(lr.names, req.Tag) {
+		return Result{}, &Failure{Code: CodeLoad, Msg: "Docker did not load exactly this build's image"}
 	}
 	if lr.err != nil {
 		if ctx.Err() != nil {
