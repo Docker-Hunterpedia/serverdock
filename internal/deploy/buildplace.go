@@ -3,6 +3,8 @@ package deploy
 import (
 	"context"
 	"errors"
+	"io"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
@@ -50,5 +52,31 @@ func (e *BuildEngine) runOn(ctx context.Context, builder Server, req build.Reque
 		return build.Result{}, &build.Failure{Code: build.CodeBuilder, Msg: err.Error()}
 	}
 	defer lease.Release()
-	return lease.Ops.RunBuild(ctx, req, log, onStage)
+	// The builder is told the limit and is not trusted to keep it: a builder that only shows
+	// signs of life must not hold the build's slot. The limit ends with the first byte of the
+	// image, from where the sending's own limits hold.
+	limit := e.builderLimit
+	if limit <= 0 {
+		limit = time.Duration(req.TimeoutS)*time.Second + builderMargin
+	}
+	bctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	timer := time.AfterFunc(limit, func() { cancel(errBuilderLate) })
+	defer timer.Stop()
+	sink := req.Sink
+	req.Sink = func(ctx context.Context, src io.Reader) (string, error) {
+		timer.Stop()
+		return sink(ctx, src)
+	}
+	res, err := lease.Ops.RunBuild(bctx, req, log, onStage)
+	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(bctx), errBuilderLate) {
+		return build.Result{}, &build.Failure{Code: build.CodeTimeout, Msg: errBuilderLate.Error()}
+	}
+	return res, err
 }
+
+// builderMargin is what a builder has on top of the build's time limit, for the fetch and for
+// starting BuildKit.
+const builderMargin = 5 * time.Minute
+
+var errBuilderLate = errors.New("the builder server did not finish within the build's time limit")

@@ -200,7 +200,7 @@ func (c *Client) RunBuild(ctx context.Context, req build.Request, log *build.Log
 		a.Read = step.Path
 		data, found, _, err := c.buildStream(ctx, a, log, onStage, nil)
 		if err != nil {
-			return build.Result{}, remoteFailure(ctx, err)
+			return build.Result{}, remoteFailure(ctx, log, err)
 		}
 		if req.Commit == "" {
 			// The build that follows is pinned to the commit the file was read at.
@@ -224,7 +224,7 @@ func (c *Client) RunBuild(ctx context.Context, req build.Request, log *build.Log
 	}
 	_, _, id, err := c.buildStream(ctx, a, log, onStage, req.Sink)
 	if err != nil {
-		return build.Result{}, remoteFailure(ctx, err)
+		return build.Result{}, remoteFailure(ctx, log, err)
 	}
 	commit := req.Commit
 	if commit == "" {
@@ -233,8 +233,10 @@ func (c *Client) RunBuild(ctx context.Context, req build.Request, log *build.Log
 	return build.Result{Tag: req.Tag, ImageID: id, Commit: commit}, nil
 }
 
+const msgWithheld = "the build failed; what the builder said is not kept, because a build secret cannot be blanked"
+
 // remoteFailure words an error of build_run or of the delivery.
-func remoteFailure(ctx context.Context, err error) error {
+func remoteFailure(ctx context.Context, log *build.LogBuffer, err error) error {
 	var bf *build.Failure
 	var oe *agent.OpError
 	switch {
@@ -242,6 +244,8 @@ func remoteFailure(ctx context.Context, err error) error {
 		return &build.Failure{Code: build.CodeCancelled, Msg: "the build was stopped"}
 	case errors.As(err, &bf):
 		return bf
+	case log.Withheld():
+		return &build.Failure{Code: build.CodeBuilder, Msg: msgWithheld}
 	case errors.As(err, &oe):
 		return &build.Failure{Code: build.CodeBuilder, Msg: "the builder refused or ended the build: " + agent.CleanText(oe.Msg, 300)}
 	}
@@ -340,6 +344,9 @@ func (c *Client) buildStream(ctx context.Context, a build.RemoteArgs, log *build
 					return bad(agent.OpBuildRun, "failure")
 				}
 				failed = &build.Failure{Code: f.Code, Msg: log.Redact(agent.CleanText(f.Msg, 800)), Left: log.Redact(agent.CleanText(f.Left, 400))}
+				if log.Withheld() {
+					failed.Msg, failed.Left = msgWithheld, ""
+				}
 			case kind == frameArchive && sink != nil:
 				if delivered == nil {
 					delivered = make(chan delivery, 1)

@@ -85,7 +85,8 @@ type BuildEngine struct {
 	svc  *svcDeps
 	live sync.Map // build id -> *build.LogBuffer, while it runs
 
-	sendSilence time.Duration // tests; 0: the default
+	sendSilence  time.Duration // tests; 0: the default
+	builderLimit time.Duration // tests; 0: the build's time limit and builderMargin
 
 	lateMu sync.Mutex
 	late   map[string]time.Time // server name: no image goes there before this

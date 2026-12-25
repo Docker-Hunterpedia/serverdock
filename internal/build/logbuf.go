@@ -146,6 +146,14 @@ func (b *LogBuffer) AddSecrets(secrets []string) (kept bool) {
 	return !b.withheld
 }
 
+// Withheld reports that the build's own output is not kept (a secret cannot be blanked), so
+// nothing another machine says of the build may be kept either.
+func (b *LogBuffer) Withheld() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.withheld
+}
+
 // Write implements io.Writer. It never fails.
 func (b *LogBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()

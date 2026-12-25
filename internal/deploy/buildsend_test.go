@@ -784,3 +784,62 @@ func TestAnAppForSentFoldersOnAnotherServer(t *testing.T) {
 		t.Fatalf("%d %v", s, err)
 	}
 }
+
+// A builder that only shows signs of life is given up when the build's time limit has passed;
+// and where a secret cannot be blanked, a builder's reason is not kept.
+func TestABuilderThatDoesNotKeepTheLimit(t *testing.T) {
+	builder := func(frames ...string) *sendTarget {
+		lt := newSendTarget(t, t.TempDir(), func(ops map[string]agent.Handler) {
+			ops[agent.OpBuildRun] = func(ctx context.Context, _ json.RawMessage, out *agent.Out) (any, error) {
+				w, release, err := out.Data(ctx)
+				if err != nil {
+					return nil, err
+				}
+				defer release()
+				fw := agentops.NewFrameWriter(w)
+				for _, f := range frames {
+					_, _ = fw.Write([]byte(f))
+				}
+				if len(frames) > 0 {
+					_ = fw.Abort()
+					return nil, &agent.OpError{Code: agent.CodeConflict, Msg: "the pin is hunter2"}
+				}
+				for {
+					select {
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					case <-time.After(20 * time.Millisecond):
+						_ = fw.Alive()
+					}
+				}
+			}
+		})
+		return lt
+	}
+	run := func(lt *sendTarget, secret string) (string, error) {
+		e := &BuildEngine{Servers: lt, builderLimit: 200 * time.Millisecond}
+		req := sendRequest(func(_ context.Context, r io.Reader) (string, error) { _, err := io.Copy(io.Discard, r); return "", err })
+		req.TimeoutS = 300
+		req.BuildSecrets = []build.BuildSecret{{Name: "PIN", Value: secret}}
+		log := build.NewLogBuffer(nil)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_, err := e.runOn(ctx, RemoteServer("box"), req, log, func(string) {})
+		text, _ := log.Text()
+		return text, err
+	}
+	_, err := run(builder(), "a long enough secret")
+	var f *build.Failure
+	if !errors.As(err, &f) || f.Code != build.CodeTimeout {
+		t.Fatalf("%v", err)
+	}
+	for name, lt := range map[string]*sendTarget{
+		"its own reason": builder("x" + `{"code":"build_failed","msg":"the pin is hunter2","left":"hunter2"}`),
+		"a refusal":      builder("lx"),
+	} {
+		text, err := run(lt, "hunter2")
+		if !errors.As(err, &f) || strings.Contains(f.Msg+f.Left+text, "hunter2") || !strings.Contains(f.Msg, "is not kept") {
+			t.Errorf("%s: %v / %q", name, err, text)
+		}
+	}
+}
