@@ -7,13 +7,11 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/appconfig"
@@ -102,28 +100,31 @@ func TestTheSwitchIsSavedAndGated(t *testing.T) {
 	}
 }
 
-// accessGate refuses nothing until plan 0043's track D, so only the source can say that the
-// switch asks it.
 func TestTheSwitchAsksTheAccessGate(t *testing.T) {
-	f, err := parser.ParseFile(token.NewFileSet(), "configactions.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
+	g := newGitRig(t)
+	// The mark of an access that was removed and is not confirmed closed: open, for the gate.
+	mustExec(t, g.st, `INSERT INTO meta(key, value) VALUES (?, '9000')`, closingKey(g.serviceID("web")))
+	set := func(a actions.Actor) error {
+		return g.call(a, "services.set_config_file", m{"service": "p/web", "enabled": false, "path": ""})
 	}
-	var asked []string
-	for _, d := range f.Decls {
-		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "setConfigFile" {
-			ast.Inspect(fn, func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok {
-					if id, ok := call.Fun.(*ast.Ident); ok {
-						asked = append(asked, id.Name)
-					}
-				}
-				return true
-			})
+	for name, c := range map[string]struct {
+		who  actions.Actor
+		code string
+	}{
+		"an admin's token":        {adminTok, ""},
+		"a member":                {actions.UserActor("1", actions.RoleMember, actions.ScopeAdmin, time.Now().Add(time.Hour)), ""},
+		"an admin without a code": {actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{}), "mfa_required"},
+	} {
+		var denied *actions.DeniedError
+		if err := set(c.who); !errors.As(err, &denied) || c.code != "" && denied.Code != c.code {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if !slices.Contains(asked, "accessGate") {
-		t.Fatal(asked)
+	if n := countRows(t, g.st, "git_sources WHERE config_path IS NULL"); n != 0 {
+		t.Fatal("switched")
+	}
+	if err := set(adminActor()); err != nil {
+		t.Fatal(err)
 	}
 }
 

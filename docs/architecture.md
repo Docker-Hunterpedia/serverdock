@@ -118,6 +118,12 @@ The git flow above is M5. M3a deploys a public image as one container per servic
 
 The browser reads state through `services.*` and `deploys.*` actions (polled every 2 s only while a deploy page is visible); nothing is pushed.
 
+## The config file in the repository (plan 0044)
+
+`serverdock.toml` is read at each build from the commit that is built, kept sealed beside the version, and laid over the panel's settings when a deploy is queued; the service's own settings are never written from it. A redeploy and a rollback use the file of their version.
+
+A later ServerDock never reads `version = 1` more strictly. A stored file is read again each time its version is started, so a new rule or limit holds for new files only (`appconfig.Options.Stored`), and the files in `internal/appconfig/testdata/stored-v1*.toml` are never edited.
+
 ## App network and static addresses (M3a)
 
 - **One bridge network per install**, `serverdock-<install id[:8]>`, labelled with the install id, IPv4, created with an explicit subnet: the first free `/24` of `10.250.0.0/16` that overlaps no Docker network, host interface or route, or `--app-subnet` (a `/24` to `/20` in RFC 1918 space or in 100.64.0.0/10, the CGNAT range Tailscale uses) at first start. The subnet is recorded in `meta.app_subnet` and **not changed afterwards**; a later overlap refuses new deploys with an honest reason and leaves running apps alone. `enable_icc=false`: containers cannot talk to each other directly, only through the host.

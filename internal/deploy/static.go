@@ -135,6 +135,7 @@ func registerStaticActions(r *actions.Registry, d *svcDeps) {
 func (d *svcDeps) setStatic(ctx context.Context, c actions.Call, in SetStaticIn) (ServiceChangeOut, error) {
 	var id int64
 	folder, built := false, false
+	var before savedSettings
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		cur, err := d.load(ctx, tx, in.Service)
 		if err != nil {
@@ -171,6 +172,7 @@ func (d *svcDeps) setStatic(ctx context.Context, c actions.Call, in SetStaticIn)
 				return actions.InvalidInput("%v", spec.Validate())
 			}
 		}
+		before, _ = d.savedSettings(ctx, cur.id) // what is committed: this write is not yet
 		b, err := json.Marshal(spec)
 		if err != nil {
 			return err
@@ -195,7 +197,7 @@ func (d *svcDeps) setStatic(ctx context.Context, c actions.Call, in SetStaticIn)
 	if built {
 		notice = "Saved. Start a build to use it."
 	}
-	return ServiceChangeOut{Service: so, Applied: true, Notice: notice}, nil
+	return ServiceChangeOut{Service: so, Applied: true, Notice: d.savedNotice(ctx, id, before, notice)}, nil
 }
 
 // markStaticFolder keeps git_sources.static_folder in step with the form of static.dir: a

@@ -104,6 +104,8 @@ type buildRow struct {
 	uploadID, uploadSum      string
 	// What serverdock.toml gave the build: the row it is kept in, 0 for none.
 	configID int64
+	// The folder of the repository a static site's build publishes: the source's, or the file's.
+	folder string
 }
 
 func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildIn) (RunBuildOut, error) {
@@ -198,6 +200,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 			return fail(build.CodeBuild, "the saved repository URL is not valid any more")
 		}
 		req = build.Request{Repo: repoURL, Ref: g.branch, Commit: b.commit, Dockerfile: g.dockerfile, ContextDir: g.contextDir, Folder: g.folder, Tag: build.ImageTag(b.service, b.number)}
+		b.folder = g.folder
 		switch {
 		case g.kind == "github":
 			if e.GitHub == nil {
@@ -289,7 +292,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		return fail(build.CodeBuild, "the built image could not be recorded")
 	}
 	log.Line("== queuing the deploy of " + res.Tag)
-	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload"})
+	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload", folder: b.folder})
 	if err != nil {
 		msg := "the image was built but its deploy could not be queued"
 		var ue *actions.UserError
@@ -591,18 +594,24 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 			}
 		}
 	}
+	// The file's folder of the repository takes the source's place, in the build and in its record.
+	folder := b.folder
+	if folder != "" && file.Static != nil {
+		folder = snap.Static.Dir
+	}
 	err = e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		id, err := storeConfig(ctx, tx, e.Box, b.service, data, e.stamp())
 		if err != nil {
 			return err
 		}
 		b.configID = id
-		_, err = tx.ExecContext(ctx, `UPDATE builds SET config_file_id = ? WHERE id = ?`, id, b.id)
+		_, err = tx.ExecContext(ctx, `UPDATE builds SET config_file_id = ?, source_dir = COALESCE(NULLIF(?, ''), source_dir) WHERE id = ?`, id, folder, b.id)
 		return err
 	})
 	if err != nil {
 		return failed
 	}
+	b.folder, req.Folder = folder, folder
 	req.BuildArgs = file.Build.Args
 	for _, name := range file.Build.Secrets {
 		i := slices.IndexFunc(vars, func(v envDocVar) bool { return v.Name == name })
@@ -630,6 +639,7 @@ func shownConfig(err, other error) error {
 type builtFrom struct {
 	config int64 // the row of serverdock.toml, 0 for none
 	upload bool
+	folder string // the folder of the repository the image holds, "" when it was not built from one
 }
 
 // queueBuilt queues a deploy of a built image: the service's settings now, pinned to
@@ -656,6 +666,10 @@ func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64,
 		if err := d.applyFile(ctx, r.id, from.config, &snap, f, false); err != nil {
 			return DeployOut{}, 0, err
 		}
+	}
+	// The image holds the folder it was built from, whatever is saved or switched since.
+	if from.folder != "" && snap.Static != nil {
+		snap.Static = &StaticSpec{Dir: from.folder, SPA: snap.Static.SPA}
 	}
 	if err := snap.Validate(); err != nil {
 		return DeployOut{}, 0, actions.InvalidInput("%v", err)
