@@ -34,6 +34,7 @@ type rig struct {
 	h         map[string]agent.Handler
 	docker    *dockerapi.Client
 	container string
+	instance  string
 }
 
 // start runs one database container with the labels of service 7's deploy 1 and waits until
@@ -69,7 +70,7 @@ func start(t *testing.T, image string, env []string, cmd []string, ready ...stri
 	}
 	c := dockerapi.New(sock)
 	t.Cleanup(c.Close)
-	return &rig{h: Handlers(Deps{Docker: c, Instance: inst}), docker: c, container: docker(t, "inspect", "-f", "{{.Id}}", net)}
+	return &rig{h: Handlers(Deps{Docker: c, TTY: c, Instance: inst}), instance: inst, docker: c, container: docker(t, "inspect", "-f", "{{.Id}}", net)}
 }
 
 func (r *rig) check(t *testing.T, engine string, env ...string) (agentops.DBCheckResult, error) {

@@ -88,7 +88,7 @@ func localOps(docker *dockerapi.Client, instance, data string, appIPv6, allowLoo
 		return nil, err
 	}
 	// The ops only this server's agent has (plan 0042).
-	maps.Copy(ops, localops.Handlers(localops.Deps{Docker: docker, Instance: instance, Helpers: &localops.Helpers{Docker: docker, Dumps: agentops.NewDumps(d)}}))
+	maps.Copy(ops, localops.Handlers(localops.Deps{Docker: docker, TTY: docker, Instance: instance, Helpers: &localops.Helpers{Docker: docker, Dumps: agentops.NewDumps(d)}}))
 	sites := siteops.New(siteops.Deps{Docker: docker, Instance: instance, Data: data, Log: log}) // plan 0043
 	maps.Copy(ops, sites.Handlers())
 	go sites.Sweep(context.Background()) // once: what a stopped publish left; bounded by its own time limit

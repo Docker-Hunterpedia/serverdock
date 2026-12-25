@@ -202,15 +202,15 @@ func execEnvName(n string) bool {
 // far as this client is concerned: it is never put in an error, and Docker's exec
 // inspect does not return it.
 func (c *Client) ExecCreate(ctx context.Context, container string, argv, env []string) (string, error) {
-	return c.execCreate(ctx, container, argv, env, false)
+	return c.execCreate(ctx, container, argv, env, false, false)
 }
 
 // ExecCreateStdin is ExecCreate with stdin attached: ExecStdin then feeds it.
 func (c *Client) ExecCreateStdin(ctx context.Context, container string, argv, env []string) (string, error) {
-	return c.execCreate(ctx, container, argv, env, true)
+	return c.execCreate(ctx, container, argv, env, true, false)
 }
 
-func (c *Client) execCreate(ctx context.Context, container string, argv, env []string, stdin bool) (string, error) {
+func (c *Client) execCreate(ctx context.Context, container string, argv, env []string, stdin, tty bool) (string, error) {
 	if !ValidFullID(container) {
 		return "", errors.New("dockerapi: invalid container id")
 	}
@@ -235,7 +235,7 @@ func (c *Client) execCreate(ctx context.Context, container string, argv, env []s
 		Tty          bool     `json:"Tty"`
 		Cmd          []string `json:"Cmd"`
 		Env          []string `json:"Env,omitempty"`
-	}{stdin, true, true, false, argv, env})
+	}{stdin, true, true, tty, argv, env})
 	st, resp, err := c.call(ctx, c.short, http.MethodPost, "/containers/"+container+"/exec", body)
 	if err != nil {
 		return "", err

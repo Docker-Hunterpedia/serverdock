@@ -32,6 +32,8 @@ type Deps struct {
 	Instance string
 	// Dial opens a connection from the agent to a container; nil is the system's dialer.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// TTY serves the web terminal (plan 0047); nil leaves its op out.
+	TTY TTYDocker
 	// Helpers serves the database helpers of upgrades; nil leaves their ops out.
 	Helpers *Helpers
 }
@@ -49,6 +51,9 @@ func Handlers(d Deps) map[string]agent.Handler {
 		agent.OpDBCheck:       h.check,
 		agent.OpDBScramSecret: h.scramSecret,
 		agent.OpExecEnd:       h.execEnd,
+	}
+	if d.TTY != nil {
+		ops[agent.OpExecTTY] = h.execTTY
 	}
 	if d.Helpers != nil {
 		ops[agent.OpDBSetPassword] = h.setPassword
