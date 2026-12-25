@@ -53,7 +53,7 @@ func TestMoveKeepsTheName(t *testing.T) {
 	}
 	// An action that only names a project is refused too (previews cannot be turned on).
 	guard := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st}}
-	for _, in := range []any{m{"project": "p"}, m{"project": "p-2"}, m{"service": "p/web"}} {
+	for _, in := range []any{map[string]string{"project": "p"}, map[string]string{"project": "p-2"}, map[string]string{"service": "p/web"}} {
 		if err := guard.swapGuard(ctx, in); err == nil {
 			t.Error("allowed", in)
 		}
