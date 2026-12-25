@@ -249,7 +249,7 @@ export function setStepUpHandler(fn: AskStepUp | undefined) {
 }
 
 let askFallback: AskStepUp | undefined;
-/** The dialog of a layout, for the pages under it that have none of their own. A page's handler goes first. */
+/** The dialog of the panel's layout, for the pages that have none of their own. A page's handler goes first. */
 export function setStepUpFallback(fn: AskStepUp | undefined) {
 	askFallback = fn;
 }

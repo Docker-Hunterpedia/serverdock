@@ -123,7 +123,7 @@
 			lines: [`Connections to ${name} of this server go to port ${app} of the app. This applies now, without a deploy.`],
 			warnings: [
 				who === 'all' ? 'Everyone on the internet can connect, unless your host’s firewall blocks the port.' : `Only these can connect: ${allow.join(', ')}.`,
-				...(wideRanges(allow).length ? [`Very wide: ${wideRanges(allow).join(', ')} takes in a large part of the internet.`] : []),
+				...(wideRanges(allow).length ? [`Very wide, a large part of the internet: ${wideRanges(allow).join(', ')}.`] : []),
 				'The traffic skips the proxy: no HTTPS, and none of the app’s sign-in or protection.'
 			],
 			confirm: editing ? 'Change port' : 'Open port'

@@ -6624,6 +6624,8 @@ export interface components {
                 public_port: number;
                 /** @description why it is not open */
                 reason?: string;
+                /** @description removed, and the server has not confirmed that it is closed: it can still be reachable */
+                removed?: boolean;
                 service: string;
                 /** @description open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked) */
                 state: string;
@@ -10352,6 +10354,8 @@ export interface components {
                 public_port: number;
                 /** @description why it is not open */
                 reason?: string;
+                /** @description removed, and the server has not confirmed that it is closed: it can still be reachable */
+                removed?: boolean;
                 service: string;
                 /** @description open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked) */
                 state: string;
@@ -10390,6 +10394,8 @@ export interface components {
                 public_port: number;
                 /** @description why it is not open */
                 reason?: string;
+                /** @description removed, and the server has not confirmed that it is closed: it can still be reachable */
+                removed?: boolean;
                 service: string;
                 /** @description open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked) */
                 state: string;
@@ -10423,6 +10429,8 @@ export interface components {
                 public_port: number;
                 /** @description why it is not open */
                 reason?: string;
+                /** @description removed, and the server has not confirmed that it is closed: it can still be reachable */
+                removed?: boolean;
                 service: string;
                 /** @description open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked) */
                 state: string;
@@ -10467,6 +10475,8 @@ export interface components {
                 public_port: number;
                 /** @description why it is not open */
                 reason?: string;
+                /** @description removed, and the server has not confirmed that it is closed: it can still be reachable */
+                removed?: boolean;
                 service: string;
                 /** @description open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked) */
                 state: string;

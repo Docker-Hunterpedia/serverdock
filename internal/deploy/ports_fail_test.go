@@ -77,7 +77,7 @@ func TestAnUnconfirmedChangeIsShownAsItIs(t *testing.T) {
 	}
 	closed := must[PortChangeOut](g, "ports.close", m{"service": "p/web", "proto": "tcp", "public_port": 5000})
 	l := must[PortsOut](g, "ports.list", m{}).Ports
-	if closed.Port.State != "open" || len(l) != 1 || l[0].State != "open" || l[0].Service != "p/web" || !strings.Contains(l[0].Reason, "being closed") {
+	if closed.Port.State != "open" || len(l) != 1 || l[0].State != "open" || l[0].Service != "p/web" || !l[0].Removed || !strings.Contains(l[0].Reason, "being closed") {
 		t.Fatalf("%+v %+v", closed, l)
 	}
 	fw.sendFails = false

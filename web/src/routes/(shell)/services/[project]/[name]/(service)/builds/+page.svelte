@@ -172,7 +172,7 @@
 		const end = ctx.begin('Build request sent, waiting for the answer…');
 		if (!end) return;
 		try {
-			const out = await runAction<StartedBuild>('builds.start', { service: ref });
+			const out = await withStepUp(() => runAction<StartedBuild>('builds.start', { service: ref }), `to build and deploy ${ref}`, 'Build and deploy');
 			if (ctx.ref !== ref) return;
 			await loadBuilds();
 			ctx.say(out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}.` : `Build #${out.build} queued. It runs in the background: its log is below.`);
@@ -236,7 +236,7 @@
 					}
 					return undefined;
 				} catch (e) {
-					if (e instanceof Cancelled) return 'No code was entered, so nothing was switched.';
+					if (e instanceof Cancelled) return { note: 'No code was entered, so nothing was switched.' };
 					if (!(e instanceof ApiError) || e.status === 401) {
 						if (ctx.ref === ref) await ctx.fail(e);
 						return undefined;

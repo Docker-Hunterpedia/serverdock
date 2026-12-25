@@ -495,7 +495,7 @@ func TestPortsListShowsADatabaseWithoutItsPassword(t *testing.T) {
 	a.open()
 	out := must[PortsOut](a.svcRig, "ports.list", m{})
 	read, err := callAs[PortsOut](a.svcRig, adminTok, "ports.list", m{})
-	if err != nil || len(read.Ports) != 1 || read.Ports[0].State != "open" || read.Ports[0].Database == nil {
+	if err != nil || len(read.Ports) != 1 || read.Ports[0].State != "open" || read.Ports[0].Database == nil || read.Ports[0].Removed {
 		t.Fatal(read, err)
 	}
 	for _, x := range []PortsOut{out, read} {
@@ -638,6 +638,22 @@ func TestEveryoneIsNotAList(t *testing.T) {
 	}
 }
 
+// A saved port whose database's variables cannot be read has no connection string. It is
+// still saved: it is not listed as removed.
+func TestASavedPortWithoutReadableVariablesIsNotRemoved(t *testing.T) {
+	a := newAccessRig(t)
+	a.open()
+	a.apply()
+	mustExec(t, a.st, `UPDATE services SET active_deploy_id = NULL WHERE id = (SELECT service_id FROM databases)`)
+	out := must[PortsOut](a.svcRig, "ports.list", m{"service": "p/db"})
+	if len(out.Ports) != 1 {
+		t.Fatalf("%+v", out)
+	}
+	if p := out.Ports[0]; p.Removed || p.Database == nil || p.Database.URL != "" || p.Database.Engine != "postgres" {
+		t.Fatalf("%+v %+v", p, p.Database)
+	}
+}
+
 // A database's removed port stays listed as the database's until its close is confirmed:
 // while the server still holds it, when it does not answer, and after a restart of
 // ServerDock.
@@ -656,7 +672,7 @@ func TestAnUnconfirmedCloseOfADatabaseStaysListed(t *testing.T) {
 			t.Fatalf("%+v", out)
 		}
 		p := out.Ports[0]
-		if p.PublicPort != 6000 || p.State != state || !strings.Contains(p.Reason, "being closed") || p.Database == nil || p.Database.Engine != "postgres" {
+		if p.PublicPort != 6000 || p.State != state || !strings.Contains(p.Reason, "being closed") || !p.Removed || p.Database == nil || p.Database.Engine != "postgres" {
 			t.Fatalf("%+v %+v", p, p.Database)
 		}
 	}

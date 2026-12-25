@@ -1,4 +1,6 @@
 <script lang="ts" module>
+	/** What `run` answers: nothing (done), an error of the field, or a note that only keeps the dialog open. */
+	export type FormAnswer = string | { note: string } | undefined;
 	export type FormSpec = {
 		title: string;
 		lines: string[];
@@ -34,7 +36,8 @@
 	// consequence, has a verb-specific button, puts default focus on Cancel, closes on
 	// Escape and gives focus back to the control that opened it. `run` is called with the
 	// typed text when the user confirms; it may answer with an error to show here, which
-	// keeps the dialog open with the typed text.
+	// keeps the dialog open with the typed text. `{ note }` keeps it open too, for what is not a fault of the field (a
+	// code that was not entered): it is said, and the field is not marked.
 	import Field from './Field.svelte';
 	import { currentOpener, trackOpener } from './opener';
 	import { onMount, tick } from 'svelte';
@@ -47,6 +50,8 @@
 	let value = $state('');
 	let error = $state('');
 	let status = $state('');
+	/** The status is for everyone to read, not only for screen readers. */
+	let shown = $state(false);
 	let busy = $state(false);
 	let forced = false; // close() was called by the page: the dialog really goes, even mid-request
 	const uid = Math.random().toString(36).slice(2, 8);
@@ -55,7 +60,7 @@
 	let checked = $state(false);
 	let option = $state(false);
 	let resolve: ((r: { ok: boolean; value: string; checked: boolean; option: boolean }) => void) | undefined;
-	let run: ((value: string) => Promise<string | undefined>) | undefined;
+	let run: ((value: string) => Promise<FormAnswer>) | undefined;
 
 	const matches = $derived(spec.match === undefined || value.trim() === spec.match);
 
@@ -65,7 +70,7 @@
 		finish(false);
 	}
 
-	export async function ask(s: FormSpec, onConfirm?: (value: string) => Promise<string | undefined>): Promise<{ ok: boolean; value: string; checked: boolean; option: boolean }> {
+	export async function ask(s: FormSpec, onConfirm?: (value: string) => Promise<FormAnswer>): Promise<{ ok: boolean; value: string; checked: boolean; option: boolean }> {
 		opener = currentOpener();
 		spec = s;
 		value = s.value;
@@ -73,6 +78,7 @@
 		option = false;
 		error = '';
 		status = '';
+		shown = false;
 		busy = false;
 		forced = false;
 		run = onConfirm;
@@ -99,6 +105,7 @@
 	async function complain(msg: string) {
 		error = msg;
 		status = '';
+		shown = false;
 		await tick();
 		status = msg; // also said in the status region: focus may already be on the field
 		field?.focus();
@@ -115,12 +122,19 @@
 			busy = true;
 			error = '';
 			status = spec.working ?? 'Working…';
+			shown = false;
 			try {
 				const msg = await run(v);
 				if (msg) {
 					// The dialog may have been closed meanwhile (the page moved on): then the
 					// caller already routes the error to the page, and there is nothing to show here.
-					if (dialog?.open) await complain(msg);
+					if (dialog?.open) {
+						if (typeof msg === 'string') await complain(msg);
+						else {
+							shown = true;
+							status = msg.note;
+						}
+					}
 					return;
 				}
 			} finally {
@@ -152,7 +166,7 @@
 			{/if}
 			{#each spec.after ?? [] as line, i (i)}<p>{line}</p>{/each}
 		</div>
-		<div role="status" class="sr">{status}</div>
+		<div role="status" class={shown ? 'note' : 'sr'}>{status}</div>
 		<Field id="form-field-{uid}" label={spec.label} bind:value bind:el={field} hint={spec.hint} {error} />
 		<div class="actions">
 			<button type="button" bind:this={cancelButton} aria-disabled={busy ? 'true' : undefined} onclick={() => !busy && finish(false)}>Cancel</button>
