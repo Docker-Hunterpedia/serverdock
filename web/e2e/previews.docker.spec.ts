@@ -10,8 +10,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 
 const REPO = 'https://git.example.net/acme/app';
 const sha = (c: string) => c.repeat(40);
-/** A certificate authority that is not there: no test asks a real one for these names. */
-const OPTIONS = { dockerSocket: DOCKER_SOCKET, allowLoopbackRegistry: true, extraArgs: ['--acme-directory', 'https://127.0.0.1:9/directory'] };
+const OPTIONS = { dockerSocket: DOCKER_SOCKET, allowLoopbackRegistry: true };
 
 /** Sends a signed pull_request event of pull request `number`, branch feature onto main; `fork` is another repository. */
 function gitea(server: TestServer, path: string, secret: string) {
