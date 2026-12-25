@@ -24,6 +24,7 @@ var gatedActions = map[string]string{
 	"cron.create":                  "commandGate",
 	"cron.update":                  "commandGate",
 	"services.deploy":              "bindGate on another image",
+	"services.env_set":             "bindGate on a variable that can run code",
 	"services.files_set":           "bindGate",
 	"services.promote":             "bindGate",
 	"services.rollback":            "bindGate on another repository",
@@ -63,8 +64,6 @@ var exemptActions = map[string]string{
 	"system.record_update_rollback": "ServerDock's own version, not a service's container",
 	"templates.install":             "a new project from the built-in catalog, whose templates have no bind mount",
 	"templates.update_check":        "reads",
-	// LD_PRELOAD and its kin can choose what runs: an accepted, known exception.
-	"services.env_set": "accepted risk, docs/security-risks.md (QM3b-11)",
 }
 
 // inputNames is every JSON field name of an action's input, nested ones too.

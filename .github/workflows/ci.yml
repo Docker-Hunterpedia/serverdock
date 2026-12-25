@@ -829,6 +829,7 @@ jobs:
           docker rm -f -v sd-dind27 >/dev/null
       # TestKillNinePublicPorts runs a real Postgres: pinned, as in integration-db.
       - name: pull the pinned Postgres image
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           docker pull -q postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
@@ -1230,6 +1231,7 @@ jobs:
           .github/scripts/pass-check.sh ipv6.log TestIntegrationAppNetworkIPv6Isolation TestIntegrationAppNetworkIPv6RealDecision
       # TestKillNinePublicPorts runs a real Postgres: pinned, as in integration-db.
       - name: pull the pinned Postgres image
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           docker pull -q postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94

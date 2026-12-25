@@ -4,12 +4,16 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -331,6 +335,71 @@ func TestCopyToAFolderTarget(t *testing.T) {
 	}
 	if b := g.copies()[0]; b.State != "verified" {
 		t.Fatalf("%+v", b)
+	}
+}
+
+// A copy the target did not take says why on its row: the target's own words, without a
+// path of this server.
+func TestFailedCopyShowsWhyTheTargetRefused(t *testing.T) {
+	g := newRig(t)
+	g.bd.Dirs = targets.Dirs{Data: t.TempDir()}
+	g.must(admin(), "backups.target_set", map[string]any{"kind": "local", "name": "disk"})
+	if err := os.Remove(filepath.Join(g.bd.Dirs.Default(), ".serverdock-target")); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.copyNow("stop"); err == nil {
+		t.Fatal("copied to a folder without its marker")
+	}
+	b := g.copies()[0]
+	if b.State != "failed" || !strings.Contains(b.Error, "the copy could not be stored in the backup target: the folder is there but the marker is not. Is the disk mounted?") {
+		t.Fatalf("%+v", b)
+	}
+	if got := targetReason(&net.DNSError{Err: "server misbehaving", Name: "minio.test"}, "lookup minio.test: server misbehaving"); got != "the target could not be reached" {
+		t.Errorf("a bare DNS error: %q", got)
+	}
+	got := targetReason(nil, "open /var/lib/serverdock/x/y.partial: no space left, see \"/srv/disk\" at http://minio:9000/bkt/key")
+	if want := "open (a path on the server): no space left, see \"(a path on the server)\" at http://minio:9000/bkt/key"; got != want {
+		t.Fatalf("%q", got)
+	}
+}
+
+// Read tokens and AI clients read a copy's row, and the alert goes out: a network error
+// becomes fixed words there, with no host, address or port.
+func TestAFailedCopyNamesNoHostOrAddress(t *testing.T) {
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := closed.Addr().String()
+	closed.Close()
+	for want, dial := range map[string]stream.DialFunc{
+		"the target could not be reached": func(ctx context.Context, n, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, n, addr)
+		},
+		"its name was not found": func(context.Context, string, string) (net.Conn, error) {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "minio.test", Server: "10.0.0.53:53", IsNotFound: true}}
+		},
+		"its certificate was not accepted": func(context.Context, string, string) (net.Conn, error) {
+			return nil, &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}
+		},
+		"it did not answer in time": func(context.Context, string, string) (net.Conn, error) {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}
+		},
+		// A name server that failed is not a name that does not exist.
+		"the target could not be reached ": func(context.Context, string, string) (net.Conn, error) {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "server misbehaving", Name: "minio.test", Server: "10.0.0.53:53", IsTemporary: true}}
+		},
+	} {
+		g := newRig(t)
+		g.target()
+		g.bd.S3Dial = func(bool) stream.DialFunc { return dial }
+		if err := g.copyNow("stop"); err == nil {
+			t.Fatal(want, ": copied")
+		}
+		full := "the copy could not be stored in the backup target: " + strings.TrimSpace(want)
+		if b := g.copies()[0]; b.Error != full || len(g.problems) != 1 || g.problems[0] != full {
+			t.Errorf("%s: row %q, alert %q", want, b.Error, g.problems)
+		}
 	}
 }
 

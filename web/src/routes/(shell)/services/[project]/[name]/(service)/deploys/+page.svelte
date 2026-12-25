@@ -9,7 +9,7 @@
 	import { FOLDER_REASON, isAdmin, me, usesServerFolder } from '../../../../../../../lib/me.svelte';
 	import { queuedMessage, useService } from '../../../../../../../lib/servicectx.svelte';
 	import { rollbackSpec } from '../../../../../../../lib/rollback';
-	import { KIND_WORDS, canRollBackTo, deployPath, deployResult, imageParts, stagesSummary, triggeredBy, type DeployItem, type QueuedDeploy } from '../../../../../../../lib/services';
+	import { KIND_WORDS, canRollBackTo, deployPath, deployResult, imageParts, neverLiveBefore, stagesSummary, triggeredBy, type DeployItem, type QueuedDeploy } from '../../../../../../../lib/services';
 	import { absolute } from '../../../../../../../lib/time';
 
 	const ctx = useService();
@@ -77,7 +77,7 @@
 				{#if key === 'number'}
 					#{r.number}{#if r.kind !== 'deploy'}{' '}<span class="small dkind">{KIND_WORDS[r.kind] ?? r.kind}</span>{/if}
 				{:else if key === 'result'}
-					{@const res = deployResult(r)}
+					{@const res = deployResult(r, neverLiveBefore(ctx.deploys ?? [], r.number))}
 					<Badge symbol={res.symbol} icon={res.icon} word={res.word} tone={r.status === 'failed' ? 'strong' : res.word === 'Unknown' ? 'dashed' : 'normal'} />
 					<span class="small">{stagesSummary(r)}</span>
 					{#if r.status === 'failed' && r.reason}<span class="small">{r.reason}</span>{/if}

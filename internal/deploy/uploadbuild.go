@@ -47,7 +47,8 @@ type UploadBeginOut struct {
 	ExpiresAt string `json:"expires_at"`
 	// ReplacedByPush: the service builds from git too, so the next push replaces the upload.
 	ReplacedByPush bool `json:"replaced_by_push,omitempty"`
-	// NoPort: the app has no port saved, which a domain needs even when serverdock.toml names one.
+	// NoPort: the app has no port saved. A domain can be added once a version whose serverdock.toml
+	// names one is live.
 	NoPort bool `json:"no_port,omitempty"`
 }
 

@@ -29,7 +29,8 @@ type ObjFacts struct {
 	Driver   string // volumes and networks
 	Scope    string // networks
 	Tags     []string
-	SDAny    bool // a serverdock.* key (any case) on the object, computed before labels are dropped
+	Digests  []string // images: repository digests
+	SDAny    bool     // a serverdock.* key (any case) on the object, computed before labels are dropped
 	Internal bool
 }
 
@@ -77,7 +78,8 @@ func (c *Client) ContainerFacts(ctx context.Context, id string) (ObjFacts, error
 	return f, nil
 }
 
-// ImageFacts inspects an image by id. Tags are the raw current RepoTags.
+// ImageFacts inspects an image by id. Tags and Digests are the raw current RepoTags and
+// RepoDigests.
 func (c *Client) ImageFacts(ctx context.Context, id string) (ObjFacts, error) {
 	if !isImageID(id) {
 		return ObjFacts{}, errors.New("dockerapi: invalid image id")
@@ -87,14 +89,15 @@ func (c *Client) ImageFacts(ctx context.Context, id string) (ObjFacts, error) {
 		return ObjFacts{}, err
 	}
 	var r struct {
-		ID       string
-		RepoTags []string
-		Config   *struct{ Labels map[string]string }
+		ID          string
+		RepoTags    []string
+		RepoDigests []string
+		Config      *struct{ Labels map[string]string }
 	}
 	if err := json.Unmarshal(body, &r); err != nil || r.ID != id {
 		return ObjFacts{}, errors.New("dockerapi: image inspect: bad answer")
 	}
-	f := ObjFacts{ID: r.ID, Tags: realTags(r.RepoTags)}
+	f := ObjFacts{ID: r.ID, Tags: realTags(r.RepoTags), Digests: r.RepoDigests}
 	if r.Config != nil {
 		f.SDAny = anyReserved(r.Config.Labels)
 	}

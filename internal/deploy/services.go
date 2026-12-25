@@ -1724,10 +1724,18 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 		cport := cur.containerPort
 		if in.ContainerPort != nil {
 			// The container port decides where an exposed service's traffic goes:
-			// for a service that has a public port, changing it is a "where is it
-			// exposed" decision, so it needs admin scope (a write token may not).
-			if cur.publicPort.Valid && (!cur.containerPort.Valid || cur.containerPort.Int64 != int64(*in.ContainerPort)) && c.Actor.Scope() < actions.ScopeAdmin {
-				return &actions.DeniedError{Reason: "changing the container port of a service that has a public port needs an administrator"}
+			// for a service that has a public port or a domain, changing it is a "where
+			// is it exposed" decision, so it needs admin scope (a write token may not).
+			if (!cur.containerPort.Valid || cur.containerPort.Int64 != int64(*in.ContainerPort)) && c.Actor.Scope() < actions.ScopeAdmin {
+				exposed := cur.publicPort.Valid
+				if !exposed {
+					if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM domains WHERE service_id = ?)`, cur.id).Scan(&exposed); err != nil {
+						return err
+					}
+				}
+				if exposed {
+					return &actions.DeniedError{Reason: "changing the container port of a service that has a public port or a domain needs an administrator"}
+				}
 			}
 			cport = sql.NullInt64{Int64: int64(*in.ContainerPort), Valid: true}
 		}
@@ -1921,8 +1929,8 @@ func (d *svcDeps) setPublicPort(ctx context.Context, in PublicPortIn) (ServiceCh
 		if err := d.needProxy(); err != nil {
 			return ServiceChangeOut{}, err
 		}
-		if !cur.containerPort.Valid && !isStatic(ctx, d.DB.R, cur.id) {
-			return ServiceChangeOut{}, actions.InvalidInput("the service has no container port: set one with services.update first")
+		if !hasWebPort(ctx, d.DB.R, cur) {
+			return ServiceChangeOut{}, actions.InvalidInput("the service has no container port: set one with services.update first, or deploy a version whose serverdock.toml names one")
 		}
 		if err := d.checkPort(ctx, d.DB.R, *in.PublicPort, cur.id); err != nil {
 			return ServiceChangeOut{}, err

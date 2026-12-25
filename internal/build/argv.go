@@ -38,6 +38,22 @@ func ImageTag(service int64, number int) string {
 	return ImageHost + "/s" + strconv.FormatInt(service, 10) + ":b" + strconv.Itoa(number)
 }
 
+var (
+	imageTagRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^` + regexp.QuoteMeta(ImageHost) + `/s[1-9][0-9]*:b[1-9][0-9]*$`)
+	})
+	imageDigestRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^` + regexp.QuoteMeta(ImageHost) + `/s[1-9][0-9]*@sha256:[0-9a-f]{64}$`)
+	})
+)
+
+// IsImageTag reports whether a name is exactly of the form ImageTag writes.
+func IsImageTag(ref string) bool { return imageTagRe().MatchString(ref) }
+
+// IsImageDigest reports whether a repository digest belongs to a build's repository (the
+// containerd image store lists one for a locally built image).
+func IsImageDigest(ref string) bool { return imageDigestRe().MatchString(ref) }
+
 // Request is one build: everything is already validated by the caller (the action
 // that saved the source, and Validate here again).
 type Request struct {

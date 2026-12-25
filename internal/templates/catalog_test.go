@@ -24,7 +24,7 @@ func TestTheCatalogLoads(t *testing.T) {
 			}
 		}
 	}
-	if strings.Join(ids, " ") != "actual listmonk umami uptime-kuma vaultwarden wordpress" {
+	if strings.Join(ids, " ") != "actual gitea listmonk ntfy umami uptime-kuma vaultwarden wordpress" {
 		t.Errorf("templates: %v", ids)
 	}
 }
@@ -70,8 +70,7 @@ func TestAWrongTemplateIsRefused(t *testing.T) {
 	}
 }
 
-// folders is every template of the repository, the ones that are not in the binary too: a
-// digest that is not known yet stands as zeros.
+// folders is every template of the repository, one that is not in the binary too.
 func folders(t *testing.T) fstest.MapFS {
 	t.Helper()
 	disk, out := os.DirFS("../../templates"), fstest.MapFS{}
@@ -85,15 +84,6 @@ func folders(t *testing.T) fstest.MapFS {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	lock := string(out["images.lock"].Data)
-	for _, image := range []string{"binwiederhier/ntfy:v2.39.0", "binwiederhier/ntfy:v2.38.0",
-		"docker.gitea.com/gitea:1.27.1-rootless", "docker.gitea.com/gitea:1.27.0-rootless"} {
-		if strings.Contains(lock, image) {
-			t.Fatalf("%s is locked now: put its template into the binary", image)
-		}
-		lock += `"` + image + `" = "sha256:` + strings.Repeat("0", 64) + `"` + "\n"
-	}
-	out["images.lock"] = &fstest.MapFile{Data: []byte(lock)}
 	return out
 }
 
