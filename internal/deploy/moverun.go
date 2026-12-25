@@ -334,7 +334,6 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 	if err := r.moveState(ctx, m.id, `stopped_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`); err != nil {
 		return release, err
 	}
-	pausePoint("move_stopped:before")
 	if err := src.cfg.Routes.SetOverride(src.leaseCtx(bounded), m.from, Override{Kind: OverrideMaintenance}); err != nil && !errors.Is(err, ErrRoutesNotReady) {
 		r.cfg.Log.Warn("the maintenance page of a move could not be put up", "service", m.from, "err", err.Error())
 	}
@@ -357,7 +356,6 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 			return release, fmt.Errorf("the old app could not be stopped: %w", err)
 		}
 	}
-	pausePoint("move_stopped:after")
 	var image sql.NullString
 	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT image_id FROM deploys WHERE id = ?`, live.Int64).Scan(&image); err != nil {
 		return release, err
@@ -377,7 +375,6 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 			return release, fmt.Errorf("volume %s: %w", v.name, err)
 		}
 		bytes += n
-		pausePoint("move_copied_one:after")
 	}
 	if err := r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE app_moves SET raw_bytes = ?, copy_ms = ? WHERE id = ?`, bytes, time.Since(started).Milliseconds(), m.id)
