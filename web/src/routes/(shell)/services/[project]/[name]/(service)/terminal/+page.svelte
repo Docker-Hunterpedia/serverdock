@@ -35,7 +35,7 @@
 		<TerminalView ident={ctx.ref} {start}>
 			{#snippet closed(open, opening)}
 				<p class="txt">A shell inside the app's container, with the app's own user. ServerDock records that you opened this terminal, not what you type. The shell uses the app's own memory limit. Programs you start in the background end with it. It ends after 15 minutes without typing, and after 1 hour at the latest.</p>
-				{#if ctx.service?.database}<p class="txt">With PostgreSQL, do not type <code>exit</code> while a program you started here still runs in the background: the database restarts when that program is then ended.</p>{/if}
+				{#if ctx.service?.database}<p class="txt">Ending a terminal while a program still runs in it can restart a PostgreSQL database for a moment, and every connection to it drops.</p>{/if}
 				{#if containers.length > 1}
 					<p class="pick">
 						<label for="terminal-instance">Container</label>

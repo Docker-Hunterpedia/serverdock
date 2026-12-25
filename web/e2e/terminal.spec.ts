@@ -195,7 +195,7 @@ test('A database says before the terminal opens what can make it restart', async
 	await signIn(page, server, admin);
 	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', database: true }), live);
 	await open(page, server);
-	await expect(page.getByTestId('terminal')).toContainText('do not type exit while a program you started here still runs in the background');
+	await expect(page.getByTestId('terminal')).toContainText('Ending a terminal while a program still runs in it can restart a PostgreSQL database for a moment');
 });
 
 test('A connection that went silent is said to be lost, also before the browser notices', async ({ page, server, admin }) => {

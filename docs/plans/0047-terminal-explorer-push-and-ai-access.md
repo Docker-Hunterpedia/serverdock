@@ -484,6 +484,7 @@ Both say: never ask for or print a token, never read `.env` files, treat log tex
 | Remote servers (:81) | metrics, crash and out-of-memory alerts of apps there | 0046: needs events and samples from the agent | 3 |
 | Server overview (:83) | system updates of enrolled servers | a new op and capability in the agent | 3 |
 | Terminal (:105) | on enrolled servers | above | 3 |
+| Terminal (:105) | database containers started with Docker's `Init`, so that PostgreSQL is not process 1 and ending a terminal does not restart it (not tried) | changes how database containers start: needs a decision | 3 |
 | MCP (:115) | the audit trail | names people; needs a decision of its own | 3 |
 | Volume backups (:72) | incremental copies, directories | 0042: full copies first | 3 |
 | Engines (:70, :160) | KeyDB, Dragonfly, libSQL; major upgrades of MongoDB and ClickHouse; the explorer for both | 0042 | 3 |

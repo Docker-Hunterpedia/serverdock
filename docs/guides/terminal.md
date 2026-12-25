@@ -27,7 +27,7 @@ more into a file.
 
 ## In a database's terminal
 
-PostgreSQL is the first process of its container and restarts the database, dropping every connection for a moment, when a process that was left to it ends badly. **End terminal** and leaving the page avoid that. Do not type `exit`, or let a script leave, while a program you started still runs in the background: ending that program then restarts the database, and so does that program failing by itself.
+Ending a terminal while a program still runs in it can restart a PostgreSQL database for a moment, and every connection to it drops. PostgreSQL is the first process of its container: when a process that was left to it ends by a signal, it restarts itself. That happens with **End terminal**, with leaving the page, with a lost connection, and when a program left behind by `exit` ends badly. Nothing of your line or script runs after the program that was running. Let it finish first where you can.
 
 ## How it ends
 

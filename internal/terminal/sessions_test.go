@@ -57,9 +57,11 @@ type docker struct {
 	slowMark  time.Duration
 	labels    map[string]string // laid over the container's own
 	noAttach  bool
-	hang      bool  // the probe for a shell does not return
-	probeErr  error // Docker's answer to the probe
-	restarted bool  // the container is another run than when the shell started
+	hang      bool          // the probe for a shell does not return
+	gate      chan struct{} // the probe for a shell returns when this is closed
+	typed     []string      // what the shell was given
+	probeErr  error         // Docker's answer to the probe
+	restarted bool          // the container is another run than when the shell started
 }
 
 func (d *docker) ContainerInspect(context.Context, string) (dockerapi.ContainerInfo, error) {
@@ -88,8 +90,15 @@ func (d *docker) ExecCreate(_ context.Context, _ string, argv, _ []string) (stri
 func (d *docker) ExecStart(ctx context.Context, id string, _, _ io.Writer) (int, error) {
 	if id[0] == 'b' {
 		d.mu.Lock()
-		hang, failed := d.hang, d.probeErr
+		hang, failed, gate := d.hang, d.probeErr, d.gate
 		d.mu.Unlock()
+		if gate != nil {
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return -1, ctx.Err()
+			}
+		}
 		if hang {
 			<-ctx.Done()
 			return -1, ctx.Err()
@@ -133,6 +142,11 @@ func (d *docker) ExecAttachTTY(context.Context, string) (io.ReadWriteCloser, err
 		s.in = nil
 		go func() { _, _ = pw.Write([]byte("$ ")) }()
 	} else {
+		s.heard = func(p string) {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			d.typed = append(d.typed, p)
+		}
 		go s.run()
 	}
 	d.mu.Lock()
@@ -155,6 +169,7 @@ type shell struct {
 	in     chan []byte
 	once   sync.Once
 	closed chan struct{}
+	heard  func(string) // told what the shell reads
 }
 
 func (s *shell) run() {
@@ -183,6 +198,9 @@ func (s *shell) run() {
 }
 
 func (s *shell) Write(p []byte) (int, error) {
+	if s.heard != nil {
+		s.heard(string(p))
+	}
 	select {
 	case s.in <- bytes.Clone(p):
 		return len(p), nil
@@ -1281,4 +1299,36 @@ func TestTheServerSpeaksWhileQuiet(t *testing.T) {
 	}
 	l.b.send(agentops.TTYEnd, "")
 	l.wantEnd(terminal.Closed, false)
+}
+
+// What was typed while a shell was looked for reaches it if the terminal goes on, and never
+// if the end was said meanwhile (security T1).
+func TestTypedBeforeTheShellStarted(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		for range 20 {
+			r := newRig(t)
+			gate := make(chan struct{})
+			r.docker.gate = gate
+			l := r.attach()
+			l.b.send(agentops.TTYData, "rm -rf work\r")
+			if ended {
+				l.b.send(agentops.TTYEnd, "")
+			}
+			time.Sleep(20 * time.Millisecond)
+			close(gate)
+			if ended {
+				l.wantEnd(terminal.Closed, false)
+			} else {
+				l.echo("rm -rf work")
+				l.b.send(agentops.TTYEnd, "")
+				l.wantEnd(terminal.Closed, false)
+			}
+			r.docker.mu.Lock()
+			typed := strings.Join(r.docker.typed, "")
+			r.docker.mu.Unlock()
+			if got := strings.Contains(typed, "rm -rf"); got == ended {
+				t.Fatalf("ended %v: the shell was given %q", ended, typed)
+			}
+		}
+	}
 }

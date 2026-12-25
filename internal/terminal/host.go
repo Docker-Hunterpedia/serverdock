@@ -91,6 +91,9 @@ func (t *Terminals) openHost(ctx context.Context, actor actions.Actor, code stri
 	busy := actions.Conflict("a shell on the server is open already: end it first")
 	now, l := t.c.Now(), t.c.HostLimits
 	free := func(tx *sql.Tx) error {
+		if err := t.settle(ctx, tx); err != nil {
+			return err
+		}
 		// What was never attached holds no place.
 		if _, err := tx.ExecContext(ctx, `UPDATE terminal_sessions SET state = 'ended', ended_at = ?, end_reason = ? WHERE state = 'waiting' AND created_at < ?`,
 			now.Unix(), NotOpened, now.Add(-l.AttachWithin).Unix()); err != nil {

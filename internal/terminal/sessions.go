@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -79,8 +80,9 @@ type Config struct {
 
 // Terminals opens, runs and ends the web terminals.
 type Terminals struct {
-	c    Config
-	keys attachKeys
+	c         Config
+	keys      attachKeys
+	unwritten sync.Map // terminal id to unwritten
 }
 
 // New returns Terminals; a zero Now and Limits are the clock and DefaultLimits.
@@ -121,6 +123,9 @@ func (t *Terminals) open(ctx context.Context, actor actions.Actor, ref, instance
 	}
 	id, now, l := newID(), t.c.Now(), t.c.Limits
 	err = t.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if err := t.settle(ctx, tx); err != nil {
+			return err
+		}
 		// What was never attached holds no place.
 		if _, err := tx.ExecContext(ctx, `UPDATE terminal_sessions SET state = 'ended', ended_at = ?, end_reason = ? WHERE state = 'waiting' AND created_at < ?`,
 			now.Unix(), NotOpened, now.Add(-l.AttachWithin).Unix()); err != nil {
@@ -183,6 +188,33 @@ func (t *Terminals) Claim(ctx context.Context, id, key string, s *auth.Session) 
 	return p, nil
 }
 
+// unwritten is an end that could not be recorded, as with a full disk.
+type unwritten struct {
+	why         Reason
+	mayStillRun bool
+	at          time.Time
+}
+
+// settle records the ends that could not be written, in the transaction that is about to
+// count what is open: such a row would else hold its place until the next start.
+func (t *Terminals) settle(ctx context.Context, tx *sql.Tx) (err error) {
+	t.unwritten.Range(func(id, v any) bool {
+		u := v.(unwritten)
+		var res sql.Result
+		res, err = tx.ExecContext(ctx, `UPDATE terminal_sessions SET state = 'ended', ended_at = ?, end_reason = ?, may_still_run = (? AND kind = 'container') WHERE public_id = ? AND state <> 'ended'`,
+			u.at.Unix(), u.why, u.mayStillRun, id)
+		if err != nil {
+			return false
+		}
+		// Forgotten once a later look finds it written: this transaction may still fail.
+		if n, _ := res.RowsAffected(); n == 0 {
+			t.unwritten.Delete(id)
+		}
+		return true
+	})
+	return err
+}
+
 // finish writes how a terminal ended; one that has ended keeps its first reason.
 func (t *Terminals) finish(ctx context.Context, id string, why Reason, mayStillRun bool) {
 	ctx = context.WithoutCancel(ctx) // a client that hung up must not leave the row open
@@ -194,6 +226,7 @@ func (t *Terminals) finish(ctx context.Context, id string, why Reason, mayStillR
 	})
 	if err != nil {
 		t.c.Log.Error("the end of a terminal was not recorded", "terminal", id, "err", err)
+		t.unwritten.Store(id, unwritten{why, mayStillRun, t.c.Now()})
 	}
 }
 

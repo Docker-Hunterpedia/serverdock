@@ -43,6 +43,8 @@ sudo serverdock host-shell disable
 ## What to know
 
 - What you start in this shell ends with it, except work handed to `cron`, `systemd-run` or another login, and shells started with `sudo -i` or `su -`. It lasts at most 30 minutes. For system updates use **Settings › Updates**.
+- **A command that must not be cut off** (a package update, a long copy) does not belong in this shell: it dies with the shell, and a killed package update leaves packages half configured. Use SSH, or, if the shell's account may use `sudo`, `sudo systemd-run --unit=NAME COMMAND`, which runs it outside the shell (`journalctl -u NAME` shows it). A `sudo` that asks for a password asks for it here, through the panel.
+- **With a full disk no new shell opens,** because the panel cannot record it: use SSH.
 - `serverdock install`, `upgrade`, `uninstall`, `stop`, `state restore` and `host-shell` refuse inside it. Run them over SSH.
 - No PAM session is opened, so PAM limits and rules (`pam_nologin` and `pam_access` too) do not apply.
 - The journal holds each start and end: `journalctl -u 'serverdock-host-shell@*'`. The session process runs as the shell's account, so the shell can kill it; ServerDock's own "ended" line is then missing. What is typed or shown is not recorded by ServerDock.

@@ -55,6 +55,7 @@ test('On: each shell takes the server name and a code of its own', async ({ page
 	await open(page, server);
 	await expect(card(page)).toContainText('as deploy. Everything you start here ends with this shell, except work handed to cron');
 	await expect(page.getByTestId('host-shell-root')).toHaveCount(0);
+	await expect(card(page)).toContainText('A command that must not be cut off: sudo systemd-run --unit=NAME COMMAND');
 	await sound(page, 'the shell on the server, on');
 
 	await nameBox(page).fill('box');

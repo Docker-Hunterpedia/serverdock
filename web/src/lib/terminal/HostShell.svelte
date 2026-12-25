@@ -110,7 +110,7 @@
 	{:else}
 		<TerminalView ident="host" {start} askAgain lostMayRun={false} onchange={load}>
 			{#snippet closed(openShell, opening)}
-				<p class="txt">A shell on this server, as <strong>{shell.account}</strong>. Everything you start here ends with this shell, except work handed to cron, systemd-run or another login, and shells started with sudo -i or su -. For system updates use <a href="/settings/updates">Settings › Updates</a>. It ends after 10 minutes without typing, and after 30 minutes at the latest.</p>
+				<p class="txt">A shell on this server, as <strong>{shell.account}</strong>. Everything you start here ends with this shell, except work handed to cron, systemd-run or another login, and shells started with sudo -i or su -. A command that must not be cut off: <code>sudo systemd-run --unit=NAME COMMAND</code>, if this account may use sudo, or SSH. For system updates use <a href="/settings/updates">Settings › Updates</a>. It ends after 10 minutes without typing, and after 30 minutes at the latest.</p>
 				{#if shell.can_root}<p class="txt" data-testid="host-shell-root"><StatusIcon name="warn" /> When the shell was turned on, this account could become root without a password.</p>{/if}
 				<p class="txt">ServerDock records that you opened it, not what you type. What you type passes through the panel: do not type a password here that you would not give to the panel.</p>
 				{#if busy}

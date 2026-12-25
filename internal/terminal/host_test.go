@@ -242,6 +242,69 @@ func TestHostShellEndedBeforeItStarted(t *testing.T) {
 	l.wantEnd(terminal.Closed, false)
 }
 
+// What is typed before the server's shell has started is dropped, also when it then starts.
+func TestHostShellDropsWhatIsTypedBeforeItStarted(t *testing.T) {
+	h := newHostRig(t)
+	start := make(chan struct{})
+	h.serve = func(c net.Conn) {
+		<-start
+		echoShell(c)
+	}
+	l := h.attachHost()
+	l.b.send(agentops.TTYData, "too early\r")
+	time.Sleep(100 * time.Millisecond)
+	close(start)
+	l.next(agentops.TTYData) // the prompt
+	l.b.send(agentops.TTYData, "later")
+	got := ""
+	for !strings.Contains(got, "later") {
+		_, p := l.next(agentops.TTYData)
+		got += string(p)
+	}
+	if strings.Contains(got, "too early") {
+		t.Errorf("the shell was given %q", got)
+	}
+	l.b.send(agentops.TTYEnd, "")
+	l.wantEnd(terminal.Closed, false)
+}
+
+// A stop of ServerDock while the session process is still checking is heard at once.
+func TestHostShellStoppedBeforeItStarted(t *testing.T) {
+	h := newHostRig(t)
+	release := make(chan struct{})
+	defer close(release)
+	h.serve = func(c net.Conn) {
+		<-release
+		_ = c.Close()
+	}
+	id, err := h.openHost(someone("1", "sess-1"), h.name, hostCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := h.claim(id, session(1, "sess-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &live{r: h.rig, id: id, b: newBrowser(), done: make(chan struct{})}
+	ctx, stop := context.WithCancel(context.Background())
+	go func() {
+		defer close(l.done)
+		p.Run(ctx, l.b)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	stop()
+	_, payload := l.next(agentops.TTYEnd) // within the test's wait, far under the 40 s
+	var end terminal.End
+	if err := json.Unmarshal(payload, &end); err != nil || end.Reason != terminal.PanelRestarted || end.MayStillRun {
+		t.Errorf("told %s", payload)
+	}
+	select {
+	case <-l.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the terminal did not return")
+	}
+}
+
 func TestHostShellRuns(t *testing.T) {
 	h := newHostRig(t)
 	h.canRoot = true
@@ -318,5 +381,29 @@ func TestHostShellRefusedByTheServer(t *testing.T) {
 		if got := h.row(l.id); got != "ended failed 0" {
 			t.Errorf("%.40q: row %q", word, got)
 		}
+	}
+}
+
+// An end that could not be written must not keep the next shell out for ever.
+func TestHostShellAfterAnEndThatCouldNotBeWritten(t *testing.T) {
+	h := newHostRig(t)
+	l := h.attachHost()
+	l.next(agentops.TTYData)
+	if _, err := h.st.W.Exec(`CREATE TRIGGER full BEFORE UPDATE ON terminal_sessions WHEN NEW.state = 'ended' BEGIN SELECT RAISE(ABORT, 'full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	l.b.send(agentops.TTYEnd, "")
+	l.end()
+	if _, err := h.openHost(someone("1", "sess-1"), h.name, hostCode); err == nil {
+		t.Fatal("opened while nothing can be written")
+	}
+	if _, err := h.st.W.Exec(`DROP TRIGGER full`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.openHost(someone("1", "sess-1"), h.name, hostCode); err != nil {
+		t.Errorf("after the disk is writable again: %v", err)
+	}
+	if got := h.row(l.id); got != "ended closed 0" {
+		t.Errorf("row %q", got)
 	}
 }

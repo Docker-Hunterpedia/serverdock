@@ -121,11 +121,14 @@ type bridge struct {
 	limits  Limits
 	onHost  bool
 	started atomic.Bool
-	execID  atomic.Value // string
+	told    atomic.Bool   // a reason to end has been said: nothing more is typed into the shell
+	up      chan struct{} // closed once the shell has started
+	execID  atomic.Value  // string
 }
 
 // say proposes why the terminal ends; the first one counts.
 func (br *bridge) say(r Reason) {
+	br.told.Store(true)
 	select {
 	case br.why <- r:
 	default:
@@ -141,7 +144,7 @@ func (p *Pending) Run(ctx context.Context, b Browser) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	br := &bridge{t: t, id: p.info.ID, b: b, acked: make(chan struct{}, 1), input: make(chan inFrame, inputFrames),
-		output: make(chan []byte), notes: make(chan []byte, 4), ending: make(chan struct{}), why: make(chan Reason, 1), closing: closing, onHost: p.host, limits: t.c.Limits}
+		output: make(chan []byte), notes: make(chan []byte, 4), ending: make(chan struct{}), why: make(chan Reason, 1), up: make(chan struct{}), closing: closing, onHost: p.host, limits: t.c.Limits}
 	if p.host {
 		br.limits = t.c.HostLimits
 	}
@@ -430,9 +433,27 @@ func (br *bridge) serve(ctx, actx context.Context, session string, w io.Writer, 
 	writing := make(chan struct{})
 	go func() {
 		defer close(writing)
+		// Nothing is written before the shell has started: what was typed while it was
+		// looked for waits, and is dropped when the end is said meanwhile (security T1).
+		select {
+		case <-br.up:
+		case <-done:
+			_ = agentops.WriteTTYFrame(w, agentops.TTYEnd, nil)
+			return
+		}
 		for {
 			select {
 			case f := <-br.input:
+				// When the end has been said, what was typed and not yet written is dropped.
+				select {
+				case <-done:
+					_ = agentops.WriteTTYFrame(w, agentops.TTYEnd, nil)
+					return
+				default:
+				}
+				if br.told.Load() && f.typ != agentops.TTYResize {
+					continue
+				}
 				if agentops.WriteTTYFrame(w, f.typ, f.p) != nil {
 					br.say(ConnectionLost)
 					<-done
@@ -574,7 +595,9 @@ func (br *bridge) fromAgent(actx context.Context, r *bufio.Reader) error {
 		}
 		switch typ {
 		case agentops.TTYStarted:
-			br.started.Store(true)
+			if !br.started.Swap(true) {
+				close(br.up)
+			}
 			if !br.onHost {
 				br.execID.Store(string(p))
 				br.t.setExec(actx, br.id, string(p))
