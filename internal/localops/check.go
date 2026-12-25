@@ -100,8 +100,14 @@ func pgList(query string) string {
 }
 
 // ReaderAccount is the read-only account of the data explorer (plan 0047). It is ServerDock's,
-// so no check lists it as something of the user's.
+// so no check lists it as something of the user's. Only the account as ServerDock makes it is
+// left out: in MySQL the one on localhost, in PostgreSQL the one that is no superuser.
 const ReaderAccount = "serverdock_reader"
+
+// pgNotReader is true of every row of pg_roles r but the reader as ServerDock makes it.
+func pgNotReader(r string) string {
+	return "(" + r + ".rolname IS DISTINCT FROM '" + ReaderAccount + "' OR " + r + ".rolsuper)"
+}
 
 const pgOwnSchemas = `n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'`
 
@@ -119,7 +125,7 @@ var pgGrants = sync.OnceValue(func() string {
 	noPublic := func(acl, right string) string {
 		return acl + ` IS NOT NULL AND NOT EXISTS (SELECT 1 FROM aclexplode(` + acl + `) a WHERE a.grantee = 0 AND a.privilege_type = '` + right + `')`
 	}
-	return `SELECT m.rolname || ' is a member of ' || r.rolname AS n FROM pg_auth_members a JOIN pg_roles r ON r.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE m.rolname !~ '^pg_' AND m.rolname <> '` + ReaderAccount + `'` +
+	return `SELECT m.rolname || ' is a member of ' || r.rolname AS n FROM pg_auth_members a JOIN pg_roles r ON r.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE m.rolname !~ '^pg_' AND ` + pgNotReader("m") +
 		entries(`' on ' || c.oid::regclass::text`, `pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace`, `c.relacl`, `c.relowner`, ` AND `+pgOwnSchemas) +
 		entries(`' on column ' || c.oid::regclass::text || '.' || t.attname`, `pg_attribute t JOIN pg_class c ON c.oid = t.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace`, `t.attacl`, `c.relowner`, ` AND `+pgOwnSchemas) +
 		entries(`' on ' || p.oid::regprocedure::text`, `pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace`, `p.proacl`, `p.proowner`, ` AND a.grantee <> 0 AND `+pgOwnSchemas) +
@@ -137,8 +143,8 @@ var pgQueries = sync.OnceValue(func() []string {
 	grants := `SELECT json_build_object('grants', ` + pgList(pgGrants()) + `)`
 	return []string{grants, `SELECT json_build_object(` +
 		`'databases', ` + pgList(`SELECT datname AS n FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres', current_database())`) + `,` +
-		`'roles', ` + pgList(`SELECT rolname AS n FROM pg_roles WHERE rolname !~ '^pg_' AND rolname <> current_user AND rolname <> '`+ReaderAccount+`'`) + `,` +
-		`'settings', ` + pgList(`SELECT concat_ws(' ', 'database ' || d.datname, 'role ' || r.rolname) || ': ' || split_part(c, '=', 1) AS n FROM pg_db_role_setting s LEFT JOIN pg_database d ON d.oid = s.setdatabase LEFT JOIN pg_roles r ON r.oid = s.setrole, unnest(s.setconfig) c WHERE r.rolname IS DISTINCT FROM '`+ReaderAccount+`'`+
+		`'roles', ` + pgList(`SELECT rolname AS n FROM pg_roles WHERE rolname !~ '^pg_' AND rolname <> current_user AND `+pgNotReader("pg_roles")) + `,` +
+		`'settings', ` + pgList(`SELECT concat_ws(' ', 'database ' || d.datname, 'role ' || r.rolname) || ': ' || split_part(c, '=', 1) AS n FROM pg_db_role_setting s LEFT JOIN pg_database d ON d.oid = s.setdatabase LEFT JOIN pg_roles r ON r.oid = s.setrole, unnest(s.setconfig) c WHERE `+pgNotReader("r")+
 		` UNION SELECT 'server: ' || name FROM pg_file_settings WHERE sourcefile LIKE '%postgresql.auto.conf'`) + `,` +
 		`'definers', ` + pgList(`SELECT c.oid::regclass::text AS n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('v', 'm') AND `+pgOwnSchemas+` AND pg_get_userbyid(c.relowner) <> current_user`) + `,` +
 		// A dump is loaded by a superuser, so another role's code would run with all rights.
@@ -172,7 +178,7 @@ func myList(query string) string {
 func myQuery(user, db string) string {
 	system := "('mysql', 'information_schema', 'performance_schema', 'sys')"
 	own := "'''" + user + "''@''%'''" // the grantee as information_schema writes it: 'user'@'%'
-	other := "user NOT IN ('root', 'mysql.sys', 'mysql.session', 'mysql.infoschema', '" + ReaderAccount + "', '" + user + "')"
+	other := "user NOT IN ('root', 'mysql.sys', 'mysql.session', 'mysql.infoschema', '" + user + "') AND NOT (user = '" + ReaderAccount + "' AND host = 'localhost')"
 	definer := "'" + user + "@%'"
 	return "SELECT JSON_OBJECT(" +
 		"'databases', " + myList("SELECT schema_name AS n FROM information_schema.schemata WHERE schema_name NOT IN "+system+" AND schema_name <> '"+db+"'") + "," +

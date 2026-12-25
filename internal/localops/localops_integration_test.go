@@ -123,6 +123,12 @@ func TestIntegrationPostgresCheckAndSecret(t *testing.T) {
 	if n := len(res.Databases) + len(res.Roles) + len(res.Grants) + len(res.Settings) + len(res.Definers) + len(res.Blockers) + len(res.SecurityDefiners); err != nil || !res.OK || n != 0 {
 		t.Errorf("with the reader account it lists %+v %v", res, err)
 	}
+	// A superuser of that name is not ServerDock's, and is listed.
+	docker(t, "exec", r.container, "psql", "-U", "app", "-d", "app", "-c", "ALTER ROLE serverdock_reader SUPERUSER")
+	res, err = r.check(t, "postgres", env("right-pw")...)
+	if err != nil || !slices.Contains(res.Roles, "serverdock_reader") {
+		t.Errorf("a superuser named as the reader is hidden: %+v %v", res, err)
+	}
 	docker(t, "exec", r.container, "sh", "-c", postgresSet)
 	if n := docker(t, "exec", r.container, "psql", "-U", "app", "-d", "app", "-Atc", "SELECT count(*) FROM pg_roles WHERE rolname = 'serverdock_reader'"); n != "0" {
 		t.Errorf("the reader account is left after the password helper's script: %s", n)
@@ -187,6 +193,13 @@ func TestIntegrationMySQLCheck(t *testing.T) {
 	if n := len(res.Databases) + len(res.Roles) + len(res.Grants) + len(res.Settings) + len(res.Definers); err != nil || !res.OK || n != 0 {
 		t.Errorf("with the reader account it lists %+v %v", res, err)
 	}
+	// The same name from anywhere else is not ServerDock's, and is listed.
+	docker(t, "exec", r.container, "mysql", "-uroot", "-proot-pw", "-e", "CREATE USER 'serverdock_reader'@'%' IDENTIFIED BY 'x-reader-x'")
+	res, err = r.check(t, "mysql", env("right-pw")...)
+	if err != nil || !slices.Equal(res.Roles, []string{"serverdock_reader@%"}) {
+		t.Errorf("a reader of another host is hidden: %+v %v", res.Roles, err)
+	}
+	docker(t, "exec", r.container, "mysql", "-uroot", "-proot-pw", "-e", "DROP USER 'serverdock_reader'@'%'")
 	docker(t, "exec", r.container, "mysql", "-uroot", "-proot-pw", "app", "-e",
 		"CREATE DATABASE other; CREATE USER reader@'%' IDENTIFIED BY 'x-reader-x'; GRANT SELECT ON other.* TO reader@'%'; SET PERSIST max_connections = 99; CREATE TABLE t(a int); CREATE DEFINER = reader@'%' VIEW v AS SELECT 1; CREATE DEFINER = reader@'%' TRIGGER tg BEFORE INSERT ON t FOR EACH ROW SET NEW.a = 1; SET PERSIST max_execution_time = 1")
 	res, err = r.check(t, "mysql", env("right-pw")...)
