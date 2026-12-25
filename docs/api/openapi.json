@@ -23122,6 +23122,37 @@
         ],
         "type": "object"
       },
+      "ServicesConfirmRestoredInput": {
+        "additionalProperties": false,
+        "properties": {
+          "services": {
+            "description": "the apps to confirm, each \u003cproject\u003e/\u003cservice\u003e, at most 200",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "services"
+        ],
+        "type": "object"
+      },
+      "ServicesConfirmRestoredOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "confirmed"
+        ],
+        "type": "object"
+      },
       "ServicesCreateInput": {
         "additionalProperties": false,
         "properties": {
@@ -24314,6 +24345,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -24408,7 +24443,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -25971,6 +26006,10 @@
             "description": "about how many seconds a restart of several containers takes, one at a time",
             "type": "integer"
           },
+          "restore_held": {
+            "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+            "type": "boolean"
+          },
           "route_error": {
             "description": "set when the proxy could not open the public port",
             "type": "string"
@@ -26065,7 +26104,7 @@
             "type": "string"
           },
           "state": {
-            "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+            "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
             "type": "string"
           },
           "state_age_s": {
@@ -27084,6 +27123,10 @@
                   "description": "about how many seconds a restart of several containers takes, one at a time",
                   "type": "integer"
                 },
+                "restore_held": {
+                  "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                  "type": "boolean"
+                },
                 "route_error": {
                   "description": "set when the proxy could not open the public port",
                   "type": "string"
@@ -27178,7 +27221,7 @@
                   "type": "string"
                 },
                 "state": {
-                  "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                  "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                   "type": "string"
                 },
                 "state_age_s": {
@@ -28624,6 +28667,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -28718,7 +28765,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -30103,6 +30150,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -30197,7 +30248,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -31496,6 +31547,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -31590,7 +31645,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -32755,6 +32810,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -32849,7 +32908,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -34254,6 +34313,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -34348,7 +34411,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -35471,6 +35534,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -35565,7 +35632,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -36828,6 +36895,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -36922,7 +36993,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -38102,6 +38173,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -38196,7 +38271,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -39313,6 +39388,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -39407,7 +39486,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -40533,6 +40612,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -40627,7 +40710,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -41773,6 +41856,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -41867,7 +41954,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -43137,6 +43224,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -43231,7 +43322,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -85458,6 +85549,185 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.confirm_restored": {
+      "post": {
+        "operationId": "services.confirm_restored",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesConfirmRestoredInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesConfirmRestoredOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "After a state restore: say that these apps, which were not running then, may run again. A stopped one is started. Make sure first that none of them was moved to another server meanwhile. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/services.create": {

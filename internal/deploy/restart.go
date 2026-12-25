@@ -169,6 +169,9 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 		return RunRestartOut{}, context.Cause(ctx)
 	}
 	defer unlock()
+	if err := mayRun(ctx, r.cfg.DB.R, r.cfg.Hooks, p.Service, j.ID); err != nil {
+		return RunRestartOut{}, errors.New(refusal(err) + ", so nothing was restarted")
+	}
 	kept, err := serviceVersionsKept(ctx, r.cfg.DB.R, p.Service)
 	if err != nil {
 		// Fail closed: the flag cannot be ruled out, so nothing is touched.

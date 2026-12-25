@@ -72,6 +72,9 @@ type DataHooks struct {
 	// VolumeVersion is the version of the data in a database's volume, "" when it cannot be
 	// told (backup.Deps.VolumeVersion). containerImage is that of the container using it.
 	VolumeVersion func(ctx context.Context, service int64, volume, containerImage string) (string, error)
+	// MayRun is plan 0046's rule of which app of a move may run (mayrun.go). job is the job
+	// that asks, 0 for none. It reads through q, which can be a transaction.
+	MayRun func(ctx context.Context, q jobs.RowQuerier, service, job int64) error
 }
 
 func (h *DataHooks) helpersGone(ctx context.Context, service int64) error {
@@ -142,6 +145,9 @@ func queueCheck(ctx context.Context, tx *sql.Tx, h *DataHooks, service int64, sn
 	if found {
 		return actions.Conflict("%s", foundVolumeMessage)
 	}
+	if err := mayRun(ctx, tx, h, service, 0); err != nil {
+		return err
+	}
 	if h != nil && h.CheckQueue != nil {
 		return h.CheckQueue(ctx, tx, service, snap)
 	}
@@ -195,6 +201,9 @@ func (rn *run) checkData(ctx context.Context, img RunImage) *failure {
 		return rn.dbFailure(ctx, err)
 	}
 	h := rn.r.cfg.Hooks
+	if err := mayRun(ctx, rn.r.cfg.DB.R, h, rn.svc.id, rn.job.ID); err != nil {
+		return &failure{code: CodePolicy, msg: refusal(err)}
+	}
 	if sw := rn.snap.Switch; sw != nil {
 		if h == nil || h.CommitSwitch == nil || (sw.Reason == SwitchUpgrade && (h.Convert == nil || h.HelpersGone == nil)) || (sw.ToVersion != "" && h.CommitUpgrade == nil) {
 			return &failure{code: CodePolicy, msg: "this ServerDock cannot switch the data of a service"}

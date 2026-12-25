@@ -75,8 +75,8 @@ func keepSet(ctx context.Context, q keepQuerier) (KeepSet, error) {
 // no input: this server's, or one service of an enrolled server by its number.
 func keepSetOf(ctx context.Context, q keepQuerier, sel string) (KeepSet, error) {
 	ks := KeepSet{}
-	// Live versions.
-	if err := scanPairs(ctx, q, `SELECT d.image_id, s.id FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE d.image_id IS NOT NULL AND s.id IN `+sel,
+	// Live versions, and the one a move keeps for the way back (plan 0046).
+	if err := scanPairs(ctx, q, `SELECT d.image_id, s.id FROM services s JOIN deploys d ON d.id = COALESCE(s.active_deploy_id, `+keptVersion("s.id")+`) WHERE d.image_id IS NOT NULL AND s.id IN `+sel,
 		func(id string, svc int64) {
 			w := ks.at(id)
 			w.Live = true

@@ -209,7 +209,8 @@ func RegisterDeployReadActions(r *actions.Registry, deps DeployReadDeps) {
 const deployItemCols = `d.id, d.service_id, d.number, d.kind, d.status, d.stage, d.reason_code, d.reason, d.app_safe, json_extract(d.snapshot_json, '$.image_ref'),
 	d.image_id, d.repo_digest, COALESCE(d.id = s.active_deploy_id, 0), d.committed_at IS NOT NULL, d.created_at, d.started_at, d.finished_at,
 	d.actor_kind, d.actor_id, COALESCE((SELECT x.number FROM deploys x WHERE x.id = d.superseded_by), 0), COALESCE(json_extract(d.snapshot_json, '$.strategy'), ''),
-	d.image_removed_at IS NOT NULL, CASE WHEN d.image_removed_at IS NOT NULL THEN d.snapshot_json END`
+	d.image_removed_at IS NOT NULL, CASE WHEN d.image_removed_at IS NOT NULL THEN d.snapshot_json END,
+	EXISTS(SELECT 1 FROM app_moves m WHERE m.from_service_id = d.service_id AND m.state IN ` + appWaits + `)`
 
 type itemRow struct {
 	id, service int64
@@ -220,10 +221,10 @@ type itemRow struct {
 func scanItem(s rowScanner, extra ...any) (itemRow, error) {
 	var r itemRow
 	var stage, code, reason, safe, image, imageID, digest, started, finished sql.NullString
-	var active, was, removed bool
+	var active, was, removed, moved bool
 	var removedSnap sql.NullString
 	dst := append([]any{&r.id, &r.service, &r.item.Number, &r.item.Kind, &r.item.Status, &stage, &code, &reason, &safe, &image, &imageID, &digest,
-		&active, &was, &r.item.CreatedAt, &started, &finished, &r.item.TriggeredBy, &r.actorID, &r.item.SupersededBy, &r.item.Strategy, &removed, &removedSnap}, extra...)
+		&active, &was, &r.item.CreatedAt, &started, &finished, &r.item.TriggeredBy, &r.actorID, &r.item.SupersededBy, &r.item.Strategy, &removed, &removedSnap, &moved}, extra...)
 	if err := s.Scan(dst...); err != nil {
 		return r, err
 	}
@@ -231,7 +232,7 @@ func scanItem(s rowScanner, extra ...any) (itemRow, error) {
 	r.item.ImageRef, r.item.ImageID, r.item.RepoDigest = image.String, imageID.String, digest.String
 	r.item.Active, r.item.WasLive, r.item.StartedAt, r.item.FinishedAt = active, was, started.String, finished.String
 	r.item.ImageRemoved = removed
-	if was && !active {
+	if was && !active && !moved { // a moved app offers no Rollback (plan 0046): Go back is the way
 		r.item.Rollback = rollbackState(removed, removedSnap, imageID, digest)
 	}
 	return r, nil

@@ -572,7 +572,7 @@ func pruneFileVersions(ctx context.Context, tx *sql.Tx, service, current int64) 
 		AND id NOT IN (
 			SELECT CAST(json_extract(d.snapshot_json, '$.file_version_id') AS INTEGER) FROM deploys d
 			WHERE d.service_id = ?1 AND json_extract(d.snapshot_json, '$.file_version_id') IS NOT NULL
-			AND (d.status IN ('queued', 'running') OR d.id = (SELECT active_deploy_id FROM services WHERE id = ?1)))`,
+			AND (d.status IN ('queued', 'running') OR d.id = (SELECT active_deploy_id FROM services WHERE id = ?1) OR d.id = `+keptVersion("?1")+`))`,
 		service, current, KeepFileVersions)
 	return err
 }

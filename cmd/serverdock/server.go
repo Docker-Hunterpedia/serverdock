@@ -871,6 +871,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	} else if n > 0 {
 		log.Warn("jobs interrupted by the last stop were settled", "jobs", n)
 	}
+	// Plan 0046: after a state restore, before anything can start an app.
+	if n, err := deploy.HoldRestored(ctx, st, time.Now()); err != nil {
+		return fmt.Errorf("holding the restored apps: %w", err)
+	} else if n > 0 {
+		log.Info("apps of the restored state wait until they are seen running or confirmed", "apps", n)
+	}
 	if n, err := deploy.SettleAutoUpdateMarkers(ctx, st, time.Now()); err != nil {
 		return fmt.Errorf("settling automatic updates: %w", err)
 	} else if n > 0 {
@@ -1005,7 +1011,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
 	builds.engine.Servers = resolver
 	previewKit := &deploy.PreviewKit{}
-	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{PreviewKit: previewKit, TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
+	// Plan 0046: one app is settled by the resync of the server it is on.
+	resyncApp := func(server string, service int64) {
+		if server == "" {
+			rec.ResyncService(service)
+		} else if ss := serverSync.Load(); ss != nil {
+			bg.Go(func() { ss.AfterJob(context.Background(), server, service) })
+		}
+	}
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{ResyncApp: resyncApp, PreviewKit: previewKit, TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Images: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
