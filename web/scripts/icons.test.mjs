@@ -6,6 +6,7 @@ import { ERROR_CODES, splitHeading } from '../src/lib/heading.ts';
 
 test('a leading triangle is the warning icon, a cross the error icon and a dot the ok icon', () => {
 	assert.deepEqual(splitHeading("▲ Let's Encrypt couldn't connect"), { icon: 'warn', word: "Let's Encrypt couldn't connect" });
+	assert.deepEqual(splitHeading('Served by a wildcard'), { symbol: '', word: 'Served by a wildcard' });
 	assert.deepEqual(splitHeading('✕ Expired'), { icon: 'error', word: 'Expired' });
 	assert.deepEqual(splitHeading('● DNS points here'), { icon: 'ok', word: 'DNS points here' });
 });

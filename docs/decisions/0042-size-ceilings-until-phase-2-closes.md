@@ -17,7 +17,7 @@ Together that ends near 25.6 MB, which is above the ceiling of ADR 0039. It is w
 
 **Decision.**
 
-1. The panel's JavaScript ceiling follows the measurement: with each merged block it is set to the measured total plus at most 5 KB, and never above **620 KB**. It is 519 KB now. Each track has its own line and its own limit in `web/scripts/size-check.mjs`.
+1. The panel's JavaScript ceiling follows the measurement: with each merged block it is set to the measured total plus at most 5 KB, and never above **620 KB**. It is 519 KB now. Each track has its own line and its own limit in `web/scripts/size-check.mjs`. With the screens of plan 0045 ("Build in GitHub Actions", the previews page and its settings, loaded with their routes) it is 540 KB (2026-12-25).
 2. The first load keeps its own limit. A screen's code loads with that screen.
 3. The binary ceiling stays at **25.5 MB** until a merged block needs more. It may then be raised once, to at most **26.5 MB**, with the measured number added here.
 4. The slim agent's ceiling (4.25 MB) and the idle RAM and CPU budgets do not change.

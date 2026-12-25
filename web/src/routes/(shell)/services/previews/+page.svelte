@@ -13,6 +13,7 @@
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import { goto } from '$app/navigation';
+	import { listBuilds } from '../../../../lib/builds';
 	import { can, isAdmin } from '../../../../lib/me.svelte';
 	import { ageText, canRebuild, isOpen, previewNotes, previewState, commitLink, pullLink, type Preview, type PreviewSettings } from '../../../../lib/previews';
 	import { listServices, loadErrorMessage, mutationMessage, servicePath, type Service } from '../../../../lib/services';
@@ -21,6 +22,8 @@
 
 	let previews: Preview[] | undefined = $state();
 	let settings: PreviewSettings | undefined = $state();
+	/** Why a failed preview's build failed, in the server's words (a full disk, for one): the preview says only that it did. */
+	let said: Record<number, string> = $state({});
 	/** For the links to each preview's own services; the page works without them. */
 	let services: Service[] = $state([]);
 	let loadFailed = $state(false);
@@ -57,6 +60,7 @@
 			shown = p;
 			previews = settings = undefined;
 			services = [];
+			said = {};
 			settingUp = false;
 			status = '';
 			error = null;
@@ -79,6 +83,7 @@
 			if (c !== ctrl) return true;
 			previews = l.previews;
 			settings = s;
+			void readFailedBuilds(l.previews, c);
 			void listServices(c.signal).then(
 				(all) => c === ctrl && (services = all),
 				() => {}
@@ -93,6 +98,21 @@
 			await fail(msg);
 			return false;
 		}
+	}
+
+	async function readFailedBuilds(list: Preview[], c: AbortController) {
+		const found: Record<number, string> = {};
+		for (const p of list) {
+			const service = p.state === 'failed' && p.preview ? /^([a-z0-9-]+): the build failed$/.exec(p.reason ?? '')?.[1] : undefined;
+			if (!service) continue;
+			try {
+				const newest = (await listBuilds(`${p.preview}/${service}`, c.signal))[0];
+				if (newest?.status === 'failed' && newest.reason) found[p.number] = newest.reason;
+			} catch {
+				/* the preview's own words stay */
+			}
+		}
+		if (c === ctrl) said = found;
 	}
 
 	/** After a change, a button that is gone must not leave the focus at the top of the document. */
@@ -272,6 +292,8 @@
 			<p>This code is a stranger's. While it builds and runs it can reach:</p>
 			<ul>
 				<li>the preview variables that are not secret: {plain.length ? plain.join(', ') : 'none are set'};</li>
+				<li>the start commands of its services, copied from the project;</li>
+				<li>the other previews on that server, which run beside it;</li>
 				<li>the internet;</li>
 				<li>the local network of {where}, and its metadata address (169.254.169.254);</li>
 				<li>the processor and memory of {where}.</li>
@@ -324,7 +346,7 @@
 				{/if}
 			</div>
 		{:else}
-			<p class="hint">A push to production can wait for one running preview build or deploy.</p>
+			<p class="hint">A push to production can wait for one running preview build or deploy. A service added to the project after a preview was made does not reach that preview, also not with Rebuild: remove the preview and open the pull request again.</p>
 			<ResponsiveTable caption="Previews, open ones first" hideCaption cardsWhenTight {columns} rows={previews} rowKey={(p: Preview) => p.number} rowLabel={(p: Preview) => `Pull request ${p.number}`} empty="No preview yet.">
 				{#snippet cell(p: Preview, key: string)}
 					{#if key === 'number'}
@@ -336,6 +358,7 @@
 						{@const s = previewState(p.state)}
 						<Badge symbol={s.symbol} icon={s.icon} word={s.word} />
 						{#each previewNotes(p, settings?.enabled !== false) as note (note)}<br /><span class="brk">{note}</span>{/each}
+						{#if said[p.number]}<br /><span class="brk">The build says: <bdi>{said[p.number]}</bdi></span>{/if}
 						{#if p.reason}<br /><span class="brk">Reason, which may quote the author: <bdi>{p.reason}</bdi></span>{/if}
 					{:else if key === 'commit'}
 						<code>{p.commit.slice(0, 7)}</code>

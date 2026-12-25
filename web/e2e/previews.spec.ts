@@ -4,9 +4,9 @@ import { expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tab, tes
 import { seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
-// Plan 0045 F1, F2: Project > Previews. The settings are saved through the real server. A preview's states need the
-// life cycle of 45-B and, for forks, an enrolled server: the tests named [mocked previews] answer previews.* themselves,
-// typed against api-types. Search for that tag when 45-B is merged.
+// Plan 0045 F1, F2: Project > Previews. The settings are saved through the real server. A server without Docker cannot
+// put a preview into these states, so the tests named [mocked previews] answer previews.* themselves, typed against
+// api-types. previews.docker.spec.ts drives the same screens with the real actions.
 test.use({ storageState: { cookies: [], origins: [] } });
 
 type Preview = NonNullable<components['schemas']['PreviewsListOutput']['previews']>[number];
@@ -27,7 +27,8 @@ const STATES: Preview[] = [
 	preview(15, { state: 'limit', reason: '3 of 3 previews are open: pull requests 12, 13 and 14' }),
 	preview(16, { state: 'creating' }),
 	preview(17, { state: 'failed', reason: 'web: the build failed' }),
-	preview(18, { state: 'removing', reason_code: 'age' }),
+	// A removal that failed says why: up to 160 characters of the server's words, with no place to break, and no markup.
+	preview(18, { state: 'removing', reason_code: 'age', reason: `<b>volume</b> ${'x'.repeat(150)}; it is tried again daily, or press Remove` }),
 	preview(19, { state: 'closed', reason_code: 'closed', closed_at: AT })
 ];
 const SETTINGS: Settings = {
@@ -169,6 +170,7 @@ test('[mocked previews] every state in words; rebuild and remove name what they 
 	for (const word of ['Waiting for approval', 'Ready', 'Branch, named by the author:', 'Reason, which may quote the author:', 'Not started: limit reached', 'Being made', 'Failed', 'Being removed', 'Closed',
 		'Running 9f8e7d6. a1b2c3d waits for approval.', 'It ended by its age.', 'The pull request was closed.', 'web: the build failed', 'Behind a login', 'Open to everyone who knows the address', '20 previews wait'])
 		await expect(card.getByText(word, { exact: false }).filter({ visible: true }).first()).toBeVisible();
+	await expect(card.getByText('<b>volume</b>', { exact: false }).filter({ visible: true }).first()).toBeVisible();
 	await expect(card.getByRole('link', { name: /^web\s+of pull request 14$/ }).filter({ visible: true })).toHaveAttribute('href', '/services/shop-pr-14/web');
 	await expectNoAxeViolations(page, 'previews, every state');
 	await noHScroll(page);

@@ -120,6 +120,8 @@ export function certificateText(d: Domain): { main: string; sub: string } {
 
 /** The line under the state word in the list. */
 export function stateSub(d: Domain): string {
+	// A name that a wildcard's certificate serves, or will, says so under its state (plan 0045).
+	if (d.message?.heading.endsWith('wildcard')) return splitHeading(d.message.heading).word;
 	switch (d.state) {
 		case 'setting_up':
 			return d.code === 'byo_waiting' ? '' : "Asking Let's Encrypt for a certificate; this takes a few minutes.";

@@ -27,6 +27,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ### Added
 - **Deploys from GitHub Actions.** Under an app's Builds page, ServerDock writes a workflow that builds the image on GitHub and asks ServerDock to deploy it, so this server builds nothing. The page lists the steps, shows the hook's secret once and says why the newest request was refused.
+- **Previews of pull requests in the panel.** On Services, "Previews" under a project lists them with their state in words, and an administrator sets them up there. A pull request from a fork is approved for one commit, after the page lists what its code can reach, with a fresh two-factor code.
 
 ### Changed
 - **A build is the first thing the server ends when it runs out of memory.** The builder has the highest out-of-memory score, so the kernel takes the build before an app. A build stopped that way says so, and names a builder server and GitHub Actions for builds too big for the server. The builder container is created anew once.

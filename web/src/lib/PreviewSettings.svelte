@@ -414,7 +414,7 @@
 			<p class="hint">For addresses whose service has no login of its own. Recommended.</p>
 			<Field id="pv-user" label="User name (empty: no login)" bind:value={loginUser} autocomplete="off" error={errors['pv-user']} />
 			<Field id="pv-password" label="Password" type="password" noManager hint={settings.login_user ? 'Leave empty to keep the stored one.' : undefined} error={errors['pv-password']} bind:value={loginPassword} />
-			{#if unprotected}<p data-testid="preview-open"><StatusIcon name="warn" /> Without a login, previews are open to everyone who knows the address.</p>{/if}
+			{#if unprotected}<p data-testid="preview-open"><StatusIcon name="warn" /> Without a login, previews are open to everyone who knows the address. On a public repository the status on the commit links to the preview, so anyone can open it.</p>{/if}
 		</fieldset>
 
 		<div class="actions">
