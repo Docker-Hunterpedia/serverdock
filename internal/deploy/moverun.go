@@ -130,6 +130,7 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 		return err
 	}
 	snap := d.snapshotOf(r, s.ref, f)
+	snap.withoutCommands()
 	// By its digest: a tag may mean another image by now.
 	snap.Move = out.Move
 	if err := snap.Validate(); err != nil {

@@ -389,3 +389,11 @@ func commitHex(c string) bool {
 	}
 	return true
 }
+
+// noCommandsNote is what a plan of a move says of an app that has such commands.
+const noCommandsNote = "the commands before and after a deploy do not run during a move or when going back: it is the same version on copied data"
+
+// withoutCommands is the snapshot of a move and of a way back (plan 0046): the same version of
+// the program on copied data. A command before it would write into volumes that are still to
+// be filled, or change an outside database while the other app serves.
+func (s *Snapshot) withoutCommands() { s.Before, s.After = nil, nil }

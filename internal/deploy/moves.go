@@ -82,6 +82,21 @@ func moveFree(name string) bool {
 	return name == "deploys.cancel" || name == "builds.cancel" || name == "services.command_stop" || strings.HasPrefix(name, "jobs.")
 }
 
+// switchedOldMay is what may still be done with the old app of a switched move besides
+// reading it: everything else would be lost on the way back, or make it impossible. A new
+// action is refused until it is listed.
+func switchedOldMay(name string) bool {
+	switch name {
+	case "services.delete", "projects.delete", "environments.delete", "moves.go_back",
+		// Removing an address it should not have, so that going back is possible.
+		"webhooks.delete", "image_hooks.delete",
+		// These make something new beside it.
+		"services.create", "databases.create", "templates.install":
+		return true
+	}
+	return false
+}
+
 // moveGuard refuses what an open move does not allow of its two apps.
 func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 	if moveFree(name) {
@@ -95,9 +110,17 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 		return err
 	}
 	for _, id := range services {
+		var movedTo string
+		err := d.DB.R.QueryRowContext(ctx, `SELECT to_ref FROM app_moves WHERE mode = 'move' AND state = 'switched' AND from_service_id = ?`, id).Scan(&movedTo)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil && !switchedOldMay(name) {
+			return actions.Conflict("this app was moved to %s: it is kept for going back, and can only be deleted or gone back to", movedTo)
+		}
 		var state string
 		var old bool
-		err := d.DB.R.QueryRowContext(ctx, `SELECT state, from_service_id IS ?1 FROM app_moves WHERE mode = 'move' AND state IN ('preparing', 'running', 'returning')
+		err = d.DB.R.QueryRowContext(ctx, `SELECT state, from_service_id IS ?1 FROM app_moves WHERE mode = 'move' AND state IN ('preparing', 'running', 'returning')
 			AND (from_service_id = ?1 OR to_service_id = ?1) LIMIT 1`, id).Scan(&state, &old)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
