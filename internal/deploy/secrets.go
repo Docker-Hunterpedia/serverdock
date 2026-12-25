@@ -30,6 +30,10 @@ import (
 // fixed text.
 var ErrSecretsUnavailable = errors.New("secrets unavailable")
 
+// ErrTooManySecrets means a project has more secret values and forms of them than one read
+// may check. No line is given.
+var ErrTooManySecrets = errors.New("too many secret values")
+
 // SecretsFunc returns the Redactor of one deploy.
 type SecretsFunc func(ctx context.Context, deploy int64) (*redact.Redactor, error)
 
@@ -142,7 +146,7 @@ func (s *Secrets) ForProject(ctx context.Context, project string) (*redact.Redac
 	}
 	rd, ok := redact.ForOutside(values, files)
 	if !ok {
-		return nil, ErrSecretsUnavailable
+		return nil, ErrTooManySecrets
 	}
 	return rd, nil
 }

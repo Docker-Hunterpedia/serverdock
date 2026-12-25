@@ -451,3 +451,15 @@ func TestAITraceUsesTheProjectsRedactorFromTheStart(t *testing.T) {
 		t.Errorf("%s %v", all(out), err)
 	}
 }
+
+// The answer says which of the two it was: the values could not be read, or there are more
+// than a read may check.
+func TestAINoteSaysWhyThereAreNoLines(t *testing.T) {
+	r := newAIRig(t)
+	for err, want := range map[error]string{ErrSecretsUnavailable: aiNoSecrets, ErrTooManySecrets: aiTooMany} {
+		r.l.ProjectSecrets = func(context.Context, string) (*redact.Redactor, error) { return nil, err }
+		if got := r.search(t, "web", ""); len(got.Lines) != 0 || len(got.Notes) != 1 || got.Notes[0] != want {
+			t.Errorf("%v: %q", err, all(got))
+		}
+	}
+}

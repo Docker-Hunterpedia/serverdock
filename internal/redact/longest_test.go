@@ -79,3 +79,16 @@ func TestLookupGivesWhatTryingEveryValueGave(t *testing.T) {
 		}
 	}
 }
+
+// The Writer does not replace values of 1 byte (see Writer): String does.
+func TestWriterPassesOneByteValuesThrough(t *testing.T) {
+	r := New("a")
+	var b strings.Builder
+	w := r.Writer(&b)
+	if _, err := w.Write([]byte("banana")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil || b.String() != "banana" || r.String("banana") == "banana" {
+		t.Errorf("%q %v", b.String(), err)
+	}
+}

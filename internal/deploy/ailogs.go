@@ -50,6 +50,7 @@ const (
 
 const (
 	aiTooMuch      = "Too much output before that time. Choose a later start."
+	aiTooMany      = "No lines: there are too many secret values in this project to check the lines against, so none were given."
 	aiTooSlow      = "No lines: removing secrets from this much output took too long. Name one app, or ask for a shorter time."
 	aiNoSecrets    = "No lines: the secret values of an app in this project could not be read, so its logs cannot be shown safely."
 	dockerPartial  = 16 << 10 // Docker gives a longer line in parts of this size
@@ -101,6 +102,14 @@ func (l *LiveLogs) aiRedactor(ctx context.Context, project string) (*redact.Reda
 	return l.ProjectSecrets(ctx, project)
 }
 
+// noSecretsNote says why a project's redactor could not be made.
+func noSecretsNote(err error) string {
+	if errors.Is(err, ErrTooManySecrets) {
+		return aiTooMany
+	}
+	return aiNoSecrets
+}
+
 // AISearch gives lines of the output of a project's running containers, newest last.
 func (l *LiveLogs) AISearch(ctx context.Context, in AISearch) (AILogs, error) {
 	var out AILogs
@@ -111,7 +120,7 @@ func (l *LiveLogs) AISearch(ctx context.Context, in AISearch) (AILogs, error) {
 	defer release()
 	rd, err := l.aiRedactor(ctx, in.Project)
 	if err != nil {
-		out.note(aiNoSecrets)
+		out.note(noSecretsNote(err))
 		return out, nil
 	}
 	win := agent.LogWindow{Timestamps: true}
@@ -688,7 +697,7 @@ func (l *LiveLogs) AIDeployLog(ctx context.Context, project, app string, number 
 	out.Remote = server.Valid
 	rd, err := l.aiRedactor(ctx, project)
 	if err != nil {
-		out.note(aiNoSecrets)
+		out.note(noSecretsNote(err))
 		return out, nil
 	}
 	text, truncated, err := l.Deploys.readWith(service, deploy, rd)
@@ -754,7 +763,7 @@ func (l *LiveLogs) AITrace(ctx context.Context, projects []string, id string) (A
 		}
 		rd, err := l.aiRedactor(ctx, project)
 		if err != nil {
-			out.note("The request logs of %s were not read: the secret values of one of its apps could not be read.", project)
+			out.note("The request logs of %s were not read. %s", project, noSecretsNote(err))
 			continue
 		}
 		for _, ref := range refs {
