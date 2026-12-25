@@ -37,12 +37,13 @@ func (in RegisterIn) Validate() error {
 
 // RegisterOut is the output of databases.register.
 type RegisterOut struct {
-	Service string `json:"service"`
-	Engine  string `json:"engine"`
-	Version string `json:"version" doc:"the major version of the data"`
-	DBName  string `json:"db_name,omitempty"`
-	User    string `json:"user,omitempty"`
-	Notice  string `json:"notice"`
+	Service      string `json:"service"`
+	Engine       string `json:"engine"`
+	Version      string `json:"version" doc:"the major version of the data"`
+	DBName       string `json:"db_name,omitempty"`
+	User         string `json:"user,omitempty"`
+	Notice       string `json:"notice"`
+	DatabaseOpen bool   `json:"database_open,omitempty" doc:"it accepted a wrong password over the network"`
 }
 
 // RegisterRegistration registers databases.register.
@@ -190,8 +191,8 @@ func (d Deps) register(ctx context.Context, c actions.Call, in RegisterIn) (Regi
 	if err != nil {
 		return RegisterOut{}, err
 	}
+	var id int64
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		var id int64
 		var server, image string
 		var domains, forwards int
 		err := tx.QueryRowContext(ctx, `SELECT s.id, ifnull(p.server_name, ''), s.image_ref,
@@ -253,6 +254,20 @@ func (d Deps) register(ctx context.Context, c actions.Call, in RegisterIn) (Regi
 		return RegisterOut{}, err
 	}
 	out.Notice = "Recorded as a database. Set a backup schedule on its page."
+	// Its own access rules came with its data: whether they let anyone in is tried, not read.
+	open, checked := false, false
+	if d.Open != nil {
+		if open, err = d.Open(ctx, id); err == nil {
+			checked = true
+		}
+	}
+	switch {
+	case !checked:
+		out.Notice += " Whether it refuses a wrong password could not be checked yet: it is checked after its next deploy."
+	case open:
+		out.DatabaseOpen = true
+		out.Notice += " Warning: it accepts a wrong password over the network. Its own access rules let anyone in who can reach it."
+	}
 	return out, nil
 }
 

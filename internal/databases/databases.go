@@ -188,6 +188,9 @@ type Deps struct {
 	Registry *actions.Registry // databases.create calls the service actions through it
 	Now      func() time.Time
 	Host     func() Host // nil: ThisHost
+	// Open signs in to a running database with a wrong password (databases.register); nil or
+	// an error: that could not be checked.
+	Open func(ctx context.Context, service int64) (bool, error)
 }
 
 // Register registers databases.create and databases.list.
