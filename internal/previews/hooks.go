@@ -26,6 +26,10 @@ const closedKeep = 30 * 24 * time.Hour
 // Hooks fills h.
 func (p *Previews) Hooks(h *deploy.PreviewHooks) {
 	h.BeforeBuild, h.NoCredential, h.JobDone = p.beforeBuild, p.noCredential, p.jobDone
+	h.NoGitCredential = func(ctx context.Context, service int64) (bool, error) {
+		o, err := p.previewOf(ctx, service)
+		return o != nil && o.fork, err
+	}
 	h.BeforeRemove = func(ctx context.Context, service int64) error { return p.dropImages(ctx, service, true) }
 	h.Deployed = func(service int64, _ string) {
 		p.async(func() { p.oldImages(context.Background(), service) })

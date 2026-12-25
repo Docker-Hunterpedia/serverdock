@@ -213,7 +213,14 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		}
 		req = build.Request{Repo: repoURL, Ref: g.branch, Commit: b.commit, Dockerfile: g.dockerfile, ContextDir: g.contextDir, Folder: g.folder, Tag: build.ImageTag(b.service, b.number)}
 		b.folder = g.folder
+		var noToken bool
+		if p := e.Preview; p != nil && p.NoGitCredential != nil {
+			if noToken, err = p.NoGitCredential(ctx, b.service); err != nil {
+				return fail(build.CodeBuild, "the preview of this build could not be read")
+			}
+		}
 		switch {
+		case noToken:
 		case g.kind == "github":
 			if e.GitHub == nil {
 				return fail(build.CodeBuild, "the GitHub App is not available on this server")
