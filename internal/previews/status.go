@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -20,16 +21,101 @@ const (
 	statusBound   = 10 * time.Second
 )
 
-// reportSoon sends the preview's status without holding the caller.
+// retryDelays are the waits before a status that could not be sent is tried again: six
+// tries, then it waits for the next change, start or daily run. Nothing runs while nothing
+// is unsent.
+var retryDelays = [...]time.Duration{time.Minute, 5 * time.Minute, 30 * time.Minute, time.Hour, time.Hour, time.Hour}
+
+type unsentStatus struct {
+	key   string
+	tries int
+}
+
+func (p *Previews) serverContext() context.Context {
+	if p.Ctx != nil {
+		return p.Ctx
+	}
+	return context.Background()
+}
+
+// reportSoon sends the preview's status without holding the caller. A preview that already
+// waits its turn is not queued twice: the row is read when the turn comes, so a provider
+// that hangs is not asked once for every job that ended.
 func (p *Previews) reportSoon(id int64) {
 	if p.Status == nil {
 		return
 	}
+	p.retryMu.Lock()
+	defer p.retryMu.Unlock()
+	if p.waiting[id] {
+		return
+	}
+	if p.waiting == nil {
+		p.waiting = map[int64]bool{}
+	}
+	p.waiting[id] = true
 	p.sending.Add(1)
 	go func() {
 		defer p.sending.Done()
-		p.report(context.Background(), id)
+		p.report(p.serverContext(), id)
 	}()
+}
+
+// retry keeps what reportSoon's last send left: key is the status that could not be sent,
+// empty when the preview has none.
+func (p *Previews) retry(id int64, key string) {
+	p.retryMu.Lock()
+	defer p.retryMu.Unlock()
+	u := p.unsent[id]
+	switch {
+	case key == "" || (u != nil && u.key == key && u.tries >= len(retryDelays)):
+		delete(p.unsent, id)
+	case u == nil || u.key != key:
+		if p.unsent == nil {
+			p.unsent = map[int64]*unsentStatus{}
+		}
+		p.unsent[id] = &unsentStatus{key: key}
+	}
+	p.armLocked()
+}
+
+// armLocked keeps the one timer armed exactly while something is unsent.
+func (p *Previews) armLocked() {
+	if len(p.unsent) == 0 {
+		if p.stop != nil {
+			p.stop()
+			p.stop = nil
+		}
+		return
+	}
+	if p.stop != nil {
+		return
+	}
+	tries := len(retryDelays) - 1
+	for _, u := range p.unsent {
+		tries = min(tries, u.tries)
+	}
+	after := p.after
+	if after == nil {
+		after = func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop }
+	}
+	p.stop = after(retryDelays[tries], p.retryUnsent)
+}
+
+func (p *Previews) retryUnsent() {
+	p.retryMu.Lock()
+	p.stop = nil
+	var ids []int64
+	if p.serverContext().Err() == nil {
+		for id, u := range p.unsent {
+			u.tries++
+			ids = append(ids, id)
+		}
+	}
+	p.retryMu.Unlock()
+	for _, id := range ids {
+		p.reportSoon(id)
+	}
 }
 
 // report sends what the row says now, if the provider does not have it yet. One at a time,
@@ -37,6 +123,14 @@ func (p *Previews) reportSoon(id int64) {
 func (p *Previews) report(ctx context.Context, id int64) {
 	p.statusMu.Lock()
 	defer p.statusMu.Unlock()
+	p.retryMu.Lock()
+	delete(p.waiting, id) // a later change asks again
+	p.retryMu.Unlock()
+	if ctx.Err() != nil {
+		return // the server stops
+	}
+	server, unsent := ctx, ""
+	defer func() { p.retry(id, unsent) }()
 	ctx, cancel := context.WithTimeout(ctx, statusBound)
 	defer cancel()
 	var state, reason, code, head, approved, base, sent, failed, ref string
@@ -79,6 +173,16 @@ func (p *Previews) report(ctx context.Context, id int64) {
 		if code == codeStepFailed {
 			st.Description = reason
 		}
+	case "removing", "closed":
+		// The pull request is still open: the last status must not offer a dead address.
+		if (code != reasonAge && code != reasonRemoved) || strings.HasSuffix(sent, ":removed") {
+			return
+		}
+		st.State, st.Description = commitstatus.Failure, "The preview was removed"
+		if strings.HasSuffix(sent, ":active") {
+			st.State = commitstatus.Success
+		}
+		state, project.Valid = "removed", false
 	default:
 		return
 	}
@@ -107,6 +211,10 @@ func (p *Previews) report(ctx context.Context, id int64) {
 		}
 	}
 	if err := p.Status(ctx, credential.Int64, installation.Int64, st); err != nil {
+		if server.Err() != nil {
+			return
+		}
+		unsent = key
 		why := agent.CleanText(err.Error(), 200)
 		p.log().Warn("a preview's commit status could not be sent", "preview", id, "state", state, "err", why)
 		p.recordStatus(ctx, id, sent, why)

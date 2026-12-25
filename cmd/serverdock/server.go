@@ -1016,7 +1016,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved})
 	deploy.RegisterPreviewGuard(reg, st) // plan 0045: previews and the servers of forks
 	// Previews (plan 0045): their event and the preview hooks call Settle.
-	previewRows := &previews.Previews{DB: st, Jobs: sched, Kit: previewKit, Box: box, Log: log, Resolve: alertEngine.Resolve,
+	previewRows := &previews.Previews{Ctx: ctx, DB: st, Jobs: sched, Kit: previewKit, Box: box, Log: log, Resolve: alertEngine.Resolve,
 		Status: builds.engine.SendPreviewStatus, Caches: builds.builder,
 		Images: docker,
 		PanelDockerID: func(ctx context.Context) (string, error) {

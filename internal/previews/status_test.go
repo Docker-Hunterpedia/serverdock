@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/commitstatus"
 )
@@ -183,5 +184,85 @@ func TestStatusOfAForkNamesTheMergeRequest(t *testing.T) {
 	s.p.report(context.Background(), 1)
 	if len(box.sent) != 1 || box.sent[0].Ref != "refs/merge-requests/1/head" {
 		t.Fatalf("%+v", box.sent)
+	}
+}
+
+// Systems S1 and S2: one timer, armed only while a status is unsent, at most six tries; and
+// a preview that waits for its turn is not queued again.
+func TestStatusIsTriedAgain(t *testing.T) {
+	s, box := statusRig(t, nil)
+	var waits []time.Duration
+	var fire func()
+	s.p.after = func(d time.Duration, f func()) func() bool {
+		waits, fire = append(waits, d), f
+		return func() bool { fire = nil; return true }
+	}
+	box.err = errors.New("the provider is away")
+	s.open()
+	s.p.sending.Wait()
+	for i := 0; i < 10 && fire != nil; i++ {
+		f := fire
+		fire = nil
+		f()
+		s.p.sending.Wait()
+	}
+	if want := fmt.Sprint([]time.Duration{time.Minute, 5 * time.Minute, 30 * time.Minute, time.Hour, time.Hour, time.Hour}); fmt.Sprint(waits) != want || fire != nil {
+		t.Fatal(waits)
+	}
+	waits = nil
+	s.p.report(context.Background(), 1)
+	box.err = nil
+	fire()
+	if got := s.told(box); len(got) != 1 || len(waits) != 1 || len(s.p.unsent) != 0 || s.p.stop != nil {
+		t.Fatal(got, waits)
+	}
+}
+
+func TestStatusOfAHangingProvider(t *testing.T) {
+	s, box := statusRig(t, nil)
+	s.open()
+	s.p.sending.Wait()
+	s.exec(`UPDATE previews SET status_sent = NULL`)
+	var mu sync.Mutex
+	calls, hang := 0, make(chan struct{})
+	s.p.Status = func(ctx context.Context, a, b int64, st commitstatus.Status) error {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		<-hang
+		return box.send(ctx, a, b, st)
+	}
+	for range 30 {
+		s.p.reportSoon(1)
+	}
+	close(hang)
+	s.p.sending.Wait()
+	if calls > 2 {
+		t.Fatal(calls, "sends")
+	}
+}
+
+// Systems S3: a preview that ended while its pull request is open says so, without a link.
+func TestStatusOfARemovedPreview(t *testing.T) {
+	s, box := statusRig(t, nil)
+	s.open()
+	s.p.sending.Wait()
+	for _, c := range []struct{ sent, code, want string }{
+		{"active", "age", "success"}, {"creating", "removed", "failure"},
+	} {
+		box.sent = nil
+		s.exec(`UPDATE previews SET state = 'removing', closed_at = NULL, reason_code = ?, status_sent = head_sha || ':' || ?`, c.code, c.sent)
+		s.p.report(context.Background(), 1)
+		s.exec(`UPDATE previews SET state = 'closed', closed_at = 'x'`)
+		s.p.report(context.Background(), 1)
+		if len(box.sent) != 1 || box.sent[0].State != c.want || box.sent[0].URL != "" || box.sent[0].Description != "The preview was removed" {
+			t.Fatal(c.sent, box.sent)
+		}
+	}
+	box.sent = nil
+	s.exec(`UPDATE previews SET state = 'removing', closed_at = NULL, reason_code = 'closed', status_sent = NULL`)
+	s.p.report(context.Background(), 1)
+	if len(box.sent) != 0 {
+		t.Fatal(box.sent)
 	}
 }

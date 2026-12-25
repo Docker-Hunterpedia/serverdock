@@ -49,6 +49,16 @@ type Previews struct {
 	Status   func(ctx context.Context, credential, installation int64, st commitstatus.Status) error
 	statusMu sync.Mutex
 	sending  sync.WaitGroup
+	// Ctx is the server's context: statuses stop with it. nil: never.
+	Ctx context.Context
+	// Under retryMu (status.go): the previews whose report waits its turn, those whose last
+	// status could not be sent, and the one timer that tries these again.
+	retryMu sync.Mutex
+	waiting map[int64]bool
+	unsent  map[int64]*unsentStatus
+	stop    func() bool
+	// after is time.AfterFunc; tests set it.
+	after func(time.Duration, func()) (stop func() bool)
 }
 
 const (
