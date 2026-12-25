@@ -34,7 +34,13 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 		OpVolumeOut, OpVolumeIn,
 		// Plan 0045: a build on a builder server and an image sent to the server that runs it.
 		// The design of the last two goes to security before track 45-C serves them.
-		OpBuildRun, OpImageIn, OpBuiltImagesRemove} {
+		OpBuildRun, OpImageIn, OpBuiltImagesRemove,
+		// Plan 0046 C: the Docker page and the clean-up of an enrolled server. The agent limits
+		// them by --docker-page, which only root on that server sets; until it does that, it
+		// serves none of them.
+		OpImageList, OpImageRemove, OpDiskUsage, OpDockerInventory, OpDockerVolumeSizes, OpDockerPrunePreview, OpDockerRemove,
+		// Plan 0046 D: a key made on the server and the chain signed for it; no key moves.
+		OpSiteCertRequest, OpSiteCertInstall} {
 		want[n] = true
 	}
 	got := map[string]bool{}
@@ -97,7 +103,7 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 	}
 	// None of the local-only ops became enrolled.
 	for _, n := range []string{OpEvents, OpContainerPorts, OpTLSCertPut, OpTLSCertDrop, OpTLSCertList, OpBackupRun, OpBackupVerify, OpBackupRestore,
-		OpImageList, OpImageRemove, OpImageDistribution, OpDiskUsage, OpDockerInventory, OpDockerVolumeSizes, OpDockerPrunePreview, OpDockerRemove,
+		OpImageDistribution,
 		OpSitePut, OpSiteRemove, OpSiteList, OpPortsApply, OpPortsRead, OpDBCaRead} {
 		if s, ok := SpecFor(n); !ok || s.EnrolledOK || s.RemoteOK {
 			t.Errorf("%s must stay local-only: %+v", n, s)
@@ -363,7 +369,7 @@ func TestEnrolledAgentRefusesLocalOnlyFrames(t *testing.T) {
 		}
 	}
 	ys := pipeAgent(t, Config{Mode: ModeEnrolled, Ops: ops})
-	for _, op := range []string{OpBackupRun, OpBackupVerify, OpBackupRestore, OpContainerPorts, OpEvents, OpDockerRemove} {
+	for _, op := range []string{OpBackupRun, OpBackupVerify, OpBackupRestore, OpContainerPorts, OpEvents, OpImageDistribution} {
 		got := roundTrip(t, ys, []byte(`{"v":1,"op":"`+op+`"}`+"\n"))
 		if strings.Contains(got, `"ok":true`) || !strings.Contains(got, "unknown") {
 			t.Errorf("%s: want an unknown-op refusal, got %q", op, got)

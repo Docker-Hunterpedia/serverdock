@@ -571,3 +571,26 @@ type HostCertStatus struct {
 type CertStatusResult struct {
 	Hosts []HostCertStatus `json:"hosts"`
 }
+
+// Plan 0046 D, a certificate whose key is made where it is used. No key is in either direction.
+
+// SiteCertRequestArgs asks for a new key and a signing request for exactly Host.
+type SiteCertRequestArgs struct {
+	Host string `json:"host"`
+}
+
+// SiteCertRequestResult is the request, PEM.
+type SiteCertRequestResult struct {
+	CSR string `json:"csr"`
+}
+
+// SiteCertInstallArgs is the signed chain for Host, PEM. An empty chain removes the name.
+type SiteCertInstallArgs struct {
+	Host  string `json:"host"`
+	Chain string `json:"chain,omitempty"`
+}
+
+// SiteCertInstallResult acknowledges an install or a removal.
+type SiteCertInstallResult struct {
+	OK bool `json:"ok"`
+}

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -253,7 +254,10 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 		}
 	}()
 	if h.Remote {
-		if err := checkRemoteApply(a, h.acmeExtra); err != nil {
+		// Plan 0046 D: a name this agent holds its own certificate for may be listed.
+		rest := a
+		rest.Uploaded = slices.DeleteFunc(slices.Clone(a.Uploaded), func(host string) bool { return h.SiteCerts != nil && h.SiteCerts.Has(host) })
+		if err := checkRemoteApply(rest, h.acmeExtra); err != nil {
 			return nil, err
 		}
 	}

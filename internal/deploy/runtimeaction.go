@@ -84,15 +84,18 @@ type RuntimeOut struct {
 }
 
 var runtimeSuffix = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^[0-9]{1,18}-a[0-9]{1,9}(?:-i(?:[2-9]|1[0-9]|20))?$`)
+	return regexp.MustCompile(`^[0-9]{1,9}(?:-i(?:[2-9]|1[0-9]|20))?$`)
 })
 
 // runtimeNameOK is the control plane's second check of a container name: it must be
-// "sd-<project>-<service>-d<deploy id>-a<attempt>" for this very service, with "-i<k>" for
-// the k'th container.
-func runtimeNameOK(name, project, service string) bool {
-	rest, ok := strings.CutPrefix(name, "sd-"+project+"-"+service+"-d")
-	return ok && runtimeSuffix().MatchString(rest)
+// "sd-<project>-<service>-d<deploy id>-a<attempt>" for this very service and deploy, with
+// "-i<k>" for the k'th container. The project part is not compared: two projects swap their
+// names when the last app of one moves to the other (plan 0046), and a container keeps the
+// name it was made with.
+func runtimeNameOK(name, service string, deploy int64) bool {
+	mid := fmt.Sprintf("-%s-d%d-a", service, deploy)
+	i := strings.LastIndex(name, mid)
+	return strings.HasPrefix(name, "sd-") && i > len("sd-") && runtimeSuffix().MatchString(name[i+len(mid):])
 }
 
 // RegisterRuntimeActions adds services.runtime (plan 0020 D2): one on-request read for
@@ -253,7 +256,7 @@ func RegisterRuntimeActions(r *actions.Registry, d RuntimeDeps) {
 					}
 					switch {
 					case st.Name == "":
-					case runtimeNameOK(st.Name, project, name):
+					case runtimeNameOK(st.Name, name, c.Deploy):
 						rc.Name = st.Name
 					default:
 						notes = append(notes, "A container name could not be confirmed.")

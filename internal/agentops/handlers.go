@@ -149,6 +149,13 @@ type Deps struct {
 	// and server_info lists no guard/1.
 	Guard Guard
 
+	// SiteCerts keeps the keys of certificates made here (plan 0046 D). Nil: its ops are not
+	// served and an enrolled proxy takes no uploaded certificate.
+	SiteCerts SiteCerts
+	// DockerPage is --docker-page of an enrolled agent (plan 0046 C): DockerPageOwn (also ""),
+	// DockerPageView or DockerPageClean.
+	DockerPage string
+
 	// Test hooks (zero in production).
 	freeBytes  func(path string) (uint64, error)
 	freeInodes func(path string) (uint64, bool)
@@ -347,7 +354,9 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	}
 	maps.Copy(table, h.portOps()) // plan 0043, local-only
 	h.initIPv6()
-	if d.Remote { // plan 0045: an enrolled server receives built images; the panel loads its own
+	maps.Copy(table, h.siteCertOps()) // plan 0046 D, before the redaction below
+	h.enrolledDockerOps(table)        // plan 0046 C
+	if d.Remote {                     // plan 0045: an enrolled server receives built images; the panel loads its own
 		table[agent.OpImageIn] = h.imageIn
 		table[agent.OpBuiltImagesRemove] = h.builtImagesRemove
 	}
