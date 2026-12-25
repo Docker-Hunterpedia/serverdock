@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/appconfig"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
@@ -196,6 +197,11 @@ func (k *PreviewKit) Deploy(ctx context.Context, tx *sql.Tx, service, from int64
 	}
 	snap := k.d.snapshotOf(r, live.ImageRef, f)
 	snap.ImageID, snap.RepoDigest = live.ImageID, live.RepoDigest
+	if live.ConfigFileID != 0 {
+		if err := k.fileOf(ctx, tx, from, service, live, &snap, f); err != nil {
+			return none, err
+		}
+	}
 	if err := snap.Validate(); err != nil {
 		return none, actions.Conflict("%s: %v", r.name, err)
 	}
@@ -208,6 +214,37 @@ func (k *PreviewKit) Deploy(ctx context.Context, tx *sql.Tx, service, from int64
 	}
 	return jobs.NewDeploy{ServiceID: service, Kind: "deploy", Snapshot: out, Settings: snap.Settings(),
 		InTx: func(ctx context.Context, tx *sql.Tx) error { return k.d.queueCheck(ctx, tx, service, snap) }}, nil
+}
+
+// fileOf lays the serverdock.toml of the version copied from from over the preview's
+// settings, as that version runs: its port and whatever else it says. The limits of the
+// preview stay the ceiling (layFile takes the smaller). The preview gets a copy of the file,
+// sealed for its own service. Everything is read in tx: the preview's rows may be new.
+func (k *PreviewKit) fileOf(ctx context.Context, tx *sql.Tx, from, service int64, live Snapshot, snap *Snapshot, f frozen) error {
+	data, err := openConfig(ctx, tx, k.d.Box, from, live.ConfigFileID)
+	if err != nil {
+		return err
+	}
+	file, err := appconfig.Read(data, appconfig.Options{Stored: true})
+	if err != nil {
+		return actions.Conflict("%v", err)
+	}
+	folder := live.Static != nil && folderSite(*live.Static)
+	if err := overlayFile(snap, file, false, folder); err != nil {
+		return err
+	}
+	vars, err := panelVars(ctx, tx, k.d.Box, service, snap.EnvVersionID)
+	if err != nil {
+		return err
+	}
+	if err := requireEnv(file, vars); err != nil {
+		return err
+	}
+	if err := checkRefs(file, *snap, vars); err != nil {
+		return err
+	}
+	snap.ConfigFileID, err = storeConfig(ctx, tx, k.d.Box, service, data, k.d.stamp())
+	return err
 }
 
 // Addresses reports whether this server can give a preview a name (the embedded proxy).
