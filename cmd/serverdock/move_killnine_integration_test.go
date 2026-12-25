@@ -523,9 +523,8 @@ func TestIntegrationMoveKillNine(t *testing.T) {
 				return
 			}
 			_, reason, _ := m.row()
-			t.Logf("the reason shown: %q", reason)
-			if reason == "" {
-				t.Error("nothing says that going back was interrupted")
+			if reason != "Going back was interrupted" {
+				t.Errorf("the reason shown is %q", reason)
 			}
 			m.oneRuns(false)
 			m.holds(m.volume(m.route.from, m.oldSvc), moveMarker, "after an interrupted way back")
