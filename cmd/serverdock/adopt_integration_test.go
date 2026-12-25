@@ -276,7 +276,8 @@ func newAdoptE2E(t *testing.T) *adoptE2E {
 	srv, release := testbin.ReserveAddrs(t, 2)
 	_, port, _ := net.SplitHostPort(srv[1])
 	e.args = []string{"server", "--data", e.data, "--control-socket", filepath.Join(base, "cp.sock"), "--listen", srv[0], "--https-listen", srv[1],
-		"--docker-socket", e.proxy, "--allow-loopback-registry", "--app-subnet", fmt.Sprintf("10.231.%d.0/24", e2eRun[0]), "--project-pool", fmt.Sprintf("10.232.%d.0/24", e2eRun[0])}
+		"--docker-socket", e.proxy, "--allow-loopback-registry", "--acme-directory", "https://127.0.0.1:1/directory", // the test's domain asks nobody outside
+		"--app-subnet", fmt.Sprintf("10.231.%d.0/24", e2eRun[0]), "--project-pool", fmt.Sprintf("10.232.%d.0/24", e2eRun[0])}
 	release()
 	e.start()
 	t.Cleanup(func() {
