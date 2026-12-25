@@ -623,7 +623,9 @@ func TestOpeningMySQL(t *testing.T) {
 // A range of everything is refused however it is written.
 func TestEveryoneIsNotAList(t *testing.T) {
 	for _, list := range [][]string{{"0.0.0.0/0"}, {"::/0"}, {"0.0.0.0/1", "128.0.0.0/1"}, {"8000::/1", "::/1"},
-		{"128.0.0.0/1", "0.0.0.0/2", "64.0.0.0/2", "192.0.2.1"}, {"10.0.0.0/8", "0.0.0.0/1", "128.0.0.0/1"}} {
+		{"128.0.0.0/1", "0.0.0.0/2", "64.0.0.0/2", "192.0.2.1"}, {"10.0.0.0/8", "0.0.0.0/1", "128.0.0.0/1"},
+		// All that can send from the internet.
+		{"0.0.0.0/1", "128.0.0.0/2", "192.0.0.0/3"}, {"2000::/3"}, {"2000::/4", "3000::/4"}} {
 		if _, err := portRanges(list); !errors.Is(err, errEveryone) || !strings.Contains(err.Error(), "public: true") {
 			t.Error(list, err)
 		}
@@ -631,7 +633,9 @@ func TestEveryoneIsNotAList(t *testing.T) {
 			t.Error("database", list, err)
 		}
 	}
-	for _, list := range [][]string{{"0.0.0.0/1"}, {"0.0.0.0/1", "128.0.0.0/2"}, {"128.0.0.0/1", "0.0.0.0/2"}, {"0.0.0.0/1", "8000::/1"}, {"255.255.255.255"}} {
+	for _, list := range [][]string{{"0.0.0.0/1"}, {"0.0.0.0/1", "128.0.0.0/2"}, {"128.0.0.0/1", "0.0.0.0/2"}, {"0.0.0.0/1", "8000::/1"}, {"255.255.255.255"},
+		// Some who can send are left out, and private ranges alone are nobody outside.
+		{"0.0.0.0/1", "128.0.0.0/2", "192.0.0.0/4"}, {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}, {"2000::/4"}, {"fd00::/8", "8000::/1"}} {
 		if _, err := portRanges(list); err != nil {
 			t.Error(list, err)
 		}
