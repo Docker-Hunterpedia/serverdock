@@ -75,6 +75,8 @@ type database struct {
 	service            int64
 	container          string
 	engine, name, user string
+	// kept: an old account could only be shut.
+	kept bool
 }
 
 // find names the database of ref. live: its running container is needed too.
@@ -85,9 +87,9 @@ func (e *Explorer) find(ctx context.Context, ref string) (database, error) {
 		return d, actions.InvalidInput("service: <project>/<service>")
 	}
 	var server sql.NullString
-	err := e.c.DB.R.QueryRowContext(ctx, `SELECT s.id, d.engine, d.db_name, d.db_user, p.server_name
+	err := e.c.DB.R.QueryRowContext(ctx, `SELECT s.id, d.engine, d.db_name, d.db_user, d.reader_kept, p.server_name
 		FROM services s JOIN projects p ON p.id = s.project_id JOIN databases d ON d.service_id = s.id
-		WHERE p.name = ? AND s.name = ?`, project, name).Scan(&d.service, &d.engine, &d.name, &d.user, &server)
+		WHERE p.name = ? AND s.name = ?`, project, name).Scan(&d.service, &d.engine, &d.name, &d.user, &d.kept, &server)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return d, actions.NotFound("no database %s", ref)
@@ -212,6 +214,9 @@ func (e *Explorer) enable(ctx context.Context, actor actions.Actor, ref string) 
 		user = actor.ID()
 	}
 	return e.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE databases SET reader_kept = 0 WHERE service_id = ?`, d.service); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO database_readers(service_id, account, password_enc, created_by, created_at)
 			VALUES (?, 'serverdock_reader', ?, ?, ?) ON CONFLICT(service_id) DO UPDATE SET password_enc = excluded.password_enc,
 			created_by = excluded.created_by, created_at = excluded.created_at`, d.service, sealed, user, time.Now().Unix())
@@ -238,6 +243,9 @@ func (e *Explorer) disable(ctx context.Context, ref string) (kept bool, err erro
 		return false, err
 	}
 	return kept, e.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE databases SET reader_kept = ? WHERE service_id = ?`, kept, d.service); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM database_readers WHERE service_id = ?`, d.service)
 		return err
 	})

@@ -24,6 +24,7 @@ type fake struct {
 	reads    []agentops.ExplorerReadArgs
 	read     func(agentops.ExplorerReadArgs) (agentops.ExplorerReadResult, error)
 	fail     error
+	kept     bool
 }
 
 func (f *fake) ExplorerAccount(_ context.Context, a agentops.ExplorerAccountArgs) (agentops.ExplorerAccountResult, error) {
@@ -31,7 +32,7 @@ func (f *fake) ExplorerAccount(_ context.Context, a agentops.ExplorerAccountArgs
 		return agentops.ExplorerAccountResult{}, err
 	}
 	f.accounts = append(f.accounts, a)
-	return agentops.ExplorerAccountResult{}, f.fail
+	return agentops.ExplorerAccountResult{Kept: f.kept}, f.fail
 }
 
 func (f *fake) ExplorerRead(_ context.Context, a agentops.ExplorerReadArgs) (agentops.ExplorerReadResult, error) {
@@ -240,4 +241,35 @@ func TestExplorerActionsAreForASignedInAdminOnly(t *testing.T) {
 	if n != 6 {
 		t.Errorf("%d actions", n)
 	}
+}
+
+// An account that could only be shut is said on the explorer's state, from what is stored,
+// until it is made anew or removed.
+func TestAnAccountThatWasOnlyShutIsSaid(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	state := func(want bool) {
+		t.Helper()
+		if _, d, _, err := r.e.read(ctx, "shop/pg", agentops.ExplorerReadArgs{What: agentops.ExplorerTables}); err != nil || d.kept != want {
+			t.Errorf("kept %v, want %v: %v", d.kept, want, err)
+		}
+	}
+	state(false)
+	// As an upgrade or a restore leaves it (backup.BeforeStart).
+	r.sql(`UPDATE databases SET reader_kept = 1 WHERE service_id = 1`)
+	state(true)
+	if err := r.e.enable(ctx, actions.Actor{}, "shop/pg"); err != nil {
+		t.Fatal(err)
+	}
+	state(false)
+	r.agent.kept = true
+	if kept, err := r.e.disable(ctx, "shop/pg"); err != nil || !kept {
+		t.Fatal(kept, err)
+	}
+	state(true)
+	r.agent.kept = false
+	if kept, err := r.e.disable(ctx, "shop/pg"); err != nil || kept {
+		t.Fatal(kept, err)
+	}
+	state(false)
 }

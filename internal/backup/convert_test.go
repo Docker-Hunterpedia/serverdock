@@ -26,9 +26,11 @@ type convertOps struct {
 	loads   []agentops.ConvertLoadArgs
 
 	passwords []agentops.DBSetPasswordArgs
-	dumps     []agentops.ConvertDumpArgs
-	onDump    func(key string) // what a copy leaves at the target
-	bucket    *s3test.Fake
+	// readerKept: the helper could only shut the explorer's account.
+	readerKept bool
+	dumps      []agentops.ConvertDumpArgs
+	onDump     func(key string) // what a copy leaves at the target
+	bucket     *s3test.Fake
 }
 
 func (f *convertOps) do(name string) error {
@@ -80,7 +82,7 @@ func (f *convertOps) DBSetPassword(_ context.Context, a agentops.DBSetPasswordAr
 		return agentops.DBSetPasswordResult{}, err
 	}
 	f.passwords = append(f.passwords, a)
-	return agentops.DBSetPasswordResult{}, f.do("password")
+	return agentops.DBSetPasswordResult{ReaderKept: f.readerKept}, f.do("password")
 }
 
 func (f *convertOps) ConvertEnd(_ context.Context, a agentops.ConvertEndArgs) (agentops.ConvertEndResult, error) {
@@ -261,6 +263,24 @@ func TestPasswordHelperDropsTheReaderRecord(t *testing.T) {
 		}
 		if got := g.column(`SELECT count(*) FROM database_readers`); got != want || len(ops.passwords) != 1 {
 			t.Errorf("failed %v: %s rows, %d helpers", fail, got, len(ops.passwords))
+		}
+	}
+}
+
+// An account the helper could only shut is stored, for the explorer's page; one it removed
+// clears that.
+func TestPasswordHelperStoresAReaderThatWasOnlyShut(t *testing.T) {
+	g, ops, dd := convertRig(t)
+	for _, c := range []struct {
+		kept bool
+		want string
+	}{{true, "1"}, {false, "0"}} {
+		ops.readerKept = c.kept
+		if err := g.deps.BeforeStart(context.Background(), dd); err != nil {
+			t.Fatal(err)
+		}
+		if got := g.column(`SELECT reader_kept FROM databases WHERE service_id = 1`); got != c.want {
+			t.Errorf("kept %v: stored %s", c.kept, got)
 		}
 	}
 }

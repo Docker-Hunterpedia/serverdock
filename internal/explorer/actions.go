@@ -41,9 +41,11 @@ type TablesOut struct {
 	Engine  string `json:"engine" doc:"postgres, mysql or redis"`
 	Enabled bool   `json:"enabled"`
 	// AccountMissing: it was turned on, and the database refuses the account.
-	AccountMissing bool                     `json:"account_missing,omitempty"`
-	Tables         []agentops.ExplorerTable `json:"tables"`
-	Cut            bool                     `json:"cut,omitempty" doc:"there are more tables than are listed"`
+	AccountMissing bool `json:"account_missing,omitempty"`
+	// OldAccount: an account of before could not be removed; it cannot sign in.
+	OldAccount bool                     `json:"old_account_kept,omitempty"`
+	Tables     []agentops.ExplorerTable `json:"tables"`
+	Cut        bool                     `json:"cut,omitempty" doc:"there are more tables than are listed"`
 }
 
 // RowsIn names a page of one table.
@@ -170,7 +172,7 @@ func RegisterActions(r *actions.Registry, e *Explorer) {
 			if err != nil {
 				return TablesOut{}, err
 			}
-			out := TablesOut{Engine: d.engine, Enabled: !off, AccountMissing: res.NoAccount, Tables: res.Tables, Cut: res.TablesCut}
+			out := TablesOut{Engine: d.engine, Enabled: !off, OldAccount: d.kept, AccountMissing: res.NoAccount, Tables: res.Tables, Cut: res.TablesCut}
 			if out.Tables == nil {
 				out.Tables = []agentops.ExplorerTable{}
 			}

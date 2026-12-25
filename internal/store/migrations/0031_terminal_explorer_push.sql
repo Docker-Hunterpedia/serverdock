@@ -39,6 +39,10 @@ CREATE TABLE database_readers (
 	created_at   INTEGER NOT NULL
 ) STRICT;
 
+-- 1: the account could only be shut (it can no longer sign in), not removed: the page
+-- says so until the account is made anew or removed.
+ALTER TABLE databases ADD COLUMN reader_kept INTEGER NOT NULL DEFAULT 0 CHECK (reader_kept IN (0, 1));
+
 -- Logs for AI clients: a read token, made for it, for named projects only. No row in
 -- token_log_projects means that the token reads no logs.
 ALTER TABLE api_tokens ADD COLUMN can_read_logs INTEGER NOT NULL DEFAULT 0

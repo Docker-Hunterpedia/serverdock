@@ -115,9 +115,13 @@ func (d *Deps) BeforeStart(ctx context.Context, dd deploy.DataDeploy) (err error
 	if res.ReaderKept {
 		d.Log.Warn("the data explorer's account serverdock_reader owns something in a database that takes no connections: it was not removed, and can no longer sign in", "service", dd.Service)
 	}
-	// Plan 0047: the helper removed the explorer's account from this volume, so its record
-	// goes too and the page offers to turn it on again.
+	// Plan 0047: the helper removed the explorer's account from this volume, or shut it, so
+	// its record goes too and the page offers to turn it on again. An account that was only
+	// shut is remembered, for the page to say.
 	return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE databases SET reader_kept = ? WHERE service_id = ?`, res.ReaderKept, dd.Service); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM database_readers WHERE service_id = ?`, dd.Service)
 		return err
 	})

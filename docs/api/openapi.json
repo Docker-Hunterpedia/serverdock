@@ -14669,6 +14669,9 @@
             "description": "postgres, mysql or redis",
             "type": "string"
           },
+          "old_account_kept": {
+            "type": "boolean"
+          },
           "tables": {
             "items": {
               "additionalProperties": false,

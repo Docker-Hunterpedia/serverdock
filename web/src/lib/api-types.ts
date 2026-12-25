@@ -9728,6 +9728,7 @@ export interface components {
             enabled: boolean;
             /** @description postgres, mysql or redis */
             engine: string;
+            old_account_kept?: boolean;
             tables: {
                 estimate: number;
                 kind: string;
