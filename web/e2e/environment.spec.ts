@@ -227,6 +227,51 @@ test.describe('Environment: each screen state', () => {
 });
 
 test.describe('Environment: save, conflict, replace', () => {
+	// An app that uses a folder of the server: a variable that runs code needs a fresh code.
+	function seedBound(server: TestServer) {
+		seedLive(server);
+		server.sql("INSERT INTO service_volumes(service_id, kind, host_path, target, created_at) VALUES ((SELECT id FROM services), 'bind', '/srv/data', '/data', 'x')");
+	}
+	const savedVersion = async (page: Page, server: TestServer) => (await callAction<{ version: number }>(page, server, 'services.env_get', { service: REF })).version;
+
+	test('a typed variable that runs code asks for the code and is saved', async ({ page, server, admin }) => {
+		seedBound(server);
+		await signIn(page, server, admin);
+		await openEnv(page, server);
+		expireStepUp(server);
+		await page.getByRole('button', { name: 'Add variable' }).click();
+		await page.getByLabel('Name of new variable 1').fill('NODE_OPTIONS');
+		await page.getByLabel('Value of NODE_OPTIONS').fill('--max-old-space-size=256');
+		await page.getByRole('button', { name: 'Save variables' }).click();
+		const step = dialog(page, 'Confirm it is you');
+		await expect(step).toContainText(`to save the variables of ${REF}`);
+		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
+		await step.getByRole('button', { name: 'Save variables' }).click();
+		await expect(row(page, 'NODE_OPTIONS').getByLabel('Value of NODE_OPTIONS')).toHaveValue('--max-old-space-size=256');
+		expect(await savedVersion(page, server)).toBe(1);
+	});
+
+	test('an imported variable that runs code asks for the code; cancelling saves nothing', async ({ page, server, admin }) => {
+		seedBound(server);
+		await signIn(page, server, admin);
+		await openEnv(page, server);
+		expireStepUp(server);
+		await page.getByRole('button', { name: /Import/ }).first().click();
+		await page.getByLabel('Paste the file here').fill('LD_PRELOAD=/data/x.so\n');
+		await page.getByRole('button', { name: 'Add to the list' }).click();
+		const save = page.getByRole('button', { name: 'Save variables' });
+		await save.click();
+		const step = dialog(page, 'Confirm it is you');
+		await step.getByRole('button', { name: 'Cancel' }).click();
+		await expect(page.getByLabel('Value of LD_PRELOAD')).toHaveValue('/data/x.so'); // kept in the list
+		expect(await savedVersion(page, server)).toBe(0);
+		await save.click();
+		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
+		await step.getByRole('button', { name: 'Save variables' }).click();
+		await expect(step).toBeHidden();
+		await expect.poll(() => savedVersion(page, server)).toBe(1);
+	});
+
 	test('a plain variable is saved; the version and Deploy now follow; Deploy now says what it does', async ({ page, server, admin }) => {
 		seedLive(server);
 		await signIn(page, server, admin);

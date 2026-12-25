@@ -55,6 +55,7 @@ printf '%s\n' "$SERVERDOCK_TOKEN" | serverdock app login https://203.0.113.7 --f
 
 - There is no shell and no terminal. For `&&`, `|` or `$NAME` use `-- /bin/sh -c 'your line'`.
 - An app that uses folders of the server (a bind mount) refuses `run`: such a command needs a fresh two-factor code, so run it on the app's **Jobs** tab.
+- On such an app, a variable that can run code (`PATH`, `LD_PRELOAD`, `NODE_OPTIONS` and the like, or one a command uses as `$(NAME)`) cannot be added or changed with a token, also not with `serverdock app call services.env_set` in a CI job, nor by rolling back to a version with another value. A person has to do it in the panel.
 - Ctrl-C stops the command. A second Ctrl-C leaves it running and says so. If your connection drops, it goes on.
 - Revoking a token does not stop a command it started: stop that one on the service's Jobs tab.
 - One command at a time per app, and two on the whole installation. Another one is refused, not queued.

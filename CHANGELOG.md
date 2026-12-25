@@ -5,6 +5,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ## Unreleased
 
 ### Security
+- **An app that uses folders of the server (bind mounts): variables that can run code ask who is there.** Adding or changing `PATH`, `LD_PRELOAD`, `NODE_OPTIONS` and the like, or a variable a command uses as `$(NAME)`, needs a signed-in administrator with a fresh two-factor code, also when a rollback would bring another value. Until now an admin API token could do it, and so choose what runs beside the folder.
 - **A build can no longer reach into another app's image through the image it hands over.** A build that broke out into the builder could name a layer, or claim the contents of a layer, without carrying it, and Docker filled it in from the images already on the server. Every part of the image is now checked against what the archive itself holds. A load that Docker could not unpack is also reported as a failed build; it was reported as a success. A base image with a layer compressed with a zstd window over 8 MiB (`zstd --long` or `--ultra`) is now refused.
 - **Each app's build has its own cache mounts.** All apps are built by one builder, and `RUN --mount=type=cache` folders were shared between them, so one app's build could put files into another's. The first build of an app after the update starts with empty cache mounts and takes as long as it did without them; the other cached steps are still used.
 - **An app that uses folders of the server (bind mounts):** changing its start command, or adding or changing the command of a worker, needs a signed-in admin with a fresh two-factor code, like changing its image. Until now an admin API token could change the start command. Copies, limits and removing a worker need no code.
@@ -80,6 +81,7 @@ Not yet tried against a real Cloudflare account.
 - **Containers of apps no longer have the right to send raw network packets (`NET_RAW`).** It takes effect at each app's next deploy. `ping` then stops working in some images, for example Ubuntu's.
 - **Databases:** variables of the image that can open a database or replace its password (such as `POSTGRES_HOST_AUTH_METHOD=trust` or a `*_FILE` variable) are refused, and the command of a database cannot be changed. A database that has one keeps running; its next deploy says which to remove. [Managed databases](docs/guides/databases.md) has the list.
 - **API tokens with write scope can no longer build a service that uses a folder of the server (bind mount).** A signed-in administrator or the service's webhook still can.
+- **API tokens can no longer set a variable that can run code on an app with a bind mount,** or roll such an app back to a version with another value of one. A CI job that did this is refused now: a person has to do it in the panel.
 - **A write token, like a member, cannot roll back to another container port when the service has a domain.** Until now only a public port counted. It can now promote a build between environments of one project.
 - **`serverdock admin reset` removes everyone,** members included, and names them before it asks.
 - **Sign-in slows down each unknown user name on its own,** as it does a real one.
@@ -117,7 +119,7 @@ Not yet tried against a real Cloudflare account.
 ### Install
 - **An install that was interrupted after its host-units step finishes** when `install.sh` runs again.
 
-**Breaking changes.** See Upgrade notes above: bind-mount builds and one rollback rule for write tokens, and the Cloudflare visitor headers.
+**Breaking changes.** See Upgrade notes above: bind-mount builds and one rollback rule for write tokens, variables that can run code on apps with a bind mount, and the Cloudflare visitor headers.
 
 ## v0.1.1 — 2026-12-22
 
