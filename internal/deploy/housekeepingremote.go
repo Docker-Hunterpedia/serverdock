@@ -55,7 +55,7 @@ func serverServices(ctx context.Context, q keepQuerier, server string) (string, 
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	ids := []string{"NULL"} // an empty list is not SQL
 	for rows.Next() {
 		var id int64
@@ -191,7 +191,7 @@ func enrolledServers(ctx context.Context, q keepQuerier) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []string
 	for rows.Next() {
 		var n string

@@ -42,38 +42,38 @@ func newModeRig(t *testing.T, mode string) *modeRig {
 	ours := `"serverdock.instance":"` + testInstance + `"`
 	m := http.NewServeMux()
 	m.HandleFunc("GET /containers/json", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `[{"Id":"%s","Names":["/sd-web"],"ImageID":"%s","State":"exited","Created":1,"Labels":{%s},"Mounts":[{"Type":"volume","Name":"ours-data"},{"Type":"volume","Name":"secret-data"}],"NetworkSettings":{"Networks":{"their-net":{"NetworkID":"%s"}}}},
+		_, _ = fmt.Fprintf(w, `[{"Id":"%s","Names":["/sd-web"],"ImageID":"%s","State":"exited","Created":1,"Labels":{%s},"Mounts":[{"Type":"volume","Name":"ours-data"},{"Type":"volume","Name":"secret-data"}],"NetworkSettings":{"Networks":{"their-net":{"NetworkID":"%s"}}}},
 			{"Id":"%s","Names":["/private-db"],"ImageID":"%s","State":"exited","Created":1,"Labels":{},"Mounts":[{"Type":"volume","Name":"secret-data"}]}]`,
 			hexid(201), broughtID, ours, hexid(302), hexid(202), theirsID)
 	})
 	m.HandleFunc("GET /images/json", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `[{"Id":"%s","RepoTags":["nginx:1"],"Size":10},{"Id":"%s","RepoTags":["postgres:9"],"Size":20}]`, broughtID, theirsID)
+		_, _ = fmt.Fprintf(w, `[{"Id":"%s","RepoTags":["nginx:1"],"Size":10},{"Id":"%s","RepoTags":["postgres:9"],"Size":20}]`, broughtID, theirsID)
 	})
 	m.HandleFunc("GET /images/{id}/json", func(w http.ResponseWriter, r *http.Request) {
 		tag := "nginx:1"
 		if r.PathValue("id") == theirsID {
 			tag = "postgres:9"
 		}
-		fmt.Fprintf(w, `{"Id":"%s","RepoTags":["%s"]}`, r.PathValue("id"), tag)
+		_, _ = fmt.Fprintf(w, `{"Id":"%s","RepoTags":["%s"]}`, r.PathValue("id"), tag)
 	})
 	m.HandleFunc("DELETE /images/{id...}", func(w http.ResponseWriter, r *http.Request) {
 		g.removed = append(g.removed, r.PathValue("id"))
-		io.WriteString(w, `[]`)
+		_, _ = io.WriteString(w, `[]`)
 	})
 	m.HandleFunc("GET /volumes", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"Volumes":[{"Name":"ours-data","Driver":"local","CreatedAt":"2026-01-02T03:04:05Z","Labels":{%s}},{"Name":"secret-data","Driver":"local","CreatedAt":"2026-01-02T03:04:05Z"}]}`, ours)
+		_, _ = fmt.Fprintf(w, `{"Volumes":[{"Name":"ours-data","Driver":"local","CreatedAt":"2026-01-02T03:04:05Z","Labels":{%s}},{"Name":"secret-data","Driver":"local","CreatedAt":"2026-01-02T03:04:05Z"}]}`, ours)
 	})
 	m.HandleFunc("GET /networks", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `[{"Id":"%s","Name":"ours-net","Driver":"bridge","Labels":{%s}},{"Id":"%s","Name":"their-net","Driver":"bridge"}]`, hexid(301), ours, hexid(302))
+		_, _ = fmt.Fprintf(w, `[{"Id":"%s","Name":"ours-net","Driver":"bridge","Labels":{%s}},{"Id":"%s","Name":"their-net","Driver":"bridge"}]`, hexid(301), ours, hexid(302))
 	})
 	m.HandleFunc("GET /system/df", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"LayersSize":30,"Images":[{"Id":"%s","Size":10},{"Id":"%s","Size":20}],"Containers":[],"BuildCache":[],
+		_, _ = fmt.Fprintf(w, `{"LayersSize":30,"Images":[{"Id":"%s","Size":10},{"Id":"%s","Size":20}],"Containers":[],"BuildCache":[],
 			"Volumes":[{"Name":"ours-data","Labels":{%s},"UsageData":{"Size":5,"RefCount":1}},{"Name":"secret-data","UsageData":{"Size":7,"RefCount":1}}]}`, broughtID, theirsID, ours)
 	})
 	m.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
-		io.WriteString(w, `{"Version":"27.0.1","ApiVersion":"1.46"}`)
+		_, _ = io.WriteString(w, `{"Version":"27.0.1","ApiVersion":"1.46"}`)
 	})
-	m.HandleFunc("GET /info", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"MemTotal":1,"NCPU":1}`) })
+	m.HandleFunc("GET /info", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"MemTotal":1,"NCPU":1}`) })
 	g.fd.extra = m
 	return g
 }

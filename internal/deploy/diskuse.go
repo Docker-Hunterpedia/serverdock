@@ -389,7 +389,7 @@ func (d *DiskUse) appImages(ctx context.Context) (map[string]bool, KeepSet, erro
 			managed[id] = true
 		}
 	}
-	rows.Close()
+	_ = rows.Close()
 	keep, err := keepSet(ctx, d.DB.R)
 	return managed, keep, err
 }

@@ -76,7 +76,7 @@ func deployedOn(ctx context.Context, db *store.Store, server string) (map[string
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]string{}
 	for rows.Next() {
 		var id string
