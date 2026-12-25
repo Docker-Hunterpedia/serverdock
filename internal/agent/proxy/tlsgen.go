@@ -234,7 +234,11 @@ func (c Config) denyModule() m {
 // is route 0 (serverdock_panel), route A (panel hosts, the control plane's socket)
 // and route B (every other host, the host table) (D2).
 func (c Config) panelRoutes() []m {
-	cp := reverseProxy(c.Upstream, nil)
+	// Without stream_close_delay every load of this config (a new domain, certificate or
+	// public port) closes every open WebSocket through the panel, and a terminal's close
+	// ends what runs in it. 61 minutes is just over the longest terminal. The control plane
+	// still closes its own end at once, on sign-out, End or a stop.
+	cp := reverseProxy(c.Upstream, m{"stream_close_delay": "61m"})
 	if len(c.TLS.Domains) == 0 && c.TLS.PanelDomain == "" {
 		return []m{{"handle": []m{cp}}}
 	}

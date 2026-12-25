@@ -61,6 +61,7 @@
               "handle": [
                 {
                   "handler": "reverse_proxy",
+                  "stream_close_delay": "61m",
                   "upstreams": [
                     {
                       "dial": "unix//data/run/cp.sock"
