@@ -28,6 +28,8 @@
 	let status = $state('');
 	/** The field a refusal named, as a link beside the message. */
 	let links: { id: string; text: string }[] = $state([]);
+	/** What became of a Rebuild, shown beside its button too: in a long list the status line is screens away. */
+	let rebuilt: { number: number; text: string } | undefined = $state();
 	let busy = $state(false);
 	let settingUp = $state(false);
 	/** The preview whose approval is asked for: the dialog says what its code can reach. */
@@ -115,7 +117,7 @@
 		if (e instanceof Cancelled) return say(`Cancelled. ${nothing}`);
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
-		if (field) return void (await fail(`${field.label}: ${field.message}`, [{ id: field.id, text: 'Go to the field' }]));
+		if (field) return void (await fail(`${field.label}: ${field.message}`, [{ id: field.id, text: `Go to ${field.label}` }]));
 		await fail(mutationMessage(e));
 	}
 
@@ -175,7 +177,10 @@
 			confirm: 'Rebuild'
 		});
 		if (!ok) return say('Cancelled. Nothing was rebuilt.');
+		rebuilt = undefined;
 		await change('Asking for a rebuild…', `The preview of ${name(p)} is being made again.`, () => runAction('previews.rebuild', { project: p.project, number: p.number }));
+		// Seen, not said: the status line or the alert has said it.
+		rebuilt = { number: p.number, text: error ?? status };
 	}
 	/** A removal needs a fresh code: asked for when the last one is old. */
 	const ask = (p: Preview) =>
@@ -343,6 +348,7 @@
 						<div class="actions">
 							{#if p.needs_approval && can('previews.approve') && isAdmin()}<button type="button" class="primary" onclick={() => void approve(p)}>Approve<span class="sr"> {name(p)}</span></button>{/if}
 							{#if can('previews.rebuild') && canRebuild(p)}<button type="button" onclick={() => void rebuild(p)}>Rebuild<span class="sr"> {name(p)}</span></button>{/if}
+							{#if rebuilt?.number === p.number}<span class="brk" aria-hidden="true" data-testid="rebuilt">{rebuilt.text}</span>{/if}
 							{#if isAdmin() && p.state !== 'closed'}<button type="button" onclick={() => void remove(p)}>Remove<span class="sr"> {name(p)}</span></button>{/if}
 							{#each services.filter((s) => s.project === p.preview) as s (s.service)}<a href={servicePath(s)}>{s.name}<span class="sr">{' '}of {name(p)}</span></a>{/each}
 						</div>

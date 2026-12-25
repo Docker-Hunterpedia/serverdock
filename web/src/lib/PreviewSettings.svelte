@@ -152,7 +152,7 @@
 		max_open: ['pv-max', 'Previews open at once'],
 		max_age_days: ['pv-age', 'Days before removal'],
 		memory_mb: ['pv-memory', 'Memory per container'],
-		cpus_milli: ['pv-cpus', 'Processor per container'],
+		cpus_milli: ['pv-cpus', 'Processor limit'],
 		login_user: ['pv-user', 'User name'],
 		login_password: ['pv-password', 'Password']
 	};

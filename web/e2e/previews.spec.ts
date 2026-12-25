@@ -179,6 +179,8 @@ test('[mocked previews] every state in words; rebuild and remove name what they 
 	await page.getByRole('dialog').getByRole('button', { name: 'Rebuild' }).focus();
 	await page.keyboard.press('Enter');
 	await expect(page.getByRole('status').filter({ hasText: 'is being made again' })).toBeVisible();
+	// Also beside the button that was pressed.
+	await expect(card.getByTestId('rebuilt').filter({ visible: true })).toHaveText('The preview of pull request 17 is being made again.');
 	await card.getByRole('button', { name: 'Remove pull request 14' }).focus();
 	await page.keyboard.press('Enter');
 	const ask = page.getByRole('dialog', { name: 'Remove the preview of shop, pull request 14?' });
@@ -346,7 +348,7 @@ test('a refused save is said at its field; a stored secret says why its box is g
 	await form.getByRole('button', { name: 'Save settings' }).click();
 	const alert = page.getByRole('alert');
 	await expect(alert).toContainText('Domain for previews: another project uses it');
-	await alert.getByRole('link', { name: 'Go to the field' }).click();
+	await alert.getByRole('link', { name: 'Go to Domain for previews' }).click();
 	const domain = form.getByLabel('Domain for previews');
 	await expect(domain).toBeFocused();
 	await expect(domain).toHaveAttribute('aria-invalid', 'true');
