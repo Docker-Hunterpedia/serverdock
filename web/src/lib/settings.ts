@@ -37,7 +37,7 @@ export const GROUPS: GroupDef[] = [
 		cards: [
 			{ key: 'security', title: 'Security', href: '/settings/security', icon: 'lockshield', blurb: "Password, two-factor, passkeys and this server's certificate." },
 			{ key: 'sessions', title: 'Sessions', href: '/settings/security/sessions', icon: 'monitor', blurb: 'Where you are signed in. Sign out other devices.' },
-			{ key: 'devices', title: 'Devices', href: '/settings/devices', icon: 'monitor', blurb: 'Get alerts on your phone or in a browser.' },
+			{ key: 'devices', title: 'Devices', href: '/settings/devices', icon: 'monitor', blurb: 'Alerts on a phone or in a browser are not available yet.' },
 			{ key: 'tokens', title: 'API tokens', href: '/settings/security/tokens', icon: 'key', blurb: 'Let a script or an AI client call ServerDock.' },
 			{ key: 'people', title: 'People', href: '/settings/people', icon: 'people', blurb: 'Invite members, change roles, sign people out and remove them.' }
 		]
