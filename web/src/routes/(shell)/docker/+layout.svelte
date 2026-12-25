@@ -57,7 +57,7 @@
 		<PageHeading>Docker</PageHeading>
 		<p class="sub">Everything Docker runs on this server, including what ServerDock did not create{data.inv ? ` · Read at ${utcTime(data.inv.sampled_at)}` : ''}</p>
 	</div>
-	<div class="actions"><button type="button" onclick={refresh} aria-disabled={data.loading ? 'true' : undefined}>Refresh</button></div>
+	<div class="actions"><a class="button" href="/adopt">Adopt running containers</a><button type="button" onclick={refresh} aria-disabled={data.loading ? 'true' : undefined}>Refresh</button></div>
 </div>
 
 <p class="note"><span aria-hidden="true">◌</span> <span><b>Read-only.</b> ServerDock removes something here only when you review it, tick it, and confirm with a two-factor code. Its daily cleanup never touches what ServerDock did not create.</span></p>

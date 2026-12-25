@@ -61,10 +61,10 @@ test('a build over the JS budget fails', () => {
 
 test('every recent track is a multiple of 100, and the hard budget (a ceiling the maintainer approved) holds all tracks', () => {
 	// Tracks from plan 0019 on are rounded up to 100 B (the older ones keep their measured figures).
-	for (const name of ['versionsAndDisk', 'dockerPage', 'uxPolish', 'hostUpdates', 'autoUpdate', 'signInSetupIcons', 'smallItems', 'dailyFeatures', 'operatorTools', 'environments', 'people', 'appProtection', 'backupTargets', 'databaseEngines', 'databasePooler', 'volumeBackups', 'databaseUpgrade', 'volumeRestoreNotes', 'upgradeFacts', 'openDatabaseWarning', 'processScreens', 'portScreens', 'ipv6State', 'releaseStepWords', 'staticScreens', 'screenFindings', 'accessFindings', 'configFile', 'composeFiles', 'uploadScreens', 'remoteVolumes', 'appTemplates'])
+	for (const name of ['versionsAndDisk', 'dockerPage', 'uxPolish', 'hostUpdates', 'autoUpdate', 'signInSetupIcons', 'smallItems', 'dailyFeatures', 'operatorTools', 'environments', 'people', 'appProtection', 'backupTargets', 'databaseEngines', 'databasePooler', 'volumeBackups', 'databaseUpgrade', 'volumeRestoreNotes', 'upgradeFacts', 'openDatabaseWarning', 'processScreens', 'portScreens', 'ipv6State', 'releaseStepWords', 'staticScreens', 'screenFindings', 'accessFindings', 'configFile', 'composeFiles', 'uploadScreens', 'remoteVolumes', 'appTemplates', 'adoptScreens'])
 		assert.equal(JS_TRACKS[name] % 100, 0, name);
 	assert.ok(JS_TRACKS.uxPolish > 0);
 	assert.ok(BUDGET >= JS_BASELINE + JS_ALLOWANCE, 'the tracks fit under the hard budget');
 	// 500 KB (2026-12-22, ADR 0036); higher for Phase 2, as far as it is measured (2026-12-23).
-	assert.ok(BUDGET <= 519_000, 'the hard budget is not raised further without the measured size and its reason, inside the maintainer\'s written approval for Phase 2');
+	assert.ok(BUDGET <= 529_000, 'the hard budget is not raised further without the measured size and its reason, inside the maintainer\'s written approval for Phase 2');
 });

@@ -6,6 +6,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ### Adopting apps that already run (plan 0044)
 - **ServerDock can take over containers that already run on this server:** a dry run says what becomes what, what is refused and what is left out; then it stops them, copies their data into new volumes and makes a project of them. The old containers and their data are kept, and you can go back. Published ports are not carried over: nobody outside reaches the new app until you add a domain or a public port. [Guide](docs/guides/adopting.md).
+- **In the panel** (Docker, then Adopt running containers) an administrator checks, answers the questions, adopts, follows it and goes back. `serverdock app adopt list` and `status` show the same states with an admin token.
 - **Before you go back to an older ServerDock:** go back first on open adoptions; for finished ones back up the volumes first.
 
 ### Security
