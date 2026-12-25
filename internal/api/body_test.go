@@ -1,0 +1,219 @@
+package api
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+)
+
+// serveFixture serves the fixture's handler on a real socket, as the server runs it: only
+// there can a body arrive long after its headers.
+func serveFixture(t *testing.T, h http.Handler) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- Serve(ctx, ln, h, time.Second) }()
+	t.Cleanup(func() {
+		stop()
+		if err := <-served; err != nil {
+			t.Error(err)
+		}
+	})
+	return ln.Addr().String()
+}
+
+// held is a request whose headers and first byte have been sent.
+type held struct {
+	t    *testing.T
+	conn net.Conn
+	rest string
+}
+
+func hold(t *testing.T, addr, path, body string, c restCred) *held {
+	t.Helper()
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	head := "POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1:8443\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n"
+	if c.session != "" {
+		head += "Origin: https://127.0.0.1:8443\r\nCookie: " + SessionCookie + "=" + c.session + "\r\n" + CSRFHeader + ": " + CSRFToken(c.session) + "\r\n"
+	}
+	if c.token != "" {
+		head += "Authorization: Bearer " + c.token + "\r\n"
+	}
+	if _, err := io.WriteString(conn, head+fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(body), body[:1])); err != nil {
+		t.Fatal(err)
+	}
+	return &held{t: t, conn: conn, rest: body[1:]}
+}
+
+func (h *held) answer() (int, string) {
+	h.t.Helper()
+	res, err := http.ReadResponse(bufio.NewReader(h.conn), nil)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(b)
+}
+
+func (h *held) finish() (int, string) {
+	h.t.Helper()
+	if _, err := io.WriteString(h.conn, h.rest); err != nil {
+		h.t.Fatal(err)
+	}
+	return h.answer()
+}
+
+// The client decides when a body ends. A request opened before its session or token was
+// revoked, and finished after, runs nothing.
+func TestARequestHeldOpenDoesNotOutliveItsCredential(t *testing.T) {
+	f := newFixture(t, true)
+	reached := make(chan struct{}, 1)
+	addr := serveFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The body is first read after the credential was checked for the first time.
+		r.Body = &signalBody{ReadCloser: r.Body, at: reached}
+		f.h.ServeHTTP(w, r)
+	}))
+	token := f.tokens["token admin"]
+	for _, c := range []struct {
+		name, path, body string
+		cred             func() restCred
+		revoke           string
+	}{
+		{"a session, an action", actionPath("t.write"), `{}`, func() restCred { return restCred{session: f.freshSession()} }, `DELETE FROM sessions`},
+		{"a token, an action", actionPath("t.write"), `{}`, func() restCred { return restCred{token: token} }, `UPDATE api_tokens SET revoked_at = 1`},
+		{"a session, a new code", "/api/v1/auth/reauth", `{"code":"123456"}`, func() restCred { return restCred{session: f.freshSession()} }, `DELETE FROM sessions`},
+	} {
+		cred := c.cred()
+		// The control: without a revocation the held request does what it asks.
+		if c.path == actionPath("t.write") {
+			h := hold(t, addr, c.path, c.body, cred)
+			wait(t, reached)
+			before := cellRuns.Load()
+			if code, body := h.finish(); code != 200 || cellRuns.Load() != before+1 {
+				t.Fatalf("%s: not revoked: %d %s", c.name, code, body)
+			}
+		}
+		h := hold(t, addr, c.path, c.body, cred)
+		wait(t, reached)
+		if _, err := f.st.W.Exec(c.revoke); err != nil {
+			t.Fatal(err)
+		}
+		before := cellRuns.Load()
+		code, body := h.finish()
+		if code != 401 || cellRuns.Load() != before {
+			t.Errorf("%s: %d %s (%d runs)", c.name, code, body, cellRuns.Load()-before)
+		}
+	}
+}
+
+// What the actor may do is also read after the body: a role taken away in between counts.
+func TestARequestHeldOpenHasTheRoleOfItsEnd(t *testing.T) {
+	f := newFixture(t, true)
+	reached := make(chan struct{}, 1)
+	addr := serveFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = &signalBody{ReadCloser: r.Body, at: reached}
+		f.h.ServeHTTP(w, r)
+	}))
+	h := hold(t, addr, actionPath("t.admin_mutate"), `{}`, restCred{session: f.freshSession()})
+	wait(t, reached)
+	if _, err := f.st.W.Exec(`UPDATE users SET scope = 'write'`); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := h.finish(); code != 403 {
+		t.Errorf("%d %s", code, body)
+	}
+}
+
+func wait(t *testing.T, c <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-c:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the body was never read")
+	}
+}
+
+type signalBody struct {
+	io.ReadCloser
+	at   chan struct{}
+	done bool
+}
+
+func (b *signalBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if !b.done {
+		b.done = true
+		b.at <- struct{}{}
+	}
+	return n, err
+}
+
+// A body that never ends is given up, with a credential and without one; and the limit ends
+// with the body: work that takes longer is not cut off.
+func TestABodyHasATimeLimitAndTheWorkAfterItHasNone(t *testing.T) {
+	f := newFixture(t, true)
+	f.srv.bodyTime = 400 * time.Millisecond
+	addr := serveFixture(t, f.h)
+	if code, body := hold(t, addr, actionPath("t.write"), `{}`, restCred{session: f.freshSession()}).answer(); code != 408 {
+		t.Errorf("with a session: %d %s", code, body)
+	}
+	if code, body := hold(t, addr, "/api/v1/auth/login", `{"email":"a@b.example","password":"x"}`, restCred{}).answer(); code != 400 {
+		t.Errorf("without a credential: %d %s", code, body)
+	}
+	for _, kind := range []PrincipalKind{SessionPrincipal, Anonymous} {
+		cut := make(chan error, 1)
+		slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, err := io.ReadAll(r.Body)
+			if err != nil || string(b) != `{"a":1}` {
+				t.Errorf("the body: %q, %v", b, err)
+			}
+			select {
+			case <-r.Context().Done():
+				cut <- r.Context().Err()
+			case <-time.After(3 * f.srv.bodyTime):
+				cut <- nil
+			}
+		})
+		rt := Route{Method: "POST", Pattern: "/x", Auth: Public, Handler: slow}
+		if kind == SessionPrincipal {
+			rt.Auth = SessionOrToken
+		}
+		at := serveFixture(t, f.srv.wrap(rt))
+		if code, body := hold(t, at, "/x", `{"a":1}`, restCred{session: f.freshSession()}).finish(); code != 200 {
+			t.Errorf("kind %v: %d %s", kind, code, body)
+		}
+		if err := <-cut; err != nil {
+			t.Errorf("kind %v: the work was cut off: %v", kind, err)
+		}
+	}
+}
+
+// Every route still refuses a body that is too large in its own words, and none is given more
+// than a little over its own limit.
+func TestABodyTooLargeIsRefusedByItsRoute(t *testing.T) {
+	f := newFixture(t, true)
+	for _, n := range []int{actions.MaxInputBytes + 1, credentialBody - 1, credentialBody, credentialBody + 1, MaxBodyBytes} {
+		r := f.rest("POST", actionPath("t.write"), `{"pass":"`+strings.Repeat("x", n-len(`{"pass":""}`))+`"}`, restCred{session: f.freshSession()})
+		if r.Code != 400 || !strings.Contains(r.Raw, "larger than 65536 bytes") {
+			t.Errorf("%d bytes: %d %.200s", n, r.Code, r.Raw)
+		}
+	}
+}

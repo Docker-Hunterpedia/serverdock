@@ -250,7 +250,8 @@ func (s *Server) outer(next http.Handler) http.Handler {
 func unsafeMethod(m string) bool { return m != http.MethodGet && m != http.MethodHead }
 
 // wrap applies, in order: Origin, content type, credential resolution by the
-// route's AuthKind, the Origin and CSRF rules for sessions, then the handler.
+// route's AuthKind, the Origin and CSRF rules for sessions, the body and the credential
+// once more (receive), then the handler.
 func (s *Server) wrap(rt Route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// First of all, before any credential is read: whatever headers the request
@@ -301,6 +302,9 @@ func (s *Server) wrap(rt Route) http.Handler {
 		}
 		if rt.Upgrade && r.Header.Get("Origin") != "https://"+r.Host {
 			WriteError(w, http.StatusForbidden, "origin", "the request's Origin is not this server")
+			return
+		}
+		if p, ok = s.receive(w, r, rt, p); !ok {
 			return
 		}
 		rt.Handler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))

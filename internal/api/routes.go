@@ -142,11 +142,13 @@ type Server struct {
 	verifyLimiter *limits.Keyed
 	// liveSlots bounds the live log streams open at once (MaxLiveStreams).
 	liveSlots chan struct{}
+	// bodyTime is how long a request body may take (a test shortens it).
+	bodyTime time.Duration
 }
 
 // New builds the route table and the servers' muxes from it.
 func New(cfg Config) *Server {
-	s := &Server{cfg: cfg, hosts: map[string]bool{}, log: cfg.Log, badTokens: cfg.BadTokens, liveSlots: make(chan struct{}, MaxLiveStreams)}
+	s := &Server{cfg: cfg, hosts: map[string]bool{}, log: cfg.Log, badTokens: cfg.BadTokens, liveSlots: make(chan struct{}, MaxLiveStreams), bodyTime: bodyTime}
 	if s.badTokens == nil {
 		s.badTokens = limits.NewKeyed(5, 10, 0, nil)
 	}
