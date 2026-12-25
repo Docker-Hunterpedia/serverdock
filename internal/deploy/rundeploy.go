@@ -906,7 +906,13 @@ func (rn *run) pull(ctx context.Context) *failure {
 			return &failure{code: CodePolicy, msg: "the image reference is not allowed: " + agent.CleanText(err.Error(), 200)}
 		}
 	}
-	if rn.snap.ImageID != "" && !rn.r.server.Local && rn.snap.RepoDigest != "" {
+	// The first deploy of an adopted app runs the image its old container ran: it is never
+	// pulled (plan 0044 D4-3).
+	step, err := stepDeploy(ctx, rn.r.cfg.DB.R, rn.job.ID)
+	if err != nil {
+		return &failure{code: CodeDB, msg: "ServerDock's database could not be read, so the deploy stopped before changing anything"}
+	}
+	if rn.snap.ImageID != "" && !step && !rn.r.server.Local && rn.snap.RepoDigest != "" {
 		// On another server the agent creates containers only from images it pulled itself, so
 		// an image that is merely present there may be refused at create (its record of pulled
 		// ids is bounded). A pull by digest is cheap when the layers are there and records the
@@ -928,11 +934,7 @@ func (rn *run) pull(ctx context.Context) *failure {
 		if !errors.As(err, &oe) || oe.Code != agent.CodeNotFound {
 			return &failure{code: CodeDocker, msg: "Docker could not look for the image: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
 		}
-		// The first deploy of an adopted app runs the image its old container ran: it is
-		// never pulled again (plan 0044 D4-3).
-		if step, err := stepDeploy(ctx, rn.r.cfg.DB.R, rn.job.ID); err != nil {
-			return &failure{code: CodeDB, msg: "ServerDock's database could not be read, so the deploy stopped before changing anything"}
-		} else if step {
+		if step {
 			return &failure{code: "image_gone", msg: "the image of the old container is no longer on this server"}
 		}
 		if rn.snap.RepoDigest == "" {

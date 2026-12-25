@@ -1,0 +1,85 @@
+package deploy
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+)
+
+const adoptedDigest = "nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+
+func (g *rrig) queueStep(t *testing.T) int64 {
+	t.Helper()
+	holdService(t, g.st, g.svc, "starting")
+	mustExec(t, g.st, `UPDATE services SET image_ref = ? WHERE id = ?`, adoptedDigest, g.svc)
+	var adoption int64
+	if err := g.st.R.QueryRow(`SELECT id FROM adoptions`).Scan(&adoption); err != nil {
+		t.Fatal(err)
+	}
+	job, err := QueueAdopted(context.Background(), AdoptDeploys{DB: g.st, Queue: g.sched}, AdoptStep{Adoption: adoption, Service: "p/web",
+		ImageID: testImageID, RepoDigest: adoptedDigest, Actor: actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return job
+}
+
+// D4-2, D4-3: the step deploy passes the hold, runs the old image without a pull and has one
+// attempt.
+func TestAdoptedStepDeployUsesTheOldImage(t *testing.T) {
+	g := newRRig(t)
+	g.start(false)
+	job := g.queueStep(t)
+	if s := g.wait(job); s != jobs.StateSucceeded {
+		t.Fatalf("job %s: %+v", s, g.row(1))
+	}
+	if n := g.ops.count("pull"); n != 0 || g.row(1).imageID != testImageID {
+		t.Errorf("%d pulls, image %s", n, g.row(1).imageID)
+	}
+	var attempts int
+	if err := g.st.R.QueryRow(`SELECT max_attempts FROM jobs WHERE id = ?`, job).Scan(&attempts); err != nil || attempts != 1 {
+		t.Errorf("attempts %d %v", attempts, err)
+	}
+}
+
+func TestAdoptedStepDeployNeverPulls(t *testing.T) {
+	g := newRRig(t)
+	g.ops.imagesGone.Store(true)
+	g.start(false)
+	job := g.queueStep(t)
+	if s := g.wait(job); s != jobs.StateFailed || g.row(1).code != "image_gone" || g.ops.count("pull") != 0 {
+		t.Errorf("job %s, %+v, %d pulls", s, g.row(1), g.ops.count("pull"))
+	}
+}
+
+// M3, D4-7: going back removes the service's containers and closes its public port; one that
+// cannot be stopped is an error, one that is stopped and cannot be removed is named.
+func TestClearAdopted(t *testing.T) {
+	g := newRRig(t)
+	g.live(g.svc, 1, "10.250.0.2")
+	mustExec(t, g.st, `UPDATE services SET public_port = 8081 WHERE id = ?`, g.svc)
+	ctx := context.Background()
+
+	g.ops.stopErrFn = func(string) error { return errors.New("no") }
+	if _, err := g.runner.ClearAdopted(ctx, []int64{g.svc}); err == nil || !strings.Contains(err.Error(), "could not be stopped") {
+		t.Fatalf("err = %v", err)
+	}
+	g.ops.stopErrFn = nil
+	g.ops.removeFn = func(string) error { return errors.New("no") }
+	left, err := g.runner.ClearAdopted(ctx, []int64{g.svc})
+	if err != nil || len(left) != 1 {
+		t.Fatalf("%q %v", left, err)
+	}
+	g.ops.removeFn = nil
+	if left, err := g.runner.ClearAdopted(ctx, []int64{g.svc}); err != nil || len(left) != 0 || !g.noContainers() {
+		t.Fatalf("%q %v", left, err)
+	}
+	var ports int
+	if err := g.st.R.QueryRow(`SELECT count(*) FROM services WHERE public_port IS NOT NULL`).Scan(&ports); err != nil || ports != 0 {
+		t.Errorf("%d public ports %v", ports, err)
+	}
+}
