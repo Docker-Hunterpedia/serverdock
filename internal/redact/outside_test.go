@@ -42,6 +42,20 @@ func TestForOutsideHidesPartsAndEncodings(t *testing.T) {
 	}
 }
 
+func TestForOutsideHidesTokensAndTheRestOfAValueOfSeveralLines(t *testing.T) {
+	rd, ok := ForOutside([]string{"Authorization: Bearer Bear3r-Value-1234", "https://h.example/x?api_key=Qu3ry-Value-5678&n=1", "correct\r\nhorse\r\nbattery", "host=db user=app password=Pgs3cret-word99", "https://Gh0-Token-abcdef12@git.example/r", "hook-https-example-T000", "T000/B000/zzYYxx11"}, nil)
+	if !ok {
+		t.Fatal("refused")
+	}
+	for _, h := range []string{"Bear3r-Value-1234", "Qu3ry-Value-5678", "horse\nbattery", "Pgs3cret-word99", "Gh0-Token-abcdef12",
+		"hook-https-example-T000/B000/zzYYxx11"} /* two values that overlap */ {
+		want := "say " + Placeholder + strings.Repeat("\n"+Placeholder, strings.Count(h, "\n")) + " now"
+		if got := rd.String("say " + h + " now"); got != want {
+			t.Errorf("%q: %q", h, got)
+		}
+	}
+}
+
 // Short values and common words in a secret file or URL make no part: a normal log stays as
 // it is.
 func TestForOutsideLeavesANormalLogReadable(t *testing.T) {
@@ -60,7 +74,7 @@ func TestForOutsideLeavesANormalLogReadable(t *testing.T) {
 
 func TestForOutsideRefusesTooMuch(t *testing.T) {
 	var values []string
-	for i := range 3000 {
+	for i := range 6000 {
 		values = append(values, strings.Repeat("v", 500)+hex.EncodeToString([]byte{byte(i >> 8), byte(i)}))
 	}
 	if _, ok := ForOutside(values, nil); ok {

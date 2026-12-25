@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -71,7 +72,14 @@ func sealedEveryColumn(t *testing.T, st *store.Store, box *secretbox.Box) (map[s
 		seal("service_env_versions.ciphertext", "service_env_versions/1/v1", `{"v":1,"vars":[{"name":"TOKEN","value":"env-value-sentinel","secret":true}]}`, "env-value-sentinel"))
 	exec(`INSERT INTO service_file_versions(id, service_id, version, ciphertext, paths_json, actor_kind, actor_id, created_at) VALUES (1, 1, 1, ?, '["/etc/s"]', 'user', '1', 'x')`,
 		seal("service_file_versions.ciphertext", "service_file_versions/1/v1", `{"v":1,"files":[{"path":"/etc/s","mode":292,"content":"[db]\nkey = file-value-sentinel\n","secret":true}]}`, "file-value-sentinel"))
+	// A version from before a change: no service and no deploy names it.
+	exec(`INSERT INTO service_env_versions(id, service_id, version, ciphertext, names_json, actor_kind, actor_id, created_at) VALUES (2, 1, 2, ?, '["TOKEN"]', 'user', '1', 'x')`,
+		seal("service_env_versions.ciphertext", "service_env_versions/1/v2", `{"v":1,"vars":[{"name":"TOKEN","value":"older-value-sentinel","secret":true}]}`, "older-value-sentinel"))
 	exec(`UPDATE services SET env_version_id = 1, file_version_id = 1 WHERE id = 1`)
+	// A build and a volume copy, so that the tools that tell of them have something to tell.
+	exec(`INSERT INTO builds(service_id, number, status, reason, trigger, ref, actor_kind, actor_id, created_at) VALUES (1, 1, 'failed', 'a plain build reason', 'user', 'main', 'user', '1', '2026-12-01T00:00:00.000Z')`)
+	exec(`INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (1, 'volume', 'data', '/data', 'x')`)
+	exec(`INSERT INTO volume_backups(service_id, service_ref, volume, kind, mode, state, object_key, error, started_at) VALUES (1, 'demo/web', 'data', 'manual', 'stop', 'failed', 'k', 'a plain copy error', '2026-12-01T00:00:00.000Z')`)
 	exec(`INSERT INTO registries(host, username, secret, created_at, updated_at) VALUES ('registry.example.test', 'ci', ?, 'x', 'x')`,
 		one("registries.secret", "registries/registry.example.test/secret", "registry-value-sentinel"))
 	exec(`INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (1, 'postgres', 'app', 'app', 'x')`)
@@ -127,7 +135,7 @@ func sealedEveryColumn(t *testing.T, st *store.Store, box *secretbox.Box) (map[s
 	}
 	// What an app can hold, as it would print it. A secret config file is looked for by its
 	// lines, here as everywhere in the panel.
-	printed := []string{"env-value-sentinel", "key = file-value-sentinel", "registry-value-sentinel", "reader-value-sentinel"}
+	printed := []string{"env-value-sentinel", "key = file-value-sentinel", "registry-value-sentinel", "reader-value-sentinel", "older-value-sentinel"}
 	return marks, printed
 }
 
@@ -176,9 +184,17 @@ func engineWith(t *testing.T, install *string, cid string, out []string) string 
 	return sock
 }
 
-// forms are the ways a value could be written in an answer.
+// forms are the ways a value could be written in an answer: as it is, in hex, and in base64 of
+// both alphabets at each of the three places it can start in a longer encoded text.
 func forms(v string) []string {
-	return []string{v, base64.StdEncoding.EncodeToString([]byte(v)), base64.RawURLEncoding.EncodeToString([]byte(v)), hex.EncodeToString([]byte(v))}
+	out := []string{v, hex.EncodeToString([]byte(v))}
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding} {
+		for before, skip := range []int{0, 2, 3} {
+			s := enc.EncodeToString(append(make([]byte, before), v...))
+			out = append(out, s[skip:8*(before+len(v))/6])
+		}
+	}
+	return out
 }
 
 // Plan 0047 step 7: with a value seeded in every column of secretbox.AppColumns, every tool of
@@ -207,10 +223,11 @@ func TestNoSealedValueLeavesThroughAnyMCPTool(t *testing.T) {
 		}
 	}
 	cid := strings.Repeat("c", 64)
-	said := []string{"values: " + printed[0] + " and " + printed[2] + " and " + printed[3] + " end", printed[1], "a plain line"}
+	said := []string{"values: " + printed[0] + " and " + printed[2] + " and " + printed[3] + " and " + printed[4] + " end", printed[1], "a plain line"}
 	// And every value an app can hold in its encoded forms, alone and as "user:secret".
-	for _, v := range []string{printed[0], "file-value-sentinel", printed[2], printed[3]} {
-		for _, f := range append(forms(v)[1:], url.QueryEscape("p w:"+v), base64.StdEncoding.EncodeToString([]byte("user:"+v))) {
+	for _, v := range []string{printed[0], "file-value-sentinel", printed[2], printed[3], printed[4]} {
+		for _, f := range append(forms(v)[1:], url.QueryEscape("p w:"+v), base64.StdEncoding.EncodeToString([]byte("user:"+v)),
+			base64.StdEncoding.EncodeToString([]byte("u:"+v)), base64.URLEncoding.EncodeToString([]byte("x"+v+"y"))) {
 			said = append(said, "encoded "+f+" end")
 		}
 	}
@@ -344,6 +361,10 @@ func TestNoSealedValueLeavesThroughAnyMCPTool(t *testing.T) {
 			}
 		}
 	}
+	call("certificates_get", map[string]any{"name": "wild"})
+	call("templates_get", map[string]any{"template": "uptime-kuma"})
+	call("volumes_backups", map[string]any{"service": "demo/web", "volume": "data"})
+	call("builds_get", map[string]any{"service": "demo/web", "number": 1})
 	call("search_logs", map[string]any{"project": "demo"})
 	call("deploy_log", map[string]any{"project": "demo", "app": "web", "number": 1})
 	call("trace_request", map[string]any{"id": id})
@@ -359,7 +380,16 @@ func TestNoSealedValueLeavesThroughAnyMCPTool(t *testing.T) {
 			silent = append(silent, n)
 		}
 	}
-	t.Logf("%d tools, %d answered; without an answer: %v", len(names), len(worked), silent)
+	// These need what a fake Docker has not got (a server, an image list). A tool that joins
+	// them unnoticed would be one that nobody looked into.
+	if want := []string{"servers_get", "services_versions", "templates_status"}; !slices.Equal(silent, want) {
+		t.Errorf("tools without an answer: %v, want %v", silent, want)
+	}
+	for n, text := range map[string]string{"builds_get": "a plain build reason", "volumes_backups": "a plain copy error"} {
+		if !strings.Contains(worked[n], text) {
+			t.Errorf("%s did not tell of what was seeded: %s", n, worked[n])
+		}
+	}
 	for _, n := range []string{"search_logs", "deploy_log", "trace_request", "propose_change", "describe_change", "services_get", "services_list", "deploys_get", "deploys_list", "projects_list"} {
 		if worked[n] == "" {
 			t.Errorf("%s gave no answer", n)

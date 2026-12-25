@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -28,7 +29,7 @@ const (
 
 var (
 	commonWords = []string{"localhost", "127.0.0.1", "0.0.0.0", "password", "postgres", "postgresql", "production", "development",
-		"disabled", "enabled", "undefined", "information", "anonymous", "administrator", "readonly", "read-only", "readwrite", "application/json"}
+		"disabled", "undefined", "information", "anonymous", "administrator", "readonly", "read-only", "readwrite", "application/json"}
 	plainKeys = []string{"user", "username", "host", "hostname", "port", "name", "database", "dbname", "driver", "level", "mode", "env", "environment"}
 
 	keyLine = sync.OnceValue(func() *regexp.Regexp {
@@ -36,6 +37,21 @@ var (
 	})
 	urlUserinfo = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@"']*:([^/\s"']+)@`)
+	})
+	// The token after "Bearer", and the value of a secret query parameter of a URL.
+	afterBearer = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\bbearer[ \t]+([A-Za-z0-9._~+/=-]+)`)
+	})
+	// "password=..." inside a line of settings (a database's "host=db user=app password=..."),
+	// and a token in the place of the user name of a web address.
+	setting = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\b(?:password|passwd|pwd)=(?:'([^']*)'|"([^"]*)"|([^\s;&"']+))`)
+	})
+	tokenAsUser = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\bhttps?://([^/\s:@"']+)@`)
+	})
+	queryKey = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)[?&][a-z0-9_-]*(?:key|token|secret|password|auth|sig)=([^&#\s"']+)`)
 	})
 )
 
@@ -56,18 +72,38 @@ func ForOutside(values, files []string) (*Redactor, bool) {
 	}
 	slices.Sort(all)
 	all = slices.Compact(all)
-	forms := ForSecrets(all...).values
+	// The limit is asked first: it stands before the memory the forms take.
+	derived := map[string]struct{}{}
 	size := 0
 	for _, v := range all {
 		for _, f := range encodings(strings.TrimSpace(v)) {
+			if _, ok := derived[f]; ok {
+				continue
+			}
 			if size += len(f); size > maxDerived {
 				return nil, false
 			}
-			forms = append(forms, f)
+			derived[f] = struct{}{}
+		}
+	}
+	forms := slices.AppendSeq(ForSecrets(all...).values, maps.Keys(derived))
+	// A read can begin inside a value of several lines: what follows each of its line breaks
+	// is looked for too. Not of a long one, whose endings together would be many times its size.
+	for _, v := range values {
+		if len(v) > maxEncoded {
+			continue
+		}
+		v = strings.ReplaceAll(v, "\r\n", "\n")
+		for i := strings.IndexByte(v, '\n'); i >= 0; i = strings.IndexByte(v, '\n') {
+			if v = v[i+1:]; derivable(v) {
+				forms = append(forms, v)
+			}
 		}
 	}
 	slices.Sort(forms)
-	return New(slices.Compact(forms)...), true
+	r := New(slices.Compact(forms)...)
+	r.lines = true
+	return r, true
 }
 
 func derivable(s string) bool {
@@ -85,8 +121,9 @@ func plainKey(k string) bool {
 }
 
 // parts are the texts an app could print without the rest of text: the right side of
-// "key: value" and "key = value" lines, the strings of a JSON text, and the password in a
-// URL, as written and decoded.
+// "key: value" and "key = value" lines, the strings of a JSON text, the token after
+// "Bearer", a "password=" setting, and the password, a token as the user name or a secret query
+// parameter of a URL, as written and decoded.
 func parts(text string) []string {
 	var out []string
 	add := func(key, v string) {
@@ -131,10 +168,13 @@ func parts(text string) []string {
 		}
 		add(m[1], strings.TrimSpace(v))
 	}
-	for _, m := range urlUserinfo().FindAllStringSubmatch(text, -1) {
-		add("", m[1])
-		if p, err := url.PathUnescape(m[1]); err == nil {
-			add("", p)
+	for _, re := range []*regexp.Regexp{urlUserinfo(), afterBearer(), queryKey(), tokenAsUser(), setting()} {
+		for _, m := range re.FindAllStringSubmatch(text, -1) {
+			v := strings.Join(m[1:], "") // one group of each form matched
+			add("", v)
+			if p, err := url.PathUnescape(v); err == nil && p != v {
+				add("", p)
+			}
 		}
 	}
 	return out

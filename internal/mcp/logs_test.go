@@ -128,6 +128,11 @@ func TestLogReadsAreAuditedWithoutTheirText(t *testing.T) {
 	}
 	// A refused call is recorded, without what was asked.
 	r.call(2, toolSearchLogs, `{"project":"other-project","text":"SECRETNEEDLE"}`)
+	r.call(2, toolSearchLogs, `{"project":"shop","SECRETNEEDLE":1}`)
+	var typed int
+	if err := r.st.R.QueryRow(`SELECT count(*) FROM audit_log WHERE instr(ifnull(error, '') || args_json || target, 'SECRETNEEDLE') > 0`).Scan(&typed); err != nil || typed != 0 {
+		t.Errorf("what a client typed is in the audit: %d rows, %v", typed, err)
+	}
 	var refused int
 	if err := r.st.R.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'logs.ai_search' AND args_json = '{"refused":true}' AND target = ''`).Scan(&refused); err != nil || refused == 0 {
 		t.Errorf("a refused call: %d rows, %v", refused, err)

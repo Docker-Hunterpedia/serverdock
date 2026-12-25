@@ -70,6 +70,7 @@ type LiveLogs struct {
 	// aiBusy is taken by the one log read for an AI client that runs.
 	aiBusy     atomic.Bool
 	aiCleanFor time.Duration // for tests; aiCleanTime when zero
+	aiReadFor  time.Duration // for tests of trace_request; aiReadTime when zero
 	// requests reads the request logs for logs.search (plan 0040); RegisterRequestActions
 	// sets it.
 	requests *GuardDeps
@@ -516,6 +517,9 @@ func (l *LiveLogs) search(ctx context.Context, actor actions.Actor, in SearchIn)
 		}
 		sc := bufio.NewScanner(io.LimitReader(rc, searchReadCap))
 		sc.Buffer(make([]byte, 64<<10), 1<<20)
+		// The first line is not searched: Docker's tail counts pieces of 16 KiB, so it can be
+		// the second half of a longer one, where half a secret is not recognised.
+		skipped := sc.Scan()
 		for ctx.Err() == nil && sc.Scan() {
 			so.Searched++
 			// The line is cleaned and redacted BEFORE it is matched: a pattern can never
@@ -535,6 +539,9 @@ func (l *LiveLogs) search(ctx context.Context, actor actions.Actor, in SearchIn)
 		}
 		if ctx.Err() != nil {
 			so.Note = "searched in part: the search took longer than 20 seconds"
+		}
+		if skipped && so.Note == "" {
+			so.Note = "the first line read is not searched: it can be the second half of a longer one"
 		}
 		rc.Close()
 		tg.done()

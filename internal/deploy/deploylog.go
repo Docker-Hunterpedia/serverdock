@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -363,9 +364,9 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 		cw := &countWriter{w: gz}
 		last := round == maxTailRounds || tail == 1
 		l.writeHead(ctx, cw, rd, h, stages, container, instance, note)
-		fmt.Fprintf(cw, "--- container output (the newest %d lines at most; %d KiB in all) ---\n", tail, LogMaxBytes>>10)
+		_, _ = fmt.Fprintf(cw, logOutputHead+" (the newest %d lines at most; %d KiB in all) ---\n", tail, LogMaxBytes>>10)
 		if skipFirst {
-			_, _ = fmt.Fprint(cw, "--- the first of these lines is left out: it can be the end of a longer one ---\n")
+			_, _ = fmt.Fprint(cw, logSkippedNote+"\n")
 		}
 		room := LogMaxBytes - cw.n - cutMarkerRoom
 		if room < int64(first) {
@@ -443,8 +444,29 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 	return nil
 }
 
-// dockerPiece is the most Docker gives of one line as one entry of its tail.
-const dockerPiece = 16 << 10
+// The heading of the container's output in a kept log, and the line after it that says its
+// first line is already left out.
+const (
+	logOutputHead  = "--- container output"
+	logSkippedNote = "--- the first of these lines is left out: it can be the end of a longer one ---"
+)
+
+// withoutFirstOutput leaves out the first line of the output in a kept log that does not say
+// it was left out when it was kept: a log kept before ServerDock did that can begin with the
+// second half of a cut line (plan 0047). dropped is that line, "" for none.
+func withoutFirstOutput(lines []string) (kept []string, dropped string) {
+	for i, line := range lines {
+		if !strings.HasPrefix(line, logOutputHead) {
+			continue
+		}
+		if i+1 >= len(lines) || lines[i+1] == logSkippedNote {
+			break
+		}
+		first := lines[i+1]
+		return slices.Delete(lines, i+1, i+2), first
+	}
+	return lines, ""
+}
 
 // pieceCounter counts the entries of Docker's log in what is read through it.
 type pieceCounter struct {
@@ -460,13 +482,13 @@ func (c *pieceCounter) Read(p []byte) (int, error) {
 			c.cur += len(b)
 			break
 		}
-		c.done += (c.cur + i + 1 + dockerPiece - 1) / dockerPiece
+		c.done += (c.cur + i + 1 + dockerPartial - 1) / dockerPartial
 		c.cur, b = 0, b[i+1:]
 	}
 	return n, err
 }
 
-func (c *pieceCounter) count() int { return c.done + (c.cur+dockerPiece-1)/dockerPiece }
+func (c *pieceCounter) count() int { return c.done + (c.cur+dockerPartial-1)/dockerPartial }
 
 // afterFirstLine gives what follows the first line break of r.
 type afterFirstLine struct {

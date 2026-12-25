@@ -463,3 +463,41 @@ func TestAINoteSaysWhyThereAreNoLines(t *testing.T) {
 		}
 	}
 }
+
+// An ID that was not looked for to the end is not said to be unknown.
+func TestAITraceOutOfTimeDoesNotSayNotFound(t *testing.T) {
+	r := newReqRig(t)
+	r.live.ProjectSecrets = func(context.Context, string) (*redact.Redactor, error) { return redact.New(logSecret), nil }
+	r.live.aiReadFor = time.Nanosecond
+	out, err := r.live.AITrace(context.Background(), []string{"p"}, strings.Repeat("9", 32))
+	if err != nil || len(out.Lines) != 0 || !strings.Contains(all(out), "The request log of p/web was not read to the end.") {
+		t.Errorf("%q %v", all(out), err)
+	}
+}
+
+// A search says how many lines the key filter took; a block that opens in the left-out first
+// line is still a block.
+func TestAIKeyFilterInARead(t *testing.T) {
+	r := newAIRig(t)
+	r.src.out[r.web] = stamped("x -----BEGIN y", "quiet")
+	if got := all(r.search(t, "web", "nothing")); !strings.Contains(got, "2 lines were dropped because they looked like part of a key.") {
+		t.Errorf("%q", got)
+	}
+	budget := 1 << 20
+	if got := aiRead(strings.NewReader("-----BEGIN PRIVATE KEY-----\nshort\n"), "web", false, &budget); len(got.lines) != 0 || got.keyed != 1 {
+		t.Errorf("%+v", got)
+	}
+}
+
+// The deadline of the cleaning is asked again after the last container.
+func TestNoLinesWhenTheLastContainerTakesTooLong(t *testing.T) {
+	l := &LiveLogs{aiCleanFor: 2 * time.Millisecond}
+	line := strings.Repeat("password=abc Authorization: Bearer abcdefgh12345 ", 100)
+	var lines []aiLine
+	for range 200 {
+		lines = append(lines, aiLine{where: "web", text: line})
+	}
+	if l.aiCleanAll(t.Context(), lines, nil) {
+		t.Error("the deadline was not seen")
+	}
+}

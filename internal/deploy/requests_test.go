@@ -237,7 +237,7 @@ func TestRequestLogAddressesAndAIClients(t *testing.T) {
 
 func TestLogsSearchSources(t *testing.T) {
 	r := newReqRig(t)
-	r.output = "needle in the output\n"
+	r.output = "the end of a longer line\nneedle in the output\n"
 	r.write(r.svc, reqlog.Entry{ID: strings.Repeat("3", 32), Method: "GET", Status: 404, Path: "/needle", Via: "direct"})
 	for name, c := range map[string]struct {
 		sources []string

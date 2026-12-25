@@ -715,7 +715,12 @@ func (l *LiveLogs) AIDeployLog(ctx context.Context, project, app string, number 
 	}
 	var pem pemFilter
 	long := 0
-	for line := range strings.SplitSeq(strings.TrimRight(text, "\n"), "\n") {
+	lines, first := withoutFirstOutput(strings.Split(strings.TrimRight(text, "\n"), "\n"))
+	if first != "" {
+		out.note("The first line of the kept output is left out: it can be the second half of a longer one.")
+		pem.long(first) // it can still open a key block
+	}
+	for _, line := range lines {
 		out.Read++
 		if len(line) > aiLongLine {
 			long++
@@ -749,11 +754,16 @@ func (l *LiveLogs) AITrace(ctx context.Context, projects []string, id string) (A
 	if g == nil {
 		return out, actions.Unavailable("request logs are not available on this server")
 	}
-	rctx, cancel := context.WithTimeout(ctx, aiReadTime)
+	limit := l.aiReadFor
+	if limit == 0 {
+		limit = aiReadTime
+	}
+	rctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	unread := func(ref string) { out.note("The request log of %s was not read to the end.", ref) }
 	at := idTime(id)
 	for _, project := range projects {
-		refs, err := stringsOf(rctx, l.DB.R, `SELECT p.name || '/' || s.name FROM app_guard x JOIN services s ON s.id = x.service_id
+		refs, err := stringsOf(ctx, l.DB.R, `SELECT p.name || '/' || s.name FROM app_guard x JOIN services s ON s.id = x.service_id
 			JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND x.log_mode <> 'off' ORDER BY s.name`, project)
 		if err != nil {
 			return out, err
@@ -767,12 +777,21 @@ func (l *LiveLogs) AITrace(ctx context.Context, projects []string, id string) (A
 			continue
 		}
 		for _, ref := range refs {
+			// "Not found" is only said after every log was searched to its end.
+			if rctx.Err() != nil {
+				unread(ref)
+				continue
+			}
 			a, err := g.requestApp(rctx, ref)
 			if err != nil {
 				return out, err
 			}
 			a.rd = rd
 			sc, err := g.scanLog(rctx, a, reqlog.ReadArgs{ID: id, From: at.Add(-2 * time.Second).UnixMilli()}, false, 1, 0, nil)
+			if err != nil && rctx.Err() != nil {
+				unread(ref)
+				continue
+			}
 			if err != nil {
 				var ue *actions.UserError
 				if !errors.As(err, &ue) {
@@ -782,6 +801,9 @@ func (l *LiveLogs) AITrace(ctx context.Context, projects []string, id string) (A
 				continue
 			}
 			if len(sc.lines) == 0 {
+				if sc.stoppedEarly || rctx.Err() != nil {
+					unread(ref)
+				}
 				continue
 			}
 			line := sc.lines[0]

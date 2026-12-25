@@ -505,3 +505,26 @@ func TestKeepLeavesOutTheFirstLineOfAFullTail(t *testing.T) {
 		t.Errorf("a short output: %q", got)
 	}
 }
+
+// Docker's tail counts pieces of 16 KiB, not lines: one line of 40 KiB fills three places.
+// And an output over the cap is read again with a shorter tail, which is full too.
+func TestKeepSeesAFullTailOfLongAndOfTooMuchOutput(t *testing.T) {
+	g := newLogRig(t)
+	g.dl.Secrets = func(context.Context, int64) (*redact.Redactor, error) {
+		return redact.ForSecrets("SECRET-abcdef-123456"), nil
+	}
+	half := "ET-abcdef-123456 tail\n"
+	for number, out := range []string{
+		half + strings.Repeat("x", 40<<10) + "\n" + strings.Repeat("more\n", LogTail-4),
+		half + strings.Repeat(strings.Repeat("y", 1023)+"\n", 1500),
+	} {
+		d := addDeploy(t, g.st, g.svc, number+1, "failed", "10.250.0."+strconv.Itoa(number+2))
+		g.src.set("c1", out)
+		if err := g.dl.Keep(context.Background(), d, "c1"); err != nil {
+			t.Fatal(err)
+		}
+		if got := g.fileText(d); strings.Contains(got, "ET-abcdef") || !strings.Contains(got, logSkippedNote) {
+			t.Errorf("output %d: %.700q", number+1, got)
+		}
+	}
+}

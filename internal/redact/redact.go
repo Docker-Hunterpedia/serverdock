@@ -29,6 +29,7 @@ type Redactor struct {
 	// sorted is the values in byte order, for longest: a project can have thousands of
 	// them, too many to try one after another at every byte (plan 0047).
 	sorted []string
+	lines  bool // String is Lines (ForOutside)
 }
 
 // New returns a Redactor for the given secret values (empty ones are ignored).
@@ -60,12 +61,16 @@ func (r *Redactor) String(s string) string {
 	if r == nil || len(r.values) == 0 {
 		return s
 	}
+	if r.lines {
+		return r.Lines(s)
+	}
 	out, _ := r.scan(s, len(s))
 	return out
 }
 
 // Lines is String for a text of several lines that are taken apart again: a value that
-// reaches over several lines leaves a placeholder on each, so the line breaks stay.
+// reaches over several lines leaves a placeholder on each, so the line breaks stay. A value
+// that begins inside another and ends after it is removed with it.
 func (r *Redactor) Lines(s string) string {
 	if r == nil || len(r.values) == 0 {
 		return s
@@ -81,13 +86,18 @@ func (r *Redactor) Lines(s string) string {
 			i++
 			continue
 		}
+		end := i + len(v)
+		for j := i + 1; j < end; j++ {
+			if r.first[s[j]] {
+				end = max(end, j+len(r.longest(s[j:])))
+			}
+		}
 		b.WriteString(s[last:i])
 		b.WriteString(Placeholder)
-		for range strings.Count(v, "\n") {
+		for range strings.Count(s[i:end], "\n") {
 			b.WriteString("\n" + Placeholder)
 		}
-		i += len(v)
-		last = i
+		i, last = end, end
 	}
 	if last == 0 {
 		return s
