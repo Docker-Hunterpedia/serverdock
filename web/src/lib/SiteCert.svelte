@@ -3,6 +3,7 @@
 	// never leaves it. This card makes the signing request, takes the signed chain and says which
 	// state it is in. What is pasted stays in this component's memory, and a private key in the box
 	// is removed at once and never sent.
+	import { beforeNavigate } from '$app/navigation';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Mark from './Mark.svelte';
@@ -26,6 +27,8 @@
 	};
 	let { domain, server, say, fail, caught, changed }: Props = $props();
 
+	// A confirmation that is open names this domain and server: it goes when the page moves on.
+	beforeNavigate(() => dialog?.close());
 	const where = $derived(server || 'this server');
 	const cert = $derived(domain.site_certificate);
 	let request: Request | undefined = $state();
@@ -69,23 +72,23 @@
 		void fail(chainError);
 	});
 
-	async function ask(replace: boolean): Promise<Request | undefined> {
+	async function ask(replace: boolean, name: string, on: string): Promise<Request | undefined> {
 		if (replace) {
 			const ok = await dialog?.ask({
-				title: `Replace the waiting signing request for ${domain.name}?`,
-				lines: [`${where} makes a new key. A certificate signed for the earlier request can then not be installed.`],
+				title: `Replace the waiting signing request for ${name}?`,
+				lines: [`${on} makes a new key. A certificate signed for the earlier request can then not be installed.`],
 				confirm: 'Replace the request'
 			});
 			if (!ok) return undefined;
 		}
-		stepCtx.why = `to make a signing request for ${domain.name}`;
+		stepCtx.why = `to make a signing request for ${name}`;
 		stepCtx.verb = 'Make the request';
-		say(`Asking ${where} for a signing request…`);
+		say(`Asking ${on} for a signing request…`);
 		try {
-			return await withStepUp(() => runAction<Request>('certificates.site_request', { name: domain.name, ...(replace ? { replace: true } : {}) }));
+			return await withStepUp(() => runAction<Request>('certificates.site_request', { name, ...(replace ? { replace: true } : {}) }));
 		} catch (e) {
 			// A request is waiting that the page did not know of.
-			if (!replace && e instanceof ApiError && e.code === 'site_request_waiting') return ask(true);
+			if (!replace && e instanceof ApiError && e.code === 'site_request_waiting') return ask(true, name, on);
 			throw e;
 		}
 	}
@@ -94,7 +97,7 @@
 		if (busy) return;
 		busy = true;
 		try {
-			const out = await ask(cert?.state === 'requested');
+			const out = await ask(cert?.state === 'requested', domain.name, where);
 			if (!out) return;
 			request = out;
 			await changed();
@@ -137,26 +140,29 @@
 			chainError = 'Paste the signed certificate first.';
 			return void (await fail(chainError));
 		}
+		// What the dialog names is what is sent, and what the result is about.
+		const name = domain.name;
+		const on = where;
 		const ok = await dialog?.ask({
-			title: `Install this certificate for ${domain.name}?`,
+			title: `Install this certificate for ${name}?`,
 			lines: [
 				pasted ? `It holds: ${heldText(pasted)}` : 'The names in it could not be read here. The server checks the certificate before it takes it.',
-				`${where} keeps it with its key, and serves ${domain.name} with it.`
+				`${on} keeps it with its key, and serves ${name} with it.`
 			],
 			confirm: 'Install'
 		});
 		if (!ok) return;
 		busy = true;
-		stepCtx.why = `to install the certificate for ${domain.name}`;
+		stepCtx.why = `to install the certificate for ${name}`;
 		stepCtx.verb = 'Install';
-		say(`Installing the certificate on ${where}…`);
+		say(`Installing the certificate on ${on}…`);
 		try {
-			const out = await withStepUp(() => runAction<DomainChange>('certificates.site_install', { name: domain.name, chain_pem: sent }));
+			const out = await withStepUp(() => runAction<DomainChange>('certificates.site_install', { name, chain_pem: sent }));
 			field?.clear();
 			chain = '';
 			request = undefined;
 			await changed();
-			say(out.notice || (out.applied ? `Installed. ${domain.name} is served with it.` : `Saved on ${where}, but not in use yet.`));
+			say(out.notice || (out.applied ? `Installed. ${name} is served with it.` : `Saved on ${on}, but not in use yet.`));
 		} catch (err) {
 			await changed();
 			await caught(err, 'Not installed: ');
@@ -167,22 +173,25 @@
 
 	async function remove() {
 		if (busy) return;
+		// What the dialog names is what is sent, and what the result is about.
+		const name = domain.name;
+		const on = where;
 		const ok = await dialog?.ask({
-			title: `Remove the certificate and its key from ${where}?`,
-			lines: [`The key cannot be brought back: a certificate that was signed for it cannot be installed again. To use your own authority for ${domain.name} later, make a new signing request.`],
+			title: `Remove the certificate and its key from ${on}?`,
+			lines: [`The key cannot be brought back: a certificate that was signed for it cannot be installed again. To use your own authority for ${name} later, make a new signing request.`],
 			confirm: 'Remove',
 			danger: true
 		});
 		if (!ok) return;
 		busy = true;
-		stepCtx.why = `to remove the certificate of ${domain.name}`;
+		stepCtx.why = `to remove the certificate of ${name}`;
 		stepCtx.verb = 'Remove';
-		say(`Removing the certificate from ${where}…`);
+		say(`Removing the certificate from ${on}…`);
 		try {
-			await withStepUp(() => runAction<DomainChange>('certificates.site_install', { name: domain.name, remove: true }));
+			await withStepUp(() => runAction<DomainChange>('certificates.site_install', { name, remove: true }));
 			request = undefined;
 			await changed();
-			say(`The certificate and its key were removed from ${where}.`);
+			say(`The certificate and its key were removed from ${on}.`);
 		} catch (err) {
 			await changed();
 			await caught(err, 'Not removed: ');

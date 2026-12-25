@@ -15,17 +15,18 @@ export class DockerData {
 	openPrune: (kind: Kind, opener: HTMLElement | null) => void = () => {};
 	private ctrl: AbortController | undefined;
 
-	async load(fresh = false) {
+	/** False: a newer read replaced this one, and its answer was not used. */
+	async load(fresh = false): Promise<boolean> {
 		this.ctrl?.abort();
 		const c = (this.ctrl = new AbortController());
 		this.loading = true;
 		try {
 			const out = await readInventory(fresh, this.server, c.signal);
-			if (c !== this.ctrl) return;
+			if (c !== this.ctrl) return false;
 			this.inv = out;
 			this.loadError = null;
 		} catch (e) {
-			if (c !== this.ctrl) return;
+			if (c !== this.ctrl) return false;
 			const msg = await loadErrorMessage(e);
 			// A failed read never keeps the old lists on screen as if they were current.
 			if (msg !== undefined) {
@@ -35,6 +36,7 @@ export class DockerData {
 		} finally {
 			if (c === this.ctrl) this.loading = false;
 		}
+		return c === this.ctrl;
 	}
 	/** Another server: the lists of the last one go at once, and its own are read. */
 	show(server: string) {

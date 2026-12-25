@@ -19,6 +19,8 @@
 	let closeBtn: HTMLButtonElement | undefined = $state();
 	let field: HTMLInputElement | undefined = $state();
 	let kind = $state<Kind>('containers');
+	/** The server the dialog was opened for: the address can change while it is open. */
+	let at = $state('');
 	let phase: 'loading' | 'error' | 'ready' | 'running' | 'done' = $state('loading');
 	let preview: Preview | undefined = $state();
 	let loadError = $state('');
@@ -63,6 +65,7 @@
 	export async function open(k: Kind) {
 		opener = currentOpener();
 		kind = k;
+		at = server;
 		phase = 'loading';
 		preview = undefined;
 		picked = {};
@@ -80,7 +83,7 @@
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		try {
-			const p = await readPreview(k, server, c.signal);
+			const p = await readPreview(k, at, c.signal);
 			if (c !== ctrl) return;
 			preview = p;
 			picked = Object.fromEntries(p.items.map((i) => [i.ref, !!i.preselect]));
@@ -92,6 +95,11 @@
 			phase = 'error';
 			status = '';
 		}
+	}
+
+	/** The page moved on: closed, unless a removal runs. */
+	export function close() {
+		if (dialog?.open && phase !== 'running') finish();
 	}
 
 	function finish() {
@@ -119,10 +127,10 @@
 		phase = 'running';
 		failure = '';
 		status = 'Removing…';
-		const input: ActionInput<'docker.prune'> = { kind, items: sendItems, ...on(server) };
+		const input: ActionInput<'docker.prune'> = { kind, items: sendItems, ...on(at) };
 		if (kind === 'build_cache') input.cutoff = preview!.build_cache!.cutoff;
 		try {
-			const out = await withStepUp(() => runAction<PruneResult>('docker.prune', input, undefined, want));
+			const out = await withStepUp(() => runAction<PruneResult>('docker.prune', input, undefined, want), `to remove from Docker${at ? ` on ${at}` : ''}`, 'Remove');
 			result = out;
 			changed = true;
 			status = out.summary;
@@ -167,7 +175,7 @@
 
 <dialog bind:this={dialog} aria-labelledby="pd-h-{uid}" aria-describedby="pd-d-{uid}" oncancel={(e) => { e.preventDefault(); if (phase !== 'running') finish(); }} onclose={() => (phase === 'running' ? dialog?.showModal() : undefined)}>
 	<form onsubmit={submit} novalidate aria-busy={phase === 'loading' || phase === 'running'}>
-		<h2 id="pd-h-{uid}">{TITLES[kind]}{server ? ` on ${server}` : ''}</h2>
+		<h2 id="pd-h-{uid}">{TITLES[kind]}{at ? ` on ${at}` : ''}</h2>
 		<div id="pd-d-{uid}">
 			{#if kind === 'volumes'}
 				<p class="warn"><b><StatusIcon name="warn" /> This deletes data.</b> A volume holds an app's files, such as a database. No container uses these now, but an app you start later may expect them. ServerDock has no backup of them. Tick each one you are sure about. At most 20 at a time.</p>

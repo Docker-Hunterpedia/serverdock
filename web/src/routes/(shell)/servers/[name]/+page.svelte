@@ -4,7 +4,7 @@
 	// One server (plan 0031 D12): its status and facts, what needs attention, the projects and services on it, and the actions:
 	// Check now, Re-enroll, New token and Revoke. The status line is updated only by load and Check now; nothing polls.
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
-	import { goto } from '$app/navigation';
+	import { goto, beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import AddressForm from '../../../../lib/AddressForm.svelte';
@@ -89,6 +89,8 @@
 		revoked = undefined;
 		void load();
 	});
+	// A confirmation that is open names this server: it goes when the page moves on.
+	beforeNavigate(() => confirmDialog?.close());
 	onMount(() => setStepUpHandler((why, verb) => stepUp!.ask(why, verb)));
 	onDestroy(() => {
 		ctrl?.abort();
