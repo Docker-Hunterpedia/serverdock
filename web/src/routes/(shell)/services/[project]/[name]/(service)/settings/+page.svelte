@@ -21,6 +21,7 @@
 	import { listNotice } from '../../../../../../../lib/flow.svelte';
 	import { builtHere } from '../../../../../../../lib/versions';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
+	import MoveSection from '../../../../../../../lib/MoveSection.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import {
 		getDocker,
@@ -643,6 +644,10 @@
 		<p class="note">To reach this database from outside, use <a href="/databases/{ctx.ref}#access">Access from outside</a> on its page.</p>
 	{:else if !svc.static && (!svc.server || svc.server === 'local')}
 		<PortsSection {ctx} />
+	{/if}
+
+	{#if !ctx.service?.database}
+		<MoveSection project={ctx.project} name={ctx.name} server={svc.server ?? ''} />
 	{/if}
 
 	<section aria-labelledby="h-danger" class="danger">

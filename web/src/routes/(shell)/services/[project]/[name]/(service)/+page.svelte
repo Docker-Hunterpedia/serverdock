@@ -151,6 +151,7 @@
 			<div class="cardtext">
 				{#if svc.state === 'moved'}
 					<p data-testid="moved-card">Nothing of it runs here: the app was moved to another server.</p>
+					<p class="hint">{svc.server && svc.server !== 'local' ? svc.server : 'This server'} still holds its variables, files and data. Copies can survive a delete: change the secrets if you do not trust that server. No container uses the data now, so <code>docker volume prune -a</code> there would delete it.</p>
 				{:else}
 					<p>Nothing is running: this service has no live version yet.</p>
 					{#if svc.git}<p class="hint">Next deploy builds <code>{svc.git.branch}</code> from git.</p>{:else if builtHere(svc.image_ref)}<p class="hint">{svc.image_ref === NO_BUILD ? "No upload has built yet. Run serverdock up in the app's folder." : 'Next deploy runs the image of the newest upload.'}</p>{:else}<p class="hint">Next deploy uses <code>{svc.image_ref}</code>.</p>{/if}

@@ -1,0 +1,151 @@
+<script lang="ts">
+	// One move (plan 0046 A): where it stands, read again while it is being worked on and the tab
+	// is seen, and cancelled from here. It can be left and opened again.
+	import { page } from '$app/state';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import Alerts from '../../../../lib/Alerts.svelte';
+	import { ApiError } from '../../../../lib/api';
+	import Card from '../../../../lib/Card.svelte';
+	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import { bytes } from '../../../../lib/docker';
+	import { cancelMove, downFor, getMove, isOpen, serverWord, stateWords, type Move } from '../../../../lib/moves';
+	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import { deployPath, loadErrorMessage, mutationMessage } from '../../../../lib/services';
+	import { absolute } from '../../../../lib/time';
+
+	const POLL_MS = 3000;
+	const id = $derived(Number(page.params.id));
+	let move: Move | undefined = $state();
+	let loadError = $state('');
+	let status = $state('');
+	let alert: string | null = $state(null);
+	let busy = $state(false);
+	let cancelling = $state(false);
+	let alerts: Alerts | undefined = $state();
+	let dialog: ConfirmDialog | undefined = $state();
+	let heading: HTMLElement | undefined = $state();
+	let ctrl: AbortController | undefined;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let gone = false;
+
+	async function load() {
+		clearTimeout(timer);
+		ctrl?.abort();
+		const c = (ctrl = new AbortController());
+		const before = move?.state;
+		try {
+			const out = await getMove(id, c.signal);
+			if (c !== ctrl) return;
+			move = out;
+			loadError = '';
+			// Said once, when it changes.
+			if (before && before !== out.state) status = `${stateWords(out).word}. ${stateWords(out).text}`;
+			if (!isOpen(out.state)) cancelling = false;
+		} catch (e) {
+			if (c !== ctrl) return;
+			const msg = await loadErrorMessage(e);
+			if (msg !== undefined) loadError = msg;
+		}
+		// Read again only while there is something to wait for and someone looking.
+		if (!gone && document.visibilityState !== 'hidden' && move && isOpen(move.state)) timer = setTimeout(load, POLL_MS);
+	}
+	const seen = () => document.visibilityState !== 'hidden' && void load();
+	onMount(() => {
+		document.addEventListener('visibilitychange', seen);
+		void load();
+	});
+	onDestroy(() => {
+		gone = true;
+		clearTimeout(timer);
+		ctrl?.abort();
+		document.removeEventListener('visibilitychange', seen);
+		dialog?.close();
+	});
+
+	async function cancel() {
+		if (busy || cancelling || !move) return;
+		const back = move.state === 'returning';
+		const ok = await dialog?.ask({
+			title: back ? 'Stop going back?' : 'Stop the move?',
+			lines: [back ? `The app stays switched to ${serverWord(move.to_server)}.` : `Nothing is switched. If the app was stopped, it is started on ${serverWord(move.from_server)} again, once that server is connected.`],
+			confirm: back ? 'Stop going back' : 'Stop the move'
+		});
+		if (!ok) return;
+		busy = true;
+		alert = null;
+		try {
+			const out = await cancelMove(id);
+			cancelling = out.status === 'cancelling';
+			status = cancelling ? 'Stopping: it ends at its next safe point.' : 'Stopped.';
+			await load();
+			await tick();
+			heading?.focus();
+		} catch (e) {
+			if (!(e instanceof ApiError)) throw e;
+			const msg = await mutationMessage(e);
+			if (msg !== undefined) {
+				alert = e.code === 'network' ? 'The connection was lost. It may or may not have been stopped: the page reads it again.' : `Not stopped: ${msg}`;
+				await load();
+				await tick();
+				alerts?.focus();
+			}
+		} finally {
+			busy = false;
+		}
+	}
+
+	const words = $derived(move ? stateWords(move) : undefined);
+	// The names are those from the start of the move. They link somewhere only while nothing has
+	// switched, so they still mean these apps.
+	const follow = $derived(move && (move.state === 'preparing' || move.state === 'running') ? move.to.split('/') : undefined);
+</script>
+
+<svelte:head>
+	<title>Move · ServerDock</title>
+</svelte:head>
+
+<div class="head">
+	<div>
+		<PageHeading>Move of an app</PageHeading>
+		{#if move}<p class="sub">Started {absolute(move.created_at)}: <code>{move.from}</code> on {serverWord(move.from_server)} to <code>{move.to}</code> on {serverWord(move.to_server)} (the names at that time)</p>{/if}
+	</div>
+	<div class="actions"><button type="button" onclick={() => load()}>Refresh</button></div>
+</div>
+
+<Alerts error={alert} links={[]} {status} bind:this={alerts} />
+<ConfirmDialog bind:this={dialog} />
+
+{#if loadError}
+	<p class="note" data-testid="move-unknown"><span aria-hidden="true">◌</span> Status unknown: {loadError}{move ? ' What is shown below may be out of date.' : ''}</p>
+{/if}
+{#if move && words}
+	<Card id="state" title="Where it stands" testid="move-state">
+		<p><strong tabindex="-1" bind:this={heading}>{words.word}.</strong> {words.text}</p>
+		{#if move.reason}<p data-testid="move-reason">{move.reason}</p>{/if}
+		<dl class="kv">
+			{#if move.stopped_at}<dt>Stopped</dt><dd>{absolute(move.stopped_at)}</dd>{/if}
+			{#if downFor(move)}<dt>Was down for</dt><dd>{downFor(move)}</dd>{/if}
+			{#if move.bytes}<dt>Data read</dt><dd>{bytes(move.bytes)}</dd>{/if}
+			<dt>Gives up after</dt>
+			<dd>{move.max_down_min} minutes of outage</dd>
+		</dl>
+		{#if follow && move.build && !move.deploy}
+			<p><a href="/services/{encodeURIComponent(follow[0])}/{encodeURIComponent(follow[1])}/builds">Follow build #{move.build} of the new app</a></p>
+		{/if}
+		{#if follow && move.deploy}
+			<p><a href={deployPath(follow[0], follow[1], move.deploy)}>Follow deploy #{move.deploy} of the new app</a></p>
+		{/if}
+		{#if isOpen(move.state)}
+			<p><button type="button" onclick={cancel} aria-disabled={busy || cancelling ? 'true' : undefined}>{cancelling ? 'Stopping…' : move.state === 'returning' ? 'Stop going back…' : 'Stop the move…'}</button></p>
+			<p class="hint">You can leave this page; the move goes on.</p>
+		{/if}
+	</Card>
+{:else if !loadError}
+	<p class="note">Loading…</p>
+{/if}
+
+<style>
+	code {
+		overflow-wrap: anywhere;
+	}
+</style>
