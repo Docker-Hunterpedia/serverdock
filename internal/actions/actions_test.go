@@ -699,3 +699,71 @@ func TestSystemDockerCounts(t *testing.T) {
 		t.Fatalf("%s", raw)
 	}
 }
+
+// Unchanged answers in Execute's place and leaves no audit row; the policy still comes first.
+func TestAnUnchangedCallIsNotRecorded(t *testing.T) {
+	e := newEnv(t)
+	r := e.reg
+	rows := func() (n int) {
+		if err := e.st.R.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'test.unchanged' AND phase = 'intent'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	same, ran := true, 0
+	Register(r, Def[in, int]{
+		Name: "test.unchanged", Summary: "s", Risk: RiskMutate, Scope: ScopeAdmin,
+		Target:    target,
+		Unchanged: func(context.Context, Call, in) (int, bool) { return 7, same },
+		Execute:   func(context.Context, Call, in) (int, error) { ran++; return 8, nil },
+	})
+	admin := UserSessionActor("1", "s", RoleAdmin, ScopeAdmin, time.Time{})
+	res, err := r.Invoke(ctx, admin, "test.unchanged", json.RawMessage(`{"name":"a"}`), Options{})
+	if err != nil || res.Out != 7 || ran != 0 || res.Audited || rows() != 0 {
+		t.Fatal(res, err, ran, rows())
+	}
+	if _, err := r.Invoke(ctx, UserSessionActor("2", "t", RoleMember, ScopeRead, time.Time{}), "test.unchanged", json.RawMessage(`{"name":"a"}`), Options{}); !errors.Is(err, ErrDenied) {
+		t.Fatal(err)
+	}
+	same = false
+	res, err = r.Invoke(ctx, admin, "test.unchanged", json.RawMessage(`{"name":"a"}`), Options{})
+	if err != nil || ran != 1 || rows() != 1 {
+		t.Fatal(res, err, ran, rows())
+	}
+}
+
+// Unchanged skips the audit row and the guards: nothing that needs either may have it, and a
+// panic in it is caught like one in Execute.
+func TestUnchangedIsOnlyForAPlainMutateAction(t *testing.T) {
+	def := func() Def[in, int] {
+		return Def[in, int]{
+			Name: "test.same", Summary: "s", Risk: RiskMutate, Scope: ScopeAdmin, Target: target,
+			Unchanged: func(context.Context, Call, in) (int, bool) { panic("boom") },
+			Execute:   func(context.Context, Call, in) (int, error) { return 0, nil },
+		}
+	}
+	for name, change := range map[string]func(*Def[in, int]){
+		"read":           func(d *Def[in, int]) { d.Risk, d.Scope = RiskRead, ScopeRead },
+		"destructive":    func(d *Def[in, int]) { d.Risk = RiskDestructive },
+		"sensitive":      func(d *Def[in, int]) { d.Sensitive = true },
+		"removes access": func(d *Def[in, int]) { d.RemovesAccess = true },
+	} {
+		e := newEnv(t)
+		d := def()
+		change(&d)
+		func() {
+			defer func() {
+				if p := recover(); p == nil || !strings.Contains(fmt.Sprint(p), "Unchanged") {
+					t.Errorf("%s: %v", name, p)
+				}
+			}()
+			Register(e.reg, d)
+		}()
+	}
+	e := newEnv(t)
+	Register(e.reg, def())
+	admin := UserSessionActor("1", "s", RoleAdmin, ScopeAdmin, time.Time{})
+	if _, err := e.reg.Invoke(ctx, admin, "test.same", json.RawMessage(`{"name":"a"}`), Options{}); err == nil || !strings.Contains(err.Error(), "panicked") {
+		t.Error(err)
+	}
+}

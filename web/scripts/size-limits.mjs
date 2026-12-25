@@ -58,7 +58,8 @@
 // Raised to 527 KB for plan 0047 B, the shell on the server (measured 526.9 KB), the same way.
 // Raised to 528 KB for what the reviews of 47-A and 47-B asked for on the terminal and the card (measured 527.6 KB).
 // Raised to 540 KB for block 4 on top of block 2 (measured 539.1 KB).
-export const BUDGET = 540_000;
+// 547 KB with 47-D (skills, log access) and 47-E (Settings > Devices, the service worker) merged too: measured 546.7 KB.
+export const BUDGET = 547_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
 // JS_CEILING. The terminal chunk (xterm.js and its fit add-on, loaded only on "Open terminal") counts apart, with a hard limit
@@ -258,11 +259,18 @@ export const JS_TRACKS = {
 	// component of its own that both pages use: measured +2.4 KB (524.5 -> 526.9 KB). Then what the reviews asked for on both (the attach key, a silent connection, the end that never
 	// opened, errors at their fields): +0.7 KB (526.9 -> 527.6 KB). Needs the footprint review.
 	terminalHost: 3_200,
-	// Block 4 merged with block 2: what the two together take beyond their own lines, measured 0.3 KB.
-	mergeBlock4: 400,
+	// Block 4 merged with block 2 and with 47-D and 47-E: what they take together beyond their own lines, measured 2.5 KB
+	// (the Devices page was measured on a base that the other tracks have changed; the token page's log access).
+	mergeBlock4: 2_500,
 	// Plan 0044 D6 (adopting running containers: finding them, the dry run with its questions, the progress page): measured
 	// +9.8 KB (515.0 -> 524.8 KB), and 0.4 KB for what the review asked (525.2 KB), and 0.9 KB for the accessibility review (526.1 KB). Two route chunks, opened rarely; the first load grows by 0.1 KB.
-	adoptScreens: 11_100
+	adoptScreens: 11_100,
+	// Plan 0047 E2: web/static/sw.js, the push messages' service worker.
+	pushWorker: 1_300,
+	// Plan 0047 E4: Settings > Devices and switching alerts on in a browser, measured +4.6 KB (524.2 -> 528.8 KB), of which
+	// 4.2 KB is added here and the rest was free under the allowance before.
+	// A lazily loaded route but for the check after a sign-in.
+	pushDevices: 4_200
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
@@ -274,4 +282,6 @@ export const CSS_BASELINE = 12_567;
 // the stepper and the five icon tones): +2,462 B measured after its review fixes (20,830 -> 23,292 B; the plan first set +2,000 B).
 // The maintainer approved both and set the CSS allowance to 20 KB in writing (2026-12-12): a ceiling, not the running sum.
 // Plus 1,500 B for xterm.js's stylesheet (plan 0047, ADR 0042).
-export const CSS_ALLOWANCE = 21_500;
+// 34.5 KB in all with Phase 2's screens (2026-12-25; ADR 0042; the maintainer approved higher size ceilings for Phase 2
+// on 2026-12-23): Block 3 merged measured 33.0 KB, the adoption, preview, builder and Compose-change screens.
+export const CSS_ALLOWANCE = 21_933;

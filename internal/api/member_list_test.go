@@ -42,16 +42,8 @@ func TestMemberListAgainstTheRegistry(t *testing.T) {
 	for _, n := range own {
 		ownGroup[n] = true
 	}
-	// Listed by plan 0047's shared step and registered by its track E, which empties this.
-	notBuilt := map[string]bool{"push.subscribe": true, "push.devices": true, "push.confirm": true, "push.update": true, "push.remove": true, "push.test": true}
 	for _, name := range append(apps, own...) {
 		info, ok := infos[name]
-		if notBuilt[name] && !ok {
-			continue
-		}
-		if notBuilt[name] {
-			t.Errorf("%s is registered now: take it out of notBuilt", name)
-		}
 		if !ok {
 			t.Errorf("%s is in member.go and no action has that name", name)
 			continue

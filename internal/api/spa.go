@@ -41,6 +41,14 @@ func spaHandler(spa fs.FS) http.Handler {
 		if p == "" {
 			p = "index.html"
 		}
+		switch {
+		case p == "sw.js":
+			// What the service worker itself may fetch (plan 0047, 47-E). Before the .gz branch:
+			// the build keeps sw.js only compressed.
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'")
+		case path.Ext(p) == ".webmanifest":
+			w.Header().Set("Content-Type", "application/manifest+json") // not in every system's MIME table
+		}
 		if ext := path.Ext(p); ext == ".js" || ext == ".css" {
 			if gz, err := fs.ReadFile(spa, p+".gz"); err == nil {
 				setCacheControl(w, p)
@@ -137,7 +145,7 @@ func CSP(scriptHashes []string) string {
 	for _, h := range scriptHashes {
 		script += " '" + h + "'"
 	}
-	return "default-src 'none'; script-src " + script + "; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self' https://github.com/settings/apps/new https://github.com/organizations/; frame-ancestors 'none'"
+	return "default-src 'none'; script-src " + script + "; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' https://github.com/settings/apps/new https://github.com/organizations/; frame-ancestors 'none'"
 }
 
 // inlineScriptHashes finds the <script> elements without a src attribute and

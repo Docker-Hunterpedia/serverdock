@@ -145,7 +145,13 @@ type Def[In Validator, Out any] struct {
 	// recorded arguments of the intent row. It must return nothing secret.
 	AuditActor func(Actor) map[string]any
 	DryRun     func(context.Context, Call, In) (Plan, error)
-	Execute    func(context.Context, Call, In) (Out, error)
+	// Unchanged, if set, is asked after the policy allowed the call: when it reports true,
+	// Execute would change nothing, so its answer is the result and no audit row is written
+	// (plan 0047: push.confirm on every page load). It must change nothing itself. Only a
+	// mutate action that is not Sensitive, AuditRead or RemovesAccess may have it, and it
+	// skips the guards of SetGuard.
+	Unchanged func(context.Context, Call, In) (Out, bool)
+	Execute   func(context.Context, Call, In) (Out, error)
 }
 
 // Errors returned by Invoke.
@@ -207,6 +213,7 @@ type prepared struct {
 	rd          *redact.Redactor
 	exec        func(context.Context, Call) (any, error)
 	dry         func(context.Context, Call) (Plan, error) // nil when the action has none
+	unchanged   func(context.Context, Call) (any, bool)   // nil when the action has none
 }
 
 type action struct {
@@ -223,6 +230,7 @@ type action struct {
 	system        string
 	webhookOK     bool
 	webhookOnly   bool
+	hasUnchanged  bool
 	inType        reflect.Type
 	outType       reflect.Type
 	auditActor    func(Actor) map[string]any
@@ -354,6 +362,12 @@ func eraseDef(v reflect.Value, inType, outType reflect.Type) *erased {
 			return out[0].Interface(), ctxErr(out)
 		}
 	}
+	if fn := f("Unchanged"); !fn.IsNil() {
+		e.unchanged = func(ctx context.Context, c Call, in Validator) (any, bool) {
+			out := fn.Call([]reflect.Value{reflect.ValueOf(ctx), reflect.ValueOf(c), reflect.ValueOf(in)})
+			return out[0].Interface(), out[1].Bool()
+		}
+	}
 	if fn := f("DryRun"); !fn.IsNil() {
 		e.dryRun = func(ctx context.Context, c Call, in Validator) (Plan, error) {
 			out := fn.Call([]reflect.Value{reflect.ValueOf(ctx), reflect.ValueOf(c), reflect.ValueOf(in)})
@@ -396,6 +410,7 @@ type erased struct {
 	decode        func([]byte) (Validator, error)
 	execute       func(context.Context, Call, Validator) (any, error)
 	dryRun        func(context.Context, Call, Validator) (Plan, error)
+	unchanged     func(context.Context, Call, Validator) (any, bool)
 	target        func(Validator) string
 	auditTarget   func(Validator) string
 	auditExtra    func(Validator) map[string]any
@@ -413,6 +428,8 @@ func register(r *Registry, d *erased) {
 		mustf("Summary is required")
 	case d.execute == nil:
 		mustf("Execute is required")
+	case d.unchanged != nil && (d.risk != RiskMutate || d.sensitive || d.auditRead || d.removesAccess):
+		mustf("Unchanged leaves no audit row: it is for a mutate action that is not Sensitive, AuditRead or RemovesAccess")
 	case d.auditRead && d.risk != RiskRead:
 		mustf("AuditRead is for read actions (a mutate or destructive action is always audited)")
 	case d.removesAccess && d.risk == RiskRead:
@@ -466,7 +483,7 @@ func register(r *Registry, d *erased) {
 	}
 
 	a := &action{name: d.name, summary: d.summary, risk: d.risk, scope: d.scope, sensitive: d.sensitive, auditRead: d.auditRead,
-		sessionOnly: d.sessionOnly, ownCode: d.ownCode, consoleOnly: d.consoleOnly, jobOnly: d.jobOnly, removesAccess: d.removesAccess, system: d.system, webhookOK: d.webhookOK, webhookOnly: d.webhookOnly, inType: inType, outType: d.outType, auditActor: d.auditActor}
+		sessionOnly: d.sessionOnly, ownCode: d.ownCode, consoleOnly: d.consoleOnly, jobOnly: d.jobOnly, removesAccess: d.removesAccess, system: d.system, webhookOK: d.webhookOK, webhookOnly: d.webhookOnly, hasUnchanged: d.unchanged != nil, inType: inType, outType: d.outType, auditActor: d.auditActor}
 	a.prepare = func(raw []byte) (*prepared, error) {
 		in, err := d.decode(raw)
 		if err != nil {
@@ -506,6 +523,9 @@ func register(r *Registry, d *erased) {
 			p.auditTarget = d.auditTarget(in)
 		}
 		p.exec = func(ctx context.Context, c Call) (any, error) { return d.execute(ctx, c, in) }
+		if d.unchanged != nil {
+			p.unchanged = func(ctx context.Context, c Call) (any, bool) { return d.unchanged(ctx, c, in) }
+		}
 		if d.dryRun != nil {
 			p.dry = func(ctx context.Context, c Call) (Plan, error) { return d.dryRun(ctx, c, in) }
 		}
@@ -647,6 +667,7 @@ type Info struct {
 	System        string
 	WebhookOK     bool
 	WebhookOnly   bool
+	Unchanged     bool // Def.Unchanged is set
 	InputType     reflect.Type
 	OutputType    reflect.Type
 }
@@ -658,7 +679,7 @@ func (r *Registry) List() []Info {
 	out := make([]Info, 0, len(r.actions))
 	for _, a := range r.actions {
 		out = append(out, Info{Name: a.name, Summary: a.summary, Risk: a.risk, Scope: a.scope, Sensitive: a.sensitive, AuditRead: a.auditRead,
-			SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, WebhookOnly: a.webhookOnly, InputType: a.inType, OutputType: a.outType})
+			SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, WebhookOnly: a.webhookOnly, Unchanged: a.hasUnchanged, InputType: a.inType, OutputType: a.outType})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -671,7 +692,7 @@ func (r *Registry) Lookup(name string) (Info, bool) {
 		return Info{}, false
 	}
 	return Info{Name: a.name, Summary: a.summary, Risk: a.risk, Scope: a.scope, Sensitive: a.sensitive, AuditRead: a.auditRead,
-		SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, WebhookOnly: a.webhookOnly, InputType: a.inType, OutputType: a.outType}, true
+		SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, WebhookOnly: a.webhookOnly, Unchanged: a.hasUnchanged, InputType: a.inType, OutputType: a.outType}, true
 }
 
 func (r *Registry) lookup(name string) (*action, error) {
@@ -785,6 +806,20 @@ func (r *Registry) run(ctx context.Context, actor Actor, executor, name string, 
 		return Result{}, err
 	}
 	call := Call{Actor: actor, RequestID: requestID(opts)}
+	if p.unchanged != nil && !opts.DryRun {
+		var same bool
+		res, err := protect(ctx, func(ctx context.Context) (Result, error) {
+			out, ok := p.unchanged(ctx, call)
+			same = ok
+			return Result{Out: out}, nil
+		})
+		if err != nil {
+			return Result{}, redactExec(p.rd, err)
+		}
+		if same {
+			return res, nil
+		}
+	}
 	var run func(context.Context) (Result, error)
 	if opts.DryRun {
 		if p.dry == nil {

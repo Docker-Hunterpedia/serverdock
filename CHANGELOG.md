@@ -7,6 +7,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Added
 - **AI clients can read logs, only if you allow it.** An administrator can let one token search the output of chosen projects, read a deploy log and follow a request ID. Off by default; secrets that ServerDock knows are removed. [Guide](docs/guides/mcp.md).
 - **Skills for Claude Code.** A plugin with two skills: `/serverdock:investigate` finds out what is wrong, `/serverdock:change` asks for a change that you approve in the panel. [Guide](docs/guides/mcp.md#skills-for-claude-code).
+- **Alerts on a phone or in a browser.** Under Settings > Devices, urgent alerts can be sent to a device as notifications, through the browser's push service, encrypted, with one fixed sentence per kind of alert. It needs a panel address with a trusted certificate. [Guide](docs/guides/phone-app.md).
 
 ### Terminal (plan 0047)
 - **A web terminal in an app's container,** for administrators who are signed in, with a fresh two-factor code. It ends the shell and what was started in it when you leave, sign out or lose your role, after 15 minutes without typing or 1 hour, and when ServerDock restarts. What you type is not recorded. [Guide](docs/guides/terminal.md).

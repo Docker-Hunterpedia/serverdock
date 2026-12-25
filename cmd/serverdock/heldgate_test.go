@@ -69,3 +69,21 @@ func TestEveryAdoptActionIsDecidedForPreviews(t *testing.T) {
 		t.Errorf("the adoption actions are %q; decide each for previews (plan 0045) and name it here", got)
 	}
 }
+
+// Unchanged answers without an audit row and without the guards: who has it is written here.
+func TestOnlyPushConfirmAnswersWithoutARecord(t *testing.T) {
+	cfg := serverConfig{Data: newData(t), ControlSocket: shortSock(t)}
+	var reg atomic.Pointer[actions.Registry]
+	cfg.hooks.Registry = func(r *actions.Registry) { reg.Store(r) }
+	_, stop := startServer(t, cfg)
+	defer stop()
+	var have []string
+	for _, a := range reg.Load().List() {
+		if a.Unchanged {
+			have = append(have, a.Name)
+		}
+	}
+	if !slices.Equal(have, []string{"push.confirm"}) {
+		t.Errorf("actions with Unchanged: %v", have)
+	}
+}

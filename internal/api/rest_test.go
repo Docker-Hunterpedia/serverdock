@@ -40,6 +40,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
+	"github.com/Docker-Hunterpedia/serverdock/internal/push"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
@@ -214,6 +215,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 			return 0, "", actions.NotFound("no such service")
 		}}))
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box})
+	push.RegisterActions(reg, &push.Notifier{DB: st, Box: box, Keys: &push.Keys{DB: st, Box: box}, Sender: &push.Sender{}, Now: now})
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg, Now: now})
 	databases.RegisterRegistration(reg, databases.Deps{DB: st, Registry: reg, Now: now})
 	templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box}, Files: catalogfiles.FS})
@@ -375,6 +377,12 @@ func validInput(name string) string {
 		return `{"service":"p/x"}`
 	case "terminal.open_host":
 		return `{"code":"123456"}`
+	case "push.subscribe":
+		return `{"label":"phone","subscription":{"endpoint":"https://fcm.googleapis.com/fcm/send/x","p256dh":"BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4","auth":"BTBZMqHH6r4Tts7J_aSIgg"}}`
+	case "push.confirm":
+		return `{"endpoint":"https://fcm.googleapis.com/fcm/send/x"}`
+	case "push.update", "push.remove", "push.test":
+		return `{"id":"abcdefghijklmnopqrstuvwx"}`
 	case "terminal.end":
 		return `{"id":"abcdefghijklmnopqrstuvwx"}`
 	case "adopt.go_back", "adopt.close":

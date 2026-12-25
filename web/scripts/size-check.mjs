@@ -49,7 +49,9 @@ for (const name of xterm) {
 	for (const [other, code] of source) if (other !== name && statically.test(code)) misplaced.push(`${other} imports ${name} statically`);
 }
 const terminal = misplaced.length === 0 && xterm.length === 1 ? gz(join(root, xterm[0])) : 0;
-const total = js.reduce((sum, f) => sum + gz(f), 0) - terminal;
+// The service worker is a plain file outside _app/immutable; it is script a browser downloads all the same.
+const worker = existsSync(join(root, 'sw.js')) ? gz(join(root, 'sw.js')) : 0;
+const total = js.reduce((sum, f) => sum + gz(f), 0) - terminal + worker;
 
 const kb = (n) => (n / 1000).toFixed(1) + ' KB';
 console.log(`js size: ${js.length} files, first load ${kb(firstLoad)} gzip, normal use ${kb(total)} gzip (budget ${kb(BUDGET)}, baseline ${kb(JS_BASELINE)} + ${kb(JS_ALLOWANCE)})`);

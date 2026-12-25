@@ -257,10 +257,14 @@ func TestBuiltSPAIsServedAndMeetsTheCSP(t *testing.T) {
 			t.Errorf("%s does not match its .gz", name)
 		}
 		rel, _ := filepath.Rel(dir, name)
+		cache := "public, max-age=31536000, immutable"
+		if !strings.HasPrefix(filepath.ToSlash(rel), "_app/immutable/") { // the service worker and the offline page's style
+			cache = "no-cache"
+		}
 		for accept, want := range map[string][]byte{"gzip": gzb, "identity": plain} {
 			r := serve(t, h, "/"+filepath.ToSlash(rel), map[string]string{"Accept-Encoding": accept})
 			if r.Code != 200 || !bytes.Equal(r.Body.Bytes(), want) || (r.Header().Get("Content-Encoding") == "gzip") != (accept == "gzip") ||
-				r.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" || r.Header().Get("Vary") != "Accept-Encoding" {
+				r.Header().Get("Cache-Control") != cache || r.Header().Get("Vary") != "Accept-Encoding" {
 				t.Errorf("%s with %s: %d, %d bytes, %v", rel, accept, r.Code, r.Body.Len(), r.Header())
 			}
 		}
@@ -272,5 +276,52 @@ func TestBuiltSPAIsServedAndMeetsTheCSP(t *testing.T) {
 	// A deep link falls back to index.html with the CSP; an API-looking path does not.
 	if r := serve(t, h, "/settings/security", nil); r.Code != 200 || r.Header().Get("Content-Security-Policy") != csp {
 		t.Errorf("the fallback: %d", r.Code)
+	}
+}
+
+// The installable app (plan 0047, 47-E): the manifest's type, the worker and its policy, the offline page, and the two
+// directives without which a browser loads neither manifest nor worker.
+func TestSPAServesTheAppFiles(t *testing.T) {
+	h := spaHandler(fstest.MapFS{
+		"index.html":           {Data: []byte("<!doctype html>")},
+		"sw.js":                {Data: []byte("'use strict';")},
+		"manifest.webmanifest": {Data: []byte("{}")},
+		"offline.html":         {Data: []byte("<!doctype html>")},
+		"offline.css":          {Data: []byte("a{}")},
+	})
+	get := func(path string) http.Header {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 {
+			t.Fatal(path, w.Code)
+		}
+		return w.Header()
+	}
+	for _, directive := range []string{"manifest-src 'self'", "worker-src 'self'", "default-src 'none'"} {
+		if !strings.Contains(get("/").Get("Content-Security-Policy"), directive) {
+			t.Error("the page's policy lacks", directive)
+		}
+	}
+	sw := get("/sw.js")
+	if sw.Get("Cache-Control") != "no-cache" || sw.Get("Content-Security-Policy") != "default-src 'none'; connect-src 'self'" || !strings.Contains(sw.Get("Content-Type"), "javascript") {
+		t.Error("sw.js:", sw)
+	}
+	// The build keeps sw.js only as sw.js.gz: its policy is set all the same.
+	var packed bytes.Buffer
+	zw := gzip.NewWriter(&packed)
+	_, _ = zw.Write([]byte("'use strict';"))
+	_ = zw.Close()
+	built := spaHandler(fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}, "sw.js.gz": {Data: packed.Bytes()}})
+	for _, accept := range []string{"gzip", "identity"} {
+		r := serve(t, built, "/sw.js", map[string]string{"Accept-Encoding": accept})
+		if h := r.Header(); r.Code != 200 || h.Get("Content-Security-Policy") != "default-src 'none'; connect-src 'self'" || h.Get("Cache-Control") != "no-cache" {
+			t.Errorf("sw.js.gz with %s: %d %v", accept, r.Code, h)
+		}
+	}
+	if got := get("/manifest.webmanifest").Get("Content-Type"); got != "application/manifest+json" {
+		t.Error("manifest:", got)
+	}
+	if get("/offline.html").Get("Content-Security-Policy") == "" {
+		t.Error("the offline page has no policy")
 	}
 }
