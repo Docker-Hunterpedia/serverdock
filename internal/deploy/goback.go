@@ -1,0 +1,272 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+)
+
+// Plan 0046, "The way back": an ordinary deploy of the old app's last version on its own kept
+// volumes, whose commit mirrors the switch. There is no copy: what was written on the new
+// server since the switch stays there.
+
+// tickServerAway is the one tick: the new server is not asked for anything.
+const tickServerAway = "server_away"
+
+// CodeServerAway is the refusal that asks for that tick.
+const CodeServerAway = "server_away"
+
+// GoBackIn names one of the two apps of a switched move.
+type GoBackIn struct {
+	Service string   `json:"service" doc:"<project>/<service>: the moved app, or the one it was moved from"`
+	Accept  []string `json:"accept,omitempty" doc:"server_away: go back although the new server cannot be asked to stop the app"`
+}
+
+// Validate implements actions.Validator.
+func (in GoBackIn) Validate() error {
+	if len(in.Accept) > 1 || len(in.Accept) == 1 && in.Accept[0] != tickServerAway {
+		return errors.New("accept takes server_away only")
+	}
+	_, _, err := splitRef(in.Service)
+	return err
+}
+
+// GoBackOut says the way back was queued.
+type GoBackOut struct {
+	Move    int64  `json:"move"`
+	Service string `json:"service" doc:"the app that gets the traffic back: follow its deploy"`
+	Deploy  int    `json:"deploy"`
+	Job     int64  `json:"job"`
+	Notice  string `json:"notice"`
+}
+
+var errNotThisMove = errors.New("not this move's deploy")
+
+// moveOfReturn is the returning move that the deploy d is the way back of.
+func (r *Runner) moveOfReturn(ctx context.Context, q jobs.RowQuerier, d DataDeploy) (openMove, error) {
+	var m openMove
+	err := q.QueryRowContext(ctx, `SELECT id, from_service_id, COALESCE(to_service_id, 0), COALESCE(from_server, ''), COALESCE(to_server, ''),
+			COALESCE(from_instance, ''), COALESCE(from_cert_serial, ''), COALESCE(to_instance, ''), COALESCE(to_cert_serial, ''), from_ref, max_hold_min, from_deploy_id,
+			EXISTS (SELECT 1 FROM json_each(choices_json, '$.back') WHERE value = 'server_away')
+		FROM app_moves WHERE id = ? AND from_service_id = ? AND job_id = ? AND state = 'returning'`, d.Snapshot.Move, d.Service, d.Job).
+		Scan(&m.id, &m.from, &m.to, &m.fromServer, &m.toServer, &m.fromPin.instance, &m.fromPin.serial, &m.toPin.instance, &m.toPin.serial, &m.fromRef, &m.maxMin, &m.fromDeploy, &m.away)
+	if errors.Is(err, sql.ErrNoRows) {
+		return m, errNotThisMove
+	}
+	return m, err
+}
+
+// returnTransfer is the transfer stage of a way back: the old version is there and not started,
+// and the new app is stopped. Nothing is copied. A failure leaves the new app the live one: the
+// resync starts it again.
+func (r *Runner) returnTransfer(ctx context.Context, m openMove) (release func(), err error) {
+	var undo []func()
+	release = func() {
+		for i := len(undo) - 1; i >= 0; i-- {
+			undo[i]()
+		}
+	}
+	if err := samePin(ctx, r.cfg.DB.R, m.fromServer, m.fromPin); err != nil {
+		return release, err
+	}
+	if m.away || m.to == 0 {
+		return release, nil // nothing is sent to that server
+	}
+	if err := samePin(ctx, r.cfg.DB.R, m.toServer, m.toPin); err != nil {
+		return release, fmt.Errorf("%w (confirm going back again to leave that server alone)", err)
+	}
+	dst, done := r.pick(ctx, OfProject(m.toServer, m.toServer != ""))
+	undo = append(undo, done)
+	if dst.pickErr != nil {
+		return release, dst.pickErr
+	}
+	unlock, err := r.cfg.Locks.Lock(ctx, m.to)
+	if err != nil {
+		return release, err
+	}
+	undo = append(undo, unlock)
+	if err := dst.waitCommands(ctx, m.to); err != nil {
+		return release, err
+	}
+	if r.cfg.HoldTasks != nil {
+		undo = append(undo, r.cfg.HoldTasks(ctx, m.to))
+	}
+	var live sql.NullInt64
+	var grace int
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT active_deploy_id, stop_grace_s FROM services WHERE id = ?`, m.to).Scan(&live, &grace); err != nil {
+		return release, err
+	}
+	if !live.Valid {
+		return release, nil
+	}
+	running, err := dst.liveVersion(dst.leaseCtx(ctx), m.to, live.Int64)
+	if err != nil {
+		return release, err
+	}
+	for _, c := range running {
+		if !c.Running {
+			continue
+		}
+		if err := dst.cfg.Ops.ContainerStop(ctx, c.ID, grace); err != nil {
+			return release, fmt.Errorf("the moved app could not be stopped: %w", err)
+		}
+	}
+	return release, nil
+}
+
+// backMove is the switched move that gets app back, as judged for a way back.
+type backMove struct {
+	id, from, to   int64
+	fromRef, toRef string
+	fromServer     string
+	toServer       string
+	fromPin, toPin machine
+	fromDeploy     int64
+	upAt           string
+}
+
+// judgeBack finds the move and every reason against going back that the database knows.
+func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove, error) {
+	var m backMove
+	var to, dep sql.NullInt64
+	var from sql.NullInt64
+	err := q.QueryRowContext(ctx, `SELECT id, from_service_id, to_service_id, from_ref, to_ref, COALESCE(from_server, ''), COALESCE(to_server, ''),
+			COALESCE(from_instance, ''), COALESCE(from_cert_serial, ''), COALESCE(to_instance, ''), COALESCE(to_cert_serial, ''), from_deploy_id, COALESCE(up_at, '')
+		FROM app_moves WHERE mode = 'move' AND state = 'switched' AND (to_service_id = ?1 OR from_service_id = ?1) ORDER BY to_service_id = ?1 DESC, id DESC LIMIT 1`, service).
+		Scan(&m.id, &from, &to, &m.fromRef, &m.toRef, &m.fromServer, &m.toServer, &m.fromPin.instance, &m.fromPin.serial, &m.toPin.instance, &m.toPin.serial, &dep, &m.upAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return m, actions.Conflict("this app has not been moved, so there is nothing to go back to")
+	}
+	if err != nil {
+		return m, err
+	}
+	m.from, m.to, m.fromDeploy = from.Int64, to.Int64, dep.Int64
+	if !from.Valid || !dep.Valid {
+		return m, actions.Conflict("the old app or its version is gone, so there is no way back")
+	}
+	var onward string
+	err = q.QueryRowContext(ctx, `SELECT to_ref FROM app_moves WHERE from_service_id = ? AND mode = 'move' AND state IN ('preparing', 'running', 'switched', 'returning') LIMIT 1`, m.to).Scan(&onward)
+	if err == nil {
+		return m, actions.Conflict("it is at %s now: go back there first", onward)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return m, err
+	}
+	for _, c := range []struct {
+		query string
+		args  []any
+		why   string
+	}{
+		{`SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key IN ('service:' || ?, 'service:' || ?) AND state IN ('queued', 'running'))`, []any{m.from, m.to}, "a job of one of the two apps is queued or running"},
+		// Domains do not change hands yet (plan 0046 A6): a name added since would be left without an app.
+		{`SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?)`, []any{m.to}, "remove the domains of the moved app first: going back does not take them along yet"},
+	} {
+		var yes bool
+		if err := q.QueryRowContext(ctx, c.query, c.args...).Scan(&yes); err != nil {
+			return m, err
+		}
+		if yes {
+			return m, actions.Conflict("%s", c.why)
+		}
+	}
+	return m, samePin(ctx, q, m.fromServer, m.fromPin)
+}
+
+func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBackOut, error) {
+	var out GoBackOut
+	queue, ok := d.Jobs.(moveQueue)
+	if !ok || d.Box == nil || d.Hooks == nil || d.Hooks.MoveTransfer == nil {
+		return out, actions.Unavailable("moving apps is not available on this server")
+	}
+	app, err := d.load(ctx, d.DB.R, in.Service)
+	if err != nil {
+		return out, err
+	}
+	m, err := judgeBack(ctx, d.DB.R, app.id)
+	if err != nil {
+		return out, err
+	}
+	old, err := d.loadID(ctx, m.from)
+	if err != nil {
+		return out, err
+	}
+	if err := d.serverGate(ctx, m.from); err != nil {
+		return out, err
+	}
+	// Unreachable, removed, enrolled again or another instance are handled alike.
+	away := false
+	if m.toServer != "" {
+		err := samePin(ctx, d.DB.R, m.toServer, m.toPin)
+		if err == nil && d.Gate != nil {
+			err = d.Gate.Check(ctx, RemoteServer(m.toServer))
+		}
+		away = err != nil
+	}
+	if away && len(in.Accept) == 0 {
+		return out, actions.ConflictCode(CodeServerAway, "%s cannot be asked to stop the app. It may still run there until that server is back: accept that to go back", agent.CleanText(m.toServer, 64))
+	}
+	var src sourceDeploy
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT id, number, snapshot_json, image_id, repo_digest FROM deploys WHERE id = ?`, m.fromDeploy).
+		Scan(&src.id, &src.number, &src.snapshot, &src.imageID, &src.repoDigest); err != nil {
+		return out, err
+	}
+	snap, err := pinned(src.snapshot, src.imageID, src.repoDigest)
+	if err != nil {
+		return out, err
+	}
+	snap.Move = m.id
+	if err := snap.Validate(); err != nil {
+		return out, actions.InvalidInput("%v", err)
+	}
+	raw, err := snap.Marshal()
+	if err != nil {
+		return out, err
+	}
+	back := ""
+	if away {
+		back = `["server_away"]`
+	} else {
+		back = `[]`
+	}
+	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if err := stillAdmin(ctx, tx, c.Actor); err != nil {
+			return err
+		}
+		again, err := judgeBack(ctx, tx, app.id)
+		if err != nil {
+			return err
+		}
+		if again.id != m.id {
+			return actions.Conflict("the move changed while this was being queued; try again")
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'returning', step = '', reason_code = NULL, reason = NULL, choices_json = json_set(choices_json, '$.back', json(?))
+			WHERE id = ? AND state = 'switched'`, back, m.id); err != nil {
+			return err
+		}
+		q, err := queue.EnqueueDataDeployTx(ctx, tx, jobs.NewDataDeploy{ServiceID: m.from, Snapshot: raw, Actor: jobs.ActorOf(c.Actor), Confirm: in.Service,
+			Bind: func(ctx context.Context, tx *sql.Tx, q jobs.Enqueued) error {
+				_, err := tx.ExecContext(ctx, `UPDATE app_moves SET job_id = ?, deploy_id = ? WHERE id = ?`, q.JobID, q.DeployID, m.id)
+				return err
+			}})
+		if err != nil {
+			return err
+		}
+		out = GoBackOut{Move: m.id, Service: old.project + "/" + old.name, Deploy: q.Number, Job: q.JobID}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, jobs.ErrInvalid) {
+			return GoBackOut{}, actions.InvalidInput("%v", strings.TrimPrefix(err.Error(), "jobs: invalid request: "))
+		}
+		return GoBackOut{}, err
+	}
+	queue.Notify()
+	out.Notice = fmt.Sprintf("What was changed on %s since %s stays there and is not in the old app.", serverShown(m.toServer), m.upAt)
+	return out, nil
+}

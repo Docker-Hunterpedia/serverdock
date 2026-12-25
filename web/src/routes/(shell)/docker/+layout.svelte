@@ -65,7 +65,7 @@
 		<PageHeading>Docker</PageHeading>
 		<p class="sub">{!server ? 'Everything Docker runs on this server, including what ServerDock did not create' : `Docker on ${server}`}{data.inv ? ` · Read at ${utcTime(data.inv.sampled_at)}` : ''}</p>
 	</div>
-	<div class="actions"><button type="button" onclick={refresh} aria-disabled={data.loading ? 'true' : undefined}>Refresh</button></div>
+	<div class="actions"><a class="button" href="/adopt">Adopt running containers</a><button type="button" onclick={refresh} aria-disabled={data.loading ? 'true' : undefined}>Refresh</button></div>
 </div>
 
 <ServerSelect id="docker-server" value={server} {choose} />

@@ -90,6 +90,9 @@ type BuildEngine struct {
 
 	// FollowUps queue what follows a good build instead of its deploy, by BuildNext kind.
 	FollowUps map[string]FollowUp
+	// BeforeBuild is asked, by the same kind, before such a build sends the app's source or
+	// variables to a builder or an image to its server.
+	BeforeBuild map[string]func(ctx context.Context, next jobs.BuildNext) error
 
 	sendSilence  time.Duration // tests; 0: the default
 	targetWait   time.Duration // tests; 0: the default
@@ -672,11 +675,12 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 	if trigger != jobs.TriggerUser && !g.autoDeploy {
 		return BuildStartOut{}, actions.Conflict("automatic builds are off for this service")
 	}
-	ask := mayRun
 	if trigger != jobs.TriggerUser {
-		ask = mayRunUnattended // a push waits while a restore holds the app (plan 0046)
+		err = mayRunUnattended(ctx, d.DB.R, d.Hooks, r.id, 0) // a push waits while a restore holds the app (plan 0046)
+	} else {
+		err = mayRun(ctx, d.DB.R, d.Hooks, r.id, 0, &c.Actor)
 	}
-	if err := ask(ctx, d.DB.R, d.Hooks, r.id, 0); err != nil {
+	if err != nil {
 		return BuildStartOut{}, err
 	}
 	set, err := build.LoadSettings(ctx, d.DB.R)
@@ -857,6 +861,7 @@ func (e *BuildEngine) cancel(ctx context.Context, d *svcDeps, in BuildRefIn) (Bu
 	if b.Status == "queued" {
 		out.Status = "cancelled"
 		e.cancelled(ctx, job.Int64)
+		d.settleCancelled(ctx, job.Int64)
 	}
 	return out, nil
 }

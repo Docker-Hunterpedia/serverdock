@@ -37,7 +37,7 @@ func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int
 			return err
 		}
 		held, _ = res.RowsAffected()
-		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', reason_code = 'restored',
+		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', step = '', reason_code = 'restored',
 			reason = 'ServerDock was restored while this app was going back to ' || coalesce(from_server, 'this server') ||
 				'. The newer data may be there: check it before you start this one.' WHERE state = 'returning'`); err != nil {
 			return err

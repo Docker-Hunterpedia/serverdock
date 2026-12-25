@@ -488,6 +488,9 @@ func (d *svcDeps) cronRun(ctx context.Context, c actions.Call, in CronRefIn) (Cr
 	if d.Cron == nil {
 		return CronOut{}, actions.Unavailable("scheduled jobs are not available on this server")
 	}
+	if err := mayRun(ctx, d.DB.R, d.Hooks, r.id, 0, &c.Actor); err != nil {
+		return CronOut{}, err
+	}
 	if !r.activeDeploy.Valid {
 		return CronOut{}, actions.Conflict("%s has no live version to run it in; deploy it first", in.Service)
 	}

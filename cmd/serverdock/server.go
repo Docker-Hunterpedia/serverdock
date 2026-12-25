@@ -789,6 +789,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			bg.Go(func() { ss.AfterJob(context.Background(), server, service) })
 		}
 	}
+	var adoptRun *adopt.Runner     // made with the actions; the jobs run only after that
+	var alertEngine *alerts.Engine // made below; a job that ends and the people actions raise through it
+	var moveSched *jobs.Scheduler  // the scheduler itself, for the delete of a failed move's new app
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		switch j.Kind {
 		case jobs.KindHousekeeping:
@@ -816,7 +819,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore:
 			return tr.VolumeJobs(ctx, j)
 		case jobs.KindAdopt, jobs.KindAdoptReturn:
-			return adopt.Run(ctx, j)
+			return adoptRun.Run(ctx, j)
 		}
 		return runner.Run(ctx, j)
 	},
@@ -830,12 +833,18 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				}
 			}()
 			// Plan 0046: a move's job ends for two apps.
+			if err := deploy.SettleMoves(context.WithoutCancel(ctx), st, moveSched, j.ID, time.Now()); err != nil {
+				log.Warn("a failed move could not be settled", "job", j.ID, "err", err.Error())
+			}
 			moved, err := deploy.MoveAppsOfJob(context.Background(), st, j.ID)
 			if err != nil {
 				log.Warn("the apps of a finished move could not be read; the next resync settles them", "job", j.ID, "err", err.Error())
 			}
 			for _, a := range moved {
 				resyncApp(a.Server, a.Service)
+			}
+			if j.Kind == jobs.KindAdoptReturn {
+				sendAdoptionAlerts(context.WithoutCancel(ctx), alertEngine, log)
 			}
 			svc := deploy.ServiceOfJob(j)
 			if runner == nil {
@@ -860,6 +869,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if err != nil {
 		return err
 	}
+	moveSched = sched
 	// The domain part of the routes (plan 0006): on only with the embedded proxy.
 	domStore := domainstore.New(st, box)
 	// Plan 0027: the one-way move of per-domain uploads into stored certificates. It needs the
@@ -898,6 +908,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	} else if n > 0 {
 		log.Warn("automatic updates interrupted by the last stop were settled", "updates", n)
 	}
+	// Plan 0046: a move that the last stop cut ends here; its new app's delete waits for the scheduler.
+	if err := deploy.SettleMoves(ctx, st, sched, 0, time.Now()); err != nil {
+		log.Warn("a cut-off move could not be settled", "err", err.Error())
+	}
 	cfg.hooks.event("resolved")
 	// panelUp is closed once the local agent has loaded the panel: the Booter does
 	// not start (or join) a run before that, whether it is the start-up run or a
@@ -924,7 +938,6 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				RenewSoon: time.Until(panel.NotAfter) < pki.PanelRenewBefore}
 		}
 	}
-	var alertEngine *alerts.Engine // made below; the people actions raise an alert through it
 	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched, PersonJobs: sched, OnPromoted: func(id int64, name string) { promotedAlert(alertEngine)(id, name) }, OnReenrolled: routes.ReenrolledOn, OnReenrollBegun: routes.ReenrollBegun, PanelDomain: routes.PanelDomain})
 	registerLifecycleAction(reg, st)
 	if cfg.hooks.Registry != nil {
@@ -1080,7 +1093,19 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	templateDeps := templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS,
 		Password: opsClient.AppPassword, Background: templateWork}
 	templateDeployed := templates.Register(reg, templateDeps)
-	adopt.Register(reg, adopt.Deps{})
+	adoptDeps := adopt.Deps{DB: st, Log: log, Ops: opsClient, Policy: cfg.policyOptions(), Auth: registries.ForPull, Instance: installID, Host: engine,
+		Free: func(ctx context.Context) (uint64, error) {
+			dir, err := docker.DataRoot(ctx)
+			if err != nil {
+				return 0, err
+			}
+			return agentupgrade.FreeBytes(dir)
+		},
+		Box: box, Jobs: jobStore, Notify: sched.Notify, Refresh: authStore, Data: cfg.Data, Audit: auditLog,
+		Flagged: func() { sched.CancelFlagged(cpCtx) },
+		Resolve: alertEngine.Resolve}
+	adopt.Register(reg, adoptDeps)
+	adoptRun = adopt.RegisterStart(reg, adoptDeps)
 	// One-click databases (plan 0008): services made from pinned templates, through the same actions.
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
 	databases.RegisterRegistration(reg, databases.Deps{DB: st, Registry: reg, Open: func(ctx context.Context, service int64) (bool, error) {
@@ -1099,6 +1124,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// queued it) and the reconciler (its two system-only actions).
 	inv := reg.SystemInvoker()
 	sysInv = inv
+	adoptRun.SetInvoker(inv)
 	if dnsSide != nil {
 		dnsSide.Moves = func(ctx context.Context, name string) error {
 			raw, err := json.Marshal(deploy.MovesIn{Name: name})
@@ -1171,6 +1197,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	routes.ProjectPool = pool // plan 0040
 	// Plan 0043: ports that need a person, and no retry once the server stops.
 	portAlerts(ctx, routes, alertEngine, log)
+	sendAdoptionAlerts(ctx, alertEngine, log) // of a state restore, or a stop before they went out
 	routes.DatabaseCheck = deploy.DatabaseCheck(st, box, routes.DatabaseAuthority, refusalChecks)
 	defer routes.StopPorts()
 	projects := deploy.NewProjectNets(deploy.ProjectNetsConfig{DB: st, Instance: installID, Ops: opsClient, Docker: docker, Pool: pool, Log: log, Made: routes.ResendPorts})
@@ -1225,6 +1252,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold, Hooks: tr.Hooks,
 		Preview: previewHooks})
 	cronJobs.SetRunner(runner)
+	deploy.WireMoveRunner(tr.Hooks, runner)
+	adoptRun.SetApps(adopt.Deploys{Queue: deploy.AdoptDeploys{DB: st, Queue: sched, Box: box, Hooks: tr.Hooks}, Runner: runner, Kick: rec.ResyncService})
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs, Box: box})
 	// Metrics (plan 0011): one 15 s ticker in the server process (never in agent mode).
@@ -1362,7 +1391,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if err := deploy.ForgetClosingMarks(ctx, st); err != nil {
 		log.Warn("the database ports that were closing could not be forgotten", "err", err.Error())
 	}
-	ops, err := localOps(docker, installID, cfg.Data, cfg.AppIPv6, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, dirs, guard, agentForwarder(forwarder), projectRange(pool), caCert, func(ctx context.Context) (bool, error) { return deploy.DatabaseAccessOpen(ctx, st.R) }, maint.noteIPv6, log)
+	ops, err := localOps(docker, installID, cfg.Data, cfg.AppIPv6, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, dirs, guard, agentForwarder(forwarder), projectRange(pool), caCert, func(ctx context.Context) (bool, error) { return deploy.DatabaseAccessOpen(ctx, st.R) }, maint.noteIPv6, binds.Copyable, log)
 	if err != nil {
 		return err
 	}
@@ -1690,4 +1719,11 @@ func projectRange(pool netip.Prefix) netip.Prefix {
 		return pool
 	}
 	return netip.MustParsePrefix(deploy.DefaultPool)
+}
+
+// sendAdoptionAlerts sends the alerts that were recorded with an adoption's state.
+func sendAdoptionAlerts(ctx context.Context, engine *alerts.Engine, log *slog.Logger) {
+	if err := engine.SendRecorded(ctx, alerts.KindAdoption); err != nil {
+		log.Warn("alerts: a recorded alert could not be sent", "err", err.Error())
+	}
 }

@@ -202,6 +202,10 @@ func (e *BuildEngine) startUpload(ctx context.Context, c actions.Call, store *up
 	if err != nil {
 		return BuildStartOut{}, err
 	}
+	// The build ends in a deploy.
+	if err := mayRun(ctx, e.DB.R, e.svc.Hooks, r.id, 0, &c.Actor); err != nil {
+		return BuildStartOut{}, err
+	}
 	set, err := build.LoadSettings(ctx, e.DB.R)
 	if err != nil {
 		return BuildStartOut{}, err

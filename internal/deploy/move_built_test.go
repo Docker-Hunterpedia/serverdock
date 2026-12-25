@@ -1,0 +1,288 @@
+package deploy
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+)
+
+// The rig of a move of a built app: p/web on this server, live with an image ServerDock
+// built from a recorded commit, with the volume "data", and the enrolled server web2.
+type builtRig struct {
+	*buildRig
+	old int64
+}
+
+const builtCommit = "cccccccccccccccccccccccccccccccccccccccc"
+
+func newBuiltRig(t *testing.T, set ...func(map[string]agent.Handler)) *builtRig {
+	t.Helper()
+	h := &DataHooks{}
+	WireMoves(h)
+	h.MoveRoom = func(context.Context, int64, string, string) MoveRoom {
+		return MoveRoom{Sizes: map[string]int64{"data": 100}, Free: 100 << 30, Total: 200 << 30}
+	}
+	h.MoveTransfer = func(context.Context, DataDeploy) (func(), error) { return func() {}, nil }
+	b := newBuildRig(t, func(d *ServiceDeps) { d.Hooks, d.Gate = h, gateFunc(func() error { return nil }) })
+	b.e.Servers = newSendTarget(t, t.TempDir(), set...)
+	b.createGit("web", nil)
+	m := &builtRig{buildRig: b}
+	if err := b.st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&m.old); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, b.st, `INSERT INTO servers(name, state, cert_serial, cert_sha256, cert_not_after, enrolled_at, instance_id, created_at, updated_at)
+		VALUES ('web2', 'enrolled', '02', '02', 'x', 'x', 'bbbbbbbbbbbbbbbb', 'x', 'x')`)
+	mustExec(t, b.st, `DELETE FROM jobs`)
+	mustExec(t, b.st, `DELETE FROM builds`)
+	mustExec(t, b.st, `INSERT INTO builds(service_id, number, status, trigger, ref, commit_sha, actor_kind, actor_id, created_at) VALUES (?, 1, 'succeeded', 'user', 'main', ?, 'user', '1', 'x')`, m.old, builtCommit)
+	mustExec(t, b.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'data', '/data', 'x')`, m.old)
+	snap := baseSnap()
+	withData("")(&snap)
+	snap.ImageRef, snap.ImageID, snap.Commit = build.ImageTag(m.old, 1), "sha256:"+strings.Repeat("a", 64), builtCommit
+	raw, err := snap.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := addDeployWithSnap(t, b.st, m.old, 1, "succeeded", nil, string(raw))
+	mustExec(t, b.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, live, m.old)
+	return m
+}
+
+func (m *builtRig) plan(t *testing.T) MovePlanOut {
+	t.Helper()
+	return must[MovePlanOut](m.svcRig, "moves.plan", MoveIn{Service: "p/web", Server: "web2"})
+}
+
+// move is moves.move; it answers the move's build job.
+func (m *builtRig) move(t *testing.T) (MoveOut, int64) {
+	t.Helper()
+	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := res.Out.(MoveOut)
+	var newID int64
+	if err := m.st.R.QueryRow(`SELECT to_service_id FROM app_moves WHERE id = ?`, out.Move).Scan(&newID); err != nil {
+		t.Fatal(err)
+	}
+	return out, newID
+}
+
+func (m *builtRig) moveState(t *testing.T) (state, reason string) {
+	t.Helper()
+	if err := m.st.R.QueryRow(`SELECT state, ifnull(reason, '') FROM app_moves`).Scan(&state, &reason); err != nil {
+		t.Fatal(err)
+	}
+	return state, reason
+}
+
+// The new app is built from the recorded commit while the old one runs, and the end of the
+// build queues the move's deploy while the build still holds the new app's lock.
+func TestMoveOfABuiltApp(t *testing.T) {
+	m := newBuiltRig(t)
+	ctx := context.Background()
+	if p := m.plan(t); !p.Ready || !strings.Contains(p.Image, "new build of commit ccccccc") || !strings.HasPrefix(p.Outage, "First web2 gets a new build") {
+		t.Fatalf("%+v", p)
+	}
+	out, newID := m.move(t)
+	if out.Build != 1 || out.Deploy != 0 {
+		t.Fatalf("%+v", out)
+	}
+	var kind, commit, payload string
+	var filling int
+	if err := m.st.R.QueryRow(`SELECT j.kind, b.commit_sha, j.payload_json, (SELECT count(*) FROM spare_volumes) FROM app_moves a
+		JOIN jobs j ON j.id = a.job_id AND j.lock_key = 'service:' || a.to_service_id JOIN builds b ON b.job_id = j.id`).Scan(&kind, &commit, &payload, &filling); err != nil {
+		t.Fatal(err)
+	}
+	// The new volume is recorded with the deploy, whose job will make it.
+	if kind != jobs.KindBuild || commit != builtCommit || !strings.Contains(payload, `"next":{"kind":"app_move"`) || filling != 0 {
+		t.Fatal(kind, commit, payload, filling)
+	}
+	if err := mayRunMove(ctx, m.st.R, newID, out.Job); err != nil {
+		t.Fatal("the move's own build", err)
+	}
+
+	mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+	if err := m.runJob(out.Job); err != nil {
+		t.Fatal(err)
+	}
+	var job int64
+	var raw, status, confirm string
+	var deploys, built int
+	if err := m.st.R.QueryRow(`SELECT j.id, d.snapshot_json, j.confirm, (SELECT count(*) FROM deploys WHERE service_id = ?1),
+			(SELECT count(*) FROM builds WHERE service_id = ?1 AND status = 'succeeded' AND deploy_id = d.id), (SELECT count(*) FROM spare_volumes WHERE job_id = j.id AND state = 'filling')
+		FROM app_moves a JOIN jobs j ON j.id = a.job_id JOIN deploys d ON d.id = a.deploy_id AND d.job_id = j.id
+		WHERE j.kind = 'data_deploy' AND j.state = 'queued' AND j.lock_key = 'service:' || ?1`, newID).Scan(&job, &raw, &confirm, &deploys, &built, &filling); err != nil {
+		t.Fatal("the deploy of the build", err)
+	}
+	snap, err := ParseSnapshot(raw)
+	if err != nil || snap.Move != out.Move || snap.ImageRef != build.ImageTag(newID, 1) || snap.ImageID == "" || snap.Commit != builtCommit || len(snap.Mounts) != 1 ||
+		deploys != 1 || built != 1 || filling != 1 || confirm != "p/web" {
+		t.Fatal(err, raw, deploys, built, filling, confirm)
+	}
+	// The end of the build's job fails nothing: the move goes on with the deploy.
+	mustExec(t, m.st, `UPDATE jobs SET state = 'succeeded' WHERE id = ?`, out.Job)
+	if err := SettleMoves(ctx, m.st, m.e.Jobs.(MoveDeleter), out.Job, m.e.now()); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ = m.moveState(t); status != "preparing" || mayRunMove(ctx, m.st.R, m.old, 0) != nil || mayRunMove(ctx, m.st.R, newID, job) != nil {
+		t.Fatal(status)
+	}
+}
+
+// A build that fails or is cancelled ends the move: the new app is deleted and the old one,
+// which was never stopped, stays as it is.
+func TestMoveOfABuiltAppThatIsNotBuilt(t *testing.T) {
+	for name, c := range map[string]struct {
+		end  func(t *testing.T, m *builtRig, out MoveOut)
+		want string
+	}{
+		"failed": {func(t *testing.T, m *builtRig, out MoveOut) {
+			m.fb.err = &build.Failure{Code: build.CodeBuild, Msg: "not our ref"}
+			_ = m.runJob(out.Job)
+			mustExec(t, m.st, `UPDATE jobs SET state = 'failed' WHERE id = ?`, out.Job)
+			if err := SettleMoves(context.Background(), m.st, m.e.Jobs.(MoveDeleter), out.Job, m.e.now()); err != nil {
+				t.Fatal(err)
+			}
+		}, "recorded commit cccccccccccc"},
+		"cancelled while queued": {func(t *testing.T, m *builtRig, _ MoveOut) {
+			raw, err := json.Marshal(BuildRefIn{Service: "p-2/web", Number: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.reg.Invoke(context.Background(), adminActor(), "builds.cancel", raw, actions.Options{}); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newBuiltRig(t)
+			out, newID := m.move(t)
+			c.end(t, m, out)
+			var deletes, data int
+			if err := m.st.R.QueryRow(`SELECT (SELECT count(*) FROM jobs WHERE kind = ? AND lock_key = 'service:' || ?), (SELECT count(*) FROM jobs WHERE kind = ?)`,
+				jobs.KindServiceDelete, newID, jobs.KindDataDeploy).Scan(&deletes, &data); err != nil {
+				t.Fatal(err)
+			}
+			if state, reason := m.moveState(t); state != "failed" || !strings.Contains(reason, c.want) || deletes != 1 || data != 0 {
+				t.Fatal(state, reason, deletes, data)
+			}
+			if err := mayRunMove(context.Background(), m.st.R, m.old, 0); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// What cannot be built again for the target is said by the plan, before anything is made.
+func TestMovePlanOfABuiltAppRefusals(t *testing.T) {
+	for name, c := range map[string]struct {
+		sql  string
+		ops  []func(map[string]agent.Handler)
+		want string
+	}{
+		"uploaded or promoted": {sql: `UPDATE builds SET source = 'upload'`, want: "uploaded or promoted"},
+		"no git source":        {sql: `DELETE FROM git_sources`, want: "no commit that can be built again"},
+		"commit never built":   {sql: `DELETE FROM builds`, want: "no commit that can be built again"},
+		"another processor": {want: "needs an riscv64 build", ops: []func(map[string]agent.Handler){func(ops map[string]agent.Handler) {
+			info := ops[agent.OpServerInfo]
+			ops[agent.OpServerInfo] = func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+				v, err := info(ctx, raw, out)
+				if r, ok := v.(agent.ServerInfoResult); ok {
+					r.Arch = "riscv64"
+					return r, err
+				}
+				return v, err
+			}
+		}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newBuiltRig(t, c.ops...)
+			if c.sql != "" {
+				mustExec(t, m.st, c.sql)
+			}
+			p := m.plan(t)
+			if p.Ready || !strings.Contains(strings.Join(p.Blocks, "; "), c.want) {
+				t.Fatalf("%q", p.Blocks)
+			}
+			if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"}); err == nil {
+				t.Error("moved all the same")
+			}
+			var n int
+			if err := m.st.R.QueryRow(`SELECT count(*) FROM app_moves`).Scan(&n); err != nil || n != 0 {
+				t.Error(n, err)
+			}
+		})
+	}
+}
+
+// moves.cancel while the build waits or runs ends the move, and a build that still ends well
+// after a cancel queues no deploy.
+func TestCancelOfAMoveThatBuilds(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		t.Run(map[bool]string{false: "queued", true: "running"}[running], func(t *testing.T) {
+			m := newBuiltRig(t)
+			out, _ := m.move(t)
+			if running {
+				mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+			}
+			res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.cancel", []byte(`{"move":1}`), actions.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := map[bool]string{false: "cancelled", true: "cancelling"}[running]; res.Out.(MoveCancelOut).Status != want {
+				t.Fatalf("%+v", res.Out)
+			}
+			if running {
+				// The builder did not notice in time.
+				_ = m.runJob(out.Job)
+				mustExec(t, m.st, `UPDATE jobs SET state = 'cancelled' WHERE id = ?`, out.Job)
+				if err := SettleMoves(context.Background(), m.st, m.e.Jobs.(MoveDeleter), out.Job, m.e.now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var data int
+			if err := m.st.R.QueryRow(`SELECT count(*) FROM jobs WHERE kind = ?`, jobs.KindDataDeploy).Scan(&data); err != nil {
+				t.Fatal(err)
+			}
+			if state, _ := m.moveState(t); state != "failed" || data != 0 {
+				t.Fatal(state, data)
+			}
+		})
+	}
+}
+
+// A server that is not the machine that was confirmed gets no build, no variables and no
+// image: asked before the build starts, and again before its deploy is queued.
+func TestMoveBuildAsksWhichMachines(t *testing.T) {
+	const enrolledAgain = `UPDATE servers SET cert_serial = '03' WHERE name = 'web2'`
+	for name, during := range map[string]bool{"before the build": false, "during the build": true} {
+		t.Run(name, func(t *testing.T) {
+			m := newBuiltRig(t)
+			out, _ := m.move(t)
+			builds := 0
+			if during {
+				m.fb.during = func() { mustExec(t, m.st, enrolledAgain) }
+				builds = 1
+			} else {
+				mustExec(t, m.st, enrolledAgain)
+			}
+			mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+			_ = m.runJob(out.Job)
+			var data int
+			var reason string
+			if err := m.st.R.QueryRow(`SELECT (SELECT count(*) FROM jobs WHERE kind = ?), ifnull(reason, '') FROM builds WHERE job_id = ?`, jobs.KindDataDeploy, out.Job).Scan(&data, &reason); err != nil {
+				t.Fatal(err)
+			}
+			if data != 0 || len(m.fb.reqs) != builds || !during && !strings.Contains(reason, "not the machine") {
+				t.Fatal(data, len(m.fb.reqs), reason)
+			}
+		})
+	}
+}

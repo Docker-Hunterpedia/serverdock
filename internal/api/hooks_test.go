@@ -121,7 +121,7 @@ func TestHookRoutes(t *testing.T) {
 	if rec.Code != 401 || !strings.Contains(rec.Body.String(), "could not be verified") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	// Over 2 MiB is refused before verification.
+	// Over 1 MiB is refused before verification.
 	n := len(h.bodies)
 	rec = send("/api/v1/hooks/abc", "ok", `{"x":"`+strings.Repeat("a", webhook.MaxBody)+`"}`, nil)
 	if rec.Code != 413 || len(h.bodies) != n {

@@ -438,11 +438,13 @@ func (c *Cron) spec(ctx context.Context, j cronJob) (s taskSpec, srv Server, ski
 	} else if err != nil {
 		return s, srv, "", errors.New("the app could not be read")
 	}
-	ask := mayRunUnattended
+	// Who asked was judged when a run by hand was asked for.
 	if j.byHand {
-		ask = mayRun
+		err = mayRun(ctx, r.cfg.DB.R, r.cfg.Hooks, j.service, 0, nil)
+	} else {
+		err = mayRunUnattended(ctx, r.cfg.DB.R, r.cfg.Hooks, j.service, 0)
 	}
-	if err := ask(ctx, r.cfg.DB.R, r.cfg.Hooks, j.service, 0); err != nil {
+	if err != nil {
 		return s, srv, refusal(err), nil
 	}
 	var raw, image, server, attention sql.NullString

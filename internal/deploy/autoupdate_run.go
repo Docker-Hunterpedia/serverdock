@@ -576,7 +576,7 @@ func (h *Housekeeping) queueAutoUpdateDeploy(ctx context.Context, p *autoupdate.
 			if err := mayRunUnattended(ctx, tx, h.Hooks, cur.id, 0); err != nil {
 				return err
 			}
-			if err := queueCheck(ctx, tx, h.Hooks, cur.id, snap); err != nil {
+			if err := queueCheck(ctx, tx, h.Hooks, cur.id, snap, actions.Actor{}); err != nil {
 				return err
 			}
 			if _, err := checkFrozen(ctx, tx, cur.id, f, true); err != nil {

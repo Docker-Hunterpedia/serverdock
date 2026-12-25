@@ -46,6 +46,8 @@ const (
 	KindUpdateAvailable = "update_available"
 	// Phase 1 integration: a failed database backup (M6) and a ShieldDock episode.
 	KindBackupFailed = "backup_failed"
+	// KindAdoption is an old app that could not be brought back (plan 0044).
+	KindAdoption = "adoption_attention"
 	// KindRestoreTestFailed is a backup that a restore test could not restore, or a test that
 	// could not run (plan 0038 G).
 	KindRestoreTestFailed = "restore_test_failed"
@@ -1269,7 +1271,10 @@ func Register(r *actions.Registry, db *store.Store) {
 	actions.Register(r, actions.Def[actions.None, RecentOut]{
 		Name: "alerts.recent", Summary: "The 50 most recent alerts (failed deploys, stopped services, high usage, low disk, expiring certificates) with how often each happened and whether it was sent. One notification per problem; a reminder after 24 hours if it is still open.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
-		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (RecentOut, error) {
+		Execute: func(ctx context.Context, c actions.Call, _ actions.None) (RecentOut, error) {
+			// An adoption's alert names what ran beside ServerDock and why: only for those who
+			// may list the containers. A read token or an AI client gets the bare fact.
+			full := c.Actor.Kind() == actions.KindSystem || c.Actor.Admin()
 			rows, err := db.R.QueryContext(ctx, `SELECT a.kind, COALESCE(p.name || '/' || s.name, ''), a.title, a.detail, a.first_at, a.last_at, a.count, a.last_sent_at, a.suppressed, a.resolved_at,
 				COALESCE(a.send_state, ''), COALESCE(a.sent_to, ''), COALESCE(a.send_error, ''), a.quiet
 				FROM alerts a LEFT JOIN services s ON s.id = a.service_id LEFT JOIN projects p ON p.id = s.project_id ORDER BY a.last_at DESC LIMIT 50`)
@@ -1286,6 +1291,9 @@ func Register(r *actions.Registry, db *store.Store) {
 				var quiet int
 				if err := rows.Scan(&a.Kind, &a.Service, &a.Title, &a.Detail, &first, &last, &a.Count, &sent, &a.Suppressed, &resolved, &a.SendState, &sentTo, &a.SendError, &quiet); err != nil {
 					return RecentOut{}, err
+				}
+				if a.Kind == KindAdoption && !full {
+					a.Detail = "Open Docker, then Adopt running containers, in the panel."
 				}
 				a.Handled = a.SendState == SendDigest
 				a.NeedsAction = quiet == 0 && !a.Handled

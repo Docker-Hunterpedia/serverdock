@@ -52,11 +52,13 @@ type fcont struct {
 // log and per-op failure hooks. It also counts proxy_apply (which the runner has no
 // way to call: RunnerOps does not have it), and is the allocator's Lister.
 type fakeOps struct {
-	version    string                 // the image's version label
-	noEngines  bool                   // the image is no database's
-	dbAsked    []agentops.DBReadyArgs // plan 0042
-	dbRefused  bool
-	dbNotReady int // how many times db_ready says no first
+	volSizes            []dockerapi.VolumeSize // plan 0046
+	diskFree, diskTotal int64
+	version             string                 // the image's version label
+	noEngines           bool                   // the image is no database's
+	dbAsked             []agentops.DBReadyArgs // plan 0042
+	dbRefused           bool
+	dbNotReady          int // how many times db_ready says no first
 	fakeTasks
 	fakeSites
 	mu          sync.Mutex
@@ -464,6 +466,12 @@ func (f *fakeOps) VolumeMustExist(ctx context.Context, name string, _ int64) err
 		return &agent.OpError{Code: agent.CodeNotFound, Msg: "the volume does not exist"}
 	}
 	return nil
+}
+
+// VolumeCreateNew is volume_ensure with must_be_new (a move's volume).
+func (f *fakeOps) VolumeCreateNew(ctx context.Context, name string, _ int64) error {
+	f.rec(ctx, "volume_create_new", name)
+	return dead(ctx)
 }
 
 // VolumeEnsure is volume_ensure: the volume comes into being (owned by service) unless a hook says no.

@@ -57,6 +57,16 @@ func ValidateFilePath(p string) error {
 	return nil
 }
 
+// KeptFileMode is the mode a config file gets that was made of a file with these permission
+// bits (plan 0044, adoption): what may run or be written by others is taken away, and what is
+// left is kept when a config file may have it, else the default.
+func KeptFileMode(perm int) int {
+	if m := perm & 0o644; ValidateFileMode(m) == nil {
+		return m
+	}
+	return DefaultFileMode
+}
+
 // ValidateFileMode checks the permission bits of a config file.
 func ValidateFileMode(m int) error {
 	switch m {

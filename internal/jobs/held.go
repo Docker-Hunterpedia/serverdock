@@ -75,7 +75,7 @@ func (e *HeldError) Error() string {
 	case AdoptionReturned:
 		return "this app was given back to " + agent.CleanText(e.Source, 64) + ": all that is left is to delete it"
 	case AdoptionAttention:
-		return what + " needs attention: finish or close it on its page first"
+		return what + " needs attention: go back or finish it first"
 	}
 	return what + " is not finished (" + e.State + "): wait until it ends"
 }
@@ -236,6 +236,10 @@ func ReturnWorkingTx(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	}
 	rows.Close()
 	for _, id := range ids {
+		// After a hard kill nobody could say why.
+		if _, err := tx.ExecContext(ctx, `UPDATE adoptions SET reason = COALESCE(reason, 'ServerDock was restarted') WHERE id = ? AND state != 'returning'`, id); err != nil {
+			return err
+		}
 		if _, err := ReturnTx(ctx, tx, id, Actor{}, now); err != nil {
 			return fmt.Errorf("jobs: returning adoption %d: %w", id, err)
 		}
@@ -276,8 +280,12 @@ func endAdoptionJobTx(ctx context.Context, tx *sql.Tx, job int64, now time.Time)
 		if !ran && attempt == 1 && actor != "system" && json.Unmarshal([]byte(payload), &p) == nil && (p.From == AdoptionAdopted || p.From == AdoptionAttention) {
 			to = p.From
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE adoptions SET state = ? WHERE id = ?`, to, adoption)
-		return nil, err
+		_, err := tx.ExecContext(ctx, `UPDATE adoptions SET state = ?1, finished_at = CASE WHEN ?1 = 'attention' THEN ?2 ELSE finished_at END WHERE id = ?3`,
+			to, FormatTime(now), adoption)
+		if err != nil || to != AdoptionAttention {
+			return nil, err
+		}
+		return nil, RecordAttentionTx(ctx, tx, adoption, now)
 	}
 	return nil, nil
 }

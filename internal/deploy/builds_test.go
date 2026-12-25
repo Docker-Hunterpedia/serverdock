@@ -72,7 +72,7 @@ type buildRig struct {
 	box *secretbox.Box
 }
 
-func newBuildRig(t *testing.T) *buildRig {
+func newBuildRig(t *testing.T, more ...func(*ServiceDeps)) *buildRig {
 	t.Helper()
 	box, err := secretbox.New(bytes.Repeat([]byte{9}, 32))
 	if err != nil {
@@ -85,6 +85,9 @@ func newBuildRig(t *testing.T) *buildRig {
 		e = &BuildEngine{DB: d.DB, Box: box, Jobs: sched, Builder: fb, Refresh: &fakeRefresh{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 		d.Builds = e
 		d.Box = box
+		for _, f := range more {
+			f(d)
+		}
 	})
 	b := &buildRig{svcRig: g, e: e, fb: fb, box: box}
 	b.inv = g.reg.SystemInvoker()

@@ -102,6 +102,9 @@ func (d *Deps) queueSwitched(ctx context.Context, c actions.Call, ref string, se
 	}
 	q, err := queue.EnqueueDataDeploy(ctx, jobs.NewDataDeploy{ServiceID: service, Snapshot: raw, Actor: jobs.ActorOf(c.Actor), Confirm: ref,
 		InTx: func(ctx context.Context, tx *sql.Tx) error {
+			if err := deploy.RestoreRefusal(ctx, tx, service, c.Actor); err != nil {
+				return err
+			}
 			var still int
 			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM services s JOIN databases x ON x.service_id = s.id WHERE s.id = ? AND s.active_deploy_id = ? AND x.engine_version = ?
 				AND NOT EXISTS (SELECT 1 FROM spare_volumes v WHERE v.service_id = s.id AND v.state = 'found')`, service, live, sw.FromVersion).Scan(&still); err != nil {

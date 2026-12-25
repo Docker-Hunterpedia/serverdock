@@ -270,7 +270,7 @@ It changes nothing. It answers what goes, what stays, blockers, warnings, each d
 
 - Both servers connected and synced. On each enrolled side: `volume_stream/1` and `server_ops/1` when there is a volume (its size needs the latter); `image/1` on an enrolled target when the app is built; and every capability the app's settings need. A missing one gives `server_agent_old` and names it. **Nothing starts with half of them.**
 - For an app from Git, the checks of `BuildRecorded`, asked without starting anything: no builder for that processor, a server away, an agent too old, a server for forks, no recorded commit.
-- Free space there: at least 1.2 times the volumes. While filling, 0042's watch applies.
+- Free space there: the volumes plus a margin that stays free, 5 % of that disk, at least 1 GB and at most 5 GB (decided; it replaces "1.2 times the volumes"); a size or free space that cannot be read blocks the move. While filling, 0042's watch applies.
 
 ### Both machines are pinned
 
@@ -379,7 +379,7 @@ One function, `mayRun(service)`. The resync, the boot pass, deploys, builds, res
   - `state restore` writes the meta key `restored_at` into the extracted copy, beside 0039's track F, so a crash cannot lose it. The next start, **before the boot pass and the first resync**, sets `restore_hold` for every app with a live version and removes the key, in one transaction.
   - At the first sync of an app's server the hold ends by itself if the live version's container **runs**. That is the normal case after a restore on the same machine.
   - Otherwise it stays, also when the container is stopped: a move had stopped it, and its server was away since. The resync does not start such a container.
-  - Held are scheduled jobs, webhooks, `image_hooks`, automatic updates and that start; `mayRun` answers for all of them. The page says: "ServerDock was restored to 14 December, and this app was not running. It may have been moved since." **`services.confirm_restored`** or a deploy by hand ends the hold, for one app or for all that are listed.
+  - Held are scheduled jobs, webhooks, `image_hooks`, automatic updates and that start; `mayRun` answers for all of them. The page says: "ServerDock was restored to 14 December, and this app was not running. It may have been moved since." **`services.confirm_restored`** or a deploy by hand by a signed-in administrator ends the hold, for one app or for all that are listed. While it lasts, only such a session may queue anything that starts the app; every token, member and MCP client is refused when it asks.
 - **A move that is open in the restored database** may have been finished after the archive was made. It ends as `failed` in that same transaction, but its new app is **not** deleted, and `filling` volumes become `found` (0042). Otherwise the clean-up could delete the only current data.
 - An older release put back by hand has none of this; 0039's text on going back applies. The automatic rollback of an update returns to a moment before the new version was ready, so no move is lost.
 - **The server page lists volumes with our label whose app is unknown**, on every server: name, size, when made. Nothing deletes them. The guide says how to get the data out.

@@ -293,6 +293,13 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	log = build.NewLogBuffer(req.Secrets())
 	e.live.Store(b.id, log)
 	defer e.live.Delete(b.id)
+	if next, err := e.buildNext(ctx, in.Job); err != nil {
+		return fail(build.CodePrecheck, "what follows this build could not be read")
+	} else if next != nil && e.BeforeBuild[next.Kind] != nil {
+		if err := e.BeforeBuild[next.Kind](ctx, *next); err != nil {
+			return fail(build.CodePrecheck, err.Error())
+		}
+	}
 	// Nothing is built whose image could not be sent, or for which there is no place.
 	arch := runtime.GOARCH
 	if !b.server.Local {
@@ -904,7 +911,7 @@ func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64,
 		if err := bindBuild(ctx, tx, c, r.id); err != nil {
 			return err
 		}
-		if err := d.queueCheck(ctx, tx, r.id, snap); err != nil {
+		if err := d.queueCheck(ctx, tx, r.id, snap, c.Actor); err != nil {
 			return err
 		}
 		if _, err := checkFrozen(ctx, tx, r.id, f, true); err != nil {
