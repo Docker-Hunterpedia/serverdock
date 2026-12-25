@@ -112,6 +112,8 @@ type buildRow struct {
 	configID int64
 	// The folder of the repository a static site's build publishes: the source's, or the file's.
 	folder string
+	// Where the app runs, and so where its image goes.
+	server Server
 }
 
 func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildIn) (RunBuildOut, error) {
@@ -121,10 +123,11 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	var b buildRow
 	var commit, repo, provider sql.NullString
 	var inst sql.NullInt64
+	var server sql.NullString
 	err := e.DB.R.QueryRowContext(ctx, `SELECT b.id, b.service_id, b.number, b.status, b.ref, b.commit_sha, b.status_repo, b.status_installation, b.status_provider, pr.name, s.name,
-		b.source, ifnull(b.upload_id, ''), ifnull(b.upload_sha256, ''), ifnull(b.upload_bytes, 0)
+		b.source, ifnull(b.upload_id, ''), ifnull(b.upload_sha256, ''), ifnull(b.upload_bytes, 0), pr.server_name
 		FROM builds b JOIN services s ON s.id = b.service_id JOIN projects pr ON pr.id = s.project_id WHERE b.job_id = ?`, in.Job).
-		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name, &b.source, &b.uploadID, &b.uploadSum, &b.uploadSize)
+		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name, &b.source, &b.uploadID, &b.uploadSum, &b.uploadSize, &server)
 	if err != nil {
 		return RunBuildOut{}, errors.New("the build could not be read")
 	}
@@ -133,6 +136,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	}
 	b.commit, b.statusRepo, b.statusInst = commit.String, repo.String, inst.Int64
 	b.statusProvider = provider.String
+	b.server = OfProject(server.String, server.Valid)
 	// Whether the queued build already named its commit (and so already sent a status).
 	known := b.commit != ""
 	if b.status != "queued" && b.status != "running" {
@@ -256,6 +260,16 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	log = build.NewLogBuffer(req.Secrets())
 	e.live.Store(b.id, log)
 	defer e.live.Delete(b.id)
+	if !b.server.Local {
+		// Nothing is built whose image could not be sent.
+		if err := e.checkTarget(ctx, b.server); err != nil {
+			return fail(build.CodeLoad, err.Error())
+		}
+		if upload {
+			log.Line("== A folder you send is built on this server.")
+		}
+		req.Sink = e.sendSink(b.server, req.Tag, log)
+	}
 	if b.statusRepo != "" {
 		e.report(b, commitstatus.Running, "Building on ServerDock")
 	}
@@ -301,7 +315,8 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		// takes it, so one whose deploy is superseded, cancelled or never queued is still
 		// cleaned up. Until that deploy runs, the busy rule (the build and deploy jobs
 		// hold service:<id>) keeps cleanup away from it (plan 0026 D).
-		if strings.HasPrefix(res.ImageID, "sha256:") {
+		// An image on another server is in that agent's own list, not in this one.
+		if b.server.Local && strings.HasPrefix(res.ImageID, "sha256:") {
 			_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO managed_images(image_id, ref, first_seen) VALUES (?, ?, ?)`, res.ImageID, res.Tag, e.now().Unix())
 			return err
 		}

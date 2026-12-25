@@ -266,6 +266,30 @@ type ServerGate interface {
 	Check(ctx context.Context, srv Server, caps ...string) error
 }
 
+// builtImageGate refuses a new app that is built, for a project on an enrolled server whose
+// agent cannot take a built image. named is the server asked for, or "".
+func (d *svcDeps) builtImageGate(ctx context.Context, project, named string) error {
+	server := named
+	if server == "" {
+		var have sql.NullString
+		err := d.DB.R.QueryRowContext(ctx, `SELECT server_name FROM projects WHERE name = ?`, project).Scan(&have)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		server = have.String
+	}
+	if server == "" {
+		return nil
+	}
+	if d.Gate == nil {
+		return actions.Conflict("apps that are built cannot run on %s here", server)
+	}
+	if err := d.Gate.Check(ctx, RemoteServer(server), agent.CapDeploy, agent.CapImage); err != nil {
+		return actions.Conflict("%v", err)
+	}
+	return nil
+}
+
 // serverGate refuses, with a 409 that names the reason and the fix, a job for a service whose
 // server cannot run it now. A service on this server always passes.
 func (d *svcDeps) serverGate(ctx context.Context, service int64) error {

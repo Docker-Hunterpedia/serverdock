@@ -219,7 +219,9 @@ func (g *guard) start() error {
 
 // diskMargin is what a load leaves free on a disk: 5 % of it, at least 1 GB and at most
 // 5 GB, so that a large disk does not refuse a load while gigabytes are free.
-func diskMargin(total uint64) uint64 { return min(max(total/20, 1<<30), 5<<30) }
+func diskMargin(total uint64) uint64 { return min(max(total/20, 1<<30), maxDiskMargin) }
+
+const maxDiskMargin = 5 << 30
 
 // room is the least a directory has free above the margin kept.
 func (g *guard) room(dirs []string) (uint64, error) {
@@ -375,3 +377,6 @@ func NameLeft(err error) bool {
 	var l *leftError
 	return errors.As(err, &l)
 }
+
+// DiskSpace is the free and whole size of the disk that holds path.
+func DiskSpace(path string) (free, total uint64, err error) { return diskFree(path) }

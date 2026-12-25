@@ -417,7 +417,7 @@ type ServiceCreateIn struct {
 	StopGraceS    *int      `json:"stop_grace_s,omitempty" doc:"0 to 300, default 10"`
 	KeepVersions  *int      `json:"keep_versions,omitempty" doc:"1 to 10, default 10: how many older versions (images) cleanup keeps for rollback besides the live one"`
 	Deploy        bool      `json:"deploy,omitempty" doc:"true queues the service's first deploy right after it is created"`
-	Server        string    `json:"server,omitempty" doc:"the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. Only image services can run on another server"`
+	Server        string    `json:"server,omitempty" doc:"the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. A static site and a public port are for this server only; an image built here is sent to that server, whose agent has to be new enough"`
 	Domain        string    `json:"domain,omitempty" doc:"a domain to add with the service (automatic certificate); needs a container port. One transaction and one proxy configuration load"`
 	// Env are the service's first variables, saved with the service as env version 1
 	// in one transaction (no half-created service). The values are secrets as far as
@@ -1468,6 +1468,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			return ServiceChangeOut{}, err
 		}
 	}
+	if in.Git != nil || in.Upload {
+		if err := d.builtImageGate(ctx, in.Project, in.Server); err != nil {
+			return ServiceChangeOut{}, err
+		}
+	}
 	routeInvolved := in.PublicPort != nil || in.Domain != ""
 	var id int64
 	insert := func() error {
@@ -1515,13 +1520,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 				return actions.Conflict("project %s is on %s; choose %s or another project name", in.Project, where, where)
 			}
 			if have.Valid {
-				// A project on another server runs image services only, with no public port:
+				// A project on another server has no static sites and no public ports:
 				// the checks hold whether the server was named or came from the project.
 				switch {
 				case in.staticSpec() != nil:
 					return actions.Conflict("%s cannot publish static sites: they run on this server", have.String)
-				case in.Git != nil || in.Upload:
-					return actions.Conflict("%s runs image services only: a service that builds from git can run on this server", have.String)
 				case in.PublicPort != nil:
 					return actions.Conflict("public ports are not available on %s: its apps are served on their own domains", have.String)
 				case in.Domain != "":

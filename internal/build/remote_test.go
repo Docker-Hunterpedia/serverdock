@@ -1,0 +1,56 @@
+package build
+
+import (
+	"errors"
+	"testing"
+)
+
+// What is free less the margin of the disk's size; without the size the largest margin, and
+// without the free space nothing.
+func TestUnpackRoom(t *testing.T) {
+	const gb = int64(1) << 30
+	for _, c := range []struct {
+		free, total, want int64
+		err               error
+	}{
+		{free: 10 * gb, total: 20 * gb, want: 9 * gb},
+		{free: 10 * gb, total: 40 * gb, want: 8 * gb},
+		{free: 10 * gb, total: 500 * gb, want: 5 * gb},
+		{free: 10 * gb, total: 0, want: 5 * gb},
+		{free: -1, total: 20 * gb, err: ErrNoRoomKnown},
+		{free: gb, total: 20 * gb, err: ErrLoadDiskFull},
+		{free: 5 * gb, total: 0, err: ErrLoadDiskFull},
+	} {
+		got, err := UnpackRoom(c.free, c.total)
+		if got != c.want || !errors.Is(err, c.err) {
+			t.Errorf("UnpackRoom(%d, %d) = %d, %v", c.free, c.total, got, err)
+		}
+	}
+}
+
+// A builder takes the panel's time limit, inside the settings' own bounds, and no upload.
+func TestRemoteRequest(t *testing.T) {
+	r := req(t)
+	r.TimeoutS = 1200
+	a, err := Remote(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := a.Request()
+	if err != nil || back.TimeoutS != 1200 || back.Tag != r.Tag || back.Repo.URL != r.Repo.URL {
+		t.Fatalf("%+v %v", back, err)
+	}
+	for _, s := range []int{-1, 1, 299, 7201} {
+		a.TimeoutS = s
+		if _, err := a.Request(); err == nil {
+			t.Errorf("time limit %d is taken", s)
+		}
+	}
+	up := req(t)
+	up.Repo, up.Ref, up.Commit, up.Source = Repo{}, "", "", tarSource{}
+	if _, err := Remote(up); err == nil {
+		t.Error("an uploaded folder went to a builder")
+	}
+}
+
+type tarSource struct{ Source }

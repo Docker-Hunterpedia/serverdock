@@ -65,6 +65,9 @@ type Request struct {
 	// Preview, when set, makes this a preview's build (plan 0045, C5): a cache of its own,
 	// and a source that is fetched in a run of its own.
 	Preview *Preview
+	// TimeoutS, when set, bounds the build's time instead of the builder's own setting: a
+	// builder server takes the panel's.
+	TimeoutS int
 	// Sink, when set, takes the image archive instead of this server's Docker: it goes to
 	// another server (plan 0045).
 	Sink Sink
@@ -145,6 +148,9 @@ func (r Request) Validate() error {
 		if p.Fork && (r.Token != "" || len(r.BuildSecrets) > 0) {
 			return errors.New("build: a fork's build gets no credential and no secret")
 		}
+	}
+	if r.TimeoutS != 0 && (r.TimeoutS < 300 || r.TimeoutS > 7200) {
+		return errors.New("build: the time limit must be 300 to 7200 seconds")
 	}
 	if err := r.validateExtras(); err != nil {
 		return err

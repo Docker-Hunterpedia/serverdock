@@ -13,6 +13,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
@@ -42,6 +43,12 @@ func checkRemoteDeps(d Deps) error {
 // decode has none (the handler refuses it before it could echo anything).
 func opSecrets(op string, raw json.RawMessage) []string {
 	switch op {
+	case agent.OpBuildRun:
+		var a build.RemoteArgs
+		if json.Unmarshal(raw, &a) != nil {
+			return nil
+		}
+		return a.Secrets()
 	case agent.OpTunnelApply:
 		var a struct {
 			Wanted struct {

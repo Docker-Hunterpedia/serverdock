@@ -48,11 +48,12 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	if req.Sink == nil && b.cfg.Unpack == nil {
 		return Result{}, &Failure{Code: CodeBuilder, Msg: "this builder only sends images: it loads none"}
 	}
-	set := Defaults()
-	if b.cfg.Settings != nil {
-		if s, err := b.cfg.Settings(ctx); err == nil {
-			set = s
-		}
+	set, err := b.settings(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	if req.TimeoutS != 0 {
+		set.TimeoutS = req.TimeoutS
 	}
 	if req.Preview != nil {
 		set.CacheMB = min(set.CacheMB, PreviewCacheMB)
@@ -172,35 +173,25 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		err error
 	}
 	loaded := make(chan loadRes, 1)
+	sink := req.Sink
+	if sink == nil {
+		sink = b.LoadSink(req.Tag, log)
+	}
 	go func() {
-		if req.Sink != nil {
-			// A sink that waits for more is woken by the end of the load's context.
-			unhook := context.AfterFunc(lctx, func() {
-				rawR.CloseWithError(context.Cause(lctx))
+		// A sink that waits for more is woken by the end of the load's context.
+		unhook := context.AfterFunc(lctx, func() {
+			rawR.CloseWithError(context.Cause(lctx))
+			if req.Sink != nil {
 				cancel(context.Cause(lctx)) // the build's own clock has stopped
-			})
-			defer unhook()
-			id, err := req.Sink(lctx, rawR)
-			if err != nil {
-				rawR.CloseWithError(err)
-				cancel(err) // a build that writes nothing more does not see the closed pipe
-			} else {
-				_, _ = io.Copy(io.Discard, rawR)
 			}
-			loaded <- loadRes{id, err}
-			return
-		}
-		id, err := Load(lctx, b.cfg.Docker, rawR, LoadOptions{Ref: req.Tag, Arch: runtime.GOARCH, Unpack: b.cfg.Unpack, Free: b.cfg.Free,
-			Unwatched: b.unwatched(log), Interrupt: func(cause error) { rawR.CloseWithError(cause) }})
-		if NameMayAppear(err) {
-			log.Line("== note: Docker may still finish loading; if " + req.Tag + " appears, ServerDock removes it within a day")
-		}
-		if NameLeft(err) {
-			b.cfg.Log.Warn("the image of a failed load could not be removed", "image", req.Tag)
-			log.Line("== note: what the failed load left could not be removed; remove it with docker image rm " + req.Tag)
-		}
+		})
+		defer unhook()
+		id, err := sink(lctx, rawR)
 		if err != nil {
 			rawR.CloseWithError(err)
+			if req.Sink != nil {
+				cancel(err) // a build that writes nothing more does not see the closed pipe
+			}
 		} else {
 			_, _ = io.Copy(io.Discard, rawR)
 		}
@@ -220,7 +211,7 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		lr := <-loaded
 		grace.Stop()
 		// What the load itself refused is the reason, not buildctl's broken pipe.
-		if f := loadFailure(lr.err, log); f != nil && !errors.Is(lr.err, ErrLoadDocker) {
+		if f := loadFailure(lr.err, log); f != nil && (!errors.Is(lr.err, ErrLoadDocker) || req.Sink != nil && ctx.Err() == nil) {
 			return Result{}, f
 		}
 		if bctx.Err() != nil {
@@ -268,6 +259,46 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		commit = log.Commit()
 	}
 	return Result{Tag: req.Tag, ImageID: lr.id, Commit: commit}, nil
+}
+
+// LoadSink loads the archive of one build into this builder's Docker, checking all of it
+// (Load). It is for the panel's server: it needs Config.Unpack.
+func (b *Builder) LoadSink(tag string, log *LogBuffer) Sink {
+	return func(ctx context.Context, archive io.Reader) (string, error) {
+		o := LoadOptions{Ref: tag, Arch: runtime.GOARCH, Unpack: b.cfg.Unpack, Free: b.cfg.Free, Unwatched: b.unwatched(log)}
+		if p, ok := archive.(*io.PipeReader); ok {
+			o.Interrupt = func(cause error) { p.CloseWithError(cause) }
+		}
+		if o.Unpack == nil {
+			return "", &Failure{Code: CodeBuilder, Msg: "this builder only sends images: it loads none"}
+		}
+		id, err := Load(ctx, b.cfg.Docker, archive, o)
+		if NameMayAppear(err) {
+			log.Line("== note: Docker may still finish loading; if " + tag + " appears, ServerDock removes it within a day")
+		}
+		if NameLeft(err) {
+			b.cfg.Log.Warn("the image of a failed load could not be removed", "image", tag)
+			log.Line("== note: what the failed load left could not be removed; remove it with docker image rm " + tag)
+		}
+		return id, err
+	}
+}
+
+// settings are the limits of this builder now. Settings that cannot be read are the
+// defaults, unless the failure says why nothing may be built.
+func (b *Builder) settings(ctx context.Context) (Settings, error) {
+	if b.cfg.Settings == nil {
+		return Defaults(), nil
+	}
+	s, err := b.cfg.Settings(ctx)
+	var f *Failure
+	switch {
+	case errors.As(err, &f):
+		return Settings{}, f
+	case err != nil:
+		return Defaults(), nil
+	}
+	return s, nil
 }
 
 // failedLoadGrace is how long Docker has to answer the load of a build that failed.

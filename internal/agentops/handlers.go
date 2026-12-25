@@ -114,6 +114,10 @@ type Deps struct {
 	// last 256). Empty: they are kept in memory only.
 	PulledFile string
 
+	// Builder is this enrolled server's own BuildKit (plan 0045). It builds only while the
+	// console said `builder on`. Nil: build_run is not served and no build/1 is listed.
+	Builder *build.Builder
+
 	// Upgrade is the agent's own upgrade (plan 0032 D5): set only for an enrolled agent that
 	// serverdock installed. Nil: agent_upgrade is not served and server_info lists no upgrade/1.
 	Upgrade Upgrader
@@ -191,6 +195,8 @@ type handlers struct {
 	// built_images_remove, one at a time.
 	built     *builtSet
 	imageLock sync.Mutex
+	// building holds the one build_run that runs.
+	building chan struct{}
 
 	// ports and ipv6 are the state of plan 0043's tracks D (ports.go) and E (network6.go).
 	forwarded portState
@@ -243,7 +249,7 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	if d.ProxyStore != nil && d.ProxyState == nil {
 		d.ProxyState = d.ProxyStore.Status
 	}
-	h := &handlers{Deps: d, network: NetworkName(d.Instance), labels: []string{LabelInstance + "=" + d.Instance}}
+	h := &handlers{Deps: d, building: make(chan struct{}, 1), network: NetworkName(d.Instance), labels: []string{LabelInstance + "=" + d.Instance}}
 	if d.Remote {
 		h.acmeExtra = extraACMEDirectory(d.Log)
 		h.pulled = loadPulled(d.PulledFile)
@@ -320,6 +326,9 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	if d.Remote { // plan 0045: an enrolled server receives built images; the panel loads its own
 		table[agent.OpImageIn] = h.imageIn
 		table[agent.OpBuiltImagesRemove] = h.builtImagesRemove
+	}
+	if d.Remote && d.Builder != nil {
+		table[agent.OpBuildRun] = h.buildRun
 	}
 	if d.Remote && d.Upgrade != nil {
 		table[agent.OpAgentUpgrade] = h.agentUpgrade

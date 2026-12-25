@@ -268,7 +268,12 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		if !srv.Local {
 			rr, release := r.pick(ctx, srv)
 			defer release()
+			// Read before the delete takes the builds with it.
+			below := r.allBuiltBelow(ctx, p.Service)
 			out, err := rr.runDelete(rr.leaseCtx(ctx), c, jobID)
+			if err == nil {
+				rr.removeBuilt(ctx, agentops.BuiltImagesRemoveArgs{Service: p.Service, Below: below})
+			}
 			// The service's rows are gone after a delete: nothing is left to settle.
 			return out, err
 		}

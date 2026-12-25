@@ -141,6 +141,9 @@ func (a Agent) Main(args []string, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "upgrade" {
 		return a.upgradeMain(args[1:], os.Stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "builder" {
+		return a.builderMain(args[1:], os.Stdout, stderr, os.Geteuid())
+	}
 	if len(args) > 0 && args[0] == "upgrade-guard" {
 		return a.guardMain(args[1:], stderr)
 	}
@@ -245,6 +248,11 @@ func (a Agent) Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		}
 		cc.Ops = ops
 		beforeDial(ctx, ops, edge, log)
+		// What a build left that an earlier process of the agent was running goes (plan 0045,
+		// crash point 12). Only on a builder.
+		if _, on, _ := agentops.ReadBuilder(cfg.Data); on && deps.Builder != nil {
+			go deps.Builder.Sweep(ctx)
+		}
 		cc.Reload = func() (*tls.Certificate, string, error) {
 			cert, name, err := agent.LoadIdentity(cfg.Data, os.Geteuid(), time.Now())
 			if err != nil {
@@ -305,6 +313,7 @@ func RemoteDeps(docker *dockerapi.Client, instance, data, version string, log *s
 	if data != "" {
 		d.PulledFile = filepath.Join(data, "pulled-images.json")
 		d.Data = data // plan 0043, E: the record of Docker's filter
+		d.Builder = newBuilder(docker, instance, data, log)
 	}
 	if edge != nil {
 		d.Proxy = edge.Applier

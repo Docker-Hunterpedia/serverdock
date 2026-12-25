@@ -97,6 +97,9 @@ type ServerInfoResult struct {
 	// DockerID is Docker's own id, sent only when asked for. Two agents that report the same
 	// one stand on one machine (plan 0045).
 	DockerID string `json:"docker_id,omitempty"`
+	// DockerRootTotalBytes is the size of that disk, sent only when asked for, like the two
+	// above: the margin a built image must leave depends on it (plan 0045). 0: not known.
+	DockerRootTotalBytes int64 `json:"docker_root_total_bytes,omitempty"`
 }
 
 // ServerInfoArgs is the server_info request: a hub asks for app_ipv6 once the agent has
@@ -104,6 +107,7 @@ type ServerInfoResult struct {
 type ServerInfoArgs struct {
 	IPv6     bool `json:"app_ipv6,omitempty"`
 	DockerID bool `json:"docker_id,omitempty"`
+	DiskSize bool `json:"disk_size,omitempty"`
 }
 
 // IPv6Status says whether the app network has IPv6, and if not why.
@@ -182,6 +186,8 @@ func DecodeServerInfo(raw json.RawMessage) (ServerInfoResult, error) {
 		return ServerInfoResult{}, errors.New("server_info: cpus out of range")
 	case r.DockerRootFreeBytes < FreeUnknown || r.DockerRootFreeBytes > 1<<60:
 		return ServerInfoResult{}, errors.New("server_info: docker_root_free_bytes out of range")
+	case r.DockerRootTotalBytes < 0 || r.DockerRootTotalBytes > 1<<60:
+		return ServerInfoResult{}, errors.New("server_info: docker_root_total_bytes out of range")
 	case r.NowMS < 0 || r.NowMS > 1<<53:
 		return ServerInfoResult{}, errors.New("server_info: now_ms out of range")
 	}

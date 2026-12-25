@@ -79,8 +79,14 @@ type BuildEngine struct {
 	// says how big the cache was (from its cached answer, never a new read).
 	Disk *DiskUse
 
+	// Servers reaches the enrolled server an app runs on (nil: none).
+	Servers ServerLeases
+
 	svc  *svcDeps
 	live sync.Map // build id -> *build.LogBuffer, while it runs
+
+	lateMu sync.Mutex
+	late   map[string]time.Time // server name: no image goes there before this
 
 	statusMu   sync.Mutex
 	statusTail map[int64]chan struct{} // build id -> closed when its last queued status is sent

@@ -808,3 +808,27 @@ func (b *Builder) removeCacheVolumeLocked(ctx context.Context, vol string) (bool
 		return false, &CacheError{Msg: "Docker could not remove the build cache volume, or did not answer in time: the cache may or may not be gone"}
 	}
 }
+
+// Remove takes away everything this builder made: the container, the caches and the build
+// network (`builder off`). The network goes only when it carries this builder's label.
+func (b *Builder) Remove(ctx context.Context) error {
+	if _, err := b.ClearCache(ctx); err != nil {
+		return err
+	}
+	n, ok := b.cfg.Docker.(interface {
+		NetworkRemoveIf(ctx context.Context, name string, check func(dockerapi.NetworkInfo) error) error
+	})
+	if !ok {
+		return nil
+	}
+	err := n.NetworkRemoveIf(ctx, b.network(), func(i dockerapi.NetworkInfo) error {
+		if i.Labels[LabelBuilder] != b.cfg.Instance {
+			return errors.New("the network is not this builder's")
+		}
+		return nil
+	})
+	if errors.Is(err, dockerapi.ErrNotFound) {
+		return nil
+	}
+	return err
+}

@@ -21,6 +21,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -252,6 +253,9 @@ func (r *Runner) runDeploy(ctx context.Context, c actions.Call, jobID int64) (ou
 			defer release()
 			out, err = rr.runDeploy(rr.leaseCtx(ctx), c, jobID)
 			rr.afterJob(ctx, service) // the job's locks are let go: the resync takes its own
+			if err == nil && out.Status == StatusSucceeded {
+				rr.removeOldBuilt(ctx, service)
+			}
 			return out, err
 		}
 	}
@@ -925,6 +929,9 @@ func (rn *run) pull(ctx context.Context) *failure {
 			return &failure{code: CodeDocker, msg: "Docker could not look for the image: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
 		}
 		if rn.snap.RepoDigest == "" {
+			if !rn.r.server.Local && strings.HasPrefix(rn.snap.ImageRef, build.ImageHost+"/") {
+				return &failure{code: "image_gone", msg: "the image of that build is no longer on " + rn.r.server.String() + ": build this commit again"}
+			}
 			return &failure{code: "image_gone", msg: "the image of that deploy is no longer on this server"}
 		}
 		// By digest: the same registry rules as for the tag, now.

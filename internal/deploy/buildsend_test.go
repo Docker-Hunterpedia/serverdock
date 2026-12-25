@@ -1,0 +1,539 @@
+package deploy
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+)
+
+const sendInstance = "0123456789abcdef0123456789abcdef"
+
+// sendDaemon is a Docker daemon that keeps the names of loaded images.
+type sendDaemon struct {
+	mu    sync.Mutex
+	root  string // DockerRootDir
+	names map[string]string
+}
+
+func (f *sendDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/_ping" {
+		w.Header().Set("API-Version", "1.45")
+		return
+	}
+	_, p, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v"), "/")
+	// A load is read without the lock: Docker answers other calls meanwhile.
+	if !strings.HasSuffix(p, "images/load") {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+	}
+	reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
+	name, isImage := strings.CutPrefix(p, "images/")
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/version"):
+		reply(map[string]any{"ApiVersion": "1.45", "Version": "29.0.0"})
+	case p == "info":
+		reply(map[string]any{"DockerRootDir": f.root, "MemTotal": 1 << 30, "NCPU": 1})
+	case p == "containers/json":
+		reply([]any{})
+	case p == "images/load":
+		ref, id := "", ""
+		tr := tar.NewReader(r.Body)
+		for {
+			h, err := tr.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			if h.Name != "index.json" {
+				continue
+			}
+			var ix struct {
+				Manifests []struct {
+					Digest      string
+					Annotations map[string]string
+				}
+			}
+			if json.NewDecoder(tr).Decode(&ix) == nil && len(ix.Manifests) == 1 {
+				ref, id = ix.Manifests[0].Annotations["io.containerd.image.name"], ix.Manifests[0].Digest
+			}
+		}
+		if ref == "" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		f.mu.Lock()
+		f.names[ref] = id
+		f.mu.Unlock()
+		reply(map[string]string{"stream": "Loaded image: " + ref + "\n"})
+	case isImage && r.Method == http.MethodGet:
+		id, ok := f.names[strings.TrimSuffix(name, "/json")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		reply(map[string]any{"Id": id, "Os": "linux", "Architecture": runtime.GOARCH})
+	case isImage && r.Method == http.MethodDelete:
+		if _, ok := f.names[name]; !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		delete(f.names, name)
+		reply([]any{map[string]string{"Untagged": name}})
+	default:
+		w.WriteHeader(http.StatusNotImplemented)
+	}
+}
+
+func (f *sendDaemon) named() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Sorted(maps.Keys(f.names))
+}
+
+func newSendDaemon(t *testing.T, root string) (*sendDaemon, *dockerapi.Client) {
+	t.Helper()
+	f := &sendDaemon{root: root, names: map[string]string{}}
+	dir, err := os.MkdirTemp("", "snd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	ln, err := net.Listen("unix", filepath.Join(dir, "d.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: f}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	docker := dockerapi.New(filepath.Join(dir, "d.sock"))
+	t.Cleanup(docker.Close)
+	return f, docker
+}
+
+// pipeAgent is a hub and an agent with these ops over a pipe.
+func pipeAgent(t *testing.T, ops map[string]agent.Handler) (s *hub.Session, cut func()) {
+	t.Helper()
+	quiet := slog.New(slog.DiscardHandler)
+	ctx, cancel := context.WithCancel(context.Background())
+	h := hub.New(ctx, quiet)
+	a, b := net.Pipe()
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = h.Attach(ctx, hub.LocalID, a, 0) })
+	wg.Go(func() {
+		_ = agent.Serve(ctx, b, agent.Config{Version: "1.0.0", Mode: agent.ModeLocal, Ops: ops}, 0, quiet)
+	})
+	t.Cleanup(func() { cancel(); wg.Wait() })
+	for range 1000 {
+		if s, ok := h.Get(hub.LocalID); ok {
+			<-s.HelloDone()
+			return s, func() { _ = a.Close() }
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no session")
+	return nil, nil
+}
+
+// sendTarget is an enrolled server with the real agent handlers over a fake Docker.
+type sendTarget struct {
+	d      *sendDaemon
+	s      *hub.Session
+	leased int // leases taken and not released
+	took   []string
+}
+
+func (s *sendTarget) For(_ context.Context, srv Server, caps ...string) (*Lease, error) {
+	s.leased++
+	s.took = append(s.took, srv.Name+" "+strings.Join(caps, ","))
+	return &Lease{Ops: agentops.NewClient(s.s), release: func() { s.leased-- }}, nil
+}
+
+func newSendTarget(t *testing.T, root string, set ...func(map[string]agent.Handler)) *sendTarget {
+	t.Helper()
+	d, docker := newSendDaemon(t, root)
+	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: sendInstance, CheckCreate: policy.CheckCreateAgent,
+		Log: slog.New(slog.DiscardHandler), Remote: true, PulledFile: filepath.Join(t.TempDir(), "pulled.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range set {
+		f(ops)
+	}
+	s, _ := pipeAgent(t, ops)
+	return &sendTarget{d: d, s: s}
+}
+
+func shaOf(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
+// sendArchive is a docker archive of one image with this layer, named ref in its index and
+// named in manifest.json.
+func sendArchive(ref, named, label, layer string) []byte {
+	config := `{"architecture":"` + runtime.GOARCH + `","os":"linux","config":{"Labels":{` + label + `}},"rootfs":{"type":"layers","diff_ids":["sha256:` + shaOf(layer) + `"]}}`
+	desc := func(mediaType, body string) string {
+		return fmt.Sprintf(`{"mediaType":%q,"digest":"sha256:%s","size":%d`, mediaType, shaOf(body), len(body))
+	}
+	manifest := `{"schemaVersion":2,"config":` + desc("application/vnd.oci.image.config.v1+json", config) +
+		`},"layers":[` + desc("application/vnd.oci.image.layer.v1.tar", layer) + `}]}`
+	index := `{"schemaVersion":2,"manifests":[` + desc("application/vnd.oci.image.manifest.v1+json", manifest) +
+		`,"annotations":{"io.containerd.image.name":"` + ref + `"}}]}`
+	blob := func(body string) string { return "blobs/sha256/" + shaOf(body) }
+	list := `[{"Config":"` + blob(config) + `","RepoTags":["` + named + `"],"Layers":["` + blob(layer) + `"]}]`
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	for _, f := range [][2]string{{blob(layer), layer}, {blob(config), config}, {blob(manifest), manifest}, {"index.json", index}, {"manifest.json", list}, {"oci-layout", "{}"}} {
+		_ = tw.WriteHeader(&tar.Header{Name: f[0], Mode: 0o644, Size: int64(len(f[1])), Typeflag: tar.TypeReg})
+		_, _ = tw.Write([]byte(f[1]))
+	}
+	_ = tw.Close()
+	return b.Bytes()
+}
+
+// sparseLayer is a few KiB that Docker would write as 1 TB.
+func sparseLayer(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	f, err := os.Create(filepath.Join(dir, "big"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(f.Truncate(1<<40), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := exec.Command("tar", "-C", dir, "-S", "--format=posix", "-cf", "-", "big").Output()
+	if err != nil {
+		t.Skip("tar cannot write a sparse file here")
+	}
+	return string(raw)
+}
+
+// hugeEntry begins an archive whose first blob is said to be 11 GB.
+func hugeEntry() []byte {
+	var b bytes.Buffer
+	_ = tar.NewWriter(&b).WriteHeader(&tar.Header{Name: "blobs/sha256/" + shaOf("x"), Mode: 0o644, Size: 11 << 30, Typeflag: tar.TypeReg})
+	return append(b.Bytes(), make([]byte, 4096)...)
+}
+
+// layerTar is a layer of one file of n bytes.
+func layerTar(n int64) string {
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	_ = tw.WriteHeader(&tar.Header{Name: "f", Mode: 0o644, Size: n, Typeflag: tar.TypeReg})
+	_, _ = tw.Write(make([]byte, n))
+	_ = tw.Close()
+	return b.String()
+}
+
+// hostileBuilder is a builder that sends what it likes: these archive bytes, then the end of
+// a good build, or with fail set the end of a failed one.
+func hostileBuilder(t *testing.T, archive []byte, fail bool) *agentops.Client {
+	t.Helper()
+	s, _ := pipeAgent(t, map[string]agent.Handler{agent.OpBuildRun: func(ctx context.Context, _ json.RawMessage, out *agent.Out) (any, error) {
+		w, release, err := out.Data(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		fw := agentops.NewFrameWriter(w)
+		for p := archive; len(p) > 0; {
+			n := min(len(p), 32<<10)
+			if _, err := fw.Write(append([]byte{'a'}, p[:n]...)); err != nil {
+				return nil, err
+			}
+			p = p[n:]
+		}
+		if fail {
+			_, _ = fw.Write([]byte(`x{"code":"` + build.CodeBuild + `","msg":"it broke"}`))
+			_ = fw.Abort()
+			return nil, &agent.OpError{Code: agent.CodeDocker, Msg: "the build failed"}
+		}
+		return struct{}{}, fw.Close()
+	}})
+	return agentops.NewClient(s)
+}
+
+const sendRef = "serverdock.invalid/s7:b3"
+
+func sendRequest(sink build.Sink) build.Request {
+	return build.Request{Repo: build.Repo{Host: "github.com", Path: "acme/app", URL: "https://github.com/acme/app.git"},
+		Ref: "main", Commit: strings.Repeat("a", 40), Dockerfile: "Dockerfile", Tag: sendRef, Sink: sink}
+}
+
+// A builder is believed in nothing, whether the app runs on an enrolled server or on this
+// one: what does not pass leaves no image on the target (plan 0045).
+func TestHostileBuilderLeavesNothing(t *testing.T) {
+	good := sendArchive(sendRef, sendRef, "", layerTar(4096))
+	cases := []struct {
+		name    string
+		archive []byte
+		fail    bool
+		ok      bool
+	}{
+		{name: "good", archive: good, ok: true},
+		{name: "index names another app", archive: sendArchive("serverdock.invalid/s8:b1", sendRef, "", layerTar(4096))},
+		{name: "list names another image", archive: sendArchive(sendRef, "nginx:latest", "", layerTar(4096))},
+		{name: "reserved label", archive: sendArchive(sendRef, sendRef, `"serverdock.instance":"x"`, layerTar(4096))},
+		{name: "layer of 1 TB when unpacked", archive: sendArchive(sendRef, sendRef, "", sparseLayer(t))},
+		{name: "11 GB", archive: hugeEntry()},
+		{name: "not an archive", archive: []byte(strings.Repeat("x", 4096))},
+		{name: "build fails after the archive", archive: good[:len(good)/2], fail: true},
+		{name: "cut short", archive: good[:len(good)/2]},
+	}
+	for _, c := range cases {
+		for _, target := range []string{"enrolled", "panel"} {
+			t.Run(target+"/"+c.name, func(t *testing.T) {
+				log := build.NewLogBuffer(nil)
+				var d *sendDaemon
+				var sink build.Sink
+				var lt *sendTarget
+				if target == "enrolled" {
+					lt = newSendTarget(t, t.TempDir())
+					d, sink = lt.d, (&BuildEngine{Servers: lt}).sendSink(RemoteServer("box"), sendRef, log)
+				} else {
+					var docker *dockerapi.Client
+					d, docker = newSendDaemon(t, t.TempDir())
+					sink = build.New(build.Config{Docker: docker, Instance: sendInstance, Unpack: build.UnpackLayer,
+						Free: func(string) (uint64, uint64, error) { return 100 << 30, 200 << 30, nil }}).LoadSink(sendRef, log)
+				}
+				res, err := hostileBuilder(t, c.archive, c.fail).RunBuild(context.Background(), sendRequest(sink), log, nil)
+				if c.ok {
+					if err != nil || res.ImageID == "" || !slices.Equal(d.named(), []string{sendRef}) {
+						t.Fatalf("%v %+v %v\n%s", err, res, d.named(), logText(log))
+					}
+				} else if err == nil || len(d.named()) != 0 {
+					t.Fatalf("err %v, the target holds %v", err, d.named())
+				}
+				t.Log(err)
+				if lt != nil && lt.leased != 0 {
+					t.Fatalf("%d leases are still held", lt.leased)
+				}
+			})
+		}
+	}
+}
+
+func TestCheckTargetRefusesWhatCannotBeSent(t *testing.T) {
+	ctx := context.Background()
+	lt := newSendTarget(t, t.TempDir())
+	now := time.Now()
+	e := &BuildEngine{Servers: lt, Now: func() time.Time { return now }}
+	box := RemoteServer("box")
+	if err := e.checkTarget(ctx, box); err != nil {
+		t.Fatal(err)
+	}
+	e.setLate(box)
+	if err := e.checkTarget(ctx, RemoteServer("BOX")); err == nil || !strings.Contains(err.Error(), "still be unpacking") {
+		t.Fatalf("after a late stop: %v", err)
+	}
+	log := build.NewLogBuffer(nil)
+	_, err := e.sendSink(box, sendRef, log)(ctx, bytes.NewReader(sendArchive(sendRef, sendRef, "", layerTar(10))))
+	if err == nil || !strings.Contains(err.Error(), "still be unpacking") || len(lt.d.named()) != 0 {
+		t.Fatalf("after a late stop: %v %v", err, lt.d.named())
+	}
+	now = now.Add(lateWait + time.Second)
+	if err := e.checkTarget(ctx, box); err != nil {
+		t.Fatal(err)
+	}
+
+	noDisk := newSendTarget(t, filepath.Join(t.TempDir(), "gone"))
+	if err := (&BuildEngine{Servers: noDisk}).checkTarget(ctx, box); !errors.Is(err, build.ErrNoRoomKnown) {
+		t.Fatalf("unknown free space: %v", err)
+	}
+	other := newSendTarget(t, t.TempDir(), func(ops map[string]agent.Handler) {
+		ops[agent.OpServerInfo] = func(context.Context, json.RawMessage, *agent.Out) (any, error) {
+			r := agent.ServerInfoResult{DockerRootFreeBytes: 100 << 30}
+			r.Instance, r.NowMS, r.Agent, r.Arch = sendInstance, time.Now().UnixMilli(), "test", "s390x"
+			return r, nil
+		}
+	})
+	if err := (&BuildEngine{Servers: other}).checkTarget(ctx, box); err == nil || !strings.Contains(err.Error(), "s390x") {
+		t.Fatalf("another processor: %v", err)
+	}
+}
+
+// What the daily job and a deploy take and keep, read together: a build that has not ended
+// keeps every name from its number on, and what queued and running deploys name stays.
+func TestBuiltRemovalAndDailyClean(t *testing.T) {
+	ctx := context.Background()
+	b := newBuildRig(t)
+	b.createGit("web", m{"deploy": true})
+	b.createGit("idle", m{"git": m{"repo_url": "https://github.com/acme/other.git", "branch": "main"}})
+	mustExec(t, b.st, `UPDATE builds SET status = 'succeeded'`)
+	var svc int64
+	if err := b.st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&svc); err != nil {
+		t.Fatal(err)
+	}
+	onServer(t, b, "box")
+
+	lt := newSendTarget(t, t.TempDir())
+	b.e.Servers = lt
+	names := map[int]string{}
+	ids := map[int]string{}
+	for n := 1; n <= 4; n++ {
+		names[n] = fmt.Sprintf("serverdock.invalid/s%d:b%d", svc, n)
+		id, err := b.e.sendSink(RemoteServer("box"), names[n], build.NewLogBuffer(nil))(ctx,
+			bytes.NewReader(sendArchive(names[n], names[n], "", layerTar(int64(n*100)))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[n] = id
+	}
+	mustExec(t, b.st, `INSERT INTO builds(service_id, number, status, trigger, ref, actor_kind, actor_id, created_at)
+		SELECT service_id, n.value, 'succeeded', trigger, ref, actor_kind, actor_id, created_at FROM builds, json_each('[2,3,4]') n WHERE service_id = ? AND number = 1`, svc)
+	mustExec(t, b.st, `UPDATE builds SET status = 'running' WHERE service_id = ? AND number = 3`, svc)
+	mustExec(t, b.st, `INSERT INTO deploys(service_id, number, kind, snapshot_json, status, image_id, actor_kind, actor_id, created_at)
+		VALUES (?, 9, 'deploy', json_object('image_ref', ?, 'image_id', ?), 'queued', ?, 'user', 'u', 'x')`, svc, names[1], ids[1], ids[1])
+
+	a, ok, err := builtRemoval(ctx, b.st, svc)
+	if err != nil || !ok || a.Below != 3 || !slices.Contains(a.Keep, ids[1]) {
+		t.Fatalf("%+v %v %v", a, ok, err)
+	}
+	b.e.CleanBuiltImages(ctx)
+	// b1 is queued to be deployed, b3 is being built, b4 is newer than it.
+	want := []string{names[1], names[3], names[4]}
+	if got := lt.d.named(); !slices.Equal(got, want) || lt.leased != 0 {
+		t.Fatalf("%v, want %v (leases %d)", got, want, lt.leased)
+	}
+	// Once nothing names b1 and nothing builds, only the newest name's rules are left.
+	mustExec(t, b.st, `DELETE FROM deploys`)
+	mustExec(t, b.st, `UPDATE builds SET status = 'failed' WHERE number = 3 AND service_id = ?`, svc)
+	lt.s.SetFacts(hub.Facts{HasInfo: true, Caps: []string{agent.CapImage}})
+	r := &Runner{lease: &Lease{Ops: agentops.NewClient(lt.s), caller: &boundCaller{s: lt.s}}}
+	r.cfg.DB, r.cfg.Log = b.st, slog.New(slog.DiscardHandler)
+	r.removeOldBuilt(ctx, svc)
+	if got := lt.d.named(); len(got) != 0 {
+		t.Fatalf("%v", got)
+	}
+	// A service that is deleted loses every build's image.
+	if n := r.allBuiltBelow(ctx, svc); n != 5 {
+		t.Fatalf("below %d", n)
+	}
+}
+
+func logText(l *build.LogBuffer) string { s, _ := l.Text(); return s }
+
+// onServer puts the rig's projects on a server, which the schema never does later.
+func onServer(t *testing.T, b *buildRig, name string) {
+	t.Helper()
+	mustExec(t, b.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES (?, 'pending', '2026-01-01', '2026-01-01')`, name)
+	mustExec(t, b.st, `DROP TRIGGER projects_server_fixed`)
+	mustExec(t, b.st, `UPDATE projects SET server_name = ?`, name)
+}
+
+// noSource stands for an uploaded folder.
+type noSource struct{ build.Source }
+
+// A builder's lease is held for the build, the panel's time limit travels with it, and an
+// uploaded folder is built here whatever the builder is.
+func TestRunOnABuilder(t *testing.T) {
+	ctx := context.Background()
+	b := newBuildRig(t)
+	got := make(chan build.RemoteArgs, 1)
+	s, _ := pipeAgent(t, map[string]agent.Handler{agent.OpBuildRun: func(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+		var a build.RemoteArgs
+		_ = json.Unmarshal(raw, &a)
+		got <- a
+		return nil, &agent.OpError{Code: agent.CodeUnavailable, Msg: "not a builder"}
+	}})
+	lt := &sendTarget{s: s}
+	b.e.Servers = lt
+	log := build.NewLogBuffer(nil)
+	req := sendRequest(func(context.Context, io.Reader) (string, error) { return "", nil })
+	if _, err := b.e.runOn(ctx, RemoteServer("maker"), req, log, nil); err == nil || !strings.Contains(err.Error(), "not a builder") {
+		t.Fatalf("%v", err)
+	}
+	set, err := build.LoadSettings(ctx, b.st.R)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := <-got; a.TimeoutS != set.TimeoutS || lt.leased != 0 || !slices.Equal(lt.took, []string{"maker " + agent.CapBuild}) {
+		t.Fatalf("timeout %d, leases %v %d", a.TimeoutS, lt.took, lt.leased)
+	}
+	req.Source, req.Repo, req.Ref, req.Commit = noSource{}, build.Repo{}, "", ""
+	if _, err := b.e.runOn(ctx, RemoteServer("maker"), req, log, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.fb.reqs) != 1 || len(lt.took) != 1 || !strings.Contains(logText(log), "A folder you send is built on this server.") {
+		t.Fatalf("%d %v %q", len(b.fb.reqs), lt.took, logText(log))
+	}
+}
+
+// A build of an app on another server is checked before anything is built, hands its image
+// to that server, and records nothing for this one.
+func TestBuildForAnotherServer(t *testing.T) {
+	b := newBuildRig(t)
+	var jobs [2]int64
+	for i, name := range []string{"web", "api"} {
+		out := b.createGit(name, m{"deploy": true})
+		if err := b.st.R.QueryRow(`SELECT b.job_id FROM builds b JOIN services s ON s.id = b.service_id WHERE s.name = ? AND b.number = ?`, name, out.Build.Build).Scan(&jobs[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	onServer(t, b, "box")
+	b.e.Servers = newSendTarget(t, filepath.Join(t.TempDir(), "gone"))
+	_ = b.runJob(jobs[0])
+	if len(b.fb.reqs) != 0 {
+		t.Fatal("it was built although its image cannot be sent")
+	}
+	b.e.Servers = newSendTarget(t, t.TempDir())
+	if err := b.runJob(jobs[1]); err != nil {
+		t.Fatal(err)
+	}
+	var recorded int
+	if err := b.st.R.QueryRow(`SELECT COUNT(*) FROM managed_images`).Scan(&recorded); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.fb.reqs) != 1 || b.fb.reqs[0].Sink == nil || recorded != 0 {
+		t.Fatalf("%d builds, %d images recorded here", len(b.fb.reqs), recorded)
+	}
+}
+
+func TestBuiltAppOnAnotherServerNeedsItsAgentToTakeImages(t *testing.T) {
+	gate := errors.New("the agent on box is too old for this")
+	b := newBuildRig(t)
+	in := m{"project": "far", "server": "box", "name": "web", "container_port": 80,
+		"git": m{"repo_url": "https://github.com/acme/app.git", "branch": "main"}}
+	var asked []string
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: b.st, Gate: gateFunc(func() error { asked = append(asked, "x"); return gate })}}
+	if err := d.builtImageGate(context.Background(), "far", "box"); err == nil || !strings.Contains(err.Error(), "too old") {
+		t.Fatalf("%v %v", err, in)
+	}
+	gate = nil
+	if err := d.builtImageGate(context.Background(), "far", "box"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.builtImageGate(context.Background(), "p", ""); err != nil || len(asked) != 2 {
+		t.Fatalf("this server is asked nothing: %v %d", err, len(asked))
+	}
+}

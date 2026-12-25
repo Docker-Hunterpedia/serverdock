@@ -41,6 +41,7 @@ var copyColumns = map[string]map[string]string{
 		"keep": copied, "created_at": reset, "restore_test_days": noted,
 		// Plan 0042. A copy takes the default target.
 		"target_id": reset, "engine_version": copied,
+		"open_unchecked": reset, // plan 0044: the copy is a new database, checked by its own first deploy
 	},
 	"cron_jobs": {
 		"id": reset, "service_id": reset, "name": copied, "schedule": copied, "timezone": copied, "command_json": copied,
