@@ -43,6 +43,9 @@ type Previews struct {
 	Caches interface {
 		RemoveUnused(ctx context.Context, keep []int64) error
 	}
+	// RemoveImage removes a built image of this server's Docker by id, never forced; one
+	// that is not there is no error (images.go).
+	RemoveImage func(ctx context.Context, id string) error
 	// Status sends one commit status (status.go); nil sends none.
 	Status   func(ctx context.Context, credential, installation int64, st commitstatus.Status) error
 	statusMu sync.Mutex

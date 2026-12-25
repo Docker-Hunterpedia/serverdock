@@ -26,6 +26,10 @@ const closedKeep = 30 * 24 * time.Hour
 // Hooks fills h.
 func (p *Previews) Hooks(h *deploy.PreviewHooks) {
 	h.BeforeBuild, h.NoCredential, h.JobDone = p.beforeBuild, p.noCredential, p.jobDone
+	h.BeforeRemove = func(ctx context.Context, service int64) error { return p.dropImages(ctx, service, true) }
+	h.Deployed = func(service int64, _ string) {
+		p.async(func() { p.oldImages(context.Background(), service) })
+	}
 	h.Read = func(context.Context, actions.Call, jobs.Job) error {
 		return errors.New("previews of a Compose file are not available yet")
 	}
@@ -144,14 +148,19 @@ func (p *Previews) noCredential(ctx context.Context, service int64, ref string) 
 	return true, rows.Err()
 }
 
+// async runs f without holding the caller.
+func (p *Previews) async(f func()) {
+	if p.run != nil {
+		p.run(f)
+		return
+	}
+	go f()
+}
+
 // jobDone moves a preview on after a job: its own, or a person's on one of its services,
 // whose payload names no preview. It does not block.
 func (p *Previews) jobDone(j jobs.Job) {
-	run := p.run
-	if run == nil {
-		run = func(f func()) { go f() }
-	}
-	run(func() {
+	p.async(func() {
 		ctx := context.Background()
 		var step jobs.PreviewStep
 		_ = json.Unmarshal(j.Payload, &step)
@@ -220,6 +229,13 @@ func (p *Previews) Daily(ctx context.Context) {
 	}
 	p.retryDeletes(ctx)
 	p.all(ctx, false)
+	services, err := p.ids(ctx, `SELECT s.id FROM services s JOIN previews v ON v.project_id = s.project_id`)
+	if err != nil {
+		p.log().Warn("old images of previews could not be looked for", "err", agent.CleanText(err.Error(), 200))
+	}
+	for _, service := range services {
+		p.oldImages(ctx, service)
+	}
 	p.removeCaches(ctx)
 }
 
