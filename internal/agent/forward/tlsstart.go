@@ -14,10 +14,9 @@ import (
 // data, and the server sent application data after that. The client's record counts only
 //
 //   - when the server has spoken since the client's last handshake record, or
-//   - when its header came after the server's Finished of TLS 1.2, which is a handshake
-//     record right after the server's own change of cipher spec, with no handshake record
-//     of the client in between. In a resumed session the client speaks last, so there only
-//     this holds.
+//   - when the server has sent its Finished of TLS 1.2, which is a handshake record right
+//     after its own change of cipher spec, with no handshake record of the client in
+//     between. In a resumed session the client speaks last, so there only this holds.
 //
 // TLS 1.3 also sends the client's part of the handshake as application data (MySQL asks for
 // a certificate, so that is two records), and a server throws away early data it did not
@@ -69,7 +68,6 @@ type tlsStart struct {
 	stopped        bool // the relay is ending the connection: its deadlines stay
 	client, server records
 	answered       bool // the server spoke since the client's last handshake record
-	late           bool // the client's current record began after the server's Finished
 	sent           bool // the client's application data passed, after an answer
 	changed        bool // the server's last record changed its cipher, and the client sent none since
 	finished       bool // the server sent its Finished of TLS 1.2
@@ -82,20 +80,13 @@ func (s *tlsStart) fromClient(b []byte) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// A handshake record counts from its header and again from its end: what the server
-	// says in between cannot be its answer.
-	handshake := func(kind byte) {
-		if kind == recordHandshake {
+	// A handshake record counts at its end: what the server says before cannot be its answer.
+	s.client.scan(b, func(byte) {}, func(kind byte) {
+		switch kind {
+		case recordHandshake:
 			s.answered, s.sent, s.changed = false, false, false
-		}
-	}
-	s.client.scan(b, func(kind byte) {
-		s.late = s.finished
-		handshake(kind)
-	}, func(kind byte) {
-		handshake(kind)
-		if kind == recordData && (s.answered || s.late) {
-			s.sent = true
+		case recordData:
+			s.sent = s.sent || s.answered || s.finished
 		}
 	})
 }

@@ -461,3 +461,24 @@ func TestTheServersAnswerIsReadWhole(t *testing.T) {
 		t.Fatal(reads)
 	}
 }
+
+// The relay is ending the connection while the server's last record completes the start: its
+// deadlines must stay.
+func TestAStartThatEndsWhileTheRelayStopsLiftsNothing(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		done := 0
+		s := &tlsStart{done: func() { done++ }}
+		s.fromServer(record(recordHandshake, 1))
+		s.fromClient(record(recordData, 1))
+		if stopped {
+			a, b := net.Pipe()
+			defer a.Close()
+			defer b.Close()
+			s.stop(a, b)
+		}
+		s.fromServer(record(recordData, 1))
+		if want := map[bool]int{false: 1, true: 0}[stopped]; done != want {
+			t.Errorf("stopped %v: done %d times", stopped, done)
+		}
+	}
+}
