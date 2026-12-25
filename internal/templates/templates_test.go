@@ -1543,3 +1543,11 @@ func TestActionsThatReplaceDataAreGuarded(t *testing.T) {
 		}
 	}
 }
+
+// Security S2: an update does not make a claimed app's deleted database again, empty.
+func TestAnUpdateDoesNotMakeADeletedDatabaseAgain(t *testing.T) {
+	g := newRig(t)
+	g.umami()
+	g.exec(`DELETE FROM services WHERE name = 'db'`)
+	g.refused("templates.update_check", m{"project": "stats"}, "is gone")
+}
