@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -113,6 +114,9 @@ func (in CreateIn) Validate() error {
 		// MongoDB's own: users and the server's records live there.
 		if in.Engine == MongoDB && (in.DBName == "admin" || in.DBName == "config" || in.DBName == "local") {
 			return errors.New("db_name: admin, config and local are MongoDB's own")
+		}
+		if in.Engine == MySQL && agentops.MySQLSystemDatabase(in.DBName) {
+			return errors.New("db_name: mysql, sys, information_schema and performance_schema are MySQL's own")
 		}
 		if !dbNameRe().MatchString(in.DBName) {
 			return errors.New("db_name: a lowercase letter, then lowercase letters, digits and _ (31 at most)")

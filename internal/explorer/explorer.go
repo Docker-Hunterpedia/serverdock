@@ -138,7 +138,8 @@ func (e *Explorer) password(ctx context.Context, service int64) (password string
 }
 
 // account asks the agent to make (password) or remove the reader, as the administrator.
-func (e *Explorer) account(ctx context.Context, d database, password string) (kept bool, err error) {
+// refused: it is certain that no account came to be.
+func (e *Explorer) account(ctx context.Context, d database, password string) (kept, refused bool, err error) {
 	a := agentops.ExplorerAccountArgs{Container: d.container, Service: d.service, Engine: d.engine,
 		Enable: password != "", Password: agentops.Hide(password)}
 	if d.engine != "redis" {
@@ -146,7 +147,7 @@ func (e *Explorer) account(ctx context.Context, d database, password string) (ke
 	}
 	env, _, err := deploy.Current(ctx, e.c.DB, e.c.Box, d.service)
 	if err != nil {
-		return false, actions.Unavailable("the variables of this database cannot be read right now")
+		return false, true, actions.Unavailable("the variables of this database cannot be read right now")
 	}
 	missing := func(name string) error {
 		return actions.Conflict("the variables of this database hold no %s", name)
@@ -158,17 +159,18 @@ func (e *Explorer) account(ctx context.Context, d database, password string) (ke
 		}
 	case "mysql":
 		if env["MYSQL_ROOT_PASSWORD"] == "" {
-			return false, missing("MYSQL_ROOT_PASSWORD")
+			return false, true, missing("MYSQL_ROOT_PASSWORD")
 		}
 		a.AdminPassword = agentops.Hide(env["MYSQL_ROOT_PASSWORD"])
 	case "redis":
 		if env["REDIS_PASSWORD"] == "" {
-			return false, missing("REDIS_PASSWORD")
+			return false, true, missing("REDIS_PASSWORD")
 		}
 		a.AdminPassword = agentops.Hide(env["REDIS_PASSWORD"])
 	}
 	res, err := e.c.Agent.ExplorerAccount(ctx, a)
-	return res.Kept, said(err)
+	var oe *agent.OpError
+	return res.Kept, errors.As(err, &oe) && oe.Code == agent.CodeConflict, said(err)
 }
 
 // said turns the agent's answer into the person's: the sentences of the explorer ops are
@@ -191,6 +193,9 @@ func (e *Explorer) enable(ctx context.Context, actor actions.Actor, ref string) 
 	if err != nil {
 		return err
 	}
+	if err := own(d); err != nil {
+		return err
+	}
 	unlock, err := e.c.Lock(ctx, d.service)
 	if err != nil {
 		return err
@@ -206,14 +211,16 @@ func (e *Explorer) enable(ctx context.Context, actor actions.Actor, ref string) 
 	if err != nil {
 		return actions.Unavailable("the password could not be sealed")
 	}
-	if _, err := e.account(ctx, d, password); err != nil {
-		return err
-	}
 	var user any
 	if actor.Kind() == actions.KindUser {
 		user = actor.ID()
 	}
-	return e.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+	// From here on a browser that goes away changes nothing. The record is written first: if
+	// ServerDock stops here, the page says that the account is missing, never "off" while it
+	// can sign in.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), enableWait)
+	defer cancel()
+	if err := e.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE databases SET reader_kept = 0 WHERE service_id = ?`, d.service); err != nil {
 			return err
 		}
@@ -221,7 +228,31 @@ func (e *Explorer) enable(ctx context.Context, actor actions.Actor, ref string) 
 			VALUES (?, 'serverdock_reader', ?, ?, ?) ON CONFLICT(service_id) DO UPDATE SET password_enc = excluded.password_enc,
 			created_by = excluded.created_by, created_at = excluded.created_at`, d.service, sealed, user, time.Now().Unix())
 		return err
-	})
+	}); err != nil {
+		return err
+	}
+	_, refused, err := e.account(ctx, d, password)
+	// Only a refusal takes the record away: after any other failure the account may be there.
+	if refused {
+		if werr := e.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `DELETE FROM database_readers WHERE service_id = ?`, d.service)
+			return err
+		}); werr != nil {
+			return werr
+		}
+	}
+	return err
+}
+
+// enableWait bounds turning on, which goes on when the request is gone.
+const enableWait = 5 * time.Minute
+
+// own refuses MySQL's own databases, where the accounts and their password hashes are.
+func own(d database) error {
+	if d.engine == "mysql" && agentops.MySQLSystemDatabase(d.name) {
+		return actions.Conflict("the data explorer does not open MySQL's own databases")
+	}
+	return nil
 }
 
 // disable removes the account from the database and then the row. A database that is down
@@ -239,7 +270,9 @@ func (e *Explorer) disable(ctx context.Context, ref string) (kept bool, err erro
 	if err := e.running(ctx, ref, &d); err != nil {
 		return false, err
 	}
-	if kept, err = e.account(ctx, d, ""); err != nil {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), enableWait)
+	defer cancel()
+	if kept, _, err = e.account(ctx, d, ""); err != nil {
 		return false, err
 	}
 	return kept, e.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
@@ -254,6 +287,9 @@ func (e *Explorer) disable(ctx context.Context, ref string) (kept bool, err erro
 // read asks as the reader. off: the explorer is not turned on.
 func (e *Explorer) read(ctx context.Context, ref string, a agentops.ExplorerReadArgs) (res agentops.ExplorerReadResult, d database, off bool, err error) {
 	if d, err = e.find(ctx, ref); err != nil {
+		return
+	}
+	if err = own(d); err != nil {
 		return
 	}
 	redis := a.What == agentops.ExplorerKeys || a.What == agentops.ExplorerKey
@@ -310,6 +346,6 @@ func (e *Explorer) again(ctx context.Context, d database, password string) error
 	if now, on, err := e.password(ctx, d.service); err != nil || !on || now != password {
 		return actions.Conflict("the explorer was changed meanwhile: try again")
 	}
-	_, err = e.account(ctx, d, password)
+	_, _, err = e.account(ctx, d, password)
 	return err
 }

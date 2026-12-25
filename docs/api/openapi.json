@@ -14476,6 +14476,7 @@
             "type": "string"
           },
           "cut_short": {
+            "description": "keys of this step were left out: a pattern finds them",
             "type": "boolean"
           },
           "keys": {
@@ -14509,10 +14510,15 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "note": {
+            "description": "which of the server's databases was read",
+            "type": "string"
           }
         },
         "required": [
-          "keys"
+          "keys",
+          "note"
         ],
         "type": "object"
       },
@@ -14687,6 +14693,9 @@
                 },
                 "openable": {
                   "type": "boolean"
+                },
+                "reason": {
+                  "type": "string"
                 },
                 "schema": {
                   "type": "string"
@@ -68191,7 +68200,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Keys of a Redis database, from a cursor, with their type and time to live.",
+        "summary": "Keys of a Redis database, from a cursor, with their type and time to live. Database 0 only.",
         "tags": [
           "explorer"
         ],

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -25,9 +26,16 @@ type fake struct {
 	read     func(agentops.ExplorerReadArgs) (agentops.ExplorerReadResult, error)
 	fail     error
 	kept     bool
+	during   func() // runs while the account is made or removed
 }
 
-func (f *fake) ExplorerAccount(_ context.Context, a agentops.ExplorerAccountArgs) (agentops.ExplorerAccountResult, error) {
+func (f *fake) ExplorerAccount(ctx context.Context, a agentops.ExplorerAccountArgs) (agentops.ExplorerAccountResult, error) {
+	if f.during != nil {
+		f.during()
+	}
+	if ctx.Err() != nil {
+		return agentops.ExplorerAccountResult{}, ctx.Err()
+	}
 	if err := a.Check(); err != nil {
 		return agentops.ExplorerAccountResult{}, err
 	}
@@ -272,4 +280,139 @@ func TestAnAccountThatWasOnlyShutIsSaid(t *testing.T) {
 		t.Fatal(kept, err)
 	}
 	state(false)
+}
+
+// A browser that goes away while the account is made changes nothing. The record is written
+// before the account: only a refusal of the database takes it away again.
+func TestTurningOnIsRecordedFirst(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	r.agent.during = func() {
+		if r.rows() != 1 {
+			t.Error("the account is made before its record")
+		}
+		cancel()
+	}
+	if err := r.e.enable(ctx, actions.Actor{}, "shop/pg"); err != nil {
+		t.Fatal(err)
+	}
+	if r.rows() != 1 {
+		t.Fatal("not recorded")
+	}
+	r.agent.during, r.agent.fail = nil, &agent.OpError{Code: agent.CodeTimeout, Msg: "stopped"}
+	if err := r.e.enable(context.Background(), actions.Actor{}, "shop/pg"); err == nil || r.rows() != 1 {
+		t.Errorf("an account that may be there lost its record: %v, %d rows", err, r.rows())
+	}
+	r.agent.fail = &agent.OpError{Code: agent.CodeConflict, Msg: "no"}
+	if err := r.e.enable(context.Background(), actions.Actor{}, "shop/pg"); err == nil || r.rows() != 0 {
+		t.Errorf("after a refusal: %v, %d rows", err, r.rows())
+	}
+}
+
+func TestMySQLsOwnDatabaseIsNotOpened(t *testing.T) {
+	r := newRig(t)
+	r.sql(`UPDATE databases SET engine = 'mysql', db_name = 'mysql' WHERE service_id = 1`)
+	ctx := context.Background()
+	if err := r.e.enable(ctx, actions.Actor{}, "shop/pg"); err == nil {
+		t.Error("turned on")
+	}
+	if _, _, _, err := r.e.read(ctx, "shop/pg", agentops.ExplorerReadArgs{What: agentops.ExplorerTables}); err == nil {
+		t.Error("read")
+	}
+	if len(r.agent.accounts)+len(r.agent.reads) != 0 {
+		t.Error("the database was asked")
+	}
+}
+
+// Every action as a signed-in admin calls it, with what of the database's answer reaches
+// the page.
+func TestEveryActionAsASignedInAdmin(t *testing.T) {
+	r := newRig(t)
+	sink, err := audit.New(r.st, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := actions.New(sink, slog.New(slog.DiscardHandler))
+	RegisterActions(reg, r.e)
+	r.sql(`INSERT INTO users(id, username, created_at) VALUES (1, 'admin', 1)`)
+	admin := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Minute))
+	call := func(name, in string) (any, error) {
+		res, err := reg.Invoke(ctx, admin, name, []byte(in), actions.Options{})
+		return res.Out, err
+	}
+	must := func(name, in string) any {
+		t.Helper()
+		out, err := call(name, in)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return out
+	}
+	const rows = `{"service":"shop/pg","schema":"public","table":"t"}`
+	if _, err := call("explorer.rows", rows); err == nil || !strings.Contains(err.Error(), "turn it on first") {
+		t.Errorf("rows while it is off: %v", err)
+	}
+	if _, err := call("explorer.keys", `{"service":"shop/cache"}`); err == nil || !strings.Contains(err.Error(), "turn it on first") {
+		t.Errorf("keys while it is off: %v", err)
+	}
+	if out := must("explorer.tables", `{"service":"shop/pg"}`).(TablesOut); out.Enabled || out.Engine != "postgres" || out.Tables == nil {
+		t.Errorf("off: %+v", out)
+	}
+	for _, ref := range []string{"shop/pg", "shop/cache"} {
+		if out := must("explorer.enable", `{"service":"`+ref+`"}`).(EnabledOut); !out.Enabled {
+			t.Errorf("%+v", out)
+		}
+	}
+	r.agent.read = func(a agentops.ExplorerReadArgs) (agentops.ExplorerReadResult, error) {
+		switch a.What {
+		case agentops.ExplorerTables:
+			return agentops.ExplorerReadResult{Tables: []agentops.ExplorerTable{{Schema: "public", Name: "t"}}, TablesCut: true}, nil
+		case agentops.ExplorerRows:
+			return agentops.ExplorerReadResult{NoPrimaryKey: true, RowSecurity: true, More: true, CutShort: true, ColumnsLeft: 3, Estimate: 9}, nil
+		case agentops.ExplorerKeys:
+			return agentops.ExplorerReadResult{Cursor: "0", CutShort: true}, nil
+		}
+		return agentops.ExplorerReadResult{Value: &agentops.ExplorerValue{Type: "string"}}, nil
+	}
+	if out := must("explorer.tables", `{"service":"shop/pg"}`).(TablesOut); !out.Enabled || len(out.Tables) != 1 || !out.Cut {
+		t.Errorf("on: %+v", out)
+	}
+	// Twice: a read releases the database.
+	for range 2 {
+		out := must("explorer.rows", rows).(RowsOut)
+		if !out.NoPrimaryKey || !out.RowSecurity || !out.More || !out.CutShort || out.ColumnsLeft != 3 || out.Estimate != 9 {
+			t.Errorf("rows: %+v", out)
+		}
+	}
+	// 10,000 rows can be looked through.
+	must("explorer.rows", `{"service":"shop/pg","schema":"public","table":"t","offset":9950}`)
+	if _, err := call("explorer.rows", `{"service":"shop/pg","schema":"public","table":"t","offset":9951}`); !errors.Is(err, actions.ErrInvalidInput) {
+		t.Errorf("beyond 10,000 rows: %v", err)
+	}
+	if out := must("explorer.keys", `{"service":"shop/cache"}`).(KeysOut); out.Cursor != "" || !out.CutShort || out.Note != "database 0 only" {
+		t.Errorf("keys: %+v", out)
+	}
+	if out := must("explorer.key", `{"service":"shop/cache","key":"aw=="}`).(KeyOut); out.Value == nil {
+		t.Errorf("key: %+v", out)
+	}
+	// The container asked about is the asked service's own.
+	target := r.e.c.Target
+	r.e.c.Target = func(context.Context, string) (int64, string, error) { return 2, strings.Repeat("2", 64), nil }
+	before := len(r.agent.reads)
+	if _, err := call("explorer.rows", rows); err == nil || !strings.Contains(err.Error(), "service changed") || len(r.agent.reads) != before {
+		t.Errorf("another service's container: %v", err)
+	}
+	r.e.c.Target = target
+	// Turned off while Redis had forgotten the account: nothing is made again.
+	r.agent.accounts = nil
+	r.agent.read = func(agentops.ExplorerReadArgs) (agentops.ExplorerReadResult, error) {
+		r.sql(`DELETE FROM database_readers WHERE service_id = 2`)
+		return agentops.ExplorerReadResult{NoAccount: true}, nil
+	}
+	if _, err := call("explorer.keys", `{"service":"shop/cache"}`); err == nil || !strings.Contains(err.Error(), "changed meanwhile") || len(r.agent.accounts) != 0 {
+		t.Errorf("made again after it was turned off: %v", err)
+	}
+	if out := must("explorer.disable", `{"service":"shop/pg"}`).(EnabledOut); out.Enabled || out.Note != "" || r.rows() != 0 {
+		t.Errorf("%+v", out)
+	}
 }

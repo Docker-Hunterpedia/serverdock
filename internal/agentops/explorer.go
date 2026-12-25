@@ -174,14 +174,34 @@ type ExplorerCell struct {
 	Cut  bool   `json:"cut,omitempty"`
 }
 
-// ExplorerTable is one table of the list. Openable is false for views and foreign tables:
-// a view runs the app's code, a foreign table reaches another server.
+// The reasons a table of the list is not openable.
+const (
+	NotOpenableForeign = "foreign"
+	NotOpenableOwner   = "owner"
+)
+
+// MySQLSystemDatabase reports whether name is one of MySQL's own databases, which hold
+// its accounts and their password hashes.
+func MySQLSystemDatabase(name string) bool {
+	switch strings.ToLower(name) {
+	case "mysql", "sys", "information_schema", "performance_schema":
+		return true
+	}
+	return false
+}
+
+// ExplorerTable is one table or view of the list. Openable is false, and Reason set, for
+// one that reads from another server, and for one whose reading would run code of a role
+// that is not a superuser.
 type ExplorerTable struct {
 	Schema   string `json:"schema"`
 	Name     string `json:"name"`
 	Kind     string `json:"kind"`     // table, view, materialized view or foreign table
 	Estimate int64  `json:"estimate"` // of its rows, -1 unknown
 	Openable bool   `json:"openable"`
+	// Reason says why one is not openable: "foreign" (it reads from another server) or
+	// "owner" (opening it would run code of a role that is not a superuser).
+	Reason string `json:"reason,omitempty"`
 }
 
 // ExplorerColumn is one column.

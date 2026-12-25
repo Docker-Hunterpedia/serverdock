@@ -109,7 +109,8 @@ func (in KeysIn) Validate() error {
 type KeysOut struct {
 	Keys           []agentops.ExplorerKeyInfo `json:"keys"`
 	Cursor         string                     `json:"cursor,omitempty" doc:"empty: the end"`
-	CutShort       bool                       `json:"cut_short,omitempty"`
+	CutShort       bool                       `json:"cut_short,omitempty" doc:"keys of this step were left out: a pattern finds them"`
+	Note           string                     `json:"note" doc:"which of the server's databases was read"`
 	AccountMissing bool                       `json:"account_missing,omitempty"`
 }
 
@@ -193,7 +194,7 @@ func RegisterActions(r *actions.Registry, e *Explorer) {
 		},
 	})
 	actions.Register(r, actions.Def[KeysIn, KeysOut]{
-		Name: "explorer.keys", Summary: "Keys of a Redis database, from a cursor, with their type and time to live.",
+		Name: "explorer.keys", Summary: "Keys of a Redis database, from a cursor, with their type and time to live. Database 0 only.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, AuditRead: true,
 		Target: func(in KeysIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in KeysIn) (KeysOut, error) {
@@ -208,7 +209,7 @@ func RegisterActions(r *actions.Registry, e *Explorer) {
 			if res.Cursor == "0" {
 				res.Cursor = ""
 			}
-			return KeysOut{Keys: res.Keys, Cursor: res.Cursor, CutShort: res.CutShort, AccountMissing: res.NoAccount}, nil
+			return KeysOut{Note: "database 0 only", Keys: res.Keys, Cursor: res.Cursor, CutShort: res.CutShort, AccountMissing: res.NoAccount}, nil
 		},
 	})
 	actions.Register(r, actions.Def[KeyIn, KeyOut]{

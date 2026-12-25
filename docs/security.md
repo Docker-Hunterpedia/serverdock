@@ -323,6 +323,8 @@ Tried by hand as the account on PostgreSQL 17 and 18, outside a read-only transa
 - What a person types never becomes SQL text or a function name: identifiers come from the catalogue lookup of the same connection, values are passed as parameters, and every statement is a constant.
 - PostgreSQL and MySQL: every read runs in a read-only transaction with a statement, a lock and an idle limit, and the account may hold two connections.
 - Opening a view runs its query, and with it the functions of the app it calls, also `SECURITY DEFINER` ones. Their writes are refused by the read-only transaction. A function that itself opens another connection (for example `dblink`) is outside this.
+- A view, a table with row level security or a table with a column type of a role that is not a superuser is not opened: reading it would run that role's code with the right to read everything. Values are bounded before they are unpacked, temporary files are limited to 256 MB, and when a PostgreSQL database is opened to the network its reader can sign in from there too.
+- Turning off never raises rights: the reader's `SECURITY DEFINER` routines become `SECURITY INVOKER`, its views `security_invoker`, and its rules are disabled, before what it owns is given to the main user.
 - Redis has no transactions, limits or connection limit for one user: the account's command list holds no write command.
 
 ## Rules (non-negotiable)

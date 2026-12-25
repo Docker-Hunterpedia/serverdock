@@ -297,6 +297,18 @@ func explorerPostgres(t *testing.T, image string) {
 		t.Errorf("%s backends of the reader are left", n)
 	}
 
+	// A limit on temporary files, which the reader cannot lift.
+	if got := sql(`SELECT array_to_string(rolconfig, ',') FROM pg_roles WHERE rolname = 'serverdock_reader'`); !strings.Contains(got, "temp_file_limit=256MB") {
+		t.Errorf("the account's settings: %s", got)
+	}
+	if out, failed := r.sh(t, `psql -w -X -h "$(hostname -i)" -U serverdock_reader -d app -v ON_ERROR_STOP=1 -c "SET temp_file_limit = -1"`, "PGPASSWORD="+readerPassword); !failed {
+		t.Errorf("the reader lifted its limit: %s", out)
+	}
+	pgBusy(t, r)
+	pgCancel(t, r, sql)
+	pgOthersCode(t, r, sql, read)
+	pgLargeCompressed(t, r, sql, read)
+	pgHandOver(t, r, sql)
 	pgRemoval(t, r, sql)
 
 	// Disable removes it; asking then says the account is missing.
@@ -323,6 +335,177 @@ func columns(n int) string {
 		list[i] = "c" + strconv.Itoa(i) + " int"
 	}
 	return strings.Join(list, ", ")
+}
+
+// The reader may hold two connections: the third is told that the database is busy.
+func pgBusy(t *testing.T, r *rig) {
+	t.Helper()
+	var held []*exec.Cmd
+	for range 2 {
+		c := exec.Command("docker", "exec", r.container, "psql", "-X", "-q", "-U", "serverdock_reader", "-d", "app", "-c", "SELECT pg_sleep(8)")
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, c)
+	}
+	time.Sleep(2 * time.Second)
+	_, err := r.read(map[string]any{"engine": "postgres", "database": "app", "what": "rows", "schema": "public", "table": "t"})
+	wantOp(t, err, agent.CodeConflict, "busy")
+	for _, c := range held {
+		_ = c.Wait()
+	}
+}
+
+// Reads that are given up while they run (a closed browser tab) end their client and leave
+// the database as it was: a client that passed to the server's process 1 and was ended there
+// restarted the whole server.
+func pgCancel(t *testing.T, r *rig, sql func(string) string) {
+	t.Helper()
+	started := sql(`SELECT pg_postmaster_start_time()`)
+	for range 8 {
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		raw, _ := json.Marshal(map[string]any{"container": r.container, "service": 7, "engine": "postgres", "database": "app", "password": readerPassword,
+			"what": "rows", "schema": "public", "table": "slow", "cursor": "0"})
+		_, err := r.h[agent.OpExplorerRead](ctx, raw, nil)
+		cancel()
+		if err == nil {
+			t.Fatal("the read was not cancelled")
+		}
+	}
+	time.Sleep(2 * time.Second)
+	r.noClient(t, "psql")
+	logs, err := exec.Command("docker", "logs", r.container).CombinedOutput()
+	if err != nil || strings.Contains(string(logs), "reinitializing") || sql(`SELECT pg_postmaster_start_time()`) != started {
+		t.Errorf("the database was restarted: %v", err)
+	}
+}
+
+// What would run code of a role that is not a superuser with the reader's right to read
+// everything is listed and not opened.
+func pgOthersCode(t *testing.T, r *rig, sql func(string) string, read func(string, string, string, int) (agentops.ExplorerReadResult, error)) {
+	t.Helper()
+	sql(`CREATE ROLE low; GRANT CREATE ON SCHEMA public TO low;
+		SET ROLE low;
+		CREATE TABLE low_plain (a int); CREATE VIEW low_view AS SELECT 1 AS x;
+		CREATE TABLE low_rls (a int); ALTER TABLE low_rls ENABLE ROW LEVEL SECURITY;
+		CREATE TYPE low_mood AS ENUM ('a');
+		RESET ROLE;
+		CREATE TABLE typed (a public.low_mood); CREATE TABLE typed_list (a public.low_mood[]);`)
+	list, err := read("tables", "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, reason := range map[string]string{"low_plain": "", "t": "", "v": "", "hidden": "", "low_view": "owner", "low_rls": "owner", "typed": "owner", "typed_list": "owner", "f": "foreign", "parts": "foreign"} {
+		x := tableNamed(list.Tables, name)
+		if x == nil || x.Openable != (reason == "") || x.Reason != reason {
+			t.Errorf("%s: %+v, want reason %q", name, x, reason)
+			continue
+		}
+		_, err := read("rows", "public", name, 0)
+		if reason == "" && err != nil && name != "hidden" {
+			t.Errorf("%s: %v", name, err)
+		} else if reason != "" {
+			wantOp(t, err, agent.CodeNotFound, "no such table")
+		}
+	}
+}
+
+// A value that is small as stored and large when read is not read: the database would unpack
+// all of it to cut it. The peak of the reader's own memory is measured while it reads.
+func pgLargeCompressed(t *testing.T, r *rig, sql func(string) string, read func(string, string, string, int) (agentops.ExplorerReadResult, error)) {
+	t.Helper()
+	sql(`CREATE TABLE packed (a int PRIMARY KEY, b jsonb, c jsonb, d jsonb, e jsonb, f jsonb, g bytea);
+		INSERT INTO packed SELECT n, j, j, j, j, j, convert_to(repeat('a', 60000000), 'UTF8') FROM (SELECT pg_catalog.to_jsonb(repeat('a', 60000000)) AS j) x, generate_series(1, 2) n;`)
+	// The sampler ends by itself: it is the exec's own process, and leaves nothing behind.
+	const sample = `rm -f /tmp/sd_stop; max=0; n=0
+while [ ! -e /tmp/sd_stop ] && [ $n -lt 100000 ]; do
+	n=$((n+1))
+	for p in /proc/[0-9]*; do
+		case "$(tr '\0' ' ' <$p/cmdline 2>/dev/null)" in "postgres: serverdock_reader "*)
+			v=0; while read -r k x _; do [ "$k" = RssAnon: ] && v=$x; done <$p/status; [ "$v" -gt $max ] && max=$v ;;
+		esac
+	done 2>/dev/null
+done; echo $max`
+	peak := make(chan string, 1)
+	go func() {
+		out, _ := exec.Command("docker", "exec", r.container, "sh", "-c", sample).Output()
+		peak <- strings.TrimSpace(string(out))
+	}()
+	time.Sleep(time.Second)
+	got, err := read("rows", "public", "packed", 0)
+	// Read again, so that the sampler sees a short read also on a loaded machine.
+	for range 4 {
+		if _, again := read("rows", "public", "packed", 0); err == nil {
+			err = again
+		}
+	}
+	_, _ = r.sh(t, "touch /tmp/sd_stop")
+	kb, perr := strconv.Atoi(<-peak)
+	t.Logf("the reader's peak: %d kB", kb)
+	if perr != nil || kb == 0 || kb > 200<<10 {
+		t.Errorf("the reader's memory reached %d kB (0: it was not seen): %v", kb, perr)
+	}
+	if err != nil || len(got.Rows) != 2 {
+		t.Fatalf("%d rows: %v", len(got.Rows), err)
+	}
+	// Five jsonb values are not read; of bytes only the head is unpacked.
+	for i, c := range got.Rows[0][1:] {
+		want := agentops.CellLarge
+		if i == 5 {
+			want = agentops.CellBinary
+		}
+		if c == nil || c.Kind != want {
+			t.Errorf("column %d: %+v", i+1, c)
+		}
+	}
+	sql(`DROP TABLE packed`)
+}
+
+// What the reader came to own runs with no more than its caller's rights after it is given
+// to the main user, who is a superuser.
+func pgHandOver(t *testing.T, r *rig, sql func(string) string) {
+	t.Helper()
+	as := func(db, script string) (string, bool) {
+		out, failed := r.sh(t, `printf '%s\n' "$S" | PGDATABASE="$D" psql -X -q -At -v ON_ERROR_STOP=1 -U app 2>&1`, "S=SET ROLE low; "+script, "D="+db)
+		return strings.TrimSpace(out), failed
+	}
+	in := func(db, script string) {
+		t.Helper()
+		if out, failed := r.sh(t, `printf '%s\n' "$S" | PGDATABASE="$D" psql -X -q -At -v ON_ERROR_STOP=1 -U app 2>&1`, "S="+script, "D="+db); failed {
+			t.Fatalf("%s: %s", script, out)
+		}
+	}
+	const report = `CREATE FUNCTION public."re port"(q text) RETURNS text LANGUAGE plpgsql SECURITY DEFINER AS $f$ DECLARE r text; BEGIN EXECUTE q INTO r; RETURN r; END $f$;
+		ALTER FUNCTION public."re port"(text) OWNER TO serverdock_reader;`
+	in("app", report+`
+		CREATE PROCEDURE public.proc() LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'; ALTER PROCEDURE public.proc() OWNER TO serverdock_reader;
+		CREATE TABLE guarded (a int); CREATE VIEW door AS SELECT * FROM guarded; ALTER VIEW door OWNER TO serverdock_reader; GRANT INSERT ON door TO low;`)
+	sql(`CREATE DATABASE other`)
+	in("other", report)
+	if err := r.account("postgres", "app", "app", "", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, db := range []string{"app", "other"} {
+		if out, _ := as(db, `SELECT public."re port"('SELECT current_user')`); out != "low" {
+			t.Errorf("%s: the function runs as %q", db, out)
+		}
+		if out, failed := as(db, `SELECT public."re port"('SELECT pg_catalog.pg_read_file(''/etc/hostname'')')`); !failed {
+			t.Errorf("%s: a server file was read: %s", db, out)
+		}
+	}
+	if got := sql(`SELECT count(*) FROM pg_proc WHERE proname IN ('re port', 'proc') AND prosecdef`); got != "0" {
+		t.Errorf("%s routines still run with their owner's rights", got)
+	}
+	if out, failed := as("app", `INSERT INTO public.door VALUES (1)`); !failed || !strings.Contains(out, "permission denied") {
+		t.Errorf("the view writes with its owner's rights: %v %s", failed, out)
+	}
+	if got := sql(`SELECT count(*) FROM guarded`); got != "0" {
+		t.Errorf("%s rows were written", got)
+	}
+	sql(`DROP DATABASE other`)
+	if err := r.account("postgres", "app", "app", "", true); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // pgRemoval gives the reader things of its own, as a person or somebody with its password
@@ -534,11 +717,18 @@ func explorerMySQL(t *testing.T, image string) {
 		CREATE TABLE t (a int PRIMARY KEY, b text); INSERT INTO t WITH RECURSIVE g(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < 120) SELECT n, CONCAT('row ', n) FROM g;
 		CREATE TABLE big (a int PRIMARY KEY, b longtext, c longblob); INSERT INTO big VALUES (1, REPEAT('a', 3000000), REPEAT('b', 3000000)), (2, REPEAT('é', 3000), 'x');
 		CREATE TABLE nokey (a int, u int NOT NULL UNIQUE); CREATE VIEW v AS SELECT * FROM t;
+		CREATE VIEW slowview AS SELECT COUNT(*) c FROM information_schema.columns a, information_schema.columns b, information_schema.columns c;
 		CREATE TABLE wide (` + columns(130) + `); INSERT INTO wide VALUES ();`)
 	root(`CREATE USER 'serverdock_reader'@'localhost' IDENTIFIED BY 'old-password'; GRANT ALL ON *.* TO 'serverdock_reader'@'localhost';`)
+	// The general log, on, keeps no statement that holds the reader's password.
+	root("SET GLOBAL log_output = 'TABLE'; SET GLOBAL general_log = ON")
 	if err := r.account("mysql", "my_app", "", "root-pw", true); err != nil {
 		t.Fatal(err)
 	}
+	if n := root("SELECT COUNT(*) FROM mysql.general_log WHERE LOCATE('SET @pw', argument) > 0 AND LOCATE('general_log', argument) = 0"); n != "0" {
+		t.Errorf("%s lines of the general log hold the password", n)
+	}
+	root("SET GLOBAL general_log = OFF; TRUNCATE mysql.general_log")
 	grants := root("SHOW GRANTS FOR 'serverdock_reader'@'localhost'")
 	if lines := strings.Split(grants, "\n"); len(lines) != 2 || !strings.Contains(grants, "GRANT SELECT ON `my\\_app`.*") || !strings.Contains(grants, "GRANT USAGE ON *.*") {
 		t.Errorf("grants: %s", grants)
@@ -637,6 +827,25 @@ func explorerMySQL(t *testing.T, image string) {
 	}
 	if c := p.Rows[1][1]; !c.Cut || c.Size != 6000 || c.Text != strings.Repeat("é", 1024) {
 		t.Errorf("long: %d %v", c.Size, c.Cut)
+	}
+
+	// The database's own limit ends a slow query, before the one outside it.
+	_, err = read("rows", "slowview", 0)
+	wantOp(t, err, agent.CodeTimeout, "after 10 seconds")
+	// The account may hold two connections.
+	var held []*exec.Cmd
+	for range 2 {
+		c := exec.Command("docker", "exec", "-e", "MYSQL_PWD="+readerPassword, r.container, "mysql", "-userverdock_reader", "-e", "SELECT SLEEP(8)")
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, c)
+	}
+	time.Sleep(2 * time.Second)
+	_, err = read("rows", "t", 0)
+	wantOp(t, err, agent.CodeConflict, "busy")
+	for _, c := range held {
+		_ = c.Wait()
 	}
 
 	// A table somebody holds: the question ends, and no client program is left.
@@ -854,7 +1063,8 @@ PEXPIRE text 600000`)
 	// A restart forgets the account.
 	docker(t, "restart", r.container)
 	for i := 0; i < 60; i++ {
-		if _, failed := r.sh(t, "redis-cli PING"); !failed {
+		// PING answers an error, too, while the data is loading.
+		if out, _ := r.sh(t, "REDISCLI_AUTH=right-pw redis-cli --no-auth-warning PING"); strings.TrimSpace(out) == "PONG" {
 			break
 		}
 		time.Sleep(time.Second)

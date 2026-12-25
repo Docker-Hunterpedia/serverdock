@@ -17,7 +17,7 @@ import (
 // stands in them as a hexadecimal literal, which holds no character of SQL; the database
 // looks it up in information_schema and quotes what it finds before it is part of a
 // statement.
-const myClient = sqlIn + ` | exec mysql --default-character-set=utf8mb4 --connect-timeout=10 -u "$SD_USER" -N -B -r`
+const myClient = `exec mysql --default-character-set=utf8mb4 --connect-timeout=10 -u "$SD_USER" -N -B -r` + sqlDoc
 
 func (h *handlers) mysql(ctx context.Context, container, user, password, script string) (clientRun, error) {
 	return h.client(ctx, container, []string{"sh", "-c", myClient},
@@ -39,7 +39,8 @@ EXECUTE g;
 `
 
 func (h *handlers) myAccount(ctx context.Context, a agentops.ExplorerAccountArgs) error {
-	script := myDrop
+	// First of all: the general log would keep the password, which is set from hexadecimal.
+	script := "SET SESSION sql_log_off = ON;\nSET SESSION lock_wait_timeout = 10;\n" + myDrop
 	if a.Enable {
 		script += myValue("pw", a.Password.Get()) + myValue("db", a.Database) + myCreate
 	}
@@ -80,15 +81,18 @@ SET @cells = NULL;
 SELECT GROUP_CONCAT(REPLACE(
 	IF(data_type IN ('binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob', 'bit', 'geometry', 'point', 'linestring', 'polygon', 'multipoint', 'multilinestring', 'multipolygon', 'geomcollection', 'vector'),
 		'IF(# IS NULL, NULL, IF(OCTET_LENGTH(#) > 1048576, JSON_ARRAY(''large'', '''', OCTET_LENGTH(#)), JSON_ARRAY(''binary'', HEX(LEFT(#, 32)), OCTET_LENGTH(#))))',
-		'IF(# IS NULL, NULL, IF(OCTET_LENGTH(#) > 1048576, JSON_ARRAY(''large'', '''', OCTET_LENGTH(#)), JSON_ARRAY(''text'', LEFT(CONVERT(# USING utf8mb4), 1024), OCTET_LENGTH(#))))'),
+		'IF(# IS NULL, NULL, IF(OCTET_LENGTH(#) > 1048576, JSON_ARRAY(''large'', '''', OCTET_LENGTH(#)), JSON_ARRAY(''text'', LEFT(CONVERT(# USING utf8mb4), 1024), OCTET_LENGTH(#), CHAR_LENGTH(CONVERT(# USING utf8mb4)) > 1024)))'),
 	'#', CONCAT('` + "`" + `', REPLACE(column_name, '` + "`" + `', '` + "``" + `'), '` + "`" + `')) ORDER BY ordinal_position SEPARATOR ', ')
 INTO @cells
 FROM (SELECT column_name, data_type, ordinal_position FROM information_schema.columns WHERE ` + myWhere + ` AND ` + myBase + ` ORDER BY ordinal_position LIMIT 100) c;
+SET @cols = NULL;
+SELECT GROUP_CONCAT(CONCAT('` + "`" + `', REPLACE(column_name, '` + "`" + `', '` + "``" + `'), '` + "`" + `') ORDER BY ordinal_position SEPARATOR ', ')
+INTO @cols FROM (SELECT column_name, ordinal_position FROM information_schema.columns WHERE ` + myWhere + ` AND ` + myBase + ` ORDER BY ordinal_position LIMIT 100) c;
 SET @order = NULL;
 SELECT GROUP_CONCAT(CONCAT('` + "`" + `', REPLACE(column_name, '` + "`" + `', '` + "``" + `'), '` + "`" + `') ORDER BY seq_in_index SEPARATOR ', ')
 INTO @order FROM information_schema.statistics WHERE ` + myWhere + ` AND index_name = 'PRIMARY';
-SET @q = IF(@cells IS NULL OR @name IS NULL, 'SELECT 1 FROM DUAL WHERE FALSE', CONCAT('SELECT JSON_ARRAY(', @cells, ') FROM ` + "`" + `', REPLACE(@db, '` + "`" + `', '` + "``" + `'), '` + "`" + `.` + "`" + `', REPLACE(@name, '` + "`" + `', '` + "``" + `'), '` + "`" + `',
-	IF(@order IS NULL, '', CONCAT(' ORDER BY ', @order)), ' LIMIT 51 OFFSET ', @off));
+SET @q = IF(@cells IS NULL OR @name IS NULL, 'SELECT 1 FROM DUAL WHERE FALSE', CONCAT('SELECT JSON_ARRAY(', @cells, ') FROM (SELECT ', @cols, ' FROM ` + "`" + `', REPLACE(@db, '` + "`" + `', '` + "``" + `'), '` + "`" + `.` + "`" + `', REPLACE(@name, '` + "`" + `', '` + "``" + `'), '` + "`" + `',
+	IF(@order IS NULL, '', CONCAT(' ORDER BY ', @order)), ' LIMIT 51 OFFSET ', @off, ') AS sd_page'));
 PREPARE r FROM @q;
 EXECUTE r;
 `
@@ -109,7 +113,8 @@ func (h *handlers) myRead(ctx context.Context, a agentops.ExplorerReadArgs, res 
 	}
 	if run.code != 0 {
 		switch {
-		case strings.Contains(run.errText, "ERROR 1045"):
+		// 1524: MySQL 8.4 answers some unknown accounts as if they used a plugin it lacks.
+		case strings.Contains(run.errText, "ERROR 1045") || strings.Contains(run.errText, "ERROR 1524"):
 			res.NoAccount = true
 			return nil
 		case strings.Contains(run.errText, "ERROR 3024") || strings.Contains(run.errText, "ERROR 1205"):

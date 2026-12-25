@@ -25,10 +25,16 @@ import (
 const (
 	// explorerWait is the limit outside the database, whose own is 10 seconds.
 	explorerWait = 15 * time.Second
+	// accountWait is the limit of making and removing the account: every statement there has a
+	// limit of the database's own, which ends first.
+	accountWait = 4 * time.Minute
 	// explorerOutput bounds what of a client program is kept.
 	explorerOutput = 4 << 20
 
 	explorerStopped  = "stopped after 10 seconds"
+	explorerCut      = "stopped after 15 seconds"
+	explorerUnread   = "the database cannot read this table: use your own client"
+	explorerLoading  = "the database is still loading its data, try again"
 	explorerNoAnswer = "the database did not answer the question"
 	explorerNotRead  = "the database does not let the read-only account read this"
 	explorerWrites   = "reading this view makes the app's code write, which the explorer never allows"
@@ -56,12 +62,15 @@ type clientRun struct {
 }
 
 // An exec's environment entry holds at most dockerapi.MaxExecArg bytes, so a script travels
-// in up to five of them, which the client's command joins again (sqlIn).
+// in up to five of them, which the client reads as its input (sqlDoc).
 const (
 	sqlPart  = dockerapi.MaxExecArg - 16
 	sqlParts = 5
-	// sqlIn writes the script to the client's input.
-	sqlIn = `{ printf '%s' "$SD_SQL" "$SD_SQL1" "$SD_SQL2" "$SD_SQL3" "$SD_SQL4"; echo; }`
+	// sqlDoc gives the script to the client as its input. A here-document, so that the client
+	// is the exec's own process: a client below a shell, when both are ended and the shell
+	// goes first, passes to the container's process 1, and PostgreSQL takes the death of
+	// such a child for a crash and restarts itself.
+	sqlDoc = " <<SDEOF\n$SD_SQL$SD_SQL1$SD_SQL2$SD_SQL3$SD_SQL4\nSDEOF"
 )
 
 // splitScript puts the script of env into its parts. A part ends between two characters: the
@@ -80,20 +89,26 @@ func splitScript(env []string) ([]string, bool) {
 				n--
 			}
 			if i == sqlParts {
-				return nil, false
+				break
 			}
 			name := "SD_SQL"
 			if i > 0 {
 				name += strconv.Itoa(i)
 			}
+			// Every part is set, also an empty one: a variable of that name that the container
+			// has of its own never becomes part of the script.
 			out = append(out, name+"="+script[:n])
-			if script = script[n:]; script == "" {
-				break
-			}
+			script = script[n:]
+		}
+		if script != "" {
+			return nil, false
 		}
 	}
 	return out, true
 }
+
+// unhurried marks a context whose client programs may take accountWait.
+type unhurried struct{}
 
 // client runs a database's own client program in its container, marked, so that it can be
 // ended: closing the stream of an exec leaves the program running (marker.go).
@@ -105,7 +120,11 @@ func (h *handlers) client(ctx context.Context, container string, argv, env []str
 	if !fits {
 		return clientRun{}, opErr(agent.CodeConflict, "too long to ask about")
 	}
-	run, cancel := context.WithTimeout(ctx, explorerWait)
+	wait := explorerWait
+	if ctx.Value(unhurried{}) != nil {
+		wait = accountWait
+	}
+	run, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	exec, err := h.Docker.ExecCreate(run, container, argv, append(env, MarkerEnv+"="+id))
 	if err != nil {
@@ -117,7 +136,7 @@ func (h *handlers) client(ctx context.Context, container string, argv, env []str
 	if err != nil {
 		EndMarked(ctx, h.Docker, container, id, exec, time.Since(started))
 		if run.Err() != nil {
-			return clientRun{}, opErr(agent.CodeTimeout, explorerStopped)
+			return clientRun{}, opErr(agent.CodeTimeout, explorerCut)
 		}
 		return clientRun{}, dockerErr(ctx, err)
 	}
@@ -142,6 +161,10 @@ func (h *handlers) explorerAccount(ctx context.Context, raw json.RawMessage, _ *
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
+	// Ending a removal half way would leave the account half removed, and the scripts of it
+	// have processes below a shell: a browser that goes away changes nothing here.
+	ctx, cancel := context.WithTimeout(context.WithValue(context.WithoutCancel(ctx), unhurried{}, true), accountWait)
+	defer cancel()
 	if _, err := h.container(ctx, a.Container, a.Service); err != nil {
 		return nil, err
 	}
@@ -202,6 +225,7 @@ type sqlLine struct {
 	Kind     string `json:"k"`
 	Estimate int64  `json:"n"`
 	Foreign  flag   `json:"f"`
+	Others   flag   `json:"o"`
 
 	Head    flag `json:"head"`
 	Columns int  `json:"columns"`
@@ -213,20 +237,26 @@ type sqlLine struct {
 	Key    flag   `json:"p"`
 }
 
-// cell reads one value of a row: null, or [kind, text, size].
+// cell reads one value of a row: null, or [kind, text, size], and for text whether the
+// database has more characters than were taken. Only the database can tell: size counts the
+// bytes as it stores them, which need not be UTF-8.
 func cell(raw json.RawMessage) (*agentops.ExplorerCell, error) {
 	if string(raw) == "null" {
 		return nil, nil
 	}
 	var parts []json.RawMessage
 	c := &agentops.ExplorerCell{}
-	if json.Unmarshal(raw, &parts) != nil || len(parts) != 3 || json.Unmarshal(parts[0], &c.Kind) != nil ||
+	if json.Unmarshal(raw, &parts) != nil || len(parts) < 3 || len(parts) > 4 || json.Unmarshal(parts[0], &c.Kind) != nil ||
 		json.Unmarshal(parts[1], &c.Text) != nil || json.Unmarshal(parts[2], &c.Size) != nil {
 		return nil, unreadableAnswer()
 	}
 	switch c.Kind {
 	case agentops.CellText:
-		c.Cut = int64(len(c.Text)) < c.Size && utf8.RuneCountInString(c.Text) >= agentops.ExplorerCellChars
+		var more flag
+		if len(parts) != 4 || json.Unmarshal(parts[3], &more) != nil {
+			return nil, unreadableAnswer()
+		}
+		c.Cut = bool(more)
 	case agentops.CellBinary:
 		c.Text = strings.ToLower(c.Text)
 		c.Cut = c.Size > int64(len(c.Text)/2)
@@ -310,8 +340,16 @@ func tablesResult(run clientRun, res *agentops.ExplorerReadResult, kinds map[str
 			res.TablesCut = true
 			break
 		}
-		res.Tables = append(res.Tables, agentops.ExplorerTable{Schema: l.Schema, Name: l.Table, Kind: kinds[l.Kind], Estimate: l.Estimate,
-			Openable: open[l.Kind] && !bool(l.Foreign)})
+		t := agentops.ExplorerTable{Schema: l.Schema, Name: l.Table, Kind: kinds[l.Kind], Estimate: l.Estimate}
+		switch {
+		case !open[l.Kind] || bool(l.Foreign):
+			t.Reason = agentops.NotOpenableForeign
+		case bool(l.Others):
+			t.Reason = agentops.NotOpenableOwner
+		default:
+			t.Openable = true
+		}
+		res.Tables = append(res.Tables, t)
 	}
 	return nil
 }

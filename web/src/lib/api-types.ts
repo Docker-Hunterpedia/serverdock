@@ -2036,7 +2036,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Keys of a Redis database, from a cursor, with their type and time to live. */
+        /** Keys of a Redis database, from a cursor, with their type and time to live. Database 0 only. */
         post: operations["explorer.keys"];
         delete?: never;
         options?: never;
@@ -9672,6 +9672,7 @@ export interface components {
             account_missing?: boolean;
             /** @description empty: the end */
             cursor?: string;
+            /** @description keys of this step were left out: a pattern finds them */
             cut_short?: boolean;
             keys: {
                 binary: boolean;
@@ -9680,6 +9681,8 @@ export interface components {
                 ttl_ms: number;
                 type: string;
             }[];
+            /** @description which of the server's databases was read */
+            note: string;
         };
         ExplorerRowsInput: {
             /** @description the first row, 0 to 9950 */
@@ -9734,6 +9737,7 @@ export interface components {
                 kind: string;
                 name: string;
                 openable: boolean;
+                reason?: string;
                 schema: string;
             }[];
         };

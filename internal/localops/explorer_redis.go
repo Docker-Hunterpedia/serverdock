@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -21,7 +23,7 @@ var redisReads = []string{"+scan", "+type", "+pttl", "+strlen", "+getrange", "+h
 
 // redisClient reads the commands from its input, one a line. --csv quotes every byte, so that
 // a value of any bytes is one token.
-const redisClient = sqlIn + ` | exec redis-cli --no-auth-warning --csv --user "$SD_USER"`
+const redisClient = `exec redis-cli --no-auth-warning --csv --user "$SD_USER"` + sqlDoc
 
 const (
 	redisBatch      = 19 << 10 // of the script's parts; one command of the longest key fits
@@ -30,6 +32,8 @@ const (
 	redisStream     = 20       // entries of a stream: one command each
 	redisMeanMax    = 64 << 10 // a collection with a larger mean element shows its counts only
 	redisNameShown  = 512
+	redisKeysAsked  = 10               // keys whose type and time to live are asked together
+	redisReadWait   = 15 * time.Second // for the whole read, which is many client programs
 )
 
 func (h *handlers) redisAccount(ctx context.Context, a agentops.ExplorerAccountArgs) error {
@@ -156,6 +160,9 @@ func (h *handlers) redisAsk(ctx context.Context, a agentops.ExplorerReadArgs, co
 			return nil, false, opErr(agent.CodeConflict, explorerNoAnswer)
 		}
 		for _, line := range lines {
+			if strings.HasPrefix(line, "ERROR,") && strings.Contains(line, "LOADING") {
+				return nil, false, opErr(agent.CodeConflict, explorerLoading)
+			}
 			if strings.HasPrefix(line, "ERROR,") {
 				if strings.Contains(line, "NOAUTH") || strings.Contains(line, "NOPERM") {
 					return nil, true, nil
@@ -233,6 +240,8 @@ func keyInfo(key []byte) agentops.ExplorerKeyInfo {
 }
 
 func (h *handlers) redisRead(ctx context.Context, a agentops.ExplorerReadArgs, res *agentops.ExplorerReadResult) error {
+	ctx, cancel := context.WithTimeout(ctx, redisReadWait)
+	defer cancel()
 	if a.What == agentops.ExplorerKeys {
 		return h.redisKeys(ctx, a, res)
 	}
@@ -270,36 +279,49 @@ func (h *handlers) redisKeys(ctx context.Context, a agentops.ExplorerReadArgs, r
 		}
 	}
 	res.Cursor = cursor
-	commands := []string{}
-	for _, k := range keys {
-		// A key too long to open is too long to ask about, too.
-		if len(k) <= agentops.ExplorerMaxKey {
-			commands = append(commands, "TYPE "+word(k), "PTTL "+word(k))
-		}
-	}
-	replies, no, err := h.redisAsk(ctx, a, commands)
-	if err != nil || no {
-		res.NoAccount = no
-		return err
-	}
-	size, i := 0, 0
+	// First what fits in the answer: nothing is asked about a key that is not shown. A cursor
+	// cannot stop in the middle, so a page that does not fit says that keys were left out.
+	shown, size := []agentops.ExplorerKeyInfo{}, 0
 	for _, k := range keys {
 		info := keyInfo(k)
-		if info.ID != nil {
-			info.Type, info.TTLMs = text(replies[i]), number(replies[i+1])
-			i += 2
-			if info.Type == "none" {
-				continue // it expired between the two questions
-			}
-		} else {
-			info.TTLMs = -1
-		}
-		// A cursor cannot stop in the middle, so a page that does not fit says it.
 		if size += len(info.Name)*6 + len(info.ID)*4/3 + 64; size > agentops.ExplorerAnswerBytes {
 			res.CutShort = true
 			break
 		}
-		res.Keys = append(res.Keys, info)
+		shown = append(shown, info)
+	}
+	for start := 0; start < len(shown); start += redisKeysAsked {
+		group := shown[start:min(start+redisKeysAsked, len(shown))]
+		commands := []string{}
+		for _, info := range group {
+			// A key too long to open is too long to ask about, too.
+			if info.ID != nil {
+				commands = append(commands, "TYPE "+word(info.ID), "PTTL "+word(info.ID))
+			}
+		}
+		replies, no, err := h.redisAsk(ctx, a, commands)
+		var oe *agent.OpError
+		if errors.As(err, &oe) && oe.Code == agent.CodeTimeout && len(res.Keys) > 0 {
+			res.CutShort = true
+			return nil
+		}
+		if err != nil || no {
+			res.NoAccount = no
+			return err
+		}
+		i := 0
+		for _, info := range group {
+			if info.ID == nil {
+				info.TTLMs = -1
+			} else {
+				info.Type, info.TTLMs = text(replies[i]), number(replies[i+1])
+				i += 2
+				if info.Type == "none" {
+					continue // it expired between the two questions
+				}
+			}
+			res.Keys = append(res.Keys, info)
+		}
 	}
 	return nil
 }
