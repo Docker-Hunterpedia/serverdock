@@ -8,9 +8,20 @@ An admin can get a shell on the server from the panel. It is **off** until root 
 sudo serverdock host-shell enable --user NAME
 ```
 
-`NAME` is an account in `/etc/passwd` with a login shell. ServerDock's own account is refused. The command says what the shell does and does not protect against, and asks you to type `yes`.
+`NAME` is an account in `/etc/passwd` with a login shell. ServerDock's own account is refused. The command says this and asks you to type `yes`:
 
-If the account can become root without a password, add `--allow-root`. That is so for a user with id 0, a `NOPASSWD` sudo rule, or a member of `docker`, `lxd`, `incus` or `disk`. **The default accounts of cloud images usually are such accounts.** If you do not want the panel to reach root, make an account without these rights.
+- An admin of the panel who enters the server's name and a one-time code gets a shell as `NAME`.
+- The code protects against a stolen browser session. It does **not** protect against a panel that has been taken over: such a panel can use the shell's socket without any code. It can already become root through Docker, so this adds no new kind of power.
+- Everything typed here passes through the panel: a taken-over panel, or a script in its page, can read it. **Do not type passwords here that you would not give to the panel.**
+- The journal holds each start and end. A taken-over panel can delete that too.
+
+If the account can become root without a password, add `--allow-root`. That is so for:
+
+- a user with id 0, or an account with an empty password;
+- a `NOPASSWD` sudo rule, `!authenticate`, an `exempt_group` the account is in, or `timestamp_type=global`;
+- a member of `docker`, `lxd`, `incus-admin`, `incus`, `libvirt`, `microk8s` or `disk`, or of the group that may use the Docker socket.
+
+**The default accounts of cloud images usually are such accounts.** An account without these rights gives an admin no root through this shell; a panel that has been taken over can still reach root through Docker.
 
 The account is checked again each time a shell opens. To shut an account that has no password, expire it: `sudo usermod --expiredate 1 NAME`.
 
@@ -21,14 +32,14 @@ sudo serverdock host-shell status
 sudo serverdock host-shell disable
 ```
 
-`disable` ends every running shell. It does not find work that somebody handed to `cron`, `systemd-run` or another login, or a shell started with `sudo -i` or `su -`.
+`disable` ends every running shell, also when the unit files are gone. It does not find work that somebody handed to `cron`, `systemd-run` or another login, or a shell started with `sudo -i` or `su -`.
 
 ## What to know
 
-- Everything you start in this shell ends with it. It lasts at most 30 minutes. For system updates use **Settings › Updates**.
+- What you start in this shell ends with it, except work handed to `cron`, `systemd-run` or another login, and shells started with `sudo -i` or `su -`. It lasts at most 30 minutes. For system updates use **Settings › Updates**.
 - `serverdock install`, `upgrade`, `uninstall`, `stop`, `state restore` and `host-shell` refuse inside it. Run them over SSH.
-- No PAM session is opened, so PAM limits and rules do not apply.
-- The journal holds each start and end: `journalctl -u 'serverdock-host-shell@*'`. What is typed or shown is not recorded by ServerDock.
+- No PAM session is opened, so PAM limits and rules (`pam_nologin` and `pam_access` too) do not apply.
+- The journal holds each start and end: `journalctl -u 'serverdock-host-shell@*'`. The session process runs as the shell's account, so the shell can kill it; ServerDock's own "ended" line is then missing. What is typed or shown is not recorded by ServerDock.
 
 ## After going back to an older version
 

@@ -288,7 +288,7 @@ func (e *installEnv) shadowRefusal(name string) (string, error) {
 // ---- the root rule ----
 
 // rootGroups are groups whose members are root in practice.
-var rootGroups = []string{"docker", "lxd", "incus", "disk"}
+var rootGroups = []string{"docker", "lxd", "incus-admin", "incus", "libvirt", "microk8s", "disk"}
 
 const dockerSocketPath = "/var/run/docker.sock"
 
@@ -322,10 +322,26 @@ func (e *installEnv) canBecomeRoot(ctx context.Context, a shellAccount) []string
 			why = append(why, "its group may use the Docker socket")
 		}
 	}
+	if empty, err := e.emptyPassword(a.Name); err != nil {
+		why = append(why, "its password cannot be read")
+	} else if empty {
+		why = append(why, "it has an empty password")
+	}
 	if s := e.sudoWithoutPassword(ctx, a, groups); s != "" {
 		why = append(why, s)
 	}
 	return why
+}
+
+// emptyPassword: the account needs no password at all, so what sudo asks a password for it
+// has for free.
+func (e *installEnv) emptyPassword(name string) (empty bool, err error) {
+	err = e.readColonFile("/etc/shadow", 9, func(f []string) {
+		if f[0] == name && f[1] == "" {
+			empty = true
+		}
+	})
+	return empty, err
 }
 
 // sudoWithoutPassword reads `sudo -n -l -U NAME`. sudo-rs prints the NOPASSWD tags and no
@@ -345,6 +361,10 @@ func (e *installEnv) sudoWithoutPassword(ctx context.Context, a shellAccount, gr
 	s := string(out)
 	if strings.Contains(s, "NOPASSWD:") || strings.Contains(s, "!authenticate") {
 		return "sudo lets it through without a password"
+	}
+	// Then a password given in any terminal, over SSH for one, counts in this shell too.
+	if strings.Contains(s, "timestamp_type=global") {
+		return "sudo remembers a password for all its terminals (timestamp_type=global)"
 	}
 	for rest := s; ; {
 		_, after, found := strings.Cut(rest, "exempt_group=")
@@ -396,18 +416,34 @@ func (e *installEnv) runningShells(ctx context.Context) ([]string, error) {
 	return live, nil
 }
 
+// shellLeft: systemd holds the shell's socket or a shell, whatever became of the files. An
+// answer that cannot be had says nothing.
+func (e *installEnv) shellLeft(ctx context.Context) bool {
+	out, _ := e.systemctl(ctx, "is-active", hostShellSocketName)
+	if strings.TrimSpace(string(out)) == "active" {
+		return true
+	}
+	live, err := e.runningShells(ctx)
+	return err == nil && len(live) > 0
+}
+
 // hostShellOff takes the permission away, stops the socket and every running shell, and
-// removes our two units. It returns an error unless systemd lists no shell afterwards.
+// removes our two units. systemd is always asked and told to stop, also when the files are
+// gone or changed: whose they are only decides which of them are removed. It returns an
+// error unless systemd lists no shell afterwards.
 func (e *installEnv) hostShellOff(ctx context.Context) error {
 	// The permission first: from here on no new session opens, whatever fails below.
 	if err := removeIfExists(e.p(hostShellConf)); err != nil {
 		return err
 	}
-	if !e.ourShellUnits() {
-		return nil
+	ours := e.ourShellUnits()
+	steps := [][]string{{"stop", hostShellSocketName}, {"stop", hostShellInstances}}
+	if exists, mine := e.ourUnitFile(hostShellSocketUnit); exists && mine {
+		steps = append([][]string{{"disable", "--now", hostShellSocketName}}, steps...)
 	}
-	for _, step := range [][]string{{"disable", "--now", hostShellSocketName}, {"stop", hostShellInstances}} {
-		if out, err := e.systemctl(ctx, step...); err != nil {
+	for _, step := range steps {
+		// With nothing of ours, stopping a unit systemd does not know fails: nothing to say.
+		if out, err := e.systemctl(ctx, step...); err != nil && ours {
 			e.say("Note: systemctl %s did not succeed (%v %s).", step[0], err, strings.TrimSpace(string(out)))
 		}
 	}
@@ -422,8 +458,11 @@ func (e *installEnv) hostShellOff(ctx context.Context) error {
 	if out, _ := e.systemctl(ctx, "is-active", hostShellSocketName); strings.TrimSpace(string(out)) == "active" {
 		return errors.New("the socket is still open")
 	}
+	if !ours {
+		return nil
+	}
 	for abs := range hostShellUnits() {
-		if exists, ours := e.ourUnitFile(abs); exists && ours {
+		if exists, mine := e.ourUnitFile(abs); exists && mine {
 			if err := removeIfExists(e.p(abs)); err != nil {
 				return err
 			}
@@ -494,6 +533,8 @@ const hostShellWarning = `Turning on the shell on the server:
   - The code protects against a stolen browser session. It does not protect against a panel
     that has been taken over: such a panel can use the shell's socket without any code. It can
     already become root through Docker, so this adds no new kind of power.
+  - Everything typed here passes through the panel: a taken-over panel, or a script in its
+    page, can read it. Do not type passwords here that you would not give to the panel.
   - The journal holds each start and end. A taken-over panel can delete that too.
 `
 
@@ -609,6 +650,12 @@ func (e *installEnv) hostShellStatus(ctx context.Context) int {
 	cfg, err := e.readHostShellConfig()
 	switch {
 	case errors.Is(err, errShellOff):
+		sctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		if e.shellLeft(sctx) {
+			e.say("No new shell opens, but systemd still holds the shell's socket or a shell. End it with: sudo serverdock host-shell disable")
+			return 1
+		}
 		e.say("The shell on the server is off.")
 		if e.ourShellUnits() {
 			e.say("Its units are still there. Remove them with: sudo serverdock host-shell disable")

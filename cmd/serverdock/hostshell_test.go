@@ -62,12 +62,16 @@ func newShellHost(t *testing.T) *shellHost {
 		"dprim:x:1008:110::/home/d:/bin/bash",
 		"disky:x:1009:1009::/home/d:/bin/bash",
 		"sock:x:1010:1010::/home/d:/bin/bash",
+		"iadmin:x:1011:1011::/home/d:/bin/bash",
+		"virt:x:1012:1012::/home/d:/bin/bash",
+		"micro:x:1013:1013::/home/d:/bin/bash",
+		"blank:x:1014:1014::/home/d:/bin/bash",
 		"twin:x:998:998::/home/t:/bin/bash",
 		serviceUser + ":x:998:998::/var/lib/serverdock:/bin/bash",
 	}, "\n")+"\n", 0o644)
 	shadow := []string{}
 	for name, pw := range map[string]string{"root": "*", "ops": "$y$j9T$x", "cloud": "!", "keyonly": "*", "locked": "!$y$j9T$x", "gone": "$y$j9T$x",
-		"stale": "$y$j9T$x", "mail": "*", "toor": "*", "dock": "!*", "dprim": "!!", "disky": "*", "sock": "*", "twin": "*", serviceUser: "!"} {
+		"stale": "$y$j9T$x", "mail": "*", "toor": "*", "dock": "!*", "dprim": "!!", "disky": "*", "sock": "*", "twin": "*", "iadmin": "*", "virt": "*", "micro": "*", "blank": "", serviceUser: "!"} {
 		changed, max, expire := "20000", "99999", ""
 		if name == "gone" {
 			expire = "1"
@@ -78,7 +82,7 @@ func newShellHost(t *testing.T) *shellHost {
 		shadow = append(shadow, strings.Join([]string{name, pw, changed, "0", max, "7", "", expire, ""}, ":"))
 	}
 	h.file("/etc/shadow", strings.Join(shadow, "\n")+"\n", 0o600)
-	h.file("/etc/group", "root:x:0:\nsudo:x:27:ops\ndocker:x:110:dock\nlxd:x:111:\nincus:x:112:\ndisk:x:6:disky\nwheel:x:120:ops\n", 0o644)
+	h.file("/etc/group", "root:x:0:\nsudo:x:27:ops\ndocker:x:110:dock\nlxd:x:111:\nincus:x:112:\ndisk:x:6:disky\nwheel:x:120:ops\nincus-admin:x:113:iadmin\nlibvirt:x:114:virt\nmicrok8s:x:115:micro\n", 0o644)
 	h.env.RootUID = os.Geteuid()
 	h.env.Run = h
 	h.env.Ask = func(string) (string, bool) { return h.answers, true }
@@ -130,7 +134,7 @@ func (h *shellHost) Run(ctx context.Context, name string, args ...string) ([]byt
 	switch line {
 	case "systemctl enable --now " + hostShellSocketName:
 		h.socket = true
-	case "systemctl disable --now " + hostShellSocketName:
+	case "systemctl disable --now " + hostShellSocketName, "systemctl stop " + hostShellSocketName:
 		h.socket = false
 	case "systemctl stop " + hostShellInstances:
 		if !h.stuck {
@@ -222,6 +226,47 @@ func TestHostShellDisableDoesNotSayOffWhileAShellRuns(t *testing.T) {
 	}
 }
 
+// The files are gone or changed by hand, and a shell runs: systemd is still asked and told
+// to stop (security B1 S2).
+func TestHostShellDisableWithoutItsFiles(t *testing.T) {
+	for name, spoil := range map[string]func(*shellHost){
+		"the units deleted": func(h *shellHost) {
+			for abs := range hostShellUnits() {
+				_ = os.Remove(h.p(abs))
+			}
+		},
+		"the units changed": func(h *shellHost) {
+			for abs := range hostShellUnits() {
+				h.file(abs, "[Unit]\n", 0o644)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newShellHost(t)
+			if code, out := h.cmd("enable", hostShellOpts{User: "ops"}); code != 0 {
+				t.Fatal(out)
+			}
+			spoil(h)
+			_ = os.Remove(h.p(hostShellConf))
+			h.live, h.stuck = []string{"serverdock-host-shell@0-1.service"}, true
+			if code, out := h.cmd("status", hostShellOpts{}); code == 0 || !strings.Contains(out, "still holds") {
+				t.Fatal("status:", code, out)
+			}
+			if code, out := h.cmd("disable", hostShellOpts{}); code == 0 || !strings.Contains(out, "NOT fully off") {
+				t.Fatal("disable while a shell stays:", code, out)
+			}
+			h.stuck = false
+			if code, out := h.cmd("disable", hostShellOpts{}); code != 0 || h.socket || len(h.live) != 0 {
+				t.Fatal("disable:", code, out)
+			}
+			// Somebody else's files of these names stay.
+			if k, _, _ := lstatKind(h.p(hostShellSocketUnit)); (k != "") != (name == "the units changed") {
+				t.Error("the socket unit:", k)
+			}
+		})
+	}
+}
+
 func TestHostShellEnableRefusals(t *testing.T) {
 	cases := []struct {
 		name string
@@ -287,6 +332,11 @@ func TestHostShellRootRule(t *testing.T) {
 		{name: "in docker", user: "dock", want: "group docker"},
 		{name: "docker as primary group", user: "dprim", want: "group docker"},
 		{name: "in disk", user: "disky", want: "group disk"},
+		{name: "in incus-admin", user: "iadmin", want: "group incus-admin"},
+		{name: "in libvirt", user: "virt", want: "group libvirt"},
+		{name: "in microk8s", user: "micro", want: "group microk8s"},
+		{name: "an empty password", user: "blank", sudo: passwordAnswer, want: "empty password"},
+		{name: "one sudo password for all terminals", user: "ops", sudo: "Matching Defaults entries for ops on h:\n    timestamp_type=global\n\n" + passwordAnswer, want: "all its terminals"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -195,6 +195,12 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 	}
 	conf, _, _ := lstatKind(e.p(hostShellConf))
 	p.HostShell = conf != "" || e.ourShellUnits()
+	if !p.HostShell {
+		// The files can be gone while systemd still holds the socket or a shell.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		p.HostShell = e.shellLeft(ctx)
+	}
 	p.Wrapper = e.ourWrapper()
 	p.AppArmor = e.ourAppArmorProfile()
 	ck, _, _ := lstatKind(e.p(instCLI))
