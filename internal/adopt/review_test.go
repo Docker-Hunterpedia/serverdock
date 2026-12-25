@@ -231,3 +231,26 @@ func TestAdoptRunSaysWhatEndedIt(t *testing.T) {
 		}
 	}
 }
+
+// Moving one argument says nothing about the rest of the command (security S1).
+func TestAdoptRestOfACommandIsAsked(t *testing.T) {
+	g := newStarter(t)
+	in := g.input()
+	in.NoSecret = nil
+	if _, err := g.start(fresh(), in, "shop"); err == nil || !strings.Contains(err.Error(), "stored readable") {
+		t.Errorf("started without a word about the rest of the command: %v", err)
+	}
+}
+
+// A volume that the copy would give up on is refused before the outage (security S2).
+func TestAdoptPlanRefusesATooLargeVolume(t *testing.T) {
+	g := newStarter(t)
+	g.w.sizes["shop_db_data"] = agentops.MaxVolumeBytes + 1
+	p, err := g.invoke(admin(), PlanIn{Containers: []string{id("a")}, Project: "shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Ready || !strings.Contains(reasons(p), "the most that is copied") {
+		t.Errorf("%v %s", p.Ready, reasons(p))
+	}
+}

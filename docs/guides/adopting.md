@@ -11,9 +11,11 @@ This version has no screen for it yet. The actions are `adopt.plan`, `adopt.star
 - A single mounted file that the app runs (its entrypoint, its command or its health check) is refused, because ServerDock mounts files that cannot be run: put the script into the image, or start it through its interpreter, like `["sh", "/entrypoint.sh"]`.
 - A single mounted file inside another mounted folder or volume is refused: put the file into that folder or volume itself, remove the file's mount, and check again.
 
+- Programs on this server that write into the old folders, such as cron jobs or rsync and deploy scripts, keep writing there, and the new app never sees it. Point them elsewhere.
+
 ## Passwords in commands
 
-ServerDock keeps a command readable, as for every app. If one of these arguments is a password, move it into a variable. Parts that look like a secret must be moved; any other argument can be moved too.
+ServerDock keeps a command readable, as for every app: everybody who can read this app sees it, AI clients included. If one of these arguments is a password, move it into a variable. Parts that look like a secret must be moved; any other argument can be moved too.
 
 ## Afterwards
 

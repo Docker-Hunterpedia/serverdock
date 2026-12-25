@@ -50,13 +50,17 @@ func (m *masker) add(name, value string) {
 	}
 }
 
-const secretWord = `[A-Za-z0-9_.-]*(?i:pass|secret|token|key|auth)[A-Za-z0-9_.-]*`
+const secretWord = `[A-Za-z0-9_.-]*(?i:pass|pwd|cred|secret|token|key|auth)[A-Za-z0-9_.-]*`
 
 var (
 	// scheme://user:PASSWORD@
 	urlPassword = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]*:([^\s/]+)@`) })
 	// http(s)://TOKEN@, as Git hosts take a token: the name of a user is shorter.
 	urlToken = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)https?://([^/\s:@]{8,})(?::x-oauth-basic)?@`) })
+	// Tokens that are known by how they begin, a JWT and a private key.
+	knownSecret = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?:gh[pousr]_|github_pat_|glpat-|[sr]k_(?:live|test)_|xox[abprs]-|AKIA)[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|-----BEGIN [A-Z ]*PRIVATE KEY-----(?s:.*)`)
+	})
 	// NAME=VALUE, --flag=VALUE, Name: VALUE and --flag VALUE, where the name says secret. A
 	// value may begin with one "-", not with two: that is the next flag.
 	namedSecret = sync.OnceValue(func() *regexp.Regexp {
@@ -105,6 +109,9 @@ func (m masker) hits(s, flag string) []span {
 		for _, f := range re.FindAllStringSubmatchIndex(s, -1) {
 			guess(f[2], f[3], "")
 		}
+	}
+	for _, f := range knownSecret().FindAllStringIndex(s, -1) {
+		guess(f[0], f[1], "")
 	}
 	for _, f := range namedSecret().FindAllStringSubmatchIndex(s, -1) {
 		name := 2

@@ -453,7 +453,8 @@ func socketBy(peers []dockerapi.AdoptPeer, chosen map[string]bool) []string {
 	for _, p := range peers {
 		has := func(m dockerapi.AdoptMount) bool {
 			s := path.Clean(m.Source)
-			return m.Type == "bind" && (path.Base(s) == "docker.sock" || s == "/run" || s == "/var/run")
+			// The socket itself, or any folder above it.
+			return m.Type == "bind" && (path.Base(s) == "docker.sock" || underPath("/run/docker.sock", s) || underPath("/var/run/docker.sock", s))
 		}
 		if !chosen[p.ID] && slices.ContainsFunc(p.Mounts, has) {
 			out = append(out, peerName(p))

@@ -186,7 +186,7 @@ type PlanDrop struct {
 }
 
 // commandReadable is said at every command: it is stored as written, not sealed.
-const commandReadable = "ServerDock keeps a command readable, as for every app. If one of these arguments is a password, move it into a variable."
+const commandReadable = "ServerDock keeps a command readable, as for every app: everybody who can read this app sees it, AI clients included. If one of these arguments is a password, move it into a variable."
 
 // PlanCommand is a command of the container that is not the image's. The person says for
 // each that it holds no secret, or which argument moves to a variable. Every value of a
@@ -275,6 +275,7 @@ var notCarried = []string{
 	"The old containers, volumes, folders, images and networks stay as they are. Nothing is deleted.",
 	"Files changed inside a container, outside its volumes and folders, are not copied.",
 	"Access control lists, extended attributes and sockets in volumes and folders are not copied.",
+	"Programs on this server that write into the old folders, such as cron jobs or rsync and deploy scripts, keep writing there, and the new app never sees it.",
 	"Sparse files are copied at their full size, so a copy can need more space than the sizes shown here.",
 }
 
@@ -669,6 +670,9 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 				}
 				if n, ok := sizes[mt.Source]; ok {
 					pm.Bytes = &n
+					if n > agentops.MaxVolumeBytes {
+						refuse("volumes "+mt.Target, fmt.Sprintf("the volume holds more than %d GiB, the most that is copied", agentops.MaxVolumeBytes>>30))
+					}
 				}
 			}
 			s.Mounts = append(s.Mounts, pm)

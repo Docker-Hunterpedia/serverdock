@@ -224,6 +224,7 @@ func (g *starter) input() StartIn {
 	part := 0
 	in := StartIn{PlanIn: plan, Digest: p.Digest,
 		Move:      []Move{{Container: id("a"), Field: "command", Arg: 3, Part: &part, Variable: "TOKEN"}},
+		NoSecret:  []NoSecret{{id("a"), "command"}},
 		Variables: []VarChoice{{id("a"), "DEBUG", choicePlain}}}
 	for _, s := range p.Services {
 		for _, d := range s.Confirm {

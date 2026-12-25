@@ -25,6 +25,9 @@ func applyOne(t *testing.T, env [][2]string, command, health []string, in StartI
 		c.Health = &agentops.AdoptHealth{}
 		svc.Healthcheck = &policy.HealthCheck{Shell: "masked"}
 	}
+	if len(in.Move) > 0 && in.NoSecret == nil && command != nil {
+		in.NoSecret = said("command") // the rest of the command is asked about too
+	}
 	a, err := newAnswers(in)
 	if err != nil {
 		return svc, err

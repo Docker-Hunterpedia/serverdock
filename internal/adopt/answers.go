@@ -432,7 +432,6 @@ func (a answers) apply(ps PlanService, c agentops.AdoptContainer, svc *compose.S
 				if len(spans[i]) > 0 {
 					return nil, actions.InvalidInput("%s has parts that are answered one by one", where)
 				}
-				said = true
 				if err := newVar(m.Variable, arg, m.Plain); err != nil {
 					return nil, err
 				}
@@ -456,7 +455,7 @@ func (a answers) apply(ps PlanService, c agentops.AdoptContainer, svc *compose.S
 						return nil, actions.InvalidInput("%s: part %d is hidden: move it to a variable", where, part)
 					}
 					delete(a.moves, p)
-					said, name = true, m.Variable
+					name = m.Variable
 					if err := newVar(name, text, m.Plain); err != nil {
 						return nil, err
 					}
@@ -472,7 +471,7 @@ func (a answers) apply(ps PlanService, c agentops.AdoptContainer, svc *compose.S
 			out[i] = b.String()
 		}
 		if !said {
-			return nil, actions.InvalidInput("%s: say that the %s holds no secret, or move the secret to a variable", ps.Name, field)
+			return nil, actions.InvalidInput("%s: say that what the %s still shows is no secret: it is stored readable. Move an argument that is one to a variable", ps.Name, field)
 		}
 		if shell {
 			return out, nil
