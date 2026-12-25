@@ -235,7 +235,10 @@ export const JS_TRACKS = {
 	// Plan 0044 E (app templates: the catalog, the install page, the first-account steps, updates): measured +11.1 KB
 	// (502.9 -> 514.0 KB). Lazy route chunks. Then what the reviews asked for (a login that must be added later, a password
 	// check that has no answer yet, on three pages): measured +0.7 KB (514.0 -> 514.7 KB).
-	appTemplates: 11_900
+	appTemplates: 11_900,
+	// Plan 0045 C4 (the builder servers card under Settings > Builds, the processor and builder rows of a server's page): measured
+	// +0.9 KB (515.3 -> 516.2 KB). Lazy route chunks. The plan allows +16 KB for all of 0045.
+	builderServers: 1_000
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

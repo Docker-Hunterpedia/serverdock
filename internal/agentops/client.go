@@ -714,7 +714,7 @@ func (c *Client) ServerInfo(ctx context.Context) (info agent.ServerInfoResult, r
 		return agent.ServerInfoResult{}, nil, err
 	}
 	info, err = agent.DecodeServerInfo(raw)
-	if args := (agent.ServerInfoArgs{IPv6: info.HasCap(agent.CapIPv6), DockerID: info.HasCap(agent.CapDockerID), DiskSize: info.HasCap(agent.CapImage)}); err == nil && args != (agent.ServerInfoArgs{}) {
+	if args := (agent.ServerInfoArgs{IPv6: info.HasCap(agent.CapIPv6), DockerID: info.HasCap(agent.CapDockerID), DiskSize: info.HasCap(agent.CapImage), Builder: info.HasCap(agent.CapBuild)}); err == nil && args != (agent.ServerInfoArgs{}) {
 		// Asked again: only an agent that listed the capability knows the argument.
 		if raw, err = c.c.Call(ctx, agent.OpServerInfo, args, nil); err != nil {
 			return agent.ServerInfoResult{}, nil, err

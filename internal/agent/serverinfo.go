@@ -100,6 +100,16 @@ type ServerInfoResult struct {
 	// DockerRootTotalBytes is the size of that disk, sent only when asked for, like the two
 	// above: the margin a built image must leave depends on it (plan 0045). 0: not known.
 	DockerRootTotalBytes int64 `json:"docker_root_total_bytes,omitempty"`
+	// Builder is the builder's own limits, set on its console; sent only when asked for and
+	// only while it is on (plan 0045).
+	Builder *BuilderFacts `json:"builder,omitempty"`
+}
+
+// BuilderFacts are the limits a builder server's builds run under.
+type BuilderFacts struct {
+	MemoryMB  int `json:"memory_mb"`
+	CPUsMilli int `json:"cpus_milli"`
+	CacheMB   int `json:"cache_mb"`
 }
 
 // ServerInfoArgs is the server_info request: a hub asks for app_ipv6 once the agent has
@@ -108,6 +118,7 @@ type ServerInfoArgs struct {
 	IPv6     bool `json:"app_ipv6,omitempty"`
 	DockerID bool `json:"docker_id,omitempty"`
 	DiskSize bool `json:"disk_size,omitempty"`
+	Builder  bool `json:"builder,omitempty"` // asked once the agent listed CapBuild
 }
 
 // IPv6Status says whether the app network has IPv6, and if not why.
@@ -211,6 +222,11 @@ func DecodeServerInfo(raw json.RawMessage) (ServerInfoResult, error) {
 	}
 	if r.IPv6 != nil {
 		r.IPv6.Reason, r.IPv6.Subnet = CleanText(r.IPv6.Reason, 200), CleanText(r.IPv6.Subnet, 64)
+	}
+	if b := r.Builder; b != nil {
+		if !r.HasCap(CapBuild) || min(b.MemoryMB, b.CPUsMilli, b.CacheMB) < 0 || max(b.MemoryMB, b.CPUsMilli, b.CacheMB) > 1<<24 {
+			return ServerInfoResult{}, errors.New("server_info: builder limits without the capability or out of range")
+		}
 	}
 	if r.LastUpgrade != nil {
 		u := r.LastUpgrade

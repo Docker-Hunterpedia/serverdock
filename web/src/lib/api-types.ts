@@ -11198,8 +11198,16 @@ export interface components {
                 /** @description <project>/<service> */
                 service: string;
             }[];
+            /** @description the server's processor, as it reported (text from the remote server) */
+            arch?: string;
             /** @description why the server needs attention, when it does */
             attention?: string;
+            /** @description the limits of this builder server, set on it with serverdock-agent builder on; absent: it is not a builder */
+            builder?: {
+                cache_mb: number;
+                cpus_milli: number;
+                memory_mb: number;
+            } | null;
             /** @description what the agent can do, as it reported (text from the remote server) */
             caps?: string[];
             /** @description whole days until the certificate expires, on the hub's clock (negative once it has) */
@@ -11276,8 +11284,16 @@ export interface components {
                     /** @description when on: a check of this start failed; it ends when a later start passes */
                     warning?: string;
                 } | null;
+                /** @description the server's processor, as it reported (text from the remote server) */
+                arch?: string;
                 /** @description why the server needs attention, when it does */
                 attention?: string;
+                /** @description the limits of this builder server, set on it with serverdock-agent builder on; absent: it is not a builder */
+                builder?: {
+                    cache_mb: number;
+                    cpus_milli: number;
+                    memory_mb: number;
+                } | null;
                 /** @description what the agent can do, as it reported (text from the remote server) */
                 caps?: string[];
                 /** @description whole days until the certificate expires, on the hub's clock (negative once it has) */

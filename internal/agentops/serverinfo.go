@@ -96,8 +96,11 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 		r.Proxy.On, r.Proxy.HTTP, r.Proxy.HTTPS = true, h.ProxyFacts.HTTP, h.ProxyFacts.HTTPS
 	}
 	if h.Builder != nil {
-		if _, on, _ := ReadBuilder(h.Data); on {
+		if l, on, _ := ReadBuilder(h.Data); on {
 			r.Caps = append(r.Caps, agent.CapBuild)
+			if args.Builder {
+				r.Builder = &agent.BuilderFacts{MemoryMB: l.MemoryMB, CPUsMilli: l.CPUsMilli, CacheMB: l.CacheMB}
+			}
 		}
 	}
 	r.ProxyState.Saved = true

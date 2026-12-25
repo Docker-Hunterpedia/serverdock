@@ -401,6 +401,40 @@ test.describe('Settings > Builds', () => {
 		await expect(page.getByLabel('Longest build (seconds)')).toHaveValue('900');
 	});
 
+	test('builder servers: none yet, then a choice by keyboard that the server refuses honestly, at 320 px', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/settings/builds`);
+		const card = page.getByTestId('card-builders');
+		await expect(card.getByTestId('builders-empty')).toContainText('No other servers yet: builds run on this server.');
+		await expect(card).toContainText('A folder you send is built on this server.');
+		await expect(card).toContainText('controls every image it builds');
+		await expect(card.locator('code')).toHaveText('serverdock-agent builder on');
+
+		// An enrolled server that is not connected: it can be chosen, and the save says why not.
+		server.sql(`INSERT INTO servers (name, state, cert_serial, cert_sha256, created_at, updated_at, info_json)
+			VALUES ('box', 'enrolled', '1', 'x', '2026-11-20T14:00:00Z', '2026-11-20T14:00:00Z', '{"arch":"arm64","caps":["deploy/1","image/1","build/1"],"builder":{"memory_mb":4096,"cpus_milli":2000,"cache_mb":10240}}')`);
+		await page.reload();
+		const pick = card.getByLabel('Builder for arm64');
+		await expect(pick).toHaveValue('');
+		await expect(pick.locator('option')).toHaveText(['None chosen', 'box (arm64, builder on, not connected)']);
+		await expectNoAxeViolations(page, 'settings builds, builder servers');
+		await expectTargets(page, card);
+		await page.setViewportSize({ width: 320, height: 800 });
+		await noHScroll(page);
+		await pick.focus();
+		await page.keyboard.press('ArrowDown');
+		await expect(pick).toHaveValue('box');
+		await card.getByRole('button', { name: 'Save builders' }).press('Enter');
+		await expect(page.getByRole('alert').filter({ hasText: 'box cannot be the builder now' })).toBeFocused();
+		await page.reload();
+		await expect(card.getByLabel('Builder for arm64')).toHaveValue('');
+
+		await page.goto(`${server.baseURL}/servers/box`);
+		await expect(page.getByTestId('server-builder')).toContainText('On: 4096 MB of memory, 2 CPUs, 10240 MB of build cache');
+		await noHScroll(page);
+		await expectNoAxeViolations(page, 'server page, a builder');
+	});
+
 	test('git tokens: empty state, add, replace without showing it, delete; the token is never shown', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/builds`);

@@ -19812,9 +19812,37 @@
             },
             "type": "array"
           },
+          "arch": {
+            "description": "the server's processor, as it reported (text from the remote server)",
+            "type": "string"
+          },
           "attention": {
             "description": "why the server needs attention, when it does",
             "type": "string"
+          },
+          "builder": {
+            "additionalProperties": false,
+            "description": "the limits of this builder server, set on it with serverdock-agent builder on; absent: it is not a builder",
+            "properties": {
+              "cache_mb": {
+                "type": "integer"
+              },
+              "cpus_milli": {
+                "type": "integer"
+              },
+              "memory_mb": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "memory_mb",
+              "cpus_milli",
+              "cache_mb"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "caps": {
             "description": "what the agent can do, as it reported (text from the remote server)",
@@ -20033,9 +20061,37 @@
                     "null"
                   ]
                 },
+                "arch": {
+                  "description": "the server's processor, as it reported (text from the remote server)",
+                  "type": "string"
+                },
                 "attention": {
                   "description": "why the server needs attention, when it does",
                   "type": "string"
+                },
+                "builder": {
+                  "additionalProperties": false,
+                  "description": "the limits of this builder server, set on it with serverdock-agent builder on; absent: it is not a builder",
+                  "properties": {
+                    "cache_mb": {
+                      "type": "integer"
+                    },
+                    "cpus_milli": {
+                      "type": "integer"
+                    },
+                    "memory_mb": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "memory_mb",
+                    "cpus_milli",
+                    "cache_mb"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "caps": {
                   "description": "what the agent can do, as it reported (text from the remote server)",
