@@ -35,12 +35,12 @@ func TestImageInRefusesEveryOtherName(t *testing.T) {
 // have it: the older image store may still give it.
 func TestUnsureNames(t *testing.T) {
 	fresh := builtImage{Added: time.Now().Unix()}
-	old := builtImage{Added: time.Now().Add(-2 * build.LoadMaxTime).Unix()}
+	old := builtImage{Added: time.Now().Add(-3 * build.LoadMaxTime).Unix()}
 	// A load ended by its own time limit leaves a name already that old.
 	if !(builtImage{Added: time.Now().Add(-build.LoadMaxTime - time.Minute).Unix()}).unsure() {
 		t.Fatal("a name is dropped right after the longest load")
 	}
-	loaded := builtImage{ID: "sha256:x", Added: fresh.Added}
+	loaded := builtImage{ID: "sha256:x"}
 	if !fresh.unsure() || old.unsure() || loaded.unsure() || (builtImage{}).unsure() {
 		t.Fatal("which names are unsure")
 	}
@@ -95,4 +95,3 @@ func TestBuiltListAgainAndDamaged(t *testing.T) {
 		t.Fatal("a damaged list is silently empty")
 	}
 }
-

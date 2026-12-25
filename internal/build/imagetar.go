@@ -138,6 +138,9 @@ func relay(ctx context.Context, dst io.Writer, src io.Reader, o relayOptions) (d
 	tr := tar.NewReader(src)
 	tw := tar.NewWriter(dst)
 	seen := map[string]bool{}
+	if o.MaxUnpacked == nil {
+		return digests{}, errors.New("build: a relay needs a limit on the unpacked bytes")
+	}
 	got := carried{o: o, left: -1, unpacked: map[string]string{}, sizes: map[string]int64{}, docs: map[string][]byte{}}
 	var meta []metaFile
 	var none digests
@@ -228,7 +231,7 @@ type carried struct {
 }
 
 // blob copies one blob to w and records it.
-func (c *carried) blob(ctx context.Context, w *tar.Writer, r io.Reader, digest string, size int64) error {
+func (c *carried) blob(ctx context.Context, w *tar.Writer, r io.Reader, digest string, size int64) (err error) {
 	// Docker keeps the blobs beside what they unpack to: both count.
 	if err := c.take(size); err != nil {
 		return err
@@ -249,8 +252,8 @@ func (c *carried) blob(ctx context.Context, w *tar.Writer, r io.Reader, digest s
 	case !isGzip && !isZstd && len(first) > 0 && first[0] == '{' && size <= maxMeta && c.docBytes+int(size) <= maxDocs:
 		doc = &bytes.Buffer{}
 	case !isGzip && !isZstd:
-		// An uncompressed layer is a second time on the disk, unpacked.
-		if err := c.take(size); err != nil {
+		// An uncompressed layer is on the disk a second time, unpacked.
+		if err := c.files(ctx, in, io.Discard); err != nil {
 			return err
 		}
 	}
@@ -261,6 +264,12 @@ func (c *carried) blob(ctx context.Context, w *tar.Writer, r io.Reader, digest s
 	rest := io.Discard
 	if doc != nil {
 		rest = doc
+		defer func() {
+			// A tar may begin like a JSON document: it is counted as a layer too.
+			if err == nil {
+				err = c.files(ctx, bytes.NewReader(doc.Bytes()), io.Discard)
+			}
+		}()
 	}
 	if _, err := io.Copy(rest, in); err != nil {
 		return err
@@ -290,9 +299,6 @@ func (c *carried) blob(ctx context.Context, w *tar.Writer, r io.Reader, digest s
 
 // take counts n unpacked bytes against the limit.
 func (c *carried) take(n int64) error {
-	if c.o.MaxUnpacked == nil {
-		return nil
-	}
 	if c.left < 0 {
 		c.left = max(c.o.MaxUnpacked(), 0)
 	}
@@ -313,26 +319,63 @@ func (c *carried) unpack(ctx context.Context, into io.Writer, first []byte, in i
 		return nil // not whole: it matches no diff ID
 	}
 	defer func() { _ = zr.Close() }()
-	buf := make([]byte, 32<<10)
+	switch err := c.files(ctx, zr, into); {
+	case err == nil:
+		*whole = true
+	case errors.Is(err, zstd.ErrWindowSizeExceeded):
+		return errWindow
+	case errors.Is(err, errTooLarge), ctx.Err() != nil:
+		return err
+	}
+	return nil
+}
+
+// files reads a layer to its end into w and counts what it takes on a disk: its bytes, a
+// block for each entry, and a sparse file at its full length, since Docker writes the holes.
+func (c *carried) files(ctx context.Context, r io.Reader, w io.Writer) error {
+	n := &counted{ctx: ctx, r: r, c: c}
+	in := io.TeeReader(n, w)
+	tr := tar.NewReader(in)
 	for {
-		if err := ctx.Err(); err != nil {
-			return err
+		h, err := tr.Next()
+		if err != nil {
+			break // the end, or no tar: Docker refuses that
 		}
-		n, err := zr.Read(buf)
-		if err := c.take(int64(n)); err != nil {
-			return err
+		size := int64(4 << 10)
+		if sparse(h) || h.Typeflag == tar.TypeGNUSparse {
+			size = max(size, h.Size)
 		}
-		_, _ = into.Write(buf[:n])
-		switch {
-		case errors.Is(err, io.EOF):
-			*whole = true
-			return nil
-		case errors.Is(err, zstd.ErrWindowSizeExceeded):
-			return errWindow
-		case err != nil:
-			return nil
+		if err := c.take(size); err != nil {
+			return err
 		}
 	}
+	_, err := io.Copy(io.Discard, in)
+	return err
+}
+
+// counted counts the bytes read of a layer. Its first error stays, so that a tar reader that
+// gave up cannot be read on past the limit.
+type counted struct {
+	ctx context.Context
+	r   io.Reader
+	c   *carried
+	err error
+}
+
+func (r *counted) Read(p []byte) (int, error) {
+	if r.err == nil {
+		r.err = r.ctx.Err()
+	}
+	if r.err != nil {
+		return 0, r.err
+	}
+	n, err := r.r.Read(p)
+	if terr := r.c.take(int64(n)); terr != nil {
+		r.err = terr
+		return 0, terr
+	}
+	r.err = err
+	return n, err
 }
 
 type descriptor struct {

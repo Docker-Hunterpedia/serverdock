@@ -93,16 +93,21 @@ const maxBuilt = 512
 type builtImage struct {
 	Ref   string `json:"ref"`
 	ID    string `json:"id,omitempty"`
-	Added int64  `json:"added,omitempty"` // Unix seconds
+	Added int64  `json:"added,omitempty"` // Unix seconds: when a load began that has not ended well; 0 after a good one
 }
 
 // unsure reports a name Docker may still be about to give: its load did not end well, and
 // Docker's older image store goes on with a load it has in full. Such a name stays on the
 // list although Docker does not have it. Added is from before the load, which may itself
-// take the whole of LoadMaxTime, so the wait is twice that.
+// take the whole of LoadMaxTime, so the wait is twice that; either way round, so that a clock
+// that was set wrong does not keep a name for long.
 func (e builtImage) unsure() bool {
-	return e.ID == "" && time.Since(time.Unix(e.Added, 0)) < 2*build.LoadMaxTime
+	return e.Added != 0 && time.Since(time.Unix(e.Added, 0)).Abs() < 2*build.LoadMaxTime
 }
+
+// notOurs reports that somebody else gave the name to the image id since: names such as
+// serverdock.invalid/s7:b3 carry no install id.
+func (e builtImage) notOurs(id string) bool { return e.ID != "" && e.Added == 0 && id != e.ID }
 
 // builtSet is the images this agent loaded itself, kept apart from the pulled ids so that
 // neither pushes the other out. A name leaves only when Docker no longer has it: when the set
@@ -144,10 +149,14 @@ func loadBuilt(path string) (*builtSet, error) {
 	return b, nil
 }
 
-func (b *builtSet) hasRef(ref string) bool {
+func (b *builtSet) get(ref string) (builtImage, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return slices.ContainsFunc(b.list, func(e builtImage) bool { return e.Ref == ref })
+	i := slices.IndexFunc(b.list, func(e builtImage) bool { return e.Ref == ref })
+	if i < 0 {
+		return builtImage{}, false
+	}
+	return b.list[i], true
 }
 
 func (b *builtSet) hasID(id string) bool {
@@ -166,17 +175,9 @@ func (b *builtSet) all() []builtImage {
 // reports (and that are not unsure) are dropped first; with none, the load is refused. A failed save is returned and
 // the name is not kept.
 func (b *builtSet) add(ref string, gone func(ref string) bool) error {
-	if b.hasRef(ref) {
-		// A name that is loaded again starts its wait again.
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		for i := range b.list {
-			if b.list[i].Ref == ref && b.list[i].ID == "" {
-				b.list[i].Added = time.Now().Unix()
-				return b.save()
-			}
-		}
-		return nil
+	if _, ok := b.get(ref); ok {
+		// Every attempt starts the wait again.
+		return b.change(ref, func(e *builtImage) { e.Added = time.Now().Unix() })
 	}
 	if list := b.all(); len(list) >= maxBuilt {
 		var dropped []string
@@ -205,13 +206,17 @@ func (b *builtSet) add(ref string, gone func(ref string) bool) error {
 	return nil
 }
 
-// setID records what Docker calls ref's image.
+// setID records what Docker calls ref's image, after a load that ended well.
 func (b *builtSet) setID(ref, id string) error {
+	return b.change(ref, func(e *builtImage) { e.ID, e.Added = id, 0 })
+}
+
+func (b *builtSet) change(ref string, f func(e *builtImage)) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for i := range b.list {
 		if b.list[i].Ref == ref {
-			b.list[i].ID = id
+			f(&b.list[i])
 		}
 	}
 	return b.save()

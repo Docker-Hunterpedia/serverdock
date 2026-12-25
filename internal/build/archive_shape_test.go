@@ -89,7 +89,7 @@ func TestRelayImageTakesNothingBuildKitDoesNotNeed(t *testing.T) {
 func TestRelayWithoutUnpacking(t *testing.T) {
 	other := "sha256:" + sha("other")
 	for layer, want := range map[string]error{gzipped("files"): nil, "files": errLayer} {
-		_, err := relay(context.Background(), io.Discard, strings.NewReader(newArchive(loadTag, layer, other).pack()), relayOptions{Tag: loadTag, Arch: runtime.GOARCH})
+		_, err := relay(context.Background(), io.Discard, strings.NewReader(newArchive(loadTag, layer, other).pack()), relayOptions{Tag: loadTag, Arch: runtime.GOARCH, MaxUnpacked: func() int64 { return 1 << 20 }})
 		if !errors.Is(err, want) {
 			t.Errorf("%q: %v, want %v", layer[:2], err, want)
 		}

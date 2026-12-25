@@ -59,11 +59,12 @@ func (h *handlers) imageIn(ctx context.Context, raw json.RawMessage, out *agent.
 		return nil, opErr(agent.CodeConflict, msgImageBusy)
 	}
 	defer h.imageLock.Unlock()
-	switch _, err := h.Docker.ImageInspect(ctx, a.Ref); {
+	old, listed := h.built.get(a.Ref)
+	switch info, err := h.Docker.ImageInspect(ctx, a.Ref); {
 	case errors.Is(err, dockerapi.ErrNotFound):
 	case err != nil:
 		return nil, h.fail(ctx, agent.OpImageIn, err)
-	case !h.built.hasRef(a.Ref):
+	case !listed || old.notOurs(info.ID):
 		return nil, opErr(agent.CodeConflict, "an image of this name is here already and ServerDock did not load it")
 	}
 	// The name is saved before the load, so that what a cut-off load left can be removed.
@@ -92,7 +93,7 @@ func (h *handlers) imageIn(ctx context.Context, raw json.RawMessage, out *agent.
 		}
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		if !build.NameMayAppear(err) && h.gone(cctx, a.Ref) {
+		if !listed && !build.NameMayAppear(err) && h.gone(cctx, a.Ref) {
 			if derr := h.built.drop(a.Ref); derr != nil {
 				h.Log.Warn("the list of built images could not be saved", "err", agent.CleanText(derr.Error(), 128))
 			}
@@ -153,6 +154,21 @@ func (h *handlers) imageInError(ctx context.Context, err error) error {
 	return opErr(code, "%v", err)
 }
 
+// newerName reports that Docker holds the image id under a name of this service that was
+// listed later, so that an older name can go without the image: a build from cache gives one
+// image the next name, and a list full of them would refuse every load. The newest stays.
+func (h *handlers) newerName(ctx context.Context, later []builtImage, prefix, id string) bool {
+	for _, e := range later {
+		if !strings.HasPrefix(e.Ref, prefix) || e.ID != id {
+			continue
+		}
+		if info, err := h.Docker.ImageInspect(ctx, e.Ref); err == nil && info.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *handlers) builtImagesRemove(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
 	var a BuiltImagesRemoveArgs
 	if err := decode(raw, &a); err != nil {
@@ -180,15 +196,7 @@ func (h *handlers) builtImagesRemove(ctx context.Context, raw json.RawMessage, _
 	var failed error
 	prefix := "serverdock.invalid/s" + strconv.FormatInt(a.Service, 10) + ":b"
 	list := h.built.all()
-	// A build from cache can give the same image under the next name. Of this service's names
-	// for one image the newest stays, so that the list does not fill with them.
-	newest := map[string]string{}
-	for _, e := range list {
-		if strings.HasPrefix(e.Ref, prefix) && e.ID != "" {
-			newest[e.ID] = e.Ref
-		}
-	}
-	for _, e := range list {
+	for i, e := range list {
 		number, ours := strings.CutPrefix(e.Ref, prefix)
 		if n, err := strconv.ParseInt(number, 10, 64); !ours || err != nil || n >= a.Below {
 			continue
@@ -201,8 +209,9 @@ func (h *handlers) builtImagesRemove(ctx context.Context, raw json.RawMessage, _
 		case err != nil:
 			failed = err
 			continue
-		case (stays[info.ID] || stays[e.ID]) && (e.ID != info.ID || newest[e.ID] == e.Ref):
+		case (stays[info.ID] || stays[e.ID]) && !h.newerName(ctx, list[i+1:], prefix, info.ID):
 			continue
+		case e.notOurs(info.ID): // somebody else's image: only our entry goes
 		default:
 			// By name and unforced: an image with another name too loses only ours.
 			if err := h.Docker.ImageUntag(ctx, e.Ref); err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
