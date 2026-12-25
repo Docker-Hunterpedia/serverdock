@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
@@ -55,10 +56,7 @@ func (in StartIn) Validate() error {
 		if m.Arg < 0 || m.Part != nil && *m.Part < 0 {
 			return errors.New("move: a place counts from 0")
 		}
-		switch {
-		case m.Keep && (m.Variable != "" || m.Part == nil):
-			return errors.New("move: only a hidden part is kept, and then no variable is named")
-		case !m.Keep && policy.ValidateEnvName(m.Variable) != nil:
+		if policy.ValidateEnvName(m.Variable) != nil {
 			return errors.New("move: a valid variable name is needed")
 		}
 	}
@@ -161,6 +159,14 @@ func queue(ctx context.Context, d Deps, actor actions.Actor, in StartIn) (StartO
 		}
 		one := prepared{c: c, pinned: ms[i].image, position: position}
 		one.service = serviceOf(svc, ms[i].image)
+		// Again, with the answers and what was just read, while the old app still runs.
+		files, unread := rawFiles(c)
+		if len(unread) > 0 {
+			return out, actions.InvalidInput("%s: the file at %s cannot be read", svc.Name, unread[0])
+		}
+		if err := deploy.CheckAdopted(p.Project, d.Instance, hostTotals(ctx, d), one.service, files); err != nil {
+			return out, actions.InvalidInput("%s: %s", svc.Name, agent.CleanText(err.Error(), 300))
+		}
 		svc.Image = c.Image // the file has the tag, the service the digest
 		one.record = svc
 		one.c.Raw = nil

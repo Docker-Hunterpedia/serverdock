@@ -53,10 +53,14 @@ type Deps struct {
 	// What adopt.start and its job need besides. Box seals the values, Jobs queues the job,
 	// Notify wakes the scheduler, Refresh judges the job's actor again. Instance is this
 	// install's id, Data its DATA folder.
-	Box      *secretbox.Box
-	Jobs     *jobs.Store
-	Notify   func()
-	Refresh  ActorRefresher
+	Box     *secretbox.Box
+	Jobs    *jobs.Store
+	Notify  func()
+	Refresh ActorRefresher
+	// Host is the server's totals, which a memory or CPU limit is held against.
+	Host interface {
+		Facts(ctx context.Context) (dockerapi.HostFacts, error)
+	}
 	Instance string
 	Data     string
 }
@@ -177,7 +181,7 @@ type PlanCommand struct {
 	Args  []string `json:"args" sd:"secret"`
 	Shell bool     `json:"shell,omitempty" doc:"args is one shell line"`
 	// Hidden are the parts that are not shown and that no variable stands for. Each is moved
-	// to a variable, which is suggested, or kept by a tick of its own.
+	// to a variable.
 	Hidden []PlanHidden `json:"hidden,omitempty"`
 }
 
@@ -524,7 +528,9 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 	if err != nil {
 		return PlanOut{}, err
 	}
-	read, err := d.Ops.AdoptRead(ctx, sel.refs)
+	// With the values and the single files: what D4 will deploy is built and checked here. They
+	// stay in this function; the answer is made of the masked fields only.
+	read, err := d.Ops.AdoptReadValues(ctx, sel.refs)
 	if err != nil {
 		var oe *agent.OpError
 		if errors.As(err, &oe) {
@@ -648,6 +654,13 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 				}
 			}
 			s.Mounts = append(s.Mounts, pm)
+			if mt.Kind == agentops.AdoptFile {
+				for _, o := range c.Mounts {
+					if o.Target != mt.Target && policy.PathWithin(mt.Target, o.Target) {
+						refuse("volumes "+mt.Target, fmt.Sprintf("the file %s is mounted inside the mount at %s: put the file into that folder or volume itself, remove the mount of the file, then check again", mt.Target, o.Target))
+					}
+				}
+			}
 			if len(mt.ReadBy) > 0 {
 				s.Confirm = append(s.Confirm, PlanDrop{Key: "read_by", Target: mt.Target, Names: mt.ReadBy, Text: readByText})
 			}
@@ -697,6 +710,17 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 	for i := range services {
 		services[i].Refused = append(services[i].Refused, problems[ms[i].name]...)
 		services[i].Notes = append(services[i].Notes, notes[ms[i].name]...)
+	}
+	// What a deploy would refuse is refused now, not after the old app has stopped.
+	host := hostTotals(ctx, d)
+	if stack != nil {
+		for _, svc := range stack.Services {
+			i := slices.IndexFunc(ms, func(m member) bool { return m.name == svc.Name })
+			if i < 0 || len(services[i].Refused) > 0 || ms[i].image == "" {
+				continue
+			}
+			services[i].Refused = append(services[i].Refused, asItIs(ms[i], svc, orName(out.Project), d.Instance, host)...)
+		}
 	}
 	registry, done := context.WithTimeout(ctx, registryBound)
 	defer done()
@@ -839,4 +863,16 @@ func digest(project string, limit int, left []string, ms []member) string {
 	}{digestFormat, limit, project, slices.Sorted(slices.Values(left)), list})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+// hostTotals is the server's memory and CPUs, nil when they cannot be read.
+func hostTotals(ctx context.Context, d Deps) *dockerapi.HostFacts {
+	if d.Host == nil {
+		return nil
+	}
+	f, err := d.Host.Facts(ctx)
+	if err != nil {
+		return nil
+	}
+	return &f
 }

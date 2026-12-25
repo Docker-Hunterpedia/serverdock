@@ -309,11 +309,11 @@ func filterTar(r io.Reader, w io.Writer, nested []string, free func() error) err
 		if inside {
 			continue
 		}
+		if at && hdr.Typeflag != tar.TypeDir {
+			return opErr(agent.CodeConflict, "a single file is mounted inside this mount, which is not copied")
+		}
 		out := *hdr
 		out.Format = tar.FormatPAX
-		if at && hdr.Typeflag != tar.TypeDir { // a single mounted file: its mount point is an empty file
-			out.Typeflag, out.Size, out.Linkname, out.PAXRecords = tar.TypeReg, 0, "", nil
-		}
 		if out.Typeflag == tar.TypeLink {
 			if a, i := below(walkName(out.Linkname)); a || i {
 				return opErr(agent.CodeConflict, "a hard link points into another mount")
@@ -322,7 +322,7 @@ func filterTar(r io.Reader, w io.Writer, nested []string, free func() error) err
 		if err := tw.WriteHeader(&out); err != nil {
 			return err
 		}
-		if out.Typeflag != tar.TypeReg || at {
+		if out.Typeflag != tar.TypeReg {
 			continue
 		}
 		for left := out.Size; left > 0; {
@@ -507,22 +507,33 @@ func (h *handlers) adoptFile(ctx context.Context, raw json.RawMessage, _ *agent.
 	if !sameAs(src.before, stat) {
 		return nil, errFolderChanged()
 	}
-	vt := NewVolumeTar(body, TarOptions{MaxEntries: 1, MaxBytes: AdoptMaxFile})
-	hdr, err := vt.Next()
-	if err != nil || hdr.Typeflag != tar.TypeReg || walkName(hdr.Name) != path.Base(a.Target) {
-		return nil, notFile
-	}
-	data, err := io.ReadAll(io.LimitReader(vt, AdoptMaxFile+1))
-	if err != nil || int64(len(data)) != hdr.Size {
-		return nil, notFile
-	}
-	if _, err := vt.Next(); !errors.Is(err, io.EOF) { // the end mark, or the stream was cut
+	data, err := oneFile(body, path.Base(a.Target))
+	if err != nil {
 		return nil, notFile
 	}
 	if err := h.adoptUnchanged(ctx, src); err != nil {
 		return nil, err
 	}
 	return AdoptFileResult{Data: data}, nil
+}
+
+// oneFile is the content of an archive that holds one ordinary file called name, of at most
+// AdoptMaxFile bytes, and ends as an archive does.
+func oneFile(body io.Reader, name string) ([]byte, error) {
+	bad := errors.New("not one ordinary file")
+	vt := NewVolumeTar(body, TarOptions{MaxEntries: 1, MaxBytes: AdoptMaxFile})
+	hdr, err := vt.Next()
+	if err != nil || hdr.Typeflag != tar.TypeReg || walkName(hdr.Name) != name {
+		return nil, bad
+	}
+	data, err := io.ReadAll(io.LimitReader(vt, AdoptMaxFile+1))
+	if err != nil || int64(len(data)) != hdr.Size {
+		return nil, bad
+	}
+	if _, err := vt.Next(); !errors.Is(err, io.EOF) { // the end mark, or the stream was cut
+		return nil, bad
+	}
+	return data, nil
 }
 
 // ---- the control plane's side ----

@@ -85,8 +85,8 @@ func newProxy(t *testing.T) *proxy {
 	return p
 }
 
-// runner is the adoption over a real agent that talks to Docker through sock.
-func runner(t *testing.T, st *store.Store, sock, data string) (*actions.Registry, *Runner, *jobs.Store) {
+// realAgent is an agent, as it is just after it started, that talks to Docker through sock.
+func realAgent(t *testing.T, sock string) *agentops.Client {
 	t.Helper()
 	d := dockerapi.New(sock)
 	t.Cleanup(d.Close)
@@ -105,7 +105,13 @@ func runner(t *testing.T, st *store.Store, sock, data string) (*actions.Registry
 	for k, h := range agentops.AdoptHandlers(agentops.AdoptDeps{Docker: d, Folder: rules.Copyable}) {
 		table[k] = h
 	}
-	ops := agentops.NewClient(inProcess(table))
+	return agentops.NewClient(inProcess(table))
+}
+
+// runner is the adoption over a real agent that talks to Docker through sock.
+func runner(t *testing.T, st *store.Store, sock, data string) (*actions.Registry, *Runner, *jobs.Store) {
+	t.Helper()
+	ops := realAgent(t, sock)
 	al, err := audit.New(st, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
@@ -363,6 +369,13 @@ func TestIntegrationAdoptRunAndKills(t *testing.T) {
 				}
 				if got := len(strings.Fields(docker(t, "ps", "-aq", "--filter", mine, "--filter", "label="+policy.LabelVolumeCopy))); got != helpers {
 					t.Errorf("%d helpers, want %d", got, helpers)
+				}
+				// The next start's first container list removes the helper a killed copy left.
+				if _, err := realAgent(t, "/var/run/docker.sock").ContainerList(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				if left := docker(t, "ps", "-aq", "--filter", mine, "--filter", "label="+policy.LabelVolumeCopy); left != "" {
+					t.Errorf("after a start, a helper is left: %s", left)
 				}
 			}
 

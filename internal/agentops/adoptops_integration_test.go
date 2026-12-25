@@ -174,14 +174,14 @@ func TestIntegrationAdoptCopy(t *testing.T) {
 	data, nested := r.volume("sd-44d-ops-data"), r.volume("sd-44d-ops-nested")
 	dock(t, "run", "--rm", "--network", "none", "-v", data+":/d", "-v", nested+":/n", "alpine", "sh", "-c",
 		"echo other > /n/theirs && cd /d && echo hi > a && ln a b && ln -s ../out c && chmod 4750 a && mkfifo p && truncate -s 3M sparse && chown 999:998 . && chmod 0700 .")
-	ref := r.old("sd-44d-ops-app", "-v", data+":/data", "-v", nested+":/data/nested", "-v", conf+":/data/app.conf", "-v", folder+":/files", "alpine", "sleep", "600")
+	ref := r.old("sd-44d-ops-app", "-v", data+":/data", "-v", nested+":/data/nested", "-v", conf+":/etc/app.conf", "-v", folder+":/files", "alpine", "sleep", "600")
 	args := AdoptCopyArgs{Ref: ref, Target: "/data", Kind: AdoptVolume, Source: data, Volume: r.fresh("data"), Service: 1}
 
 	// Running: nothing is copied.
 	if _, err := r.client.AdoptCopy(ctx, args); adoptCode(err) != agent.CodeConflict {
 		t.Fatalf("copied while running: %v", err)
 	}
-	if _, err := r.client.AdoptFile(ctx, AdoptFileArgs{Ref: ref, Target: "/data/app.conf", Source: conf}); adoptCode(err) != agent.CodeConflict {
+	if _, err := r.client.AdoptFile(ctx, AdoptFileArgs{Ref: ref, Target: "/etc/app.conf", Source: conf}); adoptCode(err) != agent.CodeConflict {
 		t.Fatalf("read while running: %v", err)
 	}
 	st, err := r.client.AdoptStop(ctx, AdoptStopArgs{Ref: ref, GraceS: 1})
@@ -193,9 +193,9 @@ func TestIntegrationAdoptCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := r.look(args.Volume, "find . | sort; stat -c '%a %u %g' . a; cat a; stat -c %s sparse app.conf; stat -c %h b; readlink c")
-	want := ".\n./a\n./app.conf\n./b\n./c\n./nested\n./p\n./sparse\n700 999 998\n4750 0 0\nhi\n3145728\n0\n2\n../out"
-	// The nested volume's mount point is there and empty; the single file's is an empty file.
+	got := r.look(args.Volume, "find . | sort; stat -c '%a %u %g' . a; cat a; stat -c %s sparse; stat -c %h b; readlink c")
+	want := ".\n./a\n./b\n./c\n./nested\n./p\n./sparse\n700 999 998\n4750 0 0\nhi\n3145728\n2\n../out"
+	// The nested volume's mount point is there and empty.
 	if got != want {
 		t.Errorf("the copy holds:\n%s", got)
 	}
@@ -222,7 +222,7 @@ func TestIntegrationAdoptCopy(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 
-	file, err := r.client.AdoptFile(ctx, AdoptFileArgs{Ref: ref, Target: "/data/app.conf", Source: conf})
+	file, err := r.client.AdoptFile(ctx, AdoptFileArgs{Ref: ref, Target: "/etc/app.conf", Source: conf})
 	if err != nil || string(file) != "password=x\n" {
 		t.Fatalf("%q %v", file, err)
 	}

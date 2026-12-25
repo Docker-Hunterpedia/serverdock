@@ -7,9 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -448,9 +446,6 @@ func (a *adoption) copy(ctx context.Context) error {
 				data, err := a.Ops.AdoptFile(ctx, agentops.AdoptFileArgs{Ref: o.ref, Target: m.target, Source: m.source})
 				if err != nil {
 					return errors.Join(fmt.Errorf("the file at %s of %s cannot be read: %w", m.target, o.Name, err), ctx.Err())
-				}
-				if !utf8.Valid(data) || strings.IndexByte(string(data), 0) >= 0 {
-					return fmt.Errorf("the file at %s of %s is not text, so ServerDock cannot keep it", m.target, o.Name)
 				}
 				files = append(files, policy.ConfigFile{Path: m.target, Mode: policy.DefaultFileMode, Content: string(data)})
 				targets = append(targets, m.target)

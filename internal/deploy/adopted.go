@@ -4,10 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 )
@@ -63,6 +67,64 @@ func (s AdoptedService) check() error {
 		}
 	}
 	return policy.ValidateEnvSet(s.Env)
+}
+
+// CheckAdopted holds a service and its files, as an adoption would write them, to everything
+// a deploy holds them to: it builds the container that a deploy would create, with stand-ins
+// for what is only known then, so nothing of it is found out after the old app has stopped.
+// The adoption's dry run and its start both ask it. host is the server's totals, nil when they
+// cannot be read. Errors never hold a value, an argument or a content.
+func CheckAdopted(project, instance string, host *dockerapi.HostFacts, s AdoptedService, files []policy.ConfigFile) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	set, err := ServiceCreateIn{ContainerPort: s.ContainerPort, StopGraceS: s.StopGraceS}.settings()
+	if err != nil {
+		return err
+	}
+	switch {
+	case s.MemoryMB == 0 && s.CPUsMilli == 0:
+	case host == nil:
+		return errors.New("it has a memory or CPU limit, and this server cannot read the host's totals to check it")
+	default:
+		if s.MemoryMB != 0 {
+			if err := policy.ValidateMemoryAgainstHost(s.MemoryMB, host.MemTotal); err != nil {
+				return err
+			}
+		}
+		if s.CPUsMilli != 0 {
+			if err := policy.ValidateCPUsAgainstHost(s.CPUsMilli, host.NCPU); err != nil {
+				return err
+			}
+		}
+	}
+	var mounts []policy.MountExpect
+	var targets []SnapMount
+	volumes := SetVolumesIn{Service: project + "/" + s.Name}
+	for _, v := range s.Volumes {
+		mounts = append(mounts, policy.MountExpect{Type: policy.MountVolume, Source: policy.VolumeDockerName(instance, 1, v.Name), Target: v.Target, ReadOnly: v.ReadOnly})
+		targets = append(targets, SnapMount{Target: v.Target})
+		volumes.Volumes = append(volumes.Volumes, VolumeIn{Kind: policy.MountVolume, Name: v.Name, Target: v.Target, ReadOnly: v.ReadOnly})
+	}
+	if err := volumes.Validate(); err != nil {
+		return err
+	}
+	if err := CheckFiles(files, targets); err != nil {
+		return err
+	}
+	port := 0
+	if set.containerPort != nil {
+		port = *set.containerPort
+	}
+	run := s.Run
+	_, err = BuildCreate(CreateInput{
+		ProjectName: project, ServiceName: s.Name, ProjectID: 1, ServiceID: 1, DeployID: 1, Attempt: 1,
+		ImageID: "sha256:" + strings.Repeat("0", 64), ContainerPort: port,
+		Network: agentops.NetworkName(instance), Subnet: "10.250.0.0/24", IP: "10.250.0.2",
+		Instance: instance, ProjectNetwork: true, Env: s.Env, Mounts: mounts, Command: s.Command, Run: &run,
+		MemoryMB: s.MemoryMB, CPUsMilli: s.CPUsMilli, NoNewPrivileges: s.NoNewPrivileges,
+	})
+	return err
 }
 
 // InsertAdoptedTx writes one service of an adoption into project, with its variables sealed.
@@ -139,7 +201,11 @@ func InsertAdoptedFilesTx(ctx context.Context, tx *sql.Tx, box *secretbox.Box, s
 	if box == nil {
 		return errEnvUnreadable()
 	}
-	if err := policy.ValidateFileSet(files); err != nil {
+	mounts, err := loadMounts(ctx, tx, service)
+	if err != nil {
+		return err
+	}
+	if err := CheckFiles(files, mounts); err != nil {
 		return err // names paths and limits, never a content
 	}
 	items := make([]fileDocItem, len(files))

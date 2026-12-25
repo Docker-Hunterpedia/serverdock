@@ -1,13 +1,16 @@
 package agentops
 
 import (
+	"archive/tar"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -303,6 +306,7 @@ func TestAdoptTooManyVariables(t *testing.T) {
 // ---- adopt_read against a Docker that answers ----
 
 type adoptDocker struct {
+	files      map[string]string         // what the archive call gives, by path
 	containers map[string]map[string]any // by id: inspect answers
 	volumes    map[string]map[string]any
 	networks   map[string]map[string]any
@@ -323,6 +327,19 @@ func (d *adoptDocker) serve(t *testing.T) *dockerapi.Client {
 		}
 		parts := strings.Split(strings.Trim(p, "/"), "/")
 		var v any
+		if strings.HasSuffix(p, "/archive") {
+			data, ok := d.files[r.URL.Query().Get("path")]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("X-Docker-Container-Path-Stat", base64.StdEncoding.EncodeToString([]byte(`{}`)))
+			tw := tar.NewWriter(w)
+			_ = tw.WriteHeader(&tar.Header{Name: path.Base(r.URL.Query().Get("path")), Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(data))})
+			_, _ = tw.Write([]byte(data))
+			_ = tw.Close()
+			return
+		}
 		switch {
 		case p == "/info":
 			v = map[string]any{"LoggingDriver": "json-file", "DefaultRuntime": "runc", "CgroupVersion": "1"}

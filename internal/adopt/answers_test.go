@@ -36,7 +36,7 @@ func applyOne(t *testing.T, env [][2]string, command, health []string, in StartI
 }
 
 func moveOf(field string, arg, part int, variable string) Move {
-	m := Move{Container: id("a"), Field: field, Arg: arg, Variable: variable, Keep: variable == ""}
+	m := Move{Container: id("a"), Field: field, Arg: arg, Variable: variable}
 	if part >= 0 {
 		m.Part = &part
 	}
@@ -136,12 +136,12 @@ func TestAdoptShellHealthLine(t *testing.T) {
 // range and missing answers are refused.
 func TestAdoptChoices(t *testing.T) {
 	argv := []string{"run", "A_TOKEN=aaaaaaaa1 B_SECRET=bbbbbbbb2", "plainword99"}
-	ok := []Move{moveOf("command", 1, 0, "A"), moveOf("command", 1, 1, "")}
+	ok := []Move{moveOf("command", 1, 0, "A"), moveOf("command", 1, 1, "B")}
 	svc, err := applyOne(t, nil, argv, nil, StartIn{Move: ok})
-	if err != nil || !slices.Equal(svc.Command, []string{"run", "A_TOKEN=$(A) B_SECRET=bbbbbbbb2", "plainword99"}) {
+	if err != nil || !slices.Equal(svc.Command, []string{"run", "A_TOKEN=$(A) B_SECRET=$(B)", "plainword99"}) {
 		t.Fatalf("%q %v", svc.Command, err)
 	}
-	if len(svc.Env) != 1 || svc.Env[0] != (compose.EnvVar{Name: "A", Value: "aaaaaaaa1", Secret: true}) {
+	if len(svc.Env) != 2 || svc.Env[0] != (compose.EnvVar{Name: "A", Value: "aaaaaaaa1", Secret: true}) {
 		t.Fatalf("env %+v", svc.Env)
 	}
 	svc, err = applyOne(t, nil, argv, nil, StartIn{Move: append(slices.Clone(ok), moveOf("command", 2, -1, "W"))})
@@ -150,19 +150,20 @@ func TestAdoptChoices(t *testing.T) {
 	}
 	other := func(m Move) []Move { return append(slices.Clone(ok), m) }
 	for name, in := range map[string]StartIn{
-		"nothing answered":             {},
-		"one part of two":              {Move: ok[:1]},
-		"keeping is not \"no secret\"": {Move: []Move{moveOf("command", 1, 0, ""), moveOf("command", 1, 1, "")}},
-		"a part out of range":          {Move: other(moveOf("command", 1, 2, "C"))},
-		"an argument out of range":     {Move: other(moveOf("command", 9, -1, "C"))},
-		"another field":                {Move: other(moveOf("entrypoint", 0, -1, "C"))},
-		"another container":            {Move: other(Move{Container: id("b"), Field: "command", Arg: 2, Variable: "C"})},
-		"a whole argument of parts":    {Move: []Move{moveOf("command", 1, -1, "C")}},
-		"two texts for one name":       {Move: []Move{moveOf("command", 1, 0, "A"), moveOf("command", 1, 1, "A")}},
-		"a bad name":                   {Move: []Move{moveOf("command", 1, 0, "A B"), ok[1]}},
-		"a tick nobody asked for":      {Move: ok, Confirm: []Tick{{id("a"), "labels", ""}}},
-		"a port nobody offered":        {Move: ok, Web: []WebPort{{id("a"), 80}}},
-		"the same answer twice":        {Move: other(ok[0])},
+		"nothing answered":          {},
+		"one part of two":           {Move: ok[:1]},
+		"a part cannot stay":        {Move: []Move{moveOf("command", 1, 0, ""), moveOf("command", 1, 1, "")}},
+		"a plain secret":            {Move: []Move{{Container: id("a"), Field: "command", Arg: 2, Variable: "P", Plain: true}, ok[0], ok[1]}},
+		"a part out of range":       {Move: other(moveOf("command", 1, 2, "C"))},
+		"an argument out of range":  {Move: other(moveOf("command", 9, -1, "C"))},
+		"another field":             {Move: other(moveOf("entrypoint", 0, -1, "C"))},
+		"another container":         {Move: other(Move{Container: id("b"), Field: "command", Arg: 2, Variable: "C"})},
+		"a whole argument of parts": {Move: []Move{moveOf("command", 1, -1, "C")}},
+		"two texts for one name":    {Move: []Move{moveOf("command", 1, 0, "A"), moveOf("command", 1, 1, "A")}},
+		"a bad name":                {Move: []Move{moveOf("command", 1, 0, "A B"), ok[1]}},
+		"a tick nobody asked for":   {Move: ok, Confirm: []Tick{{id("a"), "labels", ""}}},
+		"a port nobody offered":     {Move: ok, Web: []WebPort{{id("a"), 80}}},
+		"the same answer twice":     {Move: other(ok[0])},
 	} {
 		if _, err := applyOne(t, nil, argv, nil, in); err == nil {
 			t.Errorf("%s was taken", name)
@@ -173,5 +174,12 @@ func TestAdoptChoices(t *testing.T) {
 	}
 	if _, err := applyOne(t, nil, []string{"tiny"}, nil, StartIn{Move: []Move{moveOf("command", 0, -1, "T")}}); err == nil {
 		t.Error("a text too short to be a secret was moved")
+	}
+	// A short text moves too, as a plain variable: nothing hidden has to stay in the command.
+	short := moveOf("command", 0, -1, "T")
+	short.Plain = true
+	svc, err = applyOne(t, nil, []string{"tiny"}, nil, StartIn{Move: []Move{short}})
+	if err != nil || svc.Command[0] != "$(T)" || svc.Env[0] != (compose.EnvVar{Name: "T", Value: "tiny"}) {
+		t.Errorf("a short text: %q %+v %v", svc.Command, svc.Env, err)
 	}
 }

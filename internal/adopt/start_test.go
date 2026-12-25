@@ -29,7 +29,6 @@ type world struct {
 	mu    sync.Mutex
 	raw   map[string]agentops.AdoptRaw
 	calls []string
-	files map[string][]byte // by target
 	// on runs when a change arrives, before it is made; its error is the call's.
 	on func(ctx context.Context, call string) error
 	// stopped numbers the stops, so that each gets a StartedAt of its own.
@@ -46,7 +45,8 @@ const (
 )
 
 func newWorld() *world {
-	w := &world{fakeOps: shop(), raw: map[string]agentops.AdoptRaw{}, files: map[string][]byte{"/etc/web.conf": []byte("password=" + mFile + "\n")}}
+	w := &world{fakeOps: shop(), raw: map[string]agentops.AdoptRaw{}}
+	w.files = map[string][]byte{"/etc/web.conf": []byte("password=" + mFile + "\n")}
 	w.edit("a", func(c *agentops.AdoptContainer) {
 		c.Command = []string{"serve", "--key=[value of API_KEY]", "--token", "[hidden]"}
 		c.Hidden = []agentops.AdoptHidden{{Field: "command", Arg: 3, Part: 0, Name: "--token"}}
@@ -72,6 +72,7 @@ func (w *world) AdoptReadValues(ctx context.Context, refs []agentops.AdoptRef) (
 	r, err := w.AdoptRead(ctx, refs)
 	for i := range r.Containers {
 		raw := w.raw[r.Containers[i].ID]
+		raw.Files = w.fakeOps.rawFiles(r.Containers[i])
 		r.Containers[i].Raw = &raw
 	}
 	return r, err
@@ -145,6 +146,7 @@ type starter struct {
 	w    *world
 	jobs *jobs.Store
 	run  *Runner
+	d    Deps
 	data string
 	logs *lockedBuffer
 }
@@ -174,15 +176,19 @@ func newStarter(t *testing.T) *starter {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g.reg = actions.New(al, log)
-	d := Deps{DB: g.st, Ops: w, Policy: policy.Options{},
+	g.d = Deps{DB: g.st, Ops: w, Policy: policy.Options{},
 		Auth: func(context.Context, string) (string, bool, error) { return "", false, nil },
 		Free: func(context.Context) (uint64, error) { return 1 << 40, nil },
-		Box:  box, Jobs: g.jobs, Refresh: sameActor{}, Instance: strings.Repeat("a", 32), Data: g.data}
-	Register(g.reg, d)
-	g.run = RegisterStart(g.reg, d)
-	g.run.SetInvoker(g.reg.SystemInvoker())
+		Box:  box, Jobs: g.jobs, Refresh: sameActor{}, Instance: strings.Repeat("a", 32), Data: g.data, Host: fakeHost{}}
+	g.register()
 	return g
+}
+
+func (g *starter) register() {
+	g.reg = actions.New(g.log, slog.New(slog.NewTextHandler(g.logs, nil)))
+	Register(g.reg, g.d)
+	g.run = RegisterStart(g.reg, g.d)
+	g.run.SetInvoker(g.reg.SystemInvoker())
 }
 
 func fresh() actions.Actor {
@@ -686,7 +692,7 @@ func TestAdoptRunRefusesAFileThatIsNotText(t *testing.T) {
 	g := newStarter(t)
 	g.queued()
 	g.w.files["/etc/web.conf"] = []byte{0xff, 0xfe, 'x'}
-	if err := g.run.Run(context.Background(), g.job()); err == nil || !strings.Contains(err.Error(), "not text") {
+	if err := g.run.Run(context.Background(), g.job()); err == nil || !strings.Contains(err.Error(), "UTF-8 text") {
 		t.Fatalf("err = %v", err)
 	}
 	if g.count("service_file_versions") != 0 {

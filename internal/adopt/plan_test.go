@@ -30,6 +30,7 @@ type fakeOps struct {
 	sizes   map[string]int64
 	missing map[string]bool // references the registry does not give
 	asked   []agentops.AdoptRef
+	files   map[string][]byte // single mounted files, by target
 	failed  bool
 	logins  map[string]string // the login each reference was asked with
 }
@@ -45,6 +46,36 @@ func (f *fakeOps) AdoptRead(_ context.Context, refs []agentops.AdoptRef) (agento
 		r.Containers = append(r.Containers, f.facts[x.ID])
 	}
 	return r, nil
+}
+
+// AdoptReadValues is AdoptRead with what the old containers hold, made up from the masked
+// facts: a test that wants values of its own is world.
+func (f *fakeOps) AdoptReadValues(ctx context.Context, refs []agentops.AdoptRef) (agentops.AdoptReadResult, error) {
+	r, err := f.AdoptRead(ctx, refs)
+	for i, c := range r.Containers {
+		raw := agentops.AdoptRaw{Entrypoint: c.Entrypoint, Command: c.Command, Files: f.rawFiles(c)}
+		for _, e := range c.Env {
+			if !e.FromImage {
+				v := "value-of-" + e.Name
+				if e.Short {
+					v = "v"
+				}
+				raw.Env = append(raw.Env, agentops.AdoptValue{Name: e.Name, Value: v})
+			}
+		}
+		r.Containers[i].Raw = &raw
+	}
+	return r, err
+}
+
+func (f *fakeOps) rawFiles(c agentops.AdoptContainer) []agentops.AdoptRawFile {
+	var out []agentops.AdoptRawFile
+	for _, m := range c.Mounts {
+		if m.Kind == agentops.AdoptFile {
+			out = append(out, agentops.AdoptRawFile{Target: m.Target, Data: f.files[m.Target]})
+		}
+	}
+	return out
 }
 
 func (f *fakeOps) VolumeSizes(context.Context) (agentops.VolumeSizesResult, error) {
@@ -136,7 +167,7 @@ func newRig(t *testing.T, ops *fakeOps) *rig {
 // use registers adopt.plan over an agent.
 func (g *rig) use(ops Ops, opts policy.Options) {
 	g.reg = actions.New(g.log, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	Register(g.reg, Deps{DB: g.st, Ops: ops, Policy: opts,
+	Register(g.reg, Deps{DB: g.st, Ops: ops, Policy: opts, Instance: strings.Repeat("a", 32), Host: fakeHost{},
 		Auth: func(context.Context, string) (string, bool, error) { return "a-login", false, g.authErr },
 		Free: func(context.Context) (uint64, error) { return g.free, g.freeErr }})
 }

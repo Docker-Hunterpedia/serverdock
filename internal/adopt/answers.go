@@ -8,8 +8,11 @@ import (
 	"sync"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -37,9 +40,9 @@ type Move struct {
 	Arg       int    `json:"arg"`
 	// Part is the hidden part; absent: the whole argument.
 	Part     *int   `json:"part,omitempty"`
-	Variable string `json:"variable,omitempty" doc:"the new variable that gets the text"`
-	// Keep leaves a hidden part in the command, where everybody who can read the app sees it.
-	Keep bool `json:"keep,omitempty"`
+	Variable string `json:"variable" doc:"the new variable that gets the text"`
+	// Plain: the text is too short to be a secret and becomes a plain variable.
+	Plain bool `json:"plain,omitempty" doc:"for a text under 8 characters only: store it as a plain variable, which everybody who can read the app sees"`
 }
 
 // VarChoice is what becomes of a variable that is too short to be a secret.
@@ -128,6 +131,110 @@ func (a answers) unused() error {
 	return nil
 }
 
+// shellReplaceable: text, which stands at at in the shell line, means the same as "$NAME"
+// there.
+func shellReplaceable(line, text string, at int) bool {
+	return !strings.ContainsAny(line, "'\"\\`") && !strings.Contains(line, "((") && shellPlain().MatchString(text) && (at == 0 || line[at-1] != '$')
+}
+
+// escapeRefs writes an argument so that it expands back to itself.
+func escapeRefs(in []string) []string {
+	out := make([]string, len(in))
+	for i, a := range in {
+		out[i] = strings.ReplaceAll(a, "$(", "$$(")
+	}
+	return out
+}
+
+// asItIs holds one container's service, with the values and files it has, to what a deploy
+// would hold it to, before anybody answered anything: every part of a command that will have
+// to become a reference must be able to, and the whole must pass deploy.CheckAdopted.
+func asItIs(m member, svc compose.Service, project, instance string, host *dockerapi.HostFacts) []Finding {
+	c, raw := m.c, m.c.Raw
+	if raw == nil {
+		return []Finding{{"container", "its values cannot be read"}}
+	}
+	var out []Finding
+	refuse := func(field, reason string) { out = append(out, Finding{field, reason}) }
+	values := map[string]string{}
+	for _, v := range raw.Env {
+		values[v.Name] = v.Value
+	}
+	svc.Env = nil
+	for _, e := range c.Env {
+		if !e.FromImage {
+			svc.Env = append(svc.Env, compose.EnvVar{Name: e.Name, Value: values[e.Name], Secret: !e.Short})
+		}
+	}
+	// A reference cannot follow a "$": "$$(" means a "$(" as it is.
+	check := func(field string, argv []string) []string {
+		for i, spans := range agentops.AdoptSpans(raw.Env, argv) {
+			for _, s := range spans {
+				if s.From > 0 && argv[i][s.From-1] == '$' {
+					refuse(field, fmt.Sprintf("argument %d has a $ right before a value or a secret, which cannot be stored: change it in the old container, then check again", i+1))
+				}
+			}
+		}
+		return escapeRefs(argv)
+	}
+	if len(c.Entrypoint) > 0 {
+		svc.Entrypoint = check("entrypoint", raw.Entrypoint)
+	}
+	if len(c.Command) > 0 {
+		svc.Command = check("command", raw.Command)
+	}
+	if h := c.Health; h != nil && !h.Disabled && svc.Healthcheck != nil && len(raw.Health) >= 2 {
+		hc := *svc.Healthcheck
+		if raw.Health[0] == "CMD-SHELL" {
+			line := raw.Health[1]
+			hc.Shell, hc.Command = line, nil
+			for _, s := range agentops.AdoptSpans(raw.Env, raw.Health[1:])[0] {
+				if !shellReplaceable(line, line[s.From:s.To], s.From) {
+					refuse("healthcheck", "its shell line holds a value or a secret that cannot be taken out without changing what the line means: change the health check of the old container (the list form keeps it), then check again")
+					break
+				}
+			}
+		} else {
+			hc.Command, hc.Shell = check("healthcheck", raw.Health[1:]), ""
+		}
+		svc.Healthcheck = &hc
+	}
+	files, unread := rawFiles(c)
+	for _, target := range unread {
+		refuse("volumes "+target, "the file cannot be read")
+	}
+	if len(out) == 0 {
+		if err := deploy.CheckAdopted(project, instance, host, serviceOf(svc, m.image), files); err != nil {
+			refuse("deploy", agent.CleanText(err.Error(), 300))
+		}
+	}
+	return out
+}
+
+// rawFiles are the config files the single mounted files would become. One that was not read
+// for its size stands in with that many bytes, so that the same rule refuses it.
+func rawFiles(c agentops.AdoptContainer) (files []policy.ConfigFile, unread []string) {
+	for _, m := range c.Mounts {
+		if m.Kind != agentops.AdoptFile || m.Refused != "" {
+			continue
+		}
+		i := -1
+		if c.Raw != nil {
+			i = slices.IndexFunc(c.Raw.Files, func(f agentops.AdoptRawFile) bool { return f.Target == m.Target })
+		}
+		if i < 0 || c.Raw.Files[i].Unreadable {
+			unread = append(unread, m.Target)
+			continue
+		}
+		content := string(c.Raw.Files[i].Data)
+		if c.Raw.Files[i].Data == nil && m.FileBytes > 0 {
+			content = strings.Repeat("x", int(min(m.FileBytes, policy.MaxFileBytes+1)))
+		}
+		files = append(files, policy.ConfigFile{Path: m.Target, Mode: policy.DefaultFileMode, Content: content})
+	}
+	return files, unread
+}
+
 // apply puts the answers for one container into svc, which the stack reader made of the
 // masked container: its variables and commands become the real ones.
 func (a answers) apply(ps PlanService, c agentops.AdoptContainer, svc *compose.Service) error {
@@ -187,7 +294,7 @@ func (a answers) apply(ps PlanService, c agentops.AdoptContainer, svc *compose.S
 
 	// The commands.
 	moved := map[string]string{} // new variable -> its text
-	newVar := func(name, text string) error {
+	newVar := func(name, text string, plain bool) error {
 		if policy.ValidateEnvName(name) != nil {
 			return actions.InvalidInput("%s: a new variable needs a valid name", ps.Name)
 		}
@@ -200,11 +307,14 @@ func (a answers) apply(ps PlanService, c agentops.AdoptContainer, svc *compose.S
 		if taken[name] {
 			return actions.InvalidInput("%s: there is a variable %s already", ps.Name, name)
 		}
-		if len(text) < policy.MinSecretLen {
-			return actions.InvalidInput("%s: what %s would get is under %d characters, too short to be a secret", ps.Name, name, policy.MinSecretLen)
+		if short := len(text) < policy.MinSecretLen; short != plain {
+			if short {
+				return actions.InvalidInput("%s: what %s would get is under %d characters, too short to be a secret: store it as a plain variable", ps.Name, name, policy.MinSecretLen)
+			}
+			return actions.InvalidInput("%s: what %s would get is long enough to be a secret", ps.Name, name)
 		}
 		moved[name], kept[name] = text, text
-		svc.Env = append(svc.Env, compose.EnvVar{Name: name, Value: text, Secret: true})
+		svc.Env = append(svc.Env, compose.EnvVar{Name: name, Value: text, Secret: !plain})
 		return nil
 	}
 	rewrite := func(field string, argv []string, shell bool) ([]string, error) {
@@ -230,7 +340,7 @@ func (a answers) apply(ps PlanService, c agentops.AdoptContainer, svc *compose.S
 					b.WriteString("$(" + name + ")")
 					return nil
 				}
-				if strings.ContainsAny(arg, "'\"\\`") || strings.Contains(arg, "((") || !shellPlain().MatchString(text) || at > 0 && arg[at-1] == '$' {
+				if !shellReplaceable(arg, text, at) {
 					return actions.InvalidInput("%s: the value of %s cannot be replaced in this shell line without changing what it means: change the health check in the old app first", where, name)
 				}
 				b.WriteString(`"$` + name + `"`)
@@ -239,11 +349,11 @@ func (a answers) apply(ps PlanService, c agentops.AdoptContainer, svc *compose.S
 			whole := place{c.ID, field, i, -1}
 			if m, ok := a.moves[whole]; ok {
 				delete(a.moves, whole)
-				if m.Keep || len(spans[i]) > 0 {
+				if len(spans[i]) > 0 {
 					return nil, actions.InvalidInput("%s has parts that are answered one by one", where)
 				}
 				said = true
-				if err := newVar(m.Variable, arg); err != nil {
+				if err := newVar(m.Variable, arg, m.Plain); err != nil {
 					return nil, err
 				}
 				if err := ref(m.Variable, arg, 0); err != nil {
@@ -263,15 +373,11 @@ func (a answers) apply(ps PlanService, c agentops.AdoptContainer, svc *compose.S
 					part++
 					m, ok := a.moves[p]
 					if !ok {
-						return nil, actions.InvalidInput("%s: part %d is hidden: move it to a variable or keep it", where, part)
+						return nil, actions.InvalidInput("%s: part %d is hidden: move it to a variable", where, part)
 					}
 					delete(a.moves, p)
-					if m.Keep {
-						lit.WriteString(text)
-						continue
-					}
 					said, name = true, m.Variable
-					if err := newVar(name, text); err != nil {
+					if err := newVar(name, text, m.Plain); err != nil {
 						return nil, err
 					}
 				} else if kept[name] != text {

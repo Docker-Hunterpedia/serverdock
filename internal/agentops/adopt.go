@@ -71,6 +71,16 @@ type AdoptRaw struct {
 	Entrypoint []string     `json:"entrypoint,omitempty"`
 	Command    []string     `json:"command,omitempty"`
 	Health     []string     `json:"health,omitempty"` // Docker's test, "CMD" or "CMD-SHELL" first
+	// Files are the single mounted files.
+	Files []AdoptRawFile `json:"files,omitempty"`
+}
+
+// AdoptRawFile is one single mounted file. Data is absent when it was not read, because it is
+// too large for one, or for the service's files together; Unreadable when it could not be.
+type AdoptRawFile struct {
+	Target     string `json:"target"`
+	Data       []byte `json:"data,omitempty"`
+	Unreadable bool   `json:"unreadable,omitempty"`
 }
 
 // String keeps a value out of anything that prints the struct.
@@ -343,6 +353,9 @@ func (a *adopter) one(ctx context.Context, r AdoptRef, def dockerapi.AdoptDefaul
 	if err := a.networks(ctx, &c, in, sh, chosen); err != nil {
 		return AdoptContainer{}, err
 	}
+	if c.Raw != nil {
+		c.Raw.Files = a.rawFiles(ctx, c)
+	}
 	c.Newcomers = newcomers(sh.peers, c, chosen)
 	paths, more, err := a.Docker.AdoptChanges(ctx, r.ID)
 	if err != nil {
@@ -371,6 +384,31 @@ func rawOf(in inspected, c AdoptContainer) *AdoptRaw {
 		raw.Health = strList(h["Test"])
 	}
 	return raw
+}
+
+// rawFiles reads the single mounted files, so that the dry run can hold them to the rules of
+// config files before anything stops.
+func (a *adopter) rawFiles(ctx context.Context, c AdoptContainer) []AdoptRawFile {
+	var out []AdoptRawFile
+	total := int64(0)
+	for _, m := range c.Mounts {
+		if m.Kind != AdoptFile || m.Refused != "" {
+			continue
+		}
+		f := AdoptRawFile{Target: m.Target}
+		if total += m.FileBytes; m.FileBytes <= AdoptMaxFile && total <= policy.MaxFilesBytes && len(out) < policy.MaxFiles {
+			rctx, cancel := context.WithTimeout(ctx, readStall)
+			body, _, err := a.Docker.ArchiveGetStat(rctx, c.ID, m.Target)
+			if err == nil {
+				f.Data, err = oneFile(body, path.Base(m.Target))
+				body.Close()
+			}
+			cancel()
+			f.Unreadable = err != nil
+		}
+		out = append(out, f)
+	}
+	return out
 }
 
 func newcomers(peers []dockerapi.AdoptPeer, c AdoptContainer, chosen map[string]bool) []AdoptOther {
@@ -1241,6 +1279,9 @@ func (a *adopter) mounts(ctx context.Context, c *AdoptContainer, in inspected, s
 		out := AdoptMount{Target: agent.CleanText(m.Destination, adoptPathLen), ReadOnly: !m.RW}
 		if out.Target != m.Destination || policy.ValidateMountTarget(m.Destination) != nil {
 			out.Refused = "ServerDock cannot mount anything at this path"
+		}
+		if slices.ContainsFunc(clock, func(p string) bool { return p != m.Destination && underPath(p, m.Destination) }) {
+			out.Refused = "the server's clock file is mounted inside this mount: remove the mount of the clock file, then check again"
 		}
 		if m.Propagation != "" && m.Propagation != "rprivate" {
 			out.Refused = "mount propagation is not supported"

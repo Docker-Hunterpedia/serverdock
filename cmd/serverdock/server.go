@@ -996,7 +996,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Templates and adoption (plan 0044): their actions.
 	templateDeployed := templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS,
 		Password: opsClient.AppPassword})
-	adopt.Register(reg, adopt.Deps{DB: st, Ops: opsClient, Policy: cfg.policyOptions(), Auth: registries.ForPull,
+	adopt.Register(reg, adopt.Deps{DB: st, Ops: opsClient, Policy: cfg.policyOptions(), Auth: registries.ForPull, Instance: installID, Host: engine,
 		Free: func(ctx context.Context) (uint64, error) {
 			dir, err := docker.DataRoot(ctx)
 			if err != nil {
