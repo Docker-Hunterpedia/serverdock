@@ -1,0 +1,246 @@
+package deploy
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"io"
+	"log/slog"
+	"math/big"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+)
+
+// signSite is the admin's authority: it answers a signing request with a chain.
+func signSite(t *testing.T, csr string, now time.Time, edit func(*x509.Certificate)) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Company CA"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(2000 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	caDER, err := x509.CreateCertificate(rand.Reader, ca, ca, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := pem.Decode([]byte(csr))
+	req, err := x509.ParseCertificateRequest(b.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(2), DNSNames: req.DNSNames, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(1000 * time.Hour),
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	if edit != nil {
+		edit(tpl)
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, ca, req.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})) + string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}))
+}
+
+func siteAgentOps(s *proxy.SiteCerts) map[string]agent.Handler {
+	return map[string]agent.Handler{
+		agent.OpSiteCertRequest: func(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+			var a agentops.SiteCertRequestArgs
+			_ = json.Unmarshal(raw, &a)
+			csr, err := s.Request(a.Host)
+			return agentops.SiteCertRequestResult{CSR: csr}, err
+		},
+		agent.OpSiteCertInstall: func(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+			var a agentops.SiteCertInstallArgs
+			_ = json.Unmarshal(raw, &a)
+			if err := s.Install(a.Host, a.Chain); err != nil {
+				return nil, &agent.OpError{Code: agent.CodeInvalid, Msg: err.Error()}
+			}
+			return agentops.SiteCertInstallResult{OK: true}, nil
+		},
+	}
+}
+
+func lastUploaded(g *remoteDomRig) []string {
+	g.box.mu.Lock()
+	defer g.box.mu.Unlock()
+	return g.box.applies[len(g.box.applies)-1].Uploaded
+}
+
+// count is the rows a query finds.
+func count(t *testing.T, g *remoteDomRig, query string) (n int) {
+	t.Helper()
+	if err := g.DB.R.QueryRow(query).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestSiteCertificateOnAnEnrolledServer(t *testing.T) {
+	g := newRemoteDomRig(t)
+	sites := proxy.OpenSiteCerts(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	g.box.extra = siteAgentOps(sites)
+	g.box.caps = []string{agent.CapDeploy, agent.CapProxy, agent.CapSiteCerts}
+	g.start(t, "web1")
+	const host = "app.example.org"
+	if _, err := g.call("domains.add", m{"service": "shop/api", "name": host}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.call("certificates.site_install", m{"name": host, "chain_pem": "x"}); err == nil {
+		t.Fatal("installed without a signing request")
+	}
+	out, err := g.call("certificates.site_request", m{"name": host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := out.(SiteCertRequestOut)
+	if req.Server != "web1" || req.Name != host || strings.Contains(req.CSR, "PRIVATE") {
+		t.Fatalf("%+v", req)
+	}
+	if _, err := g.call("certificates.site_request", m{"name": host}); err == nil || !strings.Contains(err.Error(), "already waiting") {
+		t.Fatal("a waiting key was replaced without asking:", err)
+	}
+	// Until the signed one is in, the domain is as before.
+	if d, err := g.ds.Get(context.Background(), host); err != nil || d.CertSource != "acme" || len(lastUploaded(g)) != 0 {
+		t.Fatal(d.CertSource, err, lastUploaded(g))
+	}
+
+	now := time.Now()
+	for name, chain := range map[string]string{
+		"expired": signSite(t, req.CSR, now, func(c *x509.Certificate) {
+			c.NotBefore, c.NotAfter = now.Add(-2*time.Hour), now.Add(-time.Hour)
+		}),
+		"another name": signSite(t, req.CSR, now, func(c *x509.Certificate) { c.DNSNames = []string{"other.example.org"} }),
+		"a key":        "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----\n",
+	} {
+		if _, err := g.call("certificates.site_install", m{"name": host, "chain_pem": chain}); err == nil {
+			t.Errorf("%s was installed", name)
+		}
+		if c, _, _ := g.ds.GetSiteCert(context.Background(), host); c.State != "requested" || c.Chain != "" {
+			t.Errorf("%s: %+v", name, c)
+		}
+	}
+	// Signed for another request: the server refuses, and the row says so.
+	other, err := sites.Request("other.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongKey := signSite(t, other, now, func(c *x509.Certificate) { c.DNSNames = []string{host} })
+	if _, err := g.call("certificates.site_install", m{"name": host, "chain_pem": wrongKey}); err == nil {
+		t.Fatal("a chain for another key was installed")
+	}
+	if c, _, _ := g.ds.GetSiteCert(context.Background(), host); c.State != "failed" || c.Chain != "" || c.Reason == "" {
+		t.Fatalf("%+v", c)
+	}
+
+	chain := signSite(t, req.CSR, now, nil)
+	out, err = g.call("certificates.site_install", m{"name": host, "chain_pem": chain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := out.(DomainChangeOut)
+	if !got.Applied || got.Domain.Source != "upload" || got.Domain.NotAfter == "" || got.Domain.Issuer == "" || got.Domain.SiteCertificate == nil || !got.Domain.SiteCertificate.Installed {
+		t.Fatalf("%+v", got)
+	}
+	if !slices.Equal(lastUploaded(g), []string{host}) || !sites.Has(host) {
+		t.Fatal(lastUploaded(g), sites.Has(host))
+	}
+	for _, a := range g.local.args {
+		if len(a.Uploaded) != 0 {
+			t.Fatal("this server's proxy was told of the upload")
+		}
+	}
+	exp, err := g.routes.CertExpiries(context.Background(), g.DB, g.ds, nil)
+	if err != nil || len(exp) != 1 || !exp[0].Upload || exp[0].NotAfter.IsZero() {
+		t.Fatal(exp, err)
+	}
+	// Nothing the panel keeps holds a key.
+	if n := count(t, g, `SELECT count(*) FROM site_certificates WHERE chain_pem LIKE '%PRIVATE%'`) + count(t, g, `SELECT count(*) FROM audit_log WHERE args_json || error LIKE '%BEGIN%'`); n != 0 {
+		t.Fatal("a key or a pasted text was kept")
+	}
+
+	// An agent rolled back would refuse the whole list: the name is left out of it instead.
+	rr := g.ss.Routes("web1")
+	if names, err := rr.siteCertNames(WithLease(context.Background(), &Lease{})); err != nil || len(names) != 0 {
+		t.Fatal(names, err)
+	}
+
+	// Removing it while it serves is refused; after the switch back it goes from the server.
+	if _, err := g.call("certificates.site_install", m{"name": host}); err == nil {
+		t.Fatal("the certificate in use was removed")
+	}
+	if _, err := g.call("domains.use_automatic", m{"name": host}); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := g.ds.Get(context.Background(), host); d.CertSource != "acme" || len(lastUploaded(g)) != 0 {
+		t.Fatal(d.CertSource, lastUploaded(g))
+	}
+	if _, err := g.call("certificates.site_install", m{"name": host}); err != nil {
+		t.Fatal(err)
+	}
+	if sites.Has(host) || count(t, g, `SELECT count(*) FROM site_certificates`) != 0 {
+		t.Fatal("the certificate stayed")
+	}
+}
+
+func TestSiteCertificateNeedsAnAgentThatCan(t *testing.T) {
+	g := newRemoteDomRig(t)
+	g.start(t, "web1") // proxy, no site_certs/1
+	if _, err := g.call("domains.add", m{"service": "shop/api", "name": "app.example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := g.call("certificates.site_request", m{"name": "app.example.org"})
+	if err == nil || !strings.Contains(err.Error(), "upgrade it") {
+		t.Fatal(err)
+	}
+	if count(t, g, `SELECT count(*) FROM site_certificates`) != 0 {
+		t.Fatal("a row was written")
+	}
+}
+
+type siteLocalCerts struct {
+	*fakeAgentCerts
+	s *proxy.SiteCerts
+}
+
+func (c siteLocalCerts) SiteCertRequest(_ context.Context, host string) (string, error) {
+	return c.s.Request(host)
+}
+func (c siteLocalCerts) SiteCertInstall(_ context.Context, host, chain string) error {
+	return c.s.Install(host, chain)
+}
+
+// On the panel's own server the certificate is not one the panel can load: the reconcile of
+// uploads leaves it alone and calls no key lost.
+func TestSiteCertificateOnThisServer(t *testing.T) {
+	sites := proxy.OpenSiteCerts(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	g := newDomRigCfg(t, func(c *DomainConfig) { c.Certs = siteLocalCerts{c.Certs.(*fakeAgentCerts), sites} })
+	const host = "app.example.org"
+	g.add(host)
+	out := g.must(g.user(true), "certificates.site_request", m{"name": host}).(SiteCertRequestOut)
+	got := g.must(g.user(true), "certificates.site_install", m{"name": host, "chain_pem": signSite(t, out.CSR, g.clock(), nil)}).(DomainChangeOut)
+	if got.Domain.Source != "upload" || !sites.Has(host) {
+		t.Fatalf("%+v", got)
+	}
+	g.add("second.example.org") // another apply, with its reconcile
+	if d := g.domain(host); d.CertKeyLost || d.CertPutRefused {
+		t.Fatalf("%+v", d)
+	}
+	calls := g.px.calls()
+	if !slices.Contains(calls[len(calls)-1].Uploaded, host) {
+		t.Fatal("the name is not sent as an upload")
+	}
+	if _, err := g.invoke(g.user(false), "certificates.site_request", m{"name": host}); err == nil {
+		t.Fatal("no second factor was asked for")
+	}
+}

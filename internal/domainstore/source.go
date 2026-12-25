@@ -301,6 +301,7 @@ func (s *Store) HasUpload(ctx context.Context, name string) (bool, error) {
 	}
 	var has bool
 	err = s.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM domains d WHERE d.name = ? AND (d.certificate_id IS NOT NULL
-		OR EXISTS(SELECT 1 FROM domain_certificates c WHERE c.domain_id = d.id)))`, key).Scan(&has)
+		OR EXISTS(SELECT 1 FROM domain_certificates c WHERE c.domain_id = d.id)
+		OR d.cert_source = 'upload' AND EXISTS(SELECT 1 FROM site_certificates s WHERE s.domain_id = d.id AND s.chain_pem IS NOT NULL)))`, key).Scan(&has)
 	return has, err
 }
