@@ -52,10 +52,13 @@
 // database access, serverdock.toml, Compose files and app templates. Measured 514.0 KB on the merged build, first load 44.8 KB;
 // the ceiling is that plus 5 KB. The maintainer approved raising the size limits for Phase 2 in writing (2026-12-23).
 //
+// Raised to 529 KB for plan 0044 D6 (adopting containers), as ADR 0042 sets it (the measured total plus at most 5 KB):
+// 525.2 KB measured, first load 44.9 KB.
 // Raised to 524.5 KB for plan 0047 A, the terminal's page (measured 524.2 KB), as ADR 0042 sets it with each merged block.
 // Raised to 527 KB for plan 0047 B, the shell on the server (measured 526.9 KB), the same way.
 // Raised to 528 KB for what the reviews of 47-A and 47-B asked for on the terminal and the card (measured 527.6 KB).
-export const BUDGET = 528_000;
+// Raised to 540 KB for block 4 on top of block 2 (measured 539.1 KB).
+export const BUDGET = 540_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
 // JS_CEILING. The terminal chunk (xterm.js and its fit add-on, loaded only on "Open terminal") counts apart, with a hard limit
@@ -254,7 +257,12 @@ export const JS_TRACKS = {
 	// Plan 0047 B3, the shell on the server: the server page's card with the list of open terminals, and the terminal as a
 	// component of its own that both pages use: measured +2.4 KB (524.5 -> 526.9 KB). Then what the reviews asked for on both (the attach key, a silent connection, the end that never
 	// opened, errors at their fields): +0.7 KB (526.9 -> 527.6 KB). Needs the footprint review.
-	terminalHost: 3_200
+	terminalHost: 3_200,
+	// Block 4 merged with block 2: what the two together take beyond their own lines, measured 0.3 KB.
+	mergeBlock4: 400,
+	// Plan 0044 D6 (adopting running containers: finding them, the dry run with its questions, the progress page): measured
+	// +9.8 KB (515.0 -> 524.8 KB), and 0.4 KB for what the review asked (525.2 KB), and 0.9 KB for the accessibility review (526.1 KB). Two route chunks, opened rarely; the first load grows by 0.1 KB.
+	adoptScreens: 11_100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

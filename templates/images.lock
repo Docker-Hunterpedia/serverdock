@@ -16,3 +16,7 @@
 "ghcr.io/knadh/listmonk:v6.1.0" = "sha256:179d00d9553c371b6fe88c9b145095d651e275bdd66db46b2e0b79daff316b6f"
 "ghcr.io/actualbudget/actual-server:26.12.0-alpine" = "sha256:a846c0e2696fb80ef7778def4997bdc906a85356148d4a38f62293b16d01b8bd"
 "ghcr.io/actualbudget/actual-server:26.11.0-alpine" = "sha256:01ac24a51c6f585aba287c1bf1e96fcda46ab16a05952817c637415213251aa3"
+"docker.gitea.com/gitea:1.27.1-rootless" = "sha256:36cce26be71609091e1236d5b5de2c66a81fb8a7d45756a5fd3b7a28c11733b7"
+"docker.gitea.com/gitea:1.27.0-rootless" = "sha256:414ba5b2b1163480e9ed4213a989cd798579cfa88582a2359303273009b2b852"
+"binwiederhier/ntfy:v2.39.0" = "sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d"
+"binwiederhier/ntfy:v2.38.0" = "sha256:771309aecfce18d8fe2bfb8069994ddd6be6ca6ccdd7badace3d791a0045ff0d"

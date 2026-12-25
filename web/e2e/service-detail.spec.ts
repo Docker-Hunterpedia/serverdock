@@ -249,6 +249,21 @@ test.describe('Service detail: cards for states that need no containers', () => 
 		serviceFixture({ project: 'shop', name: 'api', public_port: 8081, active_deploy: 2, ...over });
 	const history = () => [deployFixture({ number: 2, active: true, was_live: true }), deployFixture({ number: 1, was_live: true })];
 
+	for (const source of ['git', 'upload'] as const) test(`a ${source} app with no port of its own: the port may come from its serverdock.toml`, async ({ page, server, admin }) => {
+		const git = { repo_url: 'https://github.com/owner/repo', branch: 'main', dockerfile: 'Dockerfile', context: '', auto_build: true };
+		await mockServiceDetail(page, detail({ container_port: null, public_port: null, ...(source === 'git' ? { git } : { image_ref: 'serverdock.invalid/s1:b1' }) }), history());
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		await expect(page.locator('main')).toContainText('Not exposed: the app has no public port. ');
+		await expect(page.locator('main')).not.toContainText('listens on no port');
+		await page.goto(`${server.baseURL}/services/shop/api/settings`);
+		await page.getByRole('textbox', { name: 'Public port' }).fill('8081');
+		await page.getByRole('button', { name: 'Expose on this port' }).click();
+		// The confirm dialog: the server decides whether the live version has a port.
+		await expect(dialog(page, 'Expose shop/api on port 8081?')).toBeVisible();
+		await expect(page.locator('main')).not.toContainText('A public port needs the port your app listens on');
+	});
+
 	test('a route error, the SEC6 warning and a missing container', async ({ page, server, admin }) => {
 		await mockServiceDetail(
 			page,
@@ -829,6 +844,8 @@ test.describe('Service detail: review fixes', () => {
 			await r.fulfill({ response: res, json: body });
 		});
 		await open(page, server.baseURL, 'shop/api');
+		await expect(page.getByTestId('card-strategy')).toContainText('Stop-first');
+		await expect(page.getByTestId('card-strategy')).not.toContainText('No downtime');
 		await page.getByRole('button', { name: 'Redeploy', exact: true }).click();
 		await expect(dialog(page, 'Redeploy shop/api?')).toContainText('stop-first: the app is briefly down');
 	});

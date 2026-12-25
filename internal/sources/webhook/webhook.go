@@ -36,8 +36,8 @@ const (
 
 // Limits.
 const (
-	// MaxBody is the largest delivery read (plan 0002 M5: 2 MiB).
-	MaxBody = 2 << 20
+	// MaxBody is the largest delivery read. No request to the panel is larger (api.MaxBodyBytes).
+	MaxBody = 1 << 20
 	// Window is how far a generic delivery's timestamp may be from now.
 	Window = 5 * time.Minute
 	// GenericReplayTTL is how long a generic delivery id is remembered (twice the

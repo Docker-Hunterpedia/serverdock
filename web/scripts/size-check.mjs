@@ -6,7 +6,7 @@
 // Prints the first-load JS (the files index.html preloads), the JS of normal use, the terminal chunk, their sum and the total CSS.
 // Exits 1 over any limit. The limits are in size-limits.mjs. SIZE_ROOT points the check at another
 // build directory (the tests use it).
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { gzipSync, constants } from 'node:zlib';
 import { join, relative } from 'node:path';
 import { BUDGET, CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE, TERMINAL_LIMIT } from './size-limits.mjs';
@@ -20,6 +20,10 @@ function walk(dir) {
 	});
 }
 const gz = (file) => gzipSync(readFileSync(file), { level: constants.Z_BEST_COMPRESSION }).length;
+if (walk(root).some((f) => /\.(js|css)\.gz$/.test(f) && !existsSync(f.slice(0, -3)))) {
+	console.error('size check: the plain files are gone (the build removes them last); it measures only as part of "npm run build"');
+	process.exit(1);
+}
 
 const files = walk(join(root, '_app', 'immutable'));
 const js = files.filter((f) => f.endsWith('.js'));

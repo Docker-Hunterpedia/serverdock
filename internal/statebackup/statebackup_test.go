@@ -662,7 +662,7 @@ func TestRestoreEndsOldAccess(t *testing.T) {
 	// A build that waits for its queued job.
 	insertID(t, st.W, `INSERT INTO builds(service_id, number, job_id, status, trigger, ref, actor_kind, actor_id, created_at)
 		VALUES (1, 1, (SELECT id FROM jobs WHERE state = 'queued'), 'queued', 'user', 'main', 'user', '1', '2026-12-01T00:00:00.000Z')`)
-	for _, state := range []string{"starting", "adopted"} {
+	for _, state := range []string{"starting", "adopted", "attention"} {
 		insertID(t, st.W, `INSERT INTO adoptions(project_name, source_name, digest, choices_json, state, created_at) VALUES ('p', 'shop', 'd', '{}', ?, 'x')`, state)
 	}
 	// Plan 0047: a phone, the panel's push key, and an open and an ended terminal.
@@ -682,10 +682,14 @@ func TestRestoreEndsOldAccess(t *testing.T) {
 	}
 	db := reopen(t, dir).R
 	for q, want := range map[string]int{
-		`SELECT count(*) FROM sessions`:                                                                0,
-		`SELECT count(*) FROM auth_pending`:                                                            0,
-		`SELECT count(*) FROM member_invites`:                                                          0,
-		`SELECT count(*) FROM adoptions WHERE state = 'attention'`:                                     1,
+		`SELECT count(*) FROM sessions`:                            0,
+		`SELECT count(*) FROM auth_pending`:                        0,
+		`SELECT count(*) FROM member_invites`:                      0,
+		`SELECT count(*) FROM adoptions WHERE state = 'attention'`: 2,
+		// Both are marked: no volume of theirs is removed on the restored record's word.
+		`SELECT count(*) FROM adoptions WHERE reason_code = 'restored'`: 2,
+		// The console cannot send it: it waits, unsent, for the server's next start.
+		`SELECT count(*) FROM alerts WHERE kind = 'adoption_attention' AND send_state IS NULL`:         2,
 		`SELECT count(*) FROM adoptions WHERE state = 'adopted'`:                                       1,
 		`SELECT count(*) FROM api_tokens WHERE revoked_at IS NULL`:                                     0,
 		`SELECT count(*) FROM api_tokens`:                                                              1,

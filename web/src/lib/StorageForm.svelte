@@ -342,7 +342,7 @@
 		<p class="warn-line"><StatusIcon name="warn" /> A volume is copied only when you back it up, by hand or on a schedule, under Volume backups on this page.</p>
 		<p class="hint">A service with a writable mount deploys stop-first. If a deploy is interrupted, the old container may already have been stopped with at most {svc.stop_grace_s} s of stop grace.</p>
 		<p class="hint">Read-only is recursive only where the kernel supports it (Linux 5.12 or later). On an older kernel, a mount inside the bind path can stay writable.</p>
-		{#if writable && svc.strategy !== 'stop_first'}<p class="hint" data-testid="storage-forces"><span aria-hidden="true">◆</span> {sourceOf(writable)} is writable: once saved, the next deploy runs stop-first.</p>{/if}
+		{#if writable && svc.strategy !== 'stop_first'}<p class="hint" data-testid="storage-forces"><span aria-hidden="true">◆</span> {sourceOf(writable)} is writable{dirty ? ': once saved, the next deploy runs stop-first.' : ', so deploys run stop-first.'}</p>{/if}
 	</div>
 
 	<div class="actions">

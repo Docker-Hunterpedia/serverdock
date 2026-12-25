@@ -27,6 +27,13 @@ func TestWritesClosedAnswers503ToUnsafeRequests(t *testing.T) {
 	if got := do(http.MethodGet, "/healthz"); got == http.StatusServiceUnavailable {
 		t.Fatalf("GET while closed: %d", got)
 	}
+	// The update began while the body was on its way.
+	asked := 0
+	s.cfg.WritesClosed = func() bool { asked++; return asked > 1 }
+	if got := do(http.MethodPost, "/api/v1/auth/login"); got != http.StatusServiceUnavailable {
+		t.Fatalf("login opened before the update: %d", got)
+	}
+	s.cfg.WritesClosed = func() bool { return closed }
 	closed = false
 	if got := do(http.MethodPost, "/api/v1/auth/login"); got == http.StatusServiceUnavailable {
 		t.Fatalf("login while open: %d", got)

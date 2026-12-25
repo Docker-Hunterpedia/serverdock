@@ -290,6 +290,9 @@ type syncRig struct {
 	ss  *ServerSync
 	res *Resolver
 	box *fakeBox
+	// agent is the one start made last. A test that lets it connect again stops it first: two
+	// agents with one identity replace each other's session for ever.
+	agent *hubtest.Agent
 
 	mu        sync.Mutex
 	raised    []alerts.Alert
@@ -346,7 +349,7 @@ func newSyncRigOpt(t *testing.T, run bool) *syncRig {
 // start enrolls web1 with the box and waits for its sync to finish.
 func (g *syncRig) start(t *testing.T, name string) *hub.Session {
 	t.Helper()
-	g.EnrolledAgent(t, name, g.box.handlers(), nil)
+	g.agent = g.EnrolledAgent(t, name, g.box.handlers(), nil)
 	s := g.WaitSession(t, name, 0)
 	select {
 	case <-s.Synced():

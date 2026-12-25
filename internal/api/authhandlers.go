@@ -526,9 +526,13 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 	// Correct password: a pending-2FA token, never a session.
 	kind, id := userActor(u.ID)
 	out, err := execute(ctx, a, kind, id, "auth.login_password", u.Username, map[string]any{"username": u.Username, "ip_key": limits.ClientIP(r), "method": "password"},
-		func(ctx context.Context) (string, error) { return a.Auth.CreatePending(ctx, u.ID, limits.ClientIP(r)) })
+		func(ctx context.Context) (string, error) { return a.Auth.CreatePendingFor(ctx, u, limits.ClientIP(r)) })
 	if errors.Is(err, audit.ErrAuditUnavailable) {
 		a.auditDown(w)
+		return
+	}
+	if errors.Is(err, auth.ErrPendingInvalid) { // the password was changed while it was checked
+		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password. Check both and try again.")
 		return
 	}
 	if out.Value == "" {

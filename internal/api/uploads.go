@@ -25,7 +25,7 @@ func (s *Server) uploadRoutes() []Route {
 	if s.cfg.Uploads == nil {
 		return nil
 	}
-	return []Route{{Method: "PUT", Pattern: "/api/v1/uploads/{id}", Auth: SessionOrToken, Handler: http.HandlerFunc(s.putUpload)}}
+	return []Route{{Method: "PUT", Pattern: uploadPattern, Auth: SessionOrToken, Handler: http.HandlerFunc(s.putUpload)}}
 }
 
 // paced gives each read a deadline: so long without a byte, and no later than end.

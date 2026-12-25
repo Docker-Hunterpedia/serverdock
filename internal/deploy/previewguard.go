@@ -50,11 +50,15 @@ var previewRules = map[string]previewRule{
 	"databases.open_access": previewRefused, "domains.move": previewRefused, "domains.add": previewRefused,
 	"volumes.restore": previewRefused, "volumes.switch": previewRefused,
 	// Previews of previews are not made, and CI deploys no preview. previews.settings_get,
-	// list and compose_diff are reads. Adoption (adopt.*, 0044-D) is refused on a preview:
-	// its actions get their lines here when they are registered.
+	// list and compose_diff are reads.
 	"previews.settings_set": previewRefused, "previews.hook_reset": previewRefused, "previews.approve": previewRefused,
 	"previews.rebuild": previewRefused, "previews.remove": previewRefused, "previews.event": previewRefused,
 	"image_hooks.create": previewRefused, "services.deploy_image": previewRefused, "ci.workflow": previewRefused,
+
+	// A preview is a throwaway copy of an app: it can adopt nothing (plan 0044). adopt.list
+	// names nothing.
+	"adopt.plan": previewRefused, "adopt.start": previewRefused, "adopt.go_back": previewRefused,
+	"adopt.close": previewRefused, "jobs.run_adopt": previewRefused, "adopt.list": previewAllowed,
 
 	"services.update": previewSomeRefused, "services.remove_login": previewSomeRefused,
 	"services.env_set": previewSomeRefused, "services.files_set": previewSomeRefused,

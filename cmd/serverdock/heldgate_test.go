@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,5 +41,31 @@ func TestEveryChangingActionIsKnownToTheHeldGuard(t *testing.T) {
 		if a.Risk != actions.RiskRead && !hasServiceField(a.InputType) && !deploy.HeldDecided(a.Name) {
 			t.Errorf("%s has no \"service\" in its input: say in deploy.heldRules what it names", a.Name)
 		}
+	}
+}
+
+// Every adoption action is refused for a preview, in code (deploy.previewRules): an action
+// added here has to be named, so that nobody forgets it.
+func TestEveryAdoptActionIsDecidedForPreviews(t *testing.T) {
+	decided := []string{"adopt.close", "adopt.go_back", "adopt.list", "adopt.plan", "adopt.start", "jobs.run_adopt"}
+	cfg := serverConfig{Data: newData(t), ControlSocket: shortSock(t)}
+	var reg atomic.Pointer[actions.Registry]
+	cfg.hooks.Registry = func(r *actions.Registry) { reg.Store(r) }
+	_, stop := startServer(t, cfg)
+	defer stop()
+	var got []string
+	for _, a := range reg.Load().List() {
+		if strings.Contains(a.Name, "adopt") {
+			got = append(got, a.Name)
+		}
+	}
+	for _, name := range got {
+		if !deploy.PreviewDecided(name) {
+			t.Errorf("%s has no line in deploy.previewRules", name)
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, decided) {
+		t.Errorf("the adoption actions are %q; decide each for previews (plan 0045) and name it here", got)
 	}
 }

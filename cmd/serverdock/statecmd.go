@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/adopt"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -228,6 +229,11 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 		res.Facts.Created.UTC().Format("2006-01-02 15:04 UTC"), res.Facts.Version, res.Facts.Schema, res.Facts.AuditRows, out.AuditIntentID)
 	if res.Kept != "" {
 		fmt.Fprintf(stdout, "What was replaced is in %s. It holds the old master key: delete it once you are sure.\n", res.Kept)
+	}
+	// An archive from before an adoption knows nothing of the old app that was stopped, and
+	// takes the new one for an orphan (plan 0044, D).
+	if err := adopt.PrintByHand(stdout, *data); err != nil {
+		fmt.Fprintln(stderr, "serverdock state restore: the commands of an adoption could not be read from DATA/adoptions:", err)
 	}
 	// The replaced master keys stay usable for S3 backups made with them (plan 0033 D8).
 	if res.Kept != "" {

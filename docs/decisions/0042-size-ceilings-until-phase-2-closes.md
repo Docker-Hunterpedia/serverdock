@@ -27,6 +27,7 @@ Together that ends near 25.6 MB, which is above the ceiling of ADR 0039. It is w
 
 - A block that grows more than planned shows up in the size check of its own track, not only in the total.
 - The panel downloads more only on the screens that need it; an install that never opens a terminal never loads one.
+- The program carries each script and style only compressed (2026-12-25). It used to carry the plain file as well, which cost 0.5 MB of the download and 1.5 MB on disk. A client that does not accept gzip gets the file unpacked while it is sent.
 
 ## Amendment (2026-12-25): the terminal chunk counts apart
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
@@ -16,7 +17,7 @@ import (
 // The webhook routes (plan 0007): POST /api/v1/hooks/github (the GitHub App) and
 // POST /api/v1/hooks/{id} (a service's generic webhook). Their credential is the
 // delivery's signature (AuthKind Signature): no cookie or token is read. The body is
-// read with a 2 MiB cap and verified BEFORE it is parsed; then each call it asks for
+// read with a 1 MiB cap and verified BEFORE it is parsed; then each call it asks for
 // runs as the webhook actor bound to one service, through the registry, so the
 // policy table applies (only builds.start, WebhookAllowed, for that one service).
 
@@ -43,12 +44,34 @@ func (s *Server) hookHandler(github bool) http.Handler {
 		// a guesser is stopped before any lookup or HMAC.
 		ip := limits.ClientIP(r)
 		if blocked, wait := s.badTokens.BlockedIfTracked(ip); blocked {
+			s.deliveryLost("its address sent too many that failed")
 			tooMany(w, wait)
 			return
 		}
+		arrived := func() {}
+		if r.ContentLength < 0 || r.ContentLength > smallDelivery {
+			at, ok := s.largeDeliveries.take(ip, cutter(http.NewResponseController(w)))
+			if !ok {
+				s.deliveryLost("too many large ones were arriving at once")
+				tooManyBodies(w)
+				return
+			}
+			defer at.leave()
+			arrived = at.arrived
+		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, webhook.MaxBody))
+		arrived()
+		var tooLarge *http.MaxBytesError
+		if err != nil && !errors.As(err, &tooLarge) { // it never came whole: a client that keeps doing this is stopped
+			s.badTokens.Take(ip)
+		}
+		if timedOut(err) {
+			s.deliveryLost("it took too long to arrive")
+			tooSlow(w)
+			return
+		}
 		if err != nil {
-			WriteError(w, http.StatusRequestEntityTooLarge, "too_large", "the delivery is larger than 2 MiB")
+			WriteError(w, http.StatusRequestEntityTooLarge, "too_large", "the delivery is larger than 1 MiB")
 			return
 		}
 		var calls []webhook.Call
@@ -102,6 +125,15 @@ func (s *Server) hookHandler(github bool) http.Handler {
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(out)
 	})
+}
+
+// deliveryLost writes to the server's log that a delivery was not taken, at most once a minute:
+// a git host does not send it again, and the build it asks for never starts.
+func (s *Server) deliveryLost(why string) {
+	now := time.Now().Unix()
+	if last := s.deliveryLogged.Load(); now-last >= 60 && s.deliveryLogged.CompareAndSwap(last, now) {
+		s.log.Warn("a webhook delivery was refused, so its build did not start; the git host may not send it again", "why", why)
+	}
 }
 
 // webhookErrorText is what a sender is told about a call that did not run: the

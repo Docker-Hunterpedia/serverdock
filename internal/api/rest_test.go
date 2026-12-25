@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/adopt"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
@@ -170,6 +171,13 @@ func (stubPorts) ContainerPorts(context.Context) (agentops.PortsResult, error) {
 	return agentops.PortsResult{Containers: []agentops.PublishingContainer{}}, nil
 }
 
+// noDocker is adoption's agent on a server whose Docker does not answer.
+type noDocker struct{ adopt.Ops }
+
+func (noDocker) Inventory(context.Context) (agentops.InventoryResult, error) {
+	return agentops.InventoryResult{}, errors.New("no docker")
+}
+
 // registerServiceActions registers the step 7 actions over the fixture's store
 // with an applier and an exposure source that answer without Docker, and adds
 // the service p/x that the read actions of the policy matrix look up.
@@ -222,6 +230,8 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	st.W.Exec(`INSERT OR IGNORE INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (1, 'postgres', 'app', 'app', 'x')`)
 	backup.Register(reg, &backup.Deps{DB: st, Box: box, Jobs: bq, Now: now})
 	volumes.Register(reg, &volumes.Deps{DB: st, Now: now})
+	adopt.Register(reg, adopt.Deps{DB: st, Ops: noDocker{}})
+	adopt.RegisterStart(reg, adopt.Deps{DB: st})
 }
 
 // registerM8Actions adds the plan 0011 (M8) actions for the OpenAPI document: metrics,
@@ -367,6 +377,14 @@ func validInput(name string) string {
 		return `{"code":"123456"}`
 	case "terminal.end":
 		return `{"id":"abcdefghijklmnopqrstuvwx"}`
+	case "adopt.go_back", "adopt.close":
+		return `{"project":"p"}`
+	case "adopt.plan":
+		return `{"containers":["` + strings.Repeat("0", 64) + `"]}`
+	case "adopt.start":
+		return `{"containers":["` + strings.Repeat("0", 64) + `"],"digest":"` + strings.Repeat("0", 64) + `","project":"p"}`
+	case "jobs.run_adopt":
+		return `{"job":1,"project":"p"}`
 	case "host.updates_upgrade":
 		return `{"list_sha256":"` + strings.Repeat("ab", 32) + `"}`
 	case "attention.dismiss":
@@ -662,7 +680,7 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 403
 					case "t.limited":
 						want = 429
-					case "domains.check", "certificates.get", "databases.access_ca":
+					case "domains.check", "certificates.get", "databases.access_ca", "adopt.plan":
 						want = 503 // the fixture has no checker or domain store: an authorised call says "unavailable"
 					case "terminal.open", "terminal.end":
 						want = 404 // the fixture's target finds no container, and there is no such terminal

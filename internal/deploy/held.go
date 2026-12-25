@@ -52,6 +52,9 @@ var heldRules = map[string]heldRef{
 
 	"terminal.end":       heldNone, // it names a terminal; terminal.open names its app in "service"
 	"terminal.open_host": heldNone, // the server, no app
+	// Adoption's own actions: start makes a new project, and the others are the ways out of
+	// the hold.
+	"adopt.start": heldNone, "adopt.go_back": heldNone, "adopt.close": heldNone, "jobs.run_adopt": heldNone,
 
 	// The server, the panel, accounts and settings: no app.
 	"access.confirm": heldNone, "access.disable": heldNone, "access.set": heldNone, "access.set_hooks": heldNone,

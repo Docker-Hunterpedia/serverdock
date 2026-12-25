@@ -849,6 +849,18 @@ func TestTokenScopesForServiceActions(t *testing.T) {
 	allowed("write", writeTok, "services.update", m{"service": "p/web", "container_port": 81}) // not exposed yet
 	allowed("admin", adminTok, "services.update", m{"service": "p/exposed", "container_port": 81})
 
+	// A domain exposes a service as a public port does.
+	must[ServiceChangeOut](g, "services.create", m{"project": "p", "name": "named", "image_ref": "nginx", "container_port": 80})
+	mustExec(t, g.st, `INSERT INTO domains(name, kind, service_id, cert_source, created_at) SELECT 'named.example.com', 'app', id, 'acme', 'x' FROM services WHERE name = 'named'`)
+	if _, err := callAs[any](g, writeTok, "services.update", m{"service": "p/named", "container_port": 81}); !errors.Is(err, actions.ErrDenied) {
+		t.Errorf("a write token changed the container port behind a domain: %v", err)
+	}
+	if got := g.get("p/named"); *got.ContainerPort != 80 {
+		t.Errorf("container port %d", *got.ContainerPort)
+	}
+	allowed("write", writeTok, "services.update", m{"service": "p/named", "container_port": 80})
+	allowed("admin", adminTok, "services.update", m{"service": "p/named", "container_port": 81})
+
 	// admin token: all of them.
 	allowed("admin", adminTok, "services.create", createIn("a1"))
 	allowed("admin", adminTok, "services.set_source", web(m{"image_ref": "redis:7"}))

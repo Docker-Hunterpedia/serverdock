@@ -22,6 +22,38 @@ type Facts struct {
 	Projects map[int64]string
 	Managed  map[string]string  // managed_images: image id -> ref
 	ImageSvc map[string][]int64 // image id -> service ids (the deploys_image index)
+	// An adoption keeps the old containers and their volumes until it is returned or closed
+	// (plan 0044, D5). By full container id and by volume name.
+	Adopting, AdoptingVolumes map[string]bool
+}
+
+const adoptingSQL = ` JOIN adoptions a ON a.id = x.adoption_id WHERE a.state NOT IN ('returned', 'closed')`
+
+// loadAdopting reads what adoptions keep. A read that fails is an error: nothing is judged
+// without it.
+func loadAdopting(ctx context.Context, db *store.Store, query string) (map[string]bool, error) {
+	rows, err := db.R.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out[s] = true
+	}
+	return out, rows.Err()
+}
+
+func adoptingContainers(ctx context.Context, db *store.Store) (map[string]bool, error) {
+	return loadAdopting(ctx, db, `SELECT x.container_id FROM adoption_containers x`+adoptingSQL)
+}
+
+func adoptingVolumes(ctx context.Context, db *store.Store) (map[string]bool, error) {
+	return loadAdopting(ctx, db, `SELECT x.source FROM adoption_mounts x`+adoptingSQL+` AND x.kind = 'volume'`)
 }
 
 // maxLinks is how many services one image names.
@@ -62,7 +94,14 @@ func loadFacts(ctx context.Context, db *store.Store, install string, managed fun
 			}
 		}
 	}
-	return f, rows.Close()
+	if err := rows.Close(); err != nil {
+		return f, err
+	}
+	if f.Adopting, err = adoptingContainers(ctx, db); err != nil {
+		return f, err
+	}
+	f.AdoptingVolumes, err = adoptingVolumes(ctx, db)
+	return f, err
 }
 
 // snapshot is one reading, classified. The inventory, the clean-up counts and the previews
@@ -276,13 +315,13 @@ var stoppedStates = map[string]bool{"exited": true, "created": true, "dead": tru
 
 // containerEligible: not ServerDock's, and stopped.
 func (s *snapshot) containerEligible(c dockerapi.InvContainer) bool {
-	return s.classContainer(c).Class == ClassForeign && stoppedStates[c.State]
+	return s.classContainer(c).Class == ClassForeign && stoppedStates[c.State] && !s.f.Adopting[c.ID]
 }
 
 // volumeStructural: not ServerDock's, the local driver and a creation time. Whether
 // anything mounts it is a separate question.
 func (s *snapshot) volumeStructural(v dockerapi.InvVolume) bool {
-	return s.classVolume(v).Class == ClassForeign && v.Driver == "local" && v.CreatedAt != ""
+	return s.classVolume(v).Class == ClassForeign && v.Driver == "local" && v.CreatedAt != "" && !s.f.AdoptingVolumes[v.Name]
 }
 
 func volumeNotOffered(v dockerapi.InvVolume) string {
@@ -409,6 +448,9 @@ func (s *snapshot) out(at time.Time) InventoryOut {
 func (s *snapshot) notOffered(v dockerapi.InvVolume) string {
 	if s.classVolume(v).Class != ClassForeign {
 		return ""
+	}
+	if s.f.AdoptingVolumes[v.Name] {
+		return "an adoption keeps it"
 	}
 	return volumeNotOffered(v)
 }
