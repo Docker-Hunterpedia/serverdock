@@ -243,6 +243,12 @@ func (f *volDocker) another(w http.ResponseWriter, p string) bool {
 // volumeRig is a hub and a local agent with the real handlers, over a pipe.
 func volumeRig(t *testing.T, f *volDocker, set ...func(*agentops.Deps)) *agentops.Client {
 	t.Helper()
+	return servedRig(t, f, set...)
+}
+
+// servedRig is volumeRig over any Docker.
+func servedRig(t *testing.T, f http.Handler, set ...func(*agentops.Deps)) *agentops.Client {
+	t.Helper()
 	quiet := slog.New(slog.DiscardHandler)
 	sock := filepath.Join(t.TempDir(), "d.sock")
 	ln, err := net.Listen("unix", sock)

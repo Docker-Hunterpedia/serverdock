@@ -75,6 +75,10 @@ type Deps struct {
 	// DatabaseAccess says whether a database of this server may be reached from outside
 	// (plan 0043, D); the server's own agent only.
 	DatabaseAccess func(context.Context) (bool, error)
+	// AdoptFolder judges a host path that an adoption reads (policy.BindRules.Copyable). Set
+	// only for this server's own agent; nil: none of the ops of plan 0044, D, that change
+	// something.
+	AdoptFolder func(string) (string, error)
 	// DatabaseCA returns the certificate of the database CA, nil before there is one;
 	// the server's own agent only.
 	DatabaseCA func() ([]byte, error)
@@ -383,6 +387,9 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		for op, fn := range table {
 			table[op] = h.redacting(op, fn)
 		}
+	}
+	if d.AdoptFolder != nil && !d.Remote { // plan 0044, D; the same handlers: one recovery of helpers
+		maps.Copy(table, h.adoptOps())
 	}
 	return table, nil
 }

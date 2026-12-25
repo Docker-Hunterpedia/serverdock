@@ -91,9 +91,11 @@ func (h *handlers) filesPut(ctx context.Context, raw json.RawMessage, _ *agent.O
 	if err != nil {
 		return nil, err
 	}
-	dir, newDirs, err := h.fileParents(ctx, info.ID, a.Path)
-	if err != nil {
-		return nil, err
+	dir, newDirs, err := fileParents(ctx, h.Docker, info.ID, a.Path)
+	if oe := new(*agent.OpError); errors.As(err, oe) {
+		return nil, *oe
+	} else if err != nil {
+		return nil, h.fail(ctx, agent.OpFilesPut, err)
 	}
 	put := dockerapi.ArchiveFile{Name: strings.TrimPrefix(strings.TrimPrefix(a.Path, dir), "/"), Mode: int64(a.Mode), UID: uid, GID: gid}
 	if err := h.Docker.PutSmallFile(ctx, info.ID, dir, newDirs, put, f.Content); err != nil {
@@ -146,14 +148,20 @@ func (h *handlers) realPath(ctx context.Context, id, p string) (string, error) {
 
 func isLink(st dockerapi.PathStat) bool { return st.Mode&fs.ModeSymlink != 0 || st.LinkTarget != "" }
 
+// pathStater is what fileParents needs of Docker.
+type pathStater interface {
+	StatPath(ctx context.Context, id, p string) (dockerapi.PathStat, error)
+}
+
 // fileParents looks at every parent of file and at file itself. It returns the deepest parent
-// that exists and the ones to make below it.
-func (h *handlers) fileParents(ctx context.Context, id, file string) (dir string, newDirs []string, err error) {
+// that exists and the ones to make below it. A rule that file breaks is an *agent.OpError;
+// every other error is Docker's.
+func fileParents(ctx context.Context, d pathStater, id, file string) (dir string, newDirs []string, err error) {
 	dir = "/"
 	names := strings.Split(file[1:], "/")
 	for i := range names {
 		p := "/" + strings.Join(names[:i+1], "/")
-		st, err := h.Docker.StatPath(ctx, id, p)
+		st, err := d.StatPath(ctx, id, p)
 		last := i == len(names)-1
 		switch {
 		case errors.Is(err, dockerapi.ErrNotFound):
@@ -162,7 +170,7 @@ func (h *handlers) fileParents(ctx context.Context, id, file string) (dir string
 			}
 			return dir, newDirs, nil
 		case err != nil:
-			return "", nil, h.fail(ctx, agent.OpFilesPut, err)
+			return "", nil, err
 		case isLink(st):
 			return "", nil, opErr(agent.CodePolicy, "%s is a symbolic link in this image and leads to %s: a config file cannot go through a link, so use the real path",
 				agent.CleanText(p, 80), agent.CleanText(st.LinkTarget, 80))

@@ -1,0 +1,138 @@
+{
+ "Config": {
+  "AttachStderr": false,
+  "AttachStdin": false,
+  "AttachStdout": false,
+  "Cmd": [
+   "sleep",
+   "100"
+  ],
+  "Domainname": "",
+  "Entrypoint": null,
+  "Env": [
+   "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  ],
+  "Hostname": "f658d6bccda9",
+  "Image": "alpine:latest",
+  "Labels": {},
+  "OpenStdin": false,
+  "StdinOnce": false,
+  "Tty": false,
+  "User": "",
+  "Volumes": null,
+  "WorkingDir": "/"
+ },
+ "Created": "2026-12-25T04:05:20.277818905Z",
+ "HostConfig": {
+  "AutoRemove": false,
+  "Binds": null,
+  "BlkioDeviceReadBps": [],
+  "BlkioDeviceReadIOps": [],
+  "BlkioDeviceWriteBps": [],
+  "BlkioDeviceWriteIOps": [],
+  "BlkioWeight": 0,
+  "BlkioWeightDevice": [],
+  "CapAdd": null,
+  "CapDrop": null,
+  "Cgroup": "",
+  "CgroupParent": "",
+  "CgroupnsMode": "host",
+  "ConsoleSize": [
+   0,
+   0
+  ],
+  "ContainerIDFile": "",
+  "CpuCount": 0,
+  "CpuPercent": 0,
+  "CpuPeriod": 0,
+  "CpuQuota": 0,
+  "CpuRealtimePeriod": 0,
+  "CpuRealtimeRuntime": 0,
+  "CpuShares": 0,
+  "CpusetCpus": "",
+  "CpusetMems": "",
+  "DeviceCgroupRules": null,
+  "DeviceRequests": null,
+  "Devices": [],
+  "Dns": null,
+  "DnsOptions": [],
+  "DnsSearch": [],
+  "ExtraHosts": null,
+  "GroupAdd": null,
+  "IOMaximumBandwidth": 0,
+  "IOMaximumIOps": 0,
+  "IpcMode": "private",
+  "Isolation": "",
+  "Links": null,
+  "LogConfig": {
+   "Config": {},
+   "Type": "json-file"
+  },
+  "MaskedPaths": [
+   "/proc/acpi",
+   "/proc/asound",
+   "/proc/interrupts",
+   "/proc/kcore",
+   "/proc/keys",
+   "/proc/latency_stats",
+   "/proc/sched_debug",
+   "/proc/scsi",
+   "/proc/timer_list",
+   "/proc/timer_stats",
+   "/sys/devices/virtual/powercap",
+   "/sys/firmware"
+  ],
+  "Memory": 0,
+  "MemoryReservation": 0,
+  "MemorySwap": 0,
+  "MemorySwappiness": null,
+  "NanoCpus": 0,
+  "NetworkMode": "bridge",
+  "OomKillDisable": false,
+  "OomScoreAdj": 0,
+  "PidMode": "",
+  "PidsLimit": null,
+  "PortBindings": {},
+  "Privileged": false,
+  "PublishAllPorts": false,
+  "ReadonlyPaths": [
+   "/proc/bus",
+   "/proc/fs",
+   "/proc/irq",
+   "/proc/sys",
+   "/proc/sysrq-trigger"
+  ],
+  "ReadonlyRootfs": false,
+  "RestartPolicy": {
+   "MaximumRetryCount": 0,
+   "Name": "no"
+  },
+  "Runtime": "runc",
+  "SecurityOpt": null,
+  "ShmSize": 67108864,
+  "UTSMode": "",
+  "Ulimits": null,
+  "UsernsMode": "",
+  "VolumeDriver": "",
+  "VolumesFrom": null
+ },
+ "Id": "f658d6bccda9b047373d417600c10f5043eff8f4f991f53a93564c4be3b59e66",
+ "Image": "sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e",
+ "Mounts": [],
+ "Name": "/app",
+ "NetworkSettings": {
+  "Networks": {
+   "bridge": {
+    "Aliases": null,
+    "DriverOpts": null,
+    "IPAMConfig": null,
+    "Links": null,
+    "NetworkID": "15b464e880504020de260ebf288c30ac1768ea3eb107584ee901ffe078f4faf0"
+   }
+  }
+ },
+ "State": {
+  "StartedAt": "2026-12-25T04:05:20.359316241Z",
+  "Status": "running"
+ }
+}

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -61,10 +61,27 @@ test('a build over the JS budget fails', () => {
 
 test('every recent track is a multiple of 100, and the hard budget (a ceiling the maintainer approved) holds all tracks', () => {
 	// Tracks from plan 0019 on are rounded up to 100 B (the older ones keep their measured figures).
-	for (const name of ['versionsAndDisk', 'dockerPage', 'uxPolish', 'hostUpdates', 'autoUpdate', 'signInSetupIcons', 'smallItems', 'dailyFeatures', 'operatorTools', 'environments', 'people', 'appProtection', 'backupTargets', 'databaseEngines', 'databasePooler', 'volumeBackups', 'databaseUpgrade', 'volumeRestoreNotes', 'upgradeFacts', 'openDatabaseWarning', 'processScreens', 'portScreens', 'ipv6State', 'releaseStepWords', 'staticScreens', 'screenFindings', 'accessFindings', 'configFile', 'composeFiles', 'uploadScreens', 'remoteVolumes', 'appTemplates', 'ciSteps', 'previewScreens', 'composeChanges'])
+	for (const name of ['versionsAndDisk', 'dockerPage', 'uxPolish', 'hostUpdates', 'autoUpdate', 'signInSetupIcons', 'smallItems', 'dailyFeatures', 'operatorTools', 'environments', 'people', 'appProtection', 'backupTargets', 'databaseEngines', 'databasePooler', 'volumeBackups', 'databaseUpgrade', 'volumeRestoreNotes', 'upgradeFacts', 'openDatabaseWarning', 'processScreens', 'portScreens', 'ipv6State', 'releaseStepWords', 'staticScreens', 'screenFindings', 'accessFindings', 'configFile', 'composeFiles', 'uploadScreens', 'remoteVolumes', 'appTemplates', 'ciSteps', 'previewScreens', 'composeChanges', 'adoptScreens'])
 		assert.equal(JS_TRACKS[name] % 100, 0, name);
 	assert.ok(JS_TRACKS.uxPolish > 0);
 	assert.ok(BUDGET >= JS_BASELINE + JS_ALLOWANCE, 'the tracks fit under the hard budget');
 	// 500 KB (2026-12-22, ADR 0036); higher for Phase 2, as far as it is measured (2026-12-23; 528.5 KB with plan 0045's CI steps).
 	assert.ok(BUDGET <= 549_500, 'the hard budget is not raised further without the measured size and its reason, inside the maintainer\'s written approval for Phase 2');
+});
+
+test('the plain files go last: only a file with a .gz beside it, and then nothing is measured any more', () => {
+	const dir = fixtureBuild(1000, 1000);
+	try {
+		const imm = join(dir, '_app', 'immutable');
+		writeFileSync(join(imm, 'a.js.gz'), 'packed');
+		const drop = spawnSync(process.execPath, [new URL('./drop-plain.mjs', import.meta.url).pathname], { env: { ...process.env, DROP_ROOT: dir }, encoding: 'utf8' });
+		assert.equal(drop.status, 0, drop.stderr);
+		assert.deepEqual(['a.js', 'a.js.gz', 'a.css'].map((f) => existsSync(join(imm, f))), [false, true, true]);
+		assert.ok(existsSync(join(dir, 'index.html')));
+		const size = spawnSync(process.execPath, [script], { env: { ...process.env, SIZE_ROOT: dir }, encoding: 'utf8' });
+		assert.equal(size.status, 1);
+		assert.match(size.stderr, /plain files are gone/);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

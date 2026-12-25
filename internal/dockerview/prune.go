@@ -13,6 +13,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // docker.prune (plan 0022 D8, D9, ADR 0025): the one path that can remove a Docker object
@@ -296,6 +297,28 @@ func (v *View) prune(ctx context.Context, call actions.Call, in PruneIn) (PruneO
 	return out, nil
 }
 
+// keptForAdoption says why an item stays because of an adoption, "" when none keeps it. It is
+// asked right before each removal: an adoption may have started since the list was read.
+func (v *View) keptForAdoption(ctx context.Context, kind, ref string) string {
+	var read func(context.Context, *store.Store) (map[string]bool, error)
+	switch kind {
+	case agentops.KindContainers:
+		read = adoptingContainers
+	case agentops.KindVolumes:
+		read = adoptingVolumes
+	default:
+		return "" // the agent keeps an image or a network that any container uses
+	}
+	held, err := read(ctx, v.DB)
+	switch {
+	case err != nil:
+		return "could not check whether an adoption needs it"
+	case held[ref]:
+		return "an adoption keeps it until it is given back or closed"
+	}
+	return ""
+}
+
 // removeOne asks the agent for one item and fills oc. Images are guarded here too: a deploy
 // that started, or an image the database now names as ServerDock's, ends the loop or keeps it.
 func (v *View) removeOne(ctx context.Context, in PruneIn, it PruneItem, oc *PruneOutcome, out *PruneOut, stopped *string) {
@@ -316,6 +339,10 @@ func (v *View) removeOne(ctx context.Context, in PruneIn, it PruneItem, oc *Prun
 			}
 			return
 		}
+	}
+	if why := v.keptForAdoption(ctx, in.Kind, it.Ref); why != "" {
+		oc.Status, oc.Reason = StatusKept, why
+		return
 	}
 	res, rerr := v.Full.RemoveForeign(ctx, agentops.RemoveForeignArgs{Kind: in.Kind, Ref: it.Ref, Fingerprint: it.Fingerprint,
 		InstanceID: v.Install, Cutoff: in.Cutoff})

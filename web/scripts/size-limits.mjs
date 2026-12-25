@@ -52,6 +52,8 @@
 // database access, serverdock.toml, Compose files and app templates. Measured 514.0 KB on the merged build, first load 44.8 KB;
 // the ceiling is that plus 5 KB. The maintainer approved raising the size limits for Phase 2 in writing (2026-12-23).
 //
+// Raised to 529 KB for plan 0044 D6 (adopting containers), as ADR 0042 sets it (the measured total plus at most 5 KB):
+// 525.2 KB measured, first load 44.9 KB.
 // Raised to 528.5 KB for plan 0045's "Build in GitHub Actions" (JS_TRACKS.ciSteps): measured 523.4 KB in all, 9.4 KB over the
 // build without it (a lazy chunk of 5.9 KB, the Builds tab, and what the shared chunks then export; first load 44.8 -> 45.4 KB).
 // Raised to 536.5 KB for plan 0045's preview screens (JS_TRACKS.previewScreens): measured 536.2 KB in all, 12.8 KB over the
@@ -65,7 +67,7 @@
 // reason and the guide's limit on the previews page: measured 539.8 KB.
 // Raised to 543.5 KB for "What changes in the Compose file" (JS_TRACKS.composeChanges): measured 543.1 KB, 3.3 KB more.
 // Set to 549.5 KB with 45-C4 and the screens of 45-F in one build: measured 544.9 KB, the ceiling is that plus 4.6 KB (a multiple of 500), never above
-// 620 KB (ADR 0042 point 1; maintainer approved size raises for Phase 2 on 2026-12-24).
+// 620 KB (ADR 0042 point 1; maintainer approved size raises for Phase 2 on 2026-12-23).
 export const BUDGET = 549_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
@@ -262,7 +264,10 @@ export const JS_TRACKS = {
 	composeChanges: 3_400,
 	// The tracks of 45-C4 and 45-F were measured apart; in one build they take 0.5 KB more than their sum. Then the C4 reviews
 	// (where a build was made, the build a queued one waits for, a revoked builder): +0.5 KB (544.9 -> 545.4 KB).
-	merged0045: 1_100
+	merged0045: 1_100,
+	// Plan 0044 D6 (adopting running containers: finding them, the dry run with its questions, the progress page): measured
+	// +9.8 KB (515.0 -> 524.8 KB), and 0.4 KB for what the review asked (525.2 KB), and 0.9 KB for the accessibility review (526.1 KB). Two route chunks, opened rarely; the first load grows by 0.1 KB.
+	adoptScreens: 11_100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

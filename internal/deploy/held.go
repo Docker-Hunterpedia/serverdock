@@ -54,6 +54,9 @@ var heldRules = map[string]heldRef{
 	// An event and a new hook secret change no service (settle asks before it copies).
 	"previews.settings_set": heldProject, "previews.hook_reset": heldNone, "previews.event": heldNone,
 	"previews.approve": heldNone, "previews.rebuild": heldNone, "previews.remove": heldNone,
+	// Adoption's own actions: start makes a new project, and the others are the ways out of
+	// the hold.
+	"adopt.start": heldNone, "adopt.go_back": heldNone, "adopt.close": heldNone, "jobs.run_adopt": heldNone,
 
 	// The server, the panel, accounts and settings: no app.
 	"access.confirm": heldNone, "access.disable": heldNone, "access.set": heldNone, "access.set_hooks": heldNone,

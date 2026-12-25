@@ -775,6 +775,38 @@ func nextID(seq, now, created int64) (int64, error) {
 	return high + 1 + gap.Int64(), nil
 }
 
+// alertRestoredAdoptions records the alert of every adoption the restore left to a person; the
+// server sends it at its next start. An archive from before the alerts has no table for it.
+func alertRestoredAdoptions(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	var there bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'alerts')`).Scan(&there); err != nil || !there {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM adoptions WHERE state = 'attention' AND reason_code = 'restored'`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	for _, id := range ids {
+		if err := jobs.RecordAttentionTx(ctx, tx, id, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // endOldAccess takes away what the archive would bring back to life: it can hold
 // somebody who was removed, or a token that was revoked, after it was made. Queued
 // jobs would run in such a person's name, or repeat work that is long done; their
@@ -802,8 +834,10 @@ func endOldAccess(ctx context.Context, tx *sql.Tx, now time.Time) (ended Ended, 
 			WHERE state = 'queued'`, []any{restoreCancelReason, ts, restoreCancelReason}, &ended.Jobs},
 		// An old archive never restarts an old app by itself (plan 0044): what was under way
 		// waits for a person.
-		{"adoptions", `UPDATE adoptions SET state = 'attention', step_job_id = NULL, reason_code = 'restored', reason = ?
-			WHERE state IN ` + jobs.WorkingAdoptionSQL, []any{restoreCancelReason}, nil},
+		{"adoptions", `UPDATE adoptions SET state = 'attention', step_job_id = NULL, reason_code = 'restored', reason = ?, finished_at = ?
+			WHERE state IN ` + jobs.WorkingAdoptionSQL, []any{restoreCancelReason, ts}, nil},
+		// What happened after the archive is not in it: no volume is removed on its word.
+		{"adoptions", `UPDATE adoptions SET reason_code = 'restored' WHERE state = 'attention'`, nil, nil},
 	} {
 		var there bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`, s.table).Scan(&there); err != nil {
@@ -819,6 +853,11 @@ func endOldAccess(ctx context.Context, tx *sql.Tx, now time.Time) (ended Ended, 
 		if s.count != nil {
 			if *s.count, err = res.RowsAffected(); err != nil {
 				return ended, err
+			}
+		}
+		if s.table == "adoptions" {
+			if err := alertRestoredAdoptions(ctx, tx, now); err != nil {
+				return ended, fmt.Errorf("adoptions: %w", err)
 			}
 		}
 	}

@@ -73,13 +73,14 @@ type BindConfig struct {
 // denied set is resolved once at construction and the Docker root is asked for
 // on each check.
 type BindRules struct {
-	fs       BindFS
-	roots    []string // resolved
-	unusable []UnusableRoot
-	denied   []string // resolved; "/" is denied as itself only
-	dockerR  func() string
-	uid      uint32
-	gid      uint32
+	fs          BindFS
+	inContainer bool
+	roots       []string // resolved
+	unusable    []UnusableRoot
+	denied      []string // resolved; "/" is denied as itself only
+	dockerR     func() string
+	uid         uint32
+	gid         uint32
 }
 
 // UnusableRoot is a root that was left out (BindConfig.LeaveOut), as far as it resolves, and why.
@@ -112,7 +113,7 @@ func NewBindRules(cfg BindConfig) (*BindRules, error) {
 	if f == nil {
 		f = osBindFS{}
 	}
-	r := &BindRules{fs: f, dockerR: cfg.DockerRootDir, uid: cfg.UID, gid: cfg.GID}
+	r := &BindRules{fs: f, inContainer: cfg.InContainer, dockerR: cfg.DockerRootDir, uid: cfg.UID, gid: cfg.GID}
 	if len(cfg.Roots) > 0 && cfg.InContainer {
 		return nil, errors.New("bind roots are not supported while ServerDock runs in a container: Docker would mount host paths, not the ones this container sees")
 	}
@@ -252,6 +253,55 @@ func (r *BindRules) ResolveMany(srcs []string) ([]string, error) {
 		out[i] = real
 	}
 	return out, nil
+}
+
+// Outside judges a host path that is only read, never mounted (plan 0044, D: a folder or file
+// an adoption copies): its real path, refused when it cannot be resolved or is equal to, above
+// or below a denied path, Docker's data root included. No bind root is needed.
+func (r *BindRules) Outside(src string) (string, error) {
+	if r.inContainer {
+		return "", errors.New("ServerDock runs in a container and does not see the host's folders, so none can be adopted (volumes can)")
+	}
+	if err := ValidateBindSourceShape(src); err != nil {
+		return "", err
+	}
+	real, err := r.fs.EvalSymlinks(src)
+	if err != nil {
+		return "", errors.New("the path cannot be resolved as ServerDock's user (a private home folder, or /tmp, which ServerDock does not see)")
+	}
+	if err := ValidateBindSourceShape(real); err != nil {
+		return "", err
+	}
+	dr := r.dockerRoot()
+	if dr == "" {
+		return "", errors.New("no path can be judged until Docker's data directory is known")
+	}
+	if err := r.againstDenied(real, appendUnique(slices.Clone(r.denied), r.resolveLoose(dr))); err != nil {
+		return "", err
+	}
+	return real, nil
+}
+
+// Copyable is Outside for a path that is about to be read for a copy (plan 0044, D). Docker
+// follows the path again when it reads, so a parent that any user can write into refuses it:
+// that user could swap what is below it between the check and the read.
+func (r *BindRules) Copyable(src string) (string, error) {
+	real, err := r.Outside(src)
+	if err != nil {
+		return "", err
+	}
+	for cur := path.Dir(real); ; cur = path.Dir(cur) {
+		st, err := r.fs.Stat(cur)
+		if err != nil {
+			return "", fmt.Errorf("%s cannot be checked", shown(cur))
+		}
+		if st.Mode&0o002 != 0 {
+			return "", fmt.Errorf("%s is writable by every user of this server, so what is below it cannot be trusted while it is copied", shown(cur))
+		}
+		if cur == "/" {
+			return real, nil
+		}
+	}
 }
 
 // Normalise is the freshly resolved form of a bind source that was recorded

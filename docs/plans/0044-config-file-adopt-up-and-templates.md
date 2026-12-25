@@ -465,12 +465,12 @@ Built last. No other track waits for it.
 
 | | |
 |---|---|
-| **Read by the dry run** | The whole `Config` and `HostConfig` of the chosen containers, mounts, networks, state, Compose labels [9], **names** of variables, number of files changed outside mounts |
-| **Read only when adopting** | Values of variables, contents of mounts |
+| **Read by the dry run** | The whole `Config` and `HostConfig` of the chosen containers, mounts, networks, state, Compose labels [9], **names** of variables, number of files changed outside mounts. **The values of variables and the single mounted files** are read too, to be checked as a deploy checks them; they stay in the server's memory and are never part of an answer |
+| **Read only when adopting** | The contents of folders and volumes |
 | **Changed on the old containers** | Stopped, and the restart policy set to `no` |
 | **Never** | Removed, renamed or edited in any other way. **ServerDock has no code path that deletes an old container, volume, folder, image or network during an adoption** |
 
-ADR 0025 says that values are never read. A new ADR amends it for `adopt.start` only.
+ADR 0025 says that values are never read. A new ADR amends it for adoption only (`adopt.plan` and `adopt.start`).
 
 **Why a copy:** on the old volume ServerDock would run on data that it does not own, and "go back" would hand the old app data that the new one had changed. The price is disk space and an outage as long as the copy. Both are on the page before anyone confirms.
 
@@ -484,10 +484,17 @@ Also refused, with a reason:
 
 - a container that is already in an adoption that is not `returned` or `closed`;
 - `--rm` containers, more than one copy of a service, an image host that our rules refuse;
-- **an image without a repo digest**: "Built on this server. Deploy it from Git or with `serverdock up`";
+- **an image that its registry does not give**, asked by digest: "Built on this server. Deploy it from Git or with `serverdock up`". A missing repo digest is not enough (D1: Docker's containerd image store gives a locally built image one);
 - **a folder** that, after links are resolved, is equal to, above or below a path in `BindRules`' denied set (DATA, Docker's folder, `/etc`, `/root`, …) or cannot be resolved; a volume with driver options, because it can point anywhere;
-- **a volume or folder shared** with any other container, inside or outside the adoption, parents and children included;
-- known sizes that do not fit.
+- **a volume or folder shared**: another container can write to it (one that mounts a folder above it included), or mounts exactly the same source or one below it. A **read-only** mount of a folder **above** it (Docker reports `RW: false`), by a container **outside** the adoption, is instead a line to tick: "These read this folder and will only see the old data. If one of them makes your backups, change it". A container whose folder cannot be resolved is a line to tick too: it cannot be checked whether it uses the data;
+- known sizes that do not fit, and settings that together make a stack over the reader's 64 KiB ("too many settings together: leave some containers alone");
+- an image variable that the container removed.
+
+A bind of `/etc/localtime` or `/etc/timezone` (matched on the source **as written**, and only onto the same path) is left out, as a line to tick: scheduled work inside the app will run at another hour. It is not counted as shared data.
+
+A **stopped** container that the person chose can be adopted, with a note. One that only comes along with its Compose project is left alone, reason "it is stopped".
+
+The registry is asked **only for a container that nothing else refuses**. In a command, every value of a variable is replaced by the variable's name (also percent-encoded, trimmed, and the password of a URL), and what looks like a secret (the password in `scheme://user:pass@`; the value of a flag or `NAME=` holding pass, secret, token, key or auth) is hidden, with "move to a variable" suggested. A command is shown whole or refused. The **digest** holds a format number, the project, the limit, the containers left alone, each service's name and pinned image and everything read of the containers.
 
 The page asks, without choosing:
 
@@ -507,7 +514,7 @@ Typed name and a fresh code. One job `adopt` in `LongKinds`, with lock key `adop
 |---|---|---|
 | 1 | Create project, services, sealed variables, empty volumes. Write a row for each old container in the transaction that makes its service, so the service is held from its first moment | Old app still running; go back only cleans up |
 | 2 | For each old container in reverse order: mark the row, set the policy, mark it, stop it | Go back |
-| 3 | Resolve each folder again and check it again. Copy each mount, count entries and bytes, walk the copy | Go back |
+| 3 | Resolve each folder again and check it again. Copy each mount; entries below another folder or volume mount of the same container are skipped and not counted, and the empty mount point stays. Count entries and bytes **as the stream delivers them**, walk the copy | Go back |
 | 4 | **Each old container is still stopped and its `StartedAt` is unchanged.** Then one deploy at a time, in order | Go back |
 | 5 | The same check once more, then state `adopted` | Go back |
 | 6 | Domains and the web port, through their own actions | The page lists what is still closed, with a button |
@@ -524,9 +531,10 @@ Typed name and a fresh code. One job `adopt` in `LongKinds`, with lock key `adop
 
 **The copy:**
 
-- Data is read out of the old, stopped container through Docker's archive call, which mounts its volumes [11], and written into the new volume through 0042's never-started helper, as plain tar. **Step D1 proves it for folders.** Not carried over: ACLs, most extended attributes, sockets.
+- Data is read out of the old, stopped container through Docker's archive call, which mounts its volumes [11], and written into the new volume through 0042's never-started helper, as plain tar. **Step D1 proves it for folders.** Not carried over: ACLs, most extended attributes, sockets (the stream leaves them out without a word). A sparse file arrives at full size, so a known size is a minimum: the page says "at least", and the check of free space during the copy protects the disk.
 - Free space is checked every 64 MiB, as in 0042. 60 s without a byte ends the copy. The outage limit runs from the first stop to `adopted`.
 - A single mounted file of up to 32 KiB becomes a **secret** config file (0038); a larger one is refused.
+- **Nothing is found out after the outage that could be known before it** (ruled 2026-12-25). A single file mounted inside another mount is refused by the dry run, with both paths: "put the file into that folder or volume itself, remove the mount of the file, then check again". The clock file inside a mount is refused the same way. The dry run builds the service, its variables and its config files as they will be deployed and runs the checks of a deploy and of `files.set` on them (`deploy.CheckAdopted`, `deploy.CheckFiles`, the server's memory and CPUs); `adopt.start` runs them again with the answers and what it reads then, before the first stop.
 - **Every variable is stored as a secret.** One whose name **and value** equal the image's own is left out. One under 8 characters cannot be a secret here: the plan names it, and the admin chooses "store it in plain text" or "leave it out".
 
 **The restart policy** becomes `no` for every old container that has another one. Docker starts `always` again with the daemon [10]; D1 tests `on-failure` too.
@@ -545,7 +553,7 @@ Typed name and a fresh code. One job `adopt` in `LongKinds`, with lock key `adop
 
 1. Close the new project's domains and ports, and switch off its cron jobs.
 2. **Take each service's lock, one at a time**, then remove its containers. A deploy past its switch cannot be cancelled, so this waits for it.
-3. Set the old policies and start the old containers in order. Ten seconds later they must run. **One that no longer exists is recorded (`gone`), named on the page and skipped.**
+3. Set the old policies and start, in order, the old containers **that ran**. Ten seconds later they must run. **One that no longer exists is recorded (`gone`), named on the page and skipped.**
 4. **If no new container ever started** (no deploy of these services reached the stage `start`), delete the volumes that this adoption made. Otherwise keep them.
 
 - It has the lock key `adopt` too. It is not a long kind, so no build blocks it. Doing it twice is harmless, and once it runs neither a cancel nor the outage limit stops it.
@@ -559,9 +567,96 @@ Typed name and a fresh code. One job `adopt` in `LongKinds`, with lock key `adop
 - "Adopted on 3 March. The old containers are stopped and kept." with **Go back** and **Finish**.
 - **`adopt.go_back`** says: "The old app continues with its data of 3 March, 14:02. What was written since then stays in the new volumes."
 - **`adopt.close`** ends the record and deletes nothing. It works in `adopted`, and in `attention` with typed name and fresh code, so nothing stays stuck. There it says: "The new apps become ordinary apps, and one may start beside the old one. Delete what should not run."
-- **Until `closed` or `returned`, `docker.prune` itself refuses** these containers, volumes and images, whoever asks. The page does not offer them.
+- **Until `closed` or `returned`, `docker.prune` itself refuses** the adoption's containers and the volume names in `adoption_mounts`, whoever asks, asked right before each removal and not only in the preview. The page does not offer them. Images and networks need no rule of their own: the agent already keeps any that a container in any state uses.
 - `compose_stacks` is filled with source `adopted`, so the person's own Compose file can be applied later and is compared.
 - **`databases.register`** makes an adopted or template database one that ServerDock can dump, test and upgrade, when it knows the image family, variables and data path. **Refused while the service has a port forward, a public port, more than one container or an extra process.**
+
+### Conditions for D3, D4 and D5
+
+From the security and systems reviews of D2. Each is done when the test named with it fails without it. **Order:** D3 with D5, M2, M5, SHOULD 1 and SHOULD 5; then D4 with M1, M3, M4 and the rest. **`adopt.start` stays unregistered until the return job exists** (D4).
+
+#### Stop and copy (D3)
+
+| # | Condition | Test that proves it |
+|---|---|---|
+| D3-1 | `adopt.start`: typed name, fresh code, session only, refused for members. The job computes the plan again and compares the digest before the first stop. The job row and `job_id` are inserted in one transaction. It **refuses instead of queuing** (SHOULD 1), checked in the transaction that inserts the job, which is what lets the fresh code still count when the job runs | the policy table of the action; a changed container between plan and run stops the job with nothing stopped |
+| D3-2 | `adopt_policy`, `adopt_stop`, `adopt_start`, `adopt_copy`, `adopt_file`: local only, full id **and creation time**, refuse any `serverdock.*` label. Not in the enrolled list | a table over every op: wrong time, our label; the op table test |
+| D3-3 | No code path removes or renames an old container, or deletes its volume, folder, image or network | every Docker request of a full run is recorded; none of them does |
+| D3-4 | The row is written before the thing is touched: old policy, `was_running` and `StartedAt`, then the change | the fake Docker reads the row when the call arrives |
+| D3-5 | `Outside` right before the copy and again after it; the resolved path, device and inode are compared, and mode and modification time with what the archive call reports for the mount. A folder with a parent writable by "other" is refused. Any difference goes back and deletes the copy | a link swapped during the copy; a folder replaced; a world-writable parent |
+| D3-6 | Sharing is checked again after the stops and after the copies, with a fresh list | a container started on the folder during the copy |
+| D3-7 | Values are read on the server side only and sealed at once; never in job input, `choices_json`, logs, errors, audit or the digest; an error names the variable only | a marker value, searched in the whole database and the log |
+| D3-8 | The real command is taken from the container again. Only a variable's **whole, exact** value becomes `$(NAME)`, never the value, even after "no secret". Any other form, and any overlap, counts as a hidden part and gets a variable of its own. If the person leaves out a short variable that a command uses, refuse, since `$(NAME)` would point to nothing. In a shell health line `"$NAME"` or a refusal. An original `$(` is escaped | a table of commands and health lines through to the stored service, with a URL's password, a percent-encoded and a trimmed value, two that overlap, and a short variable left out |
+| D3-9 | A choice names container, field, argument position, **part number** and variable; `adopt.plan` gives each hidden part with the name in front of it (`B_SECRET`). Parts are counted from the positions found, not from the shown text: a container's own argument may literally contain `[hidden]`. Unknown, out of range and missing answers are refused. A hidden part is answered by itself and is always moved to a variable, so it is stored sealed; it cannot be left in the command (ruled 2026-12-25). One under 8 characters becomes a plain variable, by a tick that says so | a table of choices; one argument with two hidden parts |
+| D3-10 | Copy only into a new, empty volume of this adoption, through 0042's never-started helper. Only relative names without `..`; no device nodes; a hard link only inside the same copy; nested folder and volume mounts left out; expanded sparse files counted against free space every 64 MiB; sockets are not copied (Docker's archive stream leaves them out, so they are not counted) | hostile archives from a fake; a real copy with a nested mount, a socket and a sparse file |
+| D3-11 | A single file is read through the archive call, regular, at most 32 KiB, stored as a secret | a link and a large file in its place |
+| D3-12 | The outage limit, 60 s without a byte and cancel all end in going back; a cut stream is never a finished copy | each, with a fake that stalls and one that cuts |
+| D3-13 | D5 lands together with D3 | `docker.prune` asked for each protected thing directly |
+| D3-14 | Warn when another container mounts the Docker socket: it can restart or replace the old containers | a plan with such a container |
+| M2 | A stop that was sent is waited for, on a context that cancel does not reach, limited to grace + 30 s. In the return, a container with `stop_touched = 1` that still runs with its old `StartedAt` is looked at again after its own stop time + 10 s, and started if it went down | first proven on 25, 27 and 29: a stop goes on after its caller is gone; then a kill during a long stop: still running a minute later |
+| M5 | One function, after the stops, after the copies, before each deploy and before `adopted`: the old id exists, is stopped, has the same `StartedAt` and policy `no`; and by **the plan's own sharing rule** nobody else has its data. Readers that were ticked and containers left alone by id are allowed (also one left alone that carries the same Compose project and service). Anything new, or anything that can now write, goes back, and the person is told if such a new container runs. `StartedAt` is written again **after** the stop | `docker compose up -d` with a changed file during the copy; a restart between step 1 and the stop; a ticked reader of `/` and a running copy left alone do not send it back, the same reader made writable does |
+| SHOULD 1 | `adopt.start` refuses while another adoption is under way, or a long job or an update job is running, or queued and due (`run_after` not after now). Checked in the transaction that inserts the adoption job. A job that becomes due during the adoption waits as every long job does | each case; a job that becomes due during an adoption waits |
+| SHOULD 5 | The by-hand commands (names only) are written to a file in DATA before the first stop and deleted at `closed` or `returned`; `state restore` prints it if it exists | the file before the first Docker change; a restore with it |
+
+#### Deploys and going back (D4)
+
+| # | Condition | Test that proves it |
+|---|---|---|
+| D4-1 | Before the first deploy, between deploys and before `adopted`: M5 holds (it covers "each old container still stopped, same `StartedAt`, policy `no`") | M5's |
+| D4-2 | Only `step_job_id` passes the hold; set in the queuing transaction, cleared by `ReturnTx` | a second deploy, cron, one-off command, resync, webhook and automatic update in every state |
+| D4-3 | The old image id for the first deploy, never a pull; `repo@digest` is saved, without weakening `compose.Record`'s tag rule for others | the pull is not called; the stored image |
+| D4-4 | The normal policy check on every deploy; an adopted database gets no public port; `databases.register` keeps its checks | a table |
+| D4-5 | Nothing is reachable before `adopted`: no domain, port or forward; afterwards through their own actions, with their own confirmation and code | each action while the adoption is open |
+| D4-6 | One way back, `jobs.ReturnTx`, in the transaction of the job's end: failure, limit, panic, cancel, boot | each |
+| D4-7 | Going back removes only containers with this install's label and a service of this adoption. All new ones are **stopped** before an old one starts (M3): two never run on one port. A new one that cannot even be stopped still blocks the old ones, and it ends in `attention` | Docker's events; a new one that cannot be removed |
+| D4-8 | Volumes are deleted only if listed in `adoption_mounts` and no container of the adoption ever started; in doubt they stay | a started and a never started deploy; unknown |
+| D4-9 | Old containers: same id and creation time, else `gone`. Start only `was_running = 1`; policy and retry count exactly | a stopped one stays stopped |
+| D4-10 | `adopt_return` can run twice, survives a kill at every step, cannot be cancelled once it runs, works through internal code and not `Registry.Invoke`; after ten tries `attention`, still held, with the commands | run twice; the crash table |
+| D4-11 | `go_back` needs typed name and fresh code and names the time from which data stays behind; `close` in `attention` the same | the policy table |
+| D4-12 | After a state restore nothing starts an old container by itself | a restored archive |
+| D4-13 | Every stop, start, policy change and removal is audited with container name and adoption id; the system-run return is listed in `docs/security.md` under unattended actions | the audit rows; the document test |
+| D4-14 | Kill tests: old and new never run together | the crash table, which hits every different state once. Decided 2026-12-25: a kill after every single row and call is left out. A new state added while building gets its own row in the table |
+| M1 | Every state write of `adopt` names its job and the state it expects (`WHERE id = ? AND job_id = ? AND state = ?`); no row changed: stop at once and touch nothing more | `go_back` at the moment `adopt` writes `adopted` |
+| M3 | The return: ports closed before old containers start, domains and DNS best effort; all new containers (found by label, helpers and one-off ones included, not by deploy rows) stopped before an old one starts, one that cannot be removed is reported; every old one is tried, then it fails with the list | one old container that cannot start; the DNS provider unreachable |
+| M4 | Each try of the return first waits for Docker to answer, up to an hour | Docker away for 15 minutes: not `attention` |
+| SHOULD 2 | A deploy asks `jobs.Held` again after it has the service's lock | a deploy picked just before going back |
+| SHOULD 3 | Before `adopted` every new container still runs; each service is resynced afterwards | one that died while a later one was deployed |
+| SHOULD 4 | If the end of `adopt` or `adopt_return` cannot be written, it is tried until it is | a failing database write |
+| SHOULD 6 | `attention` raises an alert | the alert |
+| SHOULD 7 | `go_back` from `adopted` looks at the old containers first and names missing ones in the confirmation, before the running app is removed | a removed old container |
+
+A step deploy has **one attempt**: its end signal then always means the end, and the outage is shorter.
+
+#### Can be left out without losing safety
+
+Retries of a step deploy; waiting adoptions (SHOULD 1); own rules for images and networks in D5; a kill after every single row and call, in favour of the table below (see D4-14).
+
+#### Crash points the tests must hit
+
+After each: the old app runs with its old policy, its volumes have the same checksums, and old and new never ran together (watch Docker's events).
+
+| # | Kill or event | Also check |
+|---|---|---|
+| 1 | Project and rows made, nothing touched | Old app never restarted |
+| 2 | Policy row written, policy not changed | Policy is right |
+| 3 | Policy `no`, not stopped | Policy restored, no outage |
+| 4 | **During a stop with a long grace time** | Still running a minute later (M2) |
+| 5 | First of two containers stopped | Both run |
+| 6 | Half a volume copied | New volumes and helper gone |
+| 7 | Step deploy queued | It never runs |
+| 7b | Step deploy: container **created, not started** | Removed; the new volumes may be deleted |
+| 8 | Step deploy: container started, not committed; **kill twice, before and after the stage `start` is written**. The stage is written **before** Docker is asked to start, or "no container ever started" is wrong and volumes with data are deleted | Container gone, volumes kept |
+| 9 | Between two step deploys; after the last, before `adopted` | Goes back |
+| 10 | After `adopted`, before the domains | New app stays, old one stays stopped |
+| 10b | `go_back` **from `adopted`**, with a domain open; repeat rows 11 and 12 from there | **The new volumes are kept**, since they hold data written after the adoption |
+| 10c | Return: first of two **new** containers stopped, the second still running | No old one starts before both are stopped |
+| 11 | Return: new ones removed, no old one started | |
+| 12 | Return: policy restored, not started; first of two started | |
+| 12b | Return: all old ones run, new volumes half deleted, `returned` not written | The second run restarts no old one, and a missing volume is no error |
+| 13 | Docker restarted during the copy, during a step deploy, during the return, **and once after `adopted`** | The old containers stay down after `adopted` |
+| 14 | Docker away for 15 minutes during the return | Not `attention` (M4) |
+
+Not kills, and needed: `go_back` at the moment `adopt` writes `adopted` (M1); `docker compose up -d` with a changed file during the copy (M5); one old container that cannot start while the others can (M3); DNS provider unreachable during the return (M3); a failed database write at the job's end; a host reboot, simulated in docker-in-docker, at 5 and 11.
 
 ## E. Templates
 
@@ -823,9 +918,11 @@ Many real containers may be refused by the strict field rule. The page names eac
 | Fact | Settled in |
 |---|---|
 | One file as a named Git context, with a private repository; an empty result for a missing file | **Proven** (43-C1 and A1: `internal/build/static_integration_test.go`; the call is in [0043, "C1: proven / not proven"](0043-app-shapes.md)). The path is given as a pattern (`serverdock.tom[l]`); a pinned commit reads that commit, not the branch head |
-| **The restart policy of a stopped container can be changed.** Docker's page speaks of running ones only (text supplied by the coordinator); it also says that `--rm` containers cannot be changed. ServerDock sets it before the stop; "go back" needs it after | D1 |
-| Whether Docker starts `on-failure` containers with the daemon | D1 |
-| Whether ServerDock's user can resolve folders in a private home; if not, they are refused | D1 |
+| The restart policy of a stopped container can be changed, and set back | **Proven** (D1, Engines 25.0.5, 27.5.1, 29.10.1): `POST /containers/{id}/update` to `no` and back, `MaximumRetryCount` too; a container started after that comes up again with the daemon. `--rm`: 409 for any policy but `no` |
+| Whether Docker starts `on-failure` containers with the daemon | **Proven** (D1, same three, a clean restart and a killed daemon): yes, when it ran at the stop **and when it had been stopped by hand** (exit 137); not after exit 0 or with its tries used up. `always` starts again although stopped by hand; `unless-stopped` does not; `no` never. So the policy `no` is needed for every other one, as designed |
+| Folders and volumes are read out of a stopped container | **Proven** (D1, same three): named, anonymous and folder mounts and a single file; numeric owners, set-id bits, hard links, FIFOs, links kept as links. `path=/x/.` gives names relative to the mount. Sockets are left out without a word; extended attributes are not carried; a sparse file arrives full size; **a mount inside the asked path is part of its stream** |
+| Whether a stop goes on after its caller is gone (systems M2) | **Proven** (25.0.5, 27.5.1, 29.10.1): the stop request was given up after 2 s of a 12 s grace time; the container still ran, a `start` in between did nothing (same `StartedAt`), and it was down 16 s later (exit 137), with the policy `always`. So M2 is needed |
+| Whether ServerDock's user can resolve folders in a private home | **Proven** (D1): no. A parent with mode 0700 or 0750 ends resolution (0711 does not). `PrivateTmp=yes` hides `/tmp` and `/var/tmp` as well. Such folders are refused |
 | `tar` in the BuildKit image unpacks every entry that the writer keeps | C3 |
 | First accounts of Gitea, listmonk and Actual; the ones named come from the security review, WordPress from general knowledge | E2 |
 | Gitea's ports and variables; Uptime Kuma's final arm64 image; WordPress' licence text | E2 |

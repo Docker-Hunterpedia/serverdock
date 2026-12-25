@@ -190,6 +190,23 @@ func TestAdoptEndingAlwaysQueuesAReturn(t *testing.T) {
 	}
 }
 
+// After a hard kill the adoption has no reason: the next start writes one, and keeps one
+// that is there.
+func TestReturnWorkingSaysTheRestart(t *testing.T) {
+	ctx := context.Background()
+	for had, want := range map[string]string{"": "ServerDock was restarted", "boom": "boom"} {
+		r := newAdoption(t, AdoptionCopying)
+		r.exec(t, `UPDATE adoptions SET reason = nullif(?, '')`, had)
+		if err := r.st.WriteTx(ctx, func(tx *sql.Tx) error { return ReturnWorkingTx(ctx, tx, time.Now()) }); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := r.st.R.QueryRow(`SELECT reason FROM adoptions`).Scan(&got); err != nil || got != want {
+			t.Errorf("%q: %q %v", had, got, err)
+		}
+	}
+}
+
 // A return cancels the queued deploys of every service of the adoption and flags the running.
 func TestAReturnWhileDeploysAreUnderWay(t *testing.T) {
 	r := newAdoption(t, AdoptionQueued)
@@ -295,6 +312,10 @@ func TestAReturnThatDoesNotSucceed(t *testing.T) {
 		if state, _ := r.adoption(t); state != AdoptionAttention {
 			t.Fatal(state)
 		}
+		var ended sql.NullString
+		if err := r.st.R.QueryRow(`SELECT finished_at FROM adoptions`).Scan(&ended); err != nil || !ended.Valid {
+			t.Fatal("attention has no end time", err)
+		}
 		// The next start leaves attention alone.
 		if err := r.st.WriteTx(ctx, func(tx *sql.Tx) error { return ReturnWorkingTx(ctx, tx, time.Now()) }); err != nil {
 			t.Fatal(err)
@@ -371,4 +392,119 @@ func TestTheEndOfAdoptCancelsItsRunningDeploy(t *testing.T) {
 	<-deployRuns
 	close(fail)
 	waitFor(t, "the cancel and the return", func() bool { return cancelled.Load() && returned.Load() })
+}
+
+// SHOULD 4: the end of an adoption's job is what starts the way back, so a failing write is
+// tried again until it holds.
+func TestAdoptEndIsWrittenInTheEnd(t *testing.T) {
+	r := newAdoption(t, AdoptionCopying)
+	r.exec(t, `CREATE TRIGGER no_end BEFORE UPDATE OF state ON jobs WHEN new.state = 'failed' BEGIN SELECT RAISE(ABORT, 'disk'); END`)
+	sched, err := NewScheduler(Config{Store: r.js, Run: func(_ context.Context, j Job) error {
+		if j.Kind == KindAdopt {
+			return errors.New("boom")
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { sched.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	sched.OpenGate()
+	time.Sleep(500 * time.Millisecond)
+	if got := r.state(t, r.job); got != StateRunning {
+		t.Fatalf("job %s", got)
+	}
+	r.exec(t, `DROP TRIGGER no_end`)
+	deadline := time.Now().Add(15 * time.Second)
+	for r.state(t, r.job) == StateRunning && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if state, job := r.adoption(t); r.state(t, r.job) != StateFailed || state == AdoptionCopying {
+		t.Errorf("job %s, adoption %s, %s", r.state(t, r.job), state, job)
+	}
+}
+
+// SHOULD 6: whatever leaves an adoption to a person records its alert, once: a return that
+// panicked as much as one that failed, and a second time changes nothing.
+func TestAttentionRecordsOneAlert(t *testing.T) {
+	ctx := context.Background()
+	r := newAdoption(t, AdoptionCopying)
+	alerts := func() (n, unsent int) {
+		if err := r.st.R.QueryRow(`SELECT count(*), count(*) FILTER (WHERE send_state IS NULL) FROM alerts WHERE key = ?`, AdoptionAlertKey(r.id)).Scan(&n, &unsent); err != nil {
+			t.Fatal(err)
+		}
+		return n, unsent
+	}
+	sched, err := NewScheduler(Config{Store: r.js, Run: func(context.Context, Job) error { panic("boom") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { sched.Run(run); close(done) }()
+	defer func() { cancel(); <-done }()
+	sched.OpenGate()
+	deadline := time.Now().Add(15 * time.Second)
+	for state := ""; state != AdoptionAttention; state, _ = r.adoption(t) {
+		if time.Now().After(deadline) {
+			t.Fatal("still", state)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n, unsent := alerts(); n != 1 || unsent != 1 {
+		t.Fatal(n, unsent)
+	}
+	r.exec(t, `UPDATE alerts SET send_state = 'sent'`)
+	if err := r.st.WriteTx(ctx, func(tx *sql.Tx) error { return RecordAttentionTx(ctx, tx, r.id, time.Now()) }); err != nil {
+		t.Fatal(err)
+	}
+	if n, unsent := alerts(); n != 1 || unsent != 0 {
+		t.Error("a second alert was recorded", n, unsent)
+	}
+}
+
+// The end of an adoption's job that could be written only later still cancels the step deploy
+// that the way back flagged.
+func TestAdoptLateEndStillCancelsTheStep(t *testing.T) {
+	r := newAdoption(t, AdoptionStarting)
+	r.exec(t, `CREATE TRIGGER no_end BEFORE UPDATE OF state ON jobs WHEN new.state = 'failed' BEGIN SELECT RAISE(ABORT, 'disk'); END`)
+	running, cancelled, fail := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	sched, err := NewScheduler(Config{Store: r.js, Run: func(ctx context.Context, j Job) error {
+		switch j.Kind {
+		case KindAdopt:
+			<-fail
+			return errors.New("boom")
+		case KindDeploy:
+			close(running)
+			<-ctx.Done()
+			close(cancelled)
+			return ctx.Err()
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { sched.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	sched.OpenGate()
+	for r.state(t, r.job) != StateRunning {
+		time.Sleep(10 * time.Millisecond)
+	}
+	r.step(t, r.web)
+	sched.Notify()
+	<-running
+	close(fail)
+	time.Sleep(300 * time.Millisecond) // the write is being tried again
+	r.exec(t, `DROP TRIGGER no_end`)
+	select {
+	case <-cancelled:
+	case <-time.After(15 * time.Second):
+		t.Error("the step deploy runs on")
+	}
 }

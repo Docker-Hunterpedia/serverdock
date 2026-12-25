@@ -299,6 +299,13 @@ func (r *Runner) runDeploy(ctx context.Context, c actions.Call, jobID int64) (ou
 		return RunDeployOut{}, rn.finish(rn.ctxFailure(ctx))
 	}
 	defer unlock()
+	// An adoption may have taken the service back while this job waited for the lock.
+	switch err := jobs.Held(ctx, r.cfg.DB.R, rn.svc.id, jobID); {
+	case errors.Is(err, jobs.ErrHeld):
+		return RunDeployOut{}, rn.finish(&failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)})
+	case err != nil:
+		return RunDeployOut{}, rn.finish(&failure{code: CodeDB, msg: "ServerDock's database could not be read, so the deploy stopped before changing anything"})
+	}
 	defer r.dropProgress(rn.deploy)
 	// A panic in a stage must not leave the candidate running or the row live: the
 	// clean-up runs on a fresh context, the row ends, and the job fails. It is
@@ -930,6 +937,15 @@ func (rn *run) pull(ctx context.Context) *failure {
 		var oe *agent.OpError
 		if !errors.As(err, &oe) || oe.Code != agent.CodeNotFound {
 			return &failure{code: CodeDocker, msg: "Docker could not look for the image: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
+		}
+		// The first deploy of an adopted app runs the image its old container ran: it is
+		// never pulled, on this server or any (plan 0044 D4-3).
+		step, serr := stepDeploy(ctx, rn.r.cfg.DB.R, rn.job.ID)
+		if serr != nil {
+			return &failure{code: CodeDB, msg: "ServerDock's database could not be read, so the deploy stopped before changing anything"}
+		}
+		if step {
+			return &failure{code: "image_gone", msg: "the image of the old container is no longer on this server"}
 		}
 		if rn.snap.RepoDigest == "" {
 			if rn.elsewhere() && strings.HasPrefix(rn.snap.ImageRef, build.ImageHost+"/") {

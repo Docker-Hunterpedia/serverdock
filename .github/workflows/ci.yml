@@ -207,7 +207,7 @@ jobs:
         run: npm audit --audit-level=high
       - name: report sizes
         run: |
-          js=$(find build -name '*.js' -exec gzip -9 -c {} + | wc -c)
+          js=$(find build -name '*.js.gz' -exec cat {} + | wc -c)
           echo "web build: JavaScript gzip-9 total $js bytes" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -612,6 +612,9 @@ jobs:
           f=serverdock-linux-${{ matrix.goarch }}
           go version -m "$f" | grep -q -- '-tags=spa,nobadger,nomysql,nopgx$' || { echo "built without -tags spa,nobadger,nomysql,nopgx"; exit 1; }
           if [ "${{ matrix.goarch }}" = amd64 ]; then ./"$f" version | tee /dev/stderr | grep -q ' ui=spa$'; fi
+          go test -count=1 -tags spa,nobadger,nomysql,nopgx ./web
+          # The Go job has no web build, so this one skips itself there.
+          set -o pipefail; go test -count=1 -v -run '^TestBuiltSPAIsServedAndMeetsTheCSP$' ./internal/api | tee spa-test.log; grep -q -- '--- PASS: TestBuiltSPAIsServedAndMeetsTheCSP' spa-test.log
       - if: needs.changes.outputs.go == 'true'
         name: report sizes
         run: |
@@ -732,6 +735,43 @@ jobs:
           go test -tags integration -count=1 -timeout 12m -v -run '^TestIntegrationComposeSame(Reading|Effect)$' ./internal/compose ./cmd/serverdock 2>&1 | grep -v '^{' | tee compose.log
           .github/scripts/pass-check.sh compose.log TestIntegrationComposeSameReading TestIntegrationComposeSameEffect
 
+  # Plan 0044, adoption with the real server: it is killed at the adoption's steps, and at every
+  # container start the old and the new app are checked not to run together. A job of its own:
+  # about 20 minutes, which the integration job has no room for.
+  integration-adopt:
+    needs: [changes]
+    if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # registry:2, pinned by digest (the same multi-arch index as the integration job).
+      REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+      SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: start a local registry on 127.0.0.1:5000 and push the test app image
+        run: |
+          docker run -d --name sd-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:5000/v2/ >/dev/null && break
+            [ "$i" = 30 ] && { echo "registry did not start"; docker logs sd-registry; exit 1; }
+            sleep 1
+          done
+          docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
+          docker push "$SD_TEST_APP_IMAGE"
+      - name: adoption with the real server, killed at its steps, checked to have run
+        run: |
+          set -euo pipefail
+          docker pull -q alpine
+          sudo chmod 1777 /srv # the tests make the old app's folders there, as this user
+          go test -tags integration -count=1 -timeout 30m -v -run '^TestIntegrationAdopt(EndToEnd|AfterAStateRestore|KeepsTheOnlyCopy)$' ./cmd/serverdock 2>&1 | grep -v '^ *{' | tee adopt-e2e.log
+          .github/scripts/pass-check.sh adopt-e2e.log TestIntegrationAdoptEndToEnd TestIntegrationAdoptAfterAStateRestore TestIntegrationAdoptKeepsTheOnlyCopy
+
   # Docker integration tests (-tags integration): the real Docker on the runner
   # and a local registry:2 on loopback, with the test app image built from
   # internal/agent/dockerapi/testdata/app and pushed to it. Runs when `changes`
@@ -796,6 +836,13 @@ jobs:
         # BuildKit, with the profile loaded above.
         if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
         run: .github/scripts/split-tests.sh ./internal/deploy 4 integration
+      - name: adoption on real containers, checked to have run (plan 0044)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          sudo chmod 1777 /srv # the tests make the old app's folders there, as this user
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationAdopt' ./internal/adopt 2>&1 | grep -v '^{' | tee adopt.log
+          .github/scripts/pass-check.sh adopt.log TestIntegrationAdoptPlan TestIntegrationAdoptRead TestIntegrationAdoptRunAndKills
       - name: app network isolation over IPv6, checked to have run (plan 0043)
         # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.
         if: ${{ !cancelled() }}
