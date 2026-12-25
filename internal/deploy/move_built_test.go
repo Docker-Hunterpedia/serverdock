@@ -362,7 +362,7 @@ func TestBuiltMoveRunsNoCommands(t *testing.T) {
 	m := newBuiltRig(t)
 	mustExec(t, m.st, `UPDATE services SET before_deploy_json = '{"command":["migrate"],"timeout_s":60}' WHERE id = ?`, m.old)
 	out, _ := m.move(t)
-	m.fb.file = []byte("version = 1\n[deploy]\nbefore = { command = [\"seed\"] }\nafter = { command = [\"ping\"] }\n")
+	m.fb.file = []byte("version = 1\n[app]\ncommand = [\"serve-the-file\"]\n[deploy]\nbefore = { command = [\"seed\"] }\nafter = { command = [\"ping\"] }\n")
 	mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
 	if err := m.runJob(out.Job); err != nil {
 		t.Fatal(err)
@@ -372,6 +372,10 @@ func TestBuiltMoveRunsNoCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap, err := ParseSnapshot(raw)
+	// The rest of the file is applied.
+	if err == nil && (len(snap.Command) != 1 || snap.Command[0] != "serve-the-file") {
+		t.Fatal(snap.Command)
+	}
 	if err != nil || snap.Before != nil || snap.After != nil {
 		t.Fatal(err, snap.Before, snap.After)
 	}
@@ -402,5 +406,20 @@ func TestBuiltMoveCancelAndReasons(t *testing.T) {
 	var reason string
 	if err := m.st.R.QueryRow(`SELECT ifnull(reason, '') FROM builds WHERE job_id = ?`, out.Job).Scan(&reason); err != nil || !strings.Contains(reason, "not the machine") {
 		t.Fatal(err, reason)
+	}
+}
+
+// A built move whose build fails or is cancelled made no volume, so its clean-up removes none:
+// one under the new app's name is somebody's data.
+func TestFailedBuiltMoveDeletesNoVolume(t *testing.T) {
+	m := newBuiltRig(t)
+	_, newID := m.move(t)
+	made, left, err := madeByMove(context.Background(), m.st.R, newID)
+	if err != nil || left || made != nil {
+		t.Fatal("an open move", made, left, err)
+	}
+	mustExec(t, m.st, `UPDATE app_moves SET state = 'failed'`)
+	if made, left, err = madeByMove(context.Background(), m.st.R, newID); err != nil || !left || len(made) != 0 {
+		t.Fatal(made, left, err)
 	}
 }
