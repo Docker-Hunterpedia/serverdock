@@ -113,6 +113,20 @@ test.describe('Builds tab: an app built from an uploaded folder', () => {
 		await expectNoAxeViolations(page, 'builds tab, uploaded app');
 		await noHScroll(page);
 
+		// before the first build nothing can be deployed, and no placeholder shows as an image
+		await page.getByRole('button', { name: 'Deploy', exact: true }).first().click();
+		await expect(page.getByRole('status').filter({ hasText: 'Nothing to deploy: no upload has built yet.' })).toBeVisible();
+		await page.goto(`${server.baseURL}/services/${REF}`);
+		await expect(page.getByText('No upload has built yet. Run serverdock up in')).toBeVisible();
+		await expect(page.getByText('Built from an upload')).toBeVisible();
+		await page.goto(`${server.baseURL}/services/${REF}/settings`);
+		await expect(page.getByLabel('Image', { exact: true })).toHaveValue('');
+		await page.goto(`${server.baseURL}/services`);
+		await expect(page.getByText('Uploaded folder').locator('visible=true').first()).toBeVisible();
+		await expect(page.getByText('serverdock.invalid')).toHaveCount(0);
+
+		server.sql("UPDATE services SET image_ref = 'serverdock.invalid/shop/web:b2' WHERE name = 'web'");
+		await page.goto(`${server.baseURL}/services/${REF}`);
 		await page.getByRole('button', { name: 'Deploy', exact: true }).first().click();
 		const ask = dialog(page, `Deploy ${REF}?`);
 		await expect(ask).toContainText('Nothing is pulled');

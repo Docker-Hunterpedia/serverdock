@@ -524,6 +524,30 @@ func (e *BuildEngine) sendProviderStatus(buildID int64, state, desc string) {
 	})
 }
 
+// SendPreviewStatus posts one preview's commit status (plan 0045, B6): through the GitHub
+// App of installation, otherwise with the stored token credential, which is read here, used
+// once and sent only to the host it is stored for.
+func (e *BuildEngine) SendPreviewStatus(ctx context.Context, credential, installation int64, st commitstatus.Status) error {
+	if st.Provider == "github" {
+		if e.GitHub == nil || installation == 0 {
+			return errors.New("no GitHub App to send statuses with")
+		}
+		return e.GitHub.SetNamedStatus(ctx, installation, st.Repo, st.SHA, st.Context, st.State, st.Description, st.URL)
+	}
+	if e.Statuses == nil {
+		return errors.New("statuses are not wired on this server")
+	}
+	var host string
+	if err := e.DB.R.QueryRowContext(ctx, `SELECT host FROM git_credentials WHERE id = ?`, credential).Scan(&host); err != nil || host != st.Host {
+		return errors.New("no stored status token for this host")
+	}
+	var err error
+	if _, st.Token, err = e.gitToken(ctx, credential); err != nil {
+		return errors.New("the status token could not be read")
+	}
+	return e.Statuses.Send(ctx, st)
+}
+
 // DeployDone is called (from the scheduler's done hook) when a deploy job ends: if
 // the deploy came from a build that reports statuses, the final one is sent. It does
 // one indexed read and never blocks.

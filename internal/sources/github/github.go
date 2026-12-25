@@ -324,6 +324,11 @@ func (a *App) Token(ctx context.Context, installation int64, repo string) (strin
 
 // SetStatus sends a commit status. Only statuses:write is asked for.
 func (a *App) SetStatus(ctx context.Context, installation int64, repo, sha, state, description, targetURL string) error {
+	return a.SetNamedStatus(ctx, installation, repo, sha, "ServerDock", state, description, targetURL)
+}
+
+// SetNamedStatus is SetStatus under another name than a build's.
+func (a *App) SetNamedStatus(ctx context.Context, installation int64, repo, sha, name, state, description, targetURL string) error {
 	o, n, err := splitRepo(repo)
 	if err != nil {
 		return err
@@ -340,7 +345,7 @@ func (a *App) SetStatus(ctx context.Context, installation int64, repo, sha, stat
 	if err != nil {
 		return err
 	}
-	body := map[string]string{"state": state, "description": agent.CleanText(description, 140), "context": "ServerDock"}
+	body := map[string]string{"state": state, "description": agent.CleanText(description, 140), "context": name}
 	if targetURL != "" {
 		body["target_url"] = targetURL
 	}

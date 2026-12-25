@@ -288,7 +288,8 @@ func decide(row *previewRow, s eventSettings, in webhook.PullInput, now time.Tim
 			}
 			return r, ""
 		}
-		if r.fork && r.approved != in.HeadSHA && !r.hasProject {
+		// An approval ends with its preview: a fork that is reopened is approved anew.
+		if r.fork && !r.hasProject {
 			r.approved, r.clearApproval = "", true
 		}
 		r.state, r.reason, r.wasClosed = start(r.fork, r.approved), "", true

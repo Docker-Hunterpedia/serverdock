@@ -49,6 +49,8 @@ type GitHubApp interface {
 	Token(ctx context.Context, installation int64, repo string) (string, error)
 	// SetStatus sends a commit status (pending, success, failure, error).
 	SetStatus(ctx context.Context, installation int64, repo, sha, state, description, targetURL string) error
+	// SetNamedStatus is SetStatus under another name than a build's.
+	SetNamedStatus(ctx context.Context, installation int64, repo, sha, name, state, description, targetURL string) error
 }
 
 // CommitStatuses is *commitstatus.Client.

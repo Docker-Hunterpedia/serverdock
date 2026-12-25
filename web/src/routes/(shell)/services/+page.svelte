@@ -15,6 +15,7 @@
 	import { absolute, relative } from '../../../lib/time';
 	import { COLLAPSED_KEY, matchesFilter, matchesQuery, environmentOrder, projectPills, readCollapsed, showingText, writeCollapsed, type Filter } from '../../../lib/serviceslist';
 	import { runAction } from '../../../lib/api';
+	import { builtHere } from '../../../lib/versions';
 	import { DOCS_URL, appAddress, attentionOf, deployPath, deployStatusInfo, listServices, loadErrorMessage, servicePath, type DeleteResult, type Service } from '../../../lib/services';
 
 	// Loaded on navigation and by Refresh; nothing else: no polling and no timers.
@@ -280,7 +281,7 @@
 					{#snippet cell(r: Service, key: string, mode: 'table' | 'cards')}
 						{#if key === 'name'}
 							<a href={servicePath(r)} class:long-name={r.name.length > 16}>{r.name}</a>
-							<span class="sl ell"><code>{r.image_ref}</code></span>
+							<span class="sl ell">{#if builtHere(r.image_ref)}{r.git ? 'Built from Git' : 'Uploaded folder'}{:else}<code>{r.image_ref}</code>{/if}</span>
 						{:else if key === 'state'}
 							<StateBadge state={r.state} instances={r.instances} />
 							{#if r.oom}<span class="sl oom"><b>Out of memory {timeOfDay(r.oom.at)}</b></span>{/if}

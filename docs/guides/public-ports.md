@@ -56,6 +56,9 @@ again. When the database closes a connection, the port closes it too.
 
 The listed addresses are trusted that far: three of them together can stop new database
 connections from being made, and two can fill the port. List only addresses you trust.
+If you gave MySQL your own certificate with intermediate certificates, a listed address can
+also hold connections open for longer than 10 seconds without finishing TLS. MySQL's own
+certificates do not have this.
 
 While access is open:
 

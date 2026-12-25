@@ -628,3 +628,18 @@ func TestEveryIsSentEachTimeAndSparesTheReserve(t *testing.T) {
 		t.Fatal("a failed backup is not sent")
 	}
 }
+
+// A preview's app raises no alert (plan 0045).
+func TestPreviewServiceRaisesNoAlert(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	exec(t, st, `INSERT INTO previews(id, base_project, number, project_id, state, fork, head_ref, head_sha, event_at, provider, status_host, status_repo, expires_at, created_at, updated_at)
+		VALUES (1, 'web', 1, 1, 'active', 0, 'b', ?, 'x', 'gitea', 'h', 'r', 'x', 'x', 'x')`, strings.Repeat("a", 40))
+	e.BackupFinished(1, true, true)
+	e.TaskFinished("t", 1, "job", "why", true)
+	e.DeployFinished(1, 1, "failed", "", "", true)
+	e.Wait()
+	if f.count() != 0 {
+		t.Fatalf("sent %+v", f.sent)
+	}
+}

@@ -409,6 +409,10 @@ type Ended struct {
 	// CloudflareHold: the archive has a Cloudflare zone or a tunnel, and ServerDock changes
 	// nothing at Cloudflare until an administrator confirms this machine (plan 0041).
 	CloudflareHold bool `json:"cloudflare_hold,omitempty"`
+	// Maintenance is how many apps from templates were put into maintenance.
+	Maintenance int64 `json:"template_apps_in_maintenance,omitempty"`
+	// Unclaimed is how many apps from templates count as not claimed again.
+	Unclaimed int64 `json:"template_apps_unclaimed,omitempty"`
 }
 
 // RaiseNewIDs raises the counters of the tables that the migrations after the
@@ -599,6 +603,9 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 	if err := holdRestoredPorts(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("holding the public ports: %w", err)
 	}
+	if ended.Maintenance, ended.Unclaimed, err = holdTemplateApps(ctx, tx); err != nil {
+		return ended, nil, fmt.Errorf("closing the apps from templates: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return ended, nil, err
 	}
@@ -614,6 +621,33 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 func hasTable(ctx context.Context, tx *sql.Tx, table string) (there bool, err error) {
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`, table).Scan(&there)
 	return there, err
+}
+
+// holdTemplateApps makes every claimed first account of an app from a template unclaimed
+// again, and puts into maintenance those that stand in public with no site login (plan 0044,
+// E). The archive has no volumes: on a new machine such an app starts empty, and its first
+// account is open to whoever comes first. It says how many services went into maintenance
+// and how many projects are unclaimed.
+func holdTemplateApps(ctx context.Context, tx *sql.Tx) (closed, unclaimed int64, err error) {
+	if ok, err := hasTable(ctx, tx, "compose_stacks"); err != nil || !ok {
+		return 0, 0, err
+	}
+	// An app already in maintenance counts: its maintenance can be ended any time.
+	res, err := tx.ExecContext(ctx, `UPDATE services SET maintenance = 1, maintenance_message = 'Closed after a restore of the server, until its administrator has checked it.'
+		WHERE project_id IN (SELECT project_id FROM compose_stacks WHERE source = 'template' AND account = 'claimed')
+		AND (public_port IS NOT NULL OR EXISTS (SELECT 1 FROM domains d WHERE d.service_id = services.id))
+		AND NOT EXISTS (SELECT 1 FROM site_logins l WHERE l.service_id = services.id)`)
+	if err != nil {
+		return 0, 0, err
+	}
+	if closed, err = res.RowsAffected(); err != nil {
+		return 0, 0, err
+	}
+	if res, err = tx.ExecContext(ctx, `UPDATE compose_stacks SET account = 'unclaimed' WHERE source = 'template' AND account = 'claimed'`); err != nil {
+		return 0, 0, err
+	}
+	unclaimed, err = res.RowsAffected()
+	return closed, unclaimed, err
 }
 
 // VolumesRestoredKey is the meta row that says when a state archive was last put back.

@@ -89,7 +89,10 @@
 		} catch (err) {
 			dlgStatus = '';
 			// A refusal about the app (unknown, a database, on another server) stays by the form.
-			if (upload_service && err instanceof ApiError && [400, 404, 409].includes(err.status)) return void dlgFail(err.message, [{ id: 'token-app', text: 'Only upload to one app' }]);
+			if (upload_service && err instanceof ApiError && [400, 404, 409].includes(err.status)) {
+				tokenErrors.app = err.message;
+				return void dlgFail(err.message, [{ id: 'token-app', text: 'Only upload to one app' }]);
+			}
 			dlg?.close();
 			await view.handle(err);
 		} finally {
@@ -181,7 +184,7 @@
 				<p id="can-ask-h" class="hint">An AI client can then request a deploy, a restart or the deletion of a service. Nothing happens before you approve it on Change requests.</p>
 			{/if}
 			{#if tokenScope === 'write' && isAdmin()}
-				<Field id="token-app" label="Only upload to one app (optional)" bind:value={uploadApp} autocomplete="off" hint="As project/service. The token can then only send a folder to that app (serverdock up) and read its builds and deploys. What it sends runs as the app, so its holder can read the app’s variables, volumes and databases." />
+				<Field id="token-app" label="Only upload to one app (optional)" bind:value={uploadApp} error={tokenErrors.app} autocomplete="off" hint="As project/service. The token can then only send a folder to that app (serverdock up) and read its builds and deploys. What it sends runs as the app, so its holder can read the app’s variables, volumes and databases." />
 			{/if}
 			<div class="field">
 				<label for="token-expiry">Expires</label>

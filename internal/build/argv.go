@@ -4,7 +4,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"maps"
+	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,6 +62,11 @@ type Request struct {
 	BuildSecrets []BuildSecret
 	// Config, when set, has the app's serverdock.toml read before the build (plan 0044, A).
 	Config *ConfigStep
+	// Preview, when set, makes this a preview's build (plan 0045, C5): a cache of its own,
+	// and a source that is fetched in a run of its own.
+	Preview *Preview
+	// exported says that the source is in exportDir now.
+	exported bool
 }
 
 // BuildSecret is one secret of a build: the name the Dockerfile mounts it by, and its value.
@@ -123,6 +130,17 @@ func (r Request) Validate() error {
 			return err
 		}
 	}
+	if p := r.Preview; p != nil {
+		if r.Source != nil || p.Project <= 0 {
+			return errors.New("build: a preview is built from the Git repository of a project")
+		}
+		if err := r.checkPreview(); err != nil {
+			return err
+		}
+		if p.Fork && (r.Token != "" || len(r.BuildSecrets) > 0) {
+			return errors.New("build: a fork's build gets no credential and no secret")
+		}
+	}
 	if err := r.validateExtras(); err != nil {
 		return err
 	}
@@ -141,26 +159,68 @@ func (r Request) app() string {
 	return name
 }
 
-// gitContext is BuildKit's git context: URL#ref[:subdir], with the URL ending in .git. The ref is the commit when
-// known, so the exact pushed commit is built.
+// gitContext is BuildKit's git context: the repository's address for the folder that is built.
 func (r Request) gitContext() string {
-	ref := r.Ref
-	if r.Commit != "" {
-		ref = r.Commit
-	}
-	base := r.Repo.FetchURL()
-	if u := testGitURL(); u != "" {
-		base = u
-	}
-	s := base + "#" + ref
 	dir := r.ContextDir
 	if r.Folder != "" {
 		dir = r.Folder
 	}
-	if d := strings.TrimSuffix(dir, "/"); d != "" {
-		s += ":" + d
+	return r.gitAddress(strings.TrimSuffix(dir, "/"))
+}
+
+// gitAddress is what BuildKit is given to fetch dir ("": all) of the repository, the URL
+// ending in .git. The build and the read of serverdock.toml share it.
+//
+// An app's is URL#ref[:dir], the ref being the commit when known, so the exact pushed commit
+// is built. A preview's names the ref and the checksum of the commit, so BuildKit refuses a
+// commit that is not the one that ref has: the commit alone would be fetched from anywhere in
+// the repository, a stranger's pull request too. Never add fetch-by-commit, which skips the
+// ref. A fork's submodules are not fetched: its .gitmodules may name any address.
+func (r Request) gitAddress(dir string) string {
+	base := r.Repo.FetchURL()
+	if u := testGitURL(); u != "" {
+		base = u
+	}
+	if p := r.Preview; p != nil {
+		s := base + "?ref=" + url.QueryEscape(p.Ref) + "&checksum=" + r.Commit
+		if dir != "" {
+			s += "&subdir=" + url.QueryEscape(dir)
+		}
+		if p.Fork {
+			s += "&submodules=false"
+		}
+		return s
+	}
+	ref := r.Ref
+	if r.Commit != "" {
+		ref = r.Commit
+	}
+	s := base + "#" + ref
+	if dir != "" {
+		s += ":" + dir
 	}
 	return s
+}
+
+// forkRef is the ref a provider keeps the head of a pull or merge request under.
+var forkRef = regexp.MustCompile(`^refs/(pull|merge-requests)/[1-9][0-9]*/head$`)
+
+// checkPreview wants the one commit a preview is of, and the ref it must be on.
+func (r Request) checkPreview() error {
+	p := r.Preview
+	if len(r.Commit) != 40 || ValidCommit(r.Commit) != nil {
+		return errors.New("build: a preview is built from one full commit")
+	}
+	if p.Fork {
+		if !forkRef.MatchString(p.Ref) {
+			return errors.New("build: a fork's preview is built from the ref of its pull or merge request")
+		}
+		return nil
+	}
+	if branch, ok := strings.CutPrefix(p.Ref, "refs/heads/"); !ok || ValidBranch(branch) != nil {
+		return errors.New("build: a preview of the repository's own branch is built from that branch")
+	}
+	return nil
 }
 
 // Argv is the buildctl command: fixed flags, and every value that came from a user
@@ -177,6 +237,10 @@ func (r Request) Argv() ([]string, error) {
 		"--frontend", "dockerfile.v0",
 	}
 	switch {
+	case r.exported && r.Folder != "":
+		argv = append(argv, "--local", "dockerfile="+staticSrcDir, "--local", "context="+staticSrcDir, "--local", "src="+exportDir, "--opt", "context:src=local:src")
+	case r.exported:
+		argv = append(argv, "--local", "context="+exportDir, "--local", "dockerfile="+exportDir)
 	case r.Folder != "":
 		argv = append(argv, "--local", "dockerfile="+staticSrcDir, "--local", "context="+staticSrcDir, "--opt", "context:src="+r.gitContext())
 	case r.Source != nil:
@@ -209,8 +273,8 @@ func (r Request) Argv() ([]string, error) {
 		argv = append(argv, "--opt", "filename="+r.Dockerfile)
 	}
 	argv = append(argv, "--output", "type=docker,name="+r.Tag)
-	if r.Token != "" {
-		argv = append(argv, "--secret", "id=GIT_AUTH_HEADER."+r.Repo.authority()+",env="+authEnv)
+	if r.Token != "" && !r.exported {
+		argv = append(argv, "--secret", r.gitSecret())
 	}
 	for _, n := range slices.Sorted(maps.Keys(r.BuildArgs)) {
 		argv = append(argv, "--opt", "build-arg:"+n+"="+r.BuildArgs[n])
@@ -222,10 +286,18 @@ func (r Request) Argv() ([]string, error) {
 	return argv, nil
 }
 
+// gitSecret gives buildctl the git credential, from the exec environment.
+func (r Request) gitSecret() string {
+	return "id=GIT_AUTH_HEADER." + r.Repo.authority() + ",env=" + authEnv
+}
+
 // Env is the exec environment: the git credential as an HTTP Authorization value
 // (basic, user:token), or nothing.
 func (r Request) Env() []string {
-	env := r.gitEnv()
+	var env []string
+	if !r.exported { // the build of an exported source gets no git credential
+		env = r.gitEnv()
+	}
 	for i, s := range r.BuildSecrets {
 		env = append(env, buildSecretEnv+strconv.Itoa(i+1)+"="+s.Value)
 	}

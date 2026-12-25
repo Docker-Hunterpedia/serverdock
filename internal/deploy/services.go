@@ -52,6 +52,8 @@ type PortLister interface {
 
 // ServiceDeps are what the service actions need.
 type ServiceDeps struct {
+	// PreviewKit, when set, is filled for previews (plan 0045).
+	PreviewKit *PreviewKit
 	// TemplateResets says which variables a copy of a template's project starts over with,
 	// by service (plan 0044): what a claim of the first account had written. May be nil.
 	TemplateResets func(template string) map[string]map[string]string
@@ -234,6 +236,8 @@ type ServiceOut struct {
 	EnvLost bool `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
 	// DatabaseOpen stands beside NeedsAttention, not in it.
 	DatabaseOpen bool `json:"database_open,omitempty" doc:"the database accepted a wrong password over the network: its own access rules let anyone in"`
+	// DatabaseUnchecked is set until a recorded database answered the check.
+	DatabaseUnchecked bool `json:"database_unchecked,omitempty" doc:"whether the database refuses a wrong password could not be checked yet"`
 	// FilesLost is the same for the config files (plan 0038).
 	FilesLost bool `json:"files_lost,omitempty" doc:"the service's config files were lost with the master key; save them again before deploying"`
 	// Database: made by databases.create, so it is not promoted.
@@ -749,6 +753,9 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) CreateEnviron
 		deps.Log = slog.New(slog.DiscardHandler)
 	}
 	d := &svcDeps{ServiceDeps: deps, exp: exposureCache{sem: make(chan struct{}, 1)}}
+	if deps.PreviewKit != nil {
+		deps.PreviewKit.d = d
+	}
 	r.SetGuard(d.heldGuard) // an adoption's services (plan 0044)
 	refTarget := func(in ServiceRefIn) string { return in.Service }
 
@@ -872,7 +879,7 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name,
 	s.maintenance, s.maintenance_message, s.before_deploy_json, s.after_deploy_json, (SELECT COUNT(*) FROM site_logins sl WHERE sl.service_id = s.id),
 	s.file_version_id, s.files_lost, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id),
-	p.environment, COALESCE(p.environment_of, ''), s.replicas, s.processes_json, s.static_json, s.database_open, s.run_json, ` + instancesColumn
+	p.environment, COALESCE(p.environment_of, ''), s.replicas, s.processes_json, s.static_json, s.database_open, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id AND db.open_unchecked), s.run_json, ` + instancesColumn
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -929,6 +936,7 @@ type svcRow struct {
 	filesLost    bool
 	database     bool
 	databaseOpen bool // services.database_open (plan 0042)
+	unchecked    bool // databases.open_unchecked (plan 0044)
 	// Plan 0039: the project's environment.
 	environment, environmentOf string
 }
@@ -950,7 +958,7 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
 		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.database,
-		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.run, &r.instances)
+		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	if r.database { // plan 0042: the older ones too
 		r.timeoutS = max(r.timeoutS, databaseHealthTimeoutS)
@@ -1080,7 +1088,7 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 		o.ServerStatus = d.serverStatus(r.server.String)
 	}
 	o.EnvLost, o.FilesLost, o.Database = r.envLost, r.filesLost, r.database
-	o.DatabaseOpen = r.databaseOpen
+	o.DatabaseOpen, o.DatabaseUnchecked = r.databaseOpen, r.unchecked
 	o.Volumes = volumesOf(mounts)
 	o.DNSName = r.name
 	o.EffectiveStrategy = r.strategy

@@ -27,7 +27,8 @@ import (
 )
 
 // shareTool is "put TEXT": write TEXT into the cache; "use": copy what the cache holds into
-// the image, or "nothing"; "sleep": stay.
+// the image, or "nothing"; "score": the step's OOM score into the image; "secret": what is
+// mounted at /t, or "nothing"; "sleep": stay.
 const shareTool = `package main
 
 import (
@@ -44,7 +45,14 @@ func main() {
 		time.Sleep(10 * time.Minute)
 		return
 	}
-	b, err := os.ReadFile("/c/mark")
+	from := "/c/mark"
+	switch os.Args[1] {
+	case "score":
+		from = "/proc/self/oom_score_adj"
+	case "secret":
+		from = "/t"
+	}
+	b, err := os.ReadFile(from)
 	if err != nil {
 		b = []byte("nothing")
 	}

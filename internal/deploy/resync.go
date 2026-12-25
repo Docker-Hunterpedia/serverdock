@@ -412,7 +412,7 @@ func (p *pass) settle(id int64) {
 	unlock, ok := p.rc.cfg.Locks.TryLock(id)
 	if !ok {
 		p.skipped[id] = true
-		p.rc.cfg.Log.Debug("a job holds the service's lock; its own resync covers it", "service", id)
+		p.rc.cfg.Log.Debug("a job holds the service's lock; the resync after that job covers it", "service", id)
 		return
 	}
 	defer unlock()

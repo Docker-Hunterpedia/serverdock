@@ -12467,6 +12467,8 @@ export interface components {
                 database?: boolean;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
+                /** @description whether the database refuses a wrong password could not be checked yet */
+                database_unchecked?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -13015,6 +13017,8 @@ export interface components {
             database?: boolean;
             /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
             database_open?: boolean;
+            /** @description whether the database refuses a wrong password could not be checked yet */
+            database_unchecked?: boolean;
             /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
             detached_volumes?: {
                 /** @description the volume's short name */
@@ -13390,6 +13394,8 @@ export interface components {
                 database?: boolean;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
+                /** @description whether the database refuses a wrong password could not be checked yet */
+                database_unchecked?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -13899,6 +13905,8 @@ export interface components {
                 database?: boolean;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
+                /** @description whether the database refuses a wrong password could not be checked yet */
+                database_unchecked?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -14398,6 +14406,8 @@ export interface components {
                 database?: boolean;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
+                /** @description whether the database refuses a wrong password could not be checked yet */
+                database_unchecked?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -14862,6 +14872,8 @@ export interface components {
                 database?: boolean;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
+                /** @description whether the database refuses a wrong password could not be checked yet */
+                database_unchecked?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -15287,6 +15299,8 @@ export interface components {
                 database?: boolean;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
+                /** @description whether the database refuses a wrong password could not be checked yet */
+                database_unchecked?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -15781,6 +15795,8 @@ export interface components {
                 database?: boolean;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
+                /** @description whether the database refuses a wrong password could not be checked yet */
+                database_unchecked?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -16190,6 +16206,8 @@ export interface components {
                 database?: boolean;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
+                /** @description whether the database refuses a wrong password could not be checked yet */
+                database_unchecked?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -16642,6 +16660,8 @@ export interface components {
                 database?: boolean;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
+                /** @description whether the database refuses a wrong password could not be checked yet */
+                database_unchecked?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -17075,6 +17095,8 @@ export interface components {
                 database?: boolean;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
+                /** @description whether the database refuses a wrong password could not be checked yet */
+                database_unchecked?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -17482,6 +17504,8 @@ export interface components {
                 database?: boolean;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
+                /** @description whether the database refuses a wrong password could not be checked yet */
+                database_unchecked?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -17891,6 +17915,8 @@ export interface components {
                 database?: boolean;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
+                /** @description whether the database refuses a wrong password could not be checked yet */
+                database_unchecked?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -18308,6 +18334,8 @@ export interface components {
                 database?: boolean;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
+                /** @description whether the database refuses a wrong password could not be checked yet */
+                database_unchecked?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -18758,6 +18786,8 @@ export interface components {
                 database?: boolean;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
+                /** @description whether the database refuses a wrong password could not be checked yet */
+                database_unchecked?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */

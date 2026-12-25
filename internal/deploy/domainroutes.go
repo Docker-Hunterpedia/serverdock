@@ -71,6 +71,9 @@ type DomainConfig struct {
 	// function, or an error, makes the budget fall back to the database (a certificate
 	// was obtained) and the read side say "unknown".
 	Status func(ctx context.Context, names []string) ([]agentops.HostCertStatus, error)
+	// AgentStatusOnly says that the database records no certificate events for these names
+	// (an enrolled server): when Status fails, the send fails, and no restart is counted.
+	AgentStatusOnly bool
 	// NoRoots reports a host with no system CA certificates (D6). Nil checks this
 	// process's pool; the local agent runs on the same host.
 	NoRoots func() bool
@@ -281,6 +284,7 @@ type domainRow struct {
 	redirectTo    string // the domain this one sends its visitors to
 	permanent     bool
 	static        bool // a static site: it has no container port and needs none
+	served        bool // a wildcard's certificate serves it: never automated (plan 0045)
 }
 
 // domainRows reads the app domains of this server's projects only (the panel domain is always
@@ -292,7 +296,8 @@ func (r *Routes) domainRows(ctx context.Context) ([]domainRow, error) {
 		       COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.container_port') END, s.container_port, 0),
 		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, ''), COALESCE(dm.cert_obtained_at, ''), COALESCE(dm.route_error, ''),
 		       COALESCE(rt.name, ''), dm.redirect_permanent, dm.challenge, dm.via, dm.proxied,
-		       s.static_json IS NOT NULL OR COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.static') IS NOT NULL END, 0)
+		       s.static_json IS NOT NULL OR COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.static') IS NOT NULL END, 0),
+		       dm.served_by_id IS NOT NULL
 		FROM domains dm LEFT JOIN domains rt ON rt.id = dm.redirect_to_id AND rt.service_id = dm.service_id JOIN services s ON s.id = dm.service_id JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 		WHERE dm.kind = 'app' AND ifnull(p.server_name, '') = ? COLLATE NOCASE ORDER BY dm.id`, r.server)
 	if err != nil {
@@ -303,7 +308,7 @@ func (r *Routes) domainRows(ctx context.Context) ([]domainRow, error) {
 	for rs.Next() {
 		var x domainRow
 		var test, paused, permanent int
-		if err := rs.Scan(&x.name, &x.source, &test, &paused, &x.service, &x.containerPort, &x.deploy, &x.ip, &x.obtained, &x.routeErr, &x.redirectTo, &permanent, &x.challenge, &x.via, &x.proxied, &x.static); err != nil {
+		if err := rs.Scan(&x.name, &x.source, &test, &paused, &x.service, &x.containerPort, &x.deploy, &x.ip, &x.obtained, &x.routeErr, &x.redirectTo, &permanent, &x.challenge, &x.via, &x.proxied, &x.static, &x.served); err != nil {
 			return nil, err
 		}
 		x.test, x.paused, x.permanent = test == 1, paused == 1, permanent == 1
@@ -384,7 +389,7 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 			block(x.name)
 			continue // never send a stored certificate's key to another server
 		}
-		spec := agentops.DomainSpec{Host: x.name, Test: x.test, Paused: x.paused && x.source == domainstore.SourceACME, Proxied: x.proxied}
+		spec := agentops.DomainSpec{Host: x.name, Test: x.test, Paused: x.served || x.paused && x.source == domainstore.SourceACME, Proxied: x.proxied}
 		if x.challenge == "dns" {
 			spec.Challenge = proxyspec.ChallengeDNS
 		}
@@ -644,11 +649,15 @@ func (d *domainRoutes) needing(ctx context.Context, names []string, boot bool) (
 	present := map[string]bool{}
 	asked := false
 	if !boot && d.cfg.Status != nil {
-		if sts, err := d.cfg.Status(ctx, names); err == nil {
+		sts, err := d.cfg.Status(ctx, names)
+		switch {
+		case err == nil:
 			for _, st := range sts {
 				present[st.Host] = st.Present
 			}
 			asked = true
+		case d.cfg.AgentStatusOnly:
+			return nil, fmt.Errorf("asking for the certificates of the names: %w", err)
 		}
 	}
 	if !asked {
@@ -739,7 +748,7 @@ func (d *domainRoutes) budget(ctx context.Context, p domainPart) (domainPart, []
 	}
 	res, err := d.cfg.Store.RunBudget(ctx, need)
 	if err != nil {
-		return p, nil, err
+		return p, nil, fmt.Errorf("recording the certificate restart budget: %w", err)
 	}
 	for _, n := range res.Paused {
 		p.setPaused(n)
@@ -1019,7 +1028,7 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 		part, recorded, err = d.budget(ctx, part)
 		if err != nil {
 			// Nothing was sent: an unrecorded restart must not be taken.
-			return fmt.Errorf("recording the certificate restart budget: %w", err)
+			return err
 		}
 		h = hashRoutes(routes) + "|" + part.hash() + r.rules.hash() + r.pools.hash()
 	}

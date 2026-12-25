@@ -61,7 +61,8 @@
 // Remove all's count, the step-up on removal): measured 537.9 KB, 1.7 KB more.
 // Raised to 539 KB for the accessibility review of the preview screens (a refusal shown at its field, Remove all naming
 // its pull requests, why a box is greyed) and the processor step: measured 538.8 KB, 0.9 KB more.
-export const BUDGET = 539_000;
+// Raised to 539.5 KB with 45-B merged (its web changes on top of the preview screens): measured 539.4 KB.
+export const BUDGET = 539_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -243,12 +244,13 @@ export const JS_TRACKS = {
 	// Plan 0042 B7 (volume backups on added servers: the server's lines and refusals): measured +0.3 KB.
 	remoteVolumes: 300,
 	// Plan 0044 E (app templates: the catalog, the install page, the first-account steps, updates): measured +11.1 KB
-	// (502.9 -> 514.0 KB). Lazy route chunks.
-	appTemplates: 11_100,
+	// (502.9 -> 514.0 KB). Lazy route chunks. Then what the reviews asked for (a login that must be added later, a password
+	// check that has no answer yet, on three pages): measured +0.7 KB (514.0 -> 514.7 KB).
+	appTemplates: 11_900,
 	// Plan 0045 F: the steps of "Build in GitHub Actions" (lazy) and the deploy hook's state, measured +9.4 KB.
 	ciSteps: 9_500,
 	// Plan 0045 F1, F2: the preview screens (see BUDGET above); 12.2 KB over the allowance without this track.
-	previewScreens: 14_900
+	previewScreens: 14_700
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

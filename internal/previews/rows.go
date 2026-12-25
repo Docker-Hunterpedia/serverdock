@@ -83,6 +83,7 @@ func readPreviews(ctx context.Context, q querier, where string, args ...any) ([]
 			return nil, err
 		}
 		p.Branch = agent.CleanText(p.Branch, 255)
+		p.Reason = agent.CleanText(p.Reason, 500) // it can quote names and errors
 		p.NeedsApproval = p.Fork && p.Approved != p.Commit && p.State != "closed" && p.State != "removing"
 		p.Addresses = []string{}
 		out, projects = append(out, p), append(projects, project)
@@ -300,11 +301,11 @@ func (d Deps) rebuild(ctx context.Context, in NumberIn) (PreviewOut, error) {
 			return err
 		}
 		state := "creating"
-		if r.fork && r.approved != r.head {
+		if r.fork && (r.state == "closed" || r.approved != r.head) {
 			switch {
 			case r.state == "closed":
 				state = "waiting"
-				// An approval of an older commit does not come back with the preview.
+				// An approval does not come back with the preview.
 				if !r.hasProject {
 					if _, err := tx.ExecContext(ctx, `UPDATE previews SET approved_sha = NULL, approved_by = NULL, approved_at = NULL WHERE id = ?`, r.id); err != nil {
 						return err

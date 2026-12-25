@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { builtHere } from '../../../../../../lib/versions';
+	import { builtHere, NO_BUILD } from '../../../../../../lib/versions';
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
 	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
@@ -18,6 +18,7 @@
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
 	import {
 		DATABASE_OPEN,
+		DATABASE_UNCHECKED,
 		SEC6_DOCS_URL,
 		breakable,
 		appAddress,
@@ -197,6 +198,7 @@
 	/** An app built here from an uploaded folder has no tag to choose and nothing to pull: Deploy runs the newest upload's image again. */
 	async function deployUpload() {
 		if (!svc || !ctx.idle()) return;
+		if (svc.image_ref === NO_BUILD) return ctx.say("Nothing to deploy: no upload has built yet. Run serverdock up in the app's folder.");
 		const ref = ctx.ref;
 		const ok = await confirmDialog?.ask({
 			title: `Deploy ${ref}?`,
@@ -342,7 +344,7 @@
 	<div class="head">
 		<div>
 			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} instances={svc.instances} />{/if}</PageHeading>
-			{#if svc}<p class="sub">{svc.git ? 'Git build' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
+			{#if svc}<p class="sub">{svc.git ? 'Git build' : builtHere(svc.image_ref) ? 'Built from an upload' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
 		</div>
 		<div class="actions">
 			<button type="button" onclick={() => {
@@ -386,6 +388,8 @@
 		{#if !ctx.loadError}
 		{#if svc.database_open}
 			<div class="banner" data-testid="database-open"><p><StatusIcon name="error" /> <strong>Urgent:</strong> {DATABASE_OPEN}</p></div>
+		{:else if svc.database_unchecked}
+			<div class="banner" data-testid="database-unchecked"><p><StatusIcon name="warn" /> {DATABASE_UNCHECKED}</p></div>
 		{/if}
 		{#if svc.needs_attention === 'site_files_missing'}
 			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> The site’s files are missing. ServerDock tries to publish them again by itself. <button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy the site</button></p></div>

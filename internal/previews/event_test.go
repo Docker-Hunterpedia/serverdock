@@ -219,7 +219,7 @@ func TestPreviewEventForks(t *testing.T) {
 	step(ev{"updated", shaA, 3, true}, "creating - a a") // back to the approved commit
 	step(ev{"closed", shaA, 4, true}, "removing closed a a")
 	g.exec(`UPDATE previews SET state = 'closed', closed_at = 'x', project_id = NULL`)
-	step(ev{"reopened", shaA, 5, true}, "creating - a a") // that commit is approved
+	step(ev{"reopened", shaA, 5, true}, "waiting - a -") // the approval ended with the preview
 	g.exec(`UPDATE previews SET state = 'closed', closed_at = 'x', reason_code = 'closed'`)
 	step(ev{"reopened", shaC, 6, true}, "waiting - c -") // another one is not
 	// The first event says whether it is a fork.

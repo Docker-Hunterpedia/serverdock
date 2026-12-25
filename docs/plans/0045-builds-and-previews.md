@@ -294,6 +294,9 @@ event ──► waiting (fork) ──approve──► creating ──► active 
 
 | Condition for 45-B (security review of 45-S) |
 |---|
+| `settle` queues nothing for a fork's row while `forks = 0` or `enabled = 0`; a row in `creating` says why |
+| An approver or enabler who was deleted (`approved_by`, `enabled_by` NULL) counts as no longer an admin |
+| `settle` asks whether an adoption holds the project before it copies it or its data |
 | `settle` sets `previews.project_id` in the transaction that creates the project, and never adopts an existing project named `…-pr-N` |
 | `BeforeBuild` clears `req.Username` and `req.Token` for a fork, and `[build] secrets` stops a fork's build (they are added after the hook: wrap `req.Config.Use`). Better: the GitHub token is not requested for a fork at all |
 | The login is checked again right before the seed; `settle` writes `auto_deploy = 0` |
@@ -304,7 +307,7 @@ event ──► waiting (fork) ──approve──► creating ──► active 
 It compares row, services and jobs, **in one write transaction**, queues what is missing and sets the state. It can run at any time and any number of times.
 
 0. **`closed`:** nothing. **Settings row gone:** set `removing`, `base_gone`. **`limit`:** nothing, until an event or Rebuild sets `creating`.
-1. **`removing`:** queue a delete for each service that has none queued or running, databases last. When the last service is gone, clear `applied_*`, `read_sha`, `compose_file`, `seeded_at` and `retries`, and set `closed`. **A reopen during `removing`** is only noted in `reason_code`; after the last delete the row becomes `creating` (a fork: `waiting`, unless that commit is approved) instead of `closed`.
+1. **`removing`:** queue a delete for each service that has none queued or running, databases last. When the last service is gone, clear `applied_*`, `read_sha`, `compose_file`, `seeded_at` and `retries`, and set `closed`. **A reopen during `removing`** is only noted in `reason_code`. The last delete also clears `approved_sha`, `approved_by` and `approved_at`: **an approval ends with its preview**. After it the row becomes `creating` (a fork: always `waiting`) instead of `closed`. A fork's preview that is reopened or rebuilt after it was closed waits for an approval too.
 2. **Which commit:** a fork's `approved_sha`, otherwise `head_sha`. None approved: `waiting`, and nothing more happens. A newer commit that waits shows as `waiting` but does not stop the approved one.
 3. **Not applied yet:** count the limits. With a Compose file, queue `preview_read` unless `read_sha` is that commit. Then make or change the project and set `applied_sha` and `applied_at`.
 4. **Databases** that are not live: queue their deploys. Then one `preview_seed` for all chosen databases, if `seeded_at` is empty. If one of them fails, `seeded_at` stays empty.
@@ -312,6 +315,10 @@ It compares row, services and jobs, **in one write transaction**, queues what is
 6. Everything live at that commit: `active`. A step that failed: `failed`, with its reason.
 
 - **What keeps it from looping.** A service with any queued or running job is left alone. A step of this commit that ended after `applied_at` in any way but `interrupted` or `superseded` is not repeated; the newest try counts. A step that ended `superseded` counts as not done. The same holds for the newest `preview_read` of a commit. A delete that failed is tried again at boot, daily or by the button, not from `OnDone`.
+- **Only one read or copy of data runs at a time** for a preview: `settle` waits for its end before it queues another.
+- **With B7, the seed job writes `seeded_at` itself** at its good end, only while `project_id` is still the project it filled. Until then `settle` writes it when it sees the job of the commit it applied succeeded, so a push during the copy would copy twice.
+- **After the base project is deleted**, its previews run until the next daily run or start: no job end leads to them.
+- A service added to the project later does not reach a preview that exists, also not with Rebuild.
 - **Rebuild** clears `applied_sha`, `applied_at` and `retries`, and queues a failed `preview_read` anew. A new commit (for a fork, its approval) sets `retries` to 0.
 - **Every preview job carries the preview's id and the commit in its payload**, also the deploy that follows a build. `OnDone` uses that id, because after the last delete there is no service or project to look up, and `preview_read` never had one.
 - **Called** after an event or a button; from the scheduler's `OnDone` for every preview job; after a queued preview job was cancelled, since `OnDone` never runs for it; once at boot, after the boot pass, **for every row that is not `closed`**; and daily.
@@ -500,7 +507,7 @@ One call, `deploy.BuildRecorded(app A, commit, new app N, next)`: **build this r
 
 - **Memory and settings stay as they are** (1024 MB). New is only `OomScoreAdj` 1000, so that when the server runs out of memory the kernel takes the build and not an app. C5 checks that the `RUN` steps inherit it.
 - The message of an out-of-memory build names the two ways out: a builder server, GitHub Actions.
-- **Caches are kept apart.** Production keeps its volume. Each project's previews get one (2 GB), deleted when previews are removed from it. A fork's build gets a fresh volume and container, both removed at the end. One BuildKit container runs at a time; changing over replaces it. `Sweep`, "Clear build cache" and the disk page cover all of them by label.
+- **Caches are kept apart.** Production keeps its volume. Each project's previews get one (2 GB, or the build cache size of Settings when that is smaller), deleted when previews are removed from it, and at most two of them are kept: the one made first goes. The daily job removes those of projects with no open preview (45-B). A fork's build gets a fresh volume and container, both removed at the end. One BuildKit container runs at a time; changing over replaces it. `Sweep`, "Clear build cache" and the disk page cover all of them by label.
 - **The source of a preview is fetched in a run of its own**, with our constant Dockerfile and the repository as a named context, and exported into a fresh folder of the BuildKit container: at most 1 GB, deleted on every way out and by `Sweep`. The build then uses that folder and gets no token. Railpack uses the same run.
 
 ### A wrong processor at deploy time
@@ -627,7 +634,7 @@ ServerDock is killed with `SIGKILL` against real Docker, and started again. **In
 
 Reason for the growth: five open lines of Phase 2. No new module in `go.mod`. Step G5 writes the measured figures here.
 
-**Disk:** one cache of at most 2 GB per project with previews; the Railpack images, measured in D3 and shown in the form.
+**Disk:** at most two preview caches of 2 GB each at their caps (less with a smaller build cache size), and one fork's while it builds (a fork build that was cancelled or replaced leaves its cache until the next fork build, the daily job or a restart); the Railpack images, measured in D3 and shown in the form.
 
 ## Tracks and the files each owns
 

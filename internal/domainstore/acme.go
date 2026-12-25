@@ -301,7 +301,8 @@ func (s *Store) PauseEligible(ctx context.Context, present map[string]bool) ([]s
 	err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		out = nil
 		rows, err := tx.QueryContext(ctx, `SELECT name, cert_fail_times, cert_error_code, cert_retry_after, cert_obtained_at, acme_le_paused
-			FROM domains WHERE cert_source = 'acme' AND acme_paused = 0 AND kind = 'app' AND via <> 'tunnel'`)
+			FROM domains WHERE cert_source = 'acme' AND acme_paused = 0 AND kind = 'app' AND via <> 'tunnel' AND served_by_id IS NULL
+			AND service_id NOT IN (SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.server_name IS NOT NULL)`)
 		if err != nil {
 			return err
 		}

@@ -132,7 +132,7 @@ test.describe('Backup schedule presets, plan 0020 D5', () => {
 		go();
 		await lists;
 		await expect(page.getByText('Saved. Scheduled backups are off.')).toBeVisible();
-		await page.waitForTimeout(300);
+		await expect(page.getByRole('status').filter({ hasText: 'What you changed while it was saving is not saved yet.' })).toBeVisible();
 		await expect(page.getByLabel('Custom schedule (cron)')).toHaveValue('30 3 * * *');
 	});
 

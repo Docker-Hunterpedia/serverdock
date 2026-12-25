@@ -16,22 +16,21 @@ import (
 // own rules, and the real server then lets anyone in (plan 0042, D).
 
 // checkOpen signs in to the database with a wrong password, after the commit of a deploy that
-// switched its data, of the first one since it was recorded as a database, or of any deploy
-// while services.database_open is set. It sets or clears that column and fails nothing: the
-// data is already in place.
+// switched its data, of any deploy of a recorded database that was never answered, or of any
+// deploy while services.database_open is set. It sets or clears that column and fails nothing:
+// the data is already in place.
 func (rn *run) checkOpen(ctx context.Context) {
 	engine := rn.gate.engine // set for a database of this server only
 	env := wrongPassword(engine, rn.input.Env)
 	if env == nil {
 		return
 	}
-	var flagged, first bool
-	if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT s.database_open, EXISTS(SELECT 1 FROM databases x WHERE x.service_id = s.id
-		AND NOT EXISTS(SELECT 1 FROM deploys d WHERE d.service_id = s.id AND d.id <> ?1 AND unixepoch(d.committed_at) >= unixepoch(x.created_at)))
-		FROM services s WHERE s.id = ?2`, rn.deploy, rn.svc.id).Scan(&flagged, &first); err != nil {
+	var flagged, unchecked bool
+	if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT s.database_open, EXISTS(SELECT 1 FROM databases x WHERE x.service_id = s.id AND x.open_unchecked)
+		FROM services s WHERE s.id = ?`, rn.svc.id).Scan(&flagged, &unchecked); err != nil {
 		return
 	}
-	if rn.snap.Switch == nil && !flagged && !first {
+	if rn.snap.Switch == nil && !flagged && !unchecked {
 		return
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -40,13 +39,17 @@ func (rn *run) checkOpen(ctx context.Context) {
 	switch {
 	case err != nil:
 		rn.warn("whether the database refuses a wrong password could not be checked")
+		// Other data was put in place and nobody knows: it is tried again until answered.
+		rn.soft("that the database still has to be checked", func(ctx context.Context, tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE databases SET open_unchecked = 1 WHERE service_id = ?`, rn.svc.id)
+			return err
+		})
 	default:
 		if res.OK {
 			rn.r.cfg.Log.Warn("a database accepts a wrong password over the network", "service", rn.svc.id)
 		}
 		rn.soft("the service's database_open flag", func(ctx context.Context, tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE services SET database_open = ? WHERE id = ?`, res.OK, rn.svc.id)
-			return err
+			return answered(ctx, tx, rn.svc.id, res.OK)
 		})
 		// Such a database is never reachable from outside (plan 0043).
 		if routes, ok := rn.r.cfg.Routes.(interface{ DatabasesChanged(context.Context) }); ok && res.OK {
@@ -75,6 +78,18 @@ func wrongPassword(engine string, vars []policy.EnvVar) []string {
 	return env
 }
 
+// answered records what a wrong password got.
+func answered(ctx context.Context, tx *sql.Tx, service int64, open bool) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE databases SET open_unchecked = 0 WHERE service_id = ?`, service); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE services SET database_open = ? WHERE id = ?`, open, service)
+	return err
+}
+
+// ErrNoPasswordToTry: the settings have no password, so no wrong one can be made.
+var ErrNoPasswordToTry = errors.New("this database has no password to try")
+
 // ErrDatabaseNotRunning: there is no live container to sign in to.
 var ErrDatabaseNotRunning = errors.New("the database is not running")
 
@@ -101,7 +116,7 @@ func (r *Runner) DatabaseOpen(ctx context.Context, service int64) (bool, error) 
 	}
 	wrong := wrongPassword(engine, vars)
 	if wrong == nil {
-		return false, errors.New("this database has no password to try")
+		return false, ErrNoPasswordToTry
 	}
 	containers, err := r.liveVersion(ctx, service, deploy)
 	if err != nil {
@@ -118,7 +133,6 @@ func (r *Runner) DatabaseOpen(ctx context.Context, service int64) (bool, error) 
 		return false, err
 	}
 	return res.OK, r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE services SET database_open = ? WHERE id = ?`, res.OK, service)
-		return err
+		return answered(ctx, tx, service, res.OK)
 	})
 }
