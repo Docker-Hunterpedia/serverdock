@@ -20,7 +20,7 @@
 **Consequences.**
 
 - Known values and their usual encodings are removed. **An app can still print something ServerDock cannot recognise:** its own generated passwords, a secret shorter than 8 bytes inside a file or a URL, another encoding, personal data. Switch this on only for projects whose logs the AI company may read. The dialog and the docs promise no more than this.
-- One token may read logs and ask for changes. Its requests carry a mark for the person who decides, and it cannot ask to delete a service or to deploy an image it names (`Propose`).
+- One token may read logs and ask for changes. Its requests carry a mark for the person who decides, and it cannot ask to delete a service, to deploy an image it names or to build a commit it names, which can be a fork's (`Propose`). The mark is kept with the request. A client that is given a second token is not seen to be the same one: the dialog and the guide say not to.
 - A kept deploy log made from a full tail begins at its second line.
 - A line of output is data from strangers. The answer says so; what the client then does on its own computer is out of our hands.
 - An enrolled server needs an agent with `logs/1` to read about a past time.

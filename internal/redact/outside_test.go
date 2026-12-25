@@ -43,11 +43,11 @@ func TestForOutsideHidesPartsAndEncodings(t *testing.T) {
 }
 
 func TestForOutsideHidesTokensAndTheRestOfAValueOfSeveralLines(t *testing.T) {
-	rd, ok := ForOutside([]string{"Authorization: Bearer Bear3r-Value-1234", "https://h.example/x?api_key=Qu3ry-Value-5678&n=1", "correct\r\nhorse\r\nbattery", "host=db user=app password=Pgs3cret-word99", "https://Gh0-Token-abcdef12@git.example/r", "hook-https-example-T000", "T000/B000/zzYYxx11"}, nil)
+	rd, ok := ForOutside([]string{"Authorization: Bearer Bear3r-Value-1234", "https://h.example/x?api_key=Qu3ry-Value-5678&n=1", "correct\r\nhorse\r\nbattery", "host=db user=app password=Pgs3cret-word99", "https://Gh0-Token-abcdef12@git.example/r", "hook-https-example-T000", "T000/B000/zzYYxx11"}, []string{"//registry.example/:_authToken=Npm-Token-abc123\n//registry.example/:_password=TnBtLXBhc3M0\n"})
 	if !ok {
 		t.Fatal("refused")
 	}
-	for _, h := range []string{"Bear3r-Value-1234", "Qu3ry-Value-5678", "horse\nbattery", "Pgs3cret-word99", "Gh0-Token-abcdef12",
+	for _, h := range []string{"Bear3r-Value-1234", "Qu3ry-Value-5678", "horse\nbattery", "Pgs3cret-word99", "Gh0-Token-abcdef12", "Npm-Token-abc123", "TnBtLXBhc3M0",
 		"hook-https-example-T000/B000/zzYYxx11"} /* two values that overlap */ {
 		want := "say " + Placeholder + strings.Repeat("\n"+Placeholder, strings.Count(h, "\n")) + " now"
 		if got := rd.String("say " + h + " now"); got != want {

@@ -234,7 +234,7 @@
 						<p><strong>What leaves this server.</strong> The AI client gets lines from the output of the apps in the projects you choose, their deploy logs and their request logs. It usually sends them to its AI provider, such as Anthropic or OpenAI. ServerDock cannot take them back or see what happens to them there.</p>
 						<p><strong>Removed first:</strong> the values you marked as secret in these projects and their usual encodings, common forms of passwords, keys, tokens and cookies, e-mail addresses and IP addresses.</p>
 						<p><strong>Not removed:</strong> names, orders, messages and anything else your apps write. An app can also print a secret in a way ServerDock cannot recognise.</p>
-						<p>Switch this on only for projects whose logs the AI company may read. If your apps log personal data, check whether you may share it.</p>
+						<p>Switch this on only for projects whose logs the AI company may read. If your apps log personal data, check whether you may share it. Do not give the same client a second token that may ask for changes: its requests would not be marked.</p>
 					</div>
 					<div>
 						<label class="radio"><input type="checkbox" id="token-logs-understood" bind:checked={understood} aria-invalid={tokenErrors.understood ? 'true' : undefined} aria-describedby={tokenErrors.understood ? 'logs-sent token-logs-understood-error' : 'logs-sent'} /> I understand what is sent</label>

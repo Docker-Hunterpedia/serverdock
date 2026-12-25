@@ -49,6 +49,8 @@ CREATE TABLE token_log_projects (
 	PRIMARY KEY (token_id, project_id)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX token_log_projects_project ON token_log_projects(project_id);
+-- 1: the token that asked could read logs. Kept with the request, because its row goes.
+ALTER TABLE change_requests ADD COLUMN reads_logs INTEGER NOT NULL DEFAULT 0 CHECK (reads_logs IN (0, 1));
 
 -- The panel's push identity (VAPID), made at the first subscription. AAD "push_keys/1/private_enc".
 CREATE TABLE push_keys (

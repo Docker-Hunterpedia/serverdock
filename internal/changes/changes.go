@@ -109,16 +109,17 @@ type request struct {
 	created, expires                             int64
 	decided, job                                 sql.NullInt64
 	result                                       string
+	readsLogs                                    bool // as the asking token was when it asked
 }
 
-const cols = `id, token_id, token_name, action, target, service_id, risk, input_json, reason, state, created_at, expires_at, decided_at, job_id, result`
+const cols = `id, token_id, token_name, action, target, service_id, risk, input_json, reason, state, created_at, expires_at, decided_at, job_id, result, reads_logs`
 
 type scanner interface{ Scan(...any) error }
 
 // scan reads a row. A pending request past its hour is expired, whether or not it was written.
 func (s *Service) scan(row scanner) (request, error) {
 	var r request
-	err := row.Scan(&r.id, &r.token, &r.tokenName, &r.action, &r.target, &r.service, &r.risk, &r.input, &r.note, &r.state, &r.created, &r.expires, &r.decided, &r.job, &r.result)
+	err := row.Scan(&r.id, &r.token, &r.tokenName, &r.action, &r.target, &r.service, &r.risk, &r.input, &r.note, &r.state, &r.created, &r.expires, &r.decided, &r.job, &r.result, &r.readsLogs)
 	if r.state == Pending && s.Now().Unix() >= r.expires {
 		r.state = Expired
 	}
@@ -198,25 +199,27 @@ func member(action string, input json.RawMessage) error {
 }
 
 // fromLogs refuses what a token that reads logs may not ask for. Log text is written by
-// strangers and can steer such a client: it gets to name no image to run and nothing to
-// delete (plan 0047).
+// strangers and can steer such a client: it gets to name no image to run, no commit to build
+// (it can be a fork's) and nothing to delete (plan 0047). The branch's newest commit may be
+// asked for.
 func fromLogs(action string, input json.RawMessage) error {
 	var in struct {
 		ImageRef *string `json:"image_ref"`
+		Commit   string  `json:"commit"`
 	}
 	switch action {
 	case "services.delete":
-	case "services.deploy":
+	case "services.deploy", "builds.start":
 		if err := json.Unmarshal(input, &in); err != nil {
 			return err
 		}
-		if in.ImageRef == nil {
+		if in.ImageRef == nil && in.Commit == "" {
 			return nil
 		}
 	default:
 		return nil
 	}
-	return &actions.DeniedError{Reason: "a token that reads logs cannot ask to delete a service or to deploy another image; a person does that in the panel"}
+	return &actions.DeniedError{Reason: "a token that reads logs cannot ask to delete a service, to deploy another image or to build a commit it names; a person does that in the panel"}
 }
 
 // ProposeIn is the input of the MCP tool propose_change.
@@ -322,8 +325,8 @@ func (s *Service) Propose(ctx context.Context, token int64, in ProposeIn) (Propo
 		if mine >= maxPerOwner || all >= maxPending {
 			return actions.Conflict("too many requests are waiting for a decision (at most %d of one person, %d in all); wait until some are decided", maxPerOwner, maxPending)
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO change_requests(token_id, token_name, action, target, service_id, risk, input_json, reason, state, created_at, expires_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`, token, a.name, in.Action, c.Target, service, c.Info.Risk.String(), string(c.Input), reason, now.Unix(), expires)
+		res, err := tx.ExecContext(ctx, `INSERT INTO change_requests(token_id, token_name, action, target, service_id, risk, input_json, reason, state, created_at, expires_at, reads_logs)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`, token, a.name, in.Action, c.Target, service, c.Info.Risk.String(), string(c.Input), reason, now.Unix(), expires, a.logs)
 		if err != nil {
 			return err
 		}

@@ -115,9 +115,9 @@ func (s *Service) list(ctx context.Context, actor actions.Actor, brief bool) (Li
 	rows.Close()
 	for _, r := range append(rs, old...) {
 		o := RequestOut{ID: r.id, Token: r.tokenName, Action: r.action, Target: r.target, Risk: r.risk, Input: r.input, Reason: r.note, State: r.state,
-			CreatedAt: unixText(r.created), ExpiresAt: unixText(r.expires), Job: r.job.Int64, Result: r.result}
+			CreatedAt: unixText(r.created), ExpiresAt: unixText(r.expires), Job: r.job.Int64, Result: r.result, ReadsLogs: r.readsLogs}
 		if r.token.Valid {
-			if o.Owner, o.OwnerRole, o.ReadsLogs, err = s.owner(ctx, r.token.Int64); err != nil {
+			if o.Owner, o.OwnerRole, err = s.owner(ctx, r.token.Int64); err != nil {
 				return out, err
 			}
 		}
@@ -147,18 +147,18 @@ func (s *Service) list(ctx context.Context, actor actions.Actor, brief bool) (Li
 	return out, nil
 }
 
-// owner is who a token belongs to, what he is, and whether the token may read logs.
-func (s *Service) owner(ctx context.Context, token int64) (name, role string, logs bool, err error) {
+// owner is who a token belongs to, and what he is.
+func (s *Service) owner(ctx context.Context, token int64) (name, role string, err error) {
 	var scope string
-	err = s.DB.R.QueryRowContext(ctx, `SELECT COALESCE(u.removed_name, u.username) || CASE WHEN u.removed_at IS NULL THEN '' ELSE ' (removed)' END, u.scope, t.can_read_logs
-		FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.id = ?`, token).Scan(&name, &scope, &logs)
+	err = s.DB.R.QueryRowContext(ctx, `SELECT COALESCE(u.removed_name, u.username) || CASE WHEN u.removed_at IS NULL THEN '' ELSE ' (removed)' END, u.scope
+		FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.id = ?`, token).Scan(&name, &scope)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return "", "", false, nil
+		return "", "", nil
 	case err != nil:
-		return "", "", false, err
+		return "", "", err
 	}
-	return name, auth.RoleName(auth.RoleOf(scope)), logs, nil
+	return name, auth.RoleName(auth.RoleOf(scope)), nil
 }
 
 // Register adds the actions a person decides with. Asking is no action: it is a tool of the MCP

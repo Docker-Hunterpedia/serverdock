@@ -467,8 +467,11 @@ func TestAINoteSaysWhyThereAreNoLines(t *testing.T) {
 // An ID that was not looked for to the end is not said to be unknown.
 func TestAITraceOutOfTimeDoesNotSayNotFound(t *testing.T) {
 	r := newReqRig(t)
-	r.live.ProjectSecrets = func(context.Context, string) (*redact.Redactor, error) { return redact.New(logSecret), nil }
 	r.live.aiReadFor = time.Nanosecond
+	r.live.ProjectSecrets = func(context.Context, string) (*redact.Redactor, error) {
+		t.Error("a redactor was made when the time was already up")
+		return nil, ErrSecretsUnavailable
+	}
 	out, err := r.live.AITrace(context.Background(), []string{"p"}, strings.Repeat("9", 32))
 	if err != nil || len(out.Lines) != 0 || !strings.Contains(all(out), "The request log of p/web was not read to the end.") {
 		t.Errorf("%q %v", all(out), err)

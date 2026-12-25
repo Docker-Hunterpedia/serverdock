@@ -771,6 +771,13 @@ func (l *LiveLogs) AITrace(ctx context.Context, projects []string, id string) (A
 		if len(refs) == 0 {
 			continue
 		}
+		// No redactor is made for a log that there is no time to read.
+		if rctx.Err() != nil {
+			for _, ref := range refs {
+				unread(ref)
+			}
+			continue
+		}
 		rd, err := l.aiRedactor(ctx, project)
 		if err != nil {
 			out.note("The request logs of %s were not read. %s", project, noSecretsNote(err))

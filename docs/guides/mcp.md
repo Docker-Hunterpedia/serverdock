@@ -64,4 +64,4 @@ Good to know:
 - Revoking the token, or a token that expired, ends its waiting requests.
 - A branch's newest commit is what it is when the build starts. A commit that the client names is not checked against the branch before you approve.
 - Requests, approvals and what ran are all in the audit log.
-- A token may both read logs and ask. Its requests say **This client reads logs, which strangers can write to**, and it can't ask to delete a service or to deploy an image it names. Read such a request with more care: a line in a log may have steered it.
+- A token may both read logs and ask. Its requests say **This client reads logs, which strangers can write to**, and it can't ask to delete a service, to deploy an image it names or to build a commit it names (the newest commit of the branch can be asked for). Read such a request with more care: a line in a log may have steered it. Do not give the same client a second token that may ask for changes: its requests would not be marked.

@@ -340,6 +340,7 @@ ServerDock's own service cannot give a shell, and must not: `NoNewPrivileges`, `
   > If your apps log personal data, check whether you may share it.
 
 - **One token may read logs and propose changes.** Then the request carries the mark **"This client reads logs, which strangers can write to"**, in the list and in the review, and such a token cannot ask for `services.delete` or for an `image_ref` in `services.deploy`. The check stands in `Propose`, beside `askable`.
+- **Added by security's review of D3:** such a token cannot ask for `builds.start` with a `commit` either (it can be a fork's); the branch's newest commit stays allowed.
 
 ### The tools
 

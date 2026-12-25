@@ -25,6 +25,7 @@ const (
 	maxEncoded = 4 << 10 // a longer value is not encoded
 	maxDerived = 8 << 20 // bytes of derived forms; more is refused, not left out
 	maxJSON    = 1 << 20
+	maxBreaks  = 64
 )
 
 var (
@@ -43,9 +44,10 @@ var (
 		return regexp.MustCompile(`(?i)\bbearer[ \t]+([A-Za-z0-9._~+/=-]+)`)
 	})
 	// "password=..." inside a line of settings (a database's "host=db user=app password=..."),
+	// "_authToken=" and "_password=" of an .npmrc,
 	// and a token in the place of the user name of a web address.
 	setting = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?i)\b(?:password|passwd|pwd)=(?:'([^']*)'|"([^"]*)"|([^\s;&"']+))`)
+		return regexp.MustCompile(`(?i)(?:\b(?:password|passwd|pwd)|_authToken|_password)=(?:'([^']*)'|"([^"]*)"|([^\s;&"']+))`)
 	})
 	tokenAsUser = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?i)\bhttps?://([^/\s:@"']+)@`)
@@ -88,13 +90,14 @@ func ForOutside(values, files []string) (*Redactor, bool) {
 	}
 	forms := slices.AppendSeq(ForSecrets(all...).values, maps.Keys(derived))
 	// A read can begin inside a value of several lines: what follows each of its line breaks
-	// is looked for too. Not of a long one, whose endings together would be many times its size.
-	for _, v := range values {
+	// is looked for too. Not of a long one, whose endings together would be many times its size,
+	// and after no more than maxBreaks of them: endings that begin alike make a search slow.
+	for _, v := range slices.Compact(slices.Sorted(slices.Values(values))) {
 		if len(v) > maxEncoded {
 			continue
 		}
 		v = strings.ReplaceAll(v, "\r\n", "\n")
-		for i := strings.IndexByte(v, '\n'); i >= 0; i = strings.IndexByte(v, '\n') {
+		for i, n := strings.IndexByte(v, '\n'), 0; i >= 0 && n < maxBreaks; i, n = strings.IndexByte(v, '\n'), n+1 {
 			if v = v[i+1:]; derivable(v) {
 				forms = append(forms, v)
 			}
