@@ -8,6 +8,7 @@ package adopt
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -36,11 +37,18 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
-const (
-	runInstance = "44d10000000000000000000000000000"
-	runProject  = "sd-44d-k"
-	runData     = runProject + "-data"
-)
+const runInstance = "44d10000000000000000000000000000"
+
+// Random names, so that two runs on one Docker do not meet. The processes that are killed
+// get the same ones through the environment.
+var runProject, runData = func() (string, string) {
+	p := os.Getenv("SD_ADOPT_PROJECT")
+	if p == "" {
+		p = "sd-44d-k-" + strings.ToLower(rand.Text()[:8])
+		_ = os.Setenv("SD_ADOPT_PROJECT", p)
+	}
+	return p, p + "-data"
+}()
 
 // proxy stands between the agent and Docker, and writes down what was asked.
 type proxy struct {

@@ -163,7 +163,7 @@ func (x *Runner) closeGone(ctx context.Context, project string) (bool, error) {
 }
 
 // goneOpen says of a row of adoptions that its "not fully back" alert is open.
-const goneOpen = `EXISTS (SELECT 1 FROM alerts WHERE key = '`+alerts.KindAdoption+`:' || adoptions.id || ':gone' AND resolved_at IS NULL)`
+const goneOpen = `EXISTS (SELECT 1 FROM alerts WHERE key = '` + alerts.KindAdoption + `:' || adoptions.id || ':gone' AND resolved_at IS NULL)`
 
 func (x *Runner) close(ctx context.Context, in CloseIn) error {
 	id, job, state, _, _, err := x.open(ctx, in.Project)

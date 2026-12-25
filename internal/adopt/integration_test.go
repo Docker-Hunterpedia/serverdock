@@ -8,6 +8,7 @@ package adopt
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -75,6 +76,10 @@ func localAgent(t *testing.T) *agentops.Client {
 
 const marker = "M4rker-value-0042"
 
+// itName starts the name of everything the tests here make: random, so that two runs on one
+// Docker do not meet.
+var itName = "sd-44d-it-" + strings.ToLower(rand.Text()[:8])
+
 func TestIntegrationAdoptPlan(t *testing.T) {
 	image := os.Getenv("SD_TEST_APP_IMAGE")
 	if image == "" {
@@ -91,7 +96,7 @@ func TestIntegrationAdoptPlan(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "app.conf"), []byte("a=1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	const project = "sd-44d-it"
+	project := itName
 	compose := filepath.Join(dir, "compose.yaml")
 	if err := os.WriteFile(compose, []byte(`services:
   web:
@@ -168,11 +173,11 @@ volumes: {data: {}}
 	if err := os.WriteFile(filepath.Join(build, "Dockerfile"), []byte("FROM "+image+"\nLABEL sd.built=here\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	docker(t, "build", "-q", "-t", "sd-44d-it-built", build)
-	t.Cleanup(func() { docker(t, "rmi", "-f", "sd-44d-it-built") })
-	docker(t, "run", "-d", "--name", "sd-44d-it-local", "sd-44d-it-built", "sleep", "1000")
-	t.Cleanup(func() { docker(t, "rm", "-f", "-v", "sd-44d-it-local") })
-	out = g.plan(PlanIn{Containers: []string{docker(t, "inspect", "-f", "{{.Id}}", "sd-44d-it-local")}, Project: "built", Names: nil})
+	docker(t, "build", "-q", "-t", itName+"-built", build)
+	t.Cleanup(func() { docker(t, "rmi", "-f", itName+"-built") })
+	docker(t, "run", "-d", "--name", itName+"-local", itName+"-built", "sleep", "1000")
+	t.Cleanup(func() { docker(t, "rm", "-f", "-v", itName+"-local") })
+	out = g.plan(PlanIn{Containers: []string{docker(t, "inspect", "-f", "{{.Id}}", itName+"-local")}, Project: "built", Names: nil})
 	if out.Ready || !strings.Contains(reasons(out), "Its registry did not give this image") {
 		t.Fatalf("%s", reasons(out))
 	}
@@ -194,9 +199,9 @@ func TestIntegrationAdoptRead(t *testing.T) {
 		}
 		return agentops.AdoptRef{ID: docker(t, "inspect", "-f", "{{.Id}}", name), Created: created.Unix()}
 	}
-	plain := run("sd-44d-it-plain")
-	odd := run("sd-44d-it-odd", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--hostname", "box", "--log-opt", "max-size=1m")
-	bad := run("sd-44d-it-bad", "--privileged", "--pid", "host", "--tmpfs", "/run", "--add-host", "x:127.0.0.1", "--ulimit", "nofile=100", "--network", "none",
+	plain := run(itName + "-plain")
+	odd := run(itName+"-odd", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--hostname", "box", "--log-opt", "max-size=1m")
+	bad := run(itName+"-bad", "--privileged", "--pid", "host", "--tmpfs", "/run", "--add-host", "x:127.0.0.1", "--ulimit", "nofile=100", "--network", "none",
 		"--security-opt", "systempaths=unconfined", "-v", "/etc:/host-etc:ro", "-v", "/var/run/docker.sock:/var/run/docker.sock")
 	got, err := localAgent(t).AdoptRead(context.Background(), []agentops.AdoptRef{plain, odd, bad})
 	if err != nil {
