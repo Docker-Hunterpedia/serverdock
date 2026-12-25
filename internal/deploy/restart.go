@@ -67,7 +67,7 @@ func (d *svcDeps) restart(ctx context.Context, c actions.Call, in ServiceRefIn) 
 	if err := refuseStatic(ctx, d.DB.R, r.id); err != nil {
 		return RestartOut{}, err
 	}
-	if err := RestoreRefusal(ctx, d.DB.R, r.id, c.Actor); err != nil {
+	if err := mayRun(ctx, d.DB.R, d.Hooks, r.id, 0, &c.Actor); err != nil {
 		return RestartOut{}, err
 	}
 	if !r.activeDeploy.Valid {

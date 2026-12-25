@@ -488,7 +488,7 @@ func (d *svcDeps) cronRun(ctx context.Context, c actions.Call, in CronRefIn) (Cr
 	if d.Cron == nil {
 		return CronOut{}, actions.Unavailable("scheduled jobs are not available on this server")
 	}
-	if err := RestoreRefusal(ctx, d.DB.R, r.id, c.Actor); err != nil {
+	if err := mayRun(ctx, d.DB.R, d.Hooks, r.id, 0, &c.Actor); err != nil {
 		return CronOut{}, err
 	}
 	if !r.activeDeploy.Valid {

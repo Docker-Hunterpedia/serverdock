@@ -39,10 +39,19 @@ func mayRun(ctx context.Context, q jobs.RowQuerier, h *DataHooks, service, job i
 			return err
 		}
 	}
-	if h == nil || h.MayRun == nil {
-		return nil
+	if h != nil && h.MayRun != nil {
+		return h.MayRun(ctx, q, service, job)
 	}
-	return h.MayRun(ctx, q, service, job)
+	// Without the rule nothing can say which of a move's apps may run: an app that any move
+	// names does not.
+	var moved bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves WHERE from_service_id = ?1 OR to_service_id = ?1)`, service).Scan(&moved); err != nil {
+		return err
+	}
+	if moved {
+		return actions.Conflict("this app was part of a move, which this ServerDock cannot judge")
+	}
+	return nil
 }
 
 // mayRunUnattended also refuses an app that a restore holds (services.restore_hold).

@@ -30,12 +30,15 @@ func mayRunMove(ctx context.Context, q jobs.RowQuerier, service, job int64) erro
 	// One query, the first row that refuses. job 0 is never a move's job.
 	err := q.QueryRowContext(ctx, `SELECT CASE WHEN m.from_service_id = ?1 THEN
 			CASE WHEN m.state = 'switched' THEN 'moved' ELSE 'moving' END ELSE
-			CASE WHEN m.state = 'returned' THEN 'returned' ELSE 'arriving' END END
+			CASE m.state WHEN 'returned' THEN 'returned' WHEN 'failed' THEN 'left' ELSE 'arriving' END END
 		FROM app_moves m WHERE
 		(m.from_service_id = ?1 AND (m.state = 'switched' OR m.mode = 'move' AND (
 			m.state = 'returning' AND (?2 = 0 OR m.job_id IS NOT ?2) OR
 			m.state = 'running' AND m.stopped_at IS NOT NULL))) OR
 		(m.to_service_id = ?1 AND (m.state IN ('returning', 'returned') OR
+			-- A failed move's new app is deleted; a restore may have failed it with the only
+			-- current data, so that one stays usable.
+			m.state = 'failed' AND m.reason_code IS NOT 'restored' OR
 			m.state IN ('preparing', 'running') AND (?2 = 0 OR m.job_id IS NOT ?2 AND NOT EXISTS
 				(SELECT 1 FROM jobs j WHERE j.id = ?2 AND j.kind = 'build' AND j.lock_key = 'service:' || ?1))))
 		LIMIT 1`, service, job).Scan(&reason)
@@ -50,6 +53,7 @@ func mayRunMove(ctx context.Context, q jobs.RowQuerier, service, job int64) erro
 		"moving":   "this app is being moved, and waits",
 		"returned": "this app was given back to the one it was moved from",
 		"arriving": "this app is being moved here, and only the move may start it",
+		"left":     "this app is what a move that failed left behind: delete it",
 	}[reason])
 }
 
