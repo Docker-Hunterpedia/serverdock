@@ -70,10 +70,17 @@ func TestRestoreClosesClaimedTemplateApps(t *testing.T) {
 	st.Close()
 	restoreInto(t, dir, filepath.Join(dir, StateDir, c.Name), time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC))
 	var got string
-	if err := reopen(t, dir).R.QueryRow(`SELECT group_concat(p.name) FROM services s JOIN projects p ON p.id = s.project_id WHERE s.maintenance = 1`).Scan(&got); err != nil {
+	after := reopen(t, dir)
+	if err := after.R.QueryRow(`SELECT group_concat(p.name) FROM services s JOIN projects p ON p.id = s.project_id WHERE s.maintenance = 1`).Scan(&got); err != nil {
 		t.Fatal(err)
 	}
 	if got != "public" {
 		t.Errorf("in maintenance: %q", got)
+	}
+	if err := after.R.QueryRow(`SELECT group_concat(p.name || ':' || ifnull(c.account, '-')) FROM (SELECT * FROM compose_stacks ORDER BY project_id) c JOIN projects p ON p.id = c.project_id`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "public:unclaimed,behind:claimed,generated:-" {
+		t.Errorf("accounts: %q", got)
 	}
 }

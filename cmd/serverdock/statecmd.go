@@ -173,7 +173,7 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 		fmt.Fprintln(stdout, "Cloudflare changes are on hold: if the old machine still runs, both would change the same DNS records. ServerDock changes nothing at Cloudflare until an administrator confirms in Settings > DNS that this machine replaces the old one.")
 	}
 	if n := res.Ended.Maintenance; n > 0 {
-		fmt.Fprintf(stdout, "Apps from templates put into maintenance: %d. The archive has no volumes, so such an app can start empty, with its first account open to whoever comes first. Deploy it, check it behind a site login, and then end maintenance on its page.\n", n)
+		fmt.Fprintf(stdout, "Apps from templates put into maintenance: %d. The archive has no volumes, so such an app can start empty, with its first account open to whoever comes first. For each: add a site login, deploy, end maintenance, make or check your account, claim it on the project's page, and only then remove the login.\n", n)
 	}
 	// Open the restored database the way a start would (migrations with their backup),
 	// then record the restore in its audit log.

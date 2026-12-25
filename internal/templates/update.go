@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -174,7 +175,6 @@ type updatePlan struct {
 	out  UpdateCheckOut
 }
 
-// plan is the check of an update: the file, the values it is given and what it would do.
 // missing compares the project with what the template installs. A service the person
 // removed on purpose reads the same, so the words only say what is not there.
 func missing(t *Template, project string, out StatusOut) []string {
@@ -226,6 +226,14 @@ func (d Deps) services(ctx context.Context, project string) ([]ServiceState, err
 	return out, rows.Err()
 }
 
+// older is true when version a is a lower number than b.
+func older(a, b string) bool {
+	x, errA := strconv.Atoi(a)
+	y, errB := strconv.Atoi(b)
+	return errA == nil && errB == nil && x < y
+}
+
+// plan is the check of an update: the file, the values it is given and what it would do.
 func (d Deps) plan(ctx context.Context, c actions.Call, in UpdateIn) (updatePlan, error) {
 	var p updatePlan
 	if d.DB == nil || d.Box == nil {
@@ -271,6 +279,9 @@ func (d Deps) plan(ctx context.Context, c actions.Call, in UpdateIn) (updatePlan
 	}
 	if check.OK {
 		p.out.Refused, err = d.databaseRefusal(ctx, t, in, check)
+	}
+	if older(status.Available, status.Installed) {
+		p.out.Refused = "this ServerDock has version " + status.Available + " of the template and the project is at " + status.Installed + ": an update never goes back"
 	}
 	return p, err
 }
@@ -514,6 +525,9 @@ func (d Deps) update(ctx context.Context, c actions.Call, in UpdateIn) (UpdateOu
 		return UpdateOut{}, err
 	}
 	out := UpdateOut{Project: in.Project, Services: res.Services, Notice: res.Notice + missed}
+	// Asked before the loop below, which writes into the same list.
+	applied := slices.ContainsFunc(res.Services, func(x compose.DeployedService) bool { return x.Job != 0 })
+	rebuilt := false
 	// A tag that was built again changes no setting, so Apply queued nothing for it.
 	for _, ref := range p.out.NewImages {
 		name := strings.TrimPrefix(ref, in.Project+"/")
@@ -527,13 +541,16 @@ func (d Deps) update(ctx context.Context, c actions.Call, in UpdateIn) (UpdateOu
 		} else if res, err := d.call(deploy.WithPins(ctx, p.t.pins(in.Project)...), c, "services.deploy", map[string]any{"service": ref}); err != nil {
 			one.Note = "has another tested build of its image, and its deploy was not queued: " + userText(err)
 		} else if q, ok := res.(deploy.DeployOut); ok {
-			one.Job = q.Job
+			one.Job, rebuilt = q.Job, true
 		}
 		if i >= 0 {
 			out.Services[i] = one
 		} else {
 			out.Services = append(out.Services, one)
 		}
+	}
+	if rebuilt && !applied {
+		out.Notice = "Another tested build of an image is being deployed." + missed
 	}
 	return out, nil
 }

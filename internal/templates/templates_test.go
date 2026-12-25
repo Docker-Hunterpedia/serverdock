@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1102,6 +1103,9 @@ func TestAnUpdateDeploysARebuiltImage(t *testing.T) {
 			job = s.Job
 		}
 	}
+	if !strings.Contains(out.Notice, "Another tested build") {
+		t.Errorf("notice: %s", out.Notice)
+	}
 	var pin string
 	if err := g.st.R.QueryRow(`SELECT json_extract(snapshot_json, '$.pin_digest') FROM deploys WHERE job_id = ?`, job).Scan(&pin); err != nil || pin != rebuilt {
 		t.Errorf("%q %v %+v", pin, err, out)
@@ -1154,6 +1158,11 @@ func TestAnUpdateKilledAtEveryStepCanBeRepeated(t *testing.T) {
 		var image string
 		if err := g.st.R.QueryRow(`SELECT image_ref FROM services WHERE name = 'umami'`).Scan(&image); err != nil || !strings.HasSuffix(image, ":3.5.1") {
 			t.Errorf("killed at %d: %s %v", kill, image, err)
+		}
+		var newest, pin string
+		if err := g.st.R.QueryRow(`SELECT json_extract(x.snapshot_json, '$.image_ref'), ifnull(json_extract(x.snapshot_json, '$.pin_digest'), '') FROM deploys x
+			JOIN services s ON s.id = x.service_id WHERE s.name = 'umami' ORDER BY x.number DESC LIMIT 1`).Scan(&newest, &pin); err != nil || !strings.HasSuffix(newest, ":3.5.1") || pin == "" {
+			t.Errorf("killed at %d: the newest deploy: %s %q %v", kill, newest, pin, err)
 		}
 		if after := g.secrets("stats/umami"); !maps.Equal(after, before) {
 			t.Errorf("killed at %d: the passwords changed", kill)
@@ -1246,6 +1255,19 @@ func TestUpdateDetails(t *testing.T) {
 			t.Errorf("%q", got.Refused)
 		}
 	})
+	t.Run("a database image changed by hand", func(t *testing.T) {
+		g := old(t)
+		g.files.FS = newer(t)
+		g.exec(`UPDATE services SET image_ref = 'postgres:17.5-alpine' WHERE name = 'db'`)
+		g.exec(`UPDATE databases SET engine_version = '17'`)
+		// Unanswered it is a conflict, not the file's; answered "file" it moves the major version.
+		got := check(g)
+		if got.Refused != "" {
+			t.Errorf("unanswered: %q", got.Refused)
+		}
+		file := []compose.Choice{{Service: "db", Setting: "image", Use: compose.UseFile}}
+		g.refused("templates.update", m{"project": "stats", "digest": got.Digest, "choices": file}, "major version")
+	})
 	t.Run("an image the person keeps", func(t *testing.T) {
 		g := old(t)
 		g.exec(`UPDATE services SET image_ref = 'ghcr.io/umami-software/umami:3.3.0' WHERE name = 'umami'`)
@@ -1325,6 +1347,21 @@ func TestCatalogRefusals(t *testing.T) {
 		if _, err := Catalog(edited(t, change)); err == nil {
 			t.Error(name + " was taken")
 		}
+	}
+	// Systems and code: a variable that is "true" in the file passes every other check, so
+	// only the account's kind refuses it.
+	open := func(more ...[3]string) error {
+		_, err := Catalog(edited(t, append([][3]string{{"listmonk/compose.yaml", "LISTMONK_db__host:", "SIGNUPS: \"true\"\n      LISTMONK_db__host:"}}, more...)...))
+		return err
+	}
+	if err := open(); err != nil {
+		t.Fatal(err)
+	}
+	if err := open([3]string{"listmonk/template.toml", "[[database]]", "[[first_account.then]]\neffect = \"close_signup\"\nservice = \"listmonk\"\nvariable = \"SIGNUPS\"\n\n[[database]]"}); err == nil {
+		t.Error("an effect for a generated password was taken")
+	}
+	if _, err := Catalog(edited(t, [3]string{"uptime-kuma/template.toml", "[test]", "[unused]"})); err == nil {
+		t.Error("a template without test.from was taken")
 	}
 }
 
@@ -1508,6 +1545,10 @@ func TestOtherVolumesOfAClaimedApp(t *testing.T) {
 		t.Fatal("behind the login:", err, g.account("up"))
 	}
 	g.must("templates.claimed", m{"project": "up"})
+	// One more volume, as a template update adds it, takes nothing away.
+	if err := guard(append(slices.Clone(same), m{"kind": "volume", "name": "more", "target": "/more"})); err != nil || g.account("up") != "claimed" {
+		t.Fatal("one more:", err, g.account("up"))
+	}
 	g.must("services.remove_login", m{"service": "up/uptime-kuma", "username": "owner", "open_site": true})
 	if err := guard(other); err == nil || !strings.Contains(err.Error(), "up.example.com") || g.account("up") != "claimed" {
 		t.Fatal("in public:", err, g.account("up"))
@@ -1550,4 +1591,46 @@ func TestAnUpdateDoesNotMakeADeletedDatabaseAgain(t *testing.T) {
 	g.umami()
 	g.exec(`DELETE FROM services WHERE name = 'db'`)
 	g.refused("templates.update_check", m{"project": "stats"}, "is gone")
+}
+
+// Security S2 and systems E2: what a state restore leaves ends its maintenance only behind a
+// login; an app whose live version runs with sign-up closed is claimed by itself.
+func TestEndingMaintenanceOfAnUnclaimedApp(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "uptime-kuma", "project": "up"})
+	g.refused("services.set_maintenance", m{"service": "up/uptime-kuma", "on": false}, "add a site login")
+	g.must("services.set_maintenance", m{"service": "up/uptime-kuma", "on": true})
+	g.must("services.set_login", m{"service": "up/uptime-kuma", "username": "owner", "password": login})
+	g.must("services.set_maintenance", m{"service": "up/uptime-kuma", "on": false})
+
+	g.must("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com", "login_user": "owner", "login_password": login})
+	g.ran("vw")
+	g.must("templates.claimed", m{"project": "vw"})
+	g.ran("vw")
+	g.exec(`UPDATE compose_stacks SET account = 'unclaimed' WHERE template = 'vaultwarden'`)
+	if got := g.must("templates.status", m{"project": "vw"}).(StatusOut); got.Account != "claimed" {
+		t.Errorf("%s", got.Account)
+	}
+}
+
+// Systems, second look: an older template of an older ServerDock is no update.
+func TestAnOlderTemplateIsNotOffered(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "uptime-kuma", "project": "up", "domain": "up.example.com", "login_user": "owner", "login_password": login})
+	g.ran("up")
+	g.live("up")
+	g.must("templates.claimed", m{"project": "up"})
+	g.exec(`UPDATE compose_stacks SET template_version = '7'`)
+	got := g.must("templates.update_check", m{"project": "up"}).(UpdateCheckOut)
+	if !strings.Contains(got.Refused, "never goes back") {
+		t.Fatalf("%q", got.Refused)
+	}
+	g.refused("templates.update", m{"project": "up", "digest": got.Digest}, "never goes back")
+	for _, bad := range []string{`version  = "1.0"`, `version  = "v2"`, `version  = "01"`} {
+		if _, err := Catalog(edited(t, [3]string{"uptime-kuma/template.toml", `version  = "1"`, bad})); err == nil || !strings.Contains(err.Error(), "whole number") {
+			t.Error(bad, err)
+		}
+	}
 }

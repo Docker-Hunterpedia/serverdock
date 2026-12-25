@@ -624,17 +624,25 @@ func hasTable(ctx context.Context, tx *sql.Tx, table string) (there bool, err er
 // holdTemplateApps puts into maintenance the apps from templates that have a domain, no
 // site login and a first account that was claimed (plan 0044, E). The archive has no
 // volumes: on a new machine such an app starts empty, and its first account is open to
-// whoever comes first. An administrator ends the maintenance.
+// whoever comes first. Their projects are unclaimed again, so that the maintenance ends only
+// behind a site login.
 func holdTemplateApps(ctx context.Context, tx *sql.Tx) (int64, error) {
 	if ok, err := hasTable(ctx, tx, "compose_stacks"); err != nil || !ok {
 		return 0, err
 	}
+	// The services of claimed template projects that stand in public; an app already in
+	// maintenance counts, its maintenance can be ended any time.
+	const public = `SELECT s.id FROM services s JOIN compose_stacks c ON c.project_id = s.project_id
+		WHERE c.source = 'template' AND c.account = 'claimed'
+		AND EXISTS (SELECT 1 FROM domains d WHERE d.service_id = s.id)
+		AND NOT EXISTS (SELECT 1 FROM site_logins l WHERE l.service_id = s.id)`
 	res, err := tx.ExecContext(ctx, `UPDATE services SET maintenance = 1, maintenance_message = 'Closed after a restore of the server, until its administrator has checked it.'
-		WHERE maintenance = 0
-		AND project_id IN (SELECT project_id FROM compose_stacks WHERE source = 'template' AND account = 'claimed')
-		AND EXISTS (SELECT 1 FROM domains d WHERE d.service_id = services.id)
-		AND NOT EXISTS (SELECT 1 FROM site_logins l WHERE l.service_id = services.id)`)
+		WHERE id IN (`+public+`)`)
 	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE compose_stacks SET account = 'unclaimed' WHERE project_id IN
+		(SELECT project_id FROM services WHERE id IN (`+public+`))`); err != nil {
 		return 0, err
 	}
 	return res.RowsAffected()

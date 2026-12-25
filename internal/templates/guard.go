@@ -17,7 +17,7 @@ var guarded = map[string]bool{
 	"domains.add": true, "domains.move": true, "ports.set": true, "services.create": true,
 	"services.remove_login": true, "services.set_public_port": true, "services.rollback": true,
 	"backups.restore": true, "volumes.restore": true, "volumes.switch": true,
-	"databases.upgrade_undo": true, "services.set_volumes": true,
+	"databases.upgrade_undo": true, "services.set_volumes": true, "services.set_maintenance": true,
 }
 
 const unclaimedMessage = "the first account of this template is not claimed yet"
@@ -38,6 +38,7 @@ func (d Deps) guard(ctx context.Context, name string, in any) error {
 		PublicPort *int   `json:"public_port"`
 		Domain     string `json:"domain"`
 		To         int    `json:"to"`
+		On         bool   `json:"on"`
 		Volumes    []struct {
 			Name   string `json:"name"`
 			Path   string `json:"path"`
@@ -53,6 +54,9 @@ func (d Deps) guard(ctx context.Context, name string, in any) error {
 	}
 	if !ok {
 		return nil // the action refuses it
+	}
+	if name == "services.set_maintenance" && f.On {
+		return nil // closing is always right; ending it is judged like a domain
 	}
 	if name == "services.set_volumes" {
 		want := []string{}
@@ -118,7 +122,7 @@ func (d Deps) guard(ctx context.Context, name string, in any) error {
 	return nil
 }
 
-// otherVolumes is true when want is not what the service mounts now: the app then starts on
+// otherVolumes is true when something the service mounts now is not in want: the app then starts on
 // data that may be empty.
 func (d Deps) otherVolumes(ctx context.Context, project, service string, want []string) (bool, error) {
 	var has string
@@ -135,9 +139,9 @@ func (d Deps) otherVolumes(ctx context.Context, project, service string, want []
 	if err := json.Unmarshal([]byte(has), &now); err != nil {
 		return false, err
 	}
-	slices.Sort(now)
-	slices.Sort(want)
-	return !slices.Equal(now, want), nil
+	// A volume that goes away or changes; one more, as a template update adds it, takes
+	// nothing away.
+	return slices.ContainsFunc(now, func(v string) bool { return !slices.Contains(want, v) }), nil
 }
 
 // emptied handles other volumes for a claimed app whose first account the first visitor

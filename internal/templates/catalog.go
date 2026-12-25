@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -224,6 +225,9 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 	if k := md.Undecoded(); len(k) != 0 {
 		return nil, fmt.Errorf("template.toml: unknown key %s", k[0])
 	}
+	if n, err := strconv.Atoi(t.Version); t.Version != "" && (err != nil || n < 0 || strconv.Itoa(n) != t.Version) {
+		return nil, fmt.Errorf("template.toml: version %q is not a whole number", t.Version)
+	}
 	for what, v := range map[string]string{"name": t.Name, "version": t.Version, "summary": t.Summary, "homepage": t.Homepage, "source": t.Source, "licence": t.Licence, "check.path": t.Check.Path} {
 		if v == "" {
 			return nil, fmt.Errorf("template.toml: %s is required", what)
@@ -341,6 +345,10 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 		}) {
 			return nil, fmt.Errorf("template.toml: the recipe needs %s of %s from a generated variable", want, t.Web.Service)
 		}
+	}
+	// Without an older version to start from, CI would call an update tested that never ran.
+	if len(t.Test.From) == 0 {
+		return nil, errors.New("template.toml: [test] from is missing")
 	}
 	for name, tag := range t.Test.From {
 		s, ok := services[name]
