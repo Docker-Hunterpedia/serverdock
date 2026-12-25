@@ -97,7 +97,7 @@ type RemovedVersionOut struct {
 	ImageID string `json:"image_id"`
 	Deploys []int  `json:"deploys"`
 	Size    *int64 `json:"size,omitempty"`
-	Outcome string `json:"outcome" doc:"removed, gone (it was already missing), removed_unrecorded (removed, but the record could not be written: its rollback may show Ready until the next cleanup) or refused (Docker kept it: a container uses it, or it has more than one tag)"`
+	Outcome string `json:"outcome" doc:"removed, gone (it was already missing), removed_unrecorded (removed, but the record could not be written: its rollback may show Ready until the next cleanup) or refused (Docker kept it: a container uses it, or it also has a name ServerDock did not give it)"`
 }
 
 // RemoveVersionsOut is the output of services.remove_versions.
@@ -298,6 +298,17 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 			v.WhyNot = "Live versions and versions a deploy is using are never deleted"
 		case len(v.SharedWith) > 0:
 			v.WhyNot = "Also used by " + strings.Join(v.SharedWith, ", ") + ": delete it there, or lower that service's setting"
+		case w != nil:
+			// Another app's newest upload, which may never have been live there (so it is not in
+			// SharedWith, and not listed there): removing it here would leave its Deploy without it.
+			who, err := h.otherServices(ctx, w.Upload, svcID)
+			if err != nil {
+				return sv, err
+			}
+			if len(who) > 0 {
+				names := strings.Join(who, ", ")
+				v.WhyNot = "Also the newest upload of " + names + ", which Deploy there runs: kept until it has a newer upload"
+			}
 		}
 		v.Deletable = v.WhyNot == ""
 		sv.numbers[g.image] = g.numbers
@@ -305,6 +316,22 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 	}
 	sv.out = out
 	return sv, nil
+}
+
+// otherServices names the services in ids, leaving out self.
+func (h *Housekeeping) otherServices(ctx context.Context, ids []int64, self int64) ([]string, error) {
+	var out []string
+	for _, id := range ids {
+		if id == self {
+			continue
+		}
+		var name string
+		if err := h.DB.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, id).Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, nil
 }
 
 func containsID(ids []int64, id int64) bool {
