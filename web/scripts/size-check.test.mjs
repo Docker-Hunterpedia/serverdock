@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { BUDGET, CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE, JS_TRACKS } from './size-limits.mjs';
+import { BUDGET, CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE, JS_CEILING, JS_TRACKS, TERMINAL_LIMIT } from './size-limits.mjs';
 
 const script = new URL('./size-check.mjs', import.meta.url).pathname;
 
@@ -67,4 +67,54 @@ test('every recent track is a multiple of 100, and the hard budget (a ceiling th
 	assert.ok(BUDGET >= JS_BASELINE + JS_ALLOWANCE, 'the tracks fit under the hard budget');
 	// 500 KB (2026-12-22, ADR 0036); higher for Phase 2, as far as it is measured (2026-12-23).
 	assert.ok(BUDGET <= 519_000, 'the hard budget is not raised further without the measured size and its reason, inside the maintainer\'s written approval for Phase 2');
+});
+
+// ADR 0042: the terminal chunk counts apart. files: path under _app/immutable to [text, bytes of padding].
+function runFiles(files, index = '<!doctype html>') {
+	const dir = mkdtempSync(join(tmpdir(), 'size-check-'));
+	const imm = join(dir, '_app', 'immutable');
+	mkdirSync(join(imm, 'chunks'), { recursive: true });
+	mkdirSync(join(imm, 'nodes'), { recursive: true });
+	writeFileSync(join(dir, 'index.html'), index);
+	for (const [path, [text, pad]] of Object.entries(files)) writeFileSync(join(imm, path), Buffer.concat([Buffer.from(text), randomBytes(pad)]));
+	try {
+		const r = spawnSync(process.execPath, [script], { env: { ...process.env, SIZE_ROOT: dir }, encoding: 'utf8' });
+		return { code: r.status, out: r.stdout + r.stderr };
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+const xterm = 'e.className="xterm-helper-textarea";';
+const page = ['import("../chunks/T.js");', JS_BASELINE + JS_ALLOWANCE - 1000];
+
+test('the terminal chunk counts apart from the budget, and both are printed with their sum', () => {
+	const r = runFiles({ 'nodes/1.js': page, 'chunks/T.js': [xterm, 80_000] });
+	assert.equal(r.code, 0, r.out);
+	assert.match(r.out, /terminal chunk: 80\.\d KB gzip \(limit 90\.0 KB\); normal use and terminal \d+\.\d KB/);
+});
+
+test('a terminal chunk over its limit fails', () => {
+	const r = runFiles({ 'chunks/T.js': [xterm, TERMINAL_LIMIT + 500] });
+	assert.equal(r.code, 1, r.out);
+	assert.match(r.out, /terminal chunk is over its limit/);
+});
+
+test('xterm.js anywhere but in the one chunk loaded on demand fails', () => {
+	for (const [name, files, index, want] of [
+		['a second chunk', { 'chunks/T.js': [xterm, 10], 'chunks/U.js': [xterm, 10] }, undefined, /in 2 files/],
+		['a page', { 'nodes/1.js': [xterm, 10] }, undefined, /not a chunk loaded on demand/],
+		['preloaded', { 'chunks/T.js': [xterm, 10] }, '<link rel="modulepreload" href="/_app/immutable/chunks/T.js">', /preloaded/],
+		['imported', { 'chunks/T.js': [xterm, 10], 'nodes/1.js': ['import{a as b}from"../chunks/T.js";', 10] }, undefined, /statically/],
+		['imported for its effect', { 'chunks/T.js': [xterm, 10], 'chunks/L.js': ['import"./T.js";', 10] }, undefined, /statically/]
+	]) {
+		const r = runFiles(files, index);
+		assert.equal(r.code, 1, `${name}: ${r.out}`);
+		assert.match(r.out, want, name);
+	}
+});
+
+test('the budget stays under the ceiling and the terminal limit is 90 KB (ADR 0042)', () => {
+	assert.ok(BUDGET <= JS_CEILING);
+	assert.equal(JS_CEILING, 620_000);
+	assert.equal(TERMINAL_LIMIT, 90_000);
 });

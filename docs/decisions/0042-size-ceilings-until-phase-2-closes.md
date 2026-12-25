@@ -27,3 +27,16 @@ Together that ends near 25.6 MB, which is above the ceiling of ADR 0039. It is w
 
 - A block that grows more than planned shows up in the size check of its own track, not only in the total.
 - The panel downloads more only on the screens that need it; an install that never opens a terminal never loads one.
+
+## Amendment (2026-12-25): the terminal chunk counts apart
+
+**Context.** Plan 0047 adds xterm.js with its fit add-on, 82.5 KB gzip, measured. With it the estimates of the plans add up to about 646 KB, over the 620 KB of point 1. Nobody who does not open a terminal downloads it.
+
+**Decision.**
+
+1. The 620 KB ceiling is for everything loaded in normal use.
+2. The terminal chunk, loaded only on "Open terminal", counts apart and has a hard limit of **90 KB** (`TERMINAL_LIMIT` in `web/scripts/size-limits.mjs`).
+3. The size check prints both numbers and their sum. It fails when either is over, and when xterm.js's code is anywhere but in that one chunk, loaded on demand.
+4. The CSS ceiling is raised by 1.5 KB for xterm.js's stylesheet.
+
+**Consequences.** The sum a browser can download is at most 710 KB. A page that imported the terminal statically, or a build setting that moved xterm.js into a shared chunk, fails the build.

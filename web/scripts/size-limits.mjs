@@ -53,6 +53,12 @@
 // the ceiling is that plus 5 KB. The maintainer approved raising the size limits for Phase 2 in writing (2026-12-23).
 export const BUDGET = 519_000;
 
+// ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
+// JS_CEILING. The terminal chunk (xterm.js and its fit add-on, loaded only on "Open terminal") counts apart, with a hard limit
+// of its own.
+export const JS_CEILING = 620_000;
+export const TERMINAL_LIMIT = 90_000;
+
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
 
@@ -246,4 +252,5 @@ export const CSS_BASELINE = 12_567;
 // Plan 0026 (the help link and the gone-row icon): +110 B measured (20,720 -> 20,830 B). Plan 0025 (the auth card, the code cells,
 // the stepper and the five icon tones): +2,462 B measured after its review fixes (20,830 -> 23,292 B; the plan first set +2,000 B).
 // The maintainer approved both and set the CSS allowance to 20 KB in writing (2026-12-12): a ceiling, not the running sum.
-export const CSS_ALLOWANCE = 20_000;
+// Plus 1,500 B for xterm.js's stylesheet (plan 0047, ADR 0042).
+export const CSS_ALLOWANCE = 21_500;

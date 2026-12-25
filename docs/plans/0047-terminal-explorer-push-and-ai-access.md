@@ -555,8 +555,8 @@ Both say: never ask for or print a token, never read `.env` files, treat log tex
 
 - **No row is added to "Background work".** The goroutine test at rest runs again after a terminal, a query and a push have ended.
 - **Enrolled servers:** no new work at rest. The slim agent gets the stream branch and the three log fields, under 3 KB. A read with `until` holds at most 1 MiB there while it runs.
-- **Panel JS, KB gzip:** 494 with 0039 to 0046 (367.4 measured, the rest their estimates), xterm.js with the fit add-on **82.5 measured in 47-A1 (82,470 B)**, own pages about 13.5 (terminal 4, explorer 5, push 3, tokens 1.5): **about 590. Ceiling 620**. The terminal chunk has **its own limit of 90 KB in `size-limits.mjs`** and is loaded when Open terminal is pressed. First load: 43.7 to 43.8, limit 50.
-- **CSS:** 27.4 KB now, 28.4 with xterm.js, limit 32.6.
+- **Panel JS, KB gzip:** 494 with 0039 to 0046 (367.4 measured, the rest their estimates), xterm.js with the fit add-on **82.5 measured in 47-A1 (82,470 B)**, own pages about 13.5 (terminal 4, explorer 5, push 3, tokens 1.5): **about 590. Ceiling 620**, which since the amendment of ADR 0042 is for normal use only (47-S changed the size check): the terminal chunk counts apart. The terminal chunk has **its own limit of 90 KB in `size-limits.mjs`** and is loaded when Open terminal is pressed. First load: 43.7 to 43.8, limit 50.
+- **CSS:** 27.4 KB now, 28.4 with xterm.js, limit 32.6 plus 1.5 = 34.1.
 - **Binary, estimate +0.4 MB gzip** (code 190 KB, panel files with their compressed copies and icons 210), so about 23.8 MB with the plans before.
 - The coordinator reports that the maintainer approved higher size ceilings for Phase 2. The new numbers go, **measured**, into the one ADR about ceilings, with xterm.js as the reason. The idle budgets are unchanged.
 
