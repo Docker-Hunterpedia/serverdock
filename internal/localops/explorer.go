@@ -12,11 +12,13 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 )
 
@@ -53,12 +55,56 @@ type clientRun struct {
 	cut          bool // there was more output than is kept
 }
 
+// An exec's environment entry holds at most dockerapi.MaxExecArg bytes, so a script travels
+// in up to five of them, which the client's command joins again (sqlIn).
+const (
+	sqlPart  = dockerapi.MaxExecArg - 16
+	sqlParts = 5
+	// sqlIn writes the script to the client's input.
+	sqlIn = `{ printf '%s' "$SD_SQL" "$SD_SQL1" "$SD_SQL2" "$SD_SQL3" "$SD_SQL4"; echo; }`
+)
+
+// splitScript puts the script of env into its parts. A part ends between two characters: the
+// environment goes to Docker as JSON. false: it is too long.
+func splitScript(env []string) ([]string, bool) {
+	out := make([]string, 0, len(env)+sqlParts)
+	for _, e := range env {
+		script, ok := strings.CutPrefix(e, "SD_SQL=")
+		if !ok {
+			out = append(out, e)
+			continue
+		}
+		for i := 0; ; i++ {
+			n := min(len(script), sqlPart)
+			for n < len(script) && n > 0 && !utf8.RuneStart(script[n]) {
+				n--
+			}
+			if i == sqlParts {
+				return nil, false
+			}
+			name := "SD_SQL"
+			if i > 0 {
+				name += strconv.Itoa(i)
+			}
+			out = append(out, name+"="+script[:n])
+			if script = script[n:]; script == "" {
+				break
+			}
+		}
+	}
+	return out, true
+}
+
 // client runs a database's own client program in its container, marked, so that it can be
 // ended: closing the stream of an exec leaves the program running (marker.go).
 func (h *handlers) client(ctx context.Context, container string, argv, env []string) (clientRun, error) {
 	b := make([]byte, 18)
 	_, _ = rand.Read(b)
 	id := base64.RawURLEncoding.EncodeToString(b)
+	env, fits := splitScript(env)
+	if !fits {
+		return clientRun{}, opErr(agent.CodeConflict, "too long to ask about")
+	}
 	run, cancel := context.WithTimeout(ctx, explorerWait)
 	defer cancel()
 	exec, err := h.Docker.ExecCreate(run, container, argv, append(env, MarkerEnv+"="+id))

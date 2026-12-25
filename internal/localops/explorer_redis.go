@@ -21,10 +21,10 @@ var redisReads = []string{"+scan", "+type", "+pttl", "+strlen", "+getrange", "+h
 
 // redisClient reads the commands from its input, one a line. --csv quotes every byte, so that
 // a value of any bytes is one token.
-const redisClient = `printf '%s\n' "$SD_SQL" | exec redis-cli --no-auth-warning --csv --user "$SD_USER"`
+const redisClient = sqlIn + ` | exec redis-cli --no-auth-warning --csv --user "$SD_USER"`
 
 const (
-	redisBatch      = 96 << 10 // one environment variable's room
+	redisBatch      = 19 << 10 // of the script's parts; one command of the longest key fits
 	redisScanCount  = 100
 	redisScanRounds = 20
 	redisStream     = 20       // entries of a stream: one command each

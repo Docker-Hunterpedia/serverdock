@@ -16,7 +16,7 @@ import (
 
 // psql reads the statements from its input, so that \gexec and \getenv work; values are given
 // as variables, which psql quotes (:'x'). The socket of the postgres image trusts.
-const pgClient = `printf '%s\n' "$SD_SQL" | exec psql -X -q -At -w -v ON_ERROR_STOP=1 -U "$SD_USER" -d "$SD_DB" "$@"`
+const pgClient = sqlIn + ` | exec psql -X -q -At -w -v ON_ERROR_STOP=1 -U "$SD_USER" -d "$SD_DB" "$@"`
 
 func (h *handlers) psql(ctx context.Context, container, user, db, script string, env []string, vars ...string) (clientRun, error) {
 	argv := []string{"sh", "-c", pgClient, "sh"}

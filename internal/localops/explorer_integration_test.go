@@ -710,12 +710,28 @@ func explorerRedis(t *testing.T, image string) {
 	}
 	// And by hand: writes are refused.
 	for _, command := range []string{"SET a b", "DEL a", "FLUSHALL", "CONFIG SET maxmemory 1", "EVAL \"return redis.call('set','a','b')\" 0", "FUNCTION FLUSH",
-		"ACL SETUSER x on", "SHUTDOWN NOSAVE", "REPLICAOF 192.0.2.1 6379", "GETDEL a", "GETSET a b", "SORT a STORE b", "PUBLISH c d", "MODULE LOAD /tmp/x", "SELECT 1", "KEYS *", "GET a", "HGETALL h", "SMEMBERS s"} {
+		"ACL SETUSER x on", "SHUTDOWN NOSAVE", "REPLICAOF 192.0.2.1 6379", "GETDEL a", "GETSET a b", "SORT a STORE b", "PUBLISH c d", "SELECT 1", "KEYS *", "GET a", "HGETALL h", "SMEMBERS s"} {
 		out, _ := r.sh(t, `printf '%s\n' "$S" | redis-cli --no-auth-warning --user serverdock_reader`, "S="+command, "REDISCLI_AUTH="+readerPassword)
 		if !strings.Contains(out, "NOPERM") {
 			t.Errorf("%s: %s", command, out)
 		}
 	}
+
+	// Redis switches MODULE off by itself and answers that first: the account's rules are asked.
+	if got := admin("ACL DRYRUN serverdock_reader MODULE LOAD /tmp/x"); !strings.Contains(got, "permissions") {
+		t.Errorf("MODULE LOAD: %s", got)
+	}
+
+	// The longest key that is opened, every byte of it quoted: more than one variable holds.
+	longest := strings.Repeat("\x01k", agentops.ExplorerMaxKey/2)
+	admin("EVAL \"redis.call('hset', string.rep(string.char(1) .. 'k', 2048), 'f', 'v')\" 0")
+	if res, err := read(map[string]any{"what": "key", "key": []byte(longest)}); err != nil || res.Value == nil || len(res.Value.Items) != 1 || res.Value.Items[0].Value.Text != "v" {
+		t.Fatalf("the longest key: %+v %v", res.Value, err)
+	}
+	if res, err := read(map[string]any{"what": "keys", "cursor": "0"}); err != nil || !slices.ContainsFunc(res.Keys, func(k agentops.ExplorerKeyInfo) bool { return string(k.ID) == longest && k.Type == "hash" }) {
+		t.Fatalf("the longest key in the list: %v", err)
+	}
+	admin("FLUSHALL")
 
 	admin(`SET "bin\x00\xff\n\"k" "v\x01\x00"
 SET empty ""

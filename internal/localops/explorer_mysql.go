@@ -17,7 +17,7 @@ import (
 // stands in them as a hexadecimal literal, which holds no character of SQL; the database
 // looks it up in information_schema and quotes what it finds before it is part of a
 // statement.
-const myClient = `printf '%s\n' "$SD_SQL" | exec mysql --default-character-set=utf8mb4 --connect-timeout=10 -u "$SD_USER" -N -B -r`
+const myClient = sqlIn + ` | exec mysql --default-character-set=utf8mb4 --connect-timeout=10 -u "$SD_USER" -N -B -r`
 
 func (h *handlers) mysql(ctx context.Context, container, user, password, script string) (clientRun, error) {
 	return h.client(ctx, container, []string{"sh", "-c", myClient},
