@@ -377,4 +377,19 @@ func TestSiteCertificateLostOnItsServer(t *testing.T) {
 	if err != nil || !ok || c.State != "failed" || c.Chain != "" || c.Reason == "" {
 		t.Fatalf("%+v %v", c, err)
 	}
+	// The way out the row names: a new request and its certificate. The list is the one sent before the
+	// loss was known, and it must go out again.
+	lost.Store(false)
+	out, err = g.call("certificates.site_request", m{"name": host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := func() int { g.box.mu.Lock(); defer g.box.mu.Unlock(); return len(g.box.applies) }
+	before := sent()
+	if _, err := g.call("certificates.site_install", m{"name": host, "chain_pem": signSite(t, out.(SiteCertRequestOut).CSR, time.Now(), nil)}); err != nil {
+		t.Fatal(err)
+	}
+	if sent() == before || !slices.Contains(lastUploaded(g), host) {
+		t.Fatalf("the name is not in a list sent after the new certificate: %d applies before, %d after, %v", before, sent(), lastUploaded(g))
+	}
 }

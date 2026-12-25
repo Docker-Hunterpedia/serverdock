@@ -226,3 +226,71 @@ func TestEdgeServesACertificateOfThisServer(t *testing.T) {
 		t.Fatal("after a restart the certificate is not served")
 	}
 }
+
+// Which certificate a client of the edge proxy gets once it takes uploaded names: an uploaded one only for
+// the names it covers, and no certificate at all for any other question.
+func TestEdgeUploadedNamesAndNothingElse(t *testing.T) {
+	certs, ca := openSites(t, t.TempDir()), newSiteCA(t)
+	const exact, wild, auto, held = "own.example.com", "*.wild.example.com", "auto.wild.example.com", "held.example.com"
+	for _, host := range []string{exact, wild, held} {
+		csr, err := certs.Request(host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := certs.Install(host, ca.sign(t, csr, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := edgeSite(t, TLSPart{})
+	part := s.domains(true, auto)
+	up := part.Domains[0].Upstream
+	part.Domains = append(part.Domains, Domain{Host: exact, Upstream: up}, Domain{Host: wild, Upstream: up},
+		Domain{Host: "blocked.wild.example.com", Block: true, Static: NotRunning()},
+		Domain{Host: "listed.wild.example.com", Block: true, Static: NotRunning()})
+	part.Uploaded = []string{exact, wild, "listed.wild.example.com"}
+	s.apply(t, Desired{TLS: part})
+	if resp, _ := s.tlsDo(t, auto, auto, "/", nil); resp.StatusCode != 200 { // issued when this returns
+		t.Fatalf("the automatic name: %d", resp.StatusCode)
+	}
+
+	// served is the serial of the certificate for sni, "" when the handshake fails.
+	served := func(sni string) string {
+		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", s.tlsAddr, &tls.Config{ServerName: sni, InsecureSkipVerify: true})
+		if err != nil {
+			return ""
+		}
+		defer conn.Close()
+		return conn.ConnectionState().PeerCertificates[0].SerialNumber.String()
+	}
+	for sni, want := range map[string]string{
+		exact:                     servedSerial(exact),
+		"OWN.Example.COM":         servedSerial(exact),
+		"one.wild.example.com":    servedSerial(wild),
+		"listed.wild.example.com": servedSerial(wild),
+	} {
+		if got := served(sni); got != want || want == "" {
+			t.Errorf("%s: certificate %q, want %q", sni, got, want)
+		}
+	}
+	if got := served(auto); got == "" || got == servedSerial(wild) {
+		t.Errorf("the automatic name under the wildcard got certificate %q", got)
+	}
+	// "" is a client that sends no name, as is an address.
+	for _, sni := range []string{"", "127.0.0.1", "other.example.org", "sub." + exact, "two.one.wild.example.com", "wild.example.com", held} {
+		if got := served(sni); got != "" {
+			t.Errorf("%q: the handshake showed certificate %s", sni, got)
+		}
+	}
+	for _, host := range []string{"blocked.wild.example.com", "listed.wild.example.com"} {
+		if resp, body := s.tlsDo(t, host, host, "/", nil); resp.StatusCode != 503 || strings.HasPrefix(body, "app:") {
+			t.Errorf("%s is a block row under an uploaded wildcard: %d %q", host, resp.StatusCode, body)
+		}
+	}
+	// A block row is chosen by the Host header, also behind another name's handshake.
+	if resp, _ := s.tlsDo(t, "one.wild.example.com", "blocked.wild.example.com", "/", nil); resp.StatusCode != 503 {
+		t.Errorf("a blocked Host behind another name: %d", resp.StatusCode)
+	}
+	if resp, _ := s.tlsDo(t, exact, "other.example.org", "/", nil); resp.StatusCode != 421 {
+		t.Errorf("an unknown Host: %d", resp.StatusCode)
+	}
+}
