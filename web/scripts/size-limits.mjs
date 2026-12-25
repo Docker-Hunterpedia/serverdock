@@ -53,7 +53,9 @@
 // the ceiling is that plus 5 KB. The maintainer approved raising the size limits for Phase 2 in writing (2026-12-23).
 //
 // Raised to 524.5 KB for plan 0047 A, the terminal's page (measured 524.2 KB), as ADR 0042 sets it with each merged block.
-export const BUDGET = 524_500;
+// On this branch 532 KB for the data explorer page (plan 0047 C: measured 530.6 KB), inside the maintainer's approval of up
+// to 620 KB; the merge sets the final number.
+export const BUDGET = 532_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
 // JS_CEILING. The terminal chunk (xterm.js and its fit add-on, loaded only on "Open terminal") counts apart, with a hard limit
@@ -248,7 +250,10 @@ export const JS_TRACKS = {
 	// dialog, measured +9.2 KB (515.0 -> 524.2 KB, of it 1.2 KB for what the accessibility and security reviews asked for) against
 	// the plan's estimate of 4 KB, as 9,200 B. A lazily
 	// loaded route; xterm.js is not in it. Needs the footprint review.
-	terminalPage: 9_200
+	terminalPage: 9_200,
+	// Plan 0047 C4, the data explorer page: the page, its cell component and the link to it, measured +6.1 KB (524.5 -> 530.6 KB)
+	// against the plan's estimate of 5 KB. A lazily loaded route.
+	explorerPage: 6_200
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
