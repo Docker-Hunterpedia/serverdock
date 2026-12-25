@@ -110,8 +110,10 @@ type settling struct {
 	approved, applied  string
 	appliedAt, updated string
 	readSHA, seededAt  string
-	fork               bool
-	number, retries    int
+	// seedStarted: a copy of data was begun, so data may be there, whole or not.
+	seedStarted     string
+	fork            bool
+	number, retries int
 	// The base project and its settings; hasSettings false when they are gone.
 	hasSettings, enabled, forks bool
 	baseID                      int64
@@ -199,11 +201,11 @@ func (p *Previews) settle(ctx context.Context, id int64, boot bool, panel func()
 func (s *settling) load() (bool, error) {
 	var project sql.NullInt64
 	err := s.tx.QueryRowContext(s.ctx, `SELECT base_project, number, project_id, state, ifnull(reason_code, ''), ifnull(reason, ''), fork, head_ref, head_sha,
-		ifnull(approved_sha, ''), ifnull(applied_sha, ''), ifnull(applied_at, ''), updated_at, ifnull(read_sha, ''), ifnull(seeded_at, ''), retries,
+		ifnull(approved_sha, ''), ifnull(applied_sha, ''), ifnull(applied_at, ''), updated_at, ifnull(read_sha, ''), ifnull(seeded_at, ''), ifnull(seed_started_at, ''), retries,
 		EXISTS (SELECT 1 FROM users u WHERE u.id = approved_by AND u.scope = 'admin' AND u.removed_at IS NULL)
 		FROM previews WHERE id = ?`, s.id).
 		Scan(&s.base, &s.number, &project, &s.state, &s.reasonCode, &s.reason, &s.fork, &s.headRef, &s.head,
-			&s.approved, &s.applied, &s.appliedAt, &s.updated, &s.readSHA, &s.seededAt, &s.retries, &s.approver)
+			&s.approved, &s.applied, &s.appliedAt, &s.updated, &s.readSHA, &s.seededAt, &s.seedStarted, &s.retries, &s.approver)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -573,8 +575,9 @@ func (s *settling) writeProject(want string) error {
 			}
 		}
 	}
-	// Copied data is never left without a password: the savepoint keeps the old login.
-	if s.seededAt != "" {
+	// Copied data is never left without a password: the savepoint keeps the old login. A
+	// copy that was only begun counts, as some of the data may be there.
+	if s.seededAt != "" || s.seedStarted != "" {
 		if open, err := s.openAddress(); err != nil {
 			return err
 		} else if open {
@@ -672,12 +675,13 @@ type service struct {
 	name, engine       string
 	built              bool
 	active             bool
+	ran                bool // it went live once, whatever it does now
 	liveAt, liveCommit string
 }
 
 func (s *settling) services() ([]service, error) {
 	rows, err := s.tx.QueryContext(s.ctx, `SELECT sv.id, sv.name, ifnull(db.engine, ''), EXISTS (SELECT 1 FROM git_sources g WHERE g.service_id = sv.id),
-		a.id IS NOT NULL, ifnull(a.created_at, ''), ifnull(CASE WHEN json_valid(a.snapshot_json) THEN json_extract(a.snapshot_json, '$.commit') END, '')
+		a.id IS NOT NULL, a.id IS NOT NULL OR EXISTS (SELECT 1 FROM deploys r WHERE r.service_id = sv.id AND r.status = 'succeeded'), ifnull(a.created_at, ''), ifnull(CASE WHEN json_valid(a.snapshot_json) THEN json_extract(a.snapshot_json, '$.commit') END, '')
 		FROM services sv LEFT JOIN databases db ON db.service_id = sv.id LEFT JOIN deploys a ON a.id = sv.active_deploy_id
 		WHERE sv.project_id = ? ORDER BY db.engine IS NULL, sv.name`, s.project)
 	if err != nil {
@@ -687,7 +691,7 @@ func (s *settling) services() ([]service, error) {
 	var out []service
 	for rows.Next() {
 		var x service
-		if err := rows.Scan(&x.id, &x.name, &x.engine, &x.built, &x.active, &x.liveAt, &x.liveCommit); err != nil {
+		if err := rows.Scan(&x.id, &x.name, &x.engine, &x.built, &x.active, &x.ran, &x.liveAt, &x.liveCommit); err != nil {
 			return nil, err
 		}
 		out = append(out, x)
@@ -758,13 +762,16 @@ func (s *settling) deploy(want string) error {
 			failed, code = text, textCode
 		}
 	}
+	// Data is copied only under programs that never ran: what people did in a preview that
+	// ran is not overwritten when copies are switched on later.
+	ran := slices.ContainsFunc(services, func(x service) bool { return x.engine == "" && x.ran })
 	databasesLive := true
 	for _, x := range services {
 		if x.engine == "" && !databasesLive {
 			waiting = true
 			continue
 		}
-		if x.engine == "" && len(s.seed) > 0 && !s.fork && s.seededAt == "" { // a fork never gets a copy
+		if x.engine == "" && len(s.seed) > 0 && !s.fork && s.seededAt == "" && !ran { // a fork never gets a copy
 			// The data comes before the programs that read it.
 			ok, err := s.seeded(want)
 			if err != nil {

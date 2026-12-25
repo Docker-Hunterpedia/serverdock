@@ -146,3 +146,65 @@ func TestPreviewMemory(t *testing.T) {
 		}
 	}
 }
+
+// Review M1: copies switched on for a preview that has run overwrite nothing, whatever the
+// app does now.
+func TestSeedNotUnderAProgramThatRan(t *testing.T) {
+	for what, then := range map[string]string{
+		"live":    ``,
+		"stopped": `UPDATE services SET active_deploy_id = NULL`,
+	} {
+		s := newSettleRig(t, nil)
+		s.activate()
+		s.backup()
+		if then != "" {
+			s.exec(then)
+		}
+		s.exec(`UPDATE preview_settings SET seed_json = '["db"]'`) // no login either
+		s.settle()
+		if got := s.pending() + "|" + s.state(); strings.Contains(got, "preview_seed") || strings.Contains(got, seedNeedsLogin) {
+			t.Error(what, got)
+		}
+		s.exec(`UPDATE preview_settings SET login_user = 'u', login_hash = 'h'`)
+		s.event(ev{"updated", shaB, 2, false})
+		s.settle()
+		if got := s.pending(); strings.Contains(got, "preview_seed") {
+			t.Error(what, got)
+		}
+	}
+}
+
+// Review M2: once a copy was begun, data may be there: the login stays, whether the copy
+// failed or still runs when the settings drop the copy and the login.
+func TestSeedBegunKeepsItsLogin(t *testing.T) {
+	for _, during := range []bool{false, true} {
+		s, run := seedRig(t)
+		change := func() {
+			s.exec(`UPDATE preview_settings SET seed_json = '[]', login_user = NULL, login_hash = NULL`)
+			s.event(ev{"updated", shaB, 2, false})
+			s.settle()
+		}
+		s.p.CopyData = func(context.Context, int64, int64, int64) error {
+			if s.text(`SELECT ifnull(seed_started_at, '') FROM previews`) == "" {
+				t.Fatal("copied before it was recorded")
+			}
+			if during {
+				change()
+			}
+			return errors.New("out of memory")
+		}
+		if err := run(); err == nil {
+			t.Fatal("no error")
+		}
+		if !during {
+			s.end("preview_seed", failed)
+			change()
+		}
+		if got := s.state(); got != "failed: "+seedNeedsLogin || strings.Contains(s.pending(), "build") {
+			t.Error(during, got, s.pending())
+		}
+		if got := s.count("site_logins WHERE service_id = ?", s.id("web")); got != "1" {
+			t.Error(during, "the login is gone: ", got)
+		}
+	}
+}

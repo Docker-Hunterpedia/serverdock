@@ -16,9 +16,25 @@ preview was made does not reach that preview, also not with Rebuild: remove the
 preview, then press Rebuild when it says Closed. A fork's commit then needs its
 approval again.
 
+## A copy of data
+
+A preview's database starts empty, or with the newest backup that was read back, when
+the preview settings say so. Everyone who can push a branch can then read that data,
+and the app may act on it, for example by sending e-mail to real customers. Every
+address of such a preview needs a password. A fork's preview never gets a copy.
+
+The data is copied once, before the preview's apps first start. A preview that has
+already run keeps what it holds when copies are switched on later: remove it and open
+it again to start with a copy.
+
+A preview's database may use what the previews' memory limit says, but never less than
+its engine needs: MySQL and MongoDB get at least 1024 MB, whatever a smaller limit
+says. The settings show what one preview may use in all, and no copy is made on a
+server with less than that plus 400 MB.
+
 ## What the Git provider is told
 
-Each commit of a preview gets one commit status, named "ServerDock preview": pending while it waits or is made, success only when every deploy passed, failure with a short sentence otherwise. It links to the preview's address, never to the panel. GitHub uses the GitHub App; GitLab and Gitea need the status token of the preview settings. A status that could not be sent is tried again at the next change or the daily run, and does not change the preview.
+Each commit of a preview gets one commit status, named "ServerDock preview": pending while it waits or is made, success only when every deploy passed, failure with a short sentence otherwise. It links to the preview's address, never to the panel. GitHub uses the GitHub App; GitLab and Gitea need the status token of the preview settings. A status that could not be sent is tried again after 1, 5 and 30 minutes, then hourly, six times in all, and at the next change, start or daily run. It does not change the preview.
 
 ## What the Compose file changes
 

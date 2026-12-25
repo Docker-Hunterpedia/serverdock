@@ -315,7 +315,7 @@ func (d *svcDeps) removeLogin(ctx context.Context, in RemoveLoginIn) (SiteChange
 		if !left {
 			// Counted here too: two removals may each have passed the guard (plan 0045).
 			var seeded bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews v JOIN services s ON s.project_id = v.project_id WHERE s.id = ? AND v.seeded_at IS NOT NULL)`, r.id).Scan(&seeded); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews v JOIN services s ON s.project_id = v.project_id WHERE s.id = ? AND (v.seeded_at IS NOT NULL OR v.seed_started_at IS NOT NULL))`, r.id).Scan(&seeded); err != nil {
 				return err
 			}
 			if seeded {

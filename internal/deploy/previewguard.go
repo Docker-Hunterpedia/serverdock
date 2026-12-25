@@ -264,7 +264,7 @@ func previewSometimes(ctx context.Context, q queryer, name, ref string, in map[s
 	}
 	var last bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews v JOIN projects p ON p.id = v.project_id
-		WHERE p.name = ?1 AND v.seeded_at IS NOT NULL
+		WHERE p.name = ?1 AND (v.seeded_at IS NOT NULL OR v.seed_started_at IS NOT NULL)
 		AND (SELECT COUNT(*) FROM site_logins l JOIN services s ON s.id = l.service_id WHERE s.project_id = p.id AND s.name = ?2) <= 1)`, project, service).Scan(&last)
 	if err != nil {
 		return err
