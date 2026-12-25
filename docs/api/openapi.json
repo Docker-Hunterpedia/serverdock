@@ -18093,12 +18093,17 @@
       "InternalCaConfirmServerInput": {
         "additionalProperties": false,
         "properties": {
+          "enrolled_at": {
+            "description": "of the enrollment that is confirmed, as internal_ca.get shows it",
+            "type": "string"
+          },
           "server": {
             "type": "string"
           }
         },
         "required": [
-          "server"
+          "server",
+          "enrolled_at"
         ],
         "type": "object"
       },
@@ -18259,9 +18264,27 @@
             "type": "array"
           },
           "unconfirmed_servers": {
-            "description": "servers that were enrolled again: nothing is signed for them by itself until an admin confirms each with internal_ca.confirm_server",
+            "description": "servers that were enrolled again: nothing is signed for them until an admin confirms each with internal_ca.confirm_server",
             "items": {
-              "type": "string"
+              "additionalProperties": false,
+              "properties": {
+                "enrolled_at": {
+                  "description": "send it with the confirmation",
+                  "type": "string"
+                },
+                "enrolled_from": {
+                  "description": "the address the enrollment came from",
+                  "type": "string"
+                },
+                "server": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "server",
+                "enrolled_at"
+              ],
+              "type": "object"
             },
             "type": "array"
           }
@@ -18352,9 +18375,27 @@
             "type": "array"
           },
           "unconfirmed_servers": {
-            "description": "servers that were enrolled again: nothing is signed for them by itself until an admin confirms each with internal_ca.confirm_server",
+            "description": "servers that were enrolled again: nothing is signed for them until an admin confirms each with internal_ca.confirm_server",
             "items": {
-              "type": "string"
+              "additionalProperties": false,
+              "properties": {
+                "enrolled_at": {
+                  "description": "send it with the confirmation",
+                  "type": "string"
+                },
+                "enrolled_from": {
+                  "description": "the address the enrollment came from",
+                  "type": "string"
+                },
+                "server": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "server",
+                "enrolled_at"
+              ],
+              "type": "object"
             },
             "type": "array"
           }

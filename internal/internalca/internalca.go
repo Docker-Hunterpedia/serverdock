@@ -59,8 +59,19 @@ func Zones(raw, panelHosts []string) ([]string, error) {
 			return nil, err
 		}
 		for _, h := range panelHosts {
-			if host, ok := domains.NormaliseHost(h); ok && inZone(z, host) {
-				return nil, fmt.Errorf("%s holds the panel's own address: the authority may not sign it", z)
+			// A --panel-host may be written in Unicode or as a Host value: compare both forms.
+			var forms []string
+			if host, ok := domains.NormaliseHost(h); ok {
+				forms = append(forms, host)
+			}
+			if n, err := domains.ParseDomainName(h); err == nil {
+				forms = append(forms, n.ASCII)
+			}
+			if len(forms) == 0 && !singleLabel(h) {
+				return nil, errors.New("a name of the panel cannot be read, so no zone can be checked against it: correct --panel-host first")
+			}
+			if slices.ContainsFunc(forms, func(f string) bool { return inZone(z, f) }) {
+				return nil, fmt.Errorf("%s holds an address of the panel: the authority may not sign it", z)
 			}
 		}
 		if !slices.Contains(out, z) {
@@ -88,8 +99,21 @@ func zone(raw string) (string, error) {
 	if suffix, _ := publicsuffix.PublicSuffix(n.ASCII); suffix == n.ASCII {
 		return "", fmt.Errorf("%s is a public suffix: names below it belong to other people", n.ASCII)
 	}
+	// A rule such as *.kobe.jp makes every name directly below the zone a public suffix.
+	if probe := "sd-probe." + n.ASCII; publicsuffixOf(probe) == probe {
+		return "", fmt.Errorf("%s has public suffixes below it: names there belong to other people", n.ASCII)
+	}
 	return n.ASCII, nil
 }
+
+func publicsuffixOf(name string) string {
+	s, _ := publicsuffix.PublicSuffix(name)
+	return s
+}
+
+// singleLabel reports a host such as "panel" or "localhost": no zone can hold it, as every
+// zone is a private ending or has two labels, and a name equal to an ending is not a host.
+func singleLabel(h string) bool { return h != "" && !strings.ContainsAny(h, ". ") }
 
 func inZone(zone, name string) bool { return name == zone || strings.HasSuffix(name, "."+zone) }
 

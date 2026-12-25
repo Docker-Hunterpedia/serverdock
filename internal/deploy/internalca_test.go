@@ -197,7 +197,7 @@ func TestInternalCAWaitsForAnAdminAfterANewEnrollment(t *testing.T) {
 	g.must(t, "domains.add", m{"service": "shop/api", "name": host})
 	g.must(t, "domains.use_internal_ca", m{"name": host})
 	first := installed(t, g, host, ca.RootPEM).SerialNumber.String()
-	g.refused(t, "internal_ca.confirm_server", m{"server": "web1"}, "does not wait")
+	g.refused(t, "internal_ca.confirm_server", m{"server": "web1", "enrolled_at": "2020-01-01T00:00:00Z"}, "does not wait")
 
 	var raised []string
 	h := &Housekeeping{DB: g.DB, Run: g.reg.SystemInvoker(), Notice: func(kind, _, _, _ string) { raised = append(raised, kind) }}
@@ -228,14 +228,24 @@ func TestInternalCAWaitsForAnAdminAfterANewEnrollment(t *testing.T) {
 		t.Fatal("the system action signed")
 	}
 	got := g.must(t, "internal_ca.get", m{}).(InternalCAsOut)
-	if !slices.Equal(got.Unconfirmed, []string{"web1"}) {
-		t.Fatal(got.Unconfirmed)
+	if len(got.Unconfirmed) != 1 || got.Unconfirmed[0].Server != "web1" || got.Unconfirmed[0].EnrolledAt == "" {
+		t.Fatalf("%+v", got.Unconfirmed)
 	}
+	// Nothing is signed before the confirmation, an admin's own click included, for any name
+	// of that server, and also not after the authority was replaced.
+	const other = "nas.corp.internal"
+	g.must(t, "domains.add", m{"service": "shop/api", "name": other})
+	g.refused(t, "domains.use_internal_ca", m{"name": other}, "confirm it")
+	g.refused(t, "domains.use_internal_ca", m{"name": host}, "confirm it")
+	g.must(t, "domains.remove", m{"name": other})
 
 	// As the server writes it: an enrollment in the past of what is signed from now on.
 	mustExec(t, g.DB, `UPDATE servers SET enrolled_at = ? WHERE name = 'web1'`, time.Now().Add(-2*time.Second).UTC().Format(time.RFC3339))
-	mustExec(t, g.DB, `UPDATE site_certificates SET installed_at = ?`, time.Now().Add(-time.Hour).UTC().Format(domainstore.TimeLayout))
-	out := g.must(t, "internal_ca.confirm_server", m{"server": "web1"}).(InternalCAServerOut)
+	mustExec(t, g.DB, `UPDATE meta SET value = ? WHERE key = 'internal_ca_signed:web1'`, time.Now().Add(-time.Hour).UTC().Format(domainstore.TimeLayout))
+	// The confirmation names the enrollment that was looked at.
+	seen := g.must(t, "internal_ca.get", m{}).(InternalCAsOut).Unconfirmed[0].EnrolledAt
+	g.refused(t, "internal_ca.confirm_server", m{"server": "web1", "enrolled_at": "2020-01-01T00:00:00Z"}, "since you looked")
+	out := g.must(t, "internal_ca.confirm_server", m{"server": "web1", "enrolled_at": seen}).(InternalCAServerOut)
 	if !slices.Equal(out.Signed, []string{host}) || len(out.Failed) != 0 || !sites.Has(host) {
 		t.Fatalf("%+v", out)
 	}
@@ -247,5 +257,47 @@ func TestInternalCAWaitsForAnAdminAfterANewEnrollment(t *testing.T) {
 	daily(61 * 24 * time.Hour)
 	if installed(t, g, host, ca.RootPEM).SerialNumber.String() == second {
 		t.Fatal("a confirmed server is not renewed")
+	}
+}
+
+// The wait is the server's, not a certificate's: neither a new authority nor removing every
+// domain lifts it. A failed signing fails the daily task.
+func TestInternalCAHoldsTheServerAndReportsWhatFailed(t *testing.T) {
+	g, _ := caRig(t)
+	const host = "wiki.corp.internal"
+	g.must(t, "internal_ca.create", m{"name": "home", "zones": []string{"corp.internal"}})
+	g.must(t, "domains.add", m{"service": "shop/api", "name": host})
+	g.must(t, "domains.use_internal_ca", m{"name": host})
+	h := &Housekeeping{DB: g.DB, Run: g.reg.SystemInvoker()}
+	h.Now = func() time.Time { return time.Now().Add(61 * 24 * time.Hour) }
+	mustExec(t, g.DB, `UPDATE internal_ca SET issuer_key = x'00'`)
+	if _, err := h.internalCADaily(context.Background()); err == nil || !strings.Contains(err.Error(), "1 certificate") {
+		t.Fatal("a failed signing is not reported:", err)
+	}
+
+	g.must(t, "internal_ca.replace", m{"name": "next", "zones": []string{"corp.internal"}})
+	mustExec(t, g.DB, `UPDATE servers SET enrolled_at = ? WHERE name = 'web1'`, time.Now().Add(time.Minute).UTC().Format(time.RFC3339))
+	g.refused(t, "domains.use_internal_ca", m{"name": host}, "confirm it")
+	g.must(t, "domains.remove", m{"name": host})
+	g.must(t, "domains.add", m{"service": "shop/api", "name": "nas.corp.internal"})
+	g.refused(t, "domains.use_internal_ca", m{"name": "nas.corp.internal"}, "confirm it")
+	if got := g.must(t, "internal_ca.get", m{}).(InternalCAsOut); len(got.Unconfirmed) != 1 {
+		t.Fatalf("%+v", got.Unconfirmed)
+	}
+}
+
+// No zone may hold the panel's name in any spelling, nor the address the admin is using.
+func TestInternalCAZonesAndThePanelsName(t *testing.T) {
+	g, _ := caRig(t)
+	raw, _ := json.Marshal(m{"name": "home", "zones": []string{"corp.internal"}})
+	admin := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)).WithHost("panel.corp.internal")
+	if _, err := g.reg.Invoke(context.Background(), admin, "internal_ca.create", raw, actions.Options{}); err == nil || !strings.Contains(err.Error(), "address of the panel") {
+		t.Fatal("the host in use may be signed:", err)
+	}
+	g.must(t, "internal_ca.create", m{"name": "home", "zones": []string{"münchen.de"}})
+	for _, n := range []string{"panel.münchen.de", " Panel.xn--mnchen-3ya.de. "} {
+		if ca, err := g.ds.ZoneOverName(context.Background(), n); err != nil || ca != "home" {
+			t.Errorf("%q: %q %v", n, ca, err)
+		}
 	}
 }

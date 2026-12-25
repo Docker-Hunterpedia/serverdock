@@ -442,7 +442,7 @@ func validInput(name string) string {
 	case "internal_ca.remove":
 		return `{"name":"home","fingerprint":"0000000000000000000000000000000000000000000000000000000000000000","removed_everywhere":true}`
 	case "internal_ca.confirm_server":
-		return `{"server":"web1"}`
+		return `{"server":"web1","enrolled_at":"2026-01-01T00:00:00Z"}`
 	case "domains.use_internal_ca":
 		return `{"name":"app.example.org"}`
 	case "certificates.site_request", "certificates.site_install", "certificates.renew_internal":

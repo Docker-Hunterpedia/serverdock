@@ -27,10 +27,22 @@ func TestZones(t *testing.T) {
 		}
 	}
 	for _, bad := range [][]string{nil, {""}, {"com"}, {"co.uk"}, {"corp"}, {"github.io"}, {"*.corp.internal"}, {"10.0.0.1"}, {"a b.internal"}, {"corp.test"},
-		{"panel.example.com"}, {"example.com"}, {"corp.lan"}, {"lan"}, make([]string, MaxZones+1)} {
+		{"panel.example.com"}, {"example.com"}, {"corp.lan"}, {"lan"}, {"kobe.jp"}, {"compute.amazonaws.com"}, make([]string, MaxZones+1)} {
 		if z, err := Zones(bad, panel); err == nil {
 			t.Errorf("%q: accepted as %v", bad, z)
 		}
+	}
+	// The panel's name is found in any spelling, and a name that cannot be read refuses all.
+	for _, h := range []string{"panel.münchen.de", "PANEL.münchen.de.", "panel.xn--mnchen-3ya.de:8443"} {
+		if z, err := Zones([]string{"münchen.de"}, []string{h}); err == nil {
+			t.Errorf("panel host %q: accepted %v", h, z)
+		}
+	}
+	if z, err := Zones([]string{"corp.internal"}, []string{"not a host"}); err == nil {
+		t.Errorf("unreadable panel host: accepted %v", z)
+	}
+	if _, err := Zones([]string{"corp.internal"}, []string{"localhost", "panel", "127.0.0.1:8443", "[::1]:8443"}); err != nil {
+		t.Errorf("hosts no zone can hold: %v", err)
 	}
 	// A zone below the panel's domain is fine: the panel is not inside it.
 	got, err := Zones([]string{"b.panel.example.com", "A.internal", "a.internal"}, panel)

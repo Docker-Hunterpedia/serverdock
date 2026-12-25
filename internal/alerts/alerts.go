@@ -15,6 +15,7 @@
 package alerts
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -176,10 +177,10 @@ func InternalCAEnding(id int64, name string, end time.Time) Alert {
 
 // InternalCAConfirm says that a server which was enrolled again gets no certificate of the
 // internal CA until an admin confirms it (plan 0046 G).
-func InternalCAConfirm(server string) Alert {
+func InternalCAConfirm(server, enrolledAt, enrolledFrom string) Alert {
 	return Alert{Key: KindInternalCAConfirm + ":" + strings.ToLower(server), Kind: KindInternalCAConfirm,
 		Title:  "Confirm " + server + " for the internal CA",
-		Detail: server + " was enrolled again. Certificates of the internal CA are not renewed on it until an administrator confirms it. Confirm only if this is your server."}
+		Detail: server + " was enrolled again at " + enrolledAt + " from " + cmp.Or(enrolledFrom, "an unknown address") + ". The internal CA signs nothing for it until an administrator confirms it. Confirm only if this is your server."}
 }
 
 // ServerCertsUnchecked is the line for a server whose certificates nobody could ask about

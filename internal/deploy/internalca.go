@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,7 +45,14 @@ type InternalCAOut struct {
 type InternalCAsOut struct {
 	CAs []InternalCAOut `json:"cas" doc:"the newest first; empty while none was made"`
 	// Plan 0046 G: see internal_ca.confirm_server.
-	Unconfirmed []string `json:"unconfirmed_servers,omitempty" doc:"servers that were enrolled again: nothing is signed for them by itself until an admin confirms each with internal_ca.confirm_server"`
+	Unconfirmed []InternalCAHeldOut `json:"unconfirmed_servers,omitempty" doc:"servers that were enrolled again: nothing is signed for them until an admin confirms each with internal_ca.confirm_server"`
+}
+
+// InternalCAHeldOut is what an admin judges a confirmation by.
+type InternalCAHeldOut struct {
+	Server       string `json:"server"`
+	EnrolledAt   string `json:"enrolled_at" doc:"send it with the confirmation"`
+	EnrolledFrom string `json:"enrolled_from,omitempty" doc:"the address the enrollment came from"`
 }
 
 // InternalCAIn makes an authority.
@@ -88,13 +96,14 @@ func (in InternalCARemoveIn) Validate() error {
 
 // InternalCAServerIn names a server that was enrolled again.
 type InternalCAServerIn struct {
-	Server string `json:"server"`
+	Server     string `json:"server"`
+	EnrolledAt string `json:"enrolled_at" doc:"of the enrollment that is confirmed, as internal_ca.get shows it"`
 }
 
 // Validate implements actions.Validator.
 func (in InternalCAServerIn) Validate() error {
-	if in.Server == "" || len(in.Server) > 64 {
-		return errors.New("give the server's name")
+	if in.Server == "" || len(in.Server) > 64 || in.EnrolledAt == "" || len(in.EnrolledAt) > 64 {
+		return errors.New("give the server's name and the time of its enrollment")
 	}
 	return nil
 }
@@ -140,8 +149,8 @@ func registerInternalCAActions(r *actions.Registry, d *svcDeps) {
 		actions.Register(r, actions.Def[InternalCAIn, InternalCAOut]{
 			Name: v.name, Summary: v.summary, Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 			Target: func(in InternalCAIn) string { return in.Name },
-			Execute: func(ctx context.Context, _ actions.Call, in InternalCAIn) (InternalCAOut, error) {
-				return d.newInternalCA(ctx, in, v.replace)
+			Execute: func(ctx context.Context, c actions.Call, in InternalCAIn) (InternalCAOut, error) {
+				return d.newInternalCA(ctx, in, c.Actor.Host(), v.replace)
 			},
 		})
 	}
@@ -158,7 +167,7 @@ func registerInternalCAActions(r *actions.Registry, d *svcDeps) {
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in InternalCAServerIn) string { return in.Server },
 		Execute: func(ctx context.Context, _ actions.Call, in InternalCAServerIn) (InternalCAServerOut, error) {
-			return d.confirmServer(ctx, in.Server)
+			return d.confirmServer(ctx, in.Server, in.EnrolledAt)
 		},
 	})
 	actions.Register(r, actions.Def[UseInternalCAIn, DomainChangeOut]{
@@ -195,35 +204,42 @@ func (d *svcDeps) internalCAs(ctx context.Context) (InternalCAsOut, error) {
 		}
 		out.CAs = append(out.CAs, o)
 	}
-	rows, err := d.DomainStore.InternalRows(ctx, d.Now())
+	held, err := d.DomainStore.HeldServers(ctx)
 	if err != nil {
 		return out, err
 	}
-	for _, row := range rows {
-		if row.Held && !slices.Contains(out.Unconfirmed, row.Server) {
-			out.Unconfirmed = append(out.Unconfirmed, row.Server)
-		}
+	for _, h := range held {
+		out.Unconfirmed = append(out.Unconfirmed, InternalCAHeldOut{Server: h.Server, EnrolledAt: h.EnrolledAt, EnrolledFrom: agent.CleanText(h.EnrolledFrom, 64)})
 	}
 	return out, nil
 }
 
-func (d *svcDeps) confirmServer(ctx context.Context, server string) (InternalCAServerOut, error) {
+func (d *svcDeps) confirmServer(ctx context.Context, server, enrolledAt string) (InternalCAServerOut, error) {
 	out := InternalCAServerOut{Signed: []string{}}
 	if err := d.needDomains(); err != nil {
 		return out, err
 	}
-	due := d.Now().Add(internalca.RenewBefore)
-	rows, err := d.DomainStore.InternalRows(ctx, due)
+	now, held, err := d.DomainStore.Enrollment(ctx, server)
 	if err != nil {
 		return out, err
 	}
-	if !slices.ContainsFunc(rows, func(r domainstore.InternalRow) bool { return r.Held && strings.EqualFold(r.Server, server) }) {
+	if !held {
 		return out, actions.Conflict("%s does not wait for a confirmation", agent.CleanText(server, 64))
 	}
-	if err := d.DomainStore.ConfirmServer(ctx, server); err != nil {
+	changed := actions.Conflict("%s was enrolled again since you looked: look at it again, then confirm", agent.CleanText(server, 64))
+	if now != enrolledAt {
+		return out, changed
+	}
+	if err := d.DomainStore.ConfirmServer(ctx, server, enrolledAt); errors.Is(err, domainstore.ErrEnrollmentChanged) {
+		return out, changed
+	} else if err != nil {
 		return out, mapDomainErr(err)
 	}
 	d.resolveAlert(alerts.KindInternalCAConfirm + ":" + strings.ToLower(server))
+	rows, err := d.DomainStore.InternalRows(ctx, d.Now().Add(internalca.RenewBefore))
+	if err != nil {
+		return out, err
+	}
 	// What is due or lost does not wait for the daily run: those sites may be down.
 	for _, row := range rows {
 		if !strings.EqualFold(row.Server, server) || !row.Due {
@@ -256,7 +272,7 @@ func (d *svcDeps) panelNames(ctx context.Context) ([]string, error) {
 	return hosts, err
 }
 
-func (d *svcDeps) newInternalCA(ctx context.Context, in InternalCAIn, replace bool) (InternalCAOut, error) {
+func (d *svcDeps) newInternalCA(ctx context.Context, in InternalCAIn, host string, replace bool) (InternalCAOut, error) {
 	var none InternalCAOut
 	if err := d.needDomains(); err != nil {
 		return none, err
@@ -267,6 +283,10 @@ func (d *svcDeps) newInternalCA(ctx context.Context, in InternalCAIn, replace bo
 	hosts, err := d.panelNames(ctx)
 	if err != nil {
 		return none, err
+	}
+	// The address the admin is using is the panel's too, whether or not it is listed.
+	if host != "" {
+		hosts = append(hosts, host)
 	}
 	zones, err := internalca.Zones(in.Zones, hosts)
 	if err != nil {
@@ -384,14 +404,6 @@ func (d *svcDeps) renewInternal(ctx context.Context, name string) (DomainChangeO
 	if !ok || !has || have.CAID != ca.ID || cur.CertSource != domainstore.SourceUpload || cur.CertificateID != 0 {
 		return none, actions.Conflict("%s is not served with a certificate of the active internal CA", cur.Name)
 	}
-	// The rule of a new enrollment is here, with the signing, not only in the daily run.
-	rows, err := d.DomainStore.InternalRows(ctx, d.Now())
-	if err != nil {
-		return none, err
-	}
-	if slices.ContainsFunc(rows, func(r domainstore.InternalRow) bool { return r.Held && r.Name == cur.Name }) {
-		return none, actions.ConflictCode("server_unconfirmed", "%s was enrolled again: an administrator confirms it before the internal CA signs for it again", agent.CleanText(server, 64))
-	}
 	return d.signInternal(ctx, cur, server, ca)
 }
 
@@ -413,6 +425,17 @@ func (d *svcDeps) signInternal(ctx context.Context, cur domainstore.Domain, serv
 		return none, err
 	}
 	defer release()
+	// Plan 0046 G: a server enrolled again gets nothing before an admin confirmed it, whoever
+	// asks. Read with the session in hand; signedAt is taken first, see MarkSigned.
+	signedAt := d.Now()
+	enrolled, held, err := d.DomainStore.Enrollment(ctx, server)
+	if err != nil {
+		return none, err
+	}
+	unconfirmed := actions.ConflictCode("server_unconfirmed", "%s was enrolled again: confirm it under Settings > Certificates before the internal CA signs for it", agent.CleanText(server, 64))
+	if held {
+		return none, unconfirmed
+	}
 	csr, err := ops.SiteCertRequest(ctx, cur.Name)
 	if err != nil {
 		return none, siteOpError(err)
@@ -437,10 +460,17 @@ func (d *svcDeps) signInternal(ctx context.Context, cur domainstore.Domain, serv
 	if err != nil {
 		return none, err
 	}
+	if err := d.DomainStore.MarkSigned(ctx, server, enrolled, signedAt); errors.Is(err, domainstore.ErrEnrollmentChanged) {
+		return none, unconfirmed
+	} else if err != nil {
+		return none, err
+	}
 	if err := ops.SiteCertInstall(ctx, cur.Name, string(chain.PEM)); err != nil {
 		return none, siteOpError(err)
 	}
-	return d.useInstalled(ctx, cur, server, func(tx *sql.Tx) error { return d.DomainStore.UseInternalCertTx(ctx, tx, cur, server, ca.ID, chain) })
+	return d.useInstalled(ctx, cur, server, func(tx *sql.Tx) error {
+		return d.DomainStore.UseInternalCertTx(ctx, tx, cur, server, enrolled, ca.ID, chain)
+	})
 }
 
 // internalCADaily signs again what ends within 30 days or what a server lost, and says that
@@ -466,19 +496,23 @@ func (h *Housekeeping) internalCADaily(ctx context.Context) (signed int, err err
 	if h.Run == nil {
 		return 0, nil
 	}
+	held, err := st.HeldServers(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, s := range held {
+		if h.Notice != nil {
+			a := alerts.InternalCAConfirm(s.Server, s.EnrolledAt, agent.CleanText(s.EnrolledFrom, 64))
+			h.Notice(a.Kind, a.Key, a.Title, a.Detail)
+		}
+	}
 	rows, err := st.InternalRows(ctx, now.Add(internalca.RenewBefore))
 	if err != nil {
 		return 0, err
 	}
+	failed := 0
 	for _, row := range rows {
-		if row.Held {
-			if h.Notice != nil {
-				a := alerts.InternalCAConfirm(row.Server)
-				h.Notice(a.Kind, a.Key, a.Title, a.Detail)
-			}
-			continue
-		}
-		if !row.Due {
+		if row.Held || !row.Due {
 			continue
 		}
 		name := row.Name
@@ -490,9 +524,13 @@ func (h *Housekeeping) internalCADaily(ctx context.Context) (signed int, err err
 		// audited and tried again the next day; the expiry alert tells the admin in time.
 		if _, err := h.Run.Invoke(ctx, "certificates.renew_internal", raw, actions.Options{}); err != nil {
 			h.log().Warn("a certificate of the internal CA was not signed again", "domain", name, "err", agent.CleanText(err.Error(), 200))
+			failed++
 			continue
 		}
 		signed++
+	}
+	if failed > 0 {
+		return signed, fmt.Errorf("%d certificate(s) of the internal CA were not signed again", failed)
 	}
 	return signed, nil
 }
