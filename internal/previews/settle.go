@@ -556,7 +556,9 @@ func (s *settling) writeProject(want string) error {
 			vars = databaseVars(own, b.engine, listed[b.name], s.fork)
 			databases[b.name] = vars
 		} else {
-			vars = serviceVars(listed[b.name], databases, s.fork)
+			if vars, err = s.p.Kit.RailpackPort(s.ctx, s.tx, id, serviceVars(listed[b.name], databases, s.fork)); err != nil {
+				return err
+			}
 		}
 		if err := s.p.Kit.SetEnv(s.ctx, s.tx, s.p.actor(s.base), id, vars); err != nil {
 			return err

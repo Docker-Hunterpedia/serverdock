@@ -184,6 +184,7 @@ test.describe('Builds tab: a git service', () => {
 		await rows.nth(1).getByRole('button', { name: /Build #1/ }).click();
 		const reason = page.getByTestId('build-reason');
 		await expect(reason).toContainText('the Dockerfile has no FROM line');
+		await expect(page.getByTestId('built-with')).toHaveText('Dockerfile');
 		const log = page.getByTestId('build-log');
 		await expect(log).toContainText('error: no FROM line');
 		await expect(log).toHaveAttribute('tabindex', '0');
@@ -261,6 +262,8 @@ test.describe('Builds tab: a git service', () => {
 		await page.getByRole('radio', { name: 'A stored git token' }).check();
 		await page.getByLabel('Git token', { exact: true }).selectOption('gh-read');
 		await page.getByLabel('Build automatically').uncheck();
+		await page.getByRole('radio', { name: 'Railpack (no Dockerfile needed)' }).check();
+		await expect(page.getByLabel('Dockerfile (optional)')).toHaveCount(0);
 		await expectNoAxeViolations(page, 'builds tab, edit source');
 		await expect(page.getByTestId('token-warning')).toContainText('read-only token');
 		await expireStepUp(server);
@@ -269,6 +272,8 @@ test.describe('Builds tab: a git service', () => {
 		await expect(page.getByRole('status').filter({ hasText: 'Git source saved. It applies to the next build.' })).toBeVisible();
 		await expect(page.getByTestId('card-source')).toContainText('Git token gh-read');
 		await expect(page.getByTestId('git-auto')).toContainText('Off');
+		await expect(page.getByTestId('git-method')).toHaveText('Railpack (no Dockerfile needed)');
+		await expect(page.getByTestId('builds-run-on')).toContainText('This server');
 		await expect(page.getByTestId('card-source').getByText('tok-12345678')).toHaveCount(0);
 
 		await page.getByRole('button', { name: 'Switch to an image' }).click();
@@ -424,13 +429,16 @@ test.describe('Settings > Builds', () => {
 		await pick.focus();
 		await page.keyboard.press('ArrowDown');
 		await expect(pick).toHaveValue('box');
+		await expect(card.getByText('Chosen: box (arm64, builder on, not connected).')).toBeVisible();
 		await card.getByRole('button', { name: 'Save builders' }).press('Enter');
 		await expect(page.getByRole('alert').filter({ hasText: 'box cannot be the builder now' })).toBeFocused();
+		await expect(page.getByRole('link', { name: 'Builder for arm64: box' })).toBeVisible();
+		await expect(pick).toHaveAttribute('aria-invalid', 'true');
 		await page.reload();
 		await expect(card.getByLabel('Builder for arm64')).toHaveValue('');
 
 		await page.goto(`${server.baseURL}/servers/box`);
-		await expect(page.getByTestId('server-builder')).toContainText('On: 4096 MB of memory, 2 CPUs, 10240 MB of build cache');
+		await expect(page.getByTestId('server-builder')).toHaveText('On when last read. It is not connected, so a build for it fails.');
 		await noHScroll(page);
 		await expectNoAxeViolations(page, 'server page, a builder');
 	});

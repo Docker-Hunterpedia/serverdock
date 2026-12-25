@@ -1,5 +1,31 @@
 # Previews of pull requests
 
+A preview is a copy of a project made for one pull request (merge request on GitLab), at an address of its own. It is built from the pull request's commit, runs beside production with its own variables and its own databases (empty, or a copy where you ask for one), and is removed when the pull request is closed or too old. Previews are off until an administrator switches them on for a project ([ADR 0048](../decisions/0048-previews.md)). GitHub, GitLab and Gitea or Forgejo are supported; **Bitbucket is not**. Forgejo is treated as Gitea and was not confirmed; none of the three was tried against the real service.
+
+## Switch them on
+
+On **Services**, open **Previews** under the project and fill in the settings. Saving asks for a fresh two-factor code. A project made from a template cannot have previews.
+
+1. **Repository and provider.** On GitHub the GitHub App is used (Settings > Builds). An app made earlier must be given **Pull requests: read** and the event **pull_request** on GitHub, and each installation has to accept the change. GitLab and Gitea need a stored git token that fetches, another one that writes commit statuses, and a webhook: the page shows its address and, once, its secret. Choose merge request (GitLab) or pull request (Gitea) events and keep certificate checks on.
+2. **Base domain**, such as `preview.example.com`, with a DNS wildcard record pointing at the server. Each preview's name gets its own certificate, which counts toward Let's Encrypt's weekly limit, or you use a stored wildcard certificate. If the base domain shares its registrable domain (`example.com`) with the panel or an app, code in a preview can read and set their cookies: use a separate domain, or accept it (not possible together with forks).
+3. **Variables.** A preview gets only the variables listed here; no value is copied from the project. `{{db.NAME}}` stands for the variable `NAME` of the preview's own database service that is called `db`: put your database service's name there. A secret variable reaches a build only when you tick it for builds, and never a fork. Config files, cron jobs, domains, ports and backup schedules are not copied. Site logins and protection settings are.
+4. **Login.** Where the project has no site login, set the preview login. Without either, everyone who knows the address can open the preview, and the page says so.
+5. **Limits.** At most 3 open previews per project (1 to 20) and 10 per server; a preview is removed 7 days after its last push (1 to 90); each container may use 512 MB (a MySQL or MongoDB database gets at least 1024 MB) and half a processor. The form adds up what that means for the server.
+
+A preview runs on the panel's server or on a connected server you name. A project with a database can only be previewed on the panel's server.
+
+## Pull requests from forks and bots
+
+Off by default. When on, they run only on a connected server that is kept for them: it must be a builder (`serverdock-agent builder on`, see [builds elsewhere](builds-elsewhere.md)), hold no other project, not be the default builder and not be the same machine as the panel or another server. ServerDock cannot see containers there that it did not start, so use a machine with nothing else on it.
+
+**Every commit needs an administrator's approval**, with a fresh two-factor code. The dialog links to the changes and says what the code can reach: the preview's plain variables, the internet, that server's local network and its metadata address, its processor and memory. It gets no secret variable, no git or registry credential and no copy of a database, and its build cache is thrown away. Look at the changes at your Git host before you approve: you also approve whatever the commit downloads while it builds and runs. A bot with an ordinary user name is not recognised as a bot on GitLab and Gitea.
+
+## Working with previews
+
+A push builds the new commit; a close or merge removes the preview. **Rebuild** builds the same commit again, **Remove** takes the preview and its volumes away. From a terminal: `serverdock app previews shop` and `serverdock app previews shop rebuild 12` ([command line](cli.md)); approving is only possible in the panel. A push to production can wait for one running preview build or deploy.
+
+A project that deploys a Compose file from Git needs no extra setup: the file at the pull request's commit is read, `build:` is accepted for the pull request's own repository, host ports are left out and folder mounts are refused.
+
 ## Alerts
 
 A preview's apps raise no alerts: a failed build, a failed deploy or an unhealthy
@@ -24,7 +50,7 @@ Each commit of a preview gets one commit status, named "ServerDock preview": pen
 
 `previews.compose_diff` (`{"project": "shop", "number": 7}`) compares the Compose file at the preview's commit with what was last applied to the project, or, where no file was ever applied, with the settings of its services. Members and administrators can ask, and API tokens with write access; AI clients cannot. Each call is in the audit log.
 
-The panel shows it on **Services > Previews**, and in the approval dialog before the code, when you open **What changes in the Compose file**. The Compose page shows the same for a file before you deploy it.
+The panel shows it on the project's **Previews** page, and in the approval dialog before the code, when you open **What changes in the Compose file**. The Compose page shows the same for a file before you deploy it.
 
 - It lists the services that are added, removed or changed, with the old and new image, command, ports, volumes, limits and health check. Ports of the server and mounts are marked: production would get them.
 - Of a variable you see the name, as the file or the app writes it, and whether its value differs, never a value.

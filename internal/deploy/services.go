@@ -1571,8 +1571,9 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 					return err
 				}
 			}
+			var toRailpack bool
 			if in.Git != nil {
-				if err := d.Builds.saveGit(ctx, tx, id, *in.Git, inst, now); err != nil {
+				if toRailpack, err = d.Builds.saveGit(ctx, tx, id, *in.Git, inst, now); err != nil {
 					return err
 				}
 			}
@@ -1582,8 +1583,16 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 					return mapDomainErr(err)
 				}
 			}
+			// After the variables of the request, so that a PORT of theirs is kept.
+			port := func() error {
+				if !toRailpack {
+					return nil
+				}
+				_, err := addPort(ctx, tx, d.Box, id, c.Actor, now)
+				return err
+			}
 			if len(in.Env) == 0 {
-				return nil
+				return port()
 			}
 			// The variables, in the same transaction: the service row first (the version
 			// belongs to it), then version 1, then the pointer (a trigger refuses a
@@ -1596,8 +1605,10 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			if err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, `UPDATE services SET env_version_id = ? WHERE id = ?`, vid, id)
-			return err
+			if _, err = tx.ExecContext(ctx, `UPDATE services SET env_version_id = ? WHERE id = ?`, vid, id); err != nil {
+				return err
+			}
+			return port()
 		})
 	}
 	var routeErr error
@@ -1814,7 +1825,11 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 	if oerr != nil {
 		return ServiceChangeOut{}, oerr
 	}
-	return ServiceChangeOut{Service: so, Applied: true, Notice: d.savedNotice(ctx, id, before, "Saved. Deploy to apply.")}, nil
+	notice := d.savedNotice(ctx, id, before, "Saved. Deploy to apply.")
+	if drift := portDrift(ctx, d.DB.R, d.Box, id, 0); drift != "" {
+		notice += " " + drift + "."
+	}
+	return ServiceChangeOut{Service: so, Applied: true, Notice: notice}, nil
 }
 
 func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourceIn) (ServiceChangeOut, error) {

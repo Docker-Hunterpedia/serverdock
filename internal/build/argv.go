@@ -90,6 +90,12 @@ type Request struct {
 	// Sink, when set, takes the image archive instead of this server's Docker: it goes to
 	// another server (plan 0045).
 	Sink Sink
+	// Method is how it is built; "" is the Dockerfile.
+	Method Method
+	// SecretsMAC is an HMAC under the install's key, for Railpack's secrets-hash. A builder
+	// has no key: it gets SecretsHash, what the panel made of it.
+	SecretsMAC  func(data []byte) string
+	SecretsHash string
 	// exported says that the source is in exportDir now.
 	exported bool
 }
@@ -163,6 +169,9 @@ func (r Request) Validate() error {
 			return err
 		}
 	}
+	if err := r.checkMethod(); err != nil {
+		return err
+	}
 	if p := r.Preview; p != nil {
 		if r.Source != nil || p.Project <= 0 {
 			return errors.New("build: a preview is built from the Git repository of a project")
@@ -188,6 +197,37 @@ func (r Request) Validate() error {
 	}
 	return nil
 }
+
+// checkMethod keeps out of a Railpack build what only a Dockerfile takes.
+func (r Request) checkMethod() error {
+	if r.SecretsHash != "" && !secretsHashRe().MatchString(r.SecretsHash) {
+		return errors.New("build: the secrets' hash is not valid")
+	}
+	switch r.Method {
+	case "", MethodDockerfile:
+		return nil
+	case MethodRailpack:
+	default:
+		return errors.New("build: unknown build method")
+	}
+	switch {
+	case r.Source != nil:
+		return errors.New("build: Railpack builds from a Git repository")
+	case r.Folder != "":
+		return errors.New("build: a folder of ready files is not built with Railpack")
+	case len(r.BuildArgs) > 0:
+		return errors.New("build: build.args are for a Dockerfile; Railpack takes its settings from railpack.json")
+	}
+	for _, s := range r.BuildSecrets {
+		// Its own settings: the plan run has a stand-in for the value.
+		if strings.HasPrefix(strings.ToUpper(s.Name), "RAILPACK_") {
+			return errors.New("build: a RAILPACK_ name is a setting of Railpack's and cannot be a build secret")
+		}
+	}
+	return nil
+}
+
+var secretsHashRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{64}$`) })
 
 // app is "s<service id>", taken from the tag that Validate has checked.
 func (r Request) app() string {
@@ -270,6 +310,9 @@ func (r Request) Argv() ([]string, error) {
 	if err := r.Validate(); err != nil {
 		return nil, err
 	}
+	if r.Method == MethodRailpack {
+		return r.railpackArgv(), nil
+	}
 	argv := []string{
 		"buildctl", "--addr", buildkitSocket, "build",
 		"--progress", "plain",
@@ -334,7 +377,8 @@ func (r Request) gitSecret() string {
 // (basic, user:token), or nothing.
 func (r Request) Env() []string {
 	var env []string
-	if !r.exported { // the build of an exported source gets no git credential
+	// The build of an exported source gets no git credential; Railpack's always is one.
+	if !r.exported && r.Method != MethodRailpack {
 		env = r.gitEnv()
 	}
 	for i, s := range r.BuildSecrets {

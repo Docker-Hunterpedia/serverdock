@@ -194,9 +194,11 @@ type run struct {
 	snap        Snapshot
 	attempt     int
 
-	stage        string // the stage in progress ("" before the first)
-	ip           string // container 1's address
-	imageID      string
+	stage   string // the stage in progress ("" before the first)
+	ip      string // container 1's address
+	imageID string
+	// shellImage: the image was built by Railpack (CreateInput.ShellImage).
+	shellImage   bool
 	digest       string
 	subnet       string
 	cid          string // the container being worked on, once known (putFiles)
@@ -1125,6 +1127,7 @@ func (rn *run) judgeImage(ctx context.Context) (policy.ImageReport, agentops.Ima
 		}
 		rn.archNote = fmt.Sprintf("warning: this image is for %s and %s is %s: it runs only through emulation, as this app's version already does", info.Arch, where, want)
 	}
+	rn.shellImage = info.Railpack
 	rep, err := policy.CheckImage(policy.ImageFacts{LabelKeys: info.ReservedLabelKeys, Volumes: info.Volumes, ExposedPorts: info.ExposedPorts})
 	if err != nil {
 		return none, noInfo, &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
@@ -1246,7 +1249,7 @@ func (rn *run) check(ctx context.Context) *failure {
 		Instance: rn.r.cfg.Instance, Env: env, FQDN: fqdn, Commit: rn.snap.Commit, Mounts: mounts, ProjectNetwork: rn.r.cfg.Projects != nil,
 		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
 		NoRaw:   rn.r.dropsNetRaw(),
-		Command: rn.snap.Command, Files: files, Environment: environment, Run: rn.snap.Run,
+		Command: rn.snap.Command, Files: files, Environment: environment, Run: rn.snap.Run, ShellImage: rn.shellImage,
 	}
 	rn.cands = nil
 	ips := make([]string, len(slots))

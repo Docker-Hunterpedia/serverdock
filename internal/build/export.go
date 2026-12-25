@@ -3,7 +3,7 @@ package build
 // The source of a preview is fetched in a run of its own (plan 0045, C5): our constant
 // Dockerfile copies the repository, as the named context "src", into an empty image, which
 // is exported into a fresh folder of the BuildKit container. The build then reads that
-// folder and gets no git token. Railpack (45-D) reads its source the same way.
+// folder and gets no git token. A Railpack build reads its source the same way.
 
 import (
 	"context"
@@ -115,6 +115,9 @@ func (b *Builder) export(ctx context.Context, id string, req Request, log *LogBu
 	}
 	switch {
 	case out.over:
+		if req.Preview == nil {
+			return fail("the repository's folder is larger than 1 GB, which Railpack may not be given")
+		}
 		return fail("the repository's folder is larger than 1 GB, which a preview may not be built from")
 	case out.broken: // unpacking ended first, and the fetch failed because of it
 		if f := b.builderStopped(ctx, id, set); f != nil {
@@ -145,5 +148,5 @@ func (b *Builder) export(ctx context.Context, id string, req Request, log *LogBu
 func (b *Builder) removeExport(ctx context.Context, id string) {
 	ctx, cancel := context.WithTimeout(ctx, shortExec)
 	defer cancel()
-	_, _ = b.exec(ctx, id, []string{"rm", "-rf", exportDir, exportOwn}, nil, io.Discard, io.Discard)
+	_, _ = b.exec(ctx, id, []string{"rm", "-rf", exportDir, exportOwn, planDir, planOwn, policyFile}, nil, io.Discard, io.Discard)
 }

@@ -585,6 +585,7 @@ func TestTheConfigFileSwitchMakesARequestStale(t *testing.T) {
 		"on":            `UPDATE git_sources SET config_path = ''`,
 		"another path":  `UPDATE git_sources SET config_path = 'ops/app.toml'`,
 		"static folder": `UPDATE git_sources SET static_folder = 1 - static_folder`,
+		"build method":  `UPDATE git_sources SET method = 'railpack'`,
 	} {
 		before := r.shown(id).Digest
 		r.exec(q)

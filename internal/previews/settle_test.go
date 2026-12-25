@@ -946,3 +946,30 @@ func TestSettleKeepsTheProjectsServer(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Plan 0045, 45-D: a preview of a Railpack app listens where PORT says, so it gets one unless
+// the list names its own.
+func TestSettleGivesARailpackPreviewItsPORT(t *testing.T) {
+	for listed, want := range map[string]string{"": "3000", "8000": "8000"} {
+		var vars []m
+		if listed != "" {
+			vars = []m{{"service": "web", "name": "PORT", "value": listed}}
+		}
+		s := newSettleRig(t, m{"variables": vars})
+		s.exec(`UPDATE git_sources SET method = 'railpack'`)
+		s.open()
+		var got []string
+		err := s.st.WriteTx(context.Background(), func(tx txT) error {
+			env, err := s.p.Kit.Env(context.Background(), tx, s.id("web"))
+			for _, v := range env {
+				if v.Name == "PORT" {
+					got = append(got, v.Value)
+				}
+			}
+			return err
+		})
+		if err != nil || len(got) != 1 || got[0] != want {
+			t.Errorf("listed %q: PORT %v, %v", listed, got, err)
+		}
+	}
+}

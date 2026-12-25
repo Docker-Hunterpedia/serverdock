@@ -831,6 +831,14 @@ jobs:
           # A cancelled Git build ends in the builder too; its repository is served by the test (testhooks).
           go test -race -tags integration,testhooks -count=1 -timeout 10m -v -run '^TestReal(CancelledGitBuildStops|PreviewCachesAndSource|PreviewBuildsOnlyItsRefsCommit)$' ./internal/build 2>&1 | grep -v '^{' | tee -a uploads-share.log
           .github/scripts/pass-check.sh uploads-share.log TestRealBuildsOfTwoAppsShareNothing TestRealUploadsNeverShareTheirFiles TestRealUploadsShareNoCacheWithGitBuilds TestRealCancelledGitBuildStops TestRealPreviewCachesAndSource TestRealPreviewBuildsOnlyItsRefsCommit
+      - name: go test -race -tags integration, Railpack on the real BuildKit
+        # Plan 0045, 45-D: the pinned frontend and base images, from ghcr.io. About 500 MB are downloaded.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          go test -race -tags integration,testhooks -count=1 -timeout 20m -v -run '^TestRealRailpackNodeAndStatic$' ./internal/build 2>&1 | grep -v '^{' | tee railpack.log
+          .github/scripts/pass-check.sh railpack.log TestRealRailpackNodeAndStatic
       - name: go test -race -tags integration, internal/deploy
         # Also TestRealDeployFromAConfigFile (plan 0044): a deploy from serverdock.toml on the real
         # BuildKit, with the profile loaded above.

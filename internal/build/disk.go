@@ -4,7 +4,8 @@ package build
 // checks all of it out before exportMax sees a byte: a small repository can unpack to more
 // than the disk holds, which the database and the apps live on too (plan 0045, C5). So the
 // disks a load would fill (imageDirs: Docker's data root and a system containerd's) are
-// watched while a preview builds.
+// watched while a preview builds, and while Railpack builds anything: its base images are
+// large and what it downloads is not capped.
 
 import (
 	"context"
@@ -55,7 +56,7 @@ func (b *Builder) diskLow(dir string) (string, error) {
 		return "", err
 	}
 	if margin := diskMargin(total); free <= margin {
-		return fmt.Sprintf("only %.1f GB were free on Docker's disk, and a preview's build keeps %.1f GB free", float64(free)/(1<<30), float64(margin)/(1<<30)), nil
+		return fmt.Sprintf("only %.1f GB were free on Docker's disk, and this build keeps %.1f GB free", float64(free)/(1<<30), float64(margin)/(1<<30)), nil
 	}
 	if n, ok := b.cfg.freeInodes(dir); ok && n < previewInodes {
 		return fmt.Sprintf("only %d more files fit on Docker's disk (free inodes)", n), nil
@@ -67,10 +68,14 @@ func (b *Builder) diskLow(dir string) (string, error) {
 // cancels the build when too little is left, or when the disk can no longer be read; stop
 // says whether it was the first. A
 // ServerDock that runs in a container cannot see the host's disk: that is noted in log.
-func (b *Builder) watchDisk(ctx context.Context, cancel context.CancelCauseFunc, log *LogBuffer) (stop func() (filled bool), err error) {
-	unread := &Failure{Code: CodeBuild, Msg: "the free space of Docker's disk cannot be read, so the preview was not built"}
+func (b *Builder) watchDisk(ctx context.Context, cancel context.CancelCauseFunc, log *LogBuffer, preview bool) (stop func() (filled bool), err error) {
+	refused, stopped := "so the app was not built", "the build was stopped: "
+	if preview {
+		refused, stopped = "so the preview was not built", "the preview's build was stopped: "
+	}
+	unread := &Failure{Code: CodeBuild, Msg: "the free space of Docker's disk cannot be read, " + refused}
 	full := func(why string) *Failure {
-		return &Failure{Code: CodeBuild, Msg: "the preview's build was stopped: " + why}
+		return &Failure{Code: CodeBuild, Msg: stopped + why}
 	}
 	var dirs []string
 	store, err := b.cfg.Docker.ImageStore(ctx)

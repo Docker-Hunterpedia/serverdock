@@ -70,17 +70,17 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	if req.Preview != nil && req.Preview.Fork {
 		defer b.endFork(ctx, log)
 	}
-	if req.Preview != nil {
-		unwatch, err := b.watchDisk(bctx, cancel, log)
+	if req.Preview != nil || req.Method == MethodRailpack {
+		unwatch, err := b.watchDisk(bctx, cancel, log, req.Preview != nil)
 		if err != nil {
 			return Result{}, err
 		}
 		defer func() {
-			if unwatch() && !req.Preview.Fork {
+			if unwatch() && req.Preview != nil && !req.Preview.Fork {
 				b.dropFilledCache(context.WithoutCancel(ctx), req.Preview.Project, log)
 			}
 		}()
-		if req.Preview.Fork {
+		if req.Preview != nil && req.Preview.Fork {
 			log.Line("== Submodules are not fetched for a pull request from a fork.")
 		}
 	}
@@ -99,6 +99,14 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		if release(stopped) {
 			err = stillRunning(err, b.name())
 			log.Line("== the builder could not be stopped")
+		}
+	}()
+	// A failure of Railpack's two runs names the run: they share one time limit.
+	var railpackRun string
+	defer func() {
+		var f *Failure
+		if railpackRun != "" && errors.As(err, &f) && (f.Code == CodeBuild || f.Code == CodeTimeout || f.Code == CodeOOM) {
+			err = &Failure{Code: f.Code, Msg: "Railpack's " + railpackRun + " run: " + f.Msg, Left: f.Left}
 		}
 	}()
 
@@ -129,7 +137,7 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	}
 
 	onStage(StageBuild)
-	if req.Preview != nil {
+	if req.Preview != nil || req.Method == MethodRailpack {
 		// BuildKit's copies of earlier folders have the same names for every service.
 		if err := b.forgetSources(bctx, id); err != nil {
 			return Result{}, b.ctxFailure(bctx, err)
@@ -148,6 +156,13 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		req.exported = true
 		if argv, err = req.Argv(); err != nil {
 			return Result{}, &Failure{Code: CodeBuild, Msg: "the build settings are not valid: " + agent.CleanText(err.Error(), 200)}
+		}
+		if req.Method == MethodRailpack {
+			railpackRun = "plan"
+			if err := b.railpackPlan(bctx, id, req, log, set); err != nil {
+				return Result{}, b.ctxFailure(bctx, err)
+			}
+			railpackRun = "build"
 		}
 		log.Line("== building the fetched folder")
 	} else if req.Source != nil {
@@ -248,6 +263,10 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 			f = &Failure{Code: CodeBuild, Msg: "the build stream broke: " + log.Redact(agent.CleanText(err.Error(), 200))}
 		} else {
 			f = b.classify(log, code, set)
+			// An upload cannot use Railpack.
+			if req.Source != nil {
+				f.Msg = strings.TrimSuffix(f.Msg, railpackHint)
+			}
 		}
 		// A failed build leaves cache behind too: trim it while the builder still runs (not
 		// after an out-of-memory stop or a cancel, which returned above or are not CodeBuild;
@@ -456,6 +475,9 @@ func oomFailure(what string, set Settings) *Failure {
 	return &Failure{Code: CodeOOM, Msg: fmt.Sprintf(what, set.MemoryMB) + " If the server has free memory, raise the limit there; a build too big for this server can run on a builder server or in GitHub Actions."}
 }
 
+// railpackHint ends the message about a missing Dockerfile of a build from Git.
+const railpackHint = "; a service built from Git can also use Railpack, which needs none (the build method of its source)"
+
 // classify explains a failed buildctl from its output: out of memory (a RUN step
 // killed by the cgroup, exit 137) or an ordinary failure with the last lines.
 func (b *Builder) classify(log *LogBuffer, code int, set Settings) *Failure {
@@ -467,6 +489,9 @@ func (b *Builder) classify(log *LogBuffer, code int, set Settings) *Failure {
 	}
 	if log.Contains("source denied by policy") {
 		return &Failure{Code: CodeBuild, Msg: "the Dockerfile adds files from a Git repository (ADD with a Git address), which a build of an uploaded folder may not do: put the files in the folder, or build the app from Git"}
+	}
+	if log.Contains("failed to read dockerfile") && log.Contains("no such file or directory") {
+		return &Failure{Code: CodeBuild, Msg: "there is no Dockerfile at the path the service names. Add one or correct the path" + railpackHint}
 	}
 	tail := log.Tail(3)
 	msg := "the build failed"

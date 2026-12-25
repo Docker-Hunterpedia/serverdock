@@ -151,9 +151,14 @@ func (e *BuildEngine) uploadTarget(ctx context.Context, c actions.Call, ref stri
 	if db {
 		return r, actions.Conflict("this service is a database: it takes no upload")
 	}
-	var static bool
-	if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM git_sources WHERE service_id = ? AND ifnull(static_folder, 0) <> 0)`, r.id).Scan(&static); err != nil {
+	var static, railpack bool
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM git_sources WHERE service_id = ?1 AND ifnull(static_folder, 0) <> 0),
+		EXISTS (SELECT 1 FROM git_sources WHERE service_id = ?1 AND method = 'railpack')`, r.id).Scan(&static, &railpack); err != nil {
 		return r, err
+	}
+	// An upload is built with a Dockerfile: ServerDock never switches the method by itself.
+	if railpack {
+		return r, actions.Conflict("this app is built with Railpack from its repository: it takes no upload. Choose Dockerfile as its build method first.")
 	}
 	if static {
 		return r, actions.Conflict("this service is a static site built from a folder of its repository: it takes no upload yet")

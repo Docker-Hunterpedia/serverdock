@@ -149,6 +149,7 @@
 	let chosen: Record<Arch, string> = $state({ amd64: '', arm64: '' });
 	let saved: Record<Arch, string> = $state({ amd64: '', arm64: '' });
 	let bbusy = $state(false);
+	let refused: Arch | undefined = $state();
 
 	function fillBuilders(out: BuildsOut) {
 		saved = { amd64: out.server_amd64, arm64: out.server_arm64 };
@@ -173,17 +174,28 @@
 		else if (s.status !== 'connected') facts.push('not connected');
 		return `${s.name} (${facts.join(', ')})`;
 	}
+	function chosenWords(arch: Arch): string {
+		const s = servers?.find((x) => x.name === chosen[arch]);
+		if (!chosen[arch]) return 'No builder is chosen.';
+		return s ? `Chosen: ${serverWords(s)}.` : `Chosen: ${chosen[arch]}, which is not in the server list.`;
+	}
 	async function saveBuilders(e: SubmitEvent) {
 		e.preventDefault();
 		if (bbusy) return;
 		bbusy = true;
 		await say('Saving…');
 		try {
-			const out = await runAction<BuildsOut>('builds.set_builders', { server_amd64: chosen.amd64, server_arm64: chosen.arm64 });
+			// Only what changed: an unchanged builder that is offline must not stop a change of the other.
+			const changed = ARCHS.filter((a) => chosen[a] !== saved[a]);
+			const out = await runAction<BuildsOut>('builds.set_builders', Object.fromEntries(changed.map((a) => [`server_${a}`, chosen[a]])));
+			refused = undefined;
 			fillBuilders(out);
 			await say('Saved. The choice applies from the next build.');
 		} catch (err) {
 			await fail(err, 'Not saved: ');
+			const said = err instanceof ApiError ? err.message : '';
+			refused = ARCHS.find((a) => chosen[a] !== saved[a] && chosen[a] && said.includes(chosen[a]));
+			if (refused) links = [{ id: `b-builder-${refused}`, text: `Builder for ${refused}: ${chosen[refused]}` }];
 		} finally {
 			bbusy = false;
 		}
@@ -468,11 +480,12 @@
 					{#each ARCHS as arch (arch)}
 						<div class="field">
 							<label for="b-builder-{arch}">Builder for {arch}</label>
-							<select id="b-builder-{arch}" bind:value={chosen[arch]}>
+							<select id="b-builder-{arch}" bind:value={chosen[arch]} aria-describedby="b-builder-{arch}-now" aria-invalid={refused === arch ? 'true' : undefined} onchange={() => (refused = refused === arch ? undefined : refused)}>
 								<option value="">None chosen</option>
 								{#if saved[arch] && !servers.some((s) => s.name === saved[arch])}<option value={saved[arch]}>{saved[arch]} (not in the server list)</option>{/if}
 								{#each servers as s (s.name)}<option value={s.name}>{serverWords(s)}</option>{/each}
 							</select>
+							<p id="b-builder-{arch}-now" class="hint">{chosenWords(arch)}</p>
 							{#if servers.some((s) => s.name === saved[arch] && s.status === 'revoked')}
 								<p class="warn"><StatusIcon name="warn" /> {saved[arch]} is revoked: builds for {arch} fail until you choose another builder or none.</p>
 							{/if}

@@ -3232,6 +3232,10 @@
               "image_tag": {
                 "type": "string"
               },
+              "method": {
+                "description": "how it was built; absent until the build has started",
+                "type": "string"
+              },
               "number": {
                 "type": "integer"
               },
@@ -3351,6 +3355,10 @@
                   "type": "string"
                 },
                 "image_tag": {
+                  "type": "string"
+                },
+                "method": {
+                  "description": "how it was built; absent until the build has started",
                   "type": "string"
                 },
                 "number": {
@@ -24062,6 +24070,10 @@
                 "description": "build through the connected GitHub App: a push to the branch builds and deploys, and commit statuses are sent. The repository must be on github.com and the app installed on it",
                 "type": "boolean"
               },
+              "method": {
+                "description": "how it is built: dockerfile, or railpack (no Dockerfile needed; the variable PORT is added with the service's port unless there is one). Left out: unchanged, dockerfile for a new source",
+                "type": "string"
+              },
               "repo_url": {
                 "description": "https://host/owner/repo; no user name, token, query or fragment",
                 "type": "string"
@@ -24843,6 +24855,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -24866,6 +24882,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -26500,6 +26517,10 @@
                 "description": "git (any https repository) or github (through the GitHub App)",
                 "type": "string"
               },
+              "method": {
+                "description": "how it is built",
+                "type": "string"
+              },
               "repo_url": {
                 "type": "string"
               },
@@ -26523,6 +26544,7 @@
               "repo_url",
               "branch",
               "dockerfile",
+              "method",
               "auto_deploy"
             ],
             "type": [
@@ -27613,6 +27635,10 @@
                       "description": "git (any https repository) or github (through the GitHub App)",
                       "type": "string"
                     },
+                    "method": {
+                      "description": "how it is built",
+                      "type": "string"
+                    },
                     "repo_url": {
                       "type": "string"
                     },
@@ -27636,6 +27662,7 @@
                     "repo_url",
                     "branch",
                     "dockerfile",
+                    "method",
                     "auto_deploy"
                   ],
                   "type": [
@@ -29153,6 +29180,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -29176,6 +29207,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -30632,6 +30664,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -30655,6 +30691,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -32025,6 +32062,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -32048,6 +32089,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -32598,6 +32640,10 @@
               "github": {
                 "description": "build through the connected GitHub App: a push to the branch builds and deploys, and commit statuses are sent. The repository must be on github.com and the app installed on it",
                 "type": "boolean"
+              },
+              "method": {
+                "description": "how it is built: dockerfile, or railpack (no Dockerfile needed; the variable PORT is added with the service's port unless there is one). Left out: unchanged, dockerfile for a new source",
+                "type": "string"
               },
               "repo_url": {
                 "description": "https://host/owner/repo; no user name, token, query or fragment",
@@ -33284,6 +33330,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -33307,6 +33357,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -34783,6 +34834,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -34806,6 +34861,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -36000,6 +36056,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -36023,6 +36083,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -37357,6 +37418,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -37380,6 +37445,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -38631,6 +38697,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -38654,6 +38724,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -39842,6 +39913,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -39865,6 +39940,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -41062,6 +41138,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -41085,6 +41165,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -42302,6 +42383,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -42325,6 +42410,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -43666,6 +43752,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -43689,6 +43779,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -91786,7 +91877,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Build a service from a Dockerfile in a git repository (https), or change its repository, branch, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs fresh two-factor confirmation; API tokens cannot run it.",
+        "summary": "Build a service from a git repository (https), with its Dockerfile or with Railpack, or change its repository, branch, method, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs fresh two-factor confirmation; API tokens cannot run it.",
         "tags": [
           "services"
         ],

@@ -690,6 +690,7 @@ func (h *handlers) imageInspect(ctx context.Context, raw json.RawMessage, _ *age
 		Version:           info.Version,
 		Engines:           info.Engines,
 		Arch:              info.Architecture,
+		Railpack:          info.Railpack,
 	}, nil
 }
 
