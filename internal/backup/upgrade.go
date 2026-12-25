@@ -230,6 +230,10 @@ func (d *Deps) targetAnswers(ctx context.Context, service int64) string {
 	if err != nil {
 		return "there is no usable backup target: " + d.clean(err, "")
 	}
+	// An SFTP folder never used yet is set up here, as the first backup would.
+	if err := d.ensurePlaced(ctx, &t); err != nil {
+		return "the backup target cannot be used: " + d.clean(err, t.secret())
+	}
 	o, err := d.openTarget(t)
 	if err != nil {
 		return "the backup target cannot be used: " + d.clean(err, t.secret())
@@ -237,7 +241,7 @@ func (d *Deps) targetAnswers(ctx context.Context, service int64) string {
 	defer o.Close()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, err := o.HeadObject(ctx, t.Prefix+"serverdock-probe"); err != nil {
+	if _, err := o.HeadObject(ctx, t.Prefix+"serverdock-test-probe"); err != nil {
 		return "the backup target did not answer: " + d.clean(err, t.secret())
 	}
 	return ""
