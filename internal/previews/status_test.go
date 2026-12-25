@@ -219,7 +219,7 @@ func TestStatusIsTriedAgain(t *testing.T) {
 }
 
 func TestStatusOfAHangingProvider(t *testing.T) {
-	s, box := statusRig(t, nil)
+	s, _ := statusRig(t, nil)
 	s.open()
 	s.p.sending.Wait()
 	s.exec(`UPDATE previews SET status_sent = NULL`)
@@ -230,8 +230,9 @@ func TestStatusOfAHangingProvider(t *testing.T) {
 		calls++
 		mu.Unlock()
 		<-hang
-		return box.send(ctx, a, b, st)
+		return errors.New("the provider timed out")
 	}
+	s.p.after = func(time.Duration, func()) func() bool { return func() bool { return true } }
 	for range 30 {
 		s.p.reportSoon(1)
 	}
@@ -264,5 +265,46 @@ func TestStatusOfARemovedPreview(t *testing.T) {
 	s.p.report(context.Background(), 1)
 	if len(box.sent) != 0 {
 		t.Fatal(box.sent)
+	}
+}
+
+// Review L1: a new failure does not wait out another preview's long wait.
+func TestStatusTimerIsArmedSooner(t *testing.T) {
+	p := &Previews{}
+	var waits []time.Duration
+	stopped := 0
+	p.after = func(d time.Duration, _ func()) func() bool {
+		waits = append(waits, d)
+		return func() bool { stopped++; return true }
+	}
+	p.unsent = map[int64]*unsentStatus{1: {key: "a", tries: 4}}
+	p.retry(2, "")
+	p.retry(1, "a")
+	p.retry(2, "b")
+	p.retry(3, "c")
+	if fmt.Sprint(waits) != fmt.Sprint([]time.Duration{time.Hour, time.Minute}) || stopped != 1 {
+		t.Fatal(waits, stopped)
+	}
+}
+
+// Review S3: statuses stop with the server.
+func TestStatusStopsWithTheServer(t *testing.T) {
+	s, box := statusRig(t, nil)
+	s.open()
+	s.p.sending.Wait()
+	s.exec(`UPDATE previews SET status_sent = NULL`)
+	box.sent = nil
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s.p.unsent = map[int64]*unsentStatus{1: {key: "a"}}
+	s.p.report(ctx, 1)
+	if len(s.p.unsent) != 1 {
+		t.Fatal("a report ran on a stopping server")
+	}
+	s.p.Ctx = ctx
+	s.p.retryUnsent()
+	s.p.sending.Wait()
+	if len(box.sent) != 0 || s.p.unsent[1].tries != 0 {
+		t.Fatal(box.sent, s.p.unsent[1].tries)
 	}
 }

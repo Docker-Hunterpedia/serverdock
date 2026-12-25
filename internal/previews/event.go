@@ -26,6 +26,7 @@ const (
 	reasonClosed   = "closed" // at the provider
 	reasonAge      = "age"
 	reasonRemoved  = "removed"
+	reasonRestored = "restored" // a restored ServerDock backup: previews are made again
 	reasonBaseGone = "base_gone"
 	reasonReopened = "reopened" // removing only: starts again after the last delete
 )
@@ -270,7 +271,7 @@ func decide(row *previewRow, s eventSettings, in webhook.PullInput, now time.Tim
 	if ended {
 		reopened := in.Action == webhook.PullReopened
 		switch r.reason {
-		case reasonAge:
+		case reasonAge, reasonRestored:
 			if !reopened && !(in.Action == webhook.PullUpdated && pushed) {
 				return r, ignoredEnded
 			}

@@ -46,7 +46,10 @@ type Previews struct {
 	// NewestBackup is the newest read-back backup of a database, and CopyData loads one of
 	// them into another database (backup.Runner); nil: a preview that needs a copy fails.
 	NewestBackup func(ctx context.Context, source int64) (int64, error)
-	CopyData     func(ctx context.Context, source, target, backup int64) error
+	// begin records the copy and is called right before anything is loaded.
+	CopyData func(ctx context.Context, source, target, backup int64, begin func() error) error
+	// Routes sends a server's routes after a login changed; nil is Kit.SendRoutes.
+	Routes func(ctx context.Context, service int64) error
 	// HostMemory is the memory of the panel's machine in bytes, 0 or nil when unknown.
 	HostMemory func() int64
 	// Images is this server's Docker, for the built images of previews (images.go).
@@ -63,6 +66,7 @@ type Previews struct {
 	waiting map[int64]bool
 	unsent  map[int64]*unsentStatus
 	stop    func() bool
+	due     time.Time // when the armed timer fires
 	// after is time.AfterFunc; tests set it.
 	after func(time.Duration, func()) (stop func() bool)
 }
@@ -110,8 +114,10 @@ type settling struct {
 	approved, applied  string
 	appliedAt, updated string
 	readSHA, seededAt  string
-	// seedStarted: a copy of data was begun, so data may be there, whole or not.
+	// seedStarted: a copy of data was begun, so data may be there, whole or not. seedFrom is
+	// the backup each database's copy began with.
 	seedStarted     string
+	seedFrom        string
 	fork            bool
 	number, retries int
 	// The base project and its settings; hasSettings false when they are gone.
@@ -201,11 +207,11 @@ func (p *Previews) settle(ctx context.Context, id int64, boot bool, panel func()
 func (s *settling) load() (bool, error) {
 	var project sql.NullInt64
 	err := s.tx.QueryRowContext(s.ctx, `SELECT base_project, number, project_id, state, ifnull(reason_code, ''), ifnull(reason, ''), fork, head_ref, head_sha,
-		ifnull(approved_sha, ''), ifnull(applied_sha, ''), ifnull(applied_at, ''), updated_at, ifnull(read_sha, ''), ifnull(seeded_at, ''), ifnull(seed_started_at, ''), retries,
+		ifnull(approved_sha, ''), ifnull(applied_sha, ''), ifnull(applied_at, ''), updated_at, ifnull(read_sha, ''), ifnull(seeded_at, ''), ifnull(seed_started_at, ''), ifnull(seed_from, ''), retries,
 		EXISTS (SELECT 1 FROM users u WHERE u.id = approved_by AND u.scope = 'admin' AND u.removed_at IS NULL)
 		FROM previews WHERE id = ?`, s.id).
 		Scan(&s.base, &s.number, &project, &s.state, &s.reasonCode, &s.reason, &s.fork, &s.headRef, &s.head,
-			&s.approved, &s.applied, &s.appliedAt, &s.updated, &s.readSHA, &s.seededAt, &s.seedStarted, &s.retries, &s.approver)
+			&s.approved, &s.applied, &s.appliedAt, &s.updated, &s.readSHA, &s.seededAt, &s.seedStarted, &s.seedFrom, &s.retries, &s.approver)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -633,9 +639,42 @@ func (s *settling) provider() (p string) {
 	return p
 }
 
+// sendRoutes has the proxy read a service's login again, when the service is live.
+func (p *Previews) sendRoutes(service int64) {
+	p.async(func() {
+		ctx := p.serverContext()
+		var live bool
+		if err := p.DB.R.QueryRowContext(ctx, `SELECT active_deploy_id IS NOT NULL FROM services WHERE id = ?`, service).Scan(&live); err != nil || !live {
+			return
+		}
+		send := p.Routes
+		if send == nil {
+			send = p.Kit.SendRoutes
+		}
+		if err := send(ctx, service); err != nil {
+			p.log().Warn("a preview's login could not be sent to the proxy", "service", service, "err", agent.CleanText(err.Error(), 200))
+		}
+	})
+}
+
 // protect copies the logins; where the original has none, the preview login.
 func (s *settling) protect(b baseService, id, base int64) error {
 	now := s.p.now().Unix()
+	logins := func() (all string, err error) {
+		err = s.tx.QueryRowContext(s.ctx, `SELECT ifnull(group_concat(username || ':' || password_hash, ','), '') FROM
+			(SELECT username, password_hash FROM site_logins WHERE service_id = ? ORDER BY username)`, id).Scan(&all)
+		return all, err
+	}
+	before, err := logins()
+	if err != nil {
+		return err
+	}
+	// A login that changed under a running preview reaches the proxy now, not with a deploy.
+	defer func() {
+		if after, err := logins(); err == nil && after != before {
+			s.after = append(s.after, func() { s.p.sendRoutes(id) })
+		}
+	}()
 	if _, err := s.tx.ExecContext(s.ctx, `DELETE FROM site_logins WHERE service_id = ?`, id); err != nil {
 		return err
 	}
@@ -762,6 +801,11 @@ func (s *settling) deploy(want string) error {
 			failed, code = text, textCode
 		}
 	}
+	// A copy that broke off, of a database the settings no longer name: nothing starts on
+	// what is half there.
+	if s.seededAt == "" && s.halfCopied() {
+		return s.set("failed", seedCut)
+	}
 	// Data is copied only under programs that never ran: what people did in a preview that
 	// ran is not overwritten when copies are switched on later.
 	ran := slices.ContainsFunc(services, func(x service) bool { return x.engine == "" && x.ran })
@@ -771,7 +815,10 @@ func (s *settling) deploy(want string) error {
 			waiting = true
 			continue
 		}
-		if x.engine == "" && len(s.seed) > 0 && !s.fork && s.seededAt == "" && !ran { // a fork never gets a copy
+		if x.engine == "" && len(s.seed) > 0 && !s.fork && s.seededAt == "" { // a fork never gets a copy
+			if ran {
+				return s.set("failed", seedTooLate)
+			}
 			// The data comes before the programs that read it.
 			ok, err := s.seeded(want)
 			if err != nil {
@@ -904,6 +951,28 @@ func (s *settling) queue(x service, want string) error {
 
 const seedNeedsLogin = "a copy of a database needs a password: a service has an address and no login"
 
+const (
+	seedTooLate = "made before copying was switched on: remove it, then Rebuild"
+	seedCut     = "a copy of data broke off: remove the preview, then press Rebuild"
+)
+
+// halfCopied: a copy was begun for a database the settings do not ask a copy of any more.
+func (s *settling) halfCopied() bool {
+	if s.seedFrom == "" {
+		return false
+	}
+	began := map[string]int64{}
+	if json.Unmarshal([]byte(s.seedFrom), &began) != nil {
+		return true
+	}
+	for name := range began {
+		if !slices.Contains(s.seed, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // openAddress reports whether a service of the preview has an address and no login.
 func (s *settling) openAddress() (bool, error) {
 	return s.exists(`SELECT 1 FROM services sv WHERE sv.project_id = ?1 AND EXISTS (SELECT 1 FROM domains d WHERE d.service_id = sv.id)
@@ -979,7 +1048,11 @@ func (s *settling) step(kind, want, what string) error {
 	}
 	var after func()
 	reason, err := s.attempt(func() (err error) {
-		_, after, err = s.p.Jobs.EnqueuePreviewJobTx(s.ctx, s.tx, kind, jobs.PreviewStep{Preview: s.id, Commit: want}, 3600)
+		timeout := 3600
+		if kind == jobs.KindPreviewSeed {
+			timeout = jobs.BackupJobTimeoutS // a large database takes as long as its restore
+		}
+		_, after, err = s.p.Jobs.EnqueuePreviewJobTx(s.ctx, s.tx, kind, jobs.PreviewStep{Preview: s.id, Commit: want}, timeout)
 		return err
 	})
 	if err != nil {

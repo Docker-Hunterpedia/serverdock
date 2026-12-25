@@ -74,9 +74,10 @@ var previewRules = map[string]previewRule{
 	"builds.cancel": previewAllowed, "deploys.cancel": previewAllowed, "updates.check": previewAllowed,
 	"domains.set_redirect":   previewAllowed,
 	"databases.close_access": previewAllowed, "databases.pooler_remove": previewAllowed, "ports.close": previewAllowed, "webhooks.delete": previewAllowed,
-	"backups.run": previewAllowed, "backups.restore": previewAllowed, "backups.schedule_set": previewAllowed,
+	// A backup would outlive the preview, with what may be a copy of production's data.
+	"backups.run": previewRefused, "backups.restore": previewRefused, "backups.schedule_set": previewRefused,
 	"backups.target_use": previewAllowed, "backups.test_restore": previewAllowed,
-	"volumes.backup": previewAllowed, "volumes.schedule_set": previewAllowed, "volumes.accept_copy": previewAllowed,
+	"volumes.backup": previewRefused, "volumes.schedule_set": previewRefused, "volumes.accept_copy": previewAllowed,
 	"volumes.keep_current": previewAllowed, "volumes.remove_kept": previewAllowed,
 	"guard.set": previewAllowed, "guard.rules_set": previewAllowed, "guard.attack_set": previewAllowed, "guard.unban": previewAllowed,
 	"notify.set": previewAllowed, "system.lifecycle_recorded": previewAllowed, "system.record_update_rollback": previewAllowed,

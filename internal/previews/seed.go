@@ -61,19 +61,20 @@ func (p *Previews) seed(ctx context.Context, _ actions.Call, j jobs.Job) error {
 		if err != nil {
 			return fmt.Errorf("the database %s is not in both projects", agent.CleanText(name, 64))
 		}
-		// Which backup, before anything is loaded: a run after a cut one loads the same.
+		// A run after a cut one loads the same backup. Which one, and that data may be there,
+		// is recorded right before the first byte: what fails earlier can take another.
 		id, ok := began[name]
 		if !ok {
 			if id, err = p.NewestBackup(ctx, source); err != nil {
 				return fmt.Errorf("%s: %w", agent.CleanText(name, 64), err)
 			}
+		}
+		begin := func() error {
 			began[name] = id
+			raw, _ := json.Marshal(began)
+			return p.beginCopy(ctx, step.Preview, project, string(raw))
 		}
-		raw, _ := json.Marshal(began)
-		if err := p.beginCopy(ctx, step.Preview, project, string(raw)); err != nil {
-			return err
-		}
-		if err := p.CopyData(ctx, source, target, id); err != nil {
+		if err := p.CopyData(ctx, source, target, id, begin); err != nil {
 			return fmt.Errorf("%s: %w", agent.CleanText(name, 64), err)
 		}
 	}
@@ -98,7 +99,8 @@ func (p *Previews) seed(ctx context.Context, _ actions.Call, j jobs.Job) error {
 // what guards the preview's login reads this record.
 func (p *Previews) beginCopy(ctx context.Context, preview, project int64, from string) error {
 	refused := ""
-	err := p.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+	// Durable: the data is in the volume whatever the database remembers after a power cut.
+	err := p.DB.WriteTxDurable(ctx, func(tx *sql.Tx) error {
 		var open, ran bool
 		if err := tx.QueryRowContext(ctx, `SELECT
 			EXISTS (SELECT 1 FROM services sv WHERE sv.project_id = ?1 AND EXISTS (SELECT 1 FROM domains d WHERE d.service_id = sv.id)
@@ -112,7 +114,7 @@ func (p *Previews) beginCopy(ctx context.Context, preview, project int64, from s
 		case open:
 			refused = seedNeedsLogin
 		case ran:
-			refused = "the preview has run: its data is not overwritten"
+			refused = seedTooLate
 		}
 		if refused != "" {
 			return nil

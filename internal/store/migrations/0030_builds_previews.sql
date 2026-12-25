@@ -73,7 +73,7 @@ CREATE TABLE previews (
 	number         INTEGER NOT NULL CHECK (number BETWEEN 1 AND 999999999),
 	project_id     INTEGER UNIQUE REFERENCES projects(id) ON DELETE SET NULL,
 	state          TEXT NOT NULL CHECK (state IN ('waiting', 'limit', 'creating', 'active', 'failed', 'removing', 'closed')),
-	reason_code    TEXT,                             -- removing and closed: closed | age | removed | base_gone; removing only: reopened (starts again after the last delete)
+	reason_code    TEXT,                             -- removing and closed: closed | age | removed | restored | base_gone; removing only: reopened (starts again after the last delete)
 	reason         TEXT CHECK (reason IS NULL OR length(reason) <= 512),
 	fork           INTEGER NOT NULL CHECK (fork IN (0, 1)),  -- also a bot's; set by the first event, never changed
 	head_ref       TEXT NOT NULL CHECK (length(head_ref) <= 255),   -- the branch, for display and refs/heads/

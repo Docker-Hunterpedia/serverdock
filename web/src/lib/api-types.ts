@@ -11597,7 +11597,7 @@ export interface components {
             provider?: string;
             /** @description https://host/owner/repo; with github also owner/name */
             repository?: string;
-            /** @description database services that start with the newest backup that was read back */
+            /** @description database services that start with the newest backup that was read back. Everyone who can push a branch can read this data, and the app may act on it */
             seed?: string[];
             /** @description the enrolled server previews run on; empty: the panel's server */
             server?: string;

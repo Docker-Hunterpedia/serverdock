@@ -20361,7 +20361,7 @@
             "type": "string"
           },
           "seed": {
-            "description": "database services that start with the newest backup that was read back",
+            "description": "database services that start with the newest backup that was read back. Everyone who can push a branch can read this data, and the app may act on it",
             "items": {
               "type": "string"
             },

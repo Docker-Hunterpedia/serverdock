@@ -192,7 +192,7 @@ func (s *settleRig) end(prefix, how string) {
 		case jobs.KindServiceDelete:
 			s.exec(`DELETE FROM services WHERE 'service:' || id = ?`, j.lock)
 		case jobs.KindPreviewSeed: // the job says it itself (seed.go)
-			s.exec(`UPDATE previews SET seeded_at = 'x'`)
+			s.exec(`UPDATE previews SET seeded_at = 'x', seed_from = '{"db":1}'`)
 		}
 	}
 }
@@ -943,6 +943,20 @@ func TestSettleKeepsTheProjectsServer(t *testing.T) {
 	s.event(ev{"updated", shaB, 2, false})
 	s.settle()
 	if got := list() + "|" + s.text(`SELECT substr(applied_sha, 1, 1) FROM previews`) + "|" + s.state(); got != "edge|b|creating" {
+		t.Fatal(got)
+	}
+}
+
+// Security L2: a preview made on this server is not judged by the server the settings name
+// now.
+func TestSettleOnItsOwnServerAfterTheSettingsMoved(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.open()
+	s.server("other", "D2")
+	s.exec(`UPDATE preview_settings SET server_name = 'other'`)
+	s.event(ev{"updated", shaB, 2, false})
+	s.settle()
+	if got := s.state() + "|" + s.text(`SELECT substr(applied_sha, 1, 1) FROM previews`); got != "creating|b" {
 		t.Fatal(got)
 	}
 }

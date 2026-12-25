@@ -32,6 +32,18 @@ its engine needs: MySQL and MongoDB get at least 1024 MB, whatever a smaller lim
 says. The settings show what one preview may use in all, and no copy is made on a
 server with less than that plus 400 MB.
 
+A copy carries everything the database holds, also what the app keeps there to reach
+others: API keys, session tokens, webhook addresses, and in PostgreSQL the passwords of
+foreign servers (user mappings). The preview's own jobs run on it. Whoever can push a
+branch of the repository can read all of it.
+
+No backup is made of a preview, and deleting one of its services deletes its volumes.
+
+When a ServerDock backup is restored, every open preview is removed, with its volumes;
+the next push, or Create preview, makes it again. A preview made after the backup was
+taken is not known to the restored ServerDock: look for its containers and volumes with
+`docker ps -a` and `docker volume ls` and remove them by hand.
+
 ## What the Git provider is told
 
 Each commit of a preview gets one commit status, named "ServerDock preview": pending while it waits or is made, success only when every deploy passed, failure with a short sentence otherwise. It links to the preview's address, never to the panel. GitHub uses the GitHub App; GitLab and Gitea need the status token of the preview settings. A status that could not be sent is tried again after 1, 5 and 30 minutes, then hourly, six times in all, and at the next change, start or daily run. It does not change the preview.

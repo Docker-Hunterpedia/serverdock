@@ -148,7 +148,7 @@ func (s *settling) finish() error {
 		retries = 0, reason = NULL, approved_sha = NULL, approved_by = NULL, approved_at = NULL, updated_at = ? WHERE id = ?`, now, s.id); err != nil {
 		return err
 	}
-	s.applied, s.appliedAt, s.readSHA, s.seededAt, s.seedStarted, s.retries, s.approved = "", "", "", "", "", 0, ""
+	s.applied, s.appliedAt, s.readSHA, s.seededAt, s.seedFrom, s.retries, s.approved = "", "", "", "", "", 0, ""
 	if s.p.Resolve != nil {
 		key := s.alertKey()
 		s.after = append(s.after, func() { s.p.Resolve(key) })

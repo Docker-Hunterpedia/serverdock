@@ -28,6 +28,7 @@ const ENDED: Record<string, string> = {
 	age: 'It ended by its age.',
 	removed: 'A person removed it.',
 	base_gone: 'The project, or its preview settings, are gone.',
+	restored: 'Removed because a ServerDock backup was restored.',
 	reopened: 'It was opened again and starts when the removal is done.'
 };
 
@@ -48,7 +49,7 @@ export const isOpen = (p: Preview) => p.state !== 'closed';
 
 /** Rebuild makes a preview again, also one that ended by its age or by hand; not one closed at the git host, and a waiting one needs approval. */
 export const canRebuild = (p: Preview) =>
-	p.state === 'closed' || p.state === 'removing' ? p.reason_code === 'age' || p.reason_code === 'removed' : p.state !== 'waiting';
+	p.state === 'closed' || p.state === 'removing' ? p.reason_code === 'age' || p.reason_code === 'removed' || p.reason_code === 'restored' : p.state !== 'waiting';
 
 export const ageText = (p: Preview) =>
 	p.state === 'closed' ? (p.closed_at ? `Closed ${absolute(p.closed_at)}` : 'Closed') : `Made ${absolute(p.created_at)}; ends ${absolute(p.expires_at)}`;

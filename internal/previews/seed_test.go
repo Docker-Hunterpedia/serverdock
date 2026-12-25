@@ -56,7 +56,10 @@ func TestSeedCopiesOnce(t *testing.T) {
 	s, run := seedRig(t)
 	var copies []string
 	var broken error = errors.New("the backup could not be opened")
-	s.p.CopyData = func(_ context.Context, source, target, _ int64) error {
+	s.p.CopyData = func(_ context.Context, source, target, _ int64, begin func() error) error {
+		if err := begin(); err != nil {
+			return err
+		}
 		copies = append(copies, fmt.Sprint(source == s.original(), target == s.id("db")))
 		return broken
 	}
@@ -79,7 +82,13 @@ func TestSeedCopiesOnce(t *testing.T) {
 		"closed":   `UPDATE previews SET state = 'removing', seeded_at = NULL`,
 	} {
 		s, run := seedRig(t)
-		s.p.CopyData = func(context.Context, int64, int64, int64) error { t.Fatal(what, ": copied"); return nil }
+		s.p.CopyData = func(_ context.Context, _, _, _ int64, begin func() error) error {
+			err := begin() // what loads asks right before it does
+			if err == nil {
+				t.Fatal(what, ": copied")
+			}
+			return err
+		}
 		s.exec(change)
 		if err := run(); err == nil {
 			t.Error(what)
@@ -104,7 +113,10 @@ func TestSeedWithoutABackup(t *testing.T) {
 func TestSeedLoadsTheSameBackup(t *testing.T) {
 	s, run := seedRig(t)
 	var loaded []int64
-	s.p.CopyData = func(_ context.Context, _, _, id int64) error {
+	s.p.CopyData = func(_ context.Context, _, _, id int64, begin func() error) error {
+		if err := begin(); err != nil {
+			return err
+		}
 		loaded = append(loaded, id)
 		return errors.New("cut")
 	}
@@ -152,7 +164,7 @@ func TestPreviewMemory(t *testing.T) {
 func TestSeedNotUnderAProgramThatRan(t *testing.T) {
 	for what, then := range map[string]string{
 		"live":    ``,
-		"stopped": `UPDATE services SET active_deploy_id = NULL`,
+		"stopped": `UPDATE services SET active_deploy_id = NULL WHERE name = 'web' AND project_id IN (SELECT project_id FROM previews)`,
 	} {
 		s := newSettleRig(t, nil)
 		s.activate()
@@ -162,12 +174,13 @@ func TestSeedNotUnderAProgramThatRan(t *testing.T) {
 		}
 		s.exec(`UPDATE preview_settings SET seed_json = '["db"]'`) // no login either
 		s.settle()
-		if got := s.pending() + "|" + s.state(); strings.Contains(got, "preview_seed") || strings.Contains(got, seedNeedsLogin) {
+		if got := s.pending() + "|" + s.state(); got != "|failed: "+seedTooLate {
 			t.Error(what, got)
 		}
 		s.exec(`UPDATE preview_settings SET login_user = 'u', login_hash = 'h'`)
 		s.event(ev{"updated", shaB, 2, false})
 		s.settle()
+		t.Log(s.pending(), "|", s.state())
 		if got := s.pending(); strings.Contains(got, "preview_seed") {
 			t.Error(what, got)
 		}
@@ -184,7 +197,10 @@ func TestSeedBegunKeepsItsLogin(t *testing.T) {
 			s.event(ev{"updated", shaB, 2, false})
 			s.settle()
 		}
-		s.p.CopyData = func(context.Context, int64, int64, int64) error {
+		s.p.CopyData = func(_ context.Context, _, _, _ int64, begin func() error) error {
+			if err := begin(); err != nil {
+				return err
+			}
 			if s.text(`SELECT ifnull(seed_started_at, '') FROM previews`) == "" {
 				t.Fatal("copied before it was recorded")
 			}
@@ -206,5 +222,132 @@ func TestSeedBegunKeepsItsLogin(t *testing.T) {
 		if got := s.count("site_logins WHERE service_id = ?", s.id("web")); got != "1" {
 			t.Error(during, "the login is gone: ", got)
 		}
+	}
+}
+
+// Review M2: a database the settings no longer name, whose copy began and did not end,
+// starts no program.
+func TestSeedCutStartsNothing(t *testing.T) {
+	s, run := seedRig(t)
+	s.p.CopyData = func(_ context.Context, _, _, _ int64, begin func() error) error {
+		if err := begin(); err != nil {
+			return err
+		}
+		return errors.New("cut")
+	}
+	_ = run()
+	s.end("preview_seed", failed)
+	s.exec(`UPDATE preview_settings SET seed_json = '[]'`) // the login stays
+	s.event(ev{"updated", shaB, 2, false})
+	s.settle()
+	if got := s.state() + "|" + s.pending(); got != "failed: "+seedCut+"|" {
+		t.Fatal(got)
+	}
+}
+
+// Review S3: the last write of the copy asks again for the preview and its project; the job
+// for the server, and for previews still being on.
+func TestSeedAsksAgain(t *testing.T) {
+	for what, during := range map[string]string{
+		"the project went": `UPDATE previews SET project_id = NULL`,
+		"being removed":    `UPDATE previews SET state = 'removing'`,
+	} {
+		s, run := seedRig(t)
+		s.p.CopyData = func(context.Context, int64, int64, int64, func() error) error { s.exec(during); return nil }
+		if err := run(); err == nil || s.text(`SELECT ifnull(seeded_at, '') FROM previews`) != "" {
+			t.Error(what, err)
+		}
+	}
+	s, run := seedRig(t)
+	s.p.CopyData = func(context.Context, int64, int64, int64, func() error) error { t.Fatal("copied"); return nil }
+	s.exec(`UPDATE preview_settings SET enabled = 0`)
+	if err := run(); err == nil {
+		t.Error("previews are off")
+	}
+	r := newSettleRig(t, nil)
+	r.imagesOnly()
+	r.server("other", "D2")
+	r.exec(`UPDATE preview_settings SET server_name = 'other'`)
+	r.open()
+	r.exec(`UPDATE preview_settings SET server_name = NULL, seed_json = '["db"]'`)
+	r.p.NewestBackup = func(context.Context, int64) (int64, error) { return 1, nil }
+	r.p.CopyData = func(context.Context, int64, int64, int64, func() error) error { t.Fatal("copied"); return nil }
+	if err := r.p.seed(context.Background(), actions.Call{}, jobs.Job{Payload: []byte(`{"preview":1}`)}); err == nil || !strings.Contains(err.Error(), "stays on this server") {
+		t.Error("remote: ", err)
+	}
+}
+
+// Review S3: only a backup that was read back and is there counts.
+func TestSeedWantsAVerifiedBackup(t *testing.T) {
+	for _, spoil := range []string{`UPDATE backups SET state = 'failed'`, `UPDATE backups SET missing_at = 'x'`} {
+		s := newSettleRig(t, nil)
+		s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'u', login_hash = 'h'`)
+		s.backup()
+		s.exec(spoil)
+		s.open()
+		s.end("deploy", ok)
+		s.settle()
+		if got := s.state(); !strings.Contains(got, "there is no backup of the database db") {
+			t.Error(spoil, got)
+		}
+	}
+}
+
+// Security L4: a login that changed under a live preview goes to the proxy at once.
+func TestChangedLoginIsSent(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.exec(`UPDATE preview_settings SET login_user = 'u', login_hash = 'h'`)
+	var sent []int64
+	s.p.Routes = func(_ context.Context, service int64) error { sent = append(sent, service); return nil }
+	s.p.run = func(f func()) { f() }
+	s.activate()
+	sent = nil
+	s.settle()
+	if len(sent) != 0 {
+		t.Fatal("unchanged: ", sent)
+	}
+	s.exec(`UPDATE preview_settings SET login_hash = 'h2'`)
+	s.event(ev{"updated", shaB, 2, false})
+	s.settle()
+	if len(sent) != 1 || sent[0] != s.id("web") {
+		t.Fatal(sent)
+	}
+}
+
+// Review S3: an approved fork is not given a copy.
+func TestSettleNeverCopiesForAFork(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.imagesOnly()
+	s.open()
+	// The schema keeps forks and copies apart (forks need a build server, a copy none), so
+	// only past it does the last check in settle show.
+	s.exec(`PRAGMA ignore_check_constraints = ON`)
+	s.exec(`UPDATE preview_settings SET forks = 1, seed_json = '["db"]', login_user = 'u', login_hash = 'h'`)
+	s.exec(`UPDATE previews SET fork = 1, approved_sha = head_sha, approved_by = 1, approved_at = 'x'`)
+	s.end("deploy", ok)
+	s.settle()
+	if got := s.pending() + "|" + s.state(); strings.Contains(got, "preview_seed") || strings.Contains(got, "failed") {
+		t.Fatal(got)
+	}
+}
+
+// Systems S2: a copy that failed before anything was loaded records nothing, so a newer
+// backup is taken next time.
+func TestSeedRefusedBeforeLoadingTakesTheNewerBackup(t *testing.T) {
+	s, run := seedRig(t)
+	var loaded []int64
+	s.p.CopyData = func(_ context.Context, _, _, id int64, _ func() error) error {
+		loaded = append(loaded, id)
+		return errors.New("not enough free disk space")
+	}
+	_ = run()
+	if got := s.text(`SELECT ifnull(seed_started_at, '') || ifnull(seed_from, '') FROM previews`); got != "" {
+		t.Fatal("marked: ", got)
+	}
+	s.exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, dump_bytes, dump_sha256, raw_bytes, started_at)
+		VALUES (?, 'shop/db', 'postgres', 'manual', 'verified', 'k2', 1, 'x', 1, 'y')`, s.original())
+	_ = run()
+	if fmt.Sprint(loaded) != "[1 2]" {
+		t.Fatal(loaded)
 	}
 }

@@ -296,7 +296,7 @@ func (d Deps) rebuild(ctx context.Context, in NumberIn) (PreviewOut, error) {
 		expires := d.now().UTC().AddDate(0, 0, r.maxAgeDays).Format(timeLayout)
 		if r.state == "closed" || r.state == "removing" {
 			switch r.reason {
-			case reasonAge, reasonRemoved:
+			case reasonAge, reasonRemoved, reasonRestored:
 			case reasonReopened:
 				return nil // it starts again already
 			default:

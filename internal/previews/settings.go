@@ -99,7 +99,7 @@ type SettingsIn struct {
 	MemoryMB         int      `json:"memory_mb,omitempty" doc:"the most a container may use, 64 to 65536 (default 512); a database gets at least what its engine needs (MySQL and MongoDB 1024)"`
 	CPUsMilli        int      `json:"cpus_milli,omitempty" doc:"the most a container may use, 50 to 64000 (default 500)"`
 	Variables        []VarIn  `json:"variables,omitempty" doc:"the complete list: what is not listed is not set"`
-	Seed             []string `json:"seed,omitempty" doc:"database services that start with the newest backup that was read back"`
+	Seed             []string `json:"seed,omitempty" doc:"database services that start with the newest backup that was read back. Everyone who can push a branch can read this data, and the app may act on it"`
 	LoginUser        string   `json:"login_user,omitempty" doc:"the site login of previews whose service has none"`
 	LoginPassword    string   `json:"login_password,omitempty" sd:"secret" doc:"empty keeps the stored password of the same user"`
 }
