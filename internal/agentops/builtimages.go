@@ -5,8 +5,7 @@ import (
 	"sync"
 )
 
-// The requests of image_in and built_images_remove (plan 0045). The ops are in the protocol;
-// their handlers are track 45-C's, after the security review of the design.
+// The requests of image_in and built_images_remove (plan 0045).
 
 // ImageInArgs is the request of image_in: the name the image gets on this server.
 type ImageInArgs struct {
@@ -26,18 +25,22 @@ func (a ImageInArgs) Check() error {
 }
 
 // BuiltImagesRemoveArgs is the request of built_images_remove: the built images of one
-// service go, except those in Keep (image ids).
+// service with a build number below Below go, except those in Keep (image ids). The panel
+// reads Below (its next build number) before it reads Keep, so an image that arrives between
+// the two stays.
 type BuiltImagesRemoveArgs struct {
 	Service int64    `json:"service"`
+	Below   int64    `json:"below"`
 	Keep    []string `json:"keep,omitempty"`
 }
 
 // maxKeepImages is above the most versions a service keeps.
 const maxKeepImages = 32
 
-// Check refuses a request without a service, or with a keep list that is not image ids.
+// Check refuses a request without a service or a bound, or with a keep list that is not
+// image ids.
 func (a BuiltImagesRemoveArgs) Check() error {
-	if a.Service <= 0 || len(a.Keep) > maxKeepImages {
+	if a.Service <= 0 || a.Below <= 0 || len(a.Keep) > maxKeepImages {
 		return errArgs
 	}
 	for _, id := range a.Keep {

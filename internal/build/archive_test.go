@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"maps"
 	"runtime"
 	"slices"
 	"strconv"
@@ -35,13 +36,19 @@ func newArchive(tag, layer, diffID string) testArchive {
 	desc := func(mediaType, body string) string {
 		return `{"mediaType":"` + mediaType + `","digest":"sha256:` + sha(body) + `","size":` + strconv.Itoa(len(body))
 	}
-	a := testArchive{layer: layer, config: `{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":["` + diffID + `"]}}`}
+	a := testArchive{layer: layer, config: `{"architecture":"` + runtime.GOARCH + `","os":"linux","rootfs":{"type":"layers","diff_ids":["` + diffID + `"]}}`}
 	a.manifest = `{"schemaVersion":2,"config":` + desc("application/vnd.oci.image.config.v1+json", a.config) +
 		`},"layers":[` + desc("application/vnd.oci.image.layer.v1.tar+gzip", layer) + `}]}`
 	a.index = `{"schemaVersion":2,"manifests":[` + desc("application/vnd.oci.image.manifest.v1+json", a.manifest) +
 		`,"annotations":{"io.containerd.image.name":"` + tag + `","org.opencontainers.image.ref.name":"b3"}}]}`
 	a.list = `[{"Config":"blobs/sha256/` + sha(a.config) + `","RepoTags":["` + tag + `"],"Layers":["blobs/sha256/` + sha(layer) + `"]}]`
 	return a
+}
+
+// relayImage is the panel's check, as a build on this server runs it.
+func relayImage(ctx context.Context, dst io.Writer, src io.Reader, tag string) error {
+	_, err := relay(ctx, dst, src, relayOptions{Tag: tag, Arch: runtime.GOARCH, Unpack: unpackLayer})
+	return err
 }
 
 // files are the archive's entries in BuildKit's order.
@@ -84,6 +91,24 @@ func zstded(t *testing.T, s string) string {
 	return string(w.EncodeAll([]byte(s), nil))
 }
 
+func entriesOf(archive string) map[string]string {
+	out := map[string]string{}
+	for tr := tar.NewReader(strings.NewReader(archive)); ; {
+		h, err := tr.Next()
+		if err != nil {
+			return out
+		}
+		body, _ := io.ReadAll(tr)
+		out[h.Name] = string(body)
+	}
+}
+
+func blobsOf(archive string) map[string]string {
+	out := entriesOf(archive)
+	maps.DeleteFunc(out, func(name, _ string) bool { return !isBlob(name) })
+	return out
+}
+
 // Docker takes what an archive names but does not carry from its store, which holds every
 // app's images. So does a layer ID it has: it then keeps that layer's files and drops the
 // carried ones. Both are refused before the archive ends.
@@ -105,8 +130,8 @@ func TestRelayImageRefusesWhatTheArchiveDoesNotCarry(t *testing.T) {
 		out, err := relay(good.files())
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
-		} else if out != good.pack() {
-			t.Errorf("%s: the archive was changed on the way", name)
+		} else if got, want := blobsOf(out), blobsOf(good.pack()); !maps.Equal(got, want) {
+			t.Errorf("%s: the blobs were changed on the way", name)
 		}
 		if _, err := relay(newArchive(tag, layer, theirs).files()); !errors.Is(err, errLayer) {
 			t.Errorf("%s, a config that claims another layer's ID: %v", name, err)

@@ -15,22 +15,25 @@ import (
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 // The image tar buildctl writes is untrusted: a build that took over buildkitd could
 // write any archive, and Docker's image load tags whatever names the archive's
-// manifest.json (RepoTags) and index.json (name annotations) carry. relayImage copies
+// manifest.json (RepoTags) and index.json (name annotations) carry. relay copies
 // the archive entry by entry into Docker's load and refuses, before the archive ends
 // (so before Docker acts on it), anything but the one layout BuildKit writes: the files
-// below, each once, for one image with the build's own tag. Docker resolves the whole
+// below, each once, for one image with the build's own tag. The three metadata files do not
+// go on as they came: relay writes its own from what it checked. Docker resolves the whole
 // path of an entry ("x/../manifest.json" is manifest.json, a link is followed), so a
 // name that is only close to one of these is refused, not compared.
 //
 // Docker takes what an archive names but does not carry from its own store, which holds
 // every app's images: a layer it has under that digest, and, when the config claims the ID
 // of a layer it has unpacked, those files instead of the carried ones. So every blob is
-// hashed as it passes (a layer also unpacked), and before the archive ends everything the
-// manifests and the config name must have been in it.
+// hashed as it passes (on the panel a layer is also unpacked, ADR 0044), and before the
+// archive ends everything the manifests and the config name must have been in it.
 
 const (
 	// maxMeta bounds manifest.json, index.json and oci-layout.
@@ -43,17 +46,68 @@ const (
 	// asks every decoder to support, the most BuildKit's encoder uses at any level, and what
 	// zstd itself uses up to level 19; only --long and --ultra go beyond.
 	maxZstdWindow = 8 << 20
+	// maxLayers is what Docker allows an image.
+	maxLayers = 127
+	// drainMax bounds what may follow the tar's end mark.
+	drainMax = 1 << 20
+	// copyBuffer is read at a time from the archive, so Docker gets large writes.
+	copyBuffer = 64 << 10
 )
 
-var (
-	errForeignName = errors.New("the image archive names an image other than this build's")
-	errArchive     = errors.New("the image archive has an entry that BuildKit does not write")
-	errBlob        = errors.New("the image archive holds a blob that is not what its name says")
-	errMissing     = errors.New("the image archive names a layer or blob that it does not hold itself, so Docker would have taken another image's")
-	errLayer       = errors.New("the image archive's config says a layer holds other files than the layer carries")
-	errWindow      = errors.New("the image archive has a layer compressed with a zstd window over 8 MiB (zstd --long or --ultra), which ServerDock does not unpack; use a base image compressed without them, or in gzip")
-	errManifest    = errors.New("the image archive's manifests do not describe one image the same way")
+// refusedError is a check that the archive did not pass.
+type refusedError string
+
+func (e refusedError) Error() string { return string(e) }
+
+const (
+	errForeignName = refusedError("the image archive names an image other than this build's")
+	errArchive     = refusedError("the image archive has an entry that BuildKit does not write")
+	errBlob        = refusedError("the image archive holds a blob that is not what its name says")
+	errMissing     = refusedError("the image archive names a layer or blob that it does not hold itself, so Docker would have taken another image's")
+	errLayer       = refusedError("the image archive's config says a layer holds other files than the layer carries")
+	errWindow      = refusedError("the image archive has a layer compressed with a zstd window over 8 MiB (zstd --long or --ultra), which ServerDock does not unpack; use a base image compressed without them, or in gzip")
+	errManifest    = refusedError("the image archive's manifests do not describe one image the same way")
+	errMetaSize    = refusedError("the image archive's metadata is too large")
+	errNoManifest  = refusedError("the image archive has no manifest")
+	errTooLarge    = refusedError("the image archive unpacks to more than there is room for on this server's disk")
+	errLabel       = refusedError("the image archive's image carries a serverdock.* label, which ServerDock reserves")
+	errPlatform    = refusedError("the image archive's image is not for this server's processor")
+	errTrailing    = refusedError("the image archive goes on after its end")
 )
+
+// unpacker opens the unpacked form of a compressed blob, told by its first bytes. A nil
+// reader with no error is a blob that is not compressed.
+type unpacker func(first []byte, r io.Reader) (io.ReadCloser, error)
+
+var zstdMagic = []byte{0x28, 0xb5, 0x2f, 0xfd}
+
+// compressed tells gzip and zstd by a blob's first bytes, as Docker does it.
+func compressed(first []byte) (isGzip, isZstd bool) {
+	isGzip = len(first) >= 2 && first[0] == 0x1f && first[1] == 0x8b
+	// The second form is a skippable frame, which zstd:chunked layers carry.
+	isZstd = len(first) == 4 && (bytes.Equal(first, zstdMagic) || first[0]&0xf0 == 0x50 && bytes.Equal(first[1:], []byte{0x2a, 0x4d, 0x18}))
+	return isGzip, isZstd
+}
+
+// unpackLayer is the panel's unpacker. Nothing an agent runs refers to it, so the slim
+// agent's program does not carry the zstd decoder (ADR 0044).
+func unpackLayer(first []byte, r io.Reader) (io.ReadCloser, error) {
+	switch isGzip, isZstd := compressed(first); {
+	case isGzip:
+		zr, err := gzip.NewReader(r)
+		if err != nil {
+			return nil, err
+		}
+		return zr, nil
+	case isZstd:
+		zr, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true), zstd.WithDecoderMaxWindow(maxZstdWindow))
+		if err != nil {
+			return nil, err
+		}
+		return zr.IOReadCloser(), nil
+	}
+	return nil, nil
+}
 
 // isBlob reports whether name is blobs/sha256/ and 64 lower-case hex characters.
 func isBlob(name string) bool {
@@ -61,26 +115,45 @@ func isBlob(name string) bool {
 	return ok && len(d) == 64 && strings.Trim(d, "0123456789abcdef") == ""
 }
 
-// relayImage reads a tar from src and writes the same entries to dst, the three metadata
-// files last. It returns an error (and the caller breaks the load) on a malformed archive,
-// a foreign name, or anything named that the archive does not carry. ctx ends the unpacking
-// of a layer, which reads little and can go on for long.
-func relayImage(ctx context.Context, dst io.Writer, src io.Reader, tag string) error {
+// relayOptions is what relay holds the archive against.
+type relayOptions struct {
+	Tag  string
+	Arch string
+	// Unpack is nil on an agent: compressed layers are then not compared with their diff_id.
+	Unpack unpacker
+	// MaxUnpacked bounds the unpacked bytes of all layers; asked once, at the first blob.
+	MaxUnpacked func() int64
+}
+
+// digests are the two ids Docker may give the image: the manifest's digest (the containerd
+// store) and the config's (the older one).
+type digests struct{ manifest, config string }
+
+// relay reads a tar from src and writes the same blobs to dst, then its own three metadata
+// files. It returns an error (and the caller breaks the load) on a malformed archive, a
+// foreign name, or anything named that the archive does not carry. It reads src to its end
+// before the metadata goes on, so a source that fails late never leaves a whole image. ctx
+// ends the unpacking of a layer, which reads little and can go on for long.
+func relay(ctx context.Context, dst io.Writer, src io.Reader, o relayOptions) (digests, error) {
 	tr := tar.NewReader(src)
 	tw := tar.NewWriter(dst)
 	seen := map[string]bool{}
-	got := carried{unpacked: map[string]string{}, docs: map[string][]byte{}}
+	got := carried{o: o, left: -1, unpacked: map[string]string{}, sizes: map[string]int64{}, docs: map[string][]byte{}}
 	var meta []metaFile
+	var none digests
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
+		if errors.Is(err, tar.ErrHeader) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return none, errArchive
+		}
 		if err != nil {
-			return err
+			return none, err
 		}
 		if seen[h.Name] || len(seen) == maxEntries || sparse(h) {
-			return errArchive
+			return none, errArchive
 		}
 		seen[h.Name] = true
 		// Only these fields go on: no links, no extended headers.
@@ -89,96 +162,91 @@ func relayImage(ctx context.Context, dst io.Writer, src io.Reader, tag string) e
 		case h.Typeflag == tar.TypeDir && (name == "blobs/" || name == "blobs/sha256/"):
 			out.Size = 0
 			if err := tw.WriteHeader(out); err != nil {
-				return err
+				return none, err
 			}
 		case h.Typeflag == tar.TypeReg && (name == "manifest.json" || name == "index.json" || name == "oci-layout"):
 			if h.Size > maxMeta {
-				return errors.New("the image archive's metadata is too large")
+				return none, errMetaSize
 			}
 			body, err := io.ReadAll(io.LimitReader(tr, maxMeta+1))
 			if err != nil {
-				return err
+				return none, err
 			}
-			if err := checkNames(name, body, tag); err != nil {
-				return err
+			if err := checkNames(name, body, o.Tag); err != nil {
+				return none, err
 			}
-			meta = append(meta, metaFile{out, body})
+			meta = append(meta, metaFile{name, body})
 		case h.Typeflag == tar.TypeReg && isBlob(name):
 			if err := tw.WriteHeader(out); err != nil {
-				return err
+				return none, err
 			}
 			if err := got.blob(ctx, tw, tr, strings.TrimPrefix(name, "blobs/sha256/"), h.Size); err != nil {
-				return err
+				return none, err
 			}
 		default:
-			return errArchive
+			return none, errArchive
 		}
 	}
 	// Docker reads one or the other, depending on its image store: both must be there.
 	if !seen["manifest.json"] || !seen["index.json"] {
-		return errors.New("the image archive has no manifest")
+		return none, errNoManifest
 	}
-	if err := got.check(meta); err != nil {
-		return err
+	image, err := got.check(meta)
+	if err != nil {
+		return none, err
 	}
-	for _, m := range meta {
-		if err := tw.WriteHeader(m.header); err != nil {
-			return err
+	switch n, err := io.CopyN(io.Discard, src, drainMax+1); {
+	case n > drainMax:
+		return none, errTrailing
+	case !errors.Is(err, io.EOF):
+		return none, err
+	}
+	for _, m := range image.metadata(o.Tag) {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: m.name, Mode: 0o644, Size: int64(len(m.body))}); err != nil {
+			return none, err
 		}
 		if _, err := tw.Write(m.body); err != nil {
-			return err
+			return none, err
 		}
 	}
-	return tw.Close()
+	return digests{image.manifest.Digest, image.config}, tw.Close()
 }
 
 type metaFile struct {
-	header *tar.Header
-	body   []byte
+	name string
+	body []byte
 }
 
 // carried is what the archive's blobs turned out to be.
 type carried struct {
-	unpacked map[string]string // a blob's digest: the digest of what it unpacks to
+	o        relayOptions
+	left     int64             // unpacked bytes still allowed; -1: not asked yet
+	unpacked map[string]string // a blob's digest: the digest of what it unpacks to; "" not looked at
+	sizes    map[string]int64  // a blob's digest: its length
 	docs     map[string][]byte // the JSON blobs
 	docBytes int
 }
 
-var zstdMagic = []byte{0x28, 0xb5, 0x2f, 0xfd}
-
-// blob copies one blob to w and records it. A layer's compression is read from its first
-// bytes, as Docker does it.
+// blob copies one blob to w and records it.
 func (c *carried) blob(ctx context.Context, w *tar.Writer, r io.Reader, digest string, size int64) error {
 	sum := sha256.New()
-	in := bufio.NewReader(io.TeeReader(r, io.MultiWriter(w, sum)))
+	in := bufio.NewReaderSize(io.TeeReader(r, io.MultiWriter(w, sum)), copyBuffer)
 	first, _ := in.Peek(4) // a short blob gives fewer; a read error comes again below
-	var inner hash.Hash    // of the unpacked bytes of a compressed blob
+	isGzip, isZstd := compressed(first)
+	var inner hash.Hash // of the unpacked bytes of a compressed blob
 	var doc *bytes.Buffer
-	var unpack io.Reader
+	whole := false
 	switch {
-	case len(first) >= 2 && first[0] == 0x1f && first[1] == 0x8b:
+	case (isGzip || isZstd) && c.o.Unpack != nil:
 		inner = sha256.New()
-		if zr, err := gzip.NewReader(in); err == nil {
-			unpack = zr
-		}
-	// The second form is a skippable frame, which zstd:chunked layers carry.
-	case len(first) == 4 && (bytes.Equal(first, zstdMagic) || first[0]&0xf0 == 0x50 && bytes.Equal(first[1:], []byte{0x2a, 0x4d, 0x18})):
-		inner = sha256.New()
-		zr, err := zstd.NewReader(in, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true), zstd.WithDecoderMaxWindow(maxZstdWindow))
-		if err != nil {
+		if err := c.unpack(ctx, inner, first, in, &whole); err != nil {
 			return err
 		}
-		defer zr.Close()
-		unpack = zr
-	case len(first) > 0 && first[0] == '{' && size <= maxMeta && c.docBytes+int(size) <= maxDocs:
+	case !isGzip && !isZstd && len(first) > 0 && first[0] == '{' && size <= maxMeta && c.docBytes+int(size) <= maxDocs:
 		doc = &bytes.Buffer{}
-	}
-	whole := false
-	if unpack != nil {
-		_, err := io.Copy(inner, ctxReader{ctx, unpack})
-		whole = err == nil
-		if errors.Is(err, zstd.ErrWindowSizeExceeded) {
-			return errWindow
+	case !isGzip && !isZstd:
+		if err := c.take(size); err != nil {
+			return err
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -198,13 +266,16 @@ func (c *carried) blob(ctx context.Context, w *tar.Writer, r io.Reader, digest s
 	if hex.EncodeToString(sum.Sum(nil)) != digest {
 		return errBlob
 	}
+	c.sizes[digest] = size
 	switch {
-	case inner == nil:
+	case !isGzip && !isZstd:
 		c.unpacked[digest] = "sha256:" + digest
+	case inner == nil:
+		c.unpacked[digest] = "" // the agent's side does not unpack
 	case whole:
 		c.unpacked[digest] = "sha256:" + hex.EncodeToString(inner.Sum(nil))
 	default:
-		c.unpacked[digest] = "" // matches no diff ID
+		c.unpacked[digest] = "-" // matches no diff ID
 	}
 	if doc != nil {
 		c.docs[digest], c.docBytes = doc.Bytes(), c.docBytes+doc.Len()
@@ -212,27 +283,103 @@ func (c *carried) blob(ctx context.Context, w *tar.Writer, r io.Reader, digest s
 	return nil
 }
 
-type ctxReader struct {
-	ctx context.Context
-	r   io.Reader
+// take counts n unpacked bytes against the limit.
+func (c *carried) take(n int64) error {
+	if c.o.MaxUnpacked == nil {
+		return nil
+	}
+	if c.left < 0 {
+		c.left = max(c.o.MaxUnpacked(), 0)
+	}
+	if n > c.left {
+		return errTooLarge
+	}
+	c.left -= n
+	return nil
 }
 
-func (c ctxReader) Read(p []byte) (int, error) {
-	if err := c.ctx.Err(); err != nil {
-		return 0, err
+// unpack hashes a compressed blob's unpacked form; whole is set when it unpacked to its end.
+func (c *carried) unpack(ctx context.Context, into io.Writer, first []byte, in io.Reader, whole *bool) error {
+	zr, err := c.o.Unpack(first, in)
+	if errors.Is(err, zstd.ErrWindowSizeExceeded) {
+		return errWindow
 	}
-	return c.r.Read(p)
+	if err != nil || zr == nil {
+		return nil // not whole: it matches no diff ID
+	}
+	defer func() { _ = zr.Close() }()
+	buf := make([]byte, 32<<10)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, err := zr.Read(buf)
+		if err := c.take(int64(n)); err != nil {
+			return err
+		}
+		_, _ = into.Write(buf[:n])
+		switch {
+		case errors.Is(err, io.EOF):
+			*whole = true
+			return nil
+		case errors.Is(err, zstd.ErrWindowSizeExceeded):
+			return errWindow
+		case err != nil:
+			return nil
+		}
+	}
 }
 
 type descriptor struct {
-	MediaType string `json:"mediaType"`
-	Digest    string `json:"digest"`
+	MediaType string   `json:"mediaType"`
+	Digest    string   `json:"digest"`
+	Size      int64    `json:"size"`
+	URLs      []string `json:"urls,omitempty"`
+}
+
+const (
+	typeIndex       = "application/vnd.oci.image.index.v1+json"
+	typeManifest    = "application/vnd.oci.image.manifest.v1+json"
+	typeDockerImage = "application/vnd.docker.distribution.manifest.v2+json"
+)
+
+// layerType reports one of the six layer types an image may have here. Foreign,
+// non-distributable and encrypted layers are others.
+func layerType(t string) bool {
+	switch t {
+	case "application/vnd.oci.image.layer.v1.tar", "application/vnd.oci.image.layer.v1.tar+gzip",
+		"application/vnd.oci.image.layer.v1.tar+zstd", "application/vnd.docker.image.rootfs.diff.tar",
+		"application/vnd.docker.image.rootfs.diff.tar.gzip", "application/vnd.docker.image.rootfs.diff.tar.zstd":
+		return true
+	}
+	return false
+}
+
+// checked is the one image an archive describes.
+type checked struct {
+	manifest descriptor
+	config   string
+	layers   []descriptor
+}
+
+// stated reports a descriptor of a blob the archive carries, with its true size and no
+// other place to take it from.
+func (c *carried) stated(d descriptor) error {
+	name, sha := strings.CutPrefix(d.Digest, "sha256:")
+	size, have := c.sizes[name]
+	switch {
+	case !sha || !have:
+		return errMissing
+	case d.Size != size || d.URLs != nil:
+		return errManifest
+	}
+	return nil
 }
 
 // check follows both ways Docker reads the archive (index.json with the containerd store,
 // manifest.json with the older one) to one manifest, one config and the same layers, all of
 // them carried, and every layer what the config says it is.
-func (c *carried) check(meta []metaFile) error {
+func (c *carried) check(meta []metaFile) (checked, error) {
 	var index struct {
 		Manifests []descriptor `json:"manifests"`
 	}
@@ -240,9 +387,10 @@ func (c *carried) check(meta []metaFile) error {
 		Config string   `json:"Config"`
 		Layers []string `json:"Layers"`
 	}
+	var none checked
 	for _, m := range meta {
 		var into any
-		switch m.header.Name {
+		switch m.name {
 		case "index.json":
 			into = &index
 		case "manifest.json":
@@ -251,68 +399,100 @@ func (c *carried) check(meta []metaFile) error {
 			continue
 		}
 		if err := json.Unmarshal(m.body, into); err != nil {
-			return errManifest
+			return none, errManifest
 		}
 	}
 	if len(index.Manifests) != 1 || len(list) != 1 {
-		return errManifest
+		return none, errManifest
 	}
+	top := index.Manifests[0]
 	// An index in the manifest's place would name further images.
-	switch index.Manifests[0].MediaType {
-	case "application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json":
-	default:
-		return errManifest
+	if top.MediaType != typeManifest && top.MediaType != typeDockerImage {
+		return none, errManifest
 	}
-	body, ok := c.doc(index.Manifests[0].Digest)
+	body, ok := c.doc(top.Digest)
 	if !ok {
-		return errMissing
+		return none, errMissing
+	}
+	if err := c.stated(top); err != nil {
+		return none, err
 	}
 	var man struct {
 		Manifests []descriptor `json:"manifests"`
 		Config    descriptor   `json:"config"`
 		Layers    []descriptor `json:"layers"`
 	}
-	if err := json.Unmarshal(body, &man); err != nil || man.Manifests != nil {
-		return errManifest
+	if err := json.Unmarshal(body, &man); err != nil || man.Manifests != nil || len(man.Layers) > maxLayers {
+		return none, errManifest
 	}
 	switch man.Config.MediaType {
 	case "application/vnd.oci.image.config.v1+json", "application/vnd.docker.container.image.v1+json":
 	default:
-		return errManifest
+		return none, errManifest
 	}
 	config, ok := c.doc(man.Config.Digest)
 	if !ok {
-		return errMissing
+		return none, errMissing
+	}
+	if err := c.stated(man.Config); err != nil {
+		return none, err
 	}
 	var image struct {
+		Architecture string `json:"architecture"`
+		OS           string `json:"os"`
+		Config       struct {
+			Labels map[string]json.RawMessage `json:"Labels"`
+		} `json:"config"`
 		RootFS struct {
 			DiffIDs []string `json:"diff_ids"`
 		} `json:"rootfs"`
 	}
 	if err := json.Unmarshal(config, &image); err != nil {
-		return errManifest
+		return none, errManifest
 	}
-	blobPath := func(digest string) string { return "blobs/sha256/" + strings.TrimPrefix(digest, "sha256:") }
+	for k := range image.Config.Labels {
+		if policy.IsReservedImageLabelKey(k) {
+			return none, errLabel
+		}
+	}
+	if image.OS != "linux" || image.Architecture != c.o.Arch {
+		return none, errPlatform
+	}
 	if list[0].Config != blobPath(man.Config.Digest) || len(list[0].Layers) != len(man.Layers) || len(image.RootFS.DiffIDs) != len(man.Layers) {
-		return errManifest
+		return none, errManifest
 	}
 	for i, l := range man.Layers {
-		if !strings.HasPrefix(l.MediaType, "application/vnd.oci.image.layer.") && !strings.HasPrefix(l.MediaType, "application/vnd.docker.image.rootfs.") {
-			return errManifest
+		if !layerType(l.MediaType) {
+			return none, errManifest
 		}
-		d, sha := strings.CutPrefix(l.Digest, "sha256:")
-		unpacked, have := c.unpacked[d]
-		if !sha || !have {
-			return errMissing
+		if err := c.stated(l); err != nil {
+			return none, err
 		}
 		if list[0].Layers[i] != blobPath(l.Digest) {
-			return errManifest
+			return none, errManifest
 		}
-		if image.RootFS.DiffIDs[i] != unpacked {
-			return errLayer
+		if unpacked := c.unpacked[strings.TrimPrefix(l.Digest, "sha256:")]; unpacked != "" && image.RootFS.DiffIDs[i] != unpacked {
+			return none, errLayer
 		}
 	}
-	return nil
+	return checked{top, man.Config.Digest, man.Layers}, nil
+}
+
+func blobPath(digest string) string { return "blobs/sha256/" + strings.TrimPrefix(digest, "sha256:") }
+
+// metadata writes index.json, manifest.json and oci-layout anew, from checked values only.
+func (i checked) metadata(tag string) []metaFile {
+	layers := make([]string, len(i.layers))
+	for n, l := range i.layers {
+		layers[n] = blobPath(l.Digest)
+	}
+	manifest := i.manifest
+	index, _ := json.Marshal(map[string]any{"schemaVersion": 2, "mediaType": typeIndex, "manifests": []any{map[string]any{
+		"mediaType": manifest.MediaType, "digest": manifest.Digest, "size": manifest.Size,
+		"annotations": map[string]string{"io.containerd.image.name": tag, "org.opencontainers.image.ref.name": tag[strings.LastIndex(tag, ":")+1:]},
+	}}})
+	list, _ := json.Marshal([]any{map[string]any{"Config": blobPath(i.config), "RepoTags": []string{tag}, "Layers": layers}})
+	return []metaFile{{"oci-layout", []byte(`{"imageLayoutVersion":"1.0.0"}`)}, {"index.json", index}, {"manifest.json", list}}
 }
 
 // doc is the carried JSON blob of a digest.
@@ -329,7 +509,7 @@ func sparse(h *tar.Header) bool {
 			return true
 		}
 	}
-	return false // the old GNU form has a type of its own, which relayImage refuses
+	return false // the old GNU form has a type of its own, which relay refuses
 }
 
 // refOK accepts an org.opencontainers.image.ref.name: the tag alone, as BuildKit writes it, or
@@ -345,7 +525,7 @@ func checkNames(file string, body []byte, tag string) error {
 			RepoTags []string `json:"RepoTags"`
 		}
 		if err := json.Unmarshal(body, &m); err != nil {
-			return errors.New("the image archive's manifest.json cannot be read")
+			return refusedError("the image archive's manifest.json cannot be read")
 		}
 		if len(m) != 1 || len(m[0].RepoTags) != 1 || m[0].RepoTags[0] != tag {
 			return errForeignName
@@ -358,7 +538,7 @@ func checkNames(file string, body []byte, tag string) error {
 			} `json:"manifests"`
 		}
 		if err := json.Unmarshal(body, &ix); err != nil {
-			return errors.New("the image archive's index.json cannot be read")
+			return refusedError("the image archive's index.json cannot be read")
 		}
 		const imageName, refName = "io.containerd.image.name", "org.opencontainers.image.ref.name"
 		if len(ix.Manifests) != 1 || ix.Manifests[0].Annotations[imageName] != tag {

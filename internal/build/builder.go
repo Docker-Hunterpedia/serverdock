@@ -32,6 +32,7 @@ type Docker interface {
 	ImageRemove(ctx context.Context, id string) error
 	// ImageUntag removes this build's own name after a load that failed.
 	ImageUntag(ctx context.Context, ref string) error
+	ImageStore(ctx context.Context) (dockerapi.ImageStore, error)
 	ImagePullAuth(ctx context.Context, ref, auth string, onProgress func(dockerapi.PullProgress)) error
 	ExecCreate(ctx context.Context, container string, argv, env []string) (string, error)
 	ExecStart(ctx context.Context, id string, stdout, stderr io.Writer) (int, error)
@@ -69,6 +70,9 @@ type Config struct {
 	// build is then refused (the check fails closed).
 	Policy func(ctx context.Context) (p netpolicy.Policy, complete bool, err error)
 	Log    *slog.Logger
+
+	// Free reads the free space watched during a load; nil for the real one.
+	Free DiskFree
 
 	// Test hooks.
 	idleStop  time.Duration

@@ -173,7 +173,7 @@ func (h *handlers) createTask(ctx context.Context, op string, raw json.RawMessag
 	if _, ok := a.Spec.Labels[LabelInstance]; ok {
 		return "", opErr(agent.CodePolicy, "the caller may not set serverdock.instance")
 	}
-	if h.pulled != nil && !h.pulled.has(a.ImageID) {
+	if !h.mayRun(a.ImageID) {
 		return "", opErr(agent.CodePolicy, "this agent did not pull that image: pull it first")
 	}
 	if h.Remote {

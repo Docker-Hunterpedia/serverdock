@@ -51,7 +51,7 @@ const (
 	// working directory, init, shared memory, health check), and an inspect tells the health.
 	CapRun = "run/1"
 	// CapBuild (plan 0045) is the capability of build_run, CapImage that of image_in and
-	// built_images_remove. No agent lists them yet (track 45-C).
+	// built_images_remove. No agent lists build/1 yet (track 45-C).
 	CapBuild = "build/1"
 	CapImage = "image/1"
 	// CapDockerID (plan 0045): the agent answers the field docker_id when a hub asks for it.

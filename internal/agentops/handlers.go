@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -22,6 +23,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -132,7 +134,8 @@ type Deps struct {
 	// Test hooks (zero in production).
 	freeBytes     func(path string) (uint64, error)
 	freeInodes    func(path string) (uint64, bool)
-	diskEvery     time.Duration // how often a restore test's load looks at the free space (0: restoreTestDiskEvery)
+	diskFree      build.DiskFree // the free space image_in watches (nil: the real one)
+	diskEvery     time.Duration  // how often a restore test's load looks at the free space (0: restoreTestDiskEvery)
 	progressEvery time.Duration
 	lookup        func(ctx context.Context, host string) ([]netip.Addr, error)
 	dial          func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -183,6 +186,11 @@ type handlers struct {
 	// leftHelpers are the ids of volume copy helpers whose removal failed; the next container
 	// list tries them again.
 	leftHelpers sync.Map
+
+	// built is what image_in loaded (a remote agent's); imageLock is held by image_in and
+	// built_images_remove, one at a time.
+	built     *builtSet
+	imageLock sync.Mutex
 
 	// ports and ipv6 are the state of plan 0043's tracks D (ports.go) and E (network6.go).
 	forwarded portState
@@ -239,6 +247,11 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	if d.Remote {
 		h.acmeExtra = extraACMEDirectory(d.Log)
 		h.pulled = loadPulled(d.PulledFile)
+		built := ""
+		if d.PulledFile != "" {
+			built = filepath.Join(filepath.Dir(d.PulledFile), "built.json")
+		}
+		h.built = loadBuilt(built)
 		for _, id := range d.pulledSeed {
 			_ = h.pulled.add(id)
 		}
@@ -301,6 +314,10 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	}
 	maps.Copy(table, h.portOps()) // plan 0043, local-only
 	h.initIPv6()
+	if d.Remote { // plan 0045: an enrolled server receives built images; the panel loads its own
+		table[agent.OpImageIn] = h.imageIn
+		table[agent.OpBuiltImagesRemove] = h.builtImagesRemove
+	}
 	if d.Remote && d.Upgrade != nil {
 		table[agent.OpAgentUpgrade] = h.agentUpgrade
 	}
@@ -692,7 +709,7 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 	if a.Spec.Image != a.ImageID {
 		return nil, opErr(agent.CodePolicy, "the image must be the expected image id")
 	}
-	if h.pulled != nil && !h.pulled.has(a.ImageID) {
+	if !h.mayRun(a.ImageID) {
 		return nil, opErr(agent.CodePolicy, "this agent did not pull that image: pull it first")
 	}
 	if h.Remote {
