@@ -45,6 +45,17 @@ func wireVolumes(t *tracks, d trackDeps) {
 			r, err := runner()
 			return err == nil && r.AppAnswers(ctx, service)
 		},
+		Server: func(ctx context.Context, service int64) (volumes.Ops, bool, func(), error) {
+			r, err := runner()
+			if err != nil {
+				return nil, false, nil, err
+			}
+			s, err := r.VolumeServer(ctx, service)
+			if err != nil || s == nil {
+				return nil, false, nil, err
+			}
+			return s.Ops, s.Several, s.Release, nil
+		},
 		TryLock: func(service int64) (func(), bool) {
 			if d.Locks == nil || d.Locks() == nil {
 				return nil, false

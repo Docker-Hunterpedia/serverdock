@@ -16,6 +16,8 @@
 
 	type Props = {
 		service: string;
+		/** The enrolled server the app runs on, '' for this server. */
+		server?: string;
 		v: Volume;
 		targets: Targets['targets'];
 		hasTarget: boolean;
@@ -24,7 +26,8 @@
 		say: (s: string) => void;
 		fail: (e: unknown) => Promise<void>;
 	};
-	let { service, v, targets, hasTarget, busy, act: run, say, fail }: Props = $props();
+	let { service, server = '', v, targets, hasTarget, busy, act: run, say, fail }: Props = $props();
+	const stopSays = $derived(server ? `${STOP_SAYS} From ${server} it passes through ServerDock: that can be long.` : STOP_SAYS);
 	/** An action of this volume: the notes of an earlier one no longer belong to what is shown. */
 	const act: Props['act'] = (why, label, work) => {
 		notes = [];
@@ -79,7 +82,7 @@
 		if (!hasTarget) return say('No backup target is saved, so nothing can be copied.');
 		if (how === 'stop') {
 			const last = v.last_backup?.mode === 'stop' && v.last_backup.hold_ms ? `Last time it was down ${howLong(v.last_backup.hold_ms)}.` : 'How long that takes is not known yet.';
-			if (!(await confirm?.ask({ title: `Stop ${service} and copy ${v.name}?`, lines: [STOP_SAYS, last], confirm: 'Stop and back up', danger: true }))) return say('Cancelled. Nothing was changed.');
+			if (!(await confirm?.ask({ title: `Stop ${service} and copy ${v.name}?`, lines: [stopSays, last], confirm: 'Stop and back up', danger: true }))) return say('Cancelled. Nothing was changed.');
 		}
 		const ok = await act(`to copy ${v.name}`, 'Queuing the copy…', async () => {
 			const out = await runAction<components['schemas']['VolumesBackupOutput']>('volumes.backup', { service, volume: v.name, mode: how }, giveUpAfter(30_000));
@@ -247,7 +250,7 @@
 			<fieldset>
 				<legend>While it is copied</legend>
 				<label class="opt"><input id="{uid}-mode-stop" type="radio" name="{uid}-mode" value="stop" bind:group={mode} aria-describedby="{uid}-stop-says{errors.mode ? ` ${uid}-mode-error` : ''}" /> Stop the app</label>
-				<p id="{uid}-stop-says" class="hint">{STOP_SAYS}</p>
+				<p id="{uid}-stop-says" class="hint">{stopSays}</p>
 				{#if !v.database}
 					<label class="opt"><input type="radio" name="{uid}-mode" value="live" bind:group={mode} aria-describedby="{uid}-live-says" /> Keep it running</label>
 					<p id="{uid}-live-says" class="hint">{LIVE_SAYS}</p>

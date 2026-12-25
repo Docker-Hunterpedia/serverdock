@@ -886,12 +886,12 @@ jobs:
           PEBBLE_WFE_NONCEREJECT: "0"
         run: |
           go test -race -tags integration -count=1 -timeout 25m -v \
-            -run '^TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp)$' \
+            -run '^TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp|RemoteVolumes)$' \
             ./cmd/serverdock 2>&1 | grep -v '^{' | tee m10b.log
           exit "${PIPESTATUS[0]}"
       - name: the M10b tests passed (not skipped)
         if: always()
-        run: .github/scripts/m10b-check.sh m10b.log 9 TestIntegrationRemoteDeployAndDomain TestIntegrationAgentKillNineMatrix TestIntegrationRemoteServesWithoutHub TestIntegrationTwoInstancesOnOneHost TestIntegrationRevokeStopsTheNextOp
+        run: .github/scripts/m10b-check.sh m10b.log 9 TestIntegrationRemoteDeployAndDomain TestIntegrationAgentKillNineMatrix TestIntegrationRemoteServesWithoutHub TestIntegrationTwoInstancesOnOneHost TestIntegrationRevokeStopsTheNextOp TestIntegrationRemoteVolumes
       - name: upload the M10b log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1262,12 +1262,12 @@ jobs:
           PEBBLE_WFE_NONCEREJECT: "0"
         run: |
           go test -race -tags integration -count=1 -timeout 25m -v \
-            -run '^TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp)$' \
+            -run '^TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp|RemoteVolumes)$' \
             ./cmd/serverdock 2>&1 | grep -v '^{' | tee m10b.log
           exit "${PIPESTATUS[0]}"
       - name: the M10b tests passed (not skipped)
         if: always()
-        run: .github/scripts/m10b-check.sh m10b.log 9 TestIntegrationRemoteDeployAndDomain TestIntegrationAgentKillNineMatrix TestIntegrationRemoteServesWithoutHub TestIntegrationTwoInstancesOnOneHost TestIntegrationRevokeStopsTheNextOp
+        run: .github/scripts/m10b-check.sh m10b.log 9 TestIntegrationRemoteDeployAndDomain TestIntegrationAgentKillNineMatrix TestIntegrationRemoteServesWithoutHub TestIntegrationTwoInstancesOnOneHost TestIntegrationRevokeStopsTheNextOp TestIntegrationRemoteVolumes
       - name: upload the M10b log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

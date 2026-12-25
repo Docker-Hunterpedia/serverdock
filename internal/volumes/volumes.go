@@ -83,6 +83,13 @@ type Deps struct {
 	// Answers reports whether the app runs and passes its health check now
 	// (deploy.Runner.AppAnswers).
 	Answers func(ctx context.Context, service int64) bool
+	// Server reaches the enrolled server a service runs on (deploy.Runner.VolumeServer); several
+	// says that its agent knows apps of several containers. Nil: volumes of this server only.
+	Server func(ctx context.Context, service int64) (ops Ops, several bool, release func(), err error)
+	// minRate and rateOver are the least a transfer with an enrolled server may average (test
+	// hooks; defaults 64 KiB/s over 10 minutes).
+	minRate  int64
+	rateOver time.Duration
 	// TryLock takes the service's lock if it is free, for an action that must not wait.
 	TryLock func(service int64) (func(), bool)
 	// queueMu makes the looks before a copy is queued and the queuing one step.
@@ -114,6 +121,9 @@ func (d *Deps) defaults() {
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
+	if d.minRate == 0 {
+		d.minRate, d.rateOver = 64<<10, 10*time.Minute
+	}
 	if d.stall == 0 {
 		d.stall = 60 * time.Second
 	}
@@ -133,6 +143,8 @@ type volume struct {
 	ref          string
 	name, target string
 	part, docker string
+	// instance is the install id of the agent that has the volume.
+	instance string
 	// engine and version are set for the data volume of a database.
 	engine, version string
 }
@@ -152,7 +164,7 @@ func (d *Deps) serviceID(ctx context.Context, ref string) (int64, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, actions.NotFound("no such service")
 	}
-	if err == nil && server.Valid {
+	if err == nil && server.Valid && d.Server == nil {
 		return 0, actions.Conflict("volume backups work for apps on this server only so far")
 	}
 	return id, err
@@ -162,8 +174,10 @@ func (d *Deps) serviceID(ctx context.Context, ref string) (int64, error) {
 func (d *Deps) load(ctx context.Context, q queryer, service int64, name string) (volume, error) {
 	v := volume{service: service, name: name}
 	var project, svc string
-	err := q.QueryRowContext(ctx, `SELECT p.name, s.name, v.target, v.part FROM service_volumes v JOIN services s ON s.id = v.service_id JOIN projects p ON p.id = s.project_id
-		WHERE v.service_id = ? AND v.kind = 'volume' AND v.name = ? AND v.detached_at IS NULL`, service, name).Scan(&project, &svc, &v.target, &v.part)
+	var server, instance sql.NullString
+	err := q.QueryRowContext(ctx, `SELECT p.name, s.name, v.target, v.part, p.server_name, sv.instance_id FROM service_volumes v JOIN services s ON s.id = v.service_id JOIN projects p ON p.id = s.project_id
+		LEFT JOIN servers sv ON sv.name = p.server_name
+		WHERE v.service_id = ? AND v.kind = 'volume' AND v.name = ? AND v.detached_at IS NULL`, service, name).Scan(&project, &svc, &v.target, &v.part, &server, &instance)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, actions.NotFound("the service has no volume of that name")
 	}
@@ -171,7 +185,11 @@ func (d *Deps) load(ctx context.Context, q queryer, service int64, name string) 
 		return v, err
 	}
 	v.ref = project + "/" + svc
-	if v.docker, err = deploy.DockerVolumeName(d.Instance, service, name, v.part); err != nil {
+	v.instance = d.Instance
+	if server.Valid {
+		v.instance = instance.String
+	}
+	if v.docker, err = deploy.DockerVolumeName(v.instance, service, name, v.part); err != nil {
 		return v, err
 	}
 	var engine, version sql.NullString

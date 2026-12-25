@@ -149,6 +149,13 @@ type GraceArgs struct {
 // Empty is a result with no fields.
 type Empty struct{}
 
+// InspectArgs is the request of container_inspect. Volumes asks an enrolled server's agent for
+// the volumes the container mounts (only one that lists volume_stream/1 knows the field).
+type InspectArgs struct {
+	ID      string `json:"id"`
+	Volumes bool   `json:"volumes,omitempty"`
+}
+
 // ContainerState is the container_inspect result. Labels are ours only.
 type ContainerState struct {
 	ID           string `json:"id"`
@@ -170,7 +177,7 @@ type ContainerState struct {
 	// six labels and nothing dropped.
 	Owned bool `json:"owned"`
 	// Volumes are the named volumes an owned container mounts (plan 0042), from the local
-	// agent only: ServerDock looks for data its records do not know.
+	// agent, and from an enrolled one that is asked only: ServerDock looks for data its records do not know.
 	Volumes []StateVolume `json:"volumes,omitempty"`
 }
 

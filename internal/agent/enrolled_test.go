@@ -27,7 +27,11 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 		OpHealthCheck, OpVolumeEnsure, OpVolumeRemove, OpProxyApply, OpCertStatus, OpAgentUpgrade, OpIdentityCSR, OpIdentityInstall,
 		OpTaskStart, OpTaskWait, OpTaskEnd, OpTaskList, OpFilesPut, OpTaskCreate, OpTaskBegin,
 		OpDNS01Next, OpTunnelApply, OpTunnelStatus,
-		OpGuardPut, OpGuardRead, OpGuardUnban, OpRequestsRead, OpRequestsPrune, OpNetdataPut} {
+		OpGuardPut, OpGuardRead, OpGuardUnban, OpRequestsRead, OpRequestsPrune, OpNetdataPut,
+		// Plan 0042 B7: volume copies and restores of apps on enrolled servers. Both move tar
+		// data and nothing else; the keys and the targets stay on the control plane, and the
+		// agent refuses any volume that is not ServerDock's own.
+		OpVolumeOut, OpVolumeIn} {
 		want[n] = true
 	}
 	got := map[string]bool{}

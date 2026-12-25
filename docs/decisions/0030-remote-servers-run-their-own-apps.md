@@ -54,3 +54,14 @@
   - at most 300 KiB of heap per connected server (a test checks this).
 
   No timer, goroutine or dependency is added.
+
+## Amendment (2026-12-25, plan 0042 B7): volume streams
+
+This changes decision 3. `volume_out` and `volume_in` are `EnrolledOK`, for an agent that lists the capability `volume_stream/1`. The other backup ops stay local-only.
+
+- **What stays on the control plane:** backup targets, their credentials and the data keys. The agent only sends and receives a tar stream. Data passes through the control plane: out of the server once, into the target once, and back on a restore.
+- **What the agent refuses:** a volume that is not its own install's and that service's, and writing into a volume that is not empty.
+- **What a compromised hub gains:** it can read a ServerDock volume of that server directly. It could already do so by running a public image with the volume mounted (decision 4). It cannot overwrite data through these ops.
+- **What a compromised server can do:** send a wrong copy of its own volume, which is stored as such. The control plane parses it only as tar, with the usual caps, only to count it. It is never written to another server. Its error text is cleaned before it is stored or logged.
+- **Bounds on a slow or hostile server:** besides the stall limit, a transfer that averages under 64 KiB/s over 10 minutes is ended. At most 32 found volumes are recorded for one service.
+- **Older sides:** an agent without the capability is refused with "update the agent". An older hub never asks which volumes a container mounts and never sends the two ops.
