@@ -72,10 +72,16 @@ func TestRealBuildOfAnUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Receive(ctx, owner, id, &sent); err != nil {
+	sum, err := store.Receive(ctx, owner, id, &sent)
+	if err != nil {
 		t.Fatal(err)
 	}
-	src, err := store.Source(ctx, 1, id, "")
+	size, claimed, err := store.Claim(owner, id, 1, sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed(false)
+	src, err := store.Source(ctx, 1, id, "", size)
 	if err != nil {
 		t.Fatal(err)
 	}

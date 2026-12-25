@@ -435,3 +435,52 @@ func TestUpSaysADomainNeedsTheAppsPort(t *testing.T) {
 		}
 	}
 }
+
+// A panel from before "serverdock up" knows neither the read nor the new field.
+func TestUpOnAnOlderPanel(t *testing.T) {
+	dir := project(t, map[string]string{"Dockerfile": "FROM scratch"})
+	for name, c := range map[string]struct {
+		action string
+		answer refuse
+		args   []string
+	}{
+		"an app":   {"builds.upload_info", refuse{404, "unknown_action", "no such action"}, nil},
+		"--create": {"services.create", refuse{422, "invalid_input", `unknown field "upload"`}, []string{"--create"}},
+	} {
+		p, sent := upPanel(t)
+		p.on(c.action, c.answer)
+		r := signedIn(t, p)
+		r.up(t, exitFailed, "update ServerDock on the server first", append([]string{dir, "--service", "shop/web", "--yes"}, c.args...)...)
+		if len(*sent) != 0 || strings.Contains(r.stderr.String(), "--create to make") {
+			t.Errorf("%s: %v %s", name, *sent, r.stderr.String())
+		}
+	}
+}
+
+// A panel that refuses because it updates itself queued nothing.
+func TestUpRefusedWhileThePanelUpdates(t *testing.T) {
+	dir := project(t, map[string]string{"Dockerfile": "FROM scratch"})
+	for _, code := range []string{"unavailable", "updating"} {
+		p, _ := upPanel(t)
+		p.on("builds.start_upload", refuse{503, code, "ServerDock is updating itself"})
+		r := signedIn(t, p)
+		r.up(t, exitFailed, "Nothing was built", dir, "--service", "shop/web", "--yes")
+		if strings.Contains(r.stderr.String(), "may have started") {
+			t.Errorf("%s: %s", code, r.stderr.String())
+		}
+	}
+}
+
+func TestUpSaysASyntaxLineIsNotFollowedBeforeSending(t *testing.T) {
+	dir := project(t, map[string]string{"Dockerfile": "# syntax=docker/dockerfile:1.7\nFROM scratch"})
+	p, sent := upPanel(t)
+	r := signedIn(t, p)
+	r.tty, r.in = true, strings.NewReader("n\n")
+	r.up(t, exitFailed, "nothing was sent", dir, "--service", "shop/web")
+	text := r.stderr.String()
+	said, asked := strings.Index(text, "The line `# syntax=docker/dockerfile:1.7` is ignored"), strings.Index(text, "[y/N]")
+	if said < 0 || asked < said || len(*sent) != 0 {
+		t.Errorf("not said before the question: %s", text)
+	}
+	r.up(t, exitOK, "is ignored", dir, "--service", "shop/web", "--dry-run")
+}

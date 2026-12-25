@@ -323,15 +323,17 @@ func envFile(base string) bool {
 func secretName(parent, base string, dir bool) bool {
 	b, parent := plainName(strings.ToLower(base)), strings.ToLower(parent)
 	if dir {
-		return b == ".ssh" || b == ".aws" || b == ".gnupg" || b == ".kube"
+		return b == ".ssh" || b == ".aws" || b == ".gnupg" || b == ".kube" || b == ".azure" || parent == ".config" && b == "gcloud"
 	}
 	switch b {
 	case ".npmrc", ".pypirc", ".netrc", "_netrc", ".git-credentials", ".dockercfg", "kubeconfig",
-		".pgpass", ".my.cnf", ".htpasswd", ".vault-token", "credentials.json", "service-account.json":
+		".pgpass", ".my.cnf", ".htpasswd", ".vault-token", "credentials.json", "service-account.json",
+		".terraformrc", ".s3cfg", "application_default_credentials.json":
 		return true
 	}
-	// Files that are secret only where they are: Docker's sign-ins and the GitHub CLI's.
-	if parent == ".docker" && b == "config.json" || parent == "gh" && b == "hosts.yml" {
+	// Files that are secret only where they are: the sign-ins of Docker, the GitHub CLI and Cargo.
+	if parent == ".docker" && b == "config.json" || parent == "gh" && b == "hosts.yml" ||
+		parent == ".cargo" && (b == "credentials" || b == "credentials.toml") {
 		return true
 	}
 	// Private keys under whatever follows the usual name; the public half may go.

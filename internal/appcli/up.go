@@ -157,6 +157,8 @@ func (c *cli) up(ctx context.Context, args []string) error {
 		var got deploy.UploadInfoOut
 		var ae *apiError
 		switch err := cl.call(ctx, "builds.upload_info", m{"service": service}, &got); {
+		case errors.As(err, &ae) && ae.Code == "unknown_action":
+			return errors.New(oldPanel)
 		case errors.As(err, &ae) && ae.Status == http.StatusNotFound:
 			return errors.New(plain(err) + " (add --create to make the app)")
 		case err != nil:
@@ -200,11 +202,13 @@ func (c *cli) up(ctx context.Context, args []string) error {
 	if o.dryRun {
 		c.note("%s", folder)
 		c.report(rep)
+		c.noteSyntax(folder, dockerfile)
 		c.note("Nothing was sent.")
 		return nil
 	}
 	c.note("%s on %s", service, cl.p.URL)
 	c.report(rep)
+	c.noteSyntax(folder, dockerfile)
 	if !o.yes {
 		if !c.tty {
 			return usageError("add --yes to send without being asked")
@@ -222,6 +226,9 @@ func (c *cli) up(ctx context.Context, args []string) error {
 			create["container_port"] = o.port
 		}
 		if err := cl.call(ctx, "services.create", create, nil); err != nil {
+			if strings.Contains(plain(err), `unknown field "upload"`) {
+				return errors.New(oldPanel)
+			}
 			return unsure(err)
 		}
 		c.note("Created %s.", service)
@@ -269,7 +276,8 @@ func (c *cli) up(ctx context.Context, args []string) error {
 	if err := cl.call(ctx, "builds.start_upload", m{"service": service, "upload": begun.Upload, "sha256": sha}, &b); err != nil {
 		var ae *apiError
 		switch {
-		case errors.As(err, &ae) && ae.Status < http.StatusInternalServerError:
+		// "unavailable" and "updating" are refusals: nothing was queued.
+		case errors.As(err, &ae) && (ae.Status < http.StatusInternalServerError || ae.Code == "unavailable" || ae.Code == "updating"):
 			return nothing(err)
 		case ae != nil: // something on the way answered, not the action: it may have run
 			return errors.New(plain(err) + ". It may have started all the same: look before you try again")
@@ -277,6 +285,32 @@ func (c *cli) up(ctx context.Context, args []string) error {
 		return unsure(err)
 	}
 	return c.followBuild(ctx, cl, service, b.Build)
+}
+
+// oldPanel is said of a panel that does not know these actions.
+const oldPanel = "this panel cannot take a folder yet: update ServerDock on the server first"
+
+// noteSyntax says before anything is sent that a "# syntax=" line is not followed. Nothing
+// outside the folder is read.
+func (c *cli) noteSyntax(folder, dockerfile string) {
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	name := filepath.FromSlash(dockerfile)
+	if st, err := root.Stat(name); err != nil || !st.Mode().IsRegular() {
+		return
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	head, err := io.ReadAll(io.LimitReader(f, uparchive.SyntaxHead))
+	if line := uparchive.SyntaxLine(head); err == nil && line != "" {
+		c.note("Note: %s", uparchive.SyntaxIgnored(line))
+	}
 }
 
 // peekConfig is the Dockerfile and the port that the folder's config file names, at where

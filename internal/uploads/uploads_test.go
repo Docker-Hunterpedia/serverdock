@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -365,8 +366,10 @@ func TestReceiveStoresAPlainTarOnlyForItsOwner(t *testing.T) {
 		t.Errorf("another checksum: %v", err)
 	}
 	size, done, err := r.s.Claim(alice, id, 1, sha)
-	if err != nil || size != int64(len(in)) {
-		t.Fatalf("%d %v", size, err)
+	// The size is that of the plain tar as written, which the build holds the file to.
+	name, _ := r.s.Path(id)
+	if st, serr := os.Stat(name); err != nil || serr != nil || size != st.Size() {
+		t.Fatalf("%d %v %v", size, err, serr)
 	}
 	if _, _, err := r.s.Claim(alice, id, 1, sha); err == nil {
 		t.Error("claimed twice at once")
@@ -615,5 +618,77 @@ func TestFreeSpaceIsTheSmallerOfTwoDisks(t *testing.T) {
 		if err != nil || got != want {
 			t.Errorf("%q: %d %v", root, got, err)
 		}
+	}
+}
+
+func TestAnUploadIsOnTheDiskBeforeItIsAccepted(t *testing.T) {
+	r := newStore(t)
+	synced := 0
+	var syncErr error
+	r.s.cfg.Sync = func(*os.File) error { synced++; return syncErr }
+	in := pack(t, reg("a", "one"), reg("b", "two"))
+	for _, c := range []struct{ sync, want error }{{errors.New("broken"), ErrDir}, {syscall.ENOSPC, ErrNoSpace}} {
+		syncErr = c.sync
+		id := r.begin(t, alice, 1, in)
+		if _, err := r.s.Receive(context.Background(), alice, id, bytes.NewReader(in)); !errors.Is(err, c.want) || len(r.files(t)) != 0 {
+			t.Fatalf("a sync that fails with %v: %v, %v", c.sync, err, r.files(t))
+		}
+	}
+	syncErr = nil
+	id := r.begin(t, alice, 1, in)
+	sum, err := r.s.Receive(context.Background(), alice, id, bytes.NewReader(in))
+	if err != nil || synced != 3 {
+		t.Fatal(err, synced)
+	}
+	size, done, err := r.s.Claim(alice, id, 1, sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done(true)
+	if _, err := r.s.Source(context.Background(), 1, id, sum, size); err != nil {
+		t.Fatal(err)
+	}
+	// A file that lost its end, as after a power cut, is not built from.
+	name, _ := r.s.Path(id)
+	if err := os.Truncate(name, size-1024); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.s.Source(context.Background(), 1, id, sum, size); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a shorter file: %v", err)
+	}
+}
+
+type panics struct{}
+
+func (panics) Read([]byte) (int, error) { panic("the connection's reader") }
+
+func TestAPanicWhileAnUploadArrivesLeavesNothingTaken(t *testing.T) {
+	r := newStore(t)
+	in := pack(t, reg("a", "one"))
+	id := r.begin(t, alice, 1, in)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("no panic")
+			}
+		}()
+		_, _ = r.s.Receive(context.Background(), alice, id, panics{})
+	}()
+	if files := r.files(t); len(files) != 0 {
+		t.Errorf("left: %v", files)
+	}
+	if _, _, err := r.s.Begin(context.Background(), bob, 1, int64(len(in)), 100); err != nil {
+		t.Errorf("the app's slot is still taken: %v", err)
+	}
+}
+
+type full struct{}
+
+func (full) Write([]byte) (int, error) { return 0, &os.PathError{Op: "write", Err: syscall.ENOSPC} }
+
+func TestAFullDiskWhileWritingIsNoSpace(t *testing.T) {
+	_, err := (&spaced{w: full{}}).Write([]byte("x"))
+	if !errors.Is(err, ErrNoSpace) || !errors.Is(outErr(err), ErrNoSpace) {
+		t.Errorf("%v", err)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -77,6 +78,7 @@ type Config struct {
 	InUse func(ctx context.Context) (map[string]bool, error)
 	Now   func() time.Time
 	Log   *slog.Logger
+	Sync  func(*os.File) error // nil: (*os.File).Sync
 }
 
 type entry struct {
@@ -87,6 +89,7 @@ type entry struct {
 	arriving        bool
 	claimed         bool
 	sha             string // set once it arrived
+	size            int64  // of the file as written, once it arrived
 }
 
 // Store is the uploads of this server.
@@ -285,27 +288,35 @@ func (s *Store) Receive(ctx context.Context, owner Owner, id string, body io.Rea
 
 	name, err := s.Path(id)
 	var sha string
+	var size int64
+	done := false
+	// Deferred, so that a panic in the reader does not keep the app's slot taken.
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		e.arriving = false
+		if !done {
+			delete(s.live, id)
+			_ = os.Remove(name)
+			return
+		}
+		e.sha, e.size, e.expires = sha, size, s.cfg.Now().Add(TTL)
+	}()
 	if err == nil {
-		sha, err = s.write(ctx, name, body, e.bytes, e.unpacked)
+		sha, size, err = s.write(ctx, name, body, e.bytes, e.unpacked)
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e.arriving = false
 	if err != nil {
-		delete(s.live, id)
-		_ = os.Remove(name)
 		return "", err
 	}
-	e.sha, e.expires = sha, s.cfg.Now().Add(TTL)
+	done = true
 	return sha, nil
 }
 
-func (s *Store) write(ctx context.Context, name string, body io.Reader, bytes, unpacked int64) (string, error) {
+func (s *Store) write(ctx context.Context, name string, body io.Reader, bytes, unpacked int64) (string, int64, error) {
 	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		s.cfg.Log.Error("the upload's file could not be made", "err", err.Error())
-		return "", ErrDir
+		return "", 0, ErrDir
 	}
 	defer f.Close()
 	sha, err := rewrite(ctx, &spaced{w: f, free: func() error {
@@ -315,12 +326,33 @@ func (s *Store) write(ctx context.Context, name string, body io.Reader, bytes, u
 		return nil
 	}}, body, limits{packed: bytes, unpacked: unpacked, entries: uparchive.MaxEntries})
 	if err != nil {
-		return "", err
+		return "", 0, err
+	}
+	// On the disk before it is accepted: a build queued in the database must not find, after
+	// a power cut, a shorter archive, which may read as a whole one with files missing.
+	sync := s.cfg.Sync
+	if sync == nil {
+		sync = (*os.File).Sync
+	}
+	if err := sync(f); err != nil {
+		return "", 0, diskErr(err)
+	}
+	st, err := f.Stat()
+	if err != nil {
+		return "", 0, ErrDir
 	}
 	if err := f.Close(); err != nil {
-		return "", ErrDir
+		return "", 0, diskErr(err)
 	}
-	return sha, nil
+	return sha, st.Size(), nil
+}
+
+// diskErr is what a write that failed says: a full disk is not a broken folder.
+func diskErr(err error) error {
+	if errors.Is(err, syscall.ENOSPC) {
+		return ErrNoSpace
+	}
+	return ErrDir
 }
 
 // CheckEvery is how much is written between two looks at the free space.
@@ -341,7 +373,7 @@ func (w *spaced) Write(p []byte) (int, error) {
 	}
 	n, err := w.w.Write(p)
 	if err != nil {
-		err = ErrDir
+		err = diskErr(err)
 	}
 	return n, err
 }
@@ -349,12 +381,12 @@ func (w *spaced) Write(p []byte) (int, error) {
 // Source opens the files of an upload that a queued build names (deploy.UploadSources).
 // What was checked is what arrived; the file was written once, readable by ServerDock
 // alone, and the id is the build row's own.
-func (s *Store) Source(_ context.Context, _ int64, id, _ string) (build.Source, error) {
+func (s *Store) Source(_ context.Context, _ int64, id, _ string, size int64) (build.Source, error) {
 	name, err := s.Path(id)
 	if err != nil {
 		return nil, err
 	}
-	if st, err := os.Lstat(name); err != nil || !st.Mode().IsRegular() {
+	if st, err := os.Lstat(name); err != nil || !st.Mode().IsRegular() || st.Size() != size {
 		return nil, ErrNotFound
 	}
 	return build.TarFile(name), nil
@@ -362,7 +394,8 @@ func (s *Store) Source(_ context.Context, _ int64, id, _ string) (build.Source, 
 
 // Claim takes a received upload for the build that is about to be queued: it must be
 // owner's, for this app, and have the checksum given. done(true) after the build is in the
-// database, done(false) when it was not queued.
+// database, done(false) when it was not queued. bytes is the size of the file as written,
+// which Source holds the file to.
 func (s *Store) Claim(owner Owner, id string, service int64, sha string) (bytes int64, done func(queued bool), err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -377,7 +410,7 @@ func (s *Store) Claim(owner Owner, id string, service int64, sha string) (bytes 
 		return 0, nil, ErrNotDone
 	}
 	e.claimed = true
-	return e.bytes, func(queued bool) {
+	return e.size, func(queued bool) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		e.claimed = false

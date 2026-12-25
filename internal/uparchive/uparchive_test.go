@@ -468,9 +468,11 @@ func TestMoreSecretNames(t *testing.T) {
 	stay := []string{"id_rsa_prod", "id_ed25519_github", "id_ecdsa.backup", "AuthKey.p8", "server.key.pem.1", "vault.kdbx",
 		".docker/config.json", ".dockercfg", ".kube/config", "kubeconfig", ".pgpass", ".my.cnf", ".htpasswd", ".vault-token",
 		".config/gh/hosts.yml", "infra/terraform.tfstate", "infra/terraform.tfstate.backup", "prod.tfvars", "a.tfvars.json",
-		"credentials.json", "service-account.json", ".envrc.local"}
+		"credentials.json", "service-account.json", ".envrc.local",
+		".cargo/credentials", "home/.cargo/credentials.toml", ".config/gcloud/legacy/tokens", ".azure/accessTokens", ".terraformrc", ".s3cfg", "application_default_credentials.json"}
 	maybe := []string{".yarnrc.yml", "auth.json", "config/secrets.yml"}
-	plain := []string{"id_rsa_prod.pub", ".docker/nginx.conf", "config.json", "hosts.yml", "release.v1.2", "main.go", "terraform.tf"}
+	plain := []string{"id_rsa_prod.pub", ".docker/nginx.conf", "config.json", "hosts.yml", "release.v1.2", "main.go", "terraform.tf",
+		".cargo/config.toml", "docs/credentials", "gcloud/setup.sh"}
 	dir := t.TempDir()
 	for _, name := range append(append(append([]string{}, stay...), maybe...), plain...) {
 		p := filepath.Join(dir, name)

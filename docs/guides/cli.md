@@ -64,7 +64,7 @@ The other commands end with 0 only when the work is done: `deploy` when the new 
 
 ## Send a folder from your computer (`serverdock up`)
 
-`serverdock up` sends a folder to an app, builds it on the server and deploys it. It needs no git repository and no registry. The folder needs a Dockerfile. It is built with the builder's own Dockerfile frontend: a `# syntax=` line in it is not followed.
+`serverdock up` sends a folder to an app, builds it on the server and deploys it. It needs no git repository and no registry. The folder needs a Dockerfile. It is built with the builder's own Dockerfile frontend: a `# syntax=` line in it is not followed, and `up` says so. Its `ADD` cannot take a Git repository (`git@…`, or a URL ending in `.git`): put those files in the folder, or build the app from Git.
 
 ```sh
 serverdock up --service shop/web
@@ -90,6 +90,6 @@ It does not work for databases, static sites, Compose projects, or apps on anoth
 
 **`serverdock.toml`** in the folder is read by the build and changes the app's settings, as it does for a git build. An app that is built from git reads it only when that is switched on for it.
 
-**Deploying again:** an app made with `--create` has no image to pull. **Deploy** and `serverdock app deploy` run the image of the newest upload that built, and **Redeploy** and rollback work as for any app. When that image has been removed, run `serverdock up` again.
+**Deploying again:** an app made with `--create` has no image to pull. **Deploy** and `serverdock app deploy` run the image of the newest upload that built, and **Redeploy** and rollback work as for any app. When that image has been removed, run `serverdock up` again. The same after [restoring ServerDock on another machine](restore-from-s3.md): the backup holds no images, so send each such app again from its folder.
 
 **Stopping and exit codes:** Ctrl-C while the folder is being sent stops it, and nothing is built. After that the build and the deploy are queued on the server and **Ctrl-C does not stop them**; it only stops the waiting. To stop a build, use **Cancel build** on the app's Builds tab. The command ends with 0 when the new version is live, 1 when it is not or when that is not known (the last line says which), 2 when it was called wrongly, and 130 after Ctrl-C.
