@@ -28,8 +28,6 @@ CREATE TABLE terminal_sessions (
 	CHECK (state <> 'open' OR opened_at IS NOT NULL),
 	CHECK (kind = 'container' OR (service_id IS NULL AND container_id = '' AND exec_id = '' AND may_still_run = 0))
 ) STRICT;
-CREATE INDEX terminal_sessions_created ON terminal_sessions(created_at);
-CREATE INDEX terminal_sessions_active ON terminal_sessions(state) WHERE state <> 'ended';
 
 -- The read-only account the explorer uses. The password is sealed with
 -- AAD "database_readers/<service_id>/password_enc". No row: the explorer is off.
