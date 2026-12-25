@@ -267,7 +267,7 @@ func (d Deps) register(ctx context.Context, c actions.Call, in RegisterIn) (Regi
 				return refuse("%s runs another version than its settings say: deploy it first", in.Service)
 			}
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO databases(service_id, engine, db_name, db_user, engine_version, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		_, err = tx.ExecContext(ctx, `INSERT INTO databases(service_id, engine, db_name, db_user, engine_version, created_at, open_unchecked) VALUES (?, ?, ?, ?, ?, ?, 1)`,
 			id, out.Engine, out.DBName, out.User, out.Version, d.Now().UTC().Format(timeLayout))
 		return err
 	})
@@ -283,8 +283,10 @@ func (d Deps) register(ctx context.Context, c actions.Call, in RegisterIn) (Regi
 		}
 	}
 	switch {
+	case errors.Is(err, deploy.ErrNoPasswordToTry):
+		out.Notice += " Whether it refuses a wrong password cannot be checked: its settings have no password to try it with."
 	case !checked:
-		out.Notice += " Whether it refuses a wrong password could not be checked yet: it is checked after its next deploy."
+		out.Notice += " Whether it refuses a wrong password could not be checked yet: every deploy tries it until there is an answer."
 	case open:
 		out.DatabaseOpen = true
 		out.Notice += " Warning: it accepts a wrong password over the network. Its own access rules let anyone in who can reach it."
