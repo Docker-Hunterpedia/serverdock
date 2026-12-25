@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -53,7 +52,7 @@ func mayRunMove(ctx context.Context, q jobs.RowQuerier, service, job int64) erro
 		"moving":   "this app is being moved, and waits",
 		"returned": "this app was given back to the one it was moved from",
 		"arriving": "this app is being moved here, and only the move may start it",
-		"left":     "this app is what a move that failed left behind: delete it",
+		"left":     "this app is what a move that failed left behind: it is removed when its server is connected, or delete it",
 	}[reason])
 }
 
@@ -173,7 +172,7 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 	}); err != nil {
 		return err
 	}
-	rows, err := db.R.QueryContext(ctx, `SELECT m.id, m.to_service_id, m.to_ref FROM app_moves m
+	rows, err := db.R.QueryContext(ctx, `SELECT m.id, m.to_service_id, m.to_ref, COALESCE(m.to_server, '') FROM app_moves m
 		WHERE m.state IN ('preparing', 'running') AND (?1 = 0 OR m.job_id = ?1 OR EXISTS
 			(SELECT 1 FROM jobs j WHERE j.id = ?1 AND j.lock_key = 'service:' || m.to_service_id))
 		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.lock_key = 'service:' || m.to_service_id AND j.state IN ('queued', 'running'))`, job)
@@ -181,14 +180,15 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 		return err
 	}
 	type cut struct {
-		id  int64
-		to  sql.NullInt64
-		ref string
+		id     int64
+		to     sql.NullInt64
+		ref    string
+		server string
 	}
 	var all []cut
 	for rows.Next() {
 		var c cut
-		if err := rows.Scan(&c.id, &c.to, &c.ref); err != nil {
+		if err := rows.Scan(&c.id, &c.to, &c.ref, &c.server); err != nil {
 			rows.Close()
 			return err
 		}
@@ -224,11 +224,12 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 		if !failed || !c.to.Valid {
 			continue
 		}
-		if _, err = del.EnqueueMoveCleanup(ctx, jobs.NewDelete{ServiceID: c.to.Int64, Target: c.ref, StopGraceS: 10}, c.id); err != nil {
-			errs = errors.Join(errs, fmt.Errorf("the new app %s of a failed move stays and can be deleted by hand: %w", c.ref, err))
+		// A server that cannot be asked now is asked when it is synced (RetryMoveCleanup).
+		if up, ok := del.(interface{ ServerReady(string) bool }); !ok || up.ServerReady(c.server) {
+			errs = errors.Join(errs, removeLeft(ctx, del, leftApp{move: c.id, service: c.to.Int64, ref: c.ref}))
 		}
 	}
-	return errs
+	return errors.Join(errs, ForgetRevokedMoves(ctx, db, now))
 }
 
 // registerMoveActions adds moves.plan, list, move and go_back. Cancel is deploys.cancel on the
