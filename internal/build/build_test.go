@@ -255,9 +255,14 @@ type fakeDocker struct {
 	stopErr     error // Stop fails with it
 	removeErr   error // BuilderRemove fails with it
 	// Plan 0045 C5: the cache volumes of previews, beside production's, and every one made.
-	others  map[string]bool
-	made    []string
-	listErr error
+	others     map[string]bool
+	made       []string
+	listErr    error
+	madeAt     map[string]string     // CreatedAt of a cache volume
+	inUse      map[string]bool       // VolumeRemove answers conflict for these
+	onRemove   func(context.Context) // called first by VolumeRemove
+	inspectErr int                   // so many ContainerInspect calls fail
+	tarDies    string                // tar ends at once, saying this
 	// What the fetch of a preview's source writes and answers.
 	export     string
 	exportCode int
@@ -269,6 +274,10 @@ const fakeExecID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 func (f *fakeDocker) ContainerInspect(ctx context.Context, n string) (dockerapi.ContainerInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.inspectErr > 0 {
+		f.inspectErr--
+		return dockerapi.ContainerInfo{}, errors.New("docker is away")
+	}
 	if !f.exists {
 		return dockerapi.ContainerInfo{}, dockerapi.ErrNotFound
 	}
@@ -351,10 +360,16 @@ func (f *fakeDocker) VolumeInspect(ctx context.Context, n string) (dockerapi.Vol
 	return dockerapi.VolumeInfo{Name: n, Labels: map[string]string{}}, nil
 }
 func (f *fakeDocker) VolumeRemove(ctx context.Context, n string) error {
+	if f.onRemove != nil {
+		f.onRemove(ctx)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.volCalls++
 	_, f.volDeadline = ctx.Deadline()
+	if f.inUse[n] {
+		return dockerapi.ErrConflict
+	}
 	if f.others[n] {
 		delete(f.others, n)
 		return nil
@@ -1159,6 +1174,10 @@ func (f *fakeDocker) ExecCreateStdin(ctx context.Context, c string, argv, env []
 }
 
 func (f *fakeDocker) ExecStdin(ctx context.Context, id string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if f.tarDies != "" {
+		_, _ = io.WriteString(stderr, f.tarDies)
+		return errors.New("the exec ended")
+	}
 	b, err := io.ReadAll(stdin)
 	f.mu.Lock()
 	f.stdin = b
@@ -1186,6 +1205,7 @@ func (f *fakeDocker) VolumeListAll(context.Context) (out dockerapi.InvList[docke
 	}
 	for n := range f.others {
 		add(n, true)
+		out.Items[len(out.Items)-1].CreatedAt = f.madeAt[n]
 	}
 	// Somebody else's volume with a name like ours, and another install's.
 	add(CacheVolumeName("inst")+"-stranger", false)

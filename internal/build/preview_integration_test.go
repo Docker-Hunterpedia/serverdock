@@ -15,6 +15,7 @@ import (
 	"encoding/base64"
 	"io"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -187,6 +188,13 @@ func TestRealPreviewCachesAndSource(t *testing.T) {
 	}
 	if got := imageFile(t, site, StaticImageDir+"/index.html"); got != "hello" {
 		t.Errorf("the folder's file is %q", got)
+	}
+
+	// A third project's cache: the one made first, project 7's, goes.
+	ninth := CacheVolumeName(inst) + "-p9"
+	build("use", &Preview{Project: 9})
+	if got := volumes(); slices.Contains(got, CacheVolumeName(inst)+"-p7") || !slices.Contains(got, CacheVolumeName(inst)+"-p8") || !slices.Contains(got, ninth) {
+		t.Errorf("the preview caches after a third project: %v", got)
 	}
 
 	// Sweep removes the container and a fork's cache that a killed process left.

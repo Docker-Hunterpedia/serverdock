@@ -53,7 +53,7 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		}
 	}
 	if req.Preview != nil {
-		set.CacheMB = PreviewCacheMB
+		set.CacheMB = min(set.CacheMB, PreviewCacheMB)
 	}
 	bctx, cancel := context.WithTimeoutCause(ctx, time.Duration(set.TimeoutS)*time.Second, errBuildTimeout)
 	defer cancel()
@@ -331,14 +331,14 @@ func (b *Builder) builderStopped(ctx context.Context, id string, set Settings) *
 // somewhere else. The build is the first the kernel takes (OOMScoreAdj), so it may also
 // have ended below its own limit; what happened to the rest of the server is not measured.
 func oomFailure(what string, set Settings) *Failure {
-	return &Failure{Code: CodeOOM, Msg: fmt.Sprintf(what, set.MemoryMB) + " A build too big for this server can run on a builder server or in GitHub Actions."}
+	return &Failure{Code: CodeOOM, Msg: fmt.Sprintf(what, set.MemoryMB) + " If the server has free memory, raise the limit there; a build too big for this server can run on a builder server or in GitHub Actions."}
 }
 
 // classify explains a failed buildctl from its output: out of memory (a RUN step
 // killed by the cgroup, exit 137) or an ordinary failure with the last lines.
 func (b *Builder) classify(log *LogBuffer, code int, set Settings) *Failure {
-	if code == 137 || log.Contains("exit code: 137") || log.Contains("signal: killed") || log.Contains("cannot allocate memory") || log.Contains("OOM") {
-		return oomFailure("the build ran out of memory: at its limit of %d MB (Settings › Builds), or because the server had none left.", set)
+	if code == 137 || log.Contains("exit code: 137") || log.Contains("signal: killed") || log.Contains("cannot allocate memory") {
+		return oomFailure("the build ran out of memory, most likely: at its limit of %d MB (Settings › Builds), or because the server had none left.", set)
 	}
 	if log.Contains("source denied by policy") {
 		return &Failure{Code: CodeBuild, Msg: "the Dockerfile adds files from a Git repository (ADD with a Git address), which a build of an uploaded folder may not do: put the files in the folder, or build the app from Git"}

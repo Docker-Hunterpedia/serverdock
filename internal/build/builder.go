@@ -153,21 +153,38 @@ const (
 
 // Sweep stops and removes a BuildKit container left by an earlier process (its idle
 // timer died with it, or an older version only stopped it), and with it an exported
-// source, and removes the cache of a fork's build that was cut off. Called once at start;
-// one inspect and one list of volumes when there is nothing.
+// source, and removes the cache of a fork's build that was cut off. Called at start and by
+// the daily job; one inspect and one list of volumes when there is nothing. When Docker
+// cannot be asked or the container stays, the next build starts it anew.
 func (b *Builder) Sweep(ctx context.Context) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.active > 0 {
-		return
-	}
-	info, err := b.cfg.Docker.ContainerInspect(ctx, b.name())
-	if err == nil && info.Labels[LabelBuilder] == b.cfg.Instance {
-		if err := b.retire(ctx, info); err != nil {
+	forks := func() []string {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.active > 0 {
+			return nil
+		}
+		sctx, cancel := context.WithTimeout(ctx, sweepBound)
+		defer cancel()
+		info, err := b.cfg.Docker.ContainerInspect(sctx, b.name())
+		switch {
+		case err == nil && info.Labels[LabelBuilder] == b.cfg.Instance:
+			if err = b.retire(sctx, info); err == nil {
+				b.id = ""
+			}
+		case errors.Is(err, dockerapi.ErrNotFound):
+			err = nil
+		}
+		if err != nil {
+			b.leftover = true
+			b.cfg.Log.Warn("the builder an earlier run may have left could not be removed", "err", agent.CleanText(err.Error(), 200))
+		}
+		forks, err := b.staleForksLocked(sctx)
+		if err != nil {
 			b.cfg.Log.Warn(err.Error())
 		}
-	}
-	if err := b.dropForkCachesLocked(ctx); err != nil {
+		return forks
+	}()
+	if err := b.removeForks(ctx, forks); err != nil {
 		b.cfg.Log.Warn(err.Error())
 	}
 }
@@ -358,8 +375,9 @@ func (b *Builder) ensureLocked(ctx context.Context, set Settings, volume string,
 		if b.active > 0 {
 			return "", &Failure{Code: CodeBuilder, Msg: "another build is running; try again when it has ended"}
 		}
-		log.Line("== builder settings changed: recreating the BuildKit container")
-		if err := d.BuilderRemove(ctx, info.ID); err != nil {
+		log.Line("== another cache or other settings: recreating the BuildKit container")
+		// A clean stop, also of one that still runs: it costs little when nothing runs.
+		if err := b.retire(ctx, info); err != nil {
 			return "", &Failure{Code: CodeBuilder, Msg: "the old BuildKit container could not be removed: " + agent.CleanText(err.Error(), 200)}
 		}
 	case err == nil && info.State.Running:
@@ -378,6 +396,7 @@ func (b *Builder) ensureLocked(ctx context.Context, set Settings, volume string,
 	if err := d.BuildNetworkEnsure(ctx, b.network(), labels); err != nil {
 		return "", &Failure{Code: CodeBuilder, Msg: "the build network could not be created: " + agent.CleanText(err.Error(), 200)}
 	}
+	b.trimPreviewCaches(ctx, volume)
 	if _, err := d.VolumeCreate(ctx, volume, labels); err != nil {
 		return "", &Failure{Code: CodeBuilder, Msg: "the build cache volume could not be created: " + agent.CleanText(err.Error(), 200)}
 	}
@@ -678,22 +697,44 @@ func (b *Builder) ClearCache(ctx context.Context) (removed bool, err error) {
 	if err := b.stopForClearLocked(ctx); err != nil {
 		return false, err
 	}
-	if removed, err = b.removeCacheVolumeLocked(ctx, b.volume()); err != nil {
-		return removed, err
-	}
 	others, lerr := b.cacheVolumes(ctx, b.volume()+"-")
-	if lerr != nil {
-		b.cfg.Log.Warn("clear cache: the volumes could not be listed", "err", agent.CleanText(lerr.Error(), 200))
-		return removed, &CacheError{Msg: "Docker could not list the volumes, so the caches of previews were not removed"}
-	}
-	for _, vol := range others {
+	// Every cache is tried: one that stays does not keep the others.
+	var failed *CacheError
+	var stayed []string
+	allConflicts := true // only then is it known that what stayed is still there
+	for _, vol := range append([]string{b.volume()}, others...) {
 		did, err := b.removeCacheVolumeLocked(ctx, vol)
 		removed = removed || did
-		if err != nil {
-			return removed, err
+		var ce *CacheError
+		if errors.As(err, &ce) {
+			stayed = append(stayed, ce.Msg)
+			allConflicts = allConflicts && ce.Conflict
+			if failed == nil {
+				failed = ce
+			}
 		}
 	}
-	return removed, nil
+	if lerr != nil {
+		b.cfg.Log.Warn("clear cache: the volumes could not be listed", "err", agent.CleanText(lerr.Error(), 200))
+		stayed = append(stayed, "Docker could not list the volumes, so the caches of previews were not removed")
+		allConflicts = false
+		if failed == nil {
+			failed = &CacheError{}
+		}
+	}
+	if failed == nil {
+		return removed, nil
+	}
+	msg := strings.Join(stayed, "; ")
+	switch {
+	case removed:
+		msg += ". The other build caches were removed."
+	case allConflicts:
+		msg += ". Nothing was removed."
+	default:
+		msg += "."
+	}
+	return removed, &CacheError{Conflict: failed.Conflict, Msg: agent.CleanText(msg, 480)}
 }
 
 // stopForClearLocked retires the builder before a cache volume is removed.
@@ -743,7 +784,7 @@ func (b *Builder) removeCacheVolumeLocked(ctx context.Context, vol string) (bool
 	case errors.Is(rerr, dockerapi.ErrNotFound):
 		return false, nil
 	case errors.Is(rerr, dockerapi.ErrConflict):
-		return false, &CacheError{Conflict: true, Msg: "Docker kept the build cache volume: a container still uses it. Nothing was removed."}
+		return false, &CacheError{Conflict: true, Msg: "Docker kept the build cache volume " + vol + ": a container still uses it"}
 	default:
 		b.cfg.Log.Warn("clear cache: the volume could not be removed", "err", agent.CleanText(rerr.Error(), 200))
 		return false, &CacheError{Msg: "Docker could not remove the build cache volume, or did not answer in time: the cache may or may not be gone"}
