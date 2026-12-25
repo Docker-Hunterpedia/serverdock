@@ -53,6 +53,7 @@ type docker struct {
 	shell     *shell
 	sizes     []string
 	deafShell bool // prints a prompt and takes no input
+	slowMark  time.Duration
 }
 
 func (d *docker) ContainerInspect(context.Context, string) (dockerapi.ContainerInfo, error) {
@@ -74,6 +75,12 @@ func (d *docker) ExecCreate(_ context.Context, _ string, argv, _ []string) (stri
 }
 
 func (d *docker) ExecStart(_ context.Context, id string, _, _ io.Writer) (int, error) {
+	if id[0] == 'a' {
+		d.mu.Lock()
+		wait := d.slowMark
+		d.mu.Unlock()
+		time.Sleep(wait)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if id[0] == 'a' {
@@ -827,6 +834,26 @@ func TestSlowPong(t *testing.T) {
 	if d := time.Since(start); d > 2*time.Second {
 		t.Error("it took", d)
 	}
+}
+
+// An "end" while the shell is still ending finds the terminal and leaves its record to it.
+func TestEndWhileEnding(t *testing.T) {
+	r := newRig(t)
+	l := r.attach()
+	l.echo("a")
+	r.docker.mu.Lock()
+	r.docker.slowMark = 500 * time.Millisecond
+	r.docker.mu.Unlock()
+	r.reg.EndFor(terminal.Of{User: 1}, terminal.SignedOut)
+	for range 2 {
+		if _, err := r.invoke(admin("2", "other"), "terminal.end", `{"id":"`+l.id+`"}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := r.row(l.id); got != "open - 0" {
+		t.Errorf("the row while it ends: %q", got)
+	}
+	l.wantEnd(terminal.SignedOut, false)
 }
 
 // Neither what was typed nor what was shown is in the database, the audit log or the log.

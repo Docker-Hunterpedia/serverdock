@@ -29,8 +29,9 @@ func TestEndFor(t *testing.T) {
 	check(Of{ExceptSession: "s1"}) // nothing is selected, so nothing is left out of it
 	check(Of{User: 1, ExceptSession: "s1"}, "b signed_out")
 	check(Of{Session: "s1"}, "a signed_out")
-	check(Of{Service: 5}, "c signed_out")
-	check(Of{User: 1}) // each ended once
+	check(Of{Service: 5}, "a signed_out", "c signed_out")
+	// It stays until it is removed: ending takes a while.
+	check(Of{User: 1}, "a signed_out", "b signed_out")
 	var none *Registry
 	none.EndFor(Of{User: 1}, SignedOut)
 }
@@ -47,7 +48,7 @@ func TestEndForAll(t *testing.T) {
 		t.Error(ended)
 	}
 	r.EndFor(Of{All: true}, SignedOut)
-	if len(ended) != 2 {
+	if len(ended) != 3 {
 		t.Error(ended)
 	}
 }
