@@ -63,7 +63,7 @@ async function setUp(page: Page, server: TestServer, admin: Admin, project: stri
 const listSays = (page: Page, text: string, timeout = 180_000) =>
 	expect(async () => {
 		await page.getByRole('button', { name: 'Refresh' }).click();
-		await expect(page.getByTestId('card-previews').getByText(text).filter({ visible: true }).first()).toBeVisible({ timeout: 2000 });
+		await expect(page.getByTestId('card-previews').getByText(new RegExp(`^\\W*${text}\\s*$`)).filter({ visible: true }).first()).toBeVisible({ timeout: 2000 });
 	}).toPass({ timeout });
 
 test('a preview of an own branch: made, ready, on its own pages, rebuilt and removed', async ({ page, allow5xx }) => {
@@ -100,9 +100,16 @@ test('a preview of an own branch: made, ready, on its own pages, rebuilt and rem
 		await expect(page.getByTestId('preview-line')).toContainText(`Preview of ${project}, pull request 1.`);
 		await page.getByTestId('preview-line').getByRole('link', { name: project }).click();
 
+		const deployed = () =>
+			server.query<{ n: number }>(
+				`SELECT count(*) AS n FROM deploys d JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = 'web' AND d.status = 'succeeded'`,
+				`${project}-pr-1`
+			)[0].n;
+		const before = deployed();
 		await card.getByRole('button', { name: 'Rebuild pull request 1' }).click();
 		await page.getByRole('dialog').getByRole('button', { name: 'Rebuild' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'is being made again' })).toBeVisible();
+		await expect.poll(deployed, { timeout: 180_000 }).toBe(before + 1);
 		await listSays(page, 'Ready');
 
 		await card.getByRole('button', { name: 'Remove pull request 1' }).click();

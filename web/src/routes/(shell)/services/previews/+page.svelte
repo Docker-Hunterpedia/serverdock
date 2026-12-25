@@ -106,7 +106,8 @@
 			const service = p.state === 'failed' && p.preview ? /^([a-z0-9-]+): the build failed$/.exec(p.reason ?? '')?.[1] : undefined;
 			if (!service) continue;
 			try {
-				const newest = (await listBuilds(`${p.preview}/${service}`, c.signal))[0];
+				// Of the applied commit only: an older commit's build says nothing about this one. The list is newest first.
+				const newest = (await listBuilds(`${p.preview}/${service}`, c.signal)).find((b) => b.commit && b.commit === p.applied_commit);
 				if (newest?.status === 'failed' && newest.reason) found[p.number] = newest.reason;
 			} catch {
 				/* the preview's own words stay */
@@ -346,7 +347,7 @@
 				{/if}
 			</div>
 		{:else}
-			<p class="hint">A push to production can wait for one running preview build or deploy. A service added to the project after a preview was made does not reach that preview, also not with Rebuild: remove the preview and open the pull request again.</p>
+			<p class="hint">A push to production can wait for one running preview build or deploy. A service added to the project after a preview was made does not reach that preview, also not with Rebuild: remove the preview, then press Rebuild when it says Closed. A fork's commit then needs its approval again.</p>
 			<ResponsiveTable caption="Previews, open ones first" hideCaption cardsWhenTight {columns} rows={previews} rowKey={(p: Preview) => p.number} rowLabel={(p: Preview) => `Pull request ${p.number}`} empty="No preview yet.">
 				{#snippet cell(p: Preview, key: string)}
 					{#if key === 'number'}
@@ -358,7 +359,7 @@
 						{@const s = previewState(p.state)}
 						<Badge symbol={s.symbol} icon={s.icon} word={s.word} />
 						{#each previewNotes(p, settings?.enabled !== false) as note (note)}<br /><span class="brk">{note}</span>{/each}
-						{#if said[p.number]}<br /><span class="brk">The build says: <bdi>{said[p.number]}</bdi></span>{/if}
+						{#if p.state === 'failed' && said[p.number]}<br /><span class="brk">The build's last words, which may quote the author: <bdi>{said[p.number]}</bdi></span>{/if}
 						{#if p.reason}<br /><span class="brk">Reason, which may quote the author: <bdi>{p.reason}</bdi></span>{/if}
 					{:else if key === 'commit'}
 						<code>{p.commit.slice(0, 7)}</code>

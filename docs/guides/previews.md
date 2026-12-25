@@ -13,7 +13,8 @@ it at once.
 
 Commands are copied: put no secret in them. A service added to the project after a
 preview was made does not reach that preview, also not with Rebuild: remove the
-preview and open it again.
+preview, then press Rebuild when it says Closed. A fork's commit then needs its
+approval again.
 
 ## What the Git provider is told
 

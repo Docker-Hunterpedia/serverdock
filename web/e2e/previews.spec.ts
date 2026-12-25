@@ -27,7 +27,7 @@ const STATES: Preview[] = [
 	preview(14, { state: 'active', addresses: ['pr-14-web-shop.preview.example.com'], behind_login: true, preview: 'shop-pr-14' }),
 	preview(15, { state: 'limit', reason: '3 of 3 previews are open: pull requests 12, 13 and 14' }),
 	preview(16, { state: 'creating' }),
-	preview(17, { state: 'failed', reason: 'web: the build failed', preview: 'shop-pr-17' }),
+	preview(17, { state: 'failed', reason: 'web: the build failed', preview: 'shop-pr-17', applied_commit: SHA }),
 	// A removal that failed says why: up to 160 characters of the server's words, with no place to break, and no markup.
 	preview(18, { state: 'removing', reason_code: 'age', reason: `<b>volume</b> ${'x'.repeat(150)}; it is tried again daily, or press Remove` }),
 	preview(19, { state: 'closed', reason_code: 'closed', closed_at: AT })
@@ -165,10 +165,13 @@ test('[mocked previews] every state in words; rebuild and remove name what they 
 	const calls = await mock(page, STATES, SETTINGS);
 	// The build's own reason, a full disk here, is shown in the server's words.
 	const full = "the preview's build was stopped: only 4.1 GB were free on Docker's disk, and a preview's build keeps 5.0 GB free";
-	await page.route('**/api/v1/actions/builds.list', (route) => route.fulfill(json({ builds: [{ number: 1, status: 'failed', reason: full }] })));
+	await page.route('**/api/v1/actions/builds.list', (route) => route.fulfill(json({ builds: [
+		// The newer build is of another commit: its words are not this preview's.
+		{ number: 2, status: 'failed', commit: OLD, reason: 'words of another commit' }, { number: 1, status: 'failed', commit: SHA, reason: full }] })));
 	await goto(page, server);
 	const card = page.getByTestId('card-previews');
-	await expect(card.getByText(full).filter({ visible: true })).toBeVisible();
+	await expect(card.getByText(`The build's last words, which may quote the author: ${full}`).filter({ visible: true })).toBeVisible();
+	await expect(card).not.toContainText('words of another commit');
 	await expect(card).toContainText('A service added to the project after a preview was made does not reach that preview');
 	// Opening the page moves the focus to neither card.
 	await expect(page.getByTestId('card-preview-settings')).toBeVisible();
@@ -388,7 +391,7 @@ test('[mocked previews] the line at the top of a preview project', async ({ page
 	await noHScroll(page);
 });
 
-test('a name that a wildcard serves says so under its state on the domains list', async ({ page, server, admin }) => {
+test('[mocked domains] a name that a wildcard serves says so under its state on the domains list', async ({ page, server, admin }) => {
 	await open(page, server, admin);
 	await mockDomains(page, [
 		dom({ name: 'a.preview.example.com', service: 'shop/web', state: 'secure', message: msg('', 'Served by a wildcard', 'Served with the certificate of *.preview.example.com.', '') }),

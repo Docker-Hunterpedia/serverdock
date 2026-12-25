@@ -62,7 +62,7 @@
 // Raised to 539 KB for the accessibility review of the preview screens (a refusal shown at its field, Remove all naming
 // its pull requests, why a box is greyed) and the processor step: measured 538.8 KB, 0.9 KB more.
 // Raised to 540 KB with 45-B merged (its web changes on top of the preview screens) and a failed preview's build
-// reason and the guide's limit on the previews page: measured 539.7 KB.
+// reason and the guide's limit on the previews page: measured 539.8 KB.
 export const BUDGET = 540_000;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
