@@ -1,0 +1,265 @@
+package previews
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func (s *settleRig) close(at int) {
+	s.t.Helper()
+	if got := s.event(ev{"closed", shaA, at, false}); got != "" {
+		s.t.Fatal(got)
+	}
+	s.settle()
+}
+
+func (s *settleRig) reopen(at int) {
+	s.t.Helper()
+	if got := s.event(ev{"reopened", shaA, at, false}); got != "" {
+		s.t.Fatal(got)
+	}
+	s.settle()
+}
+
+// gone runs the deletes to the end and wants the preview closed and its project gone.
+func (s *settleRig) gone() {
+	s.t.Helper()
+	s.end("service_delete", ok) // the programs
+	s.settle()
+	s.end("service_delete", ok) // then the database
+	s.settle()
+	if got := s.state() + "|" + s.count("projects") + " " + s.count("services") + " " + s.count("domains WHERE kind = 'app'") + " " + s.pending(); got != "closed|1 2 1 " {
+		s.t.Fatal(got)
+	}
+}
+
+// Closed by the event, the age, the button and a base project that is gone: the same way.
+func TestRemovalFourWays(t *testing.T) {
+	for name, end := range map[string]func(*settleRig){
+		"event": func(s *settleRig) { s.close(2) },
+		"age": func(s *settleRig) {
+			s.now = s.now.Add(30 * 24 * time.Hour)
+			s.p.Daily(context.Background())
+		},
+		"button": func(s *settleRig) {
+			if _, err := s.removeButton(); err != nil {
+				s.t.Fatal(err)
+			}
+			s.settle()
+		},
+		"the base project is gone": func(s *settleRig) {
+			s.exec(`DELETE FROM preview_settings`)
+			s.settle()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSettleRig(t, nil)
+			s.activate()
+			end(s)
+			// The programs first; the database after them.
+			if got := s.pending(); got != "service_delete shop-pr-1/web" {
+				t.Fatal(got, s.state())
+			}
+			s.gone()
+			if len(s.alerts) != 0 {
+				t.Error(s.alerts)
+			}
+		})
+	}
+}
+
+// A failed delete is not repeated until a start, the daily run or the button; it raises the
+// one alert there is.
+func TestRemovalFailedDeleteRunsOnce(t *testing.T) {
+	for name, again := range map[string]func(*settleRig){
+		"the daily run": func(s *settleRig) { s.p.Daily(context.Background()) },
+		"a start":       func(s *settleRig) { s.boot() },
+		"the button": func(s *settleRig) {
+			if _, err := s.removeButton(); err != nil {
+				s.t.Fatal(err)
+			}
+			s.settle()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSettleRig(t, nil)
+			s.activate()
+			s.close(2)
+			s.now = s.now.Add(time.Second)
+			s.end("service_delete", failed) // its server is offline
+			s.settle()
+			s.settle()
+			if got := s.pending(); got != "" {
+				t.Fatal(got)
+			}
+			if got := s.state(); !strings.HasPrefix(got, "removing: removing web failed") {
+				t.Fatal(got)
+			}
+			if len(s.alerts) == 0 || !strings.Contains(s.alerts[0], "shop-pr-1") {
+				t.Fatal(s.alerts)
+			}
+			s.now = s.now.Add(time.Second)
+			again(s)
+			if got := s.pending(); got != "service_delete shop-pr-1/web" {
+				t.Fatal(got, s.state())
+			}
+			s.gone()
+		})
+	}
+}
+
+// A crash in the middle of a removal (crash point 9): a start goes on.
+func TestRemovalResumes(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.activate()
+	s.event(ev{"closed", shaA, 2, false}) // no settle: the process died
+	s.boot()
+	if got := s.pending(); got != "service_delete shop-pr-1/web" {
+		t.Fatal(got, s.state())
+	}
+	s.end("service_delete", interrupted)
+	s.boot()
+	s.end("service_delete", ok)
+	s.boot()
+	s.end("service_delete", ok)
+	s.boot()
+	if got := s.state() + " " + s.count("projects"); got != "closed 1" {
+		t.Fatal(got)
+	}
+}
+
+func TestRemovalRefusesAnotherProject(t *testing.T) {
+	for name, set := range map[string]string{
+		"not an environment":  `environment = 'production', environment_of = NULL`,
+		"another environment": `environment = 'pr-2'`,
+		"of another project":  `environment_of = 'blog'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSettleRig(t, nil)
+			s.activate()
+			s.exec(`UPDATE projects SET ` + set + ` WHERE name = 'shop-pr-1'`)
+			s.close(2)
+			s.p.Daily(context.Background())
+			if got := s.pending() + "|" + s.count("services") + "|" + s.state(); got != "|4|removing: the project is not this preview's: nothing was deleted" {
+				t.Fatal(got)
+			}
+			if len(s.alerts) == 0 {
+				t.Error("no alert")
+			}
+		})
+	}
+}
+
+func TestRemovalWhileCreating(t *testing.T) {
+	for name, reach := range map[string]func(*settleRig){
+		"the database deploys": func(s *settleRig) { s.open() },
+		"the data is copied": func(s *settleRig) {
+			s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'u', login_hash = 'h'`)
+			s.open()
+			s.end("deploy", ok)
+			s.settle()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSettleRig(t, nil)
+			reach(s)
+			s.close(2)
+			// The copy of the data is stopped; a waiting deploy goes with its service.
+			if got := s.count("jobs WHERE kind = 'preview_seed' AND state IN ('queued', 'running')"); got != "0" {
+				t.Fatal(got, s.pending())
+			}
+			s.gone()
+		})
+	}
+}
+
+// Reopened at the same commit, during the removal and after it: a new project, and the data
+// is copied again.
+func TestRemovalThenReopened(t *testing.T) {
+	for _, during := range []bool{true, false} {
+		t.Run("during="+strconv.FormatBool(during), func(t *testing.T) {
+			s := newSettleRig(t, nil)
+			s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'u', login_hash = 'h'`)
+			s.open()
+			s.end("deploy", ok)
+			s.settle()
+			s.end("preview_seed", ok)
+			s.settle()
+			before := s.text(`SELECT project_id FROM previews`)
+			s.close(2)
+			if during {
+				s.reopen(3)
+				if got := s.pending(); got != "service_delete shop-pr-1/web" {
+					t.Fatal(got, s.state())
+				}
+			}
+			s.end("service_delete", ok)
+			s.settle()
+			s.end("service_delete", ok)
+			s.settle()
+			if !during {
+				s.reopen(3)
+			}
+			if got := s.pending() + "|" + s.state(); got != "deploy shop-pr-1/db|creating" {
+				t.Fatal(got)
+			}
+			if got := s.text(`SELECT project_id || ' ' || ifnull(seeded_at, '-') FROM previews`); got == before+" -" || !strings.HasSuffix(got, " -") {
+				t.Fatal(got, before)
+			}
+			s.end("deploy", ok)
+			s.settle()
+			if got := s.pending(); got != "preview_seed" {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+// A fork closed and reopened at a new commit: the old approval does not come back.
+func TestRemovalClearsAnOldApproval(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.event(ev{"opened", shaA, 1, false})
+	s.exec(`UPDATE previews SET state = 'removing', reason_code = 'reopened', fork = 1, approved_sha = head_sha, approved_by = 1, approved_at = 'x', head_sha = ?`, shaB)
+	s.settle()
+	if got := s.text(`SELECT state || ' ' || ifnull(approved_sha, '-') FROM previews`) + s.pending(); got != "waiting -" {
+		t.Fatal(got)
+	}
+}
+
+type caches struct {
+	removed []int64
+	err     error
+}
+
+func (c *caches) RemoveCache(_ context.Context, project int64) (bool, error) {
+	c.removed = append(c.removed, project)
+	return c.err == nil, c.err
+}
+
+// The daily run removes old closed rows and the build cache of a project with no open
+// preview.
+func TestDaily(t *testing.T) {
+	s := newSettleRig(t, nil)
+	c := &caches{err: errors.New("busy")}
+	s.p.Caches = c
+	s.open()
+	s.p.Daily(context.Background())
+	if len(c.removed) != 0 {
+		t.Fatal("the cache of an open preview: ", c.removed)
+	}
+	s.close(2)
+	s.gone()
+	s.p.Daily(context.Background())
+	if len(c.removed) != 1 || c.removed[0] != 1 || s.count("previews") != "1" {
+		t.Fatal(c.removed, s.state())
+	}
+	s.now = s.now.Add(31 * 24 * time.Hour)
+	s.p.Daily(context.Background())
+	if got := s.count("previews"); got != "0" {
+		t.Fatal(got)
+	}
+}

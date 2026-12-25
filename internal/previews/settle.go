@@ -802,6 +802,3 @@ func (s *settling) step(kind, want, what string) error {
 	s.after = append(s.after, after)
 	return s.show("creating", "")
 }
-
-// remove is the removal of a preview (B5, the next step).
-func (s *settling) remove() error { return nil }
