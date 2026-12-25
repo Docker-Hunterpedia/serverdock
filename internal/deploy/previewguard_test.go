@@ -480,3 +480,20 @@ func TestPreviewRedeployByState(t *testing.T) {
 		}
 	}
 }
+
+// A preview adopts nothing (plan 0044 beside plan 0045).
+func TestNothingIsAdoptedIntoAPreview(t *testing.T) {
+	st := guardFixture(t)
+	var preview string
+	if err := st.R.QueryRow(`SELECT p.name FROM previews v JOIN projects p ON p.id = v.project_id LIMIT 1`).Scan(&preview); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"adopt.plan", "adopt.start", "adopt.go_back", "adopt.close", "jobs.run_adopt"} {
+		if err := previewGuard(context.Background(), st.R, action, map[string]any{"project": preview}); !errors.Is(err, actions.ErrConflict) {
+			t.Errorf("%s: %v", action, err)
+		}
+		if err := previewGuard(context.Background(), st.R, action, map[string]any{"project": "shop"}); err != nil {
+			t.Errorf("%s of another project: %v", action, err)
+		}
+	}
+}

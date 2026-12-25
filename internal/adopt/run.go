@@ -62,9 +62,6 @@ type runOut struct{}
 
 // RegisterStart adds adopt.start, adopt.go_back, adopt.close and the job-only action that
 // runs what adopt.start queues.
-//
-// Plan 0045 (previews) lands beside this: at the merge, every adopt.* action is refused on a
-// preview. A preview is a throwaway copy of an app; it can adopt nothing.
 func RegisterStart(r *actions.Registry, d Deps) *Runner {
 	x := &Runner{d: d, poll: 500 * time.Millisecond, settle: 10 * time.Second, dockerWait: time.Hour, minute: time.Minute}
 	x.commit = func(ctx context.Context, fn func(*sql.Tx) error) error { return d.DB.WriteTxDurable(ctx, fn) }
