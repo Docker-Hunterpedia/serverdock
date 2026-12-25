@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -331,6 +333,28 @@ func TestCopyToAFolderTarget(t *testing.T) {
 	}
 	if b := g.copies()[0]; b.State != "verified" {
 		t.Fatalf("%+v", b)
+	}
+}
+
+// A copy the target did not take says why on its row: the target's own words, without a
+// path of this server.
+func TestFailedCopyShowsWhyTheTargetRefused(t *testing.T) {
+	g := newRig(t)
+	g.bd.Dirs = targets.Dirs{Data: t.TempDir()}
+	g.must(admin(), "backups.target_set", map[string]any{"kind": "local", "name": "disk"})
+	if err := os.Remove(filepath.Join(g.bd.Dirs.Default(), ".serverdock-target")); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.copyNow("stop"); err == nil {
+		t.Fatal("copied to a folder without its marker")
+	}
+	b := g.copies()[0]
+	if b.State != "failed" || !strings.Contains(b.Error, "the copy could not be stored in the backup target: the folder is there but the marker is not. Is the disk mounted?") {
+		t.Fatalf("%+v", b)
+	}
+	got := targetReason("open /var/lib/serverdock/x/y.partial: no space left, see \"/srv/disk\" at http://minio:9000/bkt/key")
+	if want := "open (a path on the server): no space left, see \"(a path on the server)\" at http://minio:9000/bkt/key"; got != want {
+		t.Fatalf("%q", got)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"hash"
 	"io"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -100,6 +101,15 @@ func (p progressReader) Read(b []byte) (int, error) {
 // uploadExtra is what completing the upload may take after the longest copy.
 const uploadExtra = 10 * time.Minute
 
+// serverPath is an absolute path inside a sentence; the slashes of a URL do not start one.
+var serverPath = regexp.MustCompile(`(^|[\s"'(=])/[^/\s"'),:][^\s"'),:]*`)
+
+// targetReason is a target's error for the copy's row, which members and read tokens see:
+// no path of this server. The secret is already taken out.
+func targetReason(msg string) string {
+	return agent.CleanText(serverPath.ReplaceAllString(msg, "${1}(a path on the server)"), 250)
+}
+
 // copyOut streams the volume to the target under key. On any error nothing is left there.
 func (d *Deps) copyOut(parent context.Context, key string, target, estimate int64, args agentops.VolumeOutArgs) (got copied, err error) {
 	ctx, cancel := context.WithCancelCause(parent)
@@ -138,7 +148,7 @@ func (d *Deps) copyOut(parent context.Context, key string, target, estimate int6
 			return &said{msg: agent.CleanText(oe.Msg, 300)}
 		}
 		d.Log.Warn("a volume copy could not be stored", "err", place.Scrub(err))
-		return &said{msg: "the copy could not be stored in the backup target"}
+		return &said{msg: "the copy could not be stored in the backup target: " + targetReason(place.Scrub(err))}
 	}
 	place, err = d.Open(ctx, target, estimate, func(n int) { progress.Add(int64(n)) })
 	if err != nil {
