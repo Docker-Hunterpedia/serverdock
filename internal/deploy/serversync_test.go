@@ -185,7 +185,10 @@ func (b *fakeBox) handlers() map[string]agent.Handler {
 			out := agentops.CertStatusResult{}
 			for _, h := range a.Hosts {
 				st := agentops.HostCertStatus{Host: h, Source: "none"}
-				if b.trusted {
+				// The real proxy drops a paused name's certificate from memory: not present.
+				paused := len(b.applies) > 0 && slices.ContainsFunc(b.applies[len(b.applies)-1].Domains,
+					func(d agentops.DomainSpec) bool { return d.Host == h && d.Paused })
+				if b.trusted && !paused {
 					st.Source, st.Present, st.Trusted = "managed", true, true
 				}
 				out.Hosts = append(out.Hosts, st)

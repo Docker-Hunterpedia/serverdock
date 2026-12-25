@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub/hubtest"
@@ -292,5 +294,74 @@ func TestPauseJobLeavesEnrolledServersNames(t *testing.T) {
 	}
 	if d.AcmePaused {
 		t.Error("the name was paused")
+	}
+}
+
+// With the certificate present the fake says "not present" for a paused name, as the proxy does.
+func TestFakeHasNoCertificateForAPausedName(t *testing.T) {
+	g, _ := pausedOnWeb1(t)
+	lease, err := g.res.ForRead(context.Background(), RemoteServer("web1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	sts, err := lease.Ops.CertStatus(context.Background(), []string{"app.example.org"})
+	if err != nil || len(sts) != 1 || sts[0].Present {
+		t.Errorf("%+v %v", sts, err)
+	}
+}
+
+// "Try again now" a second time, after the server did not get the list: it is sent again.
+func TestSecondRetrySendsAgain(t *testing.T) {
+	g, deaf := pausedOnWeb1(t)
+	deaf.Store(true)
+	if _, err := g.call("domains.retry", m{"name": "app.example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	deaf.Store(false)
+	// A minute later: a fresh set of actions has a fresh limit.
+	log := slog.New(slog.DiscardHandler)
+	al, err := audit.New(g.DB, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.reg = actions.New(al, log)
+	RegisterServiceActions(g.reg, ServiceDeps{DB: g.DB, Routes: g.routes, DomainStore: g.ds, Servers: g.ss, Gate: g.res, Log: log})
+	out, err := g.call("domains.retry", m{"name": "app.example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := out.(DomainChangeOut); !o.Applied {
+		t.Errorf("%+v", o)
+	}
+	if g.sentPaused(t) {
+		t.Error("the server still has the name paused")
+	}
+}
+
+// The text of the state read before does not stay under "the server did not get it".
+func TestRetryBehindDropsTheOldText(t *testing.T) {
+	o := (&svcDeps{}).retryOutOn("web1", true, DomainOut{State: domains.StateSettingUp, Message: &domains.Message{Heading: "old"}})
+	if o.Domain.Code != domains.CodeStatusMissing || o.Domain.Message != nil {
+		t.Errorf("%+v", o.Domain)
+	}
+}
+
+// A name with a DNS check is never sent to an agent without dns01/1: not asked for, not counted.
+func TestDNSNameIsNotCountedOnAnOlderAgent(t *testing.T) {
+	g := certRig(t)
+	mustExec(t, g.DB, `INSERT INTO dns_zones(name, cf_zone_id, cf_account_id, state, created_at, updated_at) VALUES ('example.org', 'z', 'a', 'refused', 'x', 'x')`)
+	mustExec(t, g.DB, `UPDATE domains SET challenge = 'dns', zone_id = 1`)
+	g.EnrolledAgent(t, "web1", g.box.handlers(), nil)
+	select {
+	case <-g.WaitSession(t, "web1", 0).Synced():
+	case <-time.After(20 * time.Second):
+		t.Fatal("the session did not sync")
+	}
+	if g.box.indexOf("cert_status") >= 0 {
+		t.Error("asked about a name that is not sent")
+	}
+	if n, _ := g.restarts(t); n != 0 {
+		t.Errorf("%d restarts recorded", n)
 	}
 }
