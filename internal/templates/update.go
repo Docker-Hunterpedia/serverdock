@@ -261,17 +261,21 @@ func (d Deps) plan(ctx context.Context, c actions.Call, in UpdateIn) (updatePlan
 	if status.Account == "unclaimed" || status.Account == accountClosing {
 		return p, actions.Conflict("%s: claim it before updating", unclaimedMessage)
 	}
-	// A database made again is an empty one: an app with a claimed first account would start
+	// A database or the app made again starts empty: an app with a claimed first account would start
 	// over, in public (security S2).
 	if status.Account == "claimed" {
+		holds := []string{t.Web.Service}
 		for _, db := range t.Databases {
+			holds = append(holds, db.Service)
+		}
+		for _, name := range holds {
 			var there bool
 			if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?)`,
-				in.Project, db.Service).Scan(&there); err != nil {
+				in.Project, name).Scan(&there); err != nil {
 				return p, err
 			}
 			if !there {
-				return p, actions.Conflict("the database %s/%s is gone: updating would make an empty one, on which the app starts over with its first account open. Delete the project's services and install again", in.Project, db.Service)
+				return p, actions.Conflict("%s/%s is gone: updating would make it again on empty data, where the app starts over with its first account open. Delete the project's services and install again", in.Project, name)
 			}
 		}
 	}

@@ -99,6 +99,9 @@ func (d Deps) settle(ctx context.Context, project, template, mark string) (strin
 	return state, err
 }
 
+// lookFirst is why an app in maintenance cannot be claimed (security, after a state restore).
+const lookFirst = "so nobody can have looked at its account: put a site login on it, end maintenance and check first"
+
 func (d Deps) claimed(ctx context.Context, c actions.Call, in ProjectIn) (ClaimedOut, error) {
 	out := ClaimedOut{Project: in.Project, Account: "claimed", Changed: []string{}}
 	id, account, err := d.installed(ctx, in.Project)
@@ -115,6 +118,13 @@ func (d Deps) claimed(ctx context.Context, c actions.Call, in ProjectIn) (Claime
 	i := slices.IndexFunc(all, func(t *Template) bool { return t.ID == id })
 	if i < 0 {
 		// What the claim would change is not known any more: say so, and let the person go on.
+		var closed bool
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.maintenance = 1)`, in.Project).Scan(&closed); err != nil {
+			return out, err
+		}
+		if closed {
+			return out, actions.Conflict("%s is in maintenance, %s", in.Project, lookFirst)
+		}
 		if err := d.setAccount(ctx, in.Project, "unclaimed", "claimed"); err != nil {
 			return out, err
 		}
@@ -131,14 +141,16 @@ func (d Deps) claimed(ctx context.Context, c actions.Call, in ProjectIn) (Claime
 		return out, nil
 	}
 	// Nobody can have made an account before the app ran and had an address.
-	var live, addressed bool
-	err = d.DB.R.QueryRowContext(ctx, `SELECT s.active_deploy_id IS NOT NULL, EXISTS(SELECT 1 FROM domains x WHERE x.service_id = s.id)
-		FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, in.Project, t.Web.Service).Scan(&live, &addressed)
+	var live, addressed, closed bool
+	err = d.DB.R.QueryRowContext(ctx, `SELECT s.active_deploy_id IS NOT NULL, s.public_port IS NOT NULL OR EXISTS(SELECT 1 FROM domains x WHERE x.service_id = s.id), s.maintenance
+		FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, in.Project, t.Web.Service).Scan(&live, &addressed, &closed)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return out, actions.Conflict("%s/%s is gone, so no account can have been made: delete the project's services and install again", in.Project, t.Web.Service)
 	case err != nil:
 		return out, err
+	case closed:
+		return out, actions.Conflict("%s/%s is in maintenance, %s", in.Project, t.Web.Service, lookFirst)
 	case !live:
 		return out, actions.Conflict("%s/%s has never run, so no account can have been made: deploy it first", in.Project, t.Web.Service)
 	case !addressed:

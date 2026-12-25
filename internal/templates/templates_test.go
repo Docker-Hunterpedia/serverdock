@@ -1593,7 +1593,7 @@ func TestAnUpdateDoesNotMakeADeletedDatabaseAgain(t *testing.T) {
 	g := newRig(t)
 	g.umami()
 	g.exec(`DELETE FROM services WHERE name = 'db'`)
-	g.refused("templates.update_check", m{"project": "stats"}, "is gone")
+	g.refused("templates.update_check", m{"project": "stats"}, "stats/db is gone")
 }
 
 // Security S2 and systems E2: what a state restore leaves ends its maintenance only behind a
@@ -1666,4 +1666,55 @@ func TestTheStatusSaysWhenTheAddressOrItsLoginIsMissing(t *testing.T) {
 	if got := status("vw"); !strings.Contains(got, "has no domain") {
 		t.Errorf("needs HTTPS: %q", got)
 	}
+}
+
+// Security F1 and F2: an app in maintenance is not claimed, also when its template left the
+// catalog, and a public port is an address.
+func TestNoClaimInMaintenanceAndAPublicPortIsAnAddress(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "uptime-kuma", "project": "up", "domain": "up.example.com", "login_user": "owner", "login_password": login})
+	g.ran("up")
+	g.live("up")
+	g.exec(`UPDATE services SET maintenance = 1`)
+	g.refused("templates.claimed", m{"project": "up"}, "in maintenance")
+	g.exec(`UPDATE compose_stacks SET template = 'gone'`)
+	g.refused("templates.claimed", m{"project": "up"}, "in maintenance")
+	g.exec(`UPDATE compose_stacks SET template = 'uptime-kuma'`)
+	g.exec(`UPDATE services SET maintenance = 0, public_port = 3999`)
+	g.exec(`DELETE FROM domains`)
+	g.must("templates.claimed", m{"project": "up"})
+}
+
+// Security, low: a restore of a published-password app does not replace data while the
+// project has an address.
+func TestARestoreDoesNotReplaceDataBehindAnAddress(t *testing.T) {
+	g := newRig(t)
+	web := g.umami()
+	g.must("domains.add", m{"service": "stats/umami", "name": "stats.example.com"})
+	replacing, _ := Restoring(Deps{Deps: compose.Deps{DB: g.st, Box: g.box}, Files: g.files})
+	if err := replacing(context.Background(), web); err == nil || !strings.Contains(err.Error(), "stats.example.com") {
+		t.Fatal(err)
+	}
+}
+
+// Security, low: a volume inside one that is there hides its data.
+func TestAVolumeInsideAnotherCountsAsOtherData(t *testing.T) {
+	g := newRig(t)
+	g.must("templates.install", m{"template": "uptime-kuma", "project": "up"})
+	d := Deps{Deps: compose.Deps{DB: g.st}, Files: g.files}
+	for target, want := range map[string]bool{"/app/data/upload": true, "/app/database": false, "/more": false} {
+		got, err := d.otherVolumes(context.Background(), "up", "uptime-kuma", []string{"data:/app/data", "more:" + target})
+		if err != nil || got != want {
+			t.Error(target, got, err)
+		}
+	}
+}
+
+// Security, low: an update does not make a claimed app's deleted web service again.
+func TestAnUpdateDoesNotMakeADeletedAppAgain(t *testing.T) {
+	g := newRig(t)
+	g.umami()
+	g.exec(`DELETE FROM services WHERE name = 'umami'`)
+	g.refused("templates.update_check", m{"project": "stats"}, "stats/umami is gone")
 }
