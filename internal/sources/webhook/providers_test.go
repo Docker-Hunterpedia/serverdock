@@ -327,3 +327,35 @@ func TestGitLabWebhookIDAndProviderQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A signed delivery whose build is refused can be sent again, but not without end: each try
+// writes audit rows.
+func TestARefusedDeliveryKeepsItsPlaceInTheQuota(t *testing.T) {
+	ctx := context.Background()
+	r, st := providerRig(t)
+	pub := providerHooks[ProviderGitea]
+	body := push(ProviderGitea, "refs/heads/main", sha, "x", providerRepos[ProviderGitea])
+	// The quota is nearly full already.
+	if _, err := st.W.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO webhook_deliveries(source, delivery, expires_at) SELECT ?, 'old ' || i, '2999-01-01T00:00:00.000Z' FROM n`, ProviderQuota-10, "hook:"+pub); err != nil {
+		t.Fatal(err)
+	}
+	ran := 0
+	for range 30 {
+		calls, err := r.Generic(ctx, pub, sign(ProviderGitea, "delivery-again", body), body)
+		if errors.Is(err, ErrBusy) {
+			break
+		}
+		if err != nil || len(calls) != 1 {
+			t.Fatalf("try %d: %v %v", ran, calls, err)
+		}
+		ran++
+		if err := calls[0].Forget(ctx); err != nil && !errors.Is(err, ErrBusy) {
+			t.Fatal(err)
+		}
+	}
+	// Ten places were free, and a delivery needs two while it runs.
+	if ran != 9 {
+		t.Errorf("a refused delivery ran %d times", ran)
+	}
+}

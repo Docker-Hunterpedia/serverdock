@@ -10,6 +10,7 @@ package webhook
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -293,6 +294,21 @@ func (r *Resolver) Generic(ctx context.Context, publicID string, h http.Header, 
 	}
 	r.used(ctx, publicID, now)
 	return []Call{buildCall(publicID, project, service, strings.ToLower(in.Commit))}, nil
+}
+
+// refusedDelivery is the Forget of a delivery whose call did not run: it may be sent again,
+// and still keeps a place in the source's quota. Without that, one signed delivery sent over
+// and over would write audit rows without end.
+func refusedDelivery(cache Replay, source string, ids []string, ttl time.Duration, quota int, now time.Time) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if err := cache.Forget(ctx, source, ids); err != nil {
+			return err
+		}
+		if err := cache.Add(ctx, source, "refused "+rand.Text(), ttl, quota, now); !errors.Is(err, ErrBusy) {
+			return err
+		}
+		return nil // the quota is full: nothing more runs anyway
+	}
 }
 
 // buildCall is the build a verified delivery to a service's webhook asks for.
