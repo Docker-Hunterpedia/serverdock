@@ -121,3 +121,14 @@ CREATE TABLE adoption_mounts (
 	PRIMARY KEY (adoption_id, container_id, target),
 	FOREIGN KEY (adoption_id, container_id) REFERENCES adoption_containers(adoption_id, container_id) ON DELETE CASCADE
 ) STRICT;
+
+-- ---- Domains on enrolled servers, paused by mistake (plan 0031 D9) ----
+-- Until this version a restart of ServerDock counted against the certificate restart budget
+-- of every name on an enrolled server, so names with a certificate were paused. Lifted once;
+-- a pause that Let's Encrypt asked for stays.
+DELETE FROM acme_restart_log WHERE name IN (
+	SELECT d.name FROM domains d JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id
+	WHERE p.server_name IS NOT NULL AND d.acme_paused = 1 AND d.acme_le_paused = 0);
+UPDATE domains SET acme_paused = 0, acme_pause_streak = 0, paused_until = NULL
+WHERE acme_paused = 1 AND acme_le_paused = 0 AND service_id IN (
+	SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.server_name IS NOT NULL);

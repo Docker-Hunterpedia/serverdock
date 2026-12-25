@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1130,14 +1132,21 @@ func (d *svcDeps) retry(ctx context.Context, in DomainRefIn) (DomainChangeOut, e
 		}
 		return DomainChangeOut{}, mapDomainErr(err)
 	}
+	server, err := d.serverOfName(ctx, n.ASCII)
+	if err != nil {
+		return DomainChangeOut{}, err
+	}
 	// One load now, through the install-wide resume job's code path.
-	res, err := d.runResume(ctx)
+	res, behind, err := d.resume(ctx)
 	if err != nil {
 		return DomainChangeOut{}, err
 	}
 	out, err := d.oneDomainOut(ctx, n.ASCII)
 	if err != nil {
 		return DomainChangeOut{}, err
+	}
+	if server != "" {
+		return d.retryOutOn(server, behind[server], out), nil
 	}
 	o := DomainChangeOut{Domain: out, Applied: !res.NotApplied && d.Routes.DomainStatus().ConfigError == ""}
 	switch {
@@ -1147,6 +1156,26 @@ func (d *svcDeps) retry(ctx context.Context, in DomainRefIn) (DomainChangeOut, e
 		o.Notice = ConfigErrorMessage(d.Routes.DomainStatus().ConfigError)
 	}
 	return o, nil
+}
+
+// retryOutOn is the answer of a retry for a name of an enrolled server: what that server
+// got, not this one.
+func (d *svcDeps) retryOutOn(server string, behind bool, out DomainOut) DomainChangeOut {
+	name := agent.CleanText(server, 64)
+	if behind {
+		// Its certificate may be there, but the server may still hold the name paused.
+		out.State, out.Code = domains.StateUnknown, domains.CodeStatusMissing
+		return DomainChangeOut{Domain: out, Notice: "Saved, but " + name + " did not get the change; it gets it at its next sync. Use Check now on " + name + "."}
+	}
+	o := DomainChangeOut{Domain: out, Applied: true}
+	if d.Servers != nil {
+		if r := d.Servers.Routes(server); r != nil {
+			if reason := r.DomainStatus().ConfigError; reason != "" {
+				o.Applied, o.Notice = false, ConfigErrorMessage(reason)
+			}
+		}
+	}
+	return o
 }
 
 // retryConfig sends the routes again with the retry flag: the agent tries the domain part
@@ -1238,20 +1267,41 @@ func (d *svcDeps) eligibleNames(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	all, err := domainstore.NamesByServer(ctx, d.DomainStore.DB.R)
+	if err != nil {
+		return nil, err
+	}
+	// Not the names of enrolled servers: this server's proxy knows nothing of their
+	// certificates, their failures never reach the database, and the restart budget pauses
+	// them where needed.
+	remote := map[string]bool{}
+	for _, n := range all {
+		remote[n.Name] = n.Server != ""
+	}
 	var out []string
 	for _, r := range rows {
-		if r.Kind == domainstore.KindApp && r.CertSource == domainstore.SourceACME && !r.AcmePaused && proxyspec.NeedsCertificate(r.Via) {
+		if !remote[r.Name] && r.Kind == domainstore.KindApp && r.CertSource == domainstore.SourceACME && !r.AcmePaused && proxyspec.NeedsCertificate(r.Via) {
 			out = append(out, r.Name)
 		}
 	}
 	return out, nil
 }
 
-// runResume is domains.resume_acme: every due name is resumed in one load. The next due
-// name's job row is queued in the same transaction as the resume.
+// runResume is domains.resume_acme: every due name is resumed in one load of this server,
+// and every other server with a resumed name is sent its list. The next due name's job row
+// is queued in the same transaction as the resume.
 func (d *svcDeps) runResume(ctx context.Context) (jobRunOut, error) {
+	out, behind, err := d.resume(ctx)
+	out.NotApplied = out.NotApplied || len(behind) > 0
+	return out, err
+}
+
+// resume is runResume with the outcomes apart: NotApplied of the result is about this
+// server, behind holds the other servers that did not get their list (their next sync
+// sends it).
+func (d *svcDeps) resume(ctx context.Context) (jobRunOut, map[string]bool, error) {
 	if err := d.needDomains(); err != nil {
-		return jobRunOut{}, err
+		return jobRunOut{}, nil, err
 	}
 	var resumed []string
 	err := d.Routes.ApplyRoutesNoRetry(ctx, func() error {
@@ -1261,13 +1311,47 @@ func (d *svcDeps) runResume(ctx context.Context) (jobRunOut, error) {
 	})
 	var me *MutateError
 	if errors.As(err, &me) {
-		return jobRunOut{}, me.Err
+		return jobRunOut{}, nil, me.Err
 	}
 	notReady := errors.Is(err, ErrRoutesNotReady)
+	res := jobRunOut{Names: resumed, Load: len(resumed) > 0 && !notReady, NotApplied: notReady && len(resumed) > 0}
 	if err != nil && !notReady {
-		return jobRunOut{Names: resumed, NotApplied: true}, nil
+		res = jobRunOut{Names: resumed, NotApplied: true}
 	}
-	return jobRunOut{Names: resumed, Load: len(resumed) > 0 && !notReady, NotApplied: notReady && len(resumed) > 0}, nil
+	if len(resumed) == 0 {
+		return res, nil, nil
+	}
+	all, err := domainstore.NamesByServer(ctx, d.DomainStore.DB.R)
+	if err != nil {
+		return res, nil, fmt.Errorf("reading the servers of the resumed names: %w", err)
+	}
+	behind := map[string]bool{}
+	asked := map[string]bool{}
+	for _, n := range all {
+		if n.Server == "" || asked[n.Server] || !slices.Contains(resumed, n.Name) {
+			continue
+		}
+		asked[n.Server] = true
+		if err := d.refreshServer(ctx, n.Server); err != nil {
+			d.Log.Warn("a server did not get a resumed domain", "server", n.Server, "err", agent.CleanText(err.Error(), 200))
+			behind[n.Server] = true
+		}
+	}
+	return res, behind, nil
+}
+
+// serverOfName is the enrolled server of an app's domain, "" for this one.
+func (d *svcDeps) serverOfName(ctx context.Context, name string) (string, error) {
+	all, err := domainstore.NamesByServer(ctx, d.DomainStore.DB.R)
+	if err != nil {
+		return "", err
+	}
+	for _, n := range all {
+		if n.Name == name {
+			return n.Server, nil
+		}
+	}
+	return "", nil
 }
 
 // recordEvent is domains.record_cert_event.

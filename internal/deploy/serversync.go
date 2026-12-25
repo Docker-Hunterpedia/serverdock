@@ -693,12 +693,34 @@ func (ss *ServerSync) enableDomains(b *serverBundle) {
 		},
 		KeepIP: func(context.Context) bool { return false },
 		Status: func(ctx context.Context, names []string) ([]agentops.HostCertStatus, error) {
-			// A send runs under its caller's lease. A sync is not "synced" yet: asking the
-			// resolver here would make it wait for itself.
-			if l, ok := ctx.Value(leaseKey{}).(*Lease); ok && l != nil && l.caller != nil && strings.EqualFold(l.caller.name, name) {
+			// Only under the lease the send runs under, as the apply itself: a sync is not
+			// "synced" yet, so asking the resolver here would make it wait for itself.
+			l, ok := ctx.Value(leaseKey{}).(*Lease)
+			if !ok || l == nil || l.caller == nil || !strings.EqualFold(l.caller.name, name) {
+				return nil, serr(name, ErrNoLease)
+			}
+			if l.HasCap(agent.CapDNS01) {
 				return certStatusOn(ctx, l, name, names)
 			}
-			return ss.CertStatus(ctx, name, names)
+			// An agent without dns01/1 refuses the whole question for one wildcard. A wildcard
+			// is never sent to it, so it cannot make it restart an order.
+			var ask []string
+			var wild []agentops.HostCertStatus
+			for _, n := range names {
+				if strings.HasPrefix(n, "*.") {
+					wild = append(wild, agentops.HostCertStatus{Host: n, Present: true})
+				} else {
+					ask = append(ask, n)
+				}
+			}
+			if len(ask) == 0 {
+				return wild, nil
+			}
+			sts, err := certStatusOn(ctx, l, name, ask)
+			if err != nil {
+				return nil, err
+			}
+			return append(sts, wild...), nil
 		},
 		// No certificate event of another server reaches the database (plan 0031): only the
 		// server's own answer says which names have a certificate.
