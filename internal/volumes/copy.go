@@ -114,6 +114,8 @@ func (d *Deps) copyOut(parent context.Context, key string, target, estimate int6
 		switch {
 		case errors.Is(context.Cause(ctx), errStalled):
 			return &said{msg: "the upload made no progress for " + d.stall.String(), limit: true}
+		case errors.Is(context.Cause(ctx), errTrickle):
+			return &said{msg: errTrickle.Error(), limit: true}
 		case parent.Err() != nil:
 			return parent.Err()
 		case errors.As(err, &oe) && oe.Code == agent.CodeTimeout, errors.Is(ctx.Err(), context.DeadlineExceeded):
@@ -157,11 +159,13 @@ func (d *Deps) copyOut(parent context.Context, key string, target, estimate int6
 	}
 	dump := &counter{h: sha256.New()}
 	gz, _ := gzip.NewWriterLevel(io.MultiWriter(enc, dump), gzip.BestSpeed)
-	got.res, err = d.Ops.VolumeOut(ctx, args, func(r io.Reader) error {
+	got.res, err = d.ops(ctx).VolumeOut(ctx, args, func(r io.Reader) error {
 		armed.Store(true)
 		if a, ok := r.(interface{ OnAlive(func()) }); ok {
 			a.OnAlive(func() { progress.Add(1) })
 		}
+		r, slow := d.floor(ctx, cancel, r)
+		defer slow()
 		tee := io.TeeReader(progressReader{r, &progress}, gz)
 		sum, err := agentops.SumTree(agentops.NewVolumeTar(bufio.NewReaderSize(tee, 32<<10), agentops.TarOptions{}))
 		if err != nil {

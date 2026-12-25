@@ -334,6 +334,9 @@ func (p *pass) recordFound(items []*rcItem) {
 	}
 }
 
+// maxFoundRemote is how many found volumes of one service an enrolled server can make.
+const maxFoundRemote = 32
+
 // insertFound makes the volume found unless the records explain why this container mounts it:
 // it is the service's current volume, or the container's deploy is a recorded one that mounts
 // exactly it. A container of a deploy the records do not know (a database put back from an older
@@ -367,7 +370,8 @@ func (rc *Reconciler) insertFound(ctx context.Context, it *rcItem, short, part, 
 	// Asked outside the transaction: it is Docker's work. An unknown version is read again
 	// before a switch.
 	var version any
-	if rc.cfg.Hooks != nil && rc.cfg.Hooks.VolumeVersion != nil {
+	// The version is read by this server's own agent; an enrolled server has no database (B7).
+	if rc.cfg.Server == "" && rc.cfg.Hooks != nil && rc.cfg.Hooks.VolumeVersion != nil {
 		name, err := DockerVolumeName(rc.cfg.Instance, it.svc, short, part)
 		if err != nil {
 			return err
@@ -382,6 +386,13 @@ func (rc *Reconciler) insertFound(ctx context.Context, it *rcItem, short, part, 
 	return rc.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		if need, err := unexplained(tx); err != nil || !need {
 			return err
+		}
+		// An enrolled server is not trusted to name volumes without end.
+		if rc.cfg.Server != "" {
+			var rows int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM spare_volumes WHERE service_id = ? AND state = 'found'`, it.svc).Scan(&rows); err != nil || rows >= maxFoundRemote {
+				return err
+			}
 		}
 		now := jobs.FormatTime(time.Now())
 		res, err := tx.ExecContext(ctx, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, engine_version, created_at, since)

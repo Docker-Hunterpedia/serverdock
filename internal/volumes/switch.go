@@ -229,6 +229,11 @@ func (d *Deps) removeKept(ctx context.Context, in SpareIn) (OKOut, error) {
 	}
 	// Not waited for: a copy holds it for hours, and the deletion that was confirmed must not
 	// happen then, unasked.
+	ctx, done, err := d.on(ctx, id)
+	if err != nil {
+		return OKOut{}, err
+	}
+	defer done()
 	unlock, ok := d.TryLock(id)
 	if !ok {
 		return OKOut{}, actions.Conflict("a copy, restore or deploy of this app is running; try again when it has ended")
@@ -257,11 +262,15 @@ func (d *Deps) removeKept(ctx context.Context, in SpareIn) (OKOut, error) {
 	} else if err != nil {
 		return OKOut{}, err
 	}
-	name, err := deploy.DockerVolumeName(d.Instance, id, volume, part)
+	instance, err := d.instanceOf(ctx, id)
 	if err != nil {
 		return OKOut{}, err
 	}
-	if err := d.Ops.VolumeRemove(ctx, name, id); err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
+	name, err := deploy.DockerVolumeName(instance, id, volume, part)
+	if err != nil {
+		return OKOut{}, err
+	}
+	if err := d.ops(ctx).VolumeRemove(ctx, name, id); err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
 		if _, uerr := d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE spare_volumes SET error = NULL WHERE id = ? AND error = ?`, in.Spare, beingRemoved); uerr != nil {
 			d.Log.Error("a volume that could not be removed stays marked", "service", id, "err", uerr.Error())
 		}

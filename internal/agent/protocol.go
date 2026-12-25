@@ -261,8 +261,8 @@ var opSpecs = []OpSpec{
 	{Name: OpDockerRemove, Timeout: 6 * time.Minute},
 	// Plan 0042. A Stop copy runs at most 6 hours and a running one 6 hours; the dump and load
 	// of an upgrade are bounded like a backup.
-	{Name: OpVolumeOut, Timeout: volumeStreamOpTimeout, Data: true},
-	{Name: OpVolumeIn, Timeout: volumeStreamOpTimeout, Input: true},
+	{Name: OpVolumeOut, EnrolledOK: true, Timeout: volumeStreamOpTimeout, Data: true},
+	{Name: OpVolumeIn, EnrolledOK: true, Timeout: volumeStreamOpTimeout, Input: true},
 	{Name: OpDBReady, Timeout: shortOpTimeout},
 	{Name: OpDBSetPassword, Timeout: helperOpTimeout},
 	{Name: OpDBScramSecret, Timeout: shortOpTimeout},

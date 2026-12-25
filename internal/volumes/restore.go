@@ -134,6 +134,11 @@ func (d *Deps) runRestore(ctx context.Context, job int64) (runOut, error) {
 	if err != nil {
 		return runOut{}, err
 	}
+	ctx, done, err := d.on(ctx, p.Service)
+	if err != nil {
+		return runOut{Backup: p.Backup, State: "failed"}, err
+	}
+	defer done()
 	unlock, err := d.Lock(ctx, p.Service)
 	if err != nil {
 		return runOut{}, context.Cause(ctx)
@@ -163,7 +168,7 @@ func (d *Deps) restore(ctx context.Context, job int64, p jobPayload) (err error)
 		return err
 	}
 	// The volumes of earlier failures go first: they take the room this one needs.
-	if cerr := deploy.CleanSpares(ctx, d.DB, d.Ops, d.Instance, []int64{p.Service}, nil, d.Log); cerr != nil {
+	if cerr := deploy.CleanSpares(ctx, d.DB, d.ops(ctx), v.instance, []int64{p.Service}, nil, d.Log); cerr != nil {
 		d.Log.Warn("the volumes of failed restores could not be cleaned up", "service", p.Service, "err", cerr.Error())
 	}
 	var b [4]byte
@@ -171,7 +176,7 @@ func (d *Deps) restore(ctx context.Context, job int64, p jobPayload) (err error)
 		return err
 	}
 	part := hex.EncodeToString(b[:])
-	name, err := deploy.DockerVolumeName(d.Instance, p.Service, c.volume, part)
+	name, err := deploy.DockerVolumeName(v.instance, p.Service, c.volume, part)
 	if err != nil {
 		return err
 	}
@@ -198,7 +203,7 @@ func (d *Deps) restore(ctx context.Context, job int64, p jobPayload) (err error)
 		// written to.
 		if made {
 			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deploy.VolumeRemoveBound)
-			if rerr := d.Ops.VolumeRemove(rctx, name, p.Service); rerr != nil && !agentops.IsCode(rerr, agent.CodeNotFound) {
+			if rerr := d.ops(ctx).VolumeRemove(rctx, name, p.Service); rerr != nil && !agentops.IsCode(rerr, agent.CodeNotFound) {
 				d.Log.Warn("the volume of a failed restore could not be removed yet", "service", p.Service, "err", agent.CleanText(rerr.Error(), 160))
 			}
 			cancel()
@@ -215,7 +220,7 @@ func (d *Deps) restore(ctx context.Context, job int64, p jobPayload) (err error)
 			d.Log.Error("a failed restore could not be recorded", "service", p.Service, "err", serr.Error())
 		}
 	}()
-	if err := d.Ops.VolumeCreateNew(ctx, name, p.Service); err != nil {
+	if err := d.ops(ctx).VolumeCreateNew(ctx, name, p.Service); err != nil {
 		if agentops.IsCode(err, agent.CodeConflict) {
 			// Not made by this job: a failed row would have the volume removed.
 			if serr := settle(`DELETE FROM spare_volumes WHERE id = ? AND state = 'filling'`, spare); serr != nil {
@@ -291,10 +296,12 @@ func (d *Deps) fill(parent context.Context, c storedCopy, name string) error {
 	}
 	var source error
 	armed.Store(false) // until the agent takes the data: it prepares the volume first
-	res, err := d.Ops.VolumeIn(ctx, agentops.VolumeInArgs{Service: c.service, Volume: name, Bytes: c.rawBytes, Entries: c.entries}, func(w io.Writer) error {
+	res, err := d.ops(ctx).VolumeIn(ctx, agentops.VolumeInArgs{Service: c.service, Volume: name, Bytes: c.rawBytes, Entries: c.entries}, func(w io.Writer) error {
 		armed.Store(true)
 		source = func() error {
-			if _, err := io.Copy(progressWriter{w, &progress}, gz); err != nil {
+			src, slow := d.floor(ctx, cancel, gz)
+			defer slow()
+			if _, err := io.Copy(progressWriter{w, &progress}, src); err != nil {
 				return err
 			}
 			if _, err := io.Copy(io.Discard, plain); err != nil {
@@ -313,6 +320,8 @@ func (d *Deps) fill(parent context.Context, c storedCopy, name string) error {
 	switch {
 	case errors.Is(context.Cause(ctx), errStalled):
 		return failf("the restore made no progress for %s", d.stall)
+	case errors.Is(context.Cause(ctx), errTrickle):
+		return failf("%s", errTrickle)
 	case parent.Err() != nil:
 		return parent.Err()
 	}

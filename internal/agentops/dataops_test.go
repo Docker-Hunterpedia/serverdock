@@ -288,10 +288,13 @@ func TestDataOpArgsBounds(t *testing.T) {
 	}
 }
 
+// Data ops never go to a RemoteOK peer, and only the two volume streams of plan 0042 B7 to an
+// enrolled server: the database ops stay local.
 func TestDataOpsAreLocalOnly(t *testing.T) {
 	for _, op := range dataOps {
 		sp, ok := agent.SpecFor(op)
-		if !ok || sp.RemoteOK || sp.EnrolledOK || sp.Timeout <= 0 {
+		enrolled := op == agent.OpVolumeOut || op == agent.OpVolumeIn
+		if !ok || sp.RemoteOK || sp.EnrolledOK != enrolled || sp.Timeout <= 0 {
 			t.Errorf("%s: %+v %v", op, sp, ok)
 		}
 	}

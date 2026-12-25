@@ -70,6 +70,13 @@ func (d *Deps) runJob(ctx context.Context, job int64, kind string) (runOut, erro
 	} else if p.Token {
 		kind = "token"
 	}
+	// The server before the lock: a wait for it never sits behind one.
+	ctx, done, err := d.on(ctx, p.Service)
+	if err != nil {
+		d.alert(p, err.Error())
+		return runOut{State: "failed"}, err
+	}
+	defer done()
 	unlock, err := d.Lock(ctx, p.Service)
 	if err != nil {
 		return runOut{}, context.Cause(ctx)
@@ -264,6 +271,9 @@ func (d *Deps) backup(ctx context.Context, job int64, kind string, p jobPayload,
 			}
 			return id, "", err
 		}
+	}
+	if hold != nil && len(hold.Containers) > 1 && !severalKnown(ctx) {
+		return id, "", d.andDown(ctx, p, failf("update the agent of this server first: it cannot stop an app of several containers for a copy"), hold.Release(context.WithoutCancel(ctx)))
 	}
 	args := agentops.VolumeOutArgs{Service: p.Service, Volume: v.docker, MaxS: maxS, Live: p.Mode == ModeLive}
 	if hold != nil && len(hold.Containers) > 0 {

@@ -252,10 +252,12 @@ func (rc *Reconciler) fullResync(ctx context.Context, first bool, onApplied func
 		}
 		p.finish(id)
 	}
-	// The volumes of restores and upgrades that failed (plan 0042).
-	// Not for an enrolled server: its agent does not say what a container mounts (B7).
 	if rc.cfg.Server == "" {
 		rc.resyncSites(ctx)
+	}
+	// The volumes of restores and upgrades that failed (plan 0042). Not for an enrolled server
+	// whose agent does not say what a container mounts.
+	if wants, ok := rc.cfg.Ops.(interface{ ReportsVolumes() bool }); rc.cfg.Server == "" || ok && wants.ReportsVolumes() {
 		mounted := map[string]bool{}
 		for _, it := range items {
 			for _, v := range it.volumes {
@@ -264,8 +266,10 @@ func (rc *Reconciler) fullResync(ctx context.Context, first bool, onApplied func
 		}
 		clean := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return p.unrecorded[id] })
 		if err := CleanSpares(ctx, rc.cfg.DB, rc.cfg.Ops, rc.cfg.Instance, clean, mounted, rc.cfg.Log); err != nil {
-			rc.cfg.Log.Warn("the volumes of failed restores could not be cleaned up", "err", err.Error())
+			rc.cfg.Log.Warn("the volumes of failed restores could not be cleaned up", "err", agent.CleanText(err.Error(), 200))
 		}
+	}
+	if rc.cfg.Server == "" {
 		rc.reportMissedSwitch(ctx)
 		if rc.cfg.Hooks != nil && rc.cfg.Hooks.Resynced != nil {
 			rc.cfg.Hooks.Resynced(ctx)

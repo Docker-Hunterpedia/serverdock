@@ -68,6 +68,23 @@ func RunningCommand(ctx context.Context, db *store.Store, service int64) (string
 // command runs, the scheduled jobs held, the maintenance page up. The caller holds the
 // service's lock and calls Release.
 func (r *Runner) HoldApp(ctx context.Context, service int64) (*AppHold, error) {
+	rr, done, local, err := r.onItsServer(ctx, service)
+	if err != nil {
+		return nil, err
+	}
+	if !local { // the same, with that server's containers and routes; its lease lasts until the release
+		h, err := rr.HoldApp(rr.leaseCtx(ctx), service)
+		if err != nil {
+			done()
+			return nil, err
+		}
+		release := h.release
+		h.release = func(ctx context.Context) error {
+			defer done()
+			return release(rr.leaseCtx(ctx))
+		}
+		return h, nil
+	}
 	if name, err := r.RunningCommand(ctx, service); err != nil {
 		return nil, err
 	} else if name != "" {
@@ -148,6 +165,14 @@ func (r *Runner) answers(ctx context.Context, id, target string, snap Snapshot) 
 func (r *Runner) AppAnswers(ctx context.Context, service int64) bool {
 	ctx, cancel := context.WithTimeout(ctx, appAnswersBound)
 	defer cancel()
+	rr, done, local, err := r.onItsServer(ctx, service)
+	if err != nil {
+		return false
+	}
+	if !local {
+		defer done()
+		return rr.AppAnswers(rr.leaseCtx(ctx), service)
+	}
 	var active int64
 	var raw string
 	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT d.id, d.snapshot_json FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, service).Scan(&active, &raw); err != nil {
