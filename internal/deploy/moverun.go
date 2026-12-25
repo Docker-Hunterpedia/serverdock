@@ -881,7 +881,13 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 			return err
 		}
 		var swapped bool
-		if err := tx.QueryRowContext(ctx, `SELECT swapped FROM app_moves WHERE id = ?`, back.id).Scan(&swapped); err != nil || !swapped {
+		var stay string
+		if err := tx.QueryRowContext(ctx, `SELECT a.swapped, CASE WHEN EXISTS (SELECT 1 FROM json_each(a.choices_json, '$.back') WHERE value = 'names_stay') THEN p.name ELSE '' END
+			FROM app_moves a JOIN services s ON s.id = a.from_service_id JOIN projects p ON p.id = s.project_id WHERE a.id = ?`, back.id).Scan(&swapped, &stay); err != nil || !swapped {
+			return err
+		}
+		if stay != "" {
+			_, err := tx.ExecContext(ctx, `UPDATE app_moves SET reason = ? WHERE id = ?`, stay+" kept its name, as was chosen", back.id)
 			return err
 		}
 		skipped, err := swapNames(ctx, tx, back.id, d.Job, false)
@@ -975,11 +981,17 @@ func handOver(ctx context.Context, tx *sql.Tx, from, to int64) error {
 type AppMove struct {
 	ID         int64  `json:"id"`
 	Mode       string `json:"mode" enum:"move,copy"`
-	From       string `json:"from" doc:"<project>/<service> at the start"`
-	To         string `json:"to"`
+	From       string `json:"from" doc:"<project>/<service> of the app it was moved from, as it is called now; empty when it is deleted"`
+	To         string `json:"to" doc:"the same for the app it was moved to"`
+	FromID     int64  `json:"from_service_id,omitempty"`
+	ToID       int64  `json:"to_service_id,omitempty"`
+	Live       string `json:"live,omitempty" enum:"from,to,both" doc:"which of the two apps has a live version now"`
+	FromWas    string `json:"from_was" doc:"history: the name when the move started. Never name an app by it"`
+	ToWas      string `json:"to_was"`
 	FromServer string `json:"from_server"`
 	ToServer   string `json:"to_server"`
 	State      string `json:"state" enum:"preparing,running,switched,returning,returned,done,failed"`
+	Step       string `json:"step,omitempty" doc:"what a move or way back that runs is waiting for, such as a server"`
 	ReasonCode string `json:"reason_code,omitempty" doc:"restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone"`
 	Reason     string `json:"reason,omitempty"`
 	CreatedAt  string `json:"created_at"`
@@ -995,7 +1007,7 @@ type AppMovesOut struct {
 
 func (d *svcDeps) listMoves(ctx context.Context, _ actions.Call, _ actions.None) (AppMovesOut, error) {
 	out := AppMovesOut{Moves: []AppMove{}}
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT `+appMoveColumns+` FROM app_moves ORDER BY id DESC LIMIT 50`)
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT `+appMoveColumns+` ORDER BY m.id DESC LIMIT 50`)
 	if err != nil {
 		return out, err
 	}

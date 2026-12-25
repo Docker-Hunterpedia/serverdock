@@ -249,6 +249,7 @@ func (rn *run) releaseProject() {
 
 func (r *Runner) runDeploy(ctx context.Context, c actions.Call, jobID int64) (out RunDeployOut, err error) {
 	if !r.bundled && r.cfg.Servers != nil {
+		r.awaitMoveServers(ctx, jobID)
 		srv, service, serr := r.serverOfJobDeploy(ctx, jobID)
 		if serr != nil {
 			return RunDeployOut{}, errors.New("the deploy could not be read, so nothing was run")
