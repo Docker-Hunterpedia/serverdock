@@ -1,6 +1,6 @@
 import type { Page, WebSocketRoute } from '@playwright/test';
 import { expect, expectNoAxeViolations, QUIET_MAINTENANCE, signIn, test } from './fixtures';
-import { deployFixture, mockAction, mockServiceDetail, serviceFixture } from './seed';
+import { deployFixture, mockAction, mockActionError, mockServiceDetail, serviceFixture } from './seed';
 import type { TestServer } from './server';
 
 // Plan 0047 A4: the terminal's page. The actions and the socket are faked (no Docker here); what the page sends is what
@@ -42,6 +42,7 @@ const openButton = (page: Page) => page.getByRole('button', { name: 'Open termin
 const screen = (page: Page) => page.getByTestId('terminal-screen');
 const textarea = (page: Page) => screen(page).locator('textarea');
 const announced = (page: Page) => page.locator('p.sr[role="status"]').last();
+const alarmed = (page: Page) => page.locator('p.sr[role="alert"]');
 const typed = (f: Fake) => f.sent.filter((s) => s.type === DATA).map((s) => s.text).join('');
 
 async function sound(page: Page, what: string) {
@@ -108,7 +109,9 @@ test('By keyboard: open, type, leave with Shift+F6 and come back, the screen rea
 	await openButton(page).focus();
 	await page.keyboard.press('Enter');
 	await expect(textarea(page)).toBeFocused();
-	await expect(announced(page)).toContainText('Shift+F6');
+	// One message that names the app and the way out (the programmatic focus says nothing of its own).
+	await expect(announced(page)).toHaveText('Terminal open in shop/api. Shift+F6 moves between the terminal and its buttons.');
+	await expect(textarea(page)).toHaveAttribute('aria-label', 'Terminal input, shop/api');
 	await expect(textarea(page)).toHaveAttribute('aria-describedby', 'terminal-keys');
 	await page.keyboard.type('ls');
 	await page.keyboard.press('Tab');
@@ -121,14 +124,27 @@ test('By keyboard: open, type, leave with Shift+F6 and come back, the screen rea
 	await expect(reader).toHaveAttribute('aria-pressed', 'false');
 	await page.keyboard.press('Enter');
 	await expect(reader).toHaveAttribute('aria-pressed', 'true');
+	// Seen without colour: a mark and a thicker border.
+	await expect(reader).toContainText('✓');
+	await expect(reader).toHaveCSS('border-top-width', '2px');
 	await expect(screen(page).locator('.xterm-accessibility')).toHaveCount(1);
 	await page.keyboard.press('Shift+F6');
 	await expect(textarea(page)).toBeFocused();
+	await expect(announced(page)).toHaveText('In the terminal. Shift+F6 leaves it.');
+	await expect(page.locator('.frame')).not.toHaveCSS('outline-style', 'none');
 	expect(typed(f)).toBe('ls\t');
 
+	// A key of the toolbar gives the focus back without saying it again.
+	await announced(page).evaluate((el) => (el.textContent = 'quiet'));
 	for (const name of ['Esc', 'Ctrl-C', 'Up arrow']) await page.getByRole('button', { name, exact: true }).click();
 	await expect.poll(() => typed(f)).toBe('ls\t\x1b\x03\x1b[A');
-	await page.getByRole('button', { name: 'End', exact: true }).click();
+	await expect(announced(page)).toHaveText('quiet');
+	await page.getByRole('button', { name: 'End terminal' }).click();
+	const confirm = page.getByRole('dialog', { name: 'End the terminal in shop/api?' });
+	await confirm.getByRole('button', { name: 'Cancel' }).click();
+	expect(f.sent.some((s) => s.type === END)).toBe(false);
+	await page.getByRole('button', { name: 'End terminal' }).click();
+	await confirm.getByRole('button', { name: 'End terminal' }).click();
 	await expect.poll(() => f.sent.some((s) => s.type === END)).toBe(true);
 	f.say(END, JSON.stringify({ reason: 'closed', may_still_run: false }));
 	await expect(page.getByRole('heading', { name: 'The terminal ended' })).toBeFocused();
@@ -146,15 +162,22 @@ test('Every warning is announced and written; a lost connection never says only 
 	await signIn(page, server, admin);
 	const f = await running(page, server);
 	for (const [warning, seconds, text] of [
-		['idle', 60, 'the terminal ends in 1 minute'],
 		['limit', 300, 'ends in 5 minutes'],
 		['limit', 60, 'ends in 1 minute'],
 		['input_dropped', 0, 'was not delivered']
 	] as const) {
 		f.say(NOTICE, JSON.stringify({ warning, seconds }));
-		await expect(announced(page)).toContainText(text);
+		await expect(warning === 'input_dropped' ? announced(page) : alarmed(page)).toContainText(text);
 		await expect(page.getByTestId('terminal-warning')).toContainText(text);
 	}
+	// Typing restarts the idle time, so its warning goes; the time limit's stays.
+	f.say(NOTICE, JSON.stringify({ warning: 'idle', seconds: 60 }));
+	await expect(alarmed(page)).toContainText('the terminal ends in 1 minute');
+	await textarea(page).press('a');
+	await expect(page.getByTestId('terminal-warning')).toHaveCount(0);
+	f.say(NOTICE, JSON.stringify({ warning: 'limit', seconds: 60 }));
+	await textarea(page).press('b');
+	await expect(page.getByTestId('terminal-warning')).toContainText('ends in 1 minute');
 	await f.socket!.close();
 	await expect(page.getByTestId('terminal-end')).toHaveText('The connection was lost.');
 	await expect(page.getByTestId('terminal-unsure')).toContainText('A process may still run in the container. Restart the app to be sure. Programs started as another user may go on.');
@@ -163,7 +186,7 @@ test('Every warning is announced and written; a lost connection never says only 
 	expect(f.sockets, 'no silent reconnect').toBe(1);
 });
 
-test('A paste of several lines is asked about first, with their number', async ({ page, server, admin }) => {
+test('Lines are asked about before they reach the shell, pasted or typed in by a phone keyboard', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	const f = await running(page, server);
 	const paste = (text: string) =>
@@ -172,18 +195,118 @@ test('A paste of several lines is asked about first, with their number', async (
 			data.setData('text/plain', t);
 			el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
 		}, text);
+	// Control characters that would end a bracketed paste and run the line are not passed on.
+	f.say(DATA, '\x1b[?2004h\r\nbracketed');
+	await expect(screen(page)).toContainText('bracketed');
+	await paste(' two\x1b[201~\x0f\tthree\x03\x7f');
+	await expect.poll(() => typed(f)).toBe('\x1b[200~ two[201~\tthree\x1b[201~');
+	await textarea(page).focus();
+	await page.keyboard.insertText(' four\x1b[201~\x0f');
+	await expect.poll(() => typed(f)).toContain(' four[201~');
+	expect(typed(f)).not.toContain('\x0f');
+	f.say(DATA, '\x1b[?2004l\r\nplain');
+	await expect(screen(page)).toContainText('plain');
+	f.sent.length = 0;
 	await paste('echo one');
 	await expect.poll(() => typed(f)).toBe('echo one');
 	await paste('\nrm a\nrm b\nrm c\n');
-	const dialog = page.getByRole('dialog', { name: 'Paste 4 lines?' });
-	await expect(dialog).toBeVisible();
+	const dialog = page.getByRole('dialog', { name: 'Paste 4 lines into shop/api?' });
+	await expect(dialog).toContainText('rm a');
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	expect(typed(f)).toBe('echo one');
+	// No paste event at all: the text comes as input, as from a clipboard bar or dictation.
+	await textarea(page).focus();
+	await page.keyboard.insertText('rm d\nrm e');
+	const inserted = page.getByRole('dialog', { name: 'Paste 2 lines into shop/api?' });
+	await expect(inserted).toContainText('rm e');
+	await inserted.getByRole('button', { name: 'Cancel' }).click();
 	expect(typed(f)).toBe('echo one');
 	// A long one goes in messages of at most 16 KiB.
 	await paste('x\n'.repeat(20000));
 	await page.getByRole('dialog').getByRole('button', { name: 'Paste' }).click();
 	await expect.poll(() => typed(f).length).toBe('echo one'.length + 40000);
 	expect(Math.max(...f.sent.map((s) => s.text.length))).toBeLessThanOrEqual(16 * 1024);
+	// More than the server keeps is refused with a sentence, and nothing of it is sent.
+	const sent = typed(f).length;
+	await paste('y'.repeat(70000));
+	await expect(page.getByTestId('terminal-warning')).toContainText('at most 64 KB');
+	expect(typed(f).length).toBe(sent);
+});
+
+test('Back during the paste question answers it with no, and the next paste is asked about again', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const f = await fake(page);
+	await open(page, server);
+	// A page before this one in the panel's own history, so that Back is the panel's navigation.
+	const sections = page.getByRole('navigation', { name: 'Service sections' });
+	await sections.getByRole('link', { name: 'Logs' }).click();
+	await expect(page).toHaveURL(/\/logs$/);
+	await sections.getByRole('link', { name: 'Terminal' }).click();
+	await openButton(page).click();
+	await expect.poll(() => f.sent.some((s) => s.type === RESIZE)).toBe(true);
+	f.say(DATA, 'ready$ ');
+	await expect(screen(page)).toContainText('ready$');
+	const paste = (text: string) =>
+		textarea(page).evaluate((el, t) => {
+			const data = new DataTransfer();
+			data.setData('text/plain', t);
+			el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+		}, text);
+	await paste('rm a\nrm b\n');
+	await expect(page.getByRole('dialog', { name: 'Paste 2 lines into shop/api?' })).toBeVisible();
+	await page.goBack();
+	const leave = page.getByRole('dialog', { name: 'Leave and end the terminal in shop/api?' });
+	await leave.getByRole('button', { name: 'Cancel' }).click();
+	await expect(page).toHaveURL(/\/terminal$/);
+	await paste('rm c\nrm d\n');
+	const again = page.getByRole('dialog', { name: 'Paste 2 lines into shop/api?' });
+	await expect(again).toContainText('rm c');
+	await again.getByRole('button', { name: 'Paste' }).click();
+	await expect.poll(() => typed(f)).toContain('rm c');
+	expect(typed(f)).not.toContain('rm a');
+});
+
+test('Another page is asked about, and the focus returns to Open terminal after a refusal', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const f = await running(page, server);
+	const logs = page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Logs' });
+	await logs.click();
+	const dialog = page.getByRole('dialog', { name: 'Leave and end the terminal in shop/api?' });
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(page).toHaveURL(/\/terminal$/);
+	expect(f.sent.some((s) => s.type === END)).toBe(false);
+	await logs.click();
+	await dialog.getByRole('button', { name: 'Leave' }).click();
+	await expect(page).toHaveURL(/\/logs$/);
+	await expect.poll(() => f.sent.some((s) => s.type === END)).toBe(true);
+
+	await page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Terminal' }).click();
+	await mockActionError(page, 'terminal.open', 409, 'conflict', 'The container is not running');
+	await openButton(page).click();
+	await expect(page.getByTestId('terminal').getByRole('alert')).toContainText('The container is not running');
+	await expect(openButton(page)).toBeFocused();
+});
+
+test('A terminal that ends leaves nothing behind, and a socket that never opens says so', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const f = await running(page, server);
+	const xterms = page.locator('textarea.xterm-helper-textarea');
+	for (let i = 0; i < 2; i++) {
+		if (i) {
+			await page.getByRole('button', { name: 'Open a new one' }).click();
+			await expect(screen(page)).toBeVisible();
+			await expect.poll(() => f.sent.filter((s) => s.type === RESIZE).length).toBeGreaterThan(1);
+		}
+		await expect(xterms).toHaveCount(1);
+		f.say(END, JSON.stringify({ reason: 'exited', may_still_run: false }));
+		await expect(page.getByTestId('terminal-end')).toBeVisible();
+		await expect(xterms).toHaveCount(0);
+		await expect(page.locator('.xterm')).toHaveCount(0);
+	}
+	await page.routeWebSocket(/\/api\/v1\/terminals\//, (ws) => void ws.close());
+	await page.getByRole('button', { name: 'Open a new one' }).click();
+	await expect(page.getByTestId('terminal-end')).toContainText('could not be opened');
+	await expect(page.getByTestId('terminal-unsure')).toHaveCount(0);
 });
 
 test('The update dialog says how many terminals the update ends', async ({ page, server, admin }) => {

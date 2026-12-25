@@ -153,5 +153,7 @@ func (t *Terminals) end(ctx context.Context, id string) error {
 	}
 	// Waiting, or a row nothing serves: the sweep of the next start looks after an exec.
 	t.finish(ctx, id, EndedByAdmin, state == "open")
+	// It may have been attached meanwhile (security S2).
+	t.c.Registry.EndFor(Of{ID: id}, EndedByAdmin)
 	return nil
 }

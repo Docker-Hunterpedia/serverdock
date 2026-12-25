@@ -112,10 +112,18 @@ func TestKillNineTerminal(t *testing.T) {
 		}
 		return c, err
 	}
+	// The end messages the browsers were sent.
+	ends := make(chan string, 8)
 	// open makes a terminal with a job behind and one in front, and keeps reading it.
 	open := func() (string, *websocket.Conn) {
 		t.Helper()
-		id, _ := r.must("terminal.open", "", map[string]any{"service": "k47/web"})["id"].(string)
+		id := ""
+		// Right after a start the app's container may not have been listed yet.
+		r.wait("a terminal of the app", 60*time.Second, func() bool {
+			code, out := r.call("terminal.open", "", map[string]any{"service": "k47/web"})
+			id, _ = out["id"].(string)
+			return code == 200
+		})
 		if _, err := dial(id, "https://elsewhere.example"); err == nil {
 			t.Fatal("a foreign origin was let in")
 		}
@@ -130,8 +138,12 @@ func TestKillNineTerminal(t *testing.T) {
 		}
 		go func() {
 			for {
-				if _, _, err := c.Read(context.Background()); err != nil {
+				_, m, err := c.Read(context.Background())
+				if err != nil {
 					return
+				}
+				if len(m) > 0 && m[0] == agentops.TTYEnd {
+					ends <- string(m[1:])
 				}
 			}
 		}()
@@ -177,6 +189,18 @@ func TestKillNineTerminal(t *testing.T) {
 	t.Logf("stopped with two terminals in %s", time.Since(began))
 	if left := marked(first) + marked(second); left != "" {
 		t.Errorf("after a stop these still run: %s", left)
+	}
+	// An update or a restart says so to whoever looks.
+	for len(ends) > 1 {
+		<-ends // of the browser that went, if it was still read
+	}
+	select {
+	case end := <-ends:
+		if !strings.Contains(end, `"reason":"panel_restarted"`) {
+			t.Errorf("the page was told %s", end)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the page was not told why")
 	}
 	start()
 

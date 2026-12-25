@@ -87,15 +87,16 @@ func (h *handlers) execTTY(ctx context.Context, raw json.RawMessage, o *agent.Ou
 			end()
 		}
 	}()
-	// The panel records the id before the shell runs, so that it can ask after it later.
-	if err := agentops.WriteTTYFrame(out, agentops.TTYStarted, []byte(execID)); err != nil {
-		return nil, err
-	}
 	conn, err := h.TTY.ExecAttachTTY(ctx, execID)
 	if err != nil {
 		return nil, dockerErr(ctx, err)
 	}
 	defer conn.Close()
+	// Only now: the panel says "the shell could not be started" as long as it has not heard
+	// this. It records the id, to ask after the shell later.
+	if err := agentops.WriteTTYFrame(out, agentops.TTYStarted, []byte(execID)); err != nil {
+		return nil, err
+	}
 
 	// out has two writers: the shell's output and the notice of input that was dropped.
 	var outMu sync.Mutex
@@ -117,14 +118,13 @@ func (h *handlers) execTTY(ctx context.Context, raw json.RawMessage, o *agent.Ou
 			}
 		}
 	})
+	// A cancelled op (the agent stops) ends the stream's read, and feedTTY then closes conn:
+	// the loop below does not wait for the program to print something.
 	read := make(chan struct{}) // the panel's frames have ended
 	go func() {
 		defer close(read)
 		feedTTY(ctx, in, conn, dropped, func(s agentops.TTYSize) { _ = h.TTY.ExecResize(ctx, execID, s.Cols, s.Rows) })
 	}()
-	// A cancelled op (the agent stops) must not wait for the program to print something.
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
 	buf := make([]byte, agentops.TTYMaxPayload)
 	for {
 		n, err := conn.Read(buf)

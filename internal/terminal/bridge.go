@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -111,6 +112,9 @@ type bridge struct {
 	notes   chan []byte   // notices, to the browser's writer; one too many is left out
 	ending  chan struct{} // closed: output is dropped from here on
 	why     chan Reason   // cap 1: the first reason to end that is not the agent's
+	heard   atomic.Int64  // messages of the browser
+	// closing is closed when ServerDock stops.
+	closing <-chan struct{}
 	started atomic.Bool
 	execID  atomic.Value // string
 }
@@ -124,18 +128,27 @@ func (br *bridge) say(r Reason) {
 }
 
 // Run serves the terminal until it ends, and records how. It returns after the shell has
-// been ended, or could not be confirmed to be.
+// been ended, or could not be confirmed to be. ctx is ServerDock's own: its end ends the
+// terminal, which is then recorded and said to the browser as any other end.
 func (p *Pending) Run(ctx context.Context, b Browser) {
 	t := p.t
-	ctx, cancel := context.WithCancel(ctx)
+	closing := ctx.Done()
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	br := &bridge{t: t, id: p.info.ID, b: b, acked: make(chan struct{}, 1), input: make(chan inFrame, inputFrames),
-		output: make(chan []byte), notes: make(chan []byte, 4), ending: make(chan struct{}), why: make(chan Reason, 1)}
+		output: make(chan []byte), notes: make(chan []byte, 4), ending: make(chan struct{}), why: make(chan Reason, 1), closing: closing}
 	br.typed.Store(t.c.Now().UnixNano())
 	remove := t.c.Registry.Add(p.info, br.say)
 	defer remove()
 
-	// Access that was taken away between the request and the line above was not heard of.
+	// An "end" between the claim and the line above found nobody to end: it wrote the row
+	// (security S2). No shell has started.
+	if why := t.ended(ctx, p.info.ID); why != "" {
+		br.tell(ctx, p.info.ID, End{Reason: why})
+		b.Close()
+		return
+	}
+	// Access that was taken away between the request and the Add was not heard of.
 	if why := t.look(ctx, p.info.Session); why != "" {
 		br.tell(ctx, p.info.ID, End{Reason: why})
 		b.Close()
@@ -222,6 +235,16 @@ func (p *Pending) Run(ctx context.Context, b Browser) {
 	<-written
 }
 
+// sayRestarting tells the browser at once that ServerDock stops: its socket goes through
+// Caddy, which stops before the shell is confirmed gone, so this end can only say that
+// something may still run. The row is written when the end is known.
+func (br *bridge) sayRestarting(ctx context.Context) {
+	payload, _ := json.Marshal(End{Reason: PanelRestarted, MayStillRun: true})
+	wctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	_ = br.b.Write(wctx, append([]byte{agentops.TTYEnd}, payload...))
+}
+
 // tell records the end and says it to the browser, if it still listens.
 func (br *bridge) tell(ctx context.Context, id string, end End) {
 	br.t.finish(ctx, id, end.Reason, end.MayStillRun)
@@ -265,6 +288,26 @@ func refusal(e *agent.OpError) string {
 	return "The shell could not be started"
 }
 
+// ended is why a claimed terminal's row is no longer open; "" while it is. No shell was
+// started for it, so none may still run.
+func (t *Terminals) ended(ctx context.Context, id string) Reason {
+	var state, why string
+	if err := t.c.DB.R.QueryRowContext(ctx, `SELECT state, ifnull(end_reason, '') FROM terminal_sessions WHERE public_id = ?`, id).Scan(&state, &why); err != nil {
+		return Failed
+	}
+	if state == "open" {
+		return ""
+	}
+	ctx = context.WithoutCancel(ctx)
+	if err := t.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE terminal_sessions SET may_still_run = 0 WHERE public_id = ?`, id)
+		return err
+	}); err != nil {
+		t.c.Log.Error("an ended terminal was not recorded", "terminal", id, "err", err)
+	}
+	return Reason(why)
+}
+
 // look is why the terminal has to end because of who holds it; "" to go on. A session that
 // cannot be read ends it.
 func (t *Terminals) look(ctx context.Context, session string) Reason {
@@ -297,6 +340,7 @@ func (br *bridge) fromBrowser(ctx context.Context) {
 			br.say(ConnectionLost)
 			return
 		}
+		br.heard.Add(1)
 		if len(msg) == 0 || len(msg)-1 > agentops.TTYMaxPayload {
 			br.say(Failed)
 			return
@@ -395,6 +439,9 @@ func (br *bridge) watch(ctx context.Context, session string, output <-chan error
 	nextCheck := start.Add(l.Check)
 	var warned [2]bool
 	var idleWarned int64 // the last keystroke the idle warning was about
+	// A browser that is slow to answer a ping must not hold up the loop that hears why to
+	// end (security S3): one ping at a time, on its own.
+	pinging := make(chan struct{}, 1)
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	defer close(br.ending)
@@ -404,7 +451,8 @@ func (br *bridge) watch(ctx context.Context, session string, output <-chan error
 			return Exited, err
 		case why := <-br.why:
 			return why, nil
-		case <-ctx.Done():
+		case <-br.closing:
+			br.sayRestarting(ctx)
 			return PanelRestarted, nil
 		case <-timer.C:
 		}
@@ -420,11 +468,20 @@ func (br *bridge) watch(ctx context.Context, session string, output <-chan error
 			if why := br.t.look(ctx, session); why != "" {
 				return why, nil
 			}
-			pctx, cancel := context.WithTimeout(ctx, pingWait)
-			err := br.b.Ping(pctx)
-			cancel()
-			if err != nil {
-				return ConnectionLost, nil
+			select {
+			case pinging <- struct{}{}:
+				// On a slow line a ping waits behind the output that is on its way: a
+				// browser that was heard meanwhile is there (code review S2).
+				heard := br.heard.Load()
+				go func() {
+					defer func() { <-pinging }()
+					pctx, cancel := context.WithTimeout(ctx, pingWait)
+					defer cancel()
+					if br.b.Ping(pctx) != nil && br.heard.Load() == heard {
+						br.say(ConnectionLost)
+					}
+				}()
+			default:
 			}
 			nextCheck = at.Add(l.Check)
 		}

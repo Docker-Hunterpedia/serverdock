@@ -65,6 +65,8 @@ var previewRules = map[string]previewRule{
 	"image_hooks.delete": previewAllowed, "image_hooks.get": previewAllowed,
 	"previews.list": previewAllowed, "previews.compose_diff": previewAllowed, "previews.settings_get": previewAllowed,
 	"services.delete": previewAllowed, "services.restart": previewAllowed, "services.retry_port": previewAllowed,
+	// An admin may run a command in a preview; a terminal there is the same (plan 0047).
+	"terminal.open":                previewAllowed,
 	"services.set_command":         previewAllowed,
 	"services.set_deploy_commands": previewAllowed, "services.set_login": previewAllowed, "services.set_maintenance": previewAllowed,
 	"services.set_processes": previewAllowed, "services.set_redirects": previewAllowed, "services.set_resources": previewAllowed,

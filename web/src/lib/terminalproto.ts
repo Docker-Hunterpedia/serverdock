@@ -74,6 +74,8 @@ export function endText(e: End): string {
 			return 'An administrator ended it.';
 		case 'container_stopped':
 			return 'This container was replaced by a new deploy.';
+		case 'not_opened':
+			return 'The terminal could not be opened.';
 		case 'panel_restarted':
 			return 'ServerDock restarted.';
 		case 'failed':
@@ -81,6 +83,10 @@ export function endText(e: End): string {
 	}
 	return 'The connection was lost.';
 }
+
+/** The most one paste may hold: what the server keeps for a program that has not read it yet. */
+export const MAX_PASTE = 64 * 1024;
+export const TOO_MUCH = 'That is too much to paste at once: at most 64 KB. Nothing was pasted.';
 
 /** Said instead of nothing when it could not be confirmed that the shell is gone. */
 export const MAY_STILL_RUN = 'A process may still run in the container. Restart the app to be sure. Programs started as another user may go on.';
@@ -108,6 +114,18 @@ export function guardQueries(term: Terminal, answer: (text: string) => void) {
 	p.registerDcsHandler({ intermediates: '$', final: 'q' }, swallow);
 	for (const osc of [4, 10, 11, 12, 52]) p.registerOscHandler(osc, swallow);
 }
+
+/**
+ * Text that arrived by any way but a single key press (a paste, a drop, a phone keyboard's clipboard bar, dictation)
+ * without its control characters, tab and line breaks apart: one of them can end a bracketed paste early and another
+ * run the line, without anybody having pressed Enter.
+ */
+export const cleanText = (text: string) => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '');
+
+// What one key, or the mouse, sends: one character, ESC and one more (Alt), one of the sequences of the special keys, or
+// arrows in a row (a click with Alt moves the cursor so).
+export const isKeyPress = (data: string) =>
+	data.length === 1 || /^(?:\x1b[[O][ABCD])+$/.test(data) || /^\x1b(?:[\s\S]|\[[0-9;<>?]*[A-Za-z~]|O[0-9;]*[A-Za-z]|\[M[\s\S]{3})$/.test(data);
 
 /** Focus reports are not typing. */
 export const isFocusReport = (data: string) => data === '\x1b[I' || data === '\x1b[O';
