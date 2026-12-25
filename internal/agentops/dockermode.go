@@ -43,90 +43,122 @@ func (h *handlers) dockerCaps() []string {
 	return []string{agent.CapServerOps}
 }
 
-// enrolledDockerOps puts the server's mode in front of the seven Docker ops of an enrolled
-// agent.
+// dockerPageOp: an op of the Docker page. A docker_ op added later is one of them.
+func dockerPageOp(op string) bool {
+	return strings.HasPrefix(op, "docker_") || op == agent.OpImageList || op == agent.OpImageRemove || op == agent.OpDiskUsage
+}
+
+// dockerGate puts the server's mode in front of one op.
+type dockerGate func(inner agent.Handler) agent.Handler
+
+// enrolledDockerOps puts the server's mode in front of the Docker ops of an enrolled agent.
+// All of them are first taken out of the table, and only one with a gate here goes back: a
+// forgotten op is not served, rather than served without a limit.
 func (h *handlers) enrolledDockerOps(table map[string]agent.Handler) {
 	if !h.Remote {
 		return
 	}
+	held := map[string]agent.Handler{}
+	for op, f := range table {
+		if dockerPageOp(op) {
+			held[op] = f
+			delete(table, op)
+		}
+	}
+	for op, gate := range h.dockerGates() {
+		if inner := held[op]; inner != nil {
+			table[op] = gate(inner)
+		}
+	}
+}
+
+// dockerGates is the mode gate of each Docker op. In view and clean the reads pass as they
+// are.
+func (h *handlers) dockerGates() map[string]dockerGate {
 	mode := h.dockerMode()
 	own := mode == DockerPageOwn
-	wrap := func(op string, f func(inner agent.Handler) agent.Handler) { table[op] = f(table[op]) }
-
-	wrap(agent.OpDockerInventory, func(inner agent.Handler) agent.Handler {
-		return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
-			v, err := inner(ctx, raw, out)
-			res, ok := v.(InventoryResult)
-			if err != nil || !ok {
-				return v, err
+	// ownOnly filters an op's answer in the mode own.
+	ownOnly := func(f dockerGate) dockerGate {
+		return func(inner agent.Handler) agent.Handler {
+			if !own {
+				return inner
 			}
-			if own {
-				h.keepOwn(&res)
-			}
-			var a InventoryArgs
-			if decode(raw, &a) == nil && a.WantMode {
-				res.Mode, res.OwnImages = mode, h.ownIDs()
-			}
-			return res, nil
+			return f(inner)
 		}
-	})
-	wrap(agent.OpDockerRemove, func(inner agent.Handler) agent.Handler {
-		return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
-			if mode != DockerPageClean {
-				return nil, opErr(agent.CodeConflict, msgNotClean)
-			}
-			return inner(ctx, raw, out)
-		}
-	})
-	wrap(agent.OpImageRemove, func(inner agent.Handler) agent.Handler {
-		return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
-			return h.removeBrought(ctx, raw, out, inner)
-		}
-	})
-	if !own {
-		return
 	}
-	wrap(agent.OpDockerVolumeSizes, func(inner agent.Handler) agent.Handler {
-		return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
-			v, err := inner(ctx, raw, out)
-			res, ok := v.(VolumeSizesResult)
-			if err != nil || !ok {
-				return v, err
-			}
-			mine, err := h.ownVolumes(ctx)
-			if err != nil {
-				return nil, h.fail(ctx, agent.OpDockerVolumeSizes, err)
-			}
-			res.Volumes = slices.DeleteFunc(res.Volumes, func(s dockerapi.VolumeSize) bool { return !mine[s.Name] })
-			return res, nil
-		}
-	})
-	wrap(agent.OpDockerPrunePreview, func(inner agent.Handler) agent.Handler {
-		return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
-			return h.ownPreview(ctx, raw, out, inner)
-		}
-	})
-	wrap(agent.OpDiskUsage, func(inner agent.Handler) agent.Handler {
-		return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
-			v, err := inner(ctx, raw, out)
-			if res, ok := v.(DiskUsageResult); err == nil && ok {
-				res.Images = nil // every image's id
+	return map[string]dockerGate{
+		agent.OpDockerInventory: func(inner agent.Handler) agent.Handler {
+			return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+				v, err := inner(ctx, raw, out)
+				res, ok := v.(InventoryResult)
+				if err != nil || !ok {
+					return v, err
+				}
+				if own {
+					h.keepOwn(&res)
+				}
+				var a InventoryArgs
+				if decode(raw, &a) == nil && a.WantMode {
+					res.Mode, res.OwnImages = mode, h.ownIDs()
+				}
 				return res, nil
 			}
-			return v, err
-		}
-	})
-	wrap(agent.OpImageList, func(inner agent.Handler) agent.Handler {
-		return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
-			v, err := inner(ctx, raw, out)
-			res, ok := v.(ImageListResult)
-			if err != nil || !ok {
+		},
+		agent.OpDockerRemove: func(inner agent.Handler) agent.Handler {
+			return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+				if mode != DockerPageClean {
+					return nil, opErr(agent.CodeConflict, msgNotClean)
+				}
+				return inner(ctx, raw, out)
+			}
+		},
+		agent.OpImageRemove: func(inner agent.Handler) agent.Handler {
+			return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+				return h.removeBrought(ctx, raw, out, inner)
+			}
+		},
+		agent.OpDockerVolumeSizes: ownOnly(func(inner agent.Handler) agent.Handler {
+			return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+				v, err := inner(ctx, raw, out)
+				res, ok := v.(VolumeSizesResult)
+				if err != nil || !ok {
+					return v, err
+				}
+				mine, err := h.ownVolumes(ctx)
+				if err != nil {
+					return nil, h.fail(ctx, agent.OpDockerVolumeSizes, err)
+				}
+				res.Volumes = slices.DeleteFunc(res.Volumes, func(s dockerapi.VolumeSize) bool { return !mine[s.Name] })
+				return res, nil
+			}
+		}),
+		agent.OpDockerPrunePreview: ownOnly(func(inner agent.Handler) agent.Handler {
+			return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+				return h.ownPreview(ctx, raw, out, inner)
+			}
+		}),
+		agent.OpDiskUsage: ownOnly(func(inner agent.Handler) agent.Handler {
+			return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+				v, err := inner(ctx, raw, out)
+				if res, ok := v.(DiskUsageResult); err == nil && ok {
+					res.Images = nil // every image's id
+					return res, nil
+				}
 				return v, err
 			}
-			res.Images = slices.DeleteFunc(res.Images, func(i ImageEntry) bool { return !h.isOwnImage(i.ID, i.RepoTags) })
-			return res, nil
-		}
-	})
+		}),
+		agent.OpImageList: ownOnly(func(inner agent.Handler) agent.Handler {
+			return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+				v, err := inner(ctx, raw, out)
+				res, ok := v.(ImageListResult)
+				if err != nil || !ok {
+					return v, err
+				}
+				res.Images = slices.DeleteFunc(res.Images, func(i ImageEntry) bool { return !h.isOwnImage(i.ID, i.RepoTags) })
+				return res, nil
+			}
+		}),
+	}
 }
 
 // removeBrought is image_remove on an enrolled server: only an image this agent brought, and
