@@ -39,6 +39,8 @@ var copyColumns = map[string]map[string]string{
 		"keep": copied, "created_at": reset, "restore_test_days": noted,
 		// Plan 0042. A copy takes the default target.
 		"target_id": reset, "engine_version": copied,
+		// Plan 0044: set in every copy, so that its first deploy tries a wrong password.
+		"open_unchecked": reset,
 	},
 	"cron_jobs": {
 		"id": reset, "service_id": reset, "name": copied, "schedule": copied, "timezone": copied, "command_json": copied,
@@ -143,6 +145,12 @@ func TestCopiedColumnsKeepTheirValue(t *testing.T) {
 			t.Fatalf("%s.%s: %v", table, column, err)
 		}
 		return v
+	}
+	if v := row("databases", "open_unchecked", "staging", "db"); v != "1" {
+		t.Errorf("the first deploy of a database's copy does not try a wrong password: %s", v)
+	}
+	if must[ServiceOut](c.svcRig(), "services.get", m{"service": "staging/db"}).DatabaseUnchecked {
+		t.Error("a copy that never ran is shown as one whose check got no answer")
 	}
 	for table, marks := range copyColumns {
 		service := "web"
