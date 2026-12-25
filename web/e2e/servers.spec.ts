@@ -153,6 +153,9 @@ test.describe('Servers', () => {
 		await edgeBox.check();
 		await expect(shown.locator('pre')).toContainText('--proxy');
 		await expect(shown.getByRole('status')).toContainText('The command now includes --proxy.');
+		await shown.getByRole('checkbox', { name: 'Show everything Docker holds there' }).check();
+		await expect(shown.locator('pre')).toContainText('--proxy --docker-page=view');
+		await expect(shown.getByRole('status')).toContainText('The command now includes --docker-page=view.');
 		await expectNoAxeViolations(page, 'Servers, SSH command shown');
 		await shown.getByRole('radio', { name: 'On the server itself' }).check();
 		await expect(shown.locator('pre')).toContainText('serverdock agent enroll');

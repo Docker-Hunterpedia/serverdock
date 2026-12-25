@@ -28,6 +28,8 @@
 	import { absolute } from './time';
 
 	type Props = {
+		/** The enrolled server whose disk is shown; empty for this one. */
+		server: string;
 		/** Clean up now is offered only when the image preview could be read. */
 		canClean: boolean;
 		busy: boolean;
@@ -36,7 +38,7 @@
 		/** The disk's used percentage (undefined while unknown): the cleanup card points here from 80 %. */
 		usedPct?: number;
 	};
-	let { canClean, busy, oncleanup, onempty, usedPct = $bindable() }: Props = $props();
+	let { server, canClean, busy, oncleanup, onempty, usedPct = $bindable() }: Props = $props();
 
 	let data: DiskUse | undefined = $state();
 	let error: string | null = $state(null);
@@ -54,7 +56,7 @@
 		const first = !data;
 		const slow = setTimeout(() => (said = 'Reading disk use…'), 1000);
 		try {
-			data = await getDiskUse(c.signal);
+			data = await getDiskUse(server, c.signal);
 			if (c !== ctrl) return false;
 			error = null;
 			said = first ? 'Disk use read.' : 'Disk use read again.';
@@ -172,7 +174,7 @@
 			</ul>
 			{#if fs.reserved_bytes > 0}<p class="gnote">Also {sizeText(fs.reserved_bytes)} is reserved for the system and not counted as free.</p>{/if}
 		{:else}
-			<p class="note"><span aria-hidden="true">◌</span> Not readable: the size of the disk that holds ServerDock's data could not be read.</p>
+			<p class="note"><span aria-hidden="true">◌</span> {server ? `Not worked out: the size and free space of ${server}'s disk are not read.` : "Not readable: the size of the disk that holds ServerDock's data could not be read."}</p>
 		{/if}
 		{#if !data.complete}
 			<p class="warn" data-testid="disk-incomplete"><StatusIcon name="info" /> Still reading: some figures were not ready in time and are marked ◌ or "at least". Refresh tries again.</p>
@@ -185,7 +187,7 @@
 				<span class="a">
 					{#if l.spec.action === 'cleanup' && canClean}
 						<button type="button" onclick={oncleanup} aria-disabled={busy ? 'true' : undefined}>Clean up now<span class="sr">{' '}(old images)</span></button>
-					{:else if l.spec.action === 'cache' && l.row && l.row.bytes !== 0}
+					{:else if l.spec.action === 'cache' && !server && l.row && l.row.bytes !== 0}
 						<button type="button" onclick={() => onempty(typeof l.row?.bytes === 'number' ? l.row.bytes : undefined)} aria-disabled={busy ? 'true' : undefined}>Empty build cache</button>
 					{/if}
 				</span>
@@ -207,7 +209,7 @@
 
 		<section class="group" aria-labelledby="g-foreign-{uid}">
 			<div class="gh"><h3 id="g-foreign-{uid}"><span class="k s-other" aria-hidden="true"></span>Not ServerDock's: shown only</h3><span class="sub">{subtotal(foreignItems)}</span></div>
-			<p class="gnote"><b>ServerDock's cleanup never removes these.</b> To look at them, open the <a href="/docker">Docker page</a>; to check one yourself, run the command on its line.</p>
+			<p class="gnote"><b>ServerDock's cleanup never removes these.</b> To look at them, open the <a href={server ? `/docker?server=${encodeURIComponent(server)}` : '/docker'}>Docker page</a>; to check one yourself, run the command on its line.</p>
 			<ul class="rows">
 				{#each foreign as l (l.spec.key)}{@render row(l)}{/each}
 				{#if other}

@@ -390,6 +390,8 @@
 					{mark?.word}{#if s.connected && s.connected_since}<span class="sl">since {absolute(s.connected_since)}</span>{/if}
 				</dd>
 				{#if !local}
+					<dt>Docker there</dt>
+					<dd><a href="/docker?server={encodeURIComponent(s.name)}">What it holds, and what the panel may remove</a></dd>
 					<dt>Checked</dt>
 					<dd>{s.last_seen_at ? absolute(s.last_seen_at) : unknown('it has not been seen yet')}</dd>
 					<dt>Agent</dt>

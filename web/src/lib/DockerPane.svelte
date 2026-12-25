@@ -3,7 +3,7 @@
 	// a phone) that shows 100 rows at a time, and the honest states: a list that could not be read is "unknown",
 	// never an empty table; a list cut at the cap says so.
 	import { tick, type Snippet } from 'svelte';
-	import { matches, matchesOwner, PAGE_SIZE, type Kind, type Managed, type Owner } from './docker';
+	import { matches, matchesOwner, PAGE_SIZE, removesForeign, type Kind, type Managed, type Owner } from './docker';
 	import { useDocker } from './dockerdata.svelte';
 	import ResponsiveTable from './ResponsiveTable.svelte';
 
@@ -72,7 +72,9 @@
 			{@render controls?.()}
 			<p class="count" id="{id}-count" role="status">Showing {Math.min(shown, rows.length)} of {rows.length === all.length ? all.length : `${rows.length} matching`}</p>
 		</div>
-		{#if review && reviewKind}
+		{#if review && reviewKind && !removesForeign(data.server, data.inv?.mode)}
+			<div class="cleanup"><span><b>Clean up:</b> not offered from the panel on {data.server} in this mode. ServerDock's own unused images there are removed by its daily cleanup, or in <a href="/settings/housekeeping?server={encodeURIComponent(data.server)}">Settings › Housekeeping</a>.</span></div>
+		{:else if review && reviewKind}
 			<div class="cleanup">
 				<span><b>Clean up:</b> {count === 0 ? 'Nothing to clean up here.' : count == null ? `${clean} can be reviewed.` : `${count} ${clean}`}</span>
 				{#if count !== 0}<button type="button" bind:this={btn} onclick={() => data.openPrune(reviewKind, btn ?? null)}>{review}{count == null ? '' : ` (${count})`}</button>{/if}
