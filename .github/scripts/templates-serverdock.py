@@ -110,6 +110,8 @@ class Panel:
         done = self.request("POST", "/api/v1/setup/complete", {"token": token, "enrollment_id": en["enrollment_id"],
                                                                "username": USER, "password": PASSWORD, "code": self.code()})
         self.csrf, self.fresh = done["csrf"], time.time()
+        # A job queued in the second the password was set is refused (auth.RefreshJobActor).
+        time.sleep(1.1)
 
     def call(self, action, **input):
         # A sensitive action asks for a code of the last five minutes.
@@ -224,9 +226,24 @@ def steady(panel, project, port, check, login):
 VW_KEY = "2." + "|".join(base64.b64encode(b"\0" * n).decode() for n in (16, 32, 32))
 
 
-def vw_register(port, email, login):
-    body = {"email": email, "kdf": 0, "kdfIterations": 600000, "key": VW_KEY, "masterPasswordHash": base64.b64encode(PASSWORD.encode()).decode()}
+def vw_token(port, email, login):
+    """What its page asks for first: without mail the answer is the token that register needs."""
+    status, body = ask(port, "/identity/accounts/register/send-verification-email", login, "POST", json.dumps({"email": email, "name": "CI"}),
+                       {"Content-Type": "application/json", "Accept": "application/json"})
+    must(status == 200, f"vaultwarden: asking for an account answers {status}: {body[:200]!r}")
+    return json.loads(body)
+
+
+def vw_register(port, email, token, login):
+    body = {"email": email, "kdf": 0, "kdfIterations": 600000, "key": VW_KEY, "masterPasswordHash": base64.b64encode(PASSWORD.encode()).decode(),
+            "keys": {"publicKey": base64.b64encode(b"\0" * 32).decode(), "encryptedPrivateKey": VW_KEY}, "emailVerificationToken": token}
     return ask(port, "/identity/accounts/register/finish", login, "POST", json.dumps(body), {"Content-Type": "application/json"})
+
+
+def vw_closed(port, email, token, login):
+    """Refused because sign-up is closed, not for any other reason: the token was good while it was open."""
+    status, body = vw_register(port, email, token, login)
+    return status == 400 and b"Registration not allowed" in body
 
 
 def vw_sign_in(port, email, login):
@@ -234,7 +251,8 @@ def vw_sign_in(port, email, login):
         "grant_type": "password", "username": email.replace("@", "%40"), "scope": "api+offline_access", "client_id": "web",
         "password": base64.b64encode(PASSWORD.encode()).decode().replace("+", "%2B").replace("/", "%2F").replace("=", "%3D"),
         "deviceType": "9", "deviceName": "ci", "deviceIdentifier": str(uuid.uuid4())}.items())
-    status, body = ask(port, "/identity/connect/token", login, "POST", form, {"Content-Type": "application/x-www-form-urlencoded"})
+    status, body = ask(port, "/identity/connect/token", login, "POST", form,
+                       {"Content-Type": "application/x-www-form-urlencoded", "Bitwarden-Client-Version": "2026.6.0"})  # as every app of Bitwarden does
     return status == 200 and b"access_token" in body
 
 
@@ -289,8 +307,9 @@ def try_template(panel, old, new, name, meta, port):
 
     if name == "vaultwarden":
         # 1: the account, made behind the login, where signing in cannot work.
-        status, body = vw_register(port, "first@example.com", login=True)
+        status, body = vw_register(port, "first@example.com", vw_token(port, "first@example.com", login=True), login=True)
         must(status == 200, f"vaultwarden: making the account answers {status}: {body[:200]!r}")
+        late = {who: vw_token(port, who, login=True) for who in ("second@example.com", "third@example.com", "fourth@example.com")}
     if closed:
         must(panel.call("templates.status", project=name)["account"] == "unclaimed", name + ": not marked")
         # 2: claimed, and the deploy that closes what it closes is over before the login goes.
@@ -299,13 +318,13 @@ def try_template(panel, old, new, name, meta, port):
         must(panel.call("templates.status", project=name)["account"] == "claimed", name + ": the claim did not finish")
         if name == "vaultwarden":
             wait_for("vaultwarden to answer", 300, lambda: ask(port, check["path"])[0] == check["status"])
-            must(vw_register(port, "second@example.com", login=True)[0] != 200, "vaultwarden: sign-up is still open after the claim")
+            must(vw_closed(port, "second@example.com", late["second@example.com"], login=True), "vaultwarden: sign-up is not closed after the claim")
         # 3: only now the login goes.
         panel.call("services.remove_login", service=web, username=LOGIN, open_site=True)
         wait_for(name + " to answer without a login", 120, lambda: ask(port, check["path"], login=False)[0] == check["status"])
         if name == "vaultwarden":
             must(vw_sign_in(port, "first@example.com", login=False), "vaultwarden: signing in fails after the login is gone")
-            must(vw_register(port, "third@example.com", login=False)[0] != 200, "vaultwarden: anyone can sign up")
+            must(vw_closed(port, "third@example.com", late["third@example.com"], login=False), "vaultwarden: anyone can sign up")
 
     panel.stop()
     panel.start(new)
@@ -325,7 +344,7 @@ def try_template(panel, old, new, name, meta, port):
         must(refuses_published(port), name + ": the published password works after the update")
     if name == "vaultwarden":
         must(vw_sign_in(port, "first@example.com", login=False), "vaultwarden: signing in fails after the update")
-        must(vw_register(port, "fourth@example.com", login=False)[0] != 200, "vaultwarden: sign-up is open after the update")
+        must(vw_closed(port, "fourth@example.com", late["fourth@example.com"], login=False), "vaultwarden: sign-up is not closed after the update")
     for image in sorted({c["Config"]["Image"] for c in json.loads(docker("inspect", *[a[0] for a in after]))}):
         size = docker("image", "inspect", "-f", "{{.Size}}", image).strip()
         print(f"size {name} {image} {int(size) // (1 << 20)} MB")

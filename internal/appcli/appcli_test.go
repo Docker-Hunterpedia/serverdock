@@ -50,7 +50,13 @@ func newPanel(t *testing.T) *panel {
 
 func (p *panel) pin() string { return pki.Fingerprint(p.srv.Certificate().Raw) }
 
-func (p *panel) on(action string, answers ...any) *panel { p.ans[action] = answers; return p }
+// on sets the answers of an action. A request the CLI gave up on (Ctrl-C) may still be served.
+func (p *panel) on(action string, answers ...any) *panel {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ans[action] = answers
+	return p
+}
 
 func (p *panel) serve(w http.ResponseWriter, r *http.Request) {
 	if p.put != nil && r.Method == http.MethodPut {
