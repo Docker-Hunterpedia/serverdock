@@ -1045,6 +1045,20 @@ jobs:
           path: renewal.log
           if-no-files-found: ignore
           retention-days: 14
+      - name: an own certificate on an enrolled server (plan 0046)
+        if: ${{ !cancelled() }}
+        # The same prerequisites as the M10b tests, and the same rule: a test that is skipped fails the job.
+        env:
+          SD_M10B_REQUIRED: "1"
+          SD_PEBBLE_REQUIRED: "1"
+          PEBBLE_VA_NOSLEEP: "1"
+          PEBBLE_WFE_NONCEREJECT: "0"
+        run: |
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationRemoteOwnCertificate$' \
+            ./cmd/serverdock 2>&1 | grep -v '^{' | tee owncert.log
+          status="${PIPESTATUS[0]}"
+          .github/scripts/pass-check.sh owncert.log TestIntegrationRemoteOwnCertificate
+          exit "$status"
       - name: go test -race -tags integration, Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)
         if: ${{ !cancelled() }}
         # Last, and alone: it restarts the daemon (and so stops the registry).

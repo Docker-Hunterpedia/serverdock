@@ -23,7 +23,8 @@ func PruneDeploys(ctx context.Context, st *store.Store, serviceID int64) (int64,
 			AND status IN ('succeeded', 'failed', 'cancelled', 'superseded')
 			AND id NOT IN (SELECT id FROM deploys WHERE service_id = ? ORDER BY number DESC LIMIT ?)
 			AND id NOT IN (SELECT id FROM deploys WHERE service_id = ? AND committed_at IS NOT NULL ORDER BY number DESC LIMIT ?)
-			AND id NOT IN (SELECT active_deploy_id FROM services WHERE id = ? AND active_deploy_id IS NOT NULL)`,
+			AND id NOT IN (SELECT active_deploy_id FROM services WHERE id = ? AND active_deploy_id IS NOT NULL)
+			AND id NOT IN (`+keptDeploys+`)`,
 			serviceID, serviceID, KeepDeploys, serviceID, KeepDeploys, serviceID)
 		if err != nil {
 			return err

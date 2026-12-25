@@ -76,6 +76,7 @@ Settings › Servers shows it as **Connected**.
 - **No route out (air-gapped):** put `serverdock-agent-release.txt`, `serverdock-agent-release.txt.sig` and `serverdock-agent-linux-amd64` (or `-arm64`) from the release in a directory and run `serverdock-agent upgrade --from DIR`. They are verified exactly like downloaded ones. An edge server uses `serverdock-release.txt`, its `.sig` and `serverdock-linux-ARCH`.
 - **Manual rollback** (an upgrade hung after it said ready, which the five-minute timer should catch): `sudo systemctl stop serverdock-agent`, `sudo -u serverdock-agent mv /var/lib/serverdock-agent/bin/serverdock-agent.prev /var/lib/serverdock-agent/bin/serverdock-agent` (`serverdock` for an edge server), `sudo systemctl start serverdock-agent`.
 - If both the new and the old program fail to start, systemd can stop trying (`start-limit-hit`): run `sudo systemctl reset-failed serverdock-agent`, read `journalctl -u serverdock-agent`, and start it again. Running the install again does the reset for you.
+- **Going back with certificates of your own:** an agent from before they existed refuses the saved routes that list one, so after a rollback all apps of that server wait for the panel to be reachable. The certificates and keys stay on the server and are used again after the upgrade.
 - An agent from before this version has no self-upgrade: run `serverdock servers install` again for it, or replace its program by hand.
 
 ## Revoke or replace
@@ -85,6 +86,7 @@ Settings › Servers shows it as **Connected**.
 - Certificates last one year and **renew by themselves**: the hub checks once a day and, at 120 days or less (and not before), asks a connected agent for a new key pair, signs it and installs it. The private key never leaves the server. The server page shows the expiry, the last renewal and, when a renewal did not happen, why (busy, paused, failed).
 - **Renew certificate** on the server page renews at any time, not only when one is due, as long as the server is connected, idle and has a stable connection; otherwise it says why in plain words. It is not a way to rotate a key you think was stolen: for that, **revoke and enroll again**.
 - An expired certificate is never renewed (that would let a stolen key renew itself): enroll the server again with a new token.
+- Enrolling a server again keeps its domains’ certificates of your own authority: the server goes on using its old keys for certificates of your own authority. If it was taken over, revoke them there and make a new signing request.
 - A **takeover alert** (two live connections with one certificate, or a certificate that was replaced still in use) pauses renewals for that server for 24 hours. Treat it as a possible stolen key; if in doubt, revoke the server.
 - A new connection from a new address is shown on the page as information only.
 

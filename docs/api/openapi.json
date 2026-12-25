@@ -4322,6 +4322,39 @@
                     "sha256": {
                       "type": "string"
                     },
+                    "site_certificate": {
+                      "additionalProperties": false,
+                      "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                      "properties": {
+                        "installed": {
+                          "description": "the server holds a certificate for this name",
+                          "type": "boolean"
+                        },
+                        "not_after": {
+                          "description": "when the installed one ends",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "description": "why the last one was not installed",
+                          "type": "string"
+                        },
+                        "requested_at": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "requested_at"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "source": {
                       "description": "automatic or upload",
                       "type": "string"
@@ -4653,6 +4686,475 @@
         "required": [
           "certificate",
           "applied"
+        ],
+        "type": "object"
+      },
+      "CertificatesSiteInstallInput": {
+        "additionalProperties": false,
+        "properties": {
+          "chain_pem": {
+            "description": "the signed certificate and any intermediates, PEM, no private key; empty removes the certificate and its key from the server, for a domain that no longer uses it",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "name": {
+            "description": "the domain",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "CertificatesSiteInstallOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy serves this change now",
+            "type": "boolean"
+          },
+          "domain": {
+            "additionalProperties": false,
+            "properties": {
+              "certificate_id": {
+                "description": "upload: the stored certificate the domain uses",
+                "type": "integer"
+              },
+              "certificate_name": {
+                "type": "string"
+              },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                "type": "string"
+              },
+              "cloudflare_origin": {
+                "type": "boolean"
+              },
+              "code": {
+                "description": "the row of the diagnostics table that explains the state",
+                "type": "string"
+              },
+              "days_left": {
+                "type": "integer"
+              },
+              "detail": {
+                "description": "the CA's cleaned problem text for the last failure",
+                "type": "string"
+              },
+              "dns": {
+                "additionalProperties": false,
+                "properties": {
+                  "checked_at": {
+                    "description": "when the check ran (UTC)",
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "happened": {
+                        "type": "string"
+                      },
+                      "heading": {
+                        "description": "the state symbol and word",
+                        "type": "string"
+                      },
+                      "todo": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "heading",
+                      "happened",
+                      "todo"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "code",
+                  "message"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "message": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "happened": {
+                    "type": "string"
+                  },
+                  "heading": {
+                    "description": "the state symbol and word",
+                    "type": "string"
+                  },
+                  "todo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "heading",
+                  "happened",
+                  "todo"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "name": {
+                "description": "the ASCII name",
+                "type": "string"
+              },
+              "not_after": {
+                "type": "string"
+              },
+              "not_before": {
+                "type": "string"
+              },
+              "obtained_at": {
+                "type": "string"
+              },
+              "paused_until": {
+                "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                "type": "string"
+              },
+              "primary": {
+                "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
+                "type": "boolean"
+              },
+              "proxied": {
+                "description": "marked as behind Cloudflare's proxy",
+                "type": "boolean"
+              },
+              "records": {
+                "description": "ServerDock's DNS records of this name, as last seen",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "redirect_permanent": {
+                "type": "boolean"
+              },
+              "redirect_to": {
+                "description": "the domain of the same service this one sends its visitors to; absent: it serves the app",
+                "type": "string"
+              },
+              "retry_available_at": {
+                "description": "when Try again now becomes available, if it is not available now",
+                "type": "string"
+              },
+              "route_error": {
+                "description": "why the proxy leaves this name out",
+                "type": "string"
+              },
+              "serves_names": {
+                "description": "a wildcard: preview names it serves, each of which needs its own certificate once it is removed",
+                "type": "integer"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "site_certificate": {
+                "additionalProperties": false,
+                "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                "properties": {
+                  "installed": {
+                    "description": "the server holds a certificate for this name",
+                    "type": "boolean"
+                  },
+                  "not_after": {
+                    "description": "when the installed one ends",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "why the last one was not installed",
+                    "type": "string"
+                  },
+                  "requested_at": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "requested_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "source": {
+                "description": "automatic or upload",
+                "type": "string"
+              },
+              "state": {
+                "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                "type": "string"
+              },
+              "test_certs": {
+                "description": "uses Let's Encrypt's test service",
+                "type": "boolean"
+              },
+              "unicode": {
+                "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              },
+              "via": {
+                "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                "type": "string"
+              },
+              "via_to": {
+                "description": "where a moving name is going: tunnel or direct",
+                "type": "string"
+              },
+              "zone": {
+                "description": "the stored Cloudflare zone this name is in",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "service",
+              "source",
+              "state"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "description": "what happened to the DNS records",
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "domain",
+          "applied"
+        ],
+        "type": "object"
+      },
+      "CertificatesSiteRequestInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "the domain",
+            "type": "string"
+          },
+          "replace": {
+            "description": "ask again although a request is waiting: the certificate signed for the earlier one can then not be installed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "CertificatesSiteRequestOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "csr": {
+            "description": "the signing request, PEM",
+            "type": "string"
+          },
+          "name": {
+            "description": "the one name ServerDock read out of the request: check that your authority signs this and no other",
+            "type": "string"
+          },
+          "server": {
+            "description": "the server that holds the key, empty for this one",
+            "type": "string"
+          }
+        },
+        "required": [
+          "csr",
+          "name"
         ],
         "type": "object"
       },
@@ -10478,6 +10980,39 @@
               "sha256": {
                 "type": "string"
               },
+              "site_certificate": {
+                "additionalProperties": false,
+                "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                "properties": {
+                  "installed": {
+                    "description": "the server holds a certificate for this name",
+                    "type": "boolean"
+                  },
+                  "not_after": {
+                    "description": "when the installed one ends",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "why the last one was not installed",
+                    "type": "string"
+                  },
+                  "requested_at": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "requested_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "source": {
                 "description": "automatic or upload",
                 "type": "string"
@@ -11421,6 +11956,39 @@
               "sha256": {
                 "type": "string"
               },
+              "site_certificate": {
+                "additionalProperties": false,
+                "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                "properties": {
+                  "installed": {
+                    "description": "the server holds a certificate for this name",
+                    "type": "boolean"
+                  },
+                  "not_after": {
+                    "description": "when the installed one ends",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "why the last one was not installed",
+                    "type": "string"
+                  },
+                  "requested_at": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "requested_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "source": {
                 "description": "automatic or upload",
                 "type": "string"
@@ -11819,6 +12387,39 @@
                 "sha256": {
                   "type": "string"
                 },
+                "site_certificate": {
+                  "additionalProperties": false,
+                  "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                  "properties": {
+                    "installed": {
+                      "description": "the server holds a certificate for this name",
+                      "type": "boolean"
+                    },
+                    "not_after": {
+                      "description": "when the installed one ends",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "description": "why the last one was not installed",
+                      "type": "string"
+                    },
+                    "requested_at": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "requested_at"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
                 "source": {
                   "description": "automatic or upload",
                   "type": "string"
@@ -12089,6 +12690,39 @@
               },
               "sha256": {
                 "type": "string"
+              },
+              "site_certificate": {
+                "additionalProperties": false,
+                "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                "properties": {
+                  "installed": {
+                    "description": "the server holds a certificate for this name",
+                    "type": "boolean"
+                  },
+                  "not_after": {
+                    "description": "when the installed one ends",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "why the last one was not installed",
+                    "type": "string"
+                  },
+                  "requested_at": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "requested_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "source": {
                 "description": "automatic or upload",
@@ -12484,6 +13118,39 @@
               "sha256": {
                 "type": "string"
               },
+              "site_certificate": {
+                "additionalProperties": false,
+                "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                "properties": {
+                  "installed": {
+                    "description": "the server holds a certificate for this name",
+                    "type": "boolean"
+                  },
+                  "not_after": {
+                    "description": "when the installed one ends",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "why the last one was not installed",
+                    "type": "string"
+                  },
+                  "requested_at": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "requested_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "source": {
                 "description": "automatic or upload",
                 "type": "string"
@@ -12873,6 +13540,39 @@
               },
               "sha256": {
                 "type": "string"
+              },
+              "site_certificate": {
+                "additionalProperties": false,
+                "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                "properties": {
+                  "installed": {
+                    "description": "the server holds a certificate for this name",
+                    "type": "boolean"
+                  },
+                  "not_after": {
+                    "description": "when the installed one ends",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "why the last one was not installed",
+                    "type": "string"
+                  },
+                  "requested_at": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "requested_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "source": {
                 "description": "automatic or upload",
@@ -13274,6 +13974,39 @@
               "sha256": {
                 "type": "string"
               },
+              "site_certificate": {
+                "additionalProperties": false,
+                "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                "properties": {
+                  "installed": {
+                    "description": "the server holds a certificate for this name",
+                    "type": "boolean"
+                  },
+                  "not_after": {
+                    "description": "when the installed one ends",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "why the last one was not installed",
+                    "type": "string"
+                  },
+                  "requested_at": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "requested_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "source": {
                 "description": "automatic or upload",
                 "type": "string"
@@ -13667,6 +14400,39 @@
               },
               "sha256": {
                 "type": "string"
+              },
+              "site_certificate": {
+                "additionalProperties": false,
+                "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                "properties": {
+                  "installed": {
+                    "description": "the server holds a certificate for this name",
+                    "type": "boolean"
+                  },
+                  "not_after": {
+                    "description": "when the installed one ends",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "why the last one was not installed",
+                    "type": "string"
+                  },
+                  "requested_at": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "requested_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "source": {
                 "description": "automatic or upload",
@@ -14075,6 +14841,39 @@
               "sha256": {
                 "type": "string"
               },
+              "site_certificate": {
+                "additionalProperties": false,
+                "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                "properties": {
+                  "installed": {
+                    "description": "the server holds a certificate for this name",
+                    "type": "boolean"
+                  },
+                  "not_after": {
+                    "description": "when the installed one ends",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "why the last one was not installed",
+                    "type": "string"
+                  },
+                  "requested_at": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "requested_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "source": {
                 "description": "automatic or upload",
                 "type": "string"
@@ -14464,6 +15263,39 @@
               },
               "sha256": {
                 "type": "string"
+              },
+              "site_certificate": {
+                "additionalProperties": false,
+                "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                "properties": {
+                  "installed": {
+                    "description": "the server holds a certificate for this name",
+                    "type": "boolean"
+                  },
+                  "not_after": {
+                    "description": "when the installed one ends",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "why the last one was not installed",
+                    "type": "string"
+                  },
+                  "requested_at": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "requested_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "source": {
                 "description": "automatic or upload",
@@ -14859,6 +15691,39 @@
               },
               "sha256": {
                 "type": "string"
+              },
+              "site_certificate": {
+                "additionalProperties": false,
+                "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                "properties": {
+                  "installed": {
+                    "description": "the server holds a certificate for this name",
+                    "type": "boolean"
+                  },
+                  "not_after": {
+                    "description": "when the installed one ends",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "why the last one was not installed",
+                    "type": "string"
+                  },
+                  "requested_at": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "requested_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "source": {
                 "description": "automatic or upload",
@@ -23996,6 +24861,37 @@
         ],
         "type": "object"
       },
+      "ServicesConfirmRestoredInput": {
+        "additionalProperties": false,
+        "properties": {
+          "services": {
+            "description": "the apps to confirm, each \u003cproject\u003e/\u003cservice\u003e, at most 200",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "services"
+        ],
+        "type": "object"
+      },
+      "ServicesConfirmRestoredOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "confirmed"
+        ],
+        "type": "object"
+      },
       "ServicesCreateInput": {
         "additionalProperties": false,
         "properties": {
@@ -24778,6 +25674,39 @@
                     "sha256": {
                       "type": "string"
                     },
+                    "site_certificate": {
+                      "additionalProperties": false,
+                      "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                      "properties": {
+                        "installed": {
+                          "description": "the server holds a certificate for this name",
+                          "type": "boolean"
+                        },
+                        "not_after": {
+                          "description": "when the installed one ends",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "description": "why the last one was not installed",
+                          "type": "string"
+                        },
+                        "requested_at": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "requested_at"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "source": {
                       "description": "automatic or upload",
                       "type": "string"
@@ -25197,6 +26126,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -25291,7 +26224,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -26440,6 +27373,39 @@
                 "sha256": {
                   "type": "string"
                 },
+                "site_certificate": {
+                  "additionalProperties": false,
+                  "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                  "properties": {
+                    "installed": {
+                      "description": "the server holds a certificate for this name",
+                      "type": "boolean"
+                    },
+                    "not_after": {
+                      "description": "when the installed one ends",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "description": "why the last one was not installed",
+                      "type": "string"
+                    },
+                    "requested_at": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "requested_at"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
                 "source": {
                   "description": "automatic or upload",
                   "type": "string"
@@ -26859,6 +27825,10 @@
             "description": "about how many seconds a restart of several containers takes, one at a time",
             "type": "integer"
           },
+          "restore_held": {
+            "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+            "type": "boolean"
+          },
           "route_error": {
             "description": "set when the proxy could not open the public port",
             "type": "string"
@@ -26953,7 +27923,7 @@
             "type": "string"
           },
           "state": {
-            "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+            "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
             "type": "string"
           },
           "state_age_s": {
@@ -27558,6 +28528,39 @@
                       "sha256": {
                         "type": "string"
                       },
+                      "site_certificate": {
+                        "additionalProperties": false,
+                        "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                        "properties": {
+                          "installed": {
+                            "description": "the server holds a certificate for this name",
+                            "type": "boolean"
+                          },
+                          "not_after": {
+                            "description": "when the installed one ends",
+                            "type": "string"
+                          },
+                          "reason": {
+                            "description": "why the last one was not installed",
+                            "type": "string"
+                          },
+                          "requested_at": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "state",
+                          "requested_at"
+                        ],
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
                       "source": {
                         "description": "automatic or upload",
                         "type": "string"
@@ -27977,6 +28980,10 @@
                   "description": "about how many seconds a restart of several containers takes, one at a time",
                   "type": "integer"
                 },
+                "restore_held": {
+                  "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                  "type": "boolean"
+                },
                 "route_error": {
                   "description": "set when the proxy could not open the public port",
                   "type": "string"
@@ -28071,7 +29078,7 @@
                   "type": "string"
                 },
                 "state": {
-                  "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                  "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                   "type": "string"
                 },
                 "state_age_s": {
@@ -29103,6 +30110,39 @@
                     "sha256": {
                       "type": "string"
                     },
+                    "site_certificate": {
+                      "additionalProperties": false,
+                      "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                      "properties": {
+                        "installed": {
+                          "description": "the server holds a certificate for this name",
+                          "type": "boolean"
+                        },
+                        "not_after": {
+                          "description": "when the installed one ends",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "description": "why the last one was not installed",
+                          "type": "string"
+                        },
+                        "requested_at": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "requested_at"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "source": {
                       "description": "automatic or upload",
                       "type": "string"
@@ -29522,6 +30562,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -29616,7 +30660,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -30587,6 +31631,39 @@
                     "sha256": {
                       "type": "string"
                     },
+                    "site_certificate": {
+                      "additionalProperties": false,
+                      "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                      "properties": {
+                        "installed": {
+                          "description": "the server holds a certificate for this name",
+                          "type": "boolean"
+                        },
+                        "not_after": {
+                          "description": "when the installed one ends",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "description": "why the last one was not installed",
+                          "type": "string"
+                        },
+                        "requested_at": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "requested_at"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "source": {
                       "description": "automatic or upload",
                       "type": "string"
@@ -31006,6 +32083,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -31100,7 +32181,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -31985,6 +33066,39 @@
                     "sha256": {
                       "type": "string"
                     },
+                    "site_certificate": {
+                      "additionalProperties": false,
+                      "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                      "properties": {
+                        "installed": {
+                          "description": "the server holds a certificate for this name",
+                          "type": "boolean"
+                        },
+                        "not_after": {
+                          "description": "when the installed one ends",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "description": "why the last one was not installed",
+                          "type": "string"
+                        },
+                        "requested_at": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "requested_at"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "source": {
                       "description": "automatic or upload",
                       "type": "string"
@@ -32404,6 +33518,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -32498,7 +33616,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -33253,6 +34371,39 @@
                     "sha256": {
                       "type": "string"
                     },
+                    "site_certificate": {
+                      "additionalProperties": false,
+                      "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                      "properties": {
+                        "installed": {
+                          "description": "the server holds a certificate for this name",
+                          "type": "boolean"
+                        },
+                        "not_after": {
+                          "description": "when the installed one ends",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "description": "why the last one was not installed",
+                          "type": "string"
+                        },
+                        "requested_at": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "requested_at"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "source": {
                       "description": "automatic or upload",
                       "type": "string"
@@ -33672,6 +34823,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -33766,7 +34921,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -34757,6 +35912,39 @@
                     "sha256": {
                       "type": "string"
                     },
+                    "site_certificate": {
+                      "additionalProperties": false,
+                      "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                      "properties": {
+                        "installed": {
+                          "description": "the server holds a certificate for this name",
+                          "type": "boolean"
+                        },
+                        "not_after": {
+                          "description": "when the installed one ends",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "description": "why the last one was not installed",
+                          "type": "string"
+                        },
+                        "requested_at": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "requested_at"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "source": {
                       "description": "automatic or upload",
                       "type": "string"
@@ -35176,6 +36364,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -35270,7 +36462,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -35979,6 +37171,39 @@
                     "sha256": {
                       "type": "string"
                     },
+                    "site_certificate": {
+                      "additionalProperties": false,
+                      "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                      "properties": {
+                        "installed": {
+                          "description": "the server holds a certificate for this name",
+                          "type": "boolean"
+                        },
+                        "not_after": {
+                          "description": "when the installed one ends",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "description": "why the last one was not installed",
+                          "type": "string"
+                        },
+                        "requested_at": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "requested_at"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "source": {
                       "description": "automatic or upload",
                       "type": "string"
@@ -36398,6 +37623,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -36492,7 +37721,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -37341,6 +38570,39 @@
                     "sha256": {
                       "type": "string"
                     },
+                    "site_certificate": {
+                      "additionalProperties": false,
+                      "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                      "properties": {
+                        "installed": {
+                          "description": "the server holds a certificate for this name",
+                          "type": "boolean"
+                        },
+                        "not_after": {
+                          "description": "when the installed one ends",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "description": "why the last one was not installed",
+                          "type": "string"
+                        },
+                        "requested_at": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "requested_at"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "source": {
                       "description": "automatic or upload",
                       "type": "string"
@@ -37760,6 +39022,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -37854,7 +39120,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -38620,6 +39886,39 @@
                     "sha256": {
                       "type": "string"
                     },
+                    "site_certificate": {
+                      "additionalProperties": false,
+                      "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                      "properties": {
+                        "installed": {
+                          "description": "the server holds a certificate for this name",
+                          "type": "boolean"
+                        },
+                        "not_after": {
+                          "description": "when the installed one ends",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "description": "why the last one was not installed",
+                          "type": "string"
+                        },
+                        "requested_at": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "requested_at"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "source": {
                       "description": "automatic or upload",
                       "type": "string"
@@ -39039,6 +40338,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -39133,7 +40436,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -39836,6 +41139,39 @@
                     "sha256": {
                       "type": "string"
                     },
+                    "site_certificate": {
+                      "additionalProperties": false,
+                      "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                      "properties": {
+                        "installed": {
+                          "description": "the server holds a certificate for this name",
+                          "type": "boolean"
+                        },
+                        "not_after": {
+                          "description": "when the installed one ends",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "description": "why the last one was not installed",
+                          "type": "string"
+                        },
+                        "requested_at": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "requested_at"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "source": {
                       "description": "automatic or upload",
                       "type": "string"
@@ -40255,6 +41591,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -40349,7 +41689,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -41061,6 +42401,39 @@
                     "sha256": {
                       "type": "string"
                     },
+                    "site_certificate": {
+                      "additionalProperties": false,
+                      "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                      "properties": {
+                        "installed": {
+                          "description": "the server holds a certificate for this name",
+                          "type": "boolean"
+                        },
+                        "not_after": {
+                          "description": "when the installed one ends",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "description": "why the last one was not installed",
+                          "type": "string"
+                        },
+                        "requested_at": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "requested_at"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "source": {
                       "description": "automatic or upload",
                       "type": "string"
@@ -41480,6 +42853,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -41574,7 +42951,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -42306,6 +43683,39 @@
                     "sha256": {
                       "type": "string"
                     },
+                    "site_certificate": {
+                      "additionalProperties": false,
+                      "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                      "properties": {
+                        "installed": {
+                          "description": "the server holds a certificate for this name",
+                          "type": "boolean"
+                        },
+                        "not_after": {
+                          "description": "when the installed one ends",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "description": "why the last one was not installed",
+                          "type": "string"
+                        },
+                        "requested_at": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "requested_at"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "source": {
                       "description": "automatic or upload",
                       "type": "string"
@@ -42725,6 +44135,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -42819,7 +44233,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -43675,6 +45089,39 @@
                     "sha256": {
                       "type": "string"
                     },
+                    "site_certificate": {
+                      "additionalProperties": false,
+                      "description": "the certificate of your own authority, made on the server of the app; present once a signing request was asked for",
+                      "properties": {
+                        "installed": {
+                          "description": "the server holds a certificate for this name",
+                          "type": "boolean"
+                        },
+                        "not_after": {
+                          "description": "when the installed one ends",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "description": "why the last one was not installed",
+                          "type": "string"
+                        },
+                        "requested_at": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "description": "requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "requested_at"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "source": {
                       "description": "automatic or upload",
                       "type": "string"
@@ -44094,6 +45541,10 @@
                 "description": "about how many seconds a restart of several containers takes, one at a time",
                 "type": "integer"
               },
+              "restore_held": {
+                "description": "ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand",
+                "type": "boolean"
+              },
               "route_error": {
                 "description": "set when the proxy could not open the public port",
                 "type": "string"
@@ -44188,7 +45639,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -59625,6 +61076,364 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": true,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/certificates.site_install": {
+      "post": {
+        "operationId": "certificates.site_install",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificatesSiteInstallInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CertificatesSiteInstallOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Install the signed certificate on the domain's server and serve the domain with it. Without a certificate: remove it and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "certificates"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/certificates.site_request": {
+      "post": {
+        "operationId": "certificates.site_request",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificatesSiteRequestInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CertificatesSiteRequestOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Use a certificate of your own authority for a domain: its server makes a new key, which never leaves it, and answers with a signing request. The present certificate serves until the signed one is installed. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "certificates"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/cf_analytics.list": {
@@ -87345,6 +89154,185 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.confirm_restored": {
+      "post": {
+        "operationId": "services.confirm_restored",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesConfirmRestoredInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesConfirmRestoredOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "After a state restore: say that these apps, which were not running then, may run again. A stopped one is started. Make sure first that none of them was moved to another server meanwhile. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/services.create": {

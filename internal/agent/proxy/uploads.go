@@ -49,12 +49,12 @@ func uploadedPresent(name string) bool { return usableUpload(name) != nil }
 // usableUpload is the upload for name, or nil when there is none or it is stale.
 func usableUpload(name string) *tls.Certificate {
 	if st := staleUploads.Load(); st != nil && (*st)[name] {
-		return nil
+		return siteCert(name)
 	}
-	if m := certMap.Load(); m != nil {
+	if m := certMap.Load(); m != nil && (*m)[name] != nil {
 		return (*m)[name]
 	}
-	return nil
+	return siteCert(name)
 }
 
 // wildcardOf is the wildcard that covers name: one label only, "" for a name with none.
@@ -71,6 +71,7 @@ func wildcardOf(name string) string {
 func markStaleUploads(keep []string) {
 	putMu.Lock()
 	defer putMu.Unlock()
+	markStaleSites(keep)
 	m := certMap.Load()
 	if m == nil {
 		return

@@ -176,8 +176,19 @@ func (r *Registry) PromoteCAS(ctx context.Context, name, curSerial, nextSerial s
 		if err != nil {
 			return err
 		}
-		n, err = res.RowsAffected()
-		return err
+		if n, err = res.RowsAffected(); err != nil || n != 1 {
+			return err
+		}
+		// Plan 0046: a move pins the machine by instance and serial; a renewal is still it.
+		for _, q := range []string{
+			`UPDATE app_moves SET from_cert_serial = ?1 WHERE from_server = ?2 AND from_cert_serial = ?3 AND state NOT IN ('done', 'failed')`,
+			`UPDATE app_moves SET to_cert_serial = ?1 WHERE to_server = ?2 AND to_cert_serial = ?3 AND state NOT IN ('done', 'failed')`,
+		} {
+			if _, err := tx.ExecContext(ctx, q, nextSerial, name, curSerial); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	return n == 1, err
 }

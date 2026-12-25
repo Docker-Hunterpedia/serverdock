@@ -376,6 +376,9 @@ func (e *BuildEngine) deployImage(ctx context.Context, c actions.Call, d *svcDep
 		out.Status, out.Job = jobs.StateQueued, job.Int64
 		return out, nil
 	}
+	if err := mayRunUnattended(ctx, d.DB.R, d.Hooks, r.id, 0); err != nil {
+		return DeployImageOut{}, err
+	}
 	q, err := d.queueDeploy(ctx, c, r, pull)
 	if err != nil {
 		return DeployImageOut{}, err

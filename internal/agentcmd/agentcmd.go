@@ -75,6 +75,9 @@ type Config struct {
 	HTTPSListen string
 	// AppIPv6 is --app-ipv6=on (plan 0043, E).
 	AppIPv6 bool
+	// DockerPage is --docker-page (plan 0046 C): what the panel may see and remove of this
+	// server's Docker. Only root on this server sets it, in the unit file.
+	DockerPage string
 	// Cert is the enrolled identity (DATA/identity, plan 0028); when set no token is used.
 	Cert *tls.Certificate
 }
@@ -89,6 +92,7 @@ func (a Agent) ParseFlags(args []string, stderr io.Writer) (Config, error) {
 	fs.StringVar(&c.DockerSocket, "docker-socket", dockerapi.DefaultSocket, "Docker socket path")
 	fs.StringVar(&c.Data, "data", "/data", "data directory: the enrolled identity (identity/) and Caddy storage when the proxy is enabled")
 	appIPv6 := fs.String("app-ipv6", "off", AppIPv6Help)
+	fs.StringVar(&c.DockerPage, "docker-page", agentops.DockerPageOwn, "what the panel may see of this server's Docker: own (ServerDock's objects), view (everything, nothing of others removable) or clean (also remove others' unused objects, without anybody here confirming it)")
 	if a.StartEdge != nil {
 		fs.BoolVar(&c.Proxy, "proxy", false, "serve this server's own app domains from an embedded Caddy on :80 and :443 (an enrolled server; the full serverdock binary)")
 		fs.StringVar(&c.HTTPListen, "http-listen", ":80", "with --proxy: the HTTP listen address (ACME HTTP-01 and the redirect to https)")
@@ -106,6 +110,11 @@ func (a Agent) ParseFlags(args []string, stderr io.Writer) (Config, error) {
 	var err error
 	if c.AppIPv6, err = ParseAppIPv6(*appIPv6); err != nil {
 		return c, err
+	}
+	switch c.DockerPage {
+	case agentops.DockerPageOwn, agentops.DockerPageView, agentops.DockerPageClean:
+	default:
+		return c, errors.New("--docker-page is own, view or clean")
 	}
 	if err := (&agent.ClientConfig{URL: c.Server, CAFingerprint: c.CAFingerprint}).Validate(); err != nil {
 		return c, fmt.Errorf("--server: %w", err)
@@ -228,7 +237,7 @@ func (a Agent) Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	}
 	if cfg.Cert != nil {
 		deps := RemoteDeps(docker, instance, cfg.Data, a.Version, log, edge)
-		deps.AppIPv6 = cfg.AppIPv6
+		deps.AppIPv6, deps.DockerPage = cfg.AppIPv6, cfg.DockerPage
 		// The renewal's key and certificate files (plan 0033): the agent serves identity_csr and
 		// identity_install, and its dial loop dials with a complete renewal pair first.
 		renew := &agent.Renewer{Data: cfg.Data, Euid: os.Geteuid(), CAFingerprint: cfg.CAFingerprint}
@@ -279,6 +288,9 @@ type Edge struct {
 	NewTunnel func(docker *dockerapi.Client, instance, data string, log *slog.Logger) agentops.TunnelRunner
 	// Guard protects the apps (plan 0040). The full binary sets it, for the same reason.
 	Guard agentops.Guard
+	// SiteCerts keeps the certificates made on this server (plan 0046 D). The full binary
+	// sets it; its files are read before the saved routes are applied.
+	SiteCerts agentops.SiteCerts
 }
 
 // beforeDial is what an enrolled agent does for its apps before it reaches the hub. The routes
@@ -316,6 +328,7 @@ func RemoteDeps(docker *dockerapi.Client, instance, data, version string, log *s
 		d.Builder = newBuilder(docker, instance, data, log)
 	}
 	if edge != nil {
+		d.SiteCerts = edge.SiteCerts // plan 0046 D
 		d.Proxy = edge.Applier
 		if edge.NewTunnel != nil { // only beside the proxy (plan 0041)
 			d.Tunnel = edge.NewTunnel(docker, instance, data, log)

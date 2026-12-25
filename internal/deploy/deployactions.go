@@ -347,7 +347,7 @@ func pinned(raw string, imageID, digest sql.NullString) (Snapshot, error) {
 	// runs the image id and digest it recorded instead, and never changes the image.
 	snap.PinDigest, snap.FromRef, snap.MajorOK = "", "", false
 	// A copy of a data deploy's snapshot never switches again (plan 0042).
-	snap.Switch = nil
+	snap.Switch, snap.Move = nil, 0 // nor moves one again (plan 0046)
 	snap.ImageID = imageID.String
 	if digest.Valid && digest.String != "" {
 		with := snap

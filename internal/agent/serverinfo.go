@@ -56,6 +56,11 @@ const (
 	CapImage = "image/1"
 	// CapDockerID (plan 0045): the agent answers the field docker_id when a hub asks for it.
 	CapDockerID = "docker_id/1"
+	// CapServerOps (plan 0046 C) is the capability of the seven Docker ops on an enrolled
+	// server; no agent lists it until all of them work. CapSiteCerts (plan 0046 D) is that of
+	// site_cert_request and site_cert_install and needs proxy/1.
+	CapServerOps = "server_ops/1"
+	CapSiteCerts = "site_certs/1"
 	// MaxCaps and MaxCapLen bound the capability list. A hub refuses the whole answer of an
 	// agent that lists more, so the limit has to be raised a release before it is needed.
 	MaxCaps   = 32
@@ -238,6 +243,9 @@ func DecodeServerInfo(raw json.RawMessage) (ServerInfoResult, error) {
 	}
 	if r.HasCap(CapProxy) != r.Proxy.On {
 		return ServerInfoResult{}, fmt.Errorf("server_info: capability %s and proxy.on disagree", CapProxy)
+	}
+	if r.HasCap(CapSiteCerts) && !r.Proxy.On {
+		return ServerInfoResult{}, fmt.Errorf("server_info: capability %s needs %s", CapSiteCerts, CapProxy)
 	}
 	return r, nil
 }

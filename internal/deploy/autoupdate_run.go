@@ -573,6 +573,9 @@ func (h *Housekeeping) queueAutoUpdateDeploy(ctx context.Context, p *autoupdate.
 	out, err := h.Queue.EnqueueAutoUpdateDeploy(ctx, jobs.NewAutoUpdateDeploy{
 		ServiceID: cur.id, Snapshot: raw, Settings: snap.Settings(),
 		InTx: func(ctx context.Context, tx *sql.Tx) error {
+			if err := mayRunUnattended(ctx, tx, h.Hooks, cur.id, 0); err != nil {
+				return err
+			}
 			if err := queueCheck(ctx, tx, h.Hooks, cur.id, snap); err != nil {
 				return err
 			}

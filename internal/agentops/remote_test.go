@@ -645,3 +645,22 @@ func TestRemoteLostProjectNetworkGetsItsRangeBack(t *testing.T) {
 		}
 	}
 }
+
+// Plan 0046 C: the seven Docker ops are EnrolledOK in the protocol, and an enrolled agent
+// serves none of them until the server's mode limits them.
+func TestAnEnrolledAgentServesNoDockerPageYet(t *testing.T) {
+	x := remoteRig(t)
+	ops, err := Handlers(x.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{agent.OpImageList, agent.OpImageRemove, agent.OpDiskUsage, agent.OpDockerInventory,
+		agent.OpDockerVolumeSizes, agent.OpDockerPrunePreview, agent.OpDockerRemove, agent.OpSiteCertRequest, agent.OpSiteCertInstall} {
+		if s, ok := agent.SpecFor(op); !ok || !s.EnrolledOK {
+			t.Errorf("%s is not EnrolledOK", op)
+		}
+		if _, has := ops[op]; has {
+			t.Errorf("an enrolled agent serves %s", op)
+		}
+	}
+}

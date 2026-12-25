@@ -22,6 +22,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -1216,11 +1217,13 @@ type CertExpiry struct {
 	// StoredID and StoredName: the stored certificate the domain uses (plan 0027), 0 for none.
 	StoredID   int64
 	StoredName string
+	// Differs: the server serves another certificate of its own than the recorded one.
+	Differs bool
 }
 
 // UploadLister is the uploaded certificates' summary: *domainstore.Store.
 type UploadLister interface {
-	Uploads(ctx context.Context) (map[string]domainstore.UploadSummary, error)
+	ShownUploads(ctx context.Context) (map[string]domainstore.UploadSummary, error)
 }
 
 // CertExpiries lists the app and panel domains with their certificate's end date: an
@@ -1236,7 +1239,8 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 		return nil, err
 	}
 	var out []CertExpiry
-	auto := map[string][]string{} // by server, "" for this one
+	ask := map[string][]string{}    // the names to ask about, by server, "" for this one
+	onServer := map[string]string{} // by name
 	for rows.Next() {
 		var c CertExpiry
 		var src, server string
@@ -1249,8 +1253,9 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 			continue
 		}
 		c.Upload = src == domainstore.SourceUpload
+		onServer[c.Domain] = server
 		if !c.Upload {
-			auto[server] = append(auto[server], c.Domain)
+			ask[server] = append(ask[server], c.Domain)
 		}
 		out = append(out, c)
 	}
@@ -1262,26 +1267,34 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 	}
 	ups := map[string]domainstore.UploadSummary{}
 	if ds != nil {
-		if ups, err = ds.Uploads(ctx); err != nil {
+		if ups, err = ds.ShownUploads(ctx); err != nil {
 			return nil, err
 		}
 	}
+	// A certificate whose key is on its server is read there too: a server or a panel that was
+	// restored holds another one than the record says.
+	for name, u := range ups {
+		if server, ok := onServer[name]; ok && u.Site {
+			ask[server] = append(ask[server], name)
+		}
+	}
 	st := map[string]agentops.HostCertStatus{}
-	for server, names := range auto {
-		ask := remote
+	for server, names := range ask {
+		sort.Strings(names)
+		status := remote
 		if server == "" {
-			ask = nil
+			status = nil
 			if r != nil && r.dom != nil && r.dom.cfg.Status != nil {
-				ask = func(ctx context.Context, _ string, hosts []string) ([]agentops.HostCertStatus, error) {
+				status = func(ctx context.Context, _ string, hosts []string) ([]agentops.HostCertStatus, error) {
 					return r.dom.cfg.Status(ctx, hosts)
 				}
 			}
 		}
-		if ask == nil {
+		if status == nil {
 			continue
 		}
 		cctx, cancel := context.WithTimeout(ctx, certAskTimeout)
-		if sts, err := ask(cctx, server, names); err == nil {
+		if sts, err := status(cctx, server, names); err == nil {
 			for _, s := range sts {
 				st[s.Host] = s
 			}
@@ -1294,6 +1307,12 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 			if u, ok := ups[c.Domain]; ok {
 				c.NotAfter = u.NotAfter
 				c.StoredID, c.StoredName = u.CertID, u.CertName
+				if s, ok := st[c.Domain]; u.Site && ok && s.Present && s.Source == proxyspec.SourceUpload {
+					if t, err := time.Parse(time.RFC3339, s.NotAfter); err == nil {
+						c.NotAfter = t
+					}
+					c.Differs = s.SHA256 != "" && s.SHA256 != u.SHA256
+				}
 			}
 			continue
 		}
@@ -1387,11 +1406,15 @@ func (h *Housekeeping) SiteCertsTask(ctx context.Context) (string, error) {
 	return summary, nil
 }
 
-// serverCertNames are the automatic names with real certificates on each other server.
+// serverCertNames are the names with certificates that each other server holds: the automatic
+// ones with real certificates, and those whose key was made there (plan 0046 D).
 func (h *Housekeeping) serverCertNames(ctx context.Context) (map[string][]string, error) {
 	rows, err := h.DB.R.QueryContext(ctx, `SELECT p.server_name, d.name FROM domains d
 		JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id
-		WHERE COALESCE(p.server_name, '') <> '' AND d.cert_source = ? AND d.test_certs = 0 AND d.via <> 'tunnel' ORDER BY d.name`, domainstore.SourceACME)
+		WHERE COALESCE(p.server_name, '') <> '' AND d.via <> 'tunnel' AND ((d.cert_source = ? AND d.test_certs = 0)
+			OR (d.cert_source = 'upload' AND d.certificate_id IS NULL AND EXISTS(SELECT 1 FROM site_certificates c
+				WHERE c.domain_id = d.id AND c.server_name = p.server_name COLLATE NOCASE AND c.chain_pem IS NOT NULL)))
+		ORDER BY d.name`, domainstore.SourceACME)
 	if err != nil {
 		return nil, err
 	}

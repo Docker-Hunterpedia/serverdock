@@ -47,8 +47,13 @@ var heldRules = map[string]heldRef{
 	"domains.set_via":         heldDomain,
 	"domains.use_automatic":   heldDomain,
 	"domains.use_certificate": heldDomain,
+	// Plan 0046 D: they change which certificate the app's name is served with.
+	"certificates.site_request": heldDomain,
+	"certificates.site_install": heldDomain,
 
 	"services.promote": heldNone, // "from" and "to" are services
+
+	"services.confirm_restored": heldNone, // ends a restore's hold only; the resync still leaves a held app alone
 
 	// Previews (plan 0045): previews copy a project, so they are not set up on a held one.
 	// An event and a new hook secret change no service (settle asks before it copies).

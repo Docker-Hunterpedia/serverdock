@@ -455,6 +455,8 @@ func validInput(name string) string {
 		return `{"name":"wild","chain_pem":"x","key_pem":"y"}`
 	case "certificates.get", "certificates.delete":
 		return `{"name":"wild"}`
+	case "certificates.site_request", "certificates.site_install":
+		return `{"name":"app.example.org"}`
 	case "certificates.inspect":
 		return `{"chain_pem":"x"}`
 	case "domains.use_certificate":
@@ -469,6 +471,8 @@ func validInput(name string) string {
 		return `{"service":"p/x"}`
 	case "services.set_resources":
 		return `{"service":"p/x","no_new_privileges":false}`
+	case "services.confirm_restored":
+		return `{"services":["p/x"]}`
 	case "services.set_processes":
 		return `{"service":"p/x","replicas":2}`
 	case "services.set_command":

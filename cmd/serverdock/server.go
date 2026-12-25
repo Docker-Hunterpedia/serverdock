@@ -783,6 +783,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	var adoptRun *adopt.Runner     // made with the actions; the jobs run only after that
 	var alertEngine *alerts.Engine // made below; a job that ends and the people actions raise through it
+	// Plan 0046: one app is settled by the resync of the server it is on.
+	resyncApp := func(server string, service int64) {
+		if server == "" {
+			rec.ResyncService(service)
+		} else if ss := serverSync.Load(); ss != nil {
+			bg.Go(func() { ss.AfterJob(context.Background(), server, service) })
+		}
+	}
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		switch j.Kind {
 		case jobs.KindHousekeeping:
@@ -825,6 +833,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			}()
 			if j.Kind == jobs.KindAdoptReturn {
 				sendAdoptionAlerts(context.WithoutCancel(ctx), alertEngine, log)
+			}
+			// Plan 0046: a move's job ends for two apps.
+			moved, err := deploy.MoveAppsOfJob(context.Background(), st, j.ID)
+			if err != nil {
+				log.Warn("the apps of a finished move could not be read; the next resync settles them", "job", j.ID, "err", err.Error())
+			}
+			for _, a := range moved {
+				resyncApp(a.Server, a.Service)
 			}
 			svc := deploy.ServiceOfJob(j)
 			if runner == nil {
@@ -875,6 +891,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		return fmt.Errorf("resolving interrupted jobs: %w", err)
 	} else if n > 0 {
 		log.Warn("jobs interrupted by the last stop were settled", "jobs", n)
+	}
+	// Plan 0046: after a state restore, before anything can start an app.
+	if n, err := deploy.HoldRestored(ctx, st, time.Now()); err != nil {
+		return fmt.Errorf("holding the restored apps: %w", err)
+	} else if n > 0 {
+		log.Info("apps of the restored state wait until they are seen running or confirmed", "apps", n)
 	}
 	if n, err := deploy.SettleAutoUpdateMarkers(ctx, st, time.Now()); err != nil {
 		return fmt.Errorf("settling automatic updates: %w", err)
@@ -1009,7 +1031,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
 	builds.engine.Servers = resolver
 	previewKit := &deploy.PreviewKit{}
-	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{PreviewKit: previewKit, TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{ResyncApp: resyncApp, PreviewKit: previewKit, TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Images: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
@@ -1362,6 +1384,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	ops, err := localOps(docker, installID, cfg.Data, cfg.AppIPv6, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, dirs, guard, agentForwarder(forwarder), projectRange(pool), caCert, func(ctx context.Context) (bool, error) { return deploy.DatabaseAccessOpen(ctx, st.R) }, maint.noteIPv6, binds.Copyable, log)
 	if err != nil {
 		return err
+	}
+	if applier != nil {
+		// Plan 0046 D: a restored database may name certificates whose keys are not here
+		// (an archive holds none). They are not installed, and the pages must say so.
+		if err := domStore.DropMissingSiteCerts(ctx, proxy.HasSiteCert); err != nil {
+			log.Warn("the certificates made on this server could not be checked", "err", err)
+		}
 	}
 	asked, err := changes.New(ctx, st, reg, log, nil)
 	if err != nil {

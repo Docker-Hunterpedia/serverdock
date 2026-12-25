@@ -162,7 +162,8 @@ func (ss *ServerSync) dns01Names(ctx context.Context, server string) ([]string, 
 			out = append(out, n.Name)
 		}
 	}
-	return out, nil
+	arriving, err := ss.arrivingDNS01(ctx, server) // plan 0046 A
+	return append(out, arriving...), err
 }
 
 // DNS01Changed starts the question to server when it has a DNS-01 name and none runs, and

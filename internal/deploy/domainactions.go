@@ -67,6 +67,7 @@ type DomainOut struct {
 	// never runs one. The whole result is what domains.check returns.
 	DNS *DNSSummaryOut `json:"dns,omitempty"`
 	dnsDomainOut
+	SiteCertificate *SiteCertOut `json:"site_certificate,omitempty" doc:"the certificate of your own authority, made on the server of the app; present once a signing request was asked for"`
 }
 
 // DNSSummaryOut is the stored result of the last domains.check, in short.
@@ -395,7 +396,7 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 	if err != nil {
 		return nil, err
 	}
-	ups, err := d.DomainStore.Uploads(ctx)
+	ups, err := d.DomainStore.ShownUploads(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -490,6 +491,9 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			ErrAt: r.ErrAt(), RetryAfter: r.RetryAfter(), ObtainedAt: r.ObtainedAt(), Paused: r.AcmePaused, LEPaused: r.AcmeLEPaused,
 			PausedUntil: r.PausedUntilT(), KeyLost: r.CertKeyLost, PutRefused: r.CertPutRefused,
 			AppliedPaused: stat.Paused[r.Name], InApplied: stat.Applied[r.Name], ConfigFailed: stat.ConfigError != "", NoRoots: noRoots}
+		if o.SiteCertificate, err = d.siteCertOut(ctx, r.Name); err != nil {
+			return nil, err
+		}
 		if f.Upload {
 			o.Source = "upload"
 			if u, ok := ups[r.Name]; ok {
@@ -521,6 +525,16 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			o.Challenge = r.Challenge
 		}
 		s := domains.Derive(f)
+		// A certificate made on its server is not called installed while that server does not
+		// serve it (plan 0046 D).
+		siteState, siteProblem := "", ""
+		if f.Upload && r.CertificateID == 0 && o.SiteCertificate != nil && o.SiteCertificate.Installed {
+			siteState, siteProblem = d.siteCertProblem(ctx, server, stat.Uploaded[r.Name])
+		}
+		if siteState != "" {
+			o.SiteCertificate.State, o.SiteCertificate.Reason = siteState, siteProblem
+			s = domains.State{Kind: domains.StateNeedsAction, Code: "site_cert_" + siteState}
+		}
 		if r.RouteError != "" { // the proxy leaves the name out, whatever its certificate says
 			s = domains.State{Kind: domains.StateNeedsAction, Code: "route_error"}
 		}
@@ -545,6 +559,9 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		}
 		if r.RouteError != "" {
 			o.Message = &domains.Message{Code: s.Code, Heading: "▲ Left out of the proxy", Happened: r.RouteError}
+		}
+		if siteState != "" && r.RouteError == "" {
+			o.Message = &domains.Message{Code: s.Code, Heading: "▲ Certificate not in use", Happened: siteProblem}
 		}
 		if domains.IsWildcard(r.Name) {
 			if err := d.DomainStore.DB.R.QueryRowContext(ctx, `SELECT COUNT(*) FROM domains WHERE served_by_id = ?`, r.ID).Scan(&o.Serves); err != nil {
@@ -1047,12 +1064,27 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err := d.needDomains(); err != nil {
 				return DomainChangeOut{}, err
 			}
-			if err := d.refuseRemoteDomain(ctx, in.Name); err != nil {
+			// A domain on another server goes back only from a certificate made there (plan 0046 D);
+			// a stored one was never allowed for it.
+			server, err := d.serverOfDomain(ctx, in.Name)
+			if err != nil {
 				return DomainChangeOut{}, err
 			}
 			cur, err := d.DomainStore.Get(ctx, in.Name)
 			if err != nil {
 				return DomainChangeOut{}, mapDomainErr(err)
+			}
+			if server != "" {
+				if cur.CertSource != domainstore.SourceUpload {
+					return DomainChangeOut{}, d.refuseRemoteDomain(ctx, in.Name)
+				}
+				if d.Gate == nil {
+					return DomainChangeOut{}, actions.Conflict("domains of services on %s are not available here", agent.CleanText(server, 64))
+				}
+				if err := d.proxyGate(ctx, server); err != nil {
+					return DomainChangeOut{}, err
+				}
+				ctx = withDomainServer(ctx, server)
 			}
 			if cur.Kind != domainstore.KindApp || cur.CertSource != domainstore.SourceUpload {
 				return DomainChangeOut{}, actions.Conflict("this domain already uses an automatic certificate")
