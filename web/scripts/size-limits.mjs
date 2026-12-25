@@ -246,9 +246,9 @@ export const JS_TRACKS = {
 	appTemplates: 11_900,
 	// Plan 0047 A, the terminal's page: the page itself, the protocol and query handlers, its tab and the line in the update
 	// dialog, measured +9.2 KB (515.0 -> 524.2 KB, of it 1.2 KB for what the accessibility and security reviews asked for) against
-	// the plan's estimate of 4 KB, rounded up to 9,100 B. A lazily
+	// the plan's estimate of 4 KB, as 9,200 B. A lazily
 	// loaded route; xterm.js is not in it. Needs the footprint review.
-	terminalPage: 9_100
+	terminalPage: 9_200
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

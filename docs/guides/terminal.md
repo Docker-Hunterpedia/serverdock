@@ -49,6 +49,6 @@ configured to; ServerDock does not remove it.
 
 ## When it does not work
 
-- **The connection was lost** at once: a proxy in front of the panel must pass WebSocket
+- **The terminal could not be opened**: a proxy in front of the panel must pass WebSocket
   connections on.
 - **The container is not running**: deploy or restart the app first.

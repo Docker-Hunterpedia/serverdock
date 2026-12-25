@@ -118,14 +118,13 @@ func (h *handlers) execTTY(ctx context.Context, raw json.RawMessage, o *agent.Ou
 			}
 		}
 	})
+	// A cancelled op (the agent stops) ends the stream's read, and feedTTY then closes conn:
+	// the loop below does not wait for the program to print something.
 	read := make(chan struct{}) // the panel's frames have ended
 	go func() {
 		defer close(read)
 		feedTTY(ctx, in, conn, dropped, func(s agentops.TTYSize) { _ = h.TTY.ExecResize(ctx, execID, s.Cols, s.Rows) })
 	}()
-	// A cancelled op (the agent stops) must not wait for the program to print something.
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
 	buf := make([]byte, agentops.TTYMaxPayload)
 	for {
 		n, err := conn.Read(buf)
