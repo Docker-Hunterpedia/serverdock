@@ -51,7 +51,7 @@
 - Cost on the hub:
   - one indexed registry read per op (also every health-gate second of a remote deploy);
   - at most one queued row per disconnect;
-  - at most 300 KiB of heap per connected server (a test checks this).
+  - at most 300 KiB of heap per connected server (a test checks this; it counts the live heap and the stacks, not resident memory).
 
   No timer, goroutine or dependency is added.
 
