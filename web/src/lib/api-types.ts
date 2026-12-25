@@ -5197,6 +5197,8 @@ export interface components {
             adoptions: {
                 /** @description go_back, close */
                 actions: string[];
+                /** @description in attention: the file on the server with the commands that start the old app by hand */
+                by_hand_file?: string;
                 created_at: string;
                 finished_at?: string;
                 id: number;

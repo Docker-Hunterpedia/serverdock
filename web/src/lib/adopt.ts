@@ -10,7 +10,6 @@ export type StartInput = S['AdoptStartInput'];
 
 export const fieldWord = (field: string) => (field === 'healthcheck' ? 'health check' : field);
 export const COMMANDS_READABLE = 'Commands are stored readable: everybody who can read the app sees them, AI clients included. Move a password into a variable.';
-export const MANUAL_WAY_BACK = 'The commands that start the old app by hand are in adoptions/ in ServerDock’s data directory.';
 
 export function size(n: number | undefined | null): string {
 	if (n === undefined || n === null) return 'size not known';

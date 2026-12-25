@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,5 +82,27 @@ func TestAdoptRefusesAClockFileInsideAMount(t *testing.T) {
 	c := read(t, d, 'a')[0]
 	if len(c.Mounts) != 1 || !strings.Contains(c.Mounts[0].Refused, "clock file") {
 		t.Fatalf("%+v", c.Mounts)
+	}
+}
+
+// Many empty files fill the inodes without a byte to count: the disk is looked at by entries
+// too, and the copy stops there.
+func TestAdoptCopyLooksAtTheDiskAmongEmptyFiles(t *testing.T) {
+	var in bytes.Buffer
+	w := tar.NewWriter(&in)
+	_ = w.WriteHeader(&tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0o755})
+	for i := range 3 * adoptEntryStep {
+		_ = w.WriteHeader(&tar.Header{Name: fmt.Sprintf("./f%d", i), Typeflag: tar.TypeReg, Mode: 0o644})
+	}
+	_ = w.Close()
+	asked := 0
+	err := filterTar(&in, io.Discard, nil, func() error {
+		if asked++; asked == 2 {
+			return opErr(agent.CodeDiskFull, "not enough free inodes")
+		}
+		return nil
+	})
+	if asked != 2 || !IsCode(err, agent.CodeDiskFull) {
+		t.Fatalf("asked %d times, %v", asked, err)
 	}
 }

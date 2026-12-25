@@ -28,7 +28,9 @@ const (
 	adoptStopWait = 30 * time.Second
 	// adoptDiskStep is how much is copied between two looks at the free space.
 	adoptDiskStep = 64 << 20
-	adoptMaxGrace = 300
+	// Entries without much content fill a disk and its inodes too.
+	adoptEntryStep = 4096
+	adoptMaxGrace  = 300
 )
 
 // AdoptPolicyArgs sets one container's restart policy.
@@ -285,7 +287,7 @@ func nestedMounts(mounts []inspectMount, target string) []string {
 // filterTar writes the archive of a mount to w again, without what the nested mounts hold:
 // their mount points stay, empty. A cut stream is an error, never an end. Device nodes, names
 // that leave the mount and hard links out of the copy are refused. free is asked every
-// adoptDiskStep bytes.
+// adoptDiskStep bytes and every adoptEntryStep entries.
 func filterTar(r io.Reader, w io.Writer, nested []string, free func() error) error {
 	vt := NewVolumeTar(r, TarOptions{})
 	tw := tar.NewWriter(w)
@@ -296,7 +298,7 @@ func filterTar(r io.Reader, w io.Writer, nested []string, free func() error) err
 		}
 		return at, inside
 	}
-	written := int64(0)
+	written, entries := int64(0), 0
 	for {
 		hdr, err := vt.Next()
 		if errors.Is(err, io.EOF) {
@@ -321,6 +323,11 @@ func filterTar(r io.Reader, w io.Writer, nested []string, free func() error) err
 		}
 		if err := tw.WriteHeader(&out); err != nil {
 			return err
+		}
+		if entries++; entries%adoptEntryStep == 0 {
+			if err := free(); err != nil {
+				return err
+			}
 		}
 		if out.Typeflag != tar.TypeReg {
 			continue

@@ -240,8 +240,8 @@ export const JS_TRACKS = {
 	// check that has no answer yet, on three pages): measured +0.7 KB (514.0 -> 514.7 KB).
 	appTemplates: 11_900,
 	// Plan 0044 D6 (adopting running containers: finding them, the dry run with its questions, the progress page): measured
-	// +9.8 KB (515.0 -> 524.8 KB), and 0.4 KB for what the review asked (525.2 KB). Two route chunks, opened rarely; the first load grows by 0.1 KB.
-	adoptScreens: 10_200
+	// +9.8 KB (515.0 -> 524.8 KB), and 0.4 KB for what the review asked (525.2 KB), and 0.9 KB for the accessibility review (526.1 KB). Two route chunks, opened rarely; the first load grows by 0.1 KB.
+	adoptScreens: 11_100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

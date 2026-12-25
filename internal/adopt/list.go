@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -44,6 +45,9 @@ type Listed struct {
 	CreatedAt  string `json:"created_at"`
 	StoppedAt  string `json:"stopped_at,omitempty" doc:"when the first old container was stopped; going back returns to the data of this moment"`
 	FinishedAt string `json:"finished_at,omitempty"`
+
+	// ByHandFile is where the commands that start the old app without ServerDock are kept.
+	ByHandFile string `json:"by_hand_file,omitempty" doc:"in attention: the file on the server with the commands that start the old app by hand"`
 
 	Services []ListedService `json:"services"`
 	// Actions are what a signed-in admin can do with it now.
@@ -101,6 +105,11 @@ func list(ctx context.Context, d Deps, in ListIn) (ListOut, error) {
 		}
 		if a.Stage, err = stage(ctx, d.DB.R, a); err != nil {
 			return out, err
+		}
+		if a.State == jobs.AdoptionAttention {
+			if a.ByHandFile, err = filepath.Abs(byHandPath(d.Data, a.ID)); err != nil {
+				return out, err
+			}
 		}
 		switch a.State {
 		case jobs.AdoptionQueued, jobs.AdoptionCreating, jobs.AdoptionStopping, jobs.AdoptionCopying, jobs.AdoptionStarting:
