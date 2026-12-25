@@ -55,6 +55,8 @@ type deletePayload struct {
 	// The step of a preview's job (jobs.PreviewStep; the strict decoder reads no embedded struct).
 	Preview int64  `json:"preview,omitempty"`
 	Commit  string `json:"commit,omitempty"`
+	// Move is the failed move of a system clean-up (jobs.CheckMoveCleanup).
+	Move int64 `json:"move,omitempty"`
 }
 
 // ConfirmAgainMessage is why a delete job fails when its fresh-2FA window passed
@@ -320,6 +322,11 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 	// anything of the service is touched (plan 0045).
 	if step, ok := ctx.Value(previewDeleteKey{}).(jobs.PreviewStep); ok {
 		if err := jobs.CheckPreviewStep(ctx, r.cfg.DB.R, jobs.KindServiceDelete, p.Service, step); err != nil {
+			return out, err
+		}
+	}
+	if move, ok := ctx.Value(cleanupKey{}).(int64); ok {
+		if err := jobs.CheckMoveCleanup(ctx, r.cfg.DB.R, p.Service, move); err != nil {
 			return out, err
 		}
 	}
@@ -746,18 +753,37 @@ func (r *Runner) deleteVolumes(ctx context.Context, service int64, remove bool) 
 	}
 	defer rows.Close()
 	var names []string
+	var shorts []string
 	for rows.Next() {
 		var short, part string
 		if err := rows.Scan(&short, &part); err != nil {
 			return nil, errors.New("the service's volumes could not be read")
 		}
 		names = append(names, volumeName(r.cfg.Instance, service, short, part))
+		shorts = append(shorts, short)
 	}
 	if rows.Err() != nil || rows.Close() != nil {
 		return nil, errors.New("the service's volumes could not be read")
 	}
-	cancel()
 	var notes []string
+	// What a failed move left behind gives up only the volumes that move made (plan 0046):
+	// one of the same name that was there before is another app's data.
+	made, left, err := madeByMove(qctx, r.cfg.DB.R, service)
+	if err != nil {
+		return nil, errors.New("the service's volumes could not be read")
+	}
+	if left {
+		var own []string
+		for i, name := range names {
+			if made[shorts[i]] {
+				own = append(own, name)
+			} else {
+				notes = append(notes, "volume "+name+" not touched: the move did not make it")
+			}
+		}
+		names = own
+	}
+	cancel()
 	for _, name := range names {
 		if !remove {
 			notes = append(notes, "volume "+name+" kept: delete_volumes off")
@@ -1043,4 +1069,28 @@ func (r *Runner) stopAndRemove(step func(time.Duration) (context.Context, contex
 		return "removed", err
 	}
 	return "", nil
+}
+
+// madeByMove says whether service is the new app a failed move left behind (not one that a
+// restore ended: that one is a person's to judge), and if so which of its volumes the move
+// made.
+func madeByMove(ctx context.Context, db *sql.DB, service int64) (made map[string]bool, left bool, err error) {
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves WHERE mode = 'move' AND to_service_id = ? AND state = 'failed'
+		AND reason_code IS NOT 'restored')`, service).Scan(&left); err != nil || !left {
+		return nil, left, err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT volume FROM spare_volumes WHERE service_id = ? AND reason = 'move' AND state = 'ready'`, service)
+	if err != nil {
+		return nil, true, err
+	}
+	defer rows.Close()
+	made = map[string]bool{}
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, true, err
+		}
+		made[v] = true
+	}
+	return made, true, rows.Err()
 }
