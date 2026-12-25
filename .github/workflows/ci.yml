@@ -768,7 +768,7 @@ jobs:
         run: |
           set -euo pipefail
           docker pull -q alpine
-          sudo chmod 1777 /srv # the tests make the old app's folders there, as this user
+          sudo chown "$(id -un)" /srv # the tests make the old app's folders there; ServerDock refuses one that every user can write to
           go test -tags integration -count=1 -timeout 30m -v -run '^TestIntegrationAdopt(EndToEnd|AfterAStateRestore|KeepsTheOnlyCopy)$' ./cmd/serverdock 2>&1 | grep -v '^ *{' | tee adopt-e2e.log
           .github/scripts/pass-check.sh adopt-e2e.log TestIntegrationAdoptEndToEnd TestIntegrationAdoptAfterAStateRestore TestIntegrationAdoptKeepsTheOnlyCopy
 
@@ -840,7 +840,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
-          sudo chmod 1777 /srv # the tests make the old app's folders there, as this user
+          sudo chown "$(id -un)" /srv # the tests make the old app's folders there; ServerDock refuses one that every user can write to
           go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationAdopt' ./internal/adopt 2>&1 | grep -v '^{' | tee adopt.log
           .github/scripts/pass-check.sh adopt.log TestIntegrationAdoptPlan TestIntegrationAdoptRead TestIntegrationAdoptRunAndKills
       - name: app network isolation over IPv6, checked to have run (plan 0043)
