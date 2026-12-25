@@ -214,7 +214,8 @@ type loader struct {
 	spent int
 	// openNames: a variable's name of the service being read is not known. openNetworks:
 	// which networks some service joins is not known.
-	openNames, openNetworks bool
+	openNames    bool
+	openNetworks map[string]bool
 	// pasted are the request's env_files, refFiles those the stack names.
 	pasted   map[string][]Var
 	refFiles map[string]*EnvFileRef
@@ -483,18 +484,17 @@ func (l *loader) topVolumes(n *yaml.Node) {
 		if !ok {
 			continue
 		}
-		used, found := -1, -1
+		used, found, last := -1, -1, ""
 		for _, q := range vps {
 			if used >= 0 {
+				l.unchecked(last, used)
 				l.forgive(used, found)
 			}
+			last = path + "." + q[0].Value
 			used, found = len(l.ip.missing), len(l.problems)
 			switch q[0].Value {
 			case "external":
 				s, ok := l.plain(path+".external", q[1])
-				if l.unchecked(path+".external", used) {
-					continue
-				}
 				if ok && s == "false" {
 					l.note(path+".external", "not external is what a volume is without it")
 					continue
@@ -513,6 +513,7 @@ func (l *loader) topVolumes(n *yaml.Node) {
 			}
 		}
 		if used >= 0 {
+			l.unchecked(last, used)
 			l.forgive(used, found)
 		}
 	}
@@ -540,19 +541,18 @@ func (l *loader) topNetworks(n *yaml.Node) {
 		ok := true
 		if v.Kind == yaml.MappingNode && len(v.Content) > 0 {
 			vps, _ := l.pairs(path, v)
-			used, found := -1, -1
+			used, found, last := -1, -1, ""
 			for _, q := range vps {
 				if used >= 0 {
+					l.unchecked(last, used)
 					l.forgive(used, found)
 				}
+				last = path + "." + q[0].Value
 				used, found = len(l.ip.missing), len(l.problems)
 				key := path + "." + q[0].Value
 				switch q[0].Value {
 				case "external":
 					s, plain := l.plain(key, q[1])
-					if l.unchecked(key, used) {
-						continue
-					}
 					if plain && s == "false" {
 						l.note(key, "not external is what a network is without it")
 						continue
@@ -570,6 +570,7 @@ func (l *loader) topNetworks(n *yaml.Node) {
 				ok = false
 			}
 			if used >= 0 {
+				l.unchecked(last, used)
 				l.forgive(used, found)
 			}
 		}
@@ -587,10 +588,11 @@ func (l *loader) topNetworks(n *yaml.Node) {
 func (l *loader) judgeNetworks(services []string) {
 	own := slices.Sorted(maps.Keys(l.networks))
 	declared := true
-	if l.openNetworks {
-		return
-	}
+	// A service whose networks a variable went into is left out; the others are still held.
 	for _, s := range services {
+		if l.openNetworks[s] {
+			continue
+		}
 		for _, name := range l.joined[s] {
 			if _, ok := l.networks[name]; !ok && name != "default" {
 				l.bad("services."+s+".networks", "the network %s is not declared under the top-level networks", clip(name, 40))
@@ -598,7 +600,7 @@ func (l *loader) judgeNetworks(services []string) {
 			}
 		}
 	}
-	if !declared || len(own) == 0 {
+	if !declared || len(own) == 0 || len(l.openNetworks) > 0 {
 		return
 	}
 	one := len(own) == 1

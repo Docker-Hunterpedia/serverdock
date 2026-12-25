@@ -276,3 +276,35 @@ func TestReviewSaysWhatItDidNotCheck(t *testing.T) {
 		t.Errorf("%q, want %q", v.NotChecked, want)
 	}
 }
+
+// Keys of which nothing is compared are said to be unchecked, and a variable under one
+// service's networks does not switch off the check of the others.
+func TestReviewSaysUncheckedKeysAndStillChecksNetworks(t *testing.T) {
+	g := newRig(t)
+	g.appliedShop()
+	v, refused := g.review("services:\n  web:\n    image: nginx:1\n    networks: [\"${N}\"]\n    restart: ${R}\n    volumes: [\"data:/data\"]\nvolumes:\n  data: {driver: \"${D}\"}\n")
+	if refused != nil {
+		t.Fatal(refused)
+	}
+	for _, p := range []string{"volumes.data.driver", "services.web.networks", "services.web.restart"} {
+		if !slices.Contains(v.NotChecked, place(p)) {
+			t.Errorf("%s not in %q", p, v.NotChecked)
+		}
+	}
+	_, refused = g.review("services:\n  web:\n    image: nginx:1\n    networks: [\"${N}\"]\n  db:\n    image: nginx:1\n    networks: [nope]\n")
+	if !slices.Contains(refused, place("services.db.networks")) {
+		t.Errorf("refused %q", refused)
+	}
+}
+
+// The order of the deploys is kept with what was applied.
+func TestReviewKeepsDependsOnOfTheAppliedFile(t *testing.T) {
+	g := newRig(t)
+	const file = "services:\n  web:\n    image: nginx:1\n    depends_on: [db]\n  db:\n    image: nginx:1\n"
+	if _, err := g.call(admin(), "compose.deploy", map[string]any{"project": "shop", "file": file}); err != nil {
+		t.Fatal(err)
+	}
+	if v, refused := g.review(file); refused != nil || len(v.Services) != 0 {
+		t.Errorf("the applied file: %+v %v", v, refused)
+	}
+}

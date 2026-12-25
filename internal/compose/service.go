@@ -216,6 +216,10 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 			l.keepWritten(key, v, keySettings[key]...)
 		}
 		if key != "environment" { // it forgives entry by entry
+			// A key that nothing is compared of: what was not held against it is said.
+			if len(keySettings[key]) == 0 && key != "healthcheck" {
+				l.unchecked(path, used)
+			}
 			l.forgive(used, found)
 		}
 		if l.review && len(l.ip.missing) > used {
@@ -223,7 +227,10 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 			case "depends_on": // which services they are is not known
 				svc.DependsOn = nil
 			case "networks":
-				l.openNetworks = true
+				if l.openNetworks == nil {
+					l.openNetworks = map[string]bool{}
+				}
+				l.openNetworks[name] = true
 			}
 		}
 	}
