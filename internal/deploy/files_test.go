@@ -380,6 +380,32 @@ func TestStopFirstWritesFilesBeforeTheStop(t *testing.T) {
 	}
 }
 
+// The new container exists before the stop when the app has config files. Docker answers neither
+// the stop nor the removal: the previous version may well run on, so nothing says it is down.
+func TestStopFirstWithoutAnAnswerToTheStopDoesNotSayTheAppIsDown(t *testing.T) {
+	c := newCfgRig(t)
+	c.runner.cfg.Secrets = (&Secrets{DB: c.st, Box: c.box}).For
+	old := c.live(c.svc, 1, "10.250.0.2")
+	mustExec(t, c.st, `UPDATE services SET strategy = 'stop_first' WHERE id = ?`, c.svc)
+	c.mustSetFiles(0, plain("/etc/app.conf", plainFile))
+	c.ops.mu.Lock()
+	c.ops.stopErrFn = func(string) error { return opErr(agent.CodeTimeout, "timed out") }
+	c.ops.removeErr = opErr(agent.CodeTimeout, "timed out")
+	c.ops.mu.Unlock()
+	out := c.deployVia(rigWrite)
+	c.sched.OpenGate()
+	c.wait(out.Job)
+	var attention string
+	c.st.R.QueryRow(`SELECT COALESCE(needs_attention, '') FROM services WHERE id = ?`, c.svc).Scan(&attention)
+	r := c.row(c.deployID(out.Job))
+	if r.code != CodeStopFailed || r.appSafe != AppSafeUnknown || attention != AttentionVersionsKept || strings.Contains(r.reason, "is stopped") || !strings.Contains(r.reason, "could not confirm") {
+		t.Errorf("code %q app_safe %q attention %q: %s", r.code, r.appSafe, attention, r.reason)
+	}
+	if !c.containerOf(old).running || c.ops.count("start") != 0 {
+		t.Errorf("the previous version was touched: %v", c.ops.names())
+	}
+}
+
 func TestRunTimeRefusesLostGoneForeignAndUnreadableFiles(t *testing.T) {
 	for name, tc := range map[string]struct {
 		prep func(c *cfgRig) int64

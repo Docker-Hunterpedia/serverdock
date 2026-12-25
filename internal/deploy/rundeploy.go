@@ -203,6 +203,7 @@ type run struct {
 	stopFirst    bool // the snapshot's strategy is stop_first (stopfirst.go)
 	gap          bool // the maintenance override was set (stop-first): finish takes the page down again
 	stopSent     bool // a stop of the previous container was sent: finish starts it again on any failure (stopfirst.go)
+	oldDown      bool // every stop of the previous version was confirmed (stopfirst.go)
 	old          *oldVersion
 	switched     bool // the switch was started: the routes may point at the candidate
 	reverted     bool // the routes were put back (revert ran)

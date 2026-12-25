@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
@@ -80,7 +81,13 @@ type ProjectNetsConfig struct {
 }
 
 // ProjectNets owns the per-project networks.
-type ProjectNets struct{ cfg ProjectNetsConfig }
+type ProjectNets struct {
+	cfg ProjectNetsConfig
+	// ensuring lets one Ensure at a time look at Docker's networks and the host's ranges and
+	// create the network. Without it a deploy can list the networks, another service of the same
+	// project create the network, and the first take the new bridge for somebody else's.
+	ensuring sync.Mutex
+}
 
 // NewProjectNets returns a ProjectNets; it panics on a missing dependency (a wiring bug).
 func NewProjectNets(cfg ProjectNetsConfig) *ProjectNets {
@@ -125,6 +132,8 @@ func (p *ProjectNets) Ensure(ctx context.Context, project int64) (netip.Prefix, 
 	if p.cfg.Remote {
 		return p.ensureRemote(ctx, project)
 	}
+	p.ensuring.Lock()
+	defer p.ensuring.Unlock()
 	subnet, err := p.subnetOf(ctx, project)
 	if err != nil {
 		return netip.Prefix{}, err

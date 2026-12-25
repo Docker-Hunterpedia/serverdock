@@ -14,11 +14,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 func nilDial(bool) stream.DialFunc { return nil }
@@ -569,5 +572,46 @@ func TestOpSecretsCoverTheDecodedAuthAndExpandedCommands(t *testing.T) {
 	got = strings.Join(opSecrets(agent.OpContainerCreate, create), "|")
 	if !strings.Contains(got, "--key=s3cr3t-value") || strings.Contains(got, "--port=80") || strings.Contains(got, "|serve") {
 		t.Errorf("secrets %q", got)
+	}
+}
+
+// Two new projects are deployed at the same moment: this server picks each its own range.
+func TestRemoteSubnetPickOfTwoProjectsAtOnce(t *testing.T) {
+	r := remoteRig(t)
+	var first atomic.Bool
+	read, other := make(chan struct{}), make(chan struct{})
+	r.fd.extra = http.NewServeMux()
+	r.fd.extra.HandleFunc("GET /networks", func(w http.ResponseWriter, _ *http.Request) {
+		out := []map[string]any{}
+		r.fd.mu.Lock()
+		for _, n := range r.fd.pnets {
+			out = append(out, map[string]any{"Id": n.ID, "Name": n.Name, "IPAM": map[string]any{"Config": []map[string]string{{"Subnet": n.Subnet}}}})
+		}
+		r.fd.mu.Unlock()
+		if first.CompareAndSwap(false, true) { // held back until the other project has its network, or cannot get it
+			close(read)
+			select {
+			case <-other:
+			case <-time.After(300 * time.Millisecond):
+			}
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
+	ensure := func(project int64) string {
+		raw, err := r.rawCall(agent.OpProjectNetworkEnsure, ProjectNetworkArgs{Name: policy.ProjectNetworkName(testInstance, project), Project: project})
+		if err != nil {
+			t.Errorf("project %d: %v", project, err)
+		}
+		var got ProjectNetworkResult
+		_ = json.Unmarshal(raw, &got)
+		return got.Subnet
+	}
+	slow := make(chan string, 1)
+	go func() { slow <- ensure(12) }()
+	<-read
+	fast := make(chan string, 1)
+	go func() { fast <- ensure(13); close(other) }()
+	if a, b := <-slow, <-fast; a == b {
+		t.Errorf("both projects got %s", a)
 	}
 }

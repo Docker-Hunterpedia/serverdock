@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -870,5 +871,87 @@ func TestProjectRangeTakenBeforeItsNetworkExistedIsChosenAgain(t *testing.T) {
 	}
 	if subnetOfProject(t, st, id2) != "10.250.0.0/25" {
 		t.Error("a range with a network was cleared")
+	}
+}
+
+// racingDocker is Docker and the host for two deploys of one new project: the first list of the
+// networks is answered only after the other deploy is through (or cannot get through).
+type racingDocker struct {
+	mu    sync.Mutex
+	nets  []dockerapi.NetworkSubnet
+	first bool
+	read  chan struct{} // the first list was read, and is held back
+	other chan struct{} // the other deploy is through
+}
+
+func (d *racingDocker) NetworkSubnets(context.Context) ([]dockerapi.NetworkSubnet, error) {
+	d.mu.Lock()
+	out, first := slices.Clone(d.nets), d.first
+	d.first = false
+	d.mu.Unlock()
+	if first {
+		close(d.read)
+		select {
+		case <-d.other:
+		case <-time.After(300 * time.Millisecond): // it waits for this one
+		}
+	}
+	return out, nil
+}
+
+func (d *racingDocker) host(except string) (out []Used, _ error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, n := range d.nets {
+		if br := "br-" + n.ID[:12]; br != except {
+			out = append(out, Used{What: "the interface " + br, Prefix: n.Subnets[0]})
+		}
+	}
+	return out, nil
+}
+
+func (d *racingDocker) ProjectNetworkEnsure(_ context.Context, name, subnet string, _ int64) (agentops.ProjectNetworkResult, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, n := range d.nets {
+		if n.Name == name && n.Subnets[0].String() != subnet {
+			return agentops.ProjectNetworkResult{}, opErr(agent.CodeConflict, "the network exists with another subnet")
+		} else if n.Name == name {
+			return agentops.ProjectNetworkResult{ID: n.ID, Subnet: subnet}, nil
+		}
+	}
+	d.nets = append(d.nets, net1(name, "0123456789abcdef", subnet))
+	return agentops.ProjectNetworkResult{ID: "0123456789abcdef", Subnet: subnet}, nil
+}
+
+func (d *racingDocker) NetworkRemove(context.Context, string) error { return nil }
+
+// Two services of a new project are deployed at the same moment: the network the other deploy
+// made in between is the project's own, not something that took its range.
+func TestTwoFirstDeploysOfAProjectAgreeOnItsNetwork(t *testing.T) {
+	st := openStore(t)
+	project := addProject(t, st, "shop")
+	d := &racingDocker{first: true, read: make(chan struct{}), other: make(chan struct{})}
+	mustExec(t, st, `UPDATE projects SET subnet = '10.250.0.0/25' WHERE id = ?`, project)
+	pn := NewProjectNets(ProjectNetsConfig{DB: st, Instance: instance, Ops: d, Docker: d, Host: d.host})
+	type res struct {
+		p   netip.Prefix
+		err error
+	}
+	slow, fast := make(chan res, 1), make(chan res, 1)
+	go func() { p, err := pn.Ensure(context.Background(), project); slow <- res{p, err} }()
+	<-d.read
+	go func() {
+		p, err := pn.Ensure(context.Background(), project)
+		close(d.other)
+		fast <- res{p, err}
+	}()
+	for _, r := range []res{<-slow, <-fast} {
+		if r.err != nil || r.p.String() != "10.250.0.0/25" {
+			t.Errorf("the project's network: %v, %v", r.p, r.err)
+		}
+	}
+	if s := subnetOfProject(t, st, project); s != "10.250.0.0/25" {
+		t.Errorf("the recorded range is now %s", s)
 	}
 }
