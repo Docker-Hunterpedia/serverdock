@@ -70,6 +70,7 @@
 		}
 		busy = true;
 		actionError = '';
+		status = '';
 		why = `to confirm this for ${project}`;
 		try {
 			await withStepUp(() => runAction(action, { project, ...extra }, undefined, project));

@@ -81,7 +81,7 @@
 		leave: Object.keys(leave).filter((id) => leave[id]),
 		project: project.trim(),
 		names: Object.entries(names).filter(([, n]) => n.trim()).map(([container, name]) => ({ container, name: name.trim() })),
-		limit_min: Number(limit) || 30
+		limit_min: Number(limit)
 	});
 	const stale = $derived(plan !== undefined && plannedFor !== JSON.stringify({ ...planInput(), project: project.trim() || plan.project }));
 
