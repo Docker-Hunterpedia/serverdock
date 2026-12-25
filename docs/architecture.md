@@ -98,6 +98,19 @@ Plan 0007 and [ADR 0021](decisions/0021-builds.md). A **build job** (`jobs` kind
 2. The build job starts the on-demand rootless BuildKit container if it is not running (pinned by digest, memory and CPU caps with no swap, 1024 PIDs, its own bridge network with inter-container traffic off, a GC-capped cache volume, never `--privileged`, never the `security.insecure` or `network.host` entitlements).
 3. **Pre-check (rule 10):** the repository host is resolved inside the BuildKit container (`getent ahosts`) and every answer must be public and not this host's or a local network's. BuildKit resolves the name again when it fetches: the remaining rebinding gap is documented in ADR 0021.
 4. `buildctl` runs through Docker exec with a fixed argv (no shell; every user value is the right-hand side of a fixed `key=` option). BuildKit fetches git itself; a token travels only in the exec environment as the `GIT_AUTH_HEADER.<host>` secret. The image tar on buildctl's stdout is piped straight into `POST /images/load` (its own deadline). The output is redacted and capped at 256 KiB, live in memory while the build runs and stored for the newest 10 builds.
+
+   The tar is checked while it passes: only BuildKit's layout and the build's own name, and nothing named that the tar does not carry, because Docker would fill it from its store, which holds every app's images. So every blob is hashed and every layer unpacked and compared with the ID the image's config claims for it. A load counts only when Docker answers with the lines of a good load. A zstd window over 8 MiB is refused.
+
+   **What the check costs** (2026-12-25, one core of a shared 4-core machine, not the 1 GB bench VM; CPU time against copying alone, which is under 0.1 s; `SD_MEASURE=1 go test -run TestMeasureArchiveCheck -v ./internal/build`):
+
+   | Layer, before compression | CPU time | Memory while it runs |
+   |---|---|---|
+   | 150 MB of programs, gzip | 1.2 s | 4 MiB |
+   | 500 MB of programs, gzip | 3.1 s | 4 MiB |
+   | 500 MB of random data, gzip | 0.8 s | under 1 MiB |
+   | 150 MB of programs, zstd | 0.4 s | 11 MiB |
+
+   It runs while `buildctl` writes, so this time counts against the build's time limit. The memory is what the test process grew by; the server holds nothing else for the check.
 5. The image is tagged `serverdock.invalid/s<service>:b<build>` (a name that can never be pulled) and a deploy is queued with `image_id` pinned; the deploy's pull stage finds it present. GitHub builds send commit statuses: pending at queue and build, success or failure when the deploy ends.
 
 ## Deploy flow for image sources (as built, M3a)
