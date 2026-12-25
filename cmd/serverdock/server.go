@@ -1012,7 +1012,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) },
 		Runner:      func() *deploy.Runner { return runner }, Locks: func() *deploy.ServiceLocks { return trackLocks },
 		VolumeAlert: alertEngine.VolumeCopyFinished,
-		Auth:        authStore, Hub: h, Terminals: terminals, Alerts: alertEngine, Outbound: notifyPolicy(st, docker),
+		Auth:        authStore, Hub: h, Terminals: terminals, Alerts: alertEngine, PanelHosts: cfg.PanelHosts, Outbound: notifyPolicy(st, docker),
 		LiveLogs: func() *deploy.LiveLogs { return liveLogs }})
 	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
 	createEnv := deploy.RegisterServiceActions(reg, deploy.ServiceDeps{TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,

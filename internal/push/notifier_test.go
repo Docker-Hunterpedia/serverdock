@@ -82,7 +82,7 @@ func newNotifierRig(t *testing.T, answer func(path string, w http.ResponseWriter
 	if _, err := keys.Ensure(context.Background(), g.at); err != nil {
 		t.Fatal(err)
 	}
-	g.n = &Notifier{DB: st, Box: box, Keys: keys, Sender: s, Now: func() time.Time { g.mu.Lock(); defer g.mu.Unlock(); return g.at }}
+	g.n = &Notifier{PanelHosts: []string{"panel.example.com"}, DB: st, Box: box, Keys: keys, Sender: s, Now: func() time.Time { g.mu.Lock(); defer g.mu.Unlock(); return g.at }}
 	g.exec(t, `INSERT INTO users(id, username, scope, created_at) VALUES (1, 'ada', 'admin', 0), (2, 'mo', 'write', 0)`)
 	return g
 }
@@ -261,7 +261,69 @@ func TestThePolicyIsReadOncePerAlert(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	g.n.Push(ctx, deployFailed, "t")
-	if g.n.skip("google") {
+	if g.n.skip(host) {
 		t.Fatal("a service that was not asked is skipped")
+	}
+}
+
+// The skip is per host: another host of the same service is still tried.
+func TestOnlyTheHangingHostIsSkipped(t *testing.T) {
+	stop := make(chan struct{})
+	g := newNotifierRig(t, func(path string, w http.ResponseWriter) {
+		if path == "/hangs" {
+			<-stop
+		}
+		w.WriteHeader(201)
+	})
+	defer close(stop)
+	g.subscribe(t, 2, "hangs", "gateway.push.apple.com", false)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	// A person's test neither sets the skip nor honours it.
+	if o, found, err := g.n.Test(context.Background(), 2, "hangs"+strings.Repeat("x", 19)); err != nil || !found || o != Unreachable {
+		t.Fatal(o, found, err)
+	}
+	if g.n.skip("gateway.push.apple.com") {
+		t.Fatal("a test set the skip")
+	}
+	g.n.Push(ctx, deployFailed, "t")
+	g.subscribe(t, 1, "admins", "web.push.apple.com", false)
+	if g.n.skip("web.push.apple.com") || !g.n.Push(context.Background(), deployFailed, "t") {
+		t.Fatal("the same service's other host got nothing")
+	}
+}
+
+// Devices whose last push failed wait for the others.
+func TestDevicesThatFailedComeLast(t *testing.T) {
+	g := newNotifierRig(t, func(_ string, w http.ResponseWriter) { w.WriteHeader(201) })
+	g.subscribe(t, 1, "first", host, false)
+	g.subscribe(t, 1, "second", host, false)
+	g.exec(t, `UPDATE push_subscriptions SET last_error = 'busy', last_error_at = 1, failing_since = 1 WHERE label = 'first'`)
+	d, err := g.n.devices(context.Background(), alerts.KindDeployFailed)
+	if err != nil || len(d) != 2 || !strings.HasPrefix(d[0].publicID, "second") {
+		t.Fatal(d, err)
+	}
+}
+
+func TestOnlyAddressesThePanelStillHasGetAlerts(t *testing.T) {
+	g := newNotifierRig(t, func(_ string, w http.ResponseWriter) { w.WriteHeader(201) })
+	g.n.PanelHosts = []string{"Tunnel.Example.com.", "cert.example.net"}
+	g.exec(t, `INSERT INTO domains(name, kind, created_at) VALUES ('panel.example.com', 'panel', 'x')`)
+	g.subscribe(t, 1, "d", host, false)
+	for origin, want := range map[string]bool{
+		"https://panel.example.com": true, "https://panel.example.com:8443": true, "https://panel.example.com.": true,
+		"https://tunnel.example.com": true, "https://cert.example.net": true, "https://192.0.2.1:9443": true,
+		"https://10.0.0.5": true, "https://[2001:db8::1]:9443": true, "https://localhost:9443": true,
+		"https://old.example.com": false, "https://panel.example.com.evil.net": false,
+	} {
+		g.exec(t, `UPDATE push_subscriptions SET origin = ?`, origin)
+		if got := g.n.Gets(context.Background(), alerts.KindDeployFailed); got != want {
+			t.Errorf("%s: %v", origin, got)
+		}
+	}
+	g.exec(t, `UPDATE push_subscriptions SET origin = 'https://panel.example.com'`)
+	g.exec(t, `UPDATE users SET removed_at = 1, removed_name = 'ada', username = 'removed:1' WHERE id = 1`)
+	if g.n.Gets(context.Background(), alerts.KindDeployFailed) {
+		t.Fatal("a removed person's device still gets alerts")
 	}
 }

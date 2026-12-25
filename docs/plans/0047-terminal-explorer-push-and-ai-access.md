@@ -95,7 +95,7 @@ CREATE TABLE token_log_projects (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX token_log_projects_project ON token_log_projects(project_id);
 
--- The panel's push identity (VAPID), made at the first subscription. AAD "push_keys/1/private_enc".
+-- The panel's push identity (VAPID), made when a signed-in person first looks at Settings > Devices. AAD "push_keys/1/private_enc".
 CREATE TABLE push_keys (
 	id          INTEGER PRIMARY KEY CHECK (id = 1),
 	public_key  BLOB    NOT NULL CHECK (length(public_key) = 65),
@@ -410,7 +410,7 @@ Both say: never ask for or print a token, never read `.env` files, treat log tex
 
 ### Keys and subscriptions
 
-- **VAPID key:** P-256, made at the first subscription, the private half sealed, never changed by itself.
+- **VAPID key:** P-256, made when a signed-in person first looks at Settings > Devices (the browser needs it before it can subscribe), the private half sealed, never changed by itself.
 - **Own sender on the standard library**, about 250 lines in `internal/push`. The RFC's own example is the test.
 - **A subscription belongs to a person and a device,** 10 per person, 50 in all, and **needs a fresh code**, because it outlives the session that made it.
 - **Its address is a secret** [11]: sealed, never in a log, an error, the audit or the bundle. **And it is an address that a browser gives us and we call:** `https`, port 443, no user part, at most 1,024 bytes, and the host is exactly `fcm.googleapis.com` or `updates.push.services.mozilla.com`, or ends in `.push.apple.com` or `.notify.windows.com`. Then `notify`'s client: public addresses only, TLS 1.2 or newer, no redirects. An unknown host is refused by name.

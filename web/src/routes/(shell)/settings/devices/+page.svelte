@@ -42,6 +42,8 @@
 		try {
 			here = await confirmThisBrowser().catch(() => undefined);
 			list = await runAction<Devices>('push.devices');
+			// The page asks once; a device that is gone since then is asked about again.
+			if (here?.id && !list.devices?.some((d) => d.id === here?.id)) here = await confirmThisBrowser(true).catch(() => undefined);
 		} catch (e) {
 			if (gone) return;
 			loadFailed = true;

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -218,6 +219,11 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 						// through the old name, nor the one the proxy still runs on.
 						if h := c.Actor.Host(); h != "" && h != old && h != d.Routes.PanelDomain() {
 							keep = c.Actor.SessionID()
+						}
+						if !slices.ContainsFunc(hosts, func(h string) bool { return strings.EqualFold(strings.TrimSuffix(h, "."), old) }) {
+							if err := dropDevicesTx(ctx, tx, old); err != nil {
+								return err
+							}
 						}
 						if err := endSessionsTx(ctx, tx, keep); err != nil {
 							return err

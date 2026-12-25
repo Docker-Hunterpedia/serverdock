@@ -27,9 +27,24 @@ async function current(): Promise<PushSubscription | null> {
 	return (await registration?.pushManager.getSubscription()) ?? null;
 }
 
+let asked: Promise<Confirmed | undefined> | undefined;
+
 /** Says which subscription this browser holds; the server then ties it to this session, or deletes another person's.
- *  Nothing when the browser holds none. */
-export async function confirmThisBrowser(): Promise<Confirmed | undefined> {
+ *  Nothing when the browser holds none. Asked once, until the shell goes (a sign-out); fresh asks again. */
+export function confirmThisBrowser(fresh = false): Promise<Confirmed | undefined> {
+	if (fresh || !asked) {
+		asked = confirm();
+		asked.catch(() => (asked = undefined));
+	}
+	return asked;
+}
+
+/** The next caller asks the server again: somebody else may sign in. */
+export function forgetConfirmation(): void {
+	asked = undefined;
+}
+
+async function confirm(): Promise<Confirmed | undefined> {
 	const subscription = await current();
 	if (!subscription) return undefined;
 	return runAction<Confirmed>('push.confirm', { endpoint: subscription.endpoint });
@@ -64,6 +79,7 @@ export async function switchOn(publicKey: string, label: string, showNames: bool
 			'to send alerts to this device',
 			'Switch on'
 		);
+		asked = undefined;
 		return out.id;
 	} catch (e) {
 		if (fresh && e instanceof Cancelled) await subscription.unsubscribe();
@@ -73,6 +89,7 @@ export async function switchOn(publicKey: string, label: string, showNames: bool
 
 /** This browser stops receiving; used when its own device is removed. */
 export async function forgetThisBrowser(): Promise<void> {
+	asked = undefined;
 	await (await current())?.unsubscribe();
 }
 

@@ -38,6 +38,18 @@ func endSessionsTx(ctx context.Context, tx *sql.Tx, keep string) error {
 	return err
 }
 
+// dropDevicesTx deletes every push subscription made on a name the panel has left, whatever its
+// session (plan 0047): the app that may get the name owns the browser's service worker.
+func dropDevicesTx(ctx context.Context, tx *sql.Tx, name string) error {
+	for _, host := range []string{name, name + "."} {
+		origin := "https://" + host
+		if _, err := tx.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE origin = ? OR instr(origin, ?) = 1`, origin, origin+":"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func metaTx(ctx context.Context, tx *sql.Tx, key string) (value string, ok bool, err error) {
 	err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -104,11 +116,15 @@ func endSessionsForDroppedHosts(ctx context.Context, db *store.Store, hosts []st
 		}
 		for name := range strings.SplitSeq(before, ",") {
 			if name != "" && name != panel && !slices.Contains(now, name) {
-				if err := endSessionsTx(ctx, tx, ""); err != nil {
+				if err := dropDevicesTx(ctx, tx, name); err != nil {
 					return err
 				}
 				ended = true
-				break
+			}
+		}
+		if ended {
+			if err := endSessionsTx(ctx, tx, ""); err != nil {
+				return err
 			}
 		}
 		return setMetaTx(ctx, tx, metaPanelHosts, strings.Join(now, ","))

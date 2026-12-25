@@ -35,7 +35,7 @@ func TestWirePushGivesTheAlertsTheirPhones(t *testing.T) {
 	}
 	e := &alerts.Engine{DB: st, Sender: noSender{}}
 	t.Cleanup(e.Close)
-	wirePush(&tracks{}, trackDeps{DB: st, Box: box, Alerts: e, Outbound: func(context.Context) netpolicy.Policy { return netpolicy.Policy{} }})
+	wirePush(&tracks{}, trackDeps{DB: st, Box: box, Alerts: e, PanelHosts: []string{"panel.example.com"}, Outbound: func(context.Context) netpolicy.Policy { return netpolicy.Policy{} }})
 	e.Raise(alerts.Alert{Key: "disk_low:1", Kind: alerts.KindDiskLow, Title: "Disk low"})
 	e.Wait()
 	var state, lastError string

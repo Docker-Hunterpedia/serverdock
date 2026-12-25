@@ -6,10 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
+	"net"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -20,7 +27,9 @@ const (
 	perDevice = 5 * time.Second
 	// perAlert bounds all devices of one alert together.
 	perAlert = 15 * time.Second
-	// skipFor is how long a push service that did not answer in time is left alone.
+	// testsPerMinute is how often one person may send a test.
+	testsPerMinute = 3
+	// skipFor is how long a push service's host that did not answer in time is left alone.
 	skipFor = 5 * time.Minute
 )
 
@@ -36,9 +45,12 @@ type Notifier struct {
 	Sender *Sender
 	Log    *slog.Logger
 	Now    func() time.Time
+	// PanelHosts are the --panel-host names.
+	PanelHosts []string
 
 	mu      sync.Mutex
-	skipped map[string]time.Time // provider: until when
+	skipped map[string]time.Time  // host of a push service: until when
+	tests   map[int64][]time.Time // person: the tests of the last minute
 }
 
 var _ alerts.Phones = (*Notifier)(nil)
@@ -64,10 +76,15 @@ type device struct {
 	names, admin           bool
 }
 
-// devices are those that may get an alert of kind.
+// devices are those that may get an alert of kind: their owner may see it, and they were made
+// on an address the panel still has. Those whose last push arrived come first.
 func (n *Notifier) devices(ctx context.Context, kind string) ([]device, error) {
-	rows, err := n.DB.R.QueryContext(ctx, `SELECT s.id, s.public_id, s.provider, s.sub_enc, s.show_names, u.scope = 'admin'
-		FROM push_subscriptions s JOIN users u ON u.id = s.user_id ORDER BY s.id`)
+	var panel string
+	if err := n.DB.R.QueryRowContext(ctx, `SELECT name FROM domains WHERE kind = 'panel'`).Scan(&panel); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	rows, err := n.DB.R.QueryContext(ctx, `SELECT s.id, s.public_id, s.provider, s.sub_enc, s.show_names, u.scope = 'admin', s.origin
+		FROM push_subscriptions s JOIN users u ON u.id = s.user_id AND u.removed_at IS NULL ORDER BY s.last_error IS NOT NULL, s.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -75,14 +92,35 @@ func (n *Notifier) devices(ctx context.Context, kind string) ([]device, error) {
 	var out []device
 	for rows.Next() {
 		var d device
-		if err := rows.Scan(&d.id, &d.publicID, &d.provider, &d.sealed, &d.names, &d.admin); err != nil {
+		var origin string
+		if err := rows.Scan(&d.id, &d.publicID, &d.provider, &d.sealed, &d.names, &d.admin, &origin); err != nil {
 			return nil, err
 		}
-		if d.admin || membersGet(kind) {
+		if (d.admin || membersGet(kind)) && n.stillAnAddress(origin, panel) {
 			out = append(out, d)
 		}
 	}
 	return out, rows.Err()
+}
+
+// stillAnAddress is the API's Host allowlist applied to the address a subscription was made on:
+// an IP address, localhost, a --panel-host name or the panel's domain. A name the panel has left
+// can be given to an app, which would then own the browser's service worker.
+func (n *Notifier) stillAnAddress(origin, panel string) bool {
+	host := strings.TrimPrefix(origin, "https://")
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+	if _, err := netip.ParseAddr(host); err == nil || host == "localhost" || (panel != "" && host == panel) {
+		return true
+	}
+	return slices.ContainsFunc(n.PanelHosts, func(h string) bool {
+		if name, err := domains.ParseName(h); err == nil && name.ASCII == host {
+			return true
+		}
+		return strings.EqualFold(strings.TrimSuffix(h, "."), host)
+	})
 }
 
 // Gets implements alerts.Phones.
@@ -127,11 +165,7 @@ func (n *Notifier) Push(ctx context.Context, a alerts.Alert, thread string) bool
 			if d.names && lead != "" && a.ServiceRef != "" {
 				body = lead + a.ServiceRef
 			}
-			if n.skip(d.provider) {
-				outcomes[i] = Unreachable
-				return
-			}
-			outcomes[i] = n.one(ctx, sender, key, d, thread, body)
+			outcomes[i] = n.one(ctx, sender, key, d, thread, body, false)
 		}()
 	}
 	wg.Wait()
@@ -144,14 +178,26 @@ func (n *Notifier) Push(ctx context.Context, a alerts.Alert, thread string) bool
 	return false
 }
 
-// skip reports whether a service that did not answer in time is still left alone.
-func (n *Notifier) skip(provider string) bool {
+// skip reports whether a host that did not answer in time is still left alone.
+func (n *Notifier) skip(host string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.now().Before(n.skipped[provider])
+	return n.now().Before(n.skipped[host])
 }
 
-func (n *Notifier) one(ctx context.Context, sender *Sender, key *Key, d device, thread, body string) Outcome {
+func (n *Notifier) leaveAlone(host string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.skipped == nil {
+		n.skipped = map[string]time.Time{}
+	}
+	maps.DeleteFunc(n.skipped, func(_ string, until time.Time) bool { return !n.now().Before(until) })
+	n.skipped[host] = n.now().Add(skipFor)
+}
+
+// one sends to one device. A test is a person's own try: it neither honours nor sets the skip,
+// so that nobody can silence others' devices with it.
+func (n *Notifier) one(ctx context.Context, sender *Sender, key *Key, d device, thread, body string, test bool) Outcome {
 	// Not tried when the alert's time is over: that says nothing about the service.
 	if ctx.Err() != nil {
 		return Unreachable
@@ -161,6 +207,13 @@ func (n *Notifier) one(ctx context.Context, sender *Sender, key *Key, d device, 
 	if err != nil || json.Unmarshal(plain, &sub) != nil {
 		return Refused
 	}
+	var host string
+	if u, err := url.Parse(sub.Endpoint); err == nil {
+		host = strings.ToLower(u.Hostname())
+	}
+	if !test && n.skip(host) {
+		return Unreachable
+	}
 	topic := Topic(thread, d.publicID)
 	payload, err := json.Marshal(map[string]string{"body": clip(body, 200), "tag": topic})
 	if err != nil {
@@ -169,15 +222,27 @@ func (n *Notifier) one(ctx context.Context, sender *Sender, key *Key, d device, 
 	sctx, cancel := context.WithTimeout(ctx, perDevice)
 	defer cancel()
 	o := sender.Send(sctx, key, sub, topic, payload)
-	if o == TimedOut {
-		n.mu.Lock()
-		if n.skipped == nil {
-			n.skipped = map[string]time.Time{}
-		}
-		n.skipped[d.provider] = n.now().Add(skipFor)
-		n.mu.Unlock()
+	if o == TimedOut && !test {
+		n.leaveAlone(host)
 	}
 	return o
+}
+
+// mayTest counts a person's tests of the last minute.
+func (n *Notifier) mayTest(userID int64) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	now := n.now()
+	recent := slices.DeleteFunc(n.tests[userID], func(t time.Time) bool { return now.Sub(t) >= time.Minute })
+	if len(recent) >= testsPerMinute {
+		n.tests[userID] = recent
+		return false
+	}
+	if n.tests == nil {
+		n.tests = map[int64][]time.Time{}
+	}
+	n.tests[userID] = append(recent, now)
+	return true
 }
 
 // Test sends the test message to one device of a person and records what became of it.
@@ -198,7 +263,7 @@ func (n *Notifier) Test(ctx context.Context, userID int64, publicID string) (Out
 	}
 	ctx, cancel := context.WithTimeout(ctx, perAlert)
 	defer cancel()
-	o := n.one(ctx, n.Sender.prepared(ctx), key, d, "test", "This is a test from ServerDock.")
+	o := n.one(ctx, n.Sender.prepared(ctx), key, d, "test", "This is a test from ServerDock.", true)
 	n.record(context.WithoutCancel(ctx), []device{d}, []Outcome{o})
 	if o == TimedOut {
 		o = Unreachable

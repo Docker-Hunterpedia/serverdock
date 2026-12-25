@@ -51,7 +51,21 @@ func who(user int, session, host string, fresh bool) actions.Actor {
 
 const panel = "panel.example.com"
 
+// call makes sure the caller's session exists, as it does when the API lets a request in.
 func (g *actionRig) call(a actions.Actor, name string, in any) (any, error) {
+	if a.SessionID() != "" {
+		if _, err := g.n.DB.W.Exec(`DELETE FROM sessions WHERE public_id = ?`, a.SessionID()); err != nil {
+			return nil, err
+		}
+		if _, err := g.n.DB.W.Exec(`INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
+			VALUES (randomblob(32), ?, ?, 0, 0, 0, 0, 0, '', '')`, a.SessionID(), a.ID()); err != nil {
+			return nil, err
+		}
+	}
+	return g.invoke(a, name, in)
+}
+
+func (g *actionRig) invoke(a actions.Actor, name string, in any) (any, error) {
 	raw, _ := json.Marshal(in)
 	res, err := g.reg.Invoke(context.Background(), a, name, raw, actions.Options{})
 	return res.Out, err
@@ -199,6 +213,70 @@ func TestOwnDevicesOnly(t *testing.T) {
 	// A test of a device whose service says it is over removes it.
 	gone := g.subscribeAs(t, 1, "gone")
 	if out, err := g.call(mine, "push.test", DeviceRef{gone}); err != nil || out.(TestOut).Outcome != "gone" || len(list(mine).Devices) != 0 {
+		t.Fatal(out, err)
+	}
+}
+
+// A request whose session ended after it was let in stores nothing.
+func TestAnEndedSessionStoresNothing(t *testing.T) {
+	g := newActionRig(t)
+	g.subscribeAs(t, 1, "a")
+	g.exec(t, `DELETE FROM sessions`)
+	for name, in := range map[string]any{"push.subscribe": subscribeIn("b", "b"), "push.confirm": map[string]string{"endpoint": "https://fcm.googleapis.com/SECRET-PATH/a"}} {
+		if _, err := g.invoke(who(1, "ended", panel, true), name, in); err == nil || !strings.Contains(err.Error(), "session has ended") {
+			t.Error(name, err)
+		}
+	}
+	if n := g.value(t, `SELECT count(*) || ' ' || max(session_ref) FROM push_subscriptions`); n != "1 s1" {
+		t.Fatal(n)
+	}
+}
+
+func TestConfirmIsRecordedOnlyWhenItChangesSomething(t *testing.T) {
+	g := newActionRig(t)
+	id := g.subscribeAs(t, 1, "a")
+	endpoint := map[string]string{"endpoint": "https://fcm.googleapis.com/SECRET-PATH/a"}
+	rows := func() string {
+		return g.value(t, `SELECT count(*) FROM audit_log WHERE action = 'push.confirm' AND phase = 'intent'`)
+	}
+	for range 3 {
+		out, err := g.call(who(1, "s1", panel, false), "push.confirm", endpoint)
+		if err != nil || out.(ConfirmOut) != (ConfirmOut{StateOn, id}) {
+			t.Fatal(out, err)
+		}
+	}
+	if rows() != "0" {
+		t.Fatal("a confirm that changed nothing was recorded", rows())
+	}
+	if _, err := g.call(who(1, "s2", panel, false), "push.confirm", endpoint); err != nil || rows() != "1" {
+		t.Fatal(rows(), err)
+	}
+}
+
+func TestTestsAreLimited(t *testing.T) {
+	g := newActionRig(t)
+	id := g.subscribeAs(t, 1, "a")
+	for range testsPerMinute {
+		if _, err := g.call(who(1, "s1", panel, false), "push.test", DeviceRef{id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := g.call(who(1, "s1", panel, false), "push.test", DeviceRef{id}); !errors.Is(err, actions.ErrRateLimited) {
+		t.Fatal(err)
+	}
+	g.mu.Lock()
+	g.at = g.at.Add(time.Minute)
+	g.mu.Unlock()
+	if _, err := g.call(who(1, "s1", panel, false), "push.test", DeviceRef{id}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAKeyProblemIsOneOfTheFixedSentences(t *testing.T) {
+	g := newActionRig(t)
+	g.exec(t, `DROP TABLE push_keys`)
+	out, err := g.call(who(1, "s1", panel, false), "push.devices", map[string]any{})
+	if err != nil || out.(DevicesOut).KeyProblem != "the push key could not be read" {
 		t.Fatal(out, err)
 	}
 }

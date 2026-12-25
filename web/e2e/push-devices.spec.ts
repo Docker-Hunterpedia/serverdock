@@ -148,3 +148,19 @@ test('this device: a certificate the browser does not trust', async ({ page, ser
 	await expect(here.getByRole('link', { name: 'Set the domain of this panel' })).toBeVisible();
 	expect(rows(server)).toEqual([]);
 });
+
+test('after a sign-in the server is told which subscription the browser holds, once per page', async ({ page, server, admin }) => {
+	await standIn(page);
+	await page.addInitScript(() => localStorage.setItem('stand-in', 'AAAA'));
+	let confirms = 0;
+	page.on('request', (r) => {
+		if (r.url().endsWith('/api/v1/actions/push.confirm')) confirms++;
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/`);
+	await expect.poll(() => confirms).toBe(1);
+	// The page of devices and the shell around it share one call.
+	await page.goto(`${server.baseURL}/settings/devices`);
+	await expect(page.getByTestId('card-this-device')).toContainText('ServerDock no longer sends to this browser');
+	expect(confirms).toBe(2);
+});

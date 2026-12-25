@@ -140,7 +140,11 @@ type Def[In Validator, Out any] struct {
 	// recorded arguments of the intent row. It must return nothing secret.
 	AuditActor func(Actor) map[string]any
 	DryRun     func(context.Context, Call, In) (Plan, error)
-	Execute    func(context.Context, Call, In) (Out, error)
+	// Unchanged, if set, is asked after the policy allowed the call: when it reports true,
+	// Execute would change nothing, so its answer is the result and no audit row is written
+	// (plan 0047: push.confirm on every page load). It must change nothing itself.
+	Unchanged func(context.Context, Call, In) (Out, bool)
+	Execute   func(context.Context, Call, In) (Out, error)
 }
 
 // Errors returned by Invoke.
@@ -202,6 +206,7 @@ type prepared struct {
 	rd          *redact.Redactor
 	exec        func(context.Context, Call) (any, error)
 	dry         func(context.Context, Call) (Plan, error) // nil when the action has none
+	unchanged   func(context.Context, Call) (any, bool)   // nil when the action has none
 }
 
 type action struct {
@@ -348,6 +353,12 @@ func eraseDef(v reflect.Value, inType, outType reflect.Type) *erased {
 			return out[0].Interface(), ctxErr(out)
 		}
 	}
+	if fn := f("Unchanged"); !fn.IsNil() {
+		e.unchanged = func(ctx context.Context, c Call, in Validator) (any, bool) {
+			out := fn.Call([]reflect.Value{reflect.ValueOf(ctx), reflect.ValueOf(c), reflect.ValueOf(in)})
+			return out[0].Interface(), out[1].Bool()
+		}
+	}
 	if fn := f("DryRun"); !fn.IsNil() {
 		e.dryRun = func(ctx context.Context, c Call, in Validator) (Plan, error) {
 			out := fn.Call([]reflect.Value{reflect.ValueOf(ctx), reflect.ValueOf(c), reflect.ValueOf(in)})
@@ -389,6 +400,7 @@ type erased struct {
 	decode        func([]byte) (Validator, error)
 	execute       func(context.Context, Call, Validator) (any, error)
 	dryRun        func(context.Context, Call, Validator) (Plan, error)
+	unchanged     func(context.Context, Call, Validator) (any, bool)
 	target        func(Validator) string
 	auditTarget   func(Validator) string
 	auditExtra    func(Validator) map[string]any
@@ -495,6 +507,9 @@ func register(r *Registry, d *erased) {
 			p.auditTarget = d.auditTarget(in)
 		}
 		p.exec = func(ctx context.Context, c Call) (any, error) { return d.execute(ctx, c, in) }
+		if d.unchanged != nil {
+			p.unchanged = func(ctx context.Context, c Call) (any, bool) { return d.unchanged(ctx, c, in) }
+		}
 		if d.dryRun != nil {
 			p.dry = func(ctx context.Context, c Call) (Plan, error) { return d.dryRun(ctx, c, in) }
 		}
@@ -774,6 +789,11 @@ func (r *Registry) run(ctx context.Context, actor Actor, executor, name string, 
 		return Result{}, err
 	}
 	call := Call{Actor: actor, RequestID: requestID(opts)}
+	if p.unchanged != nil && !opts.DryRun {
+		if out, ok := p.unchanged(ctx, call); ok {
+			return Result{Out: out}, nil
+		}
+	}
 	var run func(context.Context) (Result, error)
 	if opts.DryRun {
 		if p.dry == nil {

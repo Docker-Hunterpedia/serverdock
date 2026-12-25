@@ -54,6 +54,8 @@ type trackDeps struct {
 	Alerts    *alerts.Engine
 	// Outbound is what a message to the outside may reach: the alert channels' policy.
 	Outbound func(context.Context) netpolicy.Policy
+	// PanelHosts are the --panel-host names (plan 0047: which addresses still get pushes).
+	PanelHosts []string
 	// LiveLogs knows the containers of the apps; it is made after the wiring.
 	LiveLogs func() *deploy.LiveLogs
 }

@@ -173,8 +173,9 @@ func RegisterActions(r *actions.Registry, n *Notifier) {
 	actions.Register(r, actions.Def[ConfirmIn, ConfirmOut]{
 		Name: "push.confirm", Summary: "Say which subscription this browser holds, after signing in. One that is another person's is deleted.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true,
-		Target:  func(ConfirmIn) string { return "this browser" },
-		Execute: n.confirm,
+		Target:    func(ConfirmIn) string { return "this browser" },
+		Unchanged: n.confirmed,
+		Execute:   n.confirm,
 	})
 	actions.Register(r, actions.Def[UpdateIn, DeviceOut]{
 		Name: "push.update", Summary: "Rename one of your devices, or choose whether its messages name the app.",
@@ -197,10 +198,13 @@ func RegisterActions(r *actions.Registry, n *Notifier) {
 			if err != nil {
 				return TestOut{}, err
 			}
+			if !n.mayTest(user) {
+				return TestOut{}, actions.RateLimited("you can send %d tests a minute: wait a moment", testsPerMinute)
+			}
 			o, found, err := n.Test(ctx, user, in.ID)
 			switch {
 			case errors.Is(err, ErrNoKey), errors.Is(err, ErrKeyUnreadable):
-				return TestOut{}, actions.Unavailable("%s", err.Error())
+				return TestOut{}, actions.Unavailable("%s", n.keyProblem(err))
 			case err != nil:
 				return TestOut{}, err
 			case !found:
@@ -230,13 +234,16 @@ func (n *Notifier) subscribe(ctx context.Context, c actions.Call, in SubscribeIn
 		return DeviceOut{}, actions.Unavailable("the master key is not available")
 	}
 	if _, err := n.Keys.Ensure(ctx, n.now()); err != nil {
-		return DeviceOut{}, actions.Unavailable("%s", err.Error())
+		return DeviceOut{}, actions.Unavailable("%s", n.keyProblem(err))
 	}
 	b := make([]byte, 18)
 	_, _ = rand.Read(b) // never fails
 	id := base64.RawURLEncoding.EncodeToString(b)
 	hash := sha256.Sum256([]byte(in.Subscription.Endpoint))
 	err = n.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if err := sessionLives(ctx, tx, user, session); err != nil {
+			return err
+		}
 		// The same browser again, this person's or the one before: it is replaced.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE endpoint_hash = ?`, hash[:]); err != nil {
 			return err
@@ -249,7 +256,7 @@ func (n *Notifier) subscribe(ctx context.Context, c actions.Call, in SubscribeIn
 		case mine >= perPerson:
 			return actions.Conflict("you have %d devices: remove one first", mine)
 		case all >= inAll:
-			return actions.Conflict("this server sends to %d devices, the most it can: somebody has to remove one first", all)
+			return actions.Conflict("this server sends to %d devices, the most it can: somebody has to remove one first, or an administrator signs a person out in People, which removes that person's devices", all)
 		}
 		sealed, err := n.Box.Seal(SubAAD(id), in.Subscription.Marshal())
 		if err != nil {
@@ -273,7 +280,7 @@ func (n *Notifier) list(ctx context.Context, c actions.Call, _ DevicesIn) (Devic
 	if n.Box == nil {
 		out.KeyProblem = "the master key is not available"
 	} else if key, err := n.Keys.Ensure(ctx, n.now()); err != nil {
-		out.KeyProblem = err.Error()
+		out.KeyProblem = n.keyProblem(err)
 	} else {
 		out.PublicKey = key.Public()
 	}
@@ -305,6 +312,51 @@ func (n *Notifier) list(ctx context.Context, c actions.Call, _ DevicesIn) (Devic
 	return out, rows.Err()
 }
 
+// keyProblem is why there is no key, in one of the fixed sentences; anything else is logged.
+func (n *Notifier) keyProblem(err error) string {
+	for _, known := range []error{ErrNoKey, ErrKeyUnreadable} {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	n.log().Warn("push: the key could not be read or made", "err", err.Error())
+	return "the push key could not be read"
+}
+
+// sessionLives refuses a request whose session ended after it was let in: what it would store
+// could never be taken away by signing out.
+func sessionLives(ctx context.Context, tx *sql.Tx, user int64, session string) error {
+	var one int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE public_id = ? AND user_id = ?`, session, user).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return actions.Conflict("your session has ended: sign in again")
+	}
+	return err
+}
+
+// confirmed answers for a subscription that is already this person's and this session's.
+func (n *Notifier) confirmed(ctx context.Context, c actions.Call, in ConfirmIn) (ConfirmOut, bool) {
+	user, session, err := person(c)
+	if err != nil {
+		return ConfirmOut{}, false
+	}
+	hash := sha256.Sum256([]byte(in.Endpoint))
+	var id, from string
+	if err := n.DB.R.QueryRowContext(ctx, `SELECT public_id, origin FROM push_subscriptions WHERE endpoint_hash = ? AND user_id = ? AND session_ref = ?`,
+		hash[:], user, session).Scan(&id, &from); err != nil {
+		return ConfirmOut{}, false
+	}
+	return confirmedState(c, id, from), true
+}
+
+func confirmedState(c actions.Call, id, from string) ConfirmOut {
+	out := ConfirmOut{State: StateOn, ID: id}
+	if here := origin(c); here != "" && from != here {
+		out.State = StateMoved
+	}
+	return out
+}
+
 // confirm looks the browser's subscription up by its address, whoever's it is and whether
 // or not its session still exists.
 func (n *Notifier) confirm(ctx context.Context, c actions.Call, in ConfirmIn) (ConfirmOut, error) {
@@ -315,6 +367,9 @@ func (n *Notifier) confirm(ctx context.Context, c actions.Call, in ConfirmIn) (C
 	}
 	hash := sha256.Sum256([]byte(in.Endpoint))
 	err = n.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if err := sessionLives(ctx, tx, user, session); err != nil {
+			return err
+		}
 		var id, from string
 		var owner int64
 		err := tx.QueryRowContext(ctx, `SELECT public_id, user_id, origin FROM push_subscriptions WHERE endpoint_hash = ?`, hash[:]).Scan(&id, &owner, &from)
@@ -328,10 +383,7 @@ func (n *Notifier) confirm(ctx context.Context, c actions.Call, in ConfirmIn) (C
 			_, err = tx.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE endpoint_hash = ?`, hash[:])
 			return err
 		}
-		out = ConfirmOut{State: StateOn, ID: id}
-		if here := origin(c); here != "" && from != here {
-			out.State = StateMoved
-		}
+		out = confirmedState(c, id, from)
 		_, err = tx.ExecContext(ctx, `UPDATE push_subscriptions SET session_ref = ? WHERE endpoint_hash = ?`, session, hash[:])
 		return err
 	})

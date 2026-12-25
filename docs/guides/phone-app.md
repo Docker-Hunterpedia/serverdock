@@ -11,7 +11,7 @@ ServerDock can send its urgent alerts to your phone or computer, as notification
 
 Open **Settings > Devices** on the device itself, give it a name and press **Switch on**. Your browser asks for permission, and ServerDock asks for a fresh two-factor code, because the device keeps getting messages after you close the panel. Press **Send a test** to see one arrive.
 
-A person can have 10 devices, and one installation sends to 50 at most.
+A person can have 10 devices, and one installation sends to 50 at most. When it is full, somebody has to remove one, or an administrator signs a person out in People, which removes that person's devices. A person can send 3 tests a minute.
 
 ## What is sent
 
@@ -24,4 +24,4 @@ A person can have 10 devices, and one installation sends to 50 at most.
 
 A device is removed when you sign out in that browser, when your sessions are revoked, when your role changes or you are removed, when another person signs in on the same browser, when its push service says it no longer exists, after 60 days of nothing but errors, and after `serverdock admin reset` or a restore from a backup. A session that only runs out changes nothing. Open Settings > Devices on the device to switch it on again.
 
-If the panel's address changes, switch on again on each device. If a test says the push service refused the signature, check that the server's clock is right.
+If the panel's address changes, switch on again on each device. Devices switched on at a name the panel no longer has (another panel domain, a removed `--panel-host`) are removed, because that name can later be given to an app. If a test says the push service refused the signature, check that the server's clock is right.

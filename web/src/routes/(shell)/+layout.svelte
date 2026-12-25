@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, onDestroy } from 'svelte';
 	import { logout, setStepUpFallback, signedOutReason } from '../../lib/api';
 	import ConfirmDialog from '../../lib/ConfirmDialog.svelte';
 	import { guard } from '../../lib/flow.svelte';
@@ -10,7 +10,7 @@
 	import Logo from '../../lib/Logo.svelte';
 	import { closed } from '../../lib/me.svelte';
 	import NeedsAdmin from '../../lib/NeedsAdmin.svelte';
-	import { confirmThisBrowser } from '../../lib/push';
+	import { confirmThisBrowser, forgetConfirmation } from '../../lib/push';
 	import SelfStatus from '../../lib/SelfStatus.svelte';
 	import StateBadge from '../../lib/StateBadge.svelte';
 	import StepUpDialog from '../../lib/StepUpDialog.svelte';
@@ -38,6 +38,7 @@
 	// The shell is there right after a sign-in (plan 0047): a push subscription in this browser is tied to the new
 	// session, and another person's is deleted. A browser without one sends nothing.
 	onMount(() => void confirmThisBrowser().catch(() => {}));
+	onDestroy(forgetConfirmation);
 	let menuOpen = $state(false);
 	let menuButton: HTMLButtonElement | undefined = $state();
 	let navEl: HTMLElement | undefined = $state();
