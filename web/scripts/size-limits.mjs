@@ -63,7 +63,8 @@
 // its pull requests, why a box is greyed) and the processor step: measured 538.8 KB, 0.9 KB more.
 // Raised to 540 KB with 45-B merged (its web changes on top of the preview screens) and a failed preview's build
 // reason and the guide's limit on the previews page: measured 539.8 KB.
-export const BUDGET = 540_000;
+// Raised to 543.5 KB for "What changes in the Compose file" (JS_TRACKS.composeChanges): measured 543.1 KB, 3.3 KB more.
+export const BUDGET = 543_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -251,7 +252,9 @@ export const JS_TRACKS = {
 	// Plan 0045 F: the steps of "Build in GitHub Actions" (lazy) and the deploy hook's state, measured +9.4 KB.
 	ciSteps: 9_500,
 	// Plan 0045 F1, F2: the preview screens (see BUDGET above); 12.2 KB over the allowance without this track.
-	previewScreens: 15_200
+	previewScreens: 15_200,
+	// Plan 0045: what a Compose file changes (previews, the approval dialog, the Compose page), measured +3.3 KB.
+	composeChanges: 3_400
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

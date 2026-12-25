@@ -6,6 +6,7 @@
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Badge from '../../../../lib/Badge.svelte';
 	import Card from '../../../../lib/Card.svelte';
+	import ComposeChanges from '../../../../lib/ComposeChanges.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import PreviewSettingsForm from '../../../../lib/PreviewSettings.svelte';
@@ -283,6 +284,8 @@
 	];
 	const askedCommit = $derived(asked ? commitLink(settings, asked.commit) : '');
 	const plain = $derived((settings?.variables ?? []).filter((v) => !v.secret).map((v) => `${v.service}: ${v.name}`));
+	/** A member cannot read the settings, so sees the section and is told there when there is no Compose file. */
+	const composed = $derived(!isAdmin() || !!settings?.compose_path);
 	const where = $derived(settings?.server ? `the server ${settings.server}` : 'the server previews run on');
 </script>
 
@@ -310,6 +313,7 @@
 			</ul>
 			<p>It gets no variable marked secret, no git or registry credential and no copy of a database.</p>
 			<p>You also approve whatever this commit downloads while it builds and runs. Rebuild downloads it again.</p>
+			{#if composed}<ComposeChanges {project} number={asked.number} commit={asked.commit} approving />{/if}
 		</div>
 	{/if}
 </StepUpDialog>
@@ -388,6 +392,11 @@
 					{/if}
 				{/snippet}
 			</ResponsiveTable>
+			{#if composed}
+				{#each open as p (p.number)}
+					<ComposeChanges {project} number={p.number} commit={p.commit} label="What changes in the Compose file: {name(p)}" />
+				{/each}
+			{/if}
 			{#if isAdmin() && settings && !settings.enabled && open.length}
 				<div class="actions"><button type="button" onclick={removeAll}>Remove all previews</button></div>
 			{/if}

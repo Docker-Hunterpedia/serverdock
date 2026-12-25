@@ -254,6 +254,114 @@ test('[mocked previews] approve: what the code can reach, the typed code, by key
 	expect(calls).toEqual([{ action: 'previews.approve', input: { project: 'shop', number: 12, sha: SHA }, confirm: undefined }]);
 });
 
+type ComposeDiff = components['schemas']['PreviewsComposeDiffOutput'];
+const CHANGES: NonNullable<ComposeDiff['diff']> = {
+	services: [
+		{
+			service: 'web', status: 'changed', base: 'applied', env_cut: true,
+			fields: [
+				{ field: 'ports', change: 'changed', old: '9100 -> 9100/tcp', new: '9100 -> 9100/tcp, 22 -> 22/tcp', host: true },
+				{ field: 'command', change: 'changed', old_hidden: true, new: '["<img src=x onerror=alert(1)>"]', new_cut: true },
+				{ field: 'user', change: 'changed', old: 'app', new: '${RUN_AS}', depends_on_variable: true },
+				{ field: 'env_file', change: 'not_compared', new: 'prod.env' },
+				{ field: 'working_dir', change: 'changed', old: '/a', new: '/a', unshown: true },
+				...['A', 'B', 'C', 'D', 'E', 'F'].map((name) => ({ field: 'env', name, change: 'changed', hidden: true }))
+			]
+		},
+		{ service: 'worker', status: 'not_compared', fields: [] },
+		{ service: 'old', status: 'removed', fields: [] }
+	],
+	unchanged: ['db'],
+	truncated: true
+};
+/** previews.compose_diff answers what `answer` gives; the calls are counted. Registered after mock(). */
+async function mockDiff(page: Page, answer: (input: { number: number }) => Partial<ComposeDiff>) {
+	const asked: number[] = [];
+	await page.route('**/api/v1/actions/previews.compose_diff', (route) => {
+		const input = route.request().postDataJSON() as { number: number };
+		asked.push(input.number);
+		return route.fulfill(json({ project: 'shop', number: input.number, ...answer(input) }));
+	});
+	return asked;
+}
+
+test('[mocked previews] the Compose changes: read when opened, every state in words', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	await mock(page, STATES, { ...SETTINGS, compose_path: 'compose.yaml' });
+	const asked = await mockDiff(page, ({ number }) =>
+		number === 14
+			? { available: true, commit: SHA, stale: true, diff: CHANGES }
+			: number === 13
+				? { available: false, reason: 'refused', message: 'The file is refused.', refused: ['services.web.privileged'] }
+				: { available: false, reason: 'not_approved', message: 'This commit is not approved, so its file was not read.' }
+	);
+	await goto(page, server);
+	const card = page.getByTestId('card-previews');
+	const section = (n: number) => card.locator('details').filter({ has: page.getByText(`What changes in the Compose file: pull request ${n}`, { exact: true }) }).first();
+	await expect(section(14)).toBeVisible();
+	await expect(section(19)).toHaveCount(0); // closed
+	expect(asked).toEqual([]);
+
+	await section(14).locator('summary').first().press('Enter');
+	const diff = section(14).getByTestId('compose-diff');
+	for (const text of [
+		'web: changed. Compared with the last applied file.',
+		'Other published ports: changed',
+		'New access to the server: production gets this.',
+		'Before: not shown: it holds or looks like a secret. Look at the file.',
+		'(cut, look at the file)',
+		'Not checked: it depends on a variable that is not there.',
+		'As written in the file: ${RUN_AS}',
+		'Env files: not compared',
+		'ServerDock cannot say whether it differs.',
+		'The two differ in characters or in a part that is not shown.',
+		'6 variables differ or were not compared',
+		'Not every variable that differs is listed.',
+		'worker: not compared: nothing is known to differ, but not everything could be compared.',
+		'old: removed: the file no longer lists it.',
+		'There is more than is listed.',
+		'1 service without a difference'
+	])
+		await expect(diff).toContainText(text);
+	await expect(diff.getByText('Variable A')).toBeHidden();
+	await diff.getByText('6 variables differ or were not compared').click();
+	await expect(diff.getByText('Variable A')).toBeVisible();
+	await expect(diff).toContainText('The value differs (not shown).');
+	// What the file says is text, never markup.
+	await expect(diff).toContainText('<img src=x onerror=alert(1)>');
+	await expect(diff.locator('img')).toHaveCount(0);
+	await expect(section(14)).toContainText('The file at commit a1b2c3d. The pull request has a newer commit.');
+	await expectNoAxeViolations(page, 'previews, compose changes open');
+	await noHScroll(page);
+
+	await section(13).locator('summary').first().click();
+	await expect(section(13)).toContainText('Not shown. The file is refused.');
+	await expect(section(13)).toContainText('services.web.privileged');
+	await section(12).locator('summary').first().click();
+	await expect(section(12)).toContainText('This commit is not approved');
+	expect(asked).toEqual([14, 13, 12]);
+});
+
+test('[mocked previews] the Compose changes in the approval dialog, before the code', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	await mock(page, STATES, { ...SETTINGS, compose_path: 'compose.yaml' });
+	const asked = await mockDiff(page, () => ({ available: true, commit: OLD, diff: CHANGES }));
+	await goto(page, server);
+	await page.getByTestId('card-previews').getByRole('button', { name: 'Approve pull request 12' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Approve this commit' });
+	await expect(dialog).toBeVisible();
+	expect(asked).toEqual([]);
+	await dialog.getByText('What changes in the Compose file', { exact: true }).click();
+	await expect(dialog.getByTestId('compose-diff')).toContainText('New access to the server');
+	await expect(dialog).toContainText('These changes are of commit 9f8e7d6, not of the commit you are approving.');
+	const summary = await dialog.getByText('What changes in the Compose file', { exact: true }).boundingBox();
+	const code = await dialog.getByLabel('Code from your authenticator').boundingBox();
+	expect(summary!.y).toBeLessThan(code!.y);
+	await expectNoAxeViolations(page, 'previews, approval dialog with changes');
+	await noHScroll(page);
+	expect(asked).toEqual([12]);
+});
+
 test('[mocked previews] switched off: Remove all; a member sees the list without the settings', async ({ page, server, admin }) => {
 	await open(page, server, admin);
 	const calls = await mock(page, STATES, { ...SETTINGS, enabled: false });
