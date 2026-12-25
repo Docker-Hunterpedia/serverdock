@@ -927,6 +927,8 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"services.set_command":     {actions.RiskMutate, actions.ScopeAdmin},
 		"services.set_run_options": {actions.RiskMutate, actions.ScopeAdmin},
 		"services.set_processes":   {actions.RiskMutate, actions.ScopeAdmin},
+		// Plan 0044: the switch of serverdock.toml chooses what runs; reading the file is audited.
+		"services.set_config_file": {actions.RiskMutate, actions.ScopeAdmin}, "services.config_file": {actions.RiskRead, actions.ScopeAdmin},
 		// Plan 0021: turning auto-update on and resuming it are sensitive; turning it off is write scope.
 		"services.auto_update_set": {actions.RiskMutate, actions.ScopeAdmin}, "services.auto_update_resume": {actions.RiskMutate, actions.ScopeAdmin},
 		"services.auto_update_off": {actions.RiskMutate, actions.ScopeWrite},

@@ -25,8 +25,11 @@ func PruneDeploys(ctx context.Context, st *store.Store, serviceID int64) (int64,
 		if err != nil {
 			return err
 		}
-		n, err = res.RowsAffected()
-		return err
+		if n, err = res.RowsAffected(); err != nil {
+			return err
+		}
+		// A service that is only promoted to never builds: its files go here.
+		return pruneConfigFiles(ctx, tx, serviceID)
 	})
 	return n, err
 }

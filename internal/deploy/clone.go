@@ -457,9 +457,9 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 	// A service that builds from git starts without an image, like a new one: the images of the
 	// original belong to the original.
 	res, err := tx.ExecContext(ctx, `INSERT INTO services(project_id, name, image_ref, container_port, health_kind, health_path, health_timeout_s, health_passes,
-			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, run_json, keep_versions, before_deploy_json, after_deploy_json, replicas, processes_json, static_json, created_at, updated_at)
+			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, run_json, keep_versions, before_deploy_json, after_deploy_json, replicas, processes_json, static_json, config_file_off, created_at, updated_at)
 		SELECT ?1, name, CASE WHEN ?2 THEN ?3 ELSE image_ref END, container_port, health_kind, health_path, health_timeout_s, health_passes,
-			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, run_json, keep_versions, before_deploy_json, after_deploy_json, replicas, processes_json, static_json, ?4, ?4
+			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, run_json, keep_versions, before_deploy_json, after_deploy_json, replicas, processes_json, static_json, config_file_off, ?4, ?4
 		FROM services WHERE id = ?5`, project, s.git, placeholderImage, now, s.id)
 	if err != nil {
 		return err

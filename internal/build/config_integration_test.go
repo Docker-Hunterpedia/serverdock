@@ -33,7 +33,7 @@ func TestRealConfigRead(t *testing.T) {
 		if c.commit == "" {
 			log.WatchBranch(c.ref)
 		}
-		data, found, err := r.b.configFromGit(ctx, r.id, req, c.path, log)
+		data, found, err := r.b.configFromGit(ctx, r.id, req, c.path, log, Settings{})
 		text, _ := log.Text()
 		r.clean("the log of the read", []byte(text))
 		if (err != nil) != c.fails || found != c.found || string(data) != c.want {

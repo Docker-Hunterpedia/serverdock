@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { overriddenNotice } from './configfile';
 	import { unlessLost } from './labels';
 	import StatusIcon from './StatusIcon.svelte';
 	// Service > Settings > Resources (plan 0005 step 14): the memory and CPU limits and the no-new-privileges switch.
@@ -13,7 +14,7 @@
 	import { parseCpus, parseMemory } from './mounts';
 	import type { ServiceCtx } from './servicectx.svelte';
 
-	let { ctx, docker }: { ctx: ServiceCtx; docker: DockerInfo | undefined } = $props();
+	let { ctx, docker, from }: { ctx: ServiceCtx; docker: DockerInfo | undefined; from: (key: string) => string } = $props();
 	const first = untrack(() => ctx.service!);
 
 	let mem = $state(first.memory_mb ? String(first.memory_mb) : '');
@@ -76,8 +77,8 @@
 			const out = await runAction<ServiceChange>('services.set_resources', input);
 			ctx.service = out.service;
 			const parts = [m.value ? `memory ${m.value.toLocaleString('en-US')} MB` : 'no memory limit', c.milli ? `CPU ${cpusText(c.milli)}` : 'no CPU limit', `no new privileges ${nnp ? 'on' : 'off'}`];
-			status = `Saved. The limits apply at the next deploy: ${parts.join(', ')}.`;
-			offer = true;
+			status = overriddenNotice(out.notice) || `Saved. The limits apply at the next deploy: ${parts.join(', ')}.`;
+			offer = !overriddenNotice(out.notice);
 			await ctx.load(false);
 			await tick();
 			alerts?.focusStatus();
@@ -112,8 +113,8 @@
 		<p class="deploy-now"><button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined}>Deploy now</button></p>
 	{/if}
 	<form novalidate onsubmit={save} oninput={clear}>
-		<Field id="r-mem" label="Memory limit (MB)" bind:value={mem} inputmode="numeric" error={errors.mem} hint={memHint} describedby={mem.trim() === '' ? 'r-nomem' : undefined} />
-		<Field id="r-cpu" label="CPU limit (CPUs)" bind:value={cpu} inputmode="decimal" error={errors.cpu} hint={cpuHint} />
+		<Field id="r-mem" label="Memory limit (MB)" bind:value={mem} inputmode="numeric" error={errors.mem} hint={memHint + from('app.memory')} describedby={mem.trim() === '' ? 'r-nomem' : undefined} />
+		<Field id="r-cpu" label="CPU limit (CPUs)" bind:value={cpu} inputmode="decimal" error={errors.cpu} hint={cpuHint + from('app.cpus')} />
 		{#if mem.trim() === ''}
 			<p id="r-nomem" class="hint warn-line">
 				<StatusIcon name="warn" />

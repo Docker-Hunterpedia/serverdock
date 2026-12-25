@@ -5,6 +5,8 @@
 	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
 	import AutoUpdateSection from '../../../../../../../lib/AutoUpdateSection.svelte';
+	import ConfigFileForm from '../../../../../../../lib/ConfigFileForm.svelte';
+	import { getConfigFile, mark, type ConfigFile } from '../../../../../../../lib/configfile';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import Field from '../../../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
@@ -44,7 +46,16 @@
 	let stepUpFor = '';
 	// The host's totals (memory, CPUs) for the Resources form: a convenience; without them the form still works and the server checks.
 	let docker: DockerInfo | undefined = $state();
+	// serverdock.toml: what it set is marked beside the saved values.
+	let config: ConfigFile | undefined = $state();
+	let configFailed = $state(false);
+	const from = (key: string) => mark(config, key);
 	onMount(() => {
+		if (!first.database)
+			void getConfigFile(ctx.ref).then(
+				(c) => (config = c),
+				() => (configFailed = true)
+			);
 		void getDocker().then(
 			(d) => (docker = d),
 			() => undefined
@@ -503,21 +514,23 @@
 	<section aria-labelledby="h-fields">
 		<h2 id="h-fields" tabindex="-1" data-subpage>Service settings</h2>
 		<p class="note">Changes are saved now and used by the next deploy.</p>
+		{#if configFailed}<p class="note">Could not check which of these serverdock.toml sets. Reload the page to try again.</p>{/if}
 		<Alerts error={fSummary} links={fLinks} status={fStatus} bind:this={fAlerts} />
 		<form novalidate onsubmit={saveFields} oninput={clearError}>
-			<Field id={idOf('containerPort')} label="Port your app listens on" bind:value={containerPort} inputmode="numeric" error={fErrors.containerPort} hint="Where the app listens inside its container. A port can be changed here, not removed." />
-			<fieldset>
+			<Field id={idOf('containerPort')} label="Port your app listens on" bind:value={containerPort} inputmode="numeric" error={fErrors.containerPort} hint={`Where the app listens inside its container. A port can be changed here, not removed.${from('app.port')}`} />
+			<fieldset aria-describedby={from('health.path') ? 'st-health-file' : undefined}>
 				<legend>Health check</legend>
 				<div class="choices">
 					<label class="choice"><input type="radio" name="health" value="tcp" bind:group={healthKind} /> TCP: the port accepts connections</label>
 					<label class="choice"><input type="radio" name="health" value="http" bind:group={healthKind} /> HTTP: a path answers with success</label>
 					<label class="choice"><input type="radio" name="health" value="running" bind:group={healthKind} /> Stays running: no port check</label>
 				</div>
+				{#if from('health.path')}<p id="st-health-file" class="hint">The config file sets an HTTP check.{from('health.path')}</p>{/if}
 				{#if healthKind === 'http'}
 					<Field id={idOf('healthPath')} label="Health check path" bind:value={healthPath} error={fErrors.healthPath} hint="Starts with /, for example /health." />
 				{/if}
-				<Field id={idOf('timeoutS')} label="Health timeout (seconds)" bind:value={timeoutS} inputmode="numeric" error={fErrors.timeoutS} hint="How long the new version has to become healthy. 5 to 600." />
-				<Field id={idOf('passes')} label="Health passes" bind:value={passes} inputmode="numeric" error={fErrors.passes} hint="Consecutive passing checks needed. 1 to 10." />
+				<Field id={idOf('timeoutS')} label="Health timeout (seconds)" bind:value={timeoutS} inputmode="numeric" error={fErrors.timeoutS} hint={`How long the new version has to become healthy. 5 to 600.${from('health.timeout')}`} />
+				<Field id={idOf('passes')} label="Health passes" bind:value={passes} inputmode="numeric" error={fErrors.passes} hint={`Consecutive passing checks needed. 1 to 10.${from('health.passes')}`} />
 			</fieldset>
 			<fieldset aria-describedby={forced ? 'st-why' : undefined}>
 				<legend>Strategy</legend>
@@ -533,18 +546,21 @@
 						<p id="st-sf" class="hint">Stops the old version, then starts the new one. The app is briefly down, and only one version ever runs.</p>
 					</div>
 				</div>
+				{#if from('app.strategy')}<p class="hint">{from('app.strategy')}</p>{/if}
 				{#if forced}<p id="st-why" class="hint forced" data-testid="strategy-forced-why"><span aria-hidden="true">◆</span> {stopFirstReason(current.volumes)}</p>{/if}
 			</fieldset>
-			<Field id={idOf('drainS')} label="Drain time (seconds)" bind:value={drainS} inputmode="numeric" error={fErrors.drainS} hint="Blue-green: how long the old version keeps finishing requests. 10 to 300." />
-			<Field id={idOf('graceS')} label="Stop grace (seconds)" bind:value={graceS} inputmode="numeric" error={fErrors.graceS} hint="How long a stopping container may take before it is killed. 0 to 300." />
+			<Field id={idOf('drainS')} label="Drain time (seconds)" bind:value={drainS} inputmode="numeric" error={fErrors.drainS} hint={`Blue-green: how long the old version keeps finishing requests. 10 to 300.${from('app.drain')}`} />
+			<Field id={idOf('graceS')} label="Stop grace (seconds)" bind:value={graceS} inputmode="numeric" error={fErrors.graceS} hint={`How long a stopping container may take before it is killed. 0 to 300.${from('app.stop_grace')}`} />
 			<Field id={idOf('keepVersions')} label="Versions kept for rollback" bind:value={keepVersions} inputmode="numeric" error={fErrors.keepVersions} hint="1 to 10. The live version is always kept. Lowering this removes older images at the next cleanup; versions built from git cannot be pulled again. Lowering it asks for a fresh two-factor code." />
 			<div class="actions"><button type="submit" class="primary" aria-disabled={fBusy ? 'true' : undefined}>{fBusy ? 'Saving…' : 'Save settings'}</button><span class="inline" aria-hidden="true">{fStatus}</span></div>
 		</form>
 	</section>
 
-	<ResourcesForm {ctx} {docker} />
+	{#if !ctx.service?.database}<ConfigFileForm {ctx} bind:info={config} failed={configFailed} reason={(why) => (stepUpFor = why)} />{/if}
 
-	{#if !ctx.service?.database}<ProcessesForm {ctx} {docker} reason={(why) => (stepUpFor = why)} />{/if}
+	<ResourcesForm {ctx} {docker} {from} />
+
+	{#if !ctx.service?.database}<ProcessesForm {ctx} {docker} {from} reason={(why) => (stepUpFor = why)} />{/if}
 
 	<StorageForm {ctx} {docker} reason={(why) => (stepUpFor = why)} />
 

@@ -114,7 +114,7 @@ func checkFrozen(ctx context.Context, tx *sql.Tx, service int64, was frozen, wit
 	if err := checkContainers(ctx, tx, service, cur); err != nil {
 		return cur, err
 	}
-	if !was.equal(cur, withEnv) {
+	if !was.equal(cur.comparable(was), withEnv) {
 		return cur, actions.Conflict("%s", changedMessage)
 	}
 	return cur, nil
@@ -712,6 +712,7 @@ func (d *svcDeps) cancel(ctx context.Context, c actions.Call, in CancelIn) (Canc
 var nonCancellableStages = []string{StageSwitch, StageCommit, StageDrain, StageStopOld, StageDone}
 
 func registerDeployActions(r *actions.Registry, d *svcDeps) {
+	registerConfigFileActions(r, d)
 	actions.Register(r, actions.Def[ServiceDeployIn, DeployOut]{
 		Name: "services.deploy", Summary: "Queue a deploy of a service, optionally of another tag or digest of its current repository. A newer deploy replaces older queued ones.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in ServiceDeployIn) string { return in.Service },

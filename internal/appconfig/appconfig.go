@@ -3,6 +3,9 @@
 // checked here, and no error ever holds a value from it.
 //
 // It only reads. Laying a file over a service's settings is a later step.
+//
+// Stored files are parsed again at every start, redeploy and rollback: a later ServerDock must
+// never read version 1 more strictly, or versions that run today could no longer be started.
 package appconfig
 
 import (
@@ -121,6 +124,11 @@ type Static struct {
 type Options struct {
 	// SecretNames are the names of the service's secret variables in the panel.
 	SecretNames []string
+	// Stored: the file was accepted when its build read it. What looks like a secret is
+	// judged only for a new file, so that a version that runs can always be started again.
+	Stored bool
+	// CheckSecrets refuses a name in build.secrets that is not in SecretNames: at a build.
+	CheckSecrets bool
 	// MinHealthTimeoutS is the shortest health timeout that can pass when the service waits
 	// for Docker's own check (health kind container): its first result comes after an
 	// interval. 0: the service does not. A file with [health] path asks over HTTP instead.
@@ -245,7 +253,7 @@ func Read(data []byte, opts Options) (File, error) {
 	if err != nil {
 		return none, parseError(err)
 	}
-	c := &checker{text: text, keys: md.Keys(), secrets: opts.SecretNames, minHealth: opts.MinHealthTimeoutS}
+	c := &checker{text: text, keys: md.Keys(), secrets: opts.SecretNames, checkSecrets: opts.CheckSecrets, stored: opts.Stored, minHealth: opts.MinHealthTimeoutS}
 	// The decoder matches keys without their case; we do not.
 	for _, key := range md.Keys() {
 		if !knownKey(key) {
@@ -391,7 +399,9 @@ type checker struct {
 	secrets []string
 	err     error
 
-	minHealth int
+	minHealth    int
+	checkSecrets bool
+	stored       bool
 }
 
 // lineAt makes the decoder say on which line a key stands: its errors carry the position, and
@@ -471,8 +481,18 @@ func (c *checker) command(cmd []string, valid func([]string) error, key ...strin
 		c.fail(key, "the command is empty; leave the key out for the image's own")
 		return
 	}
-	c.check(valid(cmd), key...)
-	if slices.ContainsFunc(cmd, secretValue) {
+	if err := valid(cmd); err != nil {
+		// The reference check quotes what stands between the brackets: the file's text is
+		// not repeated. A command around a deploy has no references and passes it.
+		for i, a := range cmd {
+			if _, bad := policy.CommandRefs([]string{a}); bad != nil {
+				err = fmt.Errorf("argument %d has a $( ) reference that is not closed or does not name a variable", i+1)
+				break
+			}
+		}
+		c.check(err, key...)
+	}
+	if !c.stored && slices.ContainsFunc(cmd, secretValue) {
 		c.fail(key, "the command holds what looks like a secret; pass it as a secret variable and write $(NAME)")
 	}
 }
@@ -567,6 +587,15 @@ func (c *checker) file(r *raw) File {
 		}
 		c.buildArgs(b.Args)
 		c.names(b.Secrets, MaxSecrets, "build", "secrets")
+		for i, n := range b.Secrets {
+			if c.checkSecrets && !slices.Contains(c.secrets, n) {
+				c.fail([]string{"build", "secrets"}, fmt.Sprintf("entry %d is not a secret variable of this app; set it as one in the panel first", i+1))
+			}
+			// BuildKit would use it to fetch the repository.
+			if strings.HasPrefix(strings.ToUpper(n), "GIT_AUTH_") {
+				c.fail([]string{"build", "secrets"}, "names starting with GIT_AUTH_ are how the repository is fetched")
+			}
+		}
 		f.Build = Build{Dockerfile: b.Dockerfile, Args: b.Args, Secrets: b.Secrets}
 	}
 	if q := r.Require; q != nil {
@@ -689,8 +718,8 @@ func (c *checker) buildArgs(args map[string]string) {
 		if strings.HasPrefix(strings.ToUpper(n), "BUILDKIT_") {
 			c.fail([]string{"build", "args", n}, "names starting with BUILDKIT_ change how the build itself works")
 		}
-		if len(args[n]) > maxArgBytes {
-			c.fail([]string{"build", "args", n}, fmt.Sprintf("a build argument is at most %d bytes", maxArgBytes))
+		if len(n)+len(args[n]) > maxArgBytes {
+			c.fail([]string{"build", "args", n}, fmt.Sprintf("a build argument's name and value are at most %d bytes", maxArgBytes))
 		}
 	}
 	c.variables(args, "build", "args")
@@ -706,6 +735,7 @@ func (c *checker) variables(vars map[string]string, table ...string) {
 		switch {
 		case slices.Contains(c.secrets, name):
 			c.fail(key, "this is a secret variable of the app; its value stays in the panel")
+		case c.stored:
 		case secretName(name):
 			c.fail(key, "the name says this is a secret; set it as a secret variable in the panel, not in the repository")
 		case secretValue(value):

@@ -95,12 +95,14 @@ func (d *svcDeps) setResources(ctx context.Context, in SetResourcesIn) (ServiceC
 		nnp = 1
 	}
 	var id int64
+	var before savedSettings
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		cur, err := d.load(ctx, tx, in.Service)
 		if err != nil {
 			return err
 		}
 		id = cur.id
+		before, _ = d.savedSettings(ctx, cur.id) // what is committed: this write is not yet
 		_, err = tx.ExecContext(ctx, `UPDATE services SET memory_mb = ?, cpus_milli = ?, no_new_privileges = ?, updated_at = ? WHERE id = ?`,
 			mem, cpu, nnp, d.stamp(), cur.id)
 		return err
@@ -116,5 +118,5 @@ func (d *svcDeps) setResources(ctx context.Context, in SetResourcesIn) (ServiceC
 	if oerr != nil {
 		return ServiceChangeOut{}, oerr
 	}
-	return ServiceChangeOut{Service: so, Applied: true, Notice: "Saved. Deploy to apply."}, nil
+	return ServiceChangeOut{Service: so, Applied: true, Notice: d.savedNotice(ctx, id, before, "Saved. Deploy to apply.")}, nil
 }

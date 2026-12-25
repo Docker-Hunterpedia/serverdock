@@ -8,15 +8,15 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // SwitchSnapshot is the snapshot of the data deploy that puts another part of a volume in use
 // (plan 0042): the live version's image with the service's present settings, stop-first.
 // deploy is the live deploy it was made from.
-func SwitchSnapshot(ctx context.Context, q interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-}, service int64, sw DataSwitch) (raw []byte, deploy int64, err error) {
+func SwitchSnapshot(ctx context.Context, st *store.Store, box *secretbox.Box, service int64, sw DataSwitch) (raw []byte, deploy int64, err error) {
+	q := st.R
 	var strategy, snapshot string
 	var imageID, digest sql.NullString
 	err = q.QueryRowContext(ctx, `SELECT s.strategy, d.id, d.snapshot_json, d.image_id, d.repo_digest FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, service).
@@ -39,6 +39,15 @@ func SwitchSnapshot(ctx context.Context, q interface {
 		return nil, 0, err
 	}
 	f.apply(&snap, strategy, false)
+	// The live version's serverdock.toml, as a redeploy lays it over the copy (plan 0044).
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: st, Box: box}}
+	row, err := d.loadID(ctx, service)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := d.again(ctx, row, &snap, f, false); err != nil {
+		return nil, 0, err
+	}
 	snap.Strategy = jobs.StrategyStopFirst
 	found := false
 	for i := range snap.Mounts {

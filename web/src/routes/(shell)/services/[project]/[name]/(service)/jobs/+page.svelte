@@ -14,6 +14,7 @@
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import RunOutput from '../../../../../../../lib/RunOutput.svelte';
 	import { intField, loadErrorMessage, notDone, type ServiceChange } from '../../../../../../../lib/services';
+	import { getConfigFile, mark, overriddenNotice, type ConfigFile } from '../../../../../../../lib/configfile';
 	import { isAdmin } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { DAYS, argvOf, cronOf, lineOf, runMark, scheduleText, took, whenOf, type CommandLine, type CronJob, type OneOff, type TaskRun } from '../../../../../../../lib/tasks';
@@ -71,7 +72,14 @@
 	}
 	const going = () => jobs?.some((j) => j.running) || once.some((o) => o.state === 'running');
 	const seen = () => document.visibilityState !== 'hidden' && going() && void load();
+	// serverdock.toml: a command it names around a deploy wins over the one saved here.
+	let config: ConfigFile | undefined = $state();
 	onMount(() => {
+		if (may)
+			void getConfigFile(ctx.ref).then(
+				(c) => (config = c),
+				() => undefined
+			);
 		setStepUpHandler((why, verb) => stepUp!.ask(why, verb));
 		ctx.extraRefresh = () => void load();
 		document.addEventListener('visibilitychange', seen);
@@ -201,7 +209,7 @@
 		try {
 			const out = await sure<ServiceChange>('services.set_deploy_commands', { service: ctx.ref, ...input } as ActionInput<'services.set_deploy_commands'>);
 			ctx.service = out.service;
-			ctx.say('Saved. The next deploy uses these commands.');
+			ctx.say(overriddenNotice(out.notice) || 'Saved. The next deploy uses these commands.');
 		} catch (err) {
 			await ctx.fail(err);
 		} finally {
@@ -278,9 +286,9 @@
 {#if may}
 <Card id="around" title="Before and after a deploy">
 	<form novalidate onsubmit={saveDeploy}>
-		<CommandField id="dc-before" label="Before the new version goes live" bind:line={before} error={dErrs.before} hint="For example a database migration. If it fails, the deploy stops and the old version keeps running. It may run twice after an interruption, so it must be safe to repeat." />
+		<CommandField id="dc-before" label="Before the new version goes live" bind:line={before} error={dErrs.before} hint={`For example a database migration. If it fails, the deploy stops and the old version keeps running. It may run twice after an interruption, so it must be safe to repeat.${mark(config, 'deploy.before')}`} />
 		{#if before.text.trim()}<Field id="dc-beforeS" label="Stop it after (seconds)" bind:value={beforeS} inputmode="numeric" error={dErrs.beforeS} />{/if}
-		<CommandField id="dc-after" label="After the new version is live" bind:line={after} error={dErrs.after} hint="For example warming a cache. If it fails, the new version stays and you get an alert." />
+		<CommandField id="dc-after" label="After the new version is live" bind:line={after} error={dErrs.after} hint={`For example warming a cache. If it fails, the new version stays and you get an alert.${mark(config, 'deploy.after')}`} />
 		{#if after.text.trim()}<Field id="dc-afterS" label="Stop it after (seconds)" bind:value={afterS} inputmode="numeric" error={dErrs.afterS} />{/if}
 		<p class="hint">Leave a command empty for none. A rollback runs neither.</p>
 		<div class="actions"><button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>Save commands</button></div>

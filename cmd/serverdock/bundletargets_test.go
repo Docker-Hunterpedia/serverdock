@@ -129,7 +129,7 @@ func TestBundleLooksForEverySealedValue(t *testing.T) {
 	}
 	sum := strings.Repeat("a", 64)
 	exec(`INSERT INTO service_config_files(service_id, sha256, body, created_at) VALUES (?, ?, ?, 'x')`, service, sum,
-		seal(fmt.Sprintf("service_config_files/%d/%s/body", service, sum), "[build]\ncontext = \"config-file-sentinel\"\n"))
+		seal(fmt.Sprintf("service_config_files/%d/%s/body", service, sum), "[build]\ncontext = \"config-file-sentinel\"\n[app]\ncommand = [\"run\", 'literal-item-sentinel']\n[[x]]\ny = \"\"\"\ntable-item-sentinel\"\"\"\n"))
 	exec(`INSERT INTO compose_stacks(project_id, applied, source, applied_at) VALUES (?, ?, 'file', 'x')`, project,
 		seal(fmt.Sprintf("compose_stacks/%d/applied", project), `{"web":{"env":[{"name":"PW","value":"stack-value-sentinel"}],"command":["run","--key=stack-command-sentinel"]}}`))
 
@@ -137,7 +137,7 @@ func TestBundleLooksForEverySealedValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`context = "config-file-sentinel"`, "stack-value-sentinel", "--key=stack-command-sentinel", "git-token-sentinel", "webhook-sentinel", "appkeysentinel0123456789", "app-hook-sentinel", "app-client-sentinel",
+	for _, want := range []string{`context = "config-file-sentinel"`, "config-file-sentinel", "literal-item-sentinel", "table-item-sentinel", "stack-value-sentinel", "--key=stack-command-sentinel", "git-token-sentinel", "webhook-sentinel", "appkeysentinel0123456789", "app-hook-sentinel", "app-client-sentinel",
 		"old-s3-sentinel", "https://h.example/notify-url-sentinel", "notify-key-sentinel",
 		base64.StdEncoding.EncodeToString([]byte("mac-key-sentinel")), auth.TOTPSecret([]byte("totp-seed-sentinel"))} {
 		if !slices.Contains(vals, want) {

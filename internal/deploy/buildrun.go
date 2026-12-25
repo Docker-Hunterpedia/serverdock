@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -543,10 +544,6 @@ func stillAdmin(ctx context.Context, tx *sql.Tx, a actions.Actor) error {
 	return nil
 }
 
-// containerGateMarginS is what a gate on Docker's own check needs beyond its interval and
-// timeout: the time to start and to be asked.
-const containerGateMarginS = 5
-
 // useConfig checks the file against the service before anything is built, so that a wrong
 // one ends the build and leaves what runs alone, keeps it, and takes what it says about the
 // build. Its error is shown: it holds no value of the file.
@@ -571,10 +568,9 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 			secrets = append(secrets, v.Name)
 		}
 	}
-	opts := appconfig.Options{SecretNames: secrets}
+	opts := appconfig.Options{SecretNames: secrets, CheckSecrets: true}
 	if r.healthKind == HealthContainer && f.run != nil && f.run.Healthcheck != nil {
-		h := f.run.Healthcheck.Filled()
-		opts.MinHealthTimeoutS = h.IntervalS + h.TimeoutS + containerGateMarginS
+		opts.MinHealthTimeoutS = f.run.Healthcheck.GateS()
 	}
 	file, err := appconfig.Read(data, opts)
 	if err != nil {
@@ -588,8 +584,24 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 	if err := requireEnv(file, vars); err != nil {
 		return shownConfig(err, failed)
 	}
+	if err := checkRefs(file, snap, vars); err != nil {
+		return shownConfig(err, failed)
+	}
 	if err := snap.Validate(); err != nil {
 		return fmt.Errorf("%s: %v", appconfig.FileName, err)
+	}
+	// The web port rules of an exposed app, asked here so that a clash ends the build before
+	// it builds. The enqueue asks again (checkFileRow).
+	if file.App.Port != nil {
+		var exposed bool
+		if err := e.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM services WHERE id = ?1 AND public_port IS NOT NULL) OR EXISTS(SELECT 1 FROM domains WHERE service_id = ?1)`, b.service).Scan(&exposed); err != nil {
+			return failed
+		}
+		if exposed {
+			if err := checkWebPort(ctx, e.DB.R, b.service, snap.ContainerPort); err != nil {
+				return shownConfig(err, failed)
+			}
+		}
 	}
 	err = e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		id, err := storeConfig(ctx, tx, e.Box, b.service, data, e.stamp())
@@ -602,6 +614,14 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 	})
 	if err != nil {
 		return failed
+	}
+	req.BuildArgs = file.Build.Args
+	for _, name := range file.Build.Secrets {
+		i := slices.IndexFunc(vars, func(v envDocVar) bool { return v.Name == name })
+		if v := vars[i].Value; len(v) > build.MaxBuildArgBytes || strings.ContainsRune(v, 0) {
+			return fmt.Errorf("%s: build.secrets: the value of %s is longer than %d bytes, or holds a NUL byte", appconfig.FileName, name, build.MaxBuildArgBytes)
+		}
+		req.BuildSecrets = append(req.BuildSecrets, build.BuildSecret{Name: name, Value: vars[i].Value})
 	}
 	if file.Build.Dockerfile != nil {
 		req.Dockerfile = *file.Build.Dockerfile

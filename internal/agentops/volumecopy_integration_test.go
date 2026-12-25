@@ -113,7 +113,8 @@ func volumeSocketRig(t *testing.T) *agentops.Client {
 }
 
 // Plan 0042: beside a running app, a log that is truncated and a file that only grows do not
-// fail the copy.
+// fail the copy. The log is large for a moment, about 30 times a second: without the pause five
+// readings in a row could be cut at it, and giving up then is right (maxStuck).
 func TestIntegrationVolumeOutLive(t *testing.T) {
 	if exec.Command("docker", "info").Run() != nil {
 		t.Skip("no Docker")
@@ -128,15 +129,18 @@ func TestIntegrationVolumeOutLive(t *testing.T) {
 	for _, args := range [][]string{
 		{"volume", "create", "--label", agentops.LabelManaged + "=1", "--label", agentops.LabelInstance + "=" + vcInstance, "--label", agentops.LabelService + "=7", vol},
 		{"run", "-d", "--name", app, "--network", "none", "-v", vol + ":/data", "alpine", "sh", "-c",
-			"cd /data && echo z > z && while true; do truncate -s 4M log; echo x >> grows; truncate -s 100 log; done"},
+			"cd /data && echo z > z && while true; do truncate -s 4M log; echo x >> grows; truncate -s 100 log; sleep 0.03; done"},
 	} {
 		if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
 			t.Fatal(err, string(out))
 		}
 	}
 	c := volumeSocketRig(t)
-	changed := int64(0)
-	for range 10 {
+	changed, copies := int64(0), 0
+	for ; copies < 10 || changed == 0; copies++ {
+		if copies == 500 {
+			t.Fatalf("none of %d copies met a file that was being cut", copies)
+		}
 		var names []string
 		res, err := c.VolumeOut(context.Background(), agentops.VolumeOutArgs{Service: 7, Volume: vol, Live: true, MaxS: 120}, readAll(&names))
 		if err != nil {
@@ -147,7 +151,7 @@ func TestIntegrationVolumeOutLive(t *testing.T) {
 		}
 		changed += res.Changed
 	}
-	t.Log("changed files over ten copies:", changed)
+	t.Logf("changed files over %d copies: %d", copies, changed)
 }
 
 // Plan 0042: a volume restored from its copy is the volume: owners, modes, links, long names.

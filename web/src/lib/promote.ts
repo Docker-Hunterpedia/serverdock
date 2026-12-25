@@ -2,6 +2,7 @@
 // name what the target lacks, confirm, and ask once more only when the server says it may be another program.
 import type ConfirmDialog from './ConfirmDialog.svelte';
 import { ApiError, runAction, withStepUp } from './api';
+import { promotionLines } from './configfile';
 import type { components } from './api-types';
 import { missingLines, withoutApiHint } from './environments';
 import { hasShape, shapeWords } from './processes';
@@ -61,7 +62,9 @@ export async function promoteFlow(f: PromoteFlow): Promise<void> {
 	// The target keeps its own copies and workers (plan 0043): a difference is said before, not found after.
 	const shapes = await differentShapes(f.from, f.to);
 	if (!f.here()) return;
-	warnings = [...warnings, ...shapes];
+	const file = await promotionLines(f.from, f.to, f.number);
+	if (!f.here()) return;
+	warnings = [...warnings, ...shapes, ...file];
 	const lines = [
 		`${f.to} deploys the image that ${f.from} runs now: ${f.image} (deploy #${f.number}). Nothing is built or pulled again.`,
 		'It keeps its own variables, files, limits, volumes and domains. Its health check decides whether the new version takes over.'

@@ -20,6 +20,7 @@
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
 	import { ApiError, Cancelled, runAction, signedOutReason } from '../../../../../../../lib/api';
 	import { DeployWatch } from '../../../../../../../lib/deploywatch.svelte';
+	import { fromWords, loweredLines, notUsedLines } from '../../../../../../../lib/configfile';
 	import { takeCreated, type Created } from '../../../../../../../lib/flow.svelte';
 	import {
 		KIND_WORDS,
@@ -130,6 +131,7 @@
 	});
 	const strategy = $derived(d?.strategy || 'blue_green');
 	const cfg = $derived(watch.data?.config ?? undefined);
+	const file = $derived(watch.data?.config_file ?? undefined);
 	const logParts = $derived(watch.log.kind === 'text' ? splitLog(watch.log.log.text ?? '') : undefined);
 
 	async function say(error: string) {
@@ -353,6 +355,15 @@
 				<dt>Environment</dt>
 				<dd data-testid="deploy-env">{#if cfg?.env_version}Version {cfg.env_version} (names only; values are never shown here){:else}None: this deploy ran with no variables of its own.{/if}</dd>
 				{#if cfg?.file_version}<dt>Config files</dt><dd>Version {cfg.file_version}</dd>{/if}
+				{#if file}
+					<dt class="from-file">From {fromWords(file)}</dt>
+					<dd class="from-file" data-testid="deploy-config-file">
+						{#if file.lost}The file can no longer be read. Build again.{:else if !file.keys?.length && !file.not_used?.length}No setting{:else}
+							<ul>{#each file.keys as key (key)}<li><code>{key}</code></li>{/each}</ul>
+							{#each [...loweredLines(file), ...notUsedLines(file)] as line (line)}<p>{line}</p>{/each}
+						{/if}
+					</dd>
+				{/if}
 				<dt>Memory limit</dt>
 				<dd data-testid="deploy-memory">{!cfg ? 'Not recorded for this deploy' : cfg.memory_mb ? `${cfg.memory_mb.toLocaleString('en-US')} MB` : 'No limit'}</dd>
 				<dt>CPU limit</dt>
@@ -486,6 +497,10 @@
 {/if}
 
 <style>
+	/* The list of keys takes the card's whole width: beside its label it is a narrow column on a phone. */
+	.from-file {
+		grid-column: 1 / -1;
+	}
 	/* The stage grid (plan 0016 step 7): the current stage and a failed one have a 2 px border; a skipped one is
 	   dashed and says "Skipped" in words. Forced colours keep every border, so the word and the border carry it. */
 	.stagegrid {

@@ -444,6 +444,10 @@ func validInput(name string) string {
 		return `{"service":"p/x","command":["app"]}`
 	case "services.set_run_options":
 		return `{"service":"p/x","run":{"user":"app"}}`
+	case "services.config_file":
+		return `{"service":"p/x"}`
+	case "services.set_config_file":
+		return `{"service":"p/x","enabled":false}`
 	// Scheduled jobs, deploy commands and site rules (plan 0037).
 	case "services.set_deploy_commands":
 		return `{"service":"p/x","before":{"command":["app"]}}`

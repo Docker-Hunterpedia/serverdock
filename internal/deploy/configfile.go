@@ -90,9 +90,8 @@ func overlayFile(s *Snapshot, file appconfig.File, rollback, staticFolder bool) 
 	if h := file.Health; h.Path != nil {
 		s.Health.Kind, s.Health.Path = "http", *h.Path
 	}
-	if t := file.Health.TimeoutS; t != nil {
-		s.Health.TimeoutS = *t
-	}
+	// Times hold a job worker, so the panel's are the ceiling, as for memory.
+	s.Health.TimeoutS = smallerLimit(s.Health.TimeoutS, file.Health.TimeoutS)
 	if p := file.Health.Passes; p != nil {
 		s.Health.Passes = *p
 	}
@@ -121,12 +120,8 @@ func overlayFile(s *Snapshot, file appconfig.File, rollback, staticFolder bool) 
 		s.Processes = procs
 	}
 	if !rollback {
-		if c := fileCommand(file.Before); c != nil {
-			s.Before = c
-		}
-		if c := fileCommand(file.After); c != nil {
-			s.After = c
-		}
+		s.Before = fileCommand(file.Before, s.Before)
+		s.After = fileCommand(file.After, s.After)
 	}
 	return nil
 }
@@ -151,15 +146,53 @@ func smallerLimit(panel int, file *int) int {
 	return panel
 }
 
-func fileCommand(c *appconfig.Command) *DeployCommand {
+// fileCommand is the file's command in the place of the panel's, which it keeps when the
+// file has none. It runs at most as long as the panel's one, and without one at most the
+// usual 600 seconds.
+func fileCommand(c *appconfig.Command, panel *DeployCommand) *DeployCommand {
 	if c == nil {
-		return nil
+		return panel
+	}
+	ceiling := DefaultCommandTimeoutS
+	if panel != nil && panel.TimeoutS != 0 {
+		ceiling = panel.TimeoutS
 	}
 	out := &DeployCommand{Command: slices.Clone(c.Command), TimeoutS: c.TimeoutS}
 	if out.TimeoutS == 0 {
 		out.TimeoutS = DefaultCommandTimeoutS
 	}
+	out.TimeoutS = min(out.TimeoutS, ceiling)
 	return out
+}
+
+// checkRefs refuses a command of the file that refers to a variable the version will not
+// have. The argument is named by its number only: the text is the file's.
+func checkRefs(file appconfig.File, s Snapshot, panel []envDocVar) error {
+	have := map[string]bool{}
+	for _, v := range panel {
+		have[v.Name] = true
+	}
+	for name := range file.Env {
+		have[name] = true
+	}
+	check := func(key string, cmd []string) error {
+		for i, a := range cmd {
+			refs, err := policy.CommandRefs([]string{a})
+			if err != nil || slices.ContainsFunc(refs, func(n string) bool { return !have[n] }) {
+				return refuseFile("%s: argument %d refers to a variable the app does not have", key, i+1)
+			}
+		}
+		return nil
+	}
+	if err := check("app.command", file.App.Command); err != nil {
+		return err
+	}
+	for _, p := range s.Processes { // a process the version does not run is not judged
+		if err := check("processes."+p.Name+".command", file.Processes[p.Name].Command); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // requireEnv refuses a deploy while a variable the file asks for is missing, and one whose
@@ -268,7 +301,9 @@ func readStored(ctx context.Context, q rowQuerier, box *secretbox.Box, service, 
 	if err != nil {
 		return appconfig.File{}, err
 	}
-	file, err := appconfig.Read(data, appconfig.Options{})
+	// Only a new file is judged for what looks like a secret: a later ServerDock that knows
+	// more shapes must still start the versions that run today.
+	file, err := appconfig.Read(data, appconfig.Options{Stored: true})
 	if err != nil {
 		return file, actions.Conflict("%v", err)
 	}
@@ -295,6 +330,9 @@ func (d *svcDeps) layFile(ctx context.Context, service int64, file appconfig.Fil
 	if err := requireEnv(file, vars); err != nil {
 		return err
 	}
+	if err := checkRefs(file, *s, vars); err != nil {
+		return err
+	}
 	s.ConfigFileID = id
 	if err := s.Validate(); err != nil {
 		return refuseFile("%v", err)
@@ -303,7 +341,8 @@ func (d *svcDeps) layFile(ctx context.Context, service int64, file appconfig.Fil
 }
 
 // fromUpload says whether a version was built from an upload. Only a build that says it was
-// made from Git counts against it: old build rows are removed.
+// made from Git counts against it: old build rows are removed. So a service whose Git source
+// went counts as an upload once the row of the version's build is gone.
 func fromUpload(ctx context.Context, q rowQuerier, imageID string) (bool, error) {
 	var source string
 	err := q.QueryRowContext(ctx, `SELECT source FROM builds WHERE image_id = ? ORDER BY id DESC LIMIT 1`, imageID).Scan(&source)
@@ -354,7 +393,8 @@ func checkFileRow(ctx context.Context, tx *sql.Tx, service int64, snap Snapshot)
 		return err
 	}
 	if !there {
-		return actions.Conflict("%s", configGoneMessage)
+		// A clean-up took the copy between its making and here.
+		return actions.Conflict("the serverdock.toml of this deploy was removed while it was being queued; try again")
 	}
 	if exposed && snap.ContainerPort != 0 {
 		return checkWebPort(ctx, tx, service, snap.ContainerPort)

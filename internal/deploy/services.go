@@ -1649,6 +1649,7 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 		pull = p
 	}
 	var id int64
+	var before savedSettings
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		cur, err := d.load(ctx, tx, in.Service)
 		if err != nil {
@@ -1739,6 +1740,7 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 		if err := checkDatabaseRef(ctx, tx, cur.id, image); err != nil {
 			return err
 		}
+		before, _ = d.savedSettings(ctx, cur.id) // what is committed: this write is not yet
 		_, err = tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, container_port = ?, health_kind = ?, health_path = ?,
 			health_timeout_s = ?, health_passes = ?, strategy = ?, drain_s = ?, stop_grace_s = ?, keep_versions = ?, updated_at = ? WHERE id = ?`,
 			image, cport, h.Kind, path, h.TimeoutS, h.Passes, strategy, drain, grace, keep, d.stamp(), cur.id)
@@ -1758,7 +1760,7 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 	if oerr != nil {
 		return ServiceChangeOut{}, oerr
 	}
-	return ServiceChangeOut{Service: so, Applied: true, Notice: "Saved. Deploy to apply."}, nil
+	return ServiceChangeOut{Service: so, Applied: true, Notice: d.savedNotice(ctx, id, before, "Saved. Deploy to apply.")}, nil
 }
 
 func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourceIn) (ServiceChangeOut, error) {
@@ -1785,6 +1787,11 @@ func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourc
 		// Setting an image ends building from git (plan 0007): the git source and the
 		// webhook go with it, in the same transaction.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM webhooks WHERE service_id = ?`, cur.id); err != nil {
+			return err
+		}
+		// A serverdock.toml switched off stays off when a Git source comes back (plan 0044).
+		if _, err := tx.ExecContext(ctx, `UPDATE services SET config_file_off = (SELECT g.config_path IS NULL FROM git_sources g WHERE g.service_id = services.id)
+			WHERE id = ? AND EXISTS(SELECT 1 FROM git_sources WHERE service_id = services.id)`, cur.id); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM git_sources WHERE service_id = ?`, cur.id); err != nil {

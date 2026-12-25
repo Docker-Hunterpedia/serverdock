@@ -6,10 +6,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 )
 
@@ -299,5 +302,127 @@ func TestAnUploadRequestNamesNoRepository(t *testing.T) {
 		if _, err := q.Argv(); err == nil {
 			t.Error(name)
 		}
+	}
+}
+
+// Arguments and secrets of the file reach buildctl as options and environment, never as a
+// value in the argument list, and are blanked in the log.
+func TestBuildArgumentsAndSecrets(t *testing.T) {
+	const secret = "npm-SECRET-value-123"
+	f, b := configRig([]entry{{name: "out/serverdock.toml", body: "x"}})
+	f.buildOut = "#5 0.1 the token is " + secret + " ok\n"
+	r := req(t)
+	r.Commit = sha40
+	r.Config = &ConfigStep{Path: "serverdock.toml", Use: func(_ []byte, _ bool, q *Request) error {
+		q.BuildArgs = map[string]string{"B": "2", "A": "1"}
+		q.BuildSecrets = []BuildSecret{{Name: "NPM_TOKEN", Value: secret}, {Name: "PATH", Value: "other-value-9999"}}
+		return nil
+	}}
+	log := NewLogBuffer(nil)
+	if _, err := b.Run(context.Background(), r, log, nil); err != nil {
+		t.Fatal(err)
+	}
+	image, read := buildArgvs(f)
+	line := strings.Join(image, " ")
+	if !strings.Contains(line, "--opt build-arg:A=1 --opt build-arg:B=2 --secret id=NPM_TOKEN,env=SD_BUILD_SECRET_1 --secret id=PATH,env=SD_BUILD_SECRET_2") ||
+		strings.Contains(line, secret) || strings.Contains(strings.Join(read, " "), "build-arg:A") {
+		t.Fatalf("%s", line)
+	}
+	for i, a := range f.execs {
+		env := strings.Join(f.envs[i], " ")
+		isImage := a[0] == "buildctl" && slices.Equal(a, image)
+		if isImage != strings.Contains(env, "SD_BUILD_SECRET_1="+secret) {
+			t.Errorf("env of %v", a)
+		}
+	}
+	if text, _ := log.Text(); strings.Contains(text, secret) || !strings.Contains(text, "the token is [redacted] ok") {
+		t.Errorf("%s", text)
+	}
+}
+
+func TestALogThatCannotBeBlankedIsNotKept(t *testing.T) {
+	for name, secret := range map[string]string{"short": "pw1", "lines": "first-line-value\nsecond-line-value"} {
+		f, b := configRig([]entry{{name: "out/serverdock.toml", body: "x"}})
+		f.buildOut, f.buildCode = "#5 0.1 pw1 first-line-value\n#5 0.2 second-line-value\n", 1
+		r := req(t)
+		r.Commit = sha40
+		r.Config = &ConfigStep{Path: "serverdock.toml", Use: func(_ []byte, _ bool, q *Request) error {
+			q.BuildSecrets = []BuildSecret{{Name: "X", Value: secret}}
+			return nil
+		}}
+		log := NewLogBuffer(nil)
+		_, err := b.Run(context.Background(), r, log, nil)
+		text, _ := log.Text()
+		all := text + " " + err.Error() + " " + strings.Join(log.Tail(20), " ")
+		if strings.Contains(all, "line-value") || strings.Contains(all, "pw1 ") || !strings.Contains(text, "not kept") {
+			t.Errorf("%s: %s", name, all)
+		}
+	}
+}
+
+func TestTheMostArgumentsAndSecretsFitOneExec(t *testing.T) {
+	r := req(t)
+	r.Username, r.Token = "x-access-token", "ghs_SECRETSECRETSECRET123"
+	r.BuildArgs = map[string]string{}
+	for i := range MaxBuildArgs {
+		r.BuildArgs["ARG"+strconv.Itoa(i)] = strings.Repeat("v", MaxBuildArgBytes-5)
+	}
+	for i := range MaxBuildSecrets {
+		r.BuildSecrets = append(r.BuildSecrets, BuildSecret{Name: "S" + strconv.Itoa(i), Value: strings.Repeat("s", MaxBuildArgBytes)})
+	}
+	for name, q := range map[string]Request{"git": r, "upload": {Source: bytesSource{}, Dockerfile: "Dockerfile", Tag: r.Tag, BuildArgs: r.BuildArgs, BuildSecrets: r.BuildSecrets}} {
+		argv, err := q.Argv()
+		if err != nil || len(argv) > dockerapi.MaxExecArgs || len(q.Env()) > dockerapi.MaxExecEnv {
+			t.Fatal(name, err, len(argv), len(q.Env()))
+		}
+		for _, a := range append(argv, q.Env()...) {
+			if len(a) > dockerapi.MaxExecArg {
+				t.Errorf("%s: an argument of %d bytes", name, len(a))
+			}
+		}
+	}
+	for name, set := range map[string]func(*Request){
+		"17 arguments": func(q *Request) { q.BuildArgs = maps.Clone(r.BuildArgs); q.BuildArgs["ONE_MORE"] = "" },
+		"7 secrets":    func(q *Request) { q.BuildSecrets = append(slices.Clone(r.BuildSecrets), BuildSecret{Name: "Z"}) },
+		"BUILDKIT":     func(q *Request) { q.BuildArgs = map[string]string{"BuildKit_Syntax": "x"} },
+		"a long value": func(q *Request) { q.BuildArgs = map[string]string{"A": strings.Repeat("v", MaxBuildArgBytes)} },
+		"a long secret": func(q *Request) {
+			q.BuildSecrets = []BuildSecret{{Name: "A", Value: strings.Repeat("v", MaxBuildArgBytes+1)}}
+		},
+		"the git secret": func(q *Request) { q.BuildSecrets = []BuildSecret{{Name: "GIT_AUTH_TOKEN", Value: "x"}} },
+		"a comma":        func(q *Request) { q.BuildSecrets = []BuildSecret{{Name: "A,src=/etc/passwd", Value: "x"}} },
+	} {
+		q := r
+		set(&q)
+		if _, err := q.Argv(); err == nil {
+			t.Error(name)
+		}
+	}
+}
+
+// A tag as the branch gives no commit to pin: without a file it builds as it did before
+// (systems S1). With one it is refused, in TestABadConfigBuildsNothing.
+func TestATagWithoutAFileBuildsUnpinned(t *testing.T) {
+	f, b := configRig(nil)
+	f.configLog = "#1 [context src] x\n"
+	r := req(t)
+	r.Commit = ""
+	r.Config = &ConfigStep{Path: "serverdock.toml"}
+	res, err := b.Run(context.Background(), r, NewLogBuffer(nil), nil)
+	if err != nil || res.Commit != "" {
+		t.Fatalf("%v %q", err, res.Commit)
+	}
+}
+
+// A fetch that failed is not said to be the file's fault (systems nit 6).
+func TestAFailedFetchIsNotBlamedOnTheFile(t *testing.T) {
+	f, b := configRig(nil)
+	f.configCode, f.configLog = 1, "ERROR: failed to solve: failed to fetch remote https://github.com/acme/app.git: exit status 128\n"
+	r := req(t)
+	r.Config = &ConfigStep{Path: "serverdock.toml"}
+	_, err := b.Run(context.Background(), r, NewLogBuffer(nil), nil)
+	var bf *Failure
+	if !errors.As(err, &bf) || bf.Code != CodeBuild || strings.Contains(bf.Msg, "could not be read") {
+		t.Fatalf("%v", err)
 	}
 }

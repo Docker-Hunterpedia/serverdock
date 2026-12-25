@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -71,9 +73,9 @@ after = { command = ["warm"], timeout = "1m" }
 	}
 	if s.ContainerPort != 3000 || !slices.Equal(s.Command, []string{"node"}) || s.Replicas != 2 || s.Strategy != jobs.StrategyStopFirst ||
 		s.StopGraceS != 40 || s.DrainS != 17 || s.MemoryMB != 128 || s.CPUsMilli != 250 ||
-		s.Health != (SnapHealth{Kind: "http", Path: "/up", TimeoutS: 90, Passes: 4}) ||
+		s.Health != (SnapHealth{Kind: "http", Path: "/up", TimeoutS: 60, Passes: 4}) || // the panel's time is the ceiling
 		!slices.Equal(s.Processes[0].Command, []string{"node", "w.js"}) || s.Processes[0].Replicas != 1 ||
-		s.Before.TimeoutS != DefaultCommandTimeoutS || s.After.TimeoutS != 60 {
+		s.Before.TimeoutS != 60 || s.After.TimeoutS != 60 {
 		t.Fatalf("%+v %+v %+v", s, s.Before, s.After)
 	}
 	// The panel's number is the ceiling, and one copy is absent.
@@ -387,6 +389,11 @@ func TestAPortFromTheFileCannotBeAForwardedOne(t *testing.T) {
 	if g.deploys() != 0 {
 		t.Fatal("queued")
 	}
+	// At the config stage, before anything is built.
+	var code string
+	if err := g.st.R.QueryRow(`SELECT reason_code FROM builds`).Scan(&code); err != nil || code != build.CodeConfig {
+		t.Fatal(err, code)
+	}
 }
 
 type fakeUploads struct{ err error }
@@ -544,5 +551,257 @@ func TestAHealthTimeoutShorterThanDockersCheckIsRefused(t *testing.T) {
 	// A path asks over HTTP instead, so the check's interval says nothing.
 	if err := g.build("[health]\npath = \"/up\"\ntimeout = \"20s\"\n"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The file's build arguments and the named secret variables reach the build; a name that is
+// no secret variable ends it, and no value is shown anywhere.
+func TestBuildArgumentsAndSecretsOfTheFile(t *testing.T) {
+	g := newGitRig(t)
+	const value = "s3cret-npm-token-value"
+	g.env(envDocVar{Name: "NPM_TOKEN", Value: value, Secret: true}, envDocVar{Name: "PLAIN", Value: "x"},
+		envDocVar{Name: "BIG", Value: strings.Repeat("v", build.MaxBuildArgBytes+1), Secret: true})
+	for file, want := range map[string]string{
+		"secrets = [\"MISSING\"]":      "not a secret variable",
+		"secrets = [\"PLAIN\"]":        "not a secret variable",
+		"secrets = [\"BIG\"]":          "longer than",
+		"args = { NPM_TOKEN = \"a\" }": "secret",
+	} {
+		err := g.build("[build]\n" + file + "\n")
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), value) {
+			t.Errorf("%s: %v", file, err)
+		}
+	}
+	if g.deploys() != 0 {
+		t.Fatal("queued")
+	}
+	if err := g.build("[build]\nargs = { NODE_ENV = \"production\" }\nsecrets = [\"NPM_TOKEN\"]\n"); err != nil {
+		t.Fatal(err)
+	}
+	req := g.fb.reqs[len(g.fb.reqs)-1]
+	if req.BuildArgs["NODE_ENV"] != "production" || !reflect.DeepEqual(req.BuildSecrets, []build.BuildSecret{{Name: "NPM_TOKEN", Value: value}}) {
+		t.Fatalf("%+v", req.BuildArgs)
+	}
+}
+
+func TestASwitchChangedWhileQueuingIsNoticed(t *testing.T) {
+	on, moved := "", "ops/app.toml"
+	was := frozen{git: true, configPath: &on}
+	for name, now := range map[string]frozen{"switched off": {git: true}, "another path": {git: true, configPath: &moved}} {
+		if was.equal(now.comparable(was), false) {
+			t.Error(name)
+		}
+	}
+	// A source that went is left to the rules of a change of program.
+	if !was.equal(frozen{}.comparable(was), false) {
+		t.Error("a source that went")
+	}
+}
+
+// A push must not hold a job worker: the panel's times are the ceiling (security S1).
+func TestTheFilesTimesOnlyGoDown(t *testing.T) {
+	read := func(text string) appconfig.File {
+		t.Helper()
+		f, err := appconfig.Read([]byte("version = 1\n"+text), appconfig.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	hour := read("[health]\ntimeout = \"600s\"\n[deploy]\nbefore = { command = [\"a\"], timeout = \"1h\" }\nafter = { command = [\"b\"], timeout = \"1h\" }\n")
+	s := panelSnap() // health 60 s, a before of 60 s, no after
+	if err := overlayFile(&s, hour, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if s.Health.TimeoutS != 60 || s.Before.TimeoutS != 60 || s.After.TimeoutS != DefaultCommandTimeoutS {
+		t.Fatalf("%+v %+v %+v", s.Health, s.Before, s.After)
+	}
+	want := []LoweredOut{{"health.timeout", 600, 60}, {"deploy.before", 3600, 60}, {"deploy.after", 3600, 600}}
+	if got := lowered(hour, s); !slices.Equal(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	// A longer time of the panel lets the file have it.
+	s = panelSnap()
+	s.Health.TimeoutS, s.Before.TimeoutS = 600, 3600
+	if err := overlayFile(&s, hour, false, false); err != nil || s.Health.TimeoutS != 600 || s.Before.TimeoutS != 3600 {
+		t.Fatalf("%v %+v %+v", err, s.Health, s.Before)
+	}
+}
+
+func TestAReferenceOfTheFileIsNamedByItsArgumentOnly(t *testing.T) {
+	g := newGitRig(t)
+	for _, text := range []string{
+		"[app]\ncommand = [\"run\", \"$(hunter2_value)\"]\n",
+		"[app]\ncommand = [\"run\", \"$(hunter2-value)\"]\n",
+	} {
+		err := g.build(text)
+		if err == nil || !strings.Contains(err.Error(), "argument 2") || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%v", err)
+		}
+	}
+	// A variable of [env] counts.
+	if err := g.build("[app]\ncommand = [\"run\", \"$(WORD)\"]\n[env]\nWORD = \"x\"\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAFileSwitchedOffStaysOff(t *testing.T) {
+	g := newGitRig(t)
+	again := func() ConfigFileOut {
+		t.Helper()
+		must[ServiceChangeOut](g.svcRig, "services.set_source", m{"service": "p/web", "image_ref": "nginx:1"})
+		must[ServiceChangeOut](g.svcRig, "services.set_git_source", m{"service": "p/web", "git": m{"repo_url": "https://github.com/example/app", "branch": "main"}})
+		return must[ConfigFileOut](g.svcRig, "services.config_file", m{"service": "p/web"})
+	}
+	if o := again(); !o.Enabled {
+		t.Fatalf("was on: %+v", o)
+	}
+	must[ConfigFileOut](g.svcRig, "services.set_config_file", m{"service": "p/web", "enabled": false})
+	if o := again(); o.Enabled {
+		t.Fatalf("was off: %+v", o)
+	}
+	// And stays off through a second round, until someone switches it on.
+	if o := again(); o.Enabled {
+		t.Fatalf("still off: %+v", o)
+	}
+}
+
+func TestTheAuditRowSaysOnOffAndThePath(t *testing.T) {
+	g := newGitRig(t)
+	for _, in := range []m{{"enabled": true, "path": "ops/app.toml"}, {"enabled": false}} {
+		in["service"] = "p/web"
+		must[ConfigFileOut](g.svcRig, "services.set_config_file", in)
+	}
+	var on, off int
+	if err := g.st.R.QueryRow(`SELECT count(*) FILTER (WHERE target = 'p/web on ops/app.toml'), count(*) FILTER (WHERE target = 'p/web off')
+		FROM audit_log WHERE action = 'services.set_config_file'`).Scan(&on, &off); err != nil || on == 0 || off == 0 {
+		t.Fatalf("%v on %d off %d", err, on, off)
+	}
+}
+
+// Saving a value that the live version's file decides says so, to every client (accessibility M1).
+func TestSavingWhatTheFileDecidesSaysSo(t *testing.T) {
+	g := newGitRig(t)
+	mustExec(t, g.st, `UPDATE services SET memory_mb = 512`)
+	if err := g.build("[app]\nport = 3000\nmemory = \"256MB\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	goLive(t, g.svcRig, "web", 1)
+	notice := func(action string, in m) string {
+		t.Helper()
+		in["service"] = "p/web"
+		return must[ServiceChangeOut](g.svcRig, action, in).Notice
+	}
+	got := notice("services.update", m{"container_port": 9000})
+	if !strings.Contains(got, "serverdock.toml sets app.port and wins") || !strings.Contains(got, "in serverdock.toml in the repository and build again") ||
+		strings.Contains(got, "Deploy to apply") || strings.Contains(got, "other changes") {
+		t.Errorf("port: %q", got)
+	}
+	if got = notice("services.update", m{"container_port": 9001, "drain_s": 20}); !strings.Contains(got, "app.port") || !strings.Contains(got, "other changes apply at the next deploy") {
+		t.Errorf("port and drain: %q", got)
+	}
+	// What the file does not name applies as before.
+	if got = notice("services.update", m{"drain_s": 30}); got != "Saved. Deploy to apply." {
+		t.Errorf("drain: %q", got)
+	}
+	// Switched off, the next build uses what is saved.
+	must[ConfigFileOut](g.svcRig, "services.set_config_file", m{"service": "p/web", "enabled": false})
+	if got = notice("services.update", m{"container_port": 9002}); got != "Saved. Deploy to apply." {
+		t.Errorf("switched off: %q", got)
+	}
+	o := must[ConfigFileOut](g.svcRig, "services.config_file", m{"service": "p/web"})
+	if o.Values["app.port"] != "3000" || o.Values["app.memory"] != "256 MB" || len(o.Values) != 2 {
+		t.Errorf("%v", o.Values)
+	}
+}
+
+// Copies, limits and times take the smaller number: a lower one saved applies, a higher one
+// or none does not.
+func TestOnlyANumberAboveTheFilesIsOverridden(t *testing.T) {
+	f, err := appconfig.Read([]byte("version = 1\n[app]\nmemory = \"256MB\"\n[deploy]\nbefore = { command = [\"a\"] }\n"), appconfig.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := func(n int) savedSetting { return savedSetting{value: strconv.Itoa(n), ceiling: true, number: n} }
+	before := savedSettings{"app.memory": up(512), "deploy.before": {value: "x"}, "deploy.before/timeout": up(600)}
+	for name, tc := range map[string]struct {
+		key  string
+		now  savedSetting
+		wins []string
+	}{
+		"lower":           {"app.memory", up(128), nil},
+		"higher":          {"app.memory", up(1024), []string{"app.memory"}},
+		"no limit":        {"app.memory", up(0), []string{"app.memory"}},
+		"another command": {"deploy.before", savedSetting{value: "y"}, []string{"deploy.before"}},
+		"a shorter time":  {"deploy.before/timeout", up(60), nil},
+		"a longer time":   {"deploy.before/timeout", up(900), []string{"deploy.before"}},
+		"a key not named": {"app.cpus", up(2000), nil},
+	} {
+		after := maps.Clone(before)
+		after[tc.key] = tc.now
+		if wins, _ := overridden(f, before, after); !slices.Equal(wins, tc.wins) {
+			t.Errorf("%s: %v", name, wins)
+		}
+	}
+}
+
+// A data switch starts what a redeploy would: the file of the live version over the panel's
+// settings, or nothing of it when the file is switched off (systems MUST).
+func TestADataSwitchStartsWhatARedeployDoes(t *testing.T) {
+	g := newGitRig(t)
+	mustExec(t, g.st, `INSERT INTO service_volumes(service_id, kind, name, target, read_only, created_at) SELECT id, 'volume', 'data', '/data', 0, 'x' FROM services`)
+	if err := g.build("[app]\nport = 3000\ncommand = [\"serve\"]\nmemory = \"128MB\"\n[env]\nLOG_LEVEL = \"info\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	goLive(t, g.svcRig, "web", 1)
+	var id int64
+	if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	f, err := loadFrozen(context.Background(), g.st.R, id)
+	if err != nil || len(f.mounts) != 1 {
+		t.Fatalf("%v %+v", err, f.mounts)
+	}
+	switched := func() Snapshot {
+		t.Helper()
+		raw, _, err := SwitchSnapshot(context.Background(), g.st, g.box, id, DataSwitch{Reason: SwitchRestore, Volume: f.mounts[0].Source, FromPart: "", ToPart: "0a1b2c3d"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := ParseSnapshot(string(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if s := switched(); !slices.Equal(s.Command, []string{"serve"}) || s.MemoryMB != 128 || s.ContainerPort != 3000 || s.ConfigFileID == 0 {
+		t.Errorf("file on: %+v", s)
+	}
+	must[ConfigFileOut](g.svcRig, "services.set_config_file", m{"service": "p/web", "enabled": false})
+	if s := switched(); len(s.Command) != 0 || s.MemoryMB != 0 || s.ContainerPort != 80 || s.ConfigFileID != 0 {
+		t.Errorf("file off: %+v", s)
+	}
+}
+
+// The card says when a typed path had no file.
+func TestATypedPathWithNoFileIsSaid(t *testing.T) {
+	g := newGitRig(t)
+	set := func(path string) {
+		must[ConfigFileOut](g.svcRig, "services.set_config_file", m{"service": "p/web", "enabled": true, "path": path})
+	}
+	missing := func() bool {
+		return must[ConfigFileOut](g.svcRig, "services.config_file", m{"service": "p/web"}).Missing
+	}
+	set("ops/app.toml")
+	if missing() {
+		t.Fatal("no build yet")
+	}
+	mustExec(t, g.st, `INSERT INTO builds (service_id, number, status, trigger, ref, actor_kind, actor_id, created_at) SELECT id, 1, 'succeeded', 'user', 'main', 'user', '1', '2999-01-01T00:00:00Z' FROM services`)
+	if !missing() {
+		t.Error("the build found none")
+	}
+	set("")
+	if missing() {
+		t.Error("the default path may well be absent")
 	}
 }
