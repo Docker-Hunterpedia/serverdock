@@ -10,17 +10,23 @@ import (
 // After f.Greet the TLS handshake is between the client and the server, and MySQL sets no
 // time on it: a client that stops inside it is held for ever. So the connection keeps its
 // place among the unfinished handshakes, and the deadline of its start, until the record
-// headers show that the handshake is over:
+// headers show that the handshake is over: the client sent a whole record of application
+// data, and the server sent application data after that. The client's record counts only
 //
-//   - the client sent a whole record of application data, after the server had answered its
-//     last handshake record, and
-//   - the server sent application data after that.
+//   - when the server has spoken since the client's last handshake record, or
+//   - when its header came after the server's Finished of TLS 1.2, which is a handshake
+//     record right after the server's own change of cipher spec, with no handshake record
+//     of the client in between. In a resumed session the client speaks last, so there only
+//     this holds.
 //
 // TLS 1.3 also sends the client's part of the handshake as application data (MySQL asks for
 // a certificate, so that is two records), and a server throws away early data it did not
-// offer. Neither gets an answer. Only the 5-byte headers are read, and nothing is kept.
+// offer. Neither gets an answer. A server of TLS 1.3 that asks for a second hello can look
+// as if it had sent a Finished, so that mark ends nothing by itself. Only the 5-byte headers
+// are read, and nothing is kept.
 
 const (
+	recordCipher    = 20
 	recordHandshake = 22
 	recordData      = 23
 	recordHeader    = 5
@@ -63,7 +69,10 @@ type tlsStart struct {
 	stopped        bool // the relay is ending the connection: its deadlines stay
 	client, server records
 	answered       bool // the server spoke since the client's last handshake record
+	late           bool // the client's current record began after the server's Finished
 	sent           bool // the client's application data passed, after an answer
+	changed        bool // the server's last record changed its cipher, and the client sent none since
+	finished       bool // the server sent its Finished of TLS 1.2
 }
 
 // fromClient sees what the client sent, before the server gets it.
@@ -73,12 +82,19 @@ func (s *tlsStart) fromClient(b []byte) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.client.scan(b, func(kind byte) {
+	// A handshake record counts from its header and again from its end: what the server
+	// says in between cannot be its answer.
+	handshake := func(kind byte) {
 		if kind == recordHandshake {
-			s.answered, s.sent = false, false
+			s.answered, s.sent, s.changed = false, false, false
 		}
+	}
+	s.client.scan(b, func(kind byte) {
+		s.late = s.finished
+		handshake(kind)
 	}, func(kind byte) {
-		if kind == recordData && s.answered {
+		handshake(kind)
+		if kind == recordData && (s.answered || s.late) {
 			s.sent = true
 		}
 	})
@@ -93,6 +109,8 @@ func (s *tlsStart) fromServer(b []byte) {
 	defer s.mu.Unlock()
 	s.answered = true
 	s.server.scan(b, func(kind byte) {
+		s.finished = s.finished || s.changed && kind == recordHandshake
+		s.changed = kind == recordCipher
 		if kind == recordData && s.sent && !s.stopped && !s.over.Load() {
 			s.over.Store(true)
 			s.done()
