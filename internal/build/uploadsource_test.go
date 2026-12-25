@@ -166,7 +166,7 @@ func TestAnUploadBesideARunningBuildIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer release()
+	defer release(false)
 	_, err = b.Run(context.Background(), upReq(t, "FROM scratch\n"), NewLogBuffer(nil), nil)
 	if err == nil || !strings.Contains(err.Error(), "another build is running") || f.removes != 0 || execNumber(f, " build ") >= 0 {
 		t.Errorf("%v, %d removes, %v", err, f.removes, f.execs)
