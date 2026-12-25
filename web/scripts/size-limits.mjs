@@ -51,7 +51,10 @@
 // Raised to 519 KB for Phase 2's app shapes and sources (plans 0043 and 0044): web and worker processes, static sites, ports,
 // database access, serverdock.toml, Compose files and app templates. Measured 514.0 KB on the merged build, first load 44.8 KB;
 // the ceiling is that plus 5 KB. The maintainer approved raising the size limits for Phase 2 in writing (2026-12-23).
-export const BUDGET = 519_000;
+//
+// Raised to 528.5 KB for plan 0045's "Build in GitHub Actions" (JS_TRACKS.ciSteps): measured 523.4 KB in all, 9.4 KB over the
+// build without it (a lazy chunk of 5.9 KB, the Builds tab, and what the shared chunks then export; first load 44.8 -> 45.4 KB).
+export const BUDGET = 528_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -234,7 +237,9 @@ export const JS_TRACKS = {
 	remoteVolumes: 300,
 	// Plan 0044 E (app templates: the catalog, the install page, the first-account steps, updates): measured +11.1 KB
 	// (502.9 -> 514.0 KB). Lazy route chunks.
-	appTemplates: 11_100
+	appTemplates: 11_100,
+	// Plan 0045 F: the steps of "Build in GitHub Actions" (lazy) and the deploy hook's state, measured +9.4 KB.
+	ciSteps: 9_500
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

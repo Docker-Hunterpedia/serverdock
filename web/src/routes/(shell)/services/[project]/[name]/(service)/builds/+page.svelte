@@ -3,6 +3,7 @@
 	// Service > Builds (plan 0007): the git source, the builds with a live log, and the webhook.
 	// Loaded on opening and by Refresh; nothing polls except the log of a running build (BuildLog).
 	import { onDestroy, onMount, tick } from 'svelte';
+	import type { ImageHook } from '../../../../../../../lib/ci';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
 	import {
 		BUILDS_DOCS_URL,
@@ -71,6 +72,33 @@
 		{ key: 'deploy', label: 'Deploy' }
 	];
 
+	// Build in GitHub Actions (plan 0045 F). The steps are loaded when they are opened, or when the app has a deploy hook.
+	let ci = $state(false);
+	let hook: ImageHook | undefined = $state();
+	let ciSteps: { load: () => Promise<void> } | undefined = $state();
+	// A database has its own image, and a static site is built here.
+	const ciOffered = $derived(isAdmin() && !svc.database && !svc.static);
+
+	async function loadHook() {
+		if (!ciOffered || !can('image_hooks.get')) return;
+		const ref = ctx.ref;
+		try {
+			const out = await runAction<ImageHook>('image_hooks.get', { service: ref });
+			if (ctx.ref !== ref) return;
+			hook = out;
+			if (out.exists) ci = true;
+		} catch {
+			/* the button still opens the steps, which say when the hook cannot be read */
+		}
+	}
+
+	async function closeSteps(build: boolean) {
+		ci = false;
+		if (build && !git) editing = true;
+		await tick();
+		document.getElementById(build && !git ? 'c-source-title' : 'open-ci')?.focus();
+	}
+
 	async function loadBuilds() {
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
@@ -117,7 +145,11 @@
 				() => undefined
 			);
 		setStepUpHandler((why = stepWhy, verb = stepVerb) => stepUp!.ask(why, verb));
-		ctx.extraRefresh = () => void loadBuilds();
+		ctx.extraRefresh = () => {
+			void loadBuilds();
+			void ciSteps?.load();
+		};
+		void loadHook();
 		void loadBuilds();
 		void loadChoices();
 		return () => {
@@ -300,6 +332,7 @@
 			<div class="actions">
 				<button type="button" id="edit-git" onclick={() => (editing = true)}>Edit source</button>
 				<button type="button" onclick={toImage}>Switch to an image</button>
+				{#if ciOffered && !ci}<button type="button" id="open-ci" onclick={() => (ci = true)}>Build in GitHub Actions</button>{/if}
 			</div>
 			<p class="hint">Switching to an image stops building from git; the next deploy pulls the image you name.</p>
 		{:else}
@@ -311,11 +344,13 @@
 				<p>This app is built here from a folder sent with <code>serverdock up</code>. To deploy new code, run <code>serverdock up</code> again in that folder.</p>
 			{:else}
 				<p>This service deploys the image <code>{svc.image_ref}</code>.</p>
+				{#if hook?.exists}<p data-testid="source-ci">GitHub Actions builds it and asks ServerDock to deploy it: see below.</p>{/if}
 			{/if}
 			{#if isAdmin()}
 				<p class="hint">To build from a Dockerfile in a git repository instead, add a git source. A push or a webhook call can then build and deploy it.</p>
 				<div class="actions">
 					<button type="button" id="edit-git" class="primary" onclick={() => (editing = true)}>Build from a git repository</button>
+					{#if ciOffered && !ci}<button type="button" id="open-ci" onclick={() => (ci = true)}>Build in GitHub Actions</button>{/if}
 				</div>
 			{:else}
 				<p class="hint">Building from a git repository instead needs an administrator to add the source.</p>
@@ -324,6 +359,20 @@
 		</div>
 	{/if}
 </Card></div>
+
+{#if ci}
+	<div class="stack">
+		{#await import('../../../../../../../lib/CiDeploy.svelte')}
+			<p class="note">Loading the steps…</p>
+		{:then { default: CiDeploy }}
+			{#key ctx.ref}
+				<CiDeploy bind:this={ciSteps} {ctx} initial={hook} step={(why, verb) => { stepWhy = why; stepVerb = verb; }} onhook={(exists) => (hook = hook && { ...hook, exists })} onclose={(build) => void closeSteps(build)} />
+			{/key}
+		{:catch}
+			<p class="note" role="alert">The steps could not be loaded. Reload the page.</p>
+		{/await}
+	</div>
+{/if}
 
 {#if git || uploaded}
 	<div class="stack"><Card landmark={false} id="c-builds" title="Builds" testid="card-builds">
