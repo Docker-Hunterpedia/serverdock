@@ -688,8 +688,8 @@ func (b *boundCaller) logsWindow(ctx context.Context, container string, tail int
 		return nil, b.goneErr(ctx, ErrServerDisconnected)
 	}
 	rc, err := b.s.LogsWindow(ctx, container, tail, win)
-	if errors.Is(err, hub.ErrNoPastLogs) {
-		return nil, err // the agent's age, not the connection
+	if errors.Is(err, hub.ErrNoPastLogs) || errors.Is(err, hub.ErrAgentConnecting) {
+		return nil, err // the agent's age, or not known yet: not the connection
 	}
 	if err != nil {
 		return nil, b.mapErr(ctx, err)

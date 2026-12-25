@@ -655,6 +655,9 @@ func (s *Session) LogsOnce(ctx context.Context, container string, tail int) (io.
 // ErrNoPastLogs: the server's agent cannot read a log about a past time (no logs/1).
 var ErrNoPastLogs = errors.New("hub: this server's agent cannot look at a past time yet")
 
+// ErrAgentConnecting: the agent has just connected and has not said yet what it can do.
+var ErrAgentConnecting = errors.New("hub: this server's agent has just connected; try again in a moment")
+
 // LogsWindow is LogsOnce about a past time (plan 0047). An enrolled agent without logs/1 is
 // never sent the fields. A stream that holds only agent.LogWindowFullLine says that there
 // was too much output before win.Until.
@@ -663,6 +666,9 @@ func (s *Session) LogsWindow(ctx context.Context, container string, tail int, wi
 		return s.LogsOnce(ctx, container, tail)
 	}
 	if s.ID != LocalID && !s.Facts().HasCap(agent.CapLogs) {
+		if !isClosed(s.synced) {
+			return nil, ErrAgentConnecting
+		}
 		return nil, ErrNoPastLogs
 	}
 	return s.logs(ctx, container, tail, false, win)

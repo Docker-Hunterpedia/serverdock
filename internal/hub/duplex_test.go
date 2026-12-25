@@ -124,6 +124,11 @@ func TestLogsWindowNeedsTheCapability(t *testing.T) {
 	f := newFakeAgent(t, "web2", func(_ *fakeAgent, line []byte, st *yamux.Stream) { helloOK(line, st) })
 	n := len(f.requests())
 	win := agent.LogWindow{Until: 1000}
+	// Before the agent has said what it can do, it is not called too old (systems L3).
+	if _, err := f.s.LogsWindow(context.Background(), "c1", 5, win); !errors.Is(err, ErrAgentConnecting) {
+		t.Fatalf("%v", err)
+	}
+	f.s.MarkSynced()
 	if _, err := f.s.LogsWindow(context.Background(), "c1", 5, win); !errors.Is(err, ErrNoPastLogs) {
 		t.Fatalf("%v", err)
 	}
