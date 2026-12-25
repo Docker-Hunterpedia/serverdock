@@ -18,7 +18,7 @@ import (
 // appear in one step. RegisterServiceActions fills it.
 type PreviewKit struct{ d *svcDeps }
 
-var errNoKit = actions.Unavailable("previews are not available on this server")
+func errNoKit() error { return actions.Unavailable("previews are not available on this server") }
 
 // Ready reports whether the kit was filled.
 func (k *PreviewKit) Ready() bool { return k != nil && k.d != nil && k.d.Box != nil }
@@ -28,7 +28,7 @@ func (k *PreviewKit) Ready() bool { return k != nil && k.d != nil && k.d.Box != 
 // made on server ("" this one). It does not add the project to any alert channel. A project of that name is never taken over.
 func (k *PreviewKit) Copy(ctx context.Context, tx *sql.Tx, actor actions.Actor, base, project, environment, server string) error {
 	if !k.Ready() {
-		return errNoKit
+		return errNoKit()
 	}
 	if err := checkParent(ctx, tx, base, environment, project); err != nil {
 		return err
@@ -49,7 +49,7 @@ type PreviewVar struct {
 // Env is the saved variables of a service.
 func (k *PreviewKit) Env(ctx context.Context, tx *sql.Tx, service int64) ([]PreviewVar, error) {
 	if !k.Ready() {
-		return nil, errNoKit
+		return nil, errNoKit()
 	}
 	var version sql.NullInt64
 	if err := tx.QueryRowContext(ctx, `SELECT env_version_id FROM services WHERE id = ?`, service).Scan(&version); err != nil || !version.Valid {
@@ -171,7 +171,7 @@ func (k *PreviewKit) Confine(ctx context.Context, tx *sql.Tx, service, base int6
 func (k *PreviewKit) Deploy(ctx context.Context, tx *sql.Tx, service, from int64) (jobs.NewDeploy, error) {
 	var none jobs.NewDeploy
 	if !k.Ready() {
-		return none, errNoKit
+		return none, errNoKit()
 	}
 	r, err := scanService(tx.QueryRowContext(ctx, `SELECT `+serviceCols+serviceFrom+` WHERE s.id = ?`, service))
 	if err != nil {
@@ -219,7 +219,7 @@ func (k *PreviewKit) Addresses() bool {
 // whose certificate serves it: the name never gets one of its own.
 func (k *PreviewKit) Address(ctx context.Context, tx *sql.Tx, service int64, name string, servedBy int64) error {
 	if !k.Addresses() {
-		return errNoKit
+		return errNoKit()
 	}
 	added, err := k.d.DomainStore.AddTx(ctx, tx, domainstore.AddIn{Raw: name, ServiceID: service, PanelHosts: k.d.Routes.dom.cfg.PanelHosts()})
 	if err != nil {

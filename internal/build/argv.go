@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
@@ -202,8 +203,11 @@ func (r Request) gitAddress(dir string) string {
 	return s
 }
 
-// forkRef is the ref a provider keeps the head of a pull or merge request under.
-var forkRef = regexp.MustCompile(`^refs/(pull|merge-requests)/[1-9][0-9]*/head$`)
+// forkRef is the ref a provider keeps the head of a pull or merge request under. It is
+// compiled when first used.
+var forkRef = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^refs/(pull|merge-requests)/[1-9][0-9]*/head$`)
+})
 
 // checkPreview wants the one commit a preview is of, and the ref it must be on.
 func (r Request) checkPreview() error {
@@ -212,7 +216,7 @@ func (r Request) checkPreview() error {
 		return errors.New("build: a preview is built from one full commit")
 	}
 	if p.Fork {
-		if !forkRef.MatchString(p.Ref) {
+		if !forkRef().MatchString(p.Ref) {
 			return errors.New("build: a fork's preview is built from the ref of its pull or merge request")
 		}
 		return nil
