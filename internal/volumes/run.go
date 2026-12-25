@@ -269,6 +269,10 @@ func (d *Deps) backup(ctx context.Context, job int64, kind string, p jobPayload,
 			if errors.As(err, &running) {
 				return id, "", failf("%s", running.Error())
 			}
+			var ue *actions.UserError
+			if errors.As(err, &ue) {
+				return id, "", failf("%s", ue.Msg)
+			}
 			return id, "", err
 		}
 	}

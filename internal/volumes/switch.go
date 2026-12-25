@@ -227,13 +227,14 @@ func (d *Deps) removeKept(ctx context.Context, in SpareIn) (OKOut, error) {
 	if err != nil {
 		return OKOut{}, err
 	}
-	// Not waited for: a copy holds it for hours, and the deletion that was confirmed must not
-	// happen then, unasked.
+	// The server first (lock order); this may wait a minute for its sync.
 	ctx, done, err := d.on(ctx, id)
 	if err != nil {
 		return OKOut{}, err
 	}
 	defer done()
+	// Not waited for: a copy holds it for hours, and the deletion that was confirmed must not
+	// happen then, unasked.
 	unlock, ok := d.TryLock(id)
 	if !ok {
 		return OKOut{}, actions.Conflict("a copy, restore or deploy of this app is running; try again when it has ended")

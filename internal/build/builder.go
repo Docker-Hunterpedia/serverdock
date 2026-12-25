@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -29,6 +30,8 @@ type Docker interface {
 	ImageInspect(ctx context.Context, ref string) (dockerapi.ImageInfo, error)
 	// ImageRemove removes an image by id and never forces (a build refused after its load).
 	ImageRemove(ctx context.Context, id string) error
+	// ImageUntag removes this build's own name after a load that failed.
+	ImageUntag(ctx context.Context, ref string) error
 	ImagePullAuth(ctx context.Context, ref, auth string, onProgress func(dockerapi.PullProgress)) error
 	ExecCreate(ctx context.Context, container string, argv, env []string) (string, error)
 	ExecStart(ctx context.Context, id string, stdout, stderr io.Writer) (int, error)
@@ -84,6 +87,8 @@ type Builder struct {
 	idle   *time.Timer
 	// leftover: a stopped build could not be ended, so the next one starts the builder anew.
 	leftover bool
+	// cut: an exec of the counted build ended with an error, so its process may still run.
+	cut atomic.Bool
 }
 
 // New returns a Builder. It starts nothing.
@@ -173,6 +178,16 @@ func (b *Builder) retire(ctx context.Context, info dockerapi.ContainerInfo) erro
 	return nil
 }
 
+// start is Docker's ExecStart. An error (not an exit code) leaves it unknown whether the
+// process has ended, for the build that release counts off.
+func (b *Builder) start(ctx context.Context, execID string, stdout, stderr io.Writer) (int, error) {
+	code, err := b.cfg.Docker.ExecStart(ctx, execID, stdout, stderr)
+	if err != nil {
+		b.cut.Store(true)
+	}
+	return code, err
+}
+
 // endBound bounds the stop of the builder after a build that was cancelled or timed out.
 const endBound = 30 * time.Second
 
@@ -180,8 +195,9 @@ const endBound = 30 * time.Second
 // counts one more build on it. release must be called once.
 //
 // Docker does not end an exec with its connection, so the buildctl of a build that was
-// cancelled or timed out runs on, with its git token and build secrets. release(true) says
-// the build ended like that: the container is retired under the same hold of b.mu that
+// cancelled or timed out runs on, with its git token and build secrets, and so may one whose
+// stream broke. release(true) says the build was stopped, and cut that a stream broke: then
+// the container is retired under the same hold of b.mu that
 // counts the build off, so no build can come to be counted in between, and one that waits
 // gets a new container. left reports that it could not be stopped. fresh starts the
 // container anew beforehand, for an upload, whatever an earlier process left in it.
@@ -205,13 +221,14 @@ func (b *Builder) acquire(ctx context.Context, set Settings, log *LogBuffer, fre
 		return "", nil, err
 	}
 	b.active++
+	b.cut.Store(false)
 	var once sync.Once
 	return id, func(stopped bool) (left bool) {
 		once.Do(func() {
 			b.mu.Lock()
 			defer b.mu.Unlock()
 			b.active--
-			if stopped {
+			if stopped || b.cut.Load() {
 				left = !b.endStoppedLocked()
 			}
 			b.armLocked()
@@ -227,7 +244,8 @@ func (b *Builder) endStoppedLocked() bool {
 	defer cancel()
 	// buildkitd waits for its clients before it exits, and Docker would have to kill it
 	// after the whole grace time: end the client first. The stop below is what counts.
-	if b.id != "" {
+	// Not beside another build: its client would end too.
+	if b.id != "" && b.active == 0 {
 		kctx, kcancel := context.WithTimeout(ctx, 5*time.Second)
 		_, _ = b.exec(kctx, b.id, endClientsArgv(), nil, io.Discard, io.Discard)
 		kcancel()
@@ -494,7 +512,7 @@ func (b *Builder) exec(ctx context.Context, id string, argv, env []string, stdou
 	if err != nil {
 		return -1, err
 	}
-	return b.cfg.Docker.ExecStart(ctx, eid, stdout, stderr)
+	return b.start(ctx, eid, stdout, stderr)
 }
 
 // Precheck resolves the repository host inside the BuildKit container's network

@@ -4,7 +4,20 @@
 
 **Builds on:** plan 0037 (commands around a deploy) and plans [0039](0039-environments-and-members.md) to [0042](0042-volume-backups-and-databases.md). **Migration:** `0027_app_shapes.sql`. [Plan 0044](0044-config-file-adopt-up-and-templates.md) (0028) follows; what both share is fixed in "The seam with plan 0044".
 
-All sizes and memory figures are estimates until step M2 measures them.
+The sizes and memory figures below were estimates. **Measured on the merged state of plans 0043 and 0044 (226faacb, 2026-12-25), against the state pushed before it:**
+
+| What | Before | After | Limit |
+|---|---|---|---|
+| Server binary, `gzip -9` | 23.87 MB | 24.80 MB | 25.5 MB |
+| Slim agent, `gzip -9` | 4.17 MB | 4.20 MB | 4.25 MB |
+| Panel JavaScript, total / first load | 460.5 / 44.7 KB | 514.0 / 44.8 KB | 519 KB |
+| Server at idle, difference (one pair, on a busy machine) | | +1.9 MB, 1.8 MB of it mapped program pages; no CPU tick in 60 s | |
+| Slim agent at idle | 14.9 MB | 14.9 MB | 20 / 25 MB |
+| Forwarder with no port / 50 quiet ports | | 0 / 50 goroutines, no visible memory | |
+| One idle connection: TCP, TCP with TLS, UDP client | | 19.9 KB, 33.6 KB, 10.6 KB | |
+| One static site in the proxy's configuration | | 278 bytes (an app's: 254) | |
+
+The bench of CI (scenarios 2 and 4) gives the absolute memory figures; they are recorded in `docs/architecture.md`.
 
 ## Goal
 

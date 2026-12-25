@@ -26,6 +26,13 @@ const (
 	DefaultKeepAlive = 30 * time.Second
 )
 
+// Variables so that a test can shorten them: how long YamuxConfig keeps a half-closed stream,
+// and the write limit of the result line of an op without raw data.
+var (
+	closeTimeout  = 10 * time.Second
+	resultTimeout = WriteTimeout
+)
+
 // MaxAgentStreams bounds the log streams one agent serves at once; a stream
 // opened beyond it is closed immediately.
 const MaxAgentStreams = 32
@@ -42,7 +49,7 @@ func YamuxConfig(keepAlive time.Duration) *yamux.Config {
 	cfg.LogOutput = io.Discard
 	cfg.AcceptBacklog = 8
 	cfg.StreamOpenTimeout = 10 * time.Second
-	cfg.StreamCloseTimeout = 10 * time.Second
+	cfg.StreamCloseTimeout = closeTimeout
 	cfg.EnableKeepAlive = keepAlive > 0
 	if keepAlive > 0 {
 		cfg.KeepAliveInterval = keepAlive
@@ -197,7 +204,12 @@ func (c Config) helloResult(_ context.Context, args json.RawMessage, _ *Out) (an
 // streams from the control plane. keepAlive <= 0 disables keepalives (used for
 // the in-memory local pipe). It returns when the session ends.
 func Serve(ctx context.Context, conn net.Conn, cfg Config, keepAlive time.Duration, log *slog.Logger) error {
-	sess, err := yamux.Server(GuardPings(conn), YamuxConfig(keepAlive))
+	yc := YamuxConfig(keepAlive)
+	// The agent closes a stream right after its result. After raw data the hub may still have
+	// all of it to read while it sends a part to a slow target, and a shorter limit would
+	// reset the stream under it. The hub's end keeps YamuxConfig's own.
+	yc.StreamCloseTimeout = DataWriteTimeout
+	sess, err := yamux.Server(GuardPings(conn), yc)
 	if err != nil {
 		return fmt.Errorf("yamux server: %w", err)
 	}
@@ -311,6 +323,11 @@ func serveV1(ctx context.Context, st *yamux.Stream, br *bufio.Reader, line []byt
 	}
 	entry := table[req.Op]
 	h, spec := entry.h, entry.spec
+	// The result of a data op waits behind its data in the same window.
+	limit := resultTimeout
+	if spec.Data {
+		limit = DataWriteTimeout
+	}
 	if !spec.Input { // an input op's handler reads the stream itself first
 		startWatch()
 	}
@@ -336,7 +353,7 @@ func serveV1(ctx context.Context, st *yamux.Stream, br *bufio.Reader, line []byt
 			log.Warn("op failed", "op", req.Op, "err", err)
 			oe = &OpError{Code: CodeDocker, Msg: "operation failed"}
 		}
-		writeResult(st, nil, oe)
+		writeResultWithin(st, nil, oe, limit)
 		return
 	}
 	after := func() {}
@@ -346,10 +363,10 @@ func serveV1(ctx context.Context, st *yamux.Stream, br *bufio.Reader, line []byt
 	b, err := json.Marshal(res)
 	if err != nil || len(b) > spec.maxResult() {
 		log.Warn("op result unusable", "op", req.Op, "size", len(b))
-		writeResult(st, nil, &OpError{Code: CodeInvalid, Msg: "result too large"})
+		writeResultWithin(st, nil, &OpError{Code: CodeInvalid, Msg: "result too large"}, limit)
 		return
 	}
-	writeResult(st, b, nil)
+	writeResultWithin(st, b, nil, limit)
 	after()
 }
 
@@ -492,6 +509,10 @@ func (o *Out) send(l Line, v any, progress bool) error {
 
 // writeResult writes the result line: ok with payload r, or the error.
 func writeResult(st *yamux.Stream, r json.RawMessage, e *OpError) {
+	writeResultWithin(st, r, e, resultTimeout)
+}
+
+func writeResultWithin(st *yamux.Stream, r json.RawMessage, e *OpError, limit time.Duration) {
 	l := Line{T: LineResult}
 	ok := e == nil
 	l.OK = &ok
@@ -513,7 +534,7 @@ func writeResult(st *yamux.Stream, r json.RawMessage, e *OpError) {
 	if err != nil {
 		return
 	}
-	writeLine(st, string(b))
+	writeLineWithin(st, string(b), limit)
 }
 
 // cutRune returns s cut to at most n bytes on a rune boundary.
@@ -527,8 +548,10 @@ func cutRune(s string, n int) string {
 	return s[:n]
 }
 
-func writeLine(st *yamux.Stream, s string) {
-	_ = st.SetWriteDeadline(time.Now().Add(WriteTimeout))
+func writeLine(st *yamux.Stream, s string) { writeLineWithin(st, s, WriteTimeout) }
+
+func writeLineWithin(st *yamux.Stream, s string, limit time.Duration) {
+	_ = st.SetWriteDeadline(time.Now().Add(limit))
 	_, _ = st.Write([]byte(s + "\n"))
 }
 

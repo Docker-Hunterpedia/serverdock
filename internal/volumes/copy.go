@@ -14,9 +14,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/hashicorp/yamux"
+
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
 
 // The bytes of a copy: the volume's tar, gzip, the encrypted object, and the read-back.
@@ -120,9 +123,13 @@ func (d *Deps) copyOut(parent context.Context, key string, target, estimate int6
 		case errors.Is(context.Cause(ctx), errStalled):
 			return &said{msg: "the upload made no progress for " + d.stall.String(), limit: true}
 		case errors.Is(context.Cause(ctx), errTrickle):
-			return &said{msg: errTrickle.Error(), limit: true}
+			return &said{msg: "the copy " + errTrickle.Error(), limit: true}
 		case parent.Err() != nil:
 			return parent.Err()
+		case errors.Is(err, deploy.ErrServerDisconnected):
+			return &said{msg: serverGone}
+		case errors.Is(err, yamux.ErrConnectionReset):
+			return &said{msg: "the connection to the server was cut"}
 		case errors.As(err, &oe) && oe.Code == agent.CodeTimeout, errors.Is(ctx.Err(), context.DeadlineExceeded):
 			return &said{msg: "the copy did not finish within its time limit", limit: true}
 		case errors.Is(err, agentops.ErrTarTooLarge), errors.As(err, &oe) && strings.Contains(oe.Msg, "size limit"):
@@ -171,11 +178,11 @@ func (d *Deps) copyOut(parent context.Context, key string, target, estimate int6
 	got.res, err = d.ops(ctx).VolumeOut(ctx, args, func(r io.Reader) error {
 		sent()
 		armed.Store(true)
+		r, slow := d.floor(ctx, cancel, r)
+		defer slow()
 		if a, ok := r.(interface{ OnAlive(func()) }); ok {
 			a.OnAlive(func() { progress.Add(1) })
 		}
-		r, slow := d.floor(ctx, cancel, r)
-		defer slow()
 		tee := io.TeeReader(progressReader{r, &progress}, gz)
 		sum, err := agentops.SumTree(agentops.NewVolumeTar(bufio.NewReaderSize(tee, 32<<10), agentops.TarOptions{}))
 		if err != nil {

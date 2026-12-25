@@ -1,0 +1,29 @@
+# 0042 — Size ceilings until Phase 2 closes
+
+**Status:** accepted. The maintainer approved raising the size limits for Phase 2 in writing (2026-12-23). The numbers were chosen from the measurements below. The approval does not cover idle RAM or CPU. **Date:** 2026-12-25. **Amends:** [ADR 0036](0036-operator-tools.md) and point 2 of [ADR 0039](0039-raise-binary-ceiling-25-5mb.md).
+
+**Context.** With plans 0043 and 0044 (without adoption) merged, the panel's JavaScript is 514.4 KB gzip in total, over the old ceiling of 500 KB. The first load, which every page needs, is 44.8 KB and did not grow. The release binary is 24.8 MB of 25.5.
+
+What is left of Phase 2 by its plans' estimates:
+
+| Plan | Binary |
+|---|---|
+| 0044: adopting containers | 0.07 MB |
+| 0045: builds and previews | 0.23 MB |
+| 0046: servers and moving apps | 0.11 MB |
+| 0047: terminal, explorer, push, AI access | 0.4 MB |
+
+Together that ends near 25.6 MB, which is above the ceiling of ADR 0039. It is written here now so that the last merge does not have to find it out.
+
+**Decision.**
+
+1. The panel's JavaScript ceiling follows the measurement: with each merged block it is set to the measured total plus at most 5 KB, and never above **620 KB**. It is 519 KB now. Each track has its own line and its own limit in `web/scripts/size-check.mjs`.
+2. The first load keeps its own limit. A screen's code loads with that screen.
+3. The binary ceiling stays at **25.5 MB** until a merged block needs more. It may then be raised once, to at most **26.5 MB**, with the measured number added here.
+4. The slim agent's ceiling (4.25 MB) and the idle RAM and CPU budgets do not change.
+5. When Phase 2 closes, both ceilings are set again: the measured size plus at most 0.5 MB for the binary and 5 KB for the JavaScript.
+
+**Consequences.**
+
+- A block that grows more than planned shows up in the size check of its own track, not only in the total.
+- The panel downloads more only on the screens that need it; an install that never opens a terminal never loads one.

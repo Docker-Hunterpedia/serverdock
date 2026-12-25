@@ -23,7 +23,7 @@
 	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
 	import { upgradeNews } from '../../../../../lib/upgrades';
 	import { PRESETS, backupState, engineLabel, kindWord, listDatabases, presetOf, scheduleWords, size, testWords, type Backup, type BackupList, type Database, type Queued, type ScheduleOutput } from '../../../../../lib/databases';
-	import { DATABASE_OPEN, listServices, loadErrorMessage } from '../../../../../lib/services';
+	import { DATABASE_OPEN, DATABASE_UNCHECKED, listServices, loadErrorMessage } from '../../../../../lib/services';
 	import { absolute } from '../../../../../lib/time';
 	import { takeDbCreated } from '../../../../../lib/flow.svelte';
 
@@ -32,6 +32,7 @@
 	const ref = $derived(`${page.params.project ?? ''}/${page.params.name ?? ''}`);
 	let db: Database | undefined = $state();
 	let open = $state(false);
+	let unchecked = $state(false);
 	let list: BackupList | undefined = $state();
 	let loadError: string | null = $state(null);
 	let status = $state('');
@@ -71,7 +72,8 @@
 			const [all, l, services] = await Promise.all([listDatabases(c.signal), runAction<BackupList>('backups.list', { service: ref }, c.signal), listServices(c.signal).catch(() => undefined)]);
 			if (c !== ctrl) return;
 			// only the services list says whether it lets a wrong password in; unread keeps what was said
-			if (services) open = !!services.find((s) => s.service === ref)?.database_open;
+			const own = services?.find((s) => s.service === ref);
+			if (services) [open, unchecked] = [!!own?.database_open, !!own?.database_unchecked];
 			const before = db?.upgrade;
 			db = all.find((d) => d.service === ref);
 			list = l;
@@ -149,6 +151,7 @@
 			busy = false;
 			scheduleFilled = sent;
 			await load();
+			if (scheduleForm() !== sent) status += LATER;
 		} catch (err) {
 			status = '';
 			alert = err instanceof ApiError ? err.message : 'The schedule could not be saved.';
@@ -158,6 +161,7 @@
 		}
 	}
 
+	const LATER = ' What you changed while it was saving is not saved yet.';
 	async function saveTarget(e: SubmitEvent) {
 		e.preventDefault();
 		if (busy) return;
@@ -173,7 +177,7 @@
 			busy = false;
 			targetFilled = sent;
 			targetStale = !(await load());
-			status = `Saved.${targetStale ? ' Reload the page to confirm where new backups go.' : ` New backups go to ${list?.target_name ?? 'the chosen target'}.`}${leftWords(out.left)}`;
+			status = `Saved.${targetStale ? ' Reload the page to confirm where new backups go.' : ` New backups go to ${list?.target_name ?? 'the chosen target'}.`}${targetChoice === sent ? '' : LATER}${leftWords(out.left)}`;
 			await focusStatus();
 		} catch (err) {
 			status = '';
@@ -276,6 +280,8 @@
 
 {#if open}
 	<div class="banner" data-testid="database-open"><p><StatusIcon name="error" /> <strong>Urgent:</strong> {DATABASE_OPEN}</p></div>
+{:else if unchecked}
+	<div class="banner" data-testid="database-unchecked"><p><StatusIcon name="warn" /> {DATABASE_UNCHECKED}</p></div>
 {/if}
 
 {#if db?.problem}

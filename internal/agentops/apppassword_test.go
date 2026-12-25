@@ -22,6 +22,20 @@ type fakeUmami struct {
 	override  func(path string, w http.ResponseWriter) bool
 }
 
+// The handler can still run when the client has given up, so the test reads and sets the
+// fake's fields under its lock.
+func (f *fakeUmami) state() (password string, requests int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.password, f.requests
+}
+
+func (f *fakeUmami) spare() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.kill = 0
+}
+
 func (f *fakeUmami) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -65,6 +79,11 @@ func (f *fakeUmami) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(answer)
 }
 
+func password(f *fakeUmami) string {
+	p, _ := f.state()
+	return p
+}
+
 const ourPassword = "0123456789abcdef0123456789abcdef"
 
 func TestAppPasswordOfUmami(t *testing.T) {
@@ -81,7 +100,7 @@ func TestAppPasswordOfUmami(t *testing.T) {
 	t.Run("changed, and again", func(t *testing.T) {
 		f := &fakeUmami{password: "umami"}
 		for range 2 {
-			if got := run(t, f); got.State != PasswordOurs || f.password != ourPassword {
+			if got := run(t, f); got.State != PasswordOurs || password(f) != ourPassword {
 				t.Fatalf("%+v", got)
 			}
 		}
@@ -91,14 +110,14 @@ func TestAppPasswordOfUmami(t *testing.T) {
 			for kill := 1; ; kill++ {
 				f := &fakeUmami{password: "umami", kill: kill, dieAfter: after}
 				first := run(t, f)
-				if f.requests < kill {
+				if _, requests := f.state(); requests < kill {
 					break
 				}
 				if first.State == PasswordOurs {
 					t.Errorf("request %d (after %v): proven with an answer missing", kill, after)
 				}
-				f.kill = 0
-				if got := run(t, f); got.State != PasswordOurs || f.password != ourPassword {
+				f.spare()
+				if got := run(t, f); got.State != PasswordOurs || password(f) != ourPassword {
 					t.Fatalf("request %d (after %v): the repeat says %+v", kill, after, got)
 				}
 			}

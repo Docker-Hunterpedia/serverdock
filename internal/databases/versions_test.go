@@ -80,3 +80,12 @@ func TestConfigVersion(t *testing.T) {
 		t.Error(v)
 	}
 }
+
+// deploy cannot import the templates: its own table of ports must agree with them.
+func TestDatabasePortsMatchTemplates(t *testing.T) {
+	for engine, tmpl := range templates {
+		if got := deploy.DatabasePort(engine); got != tmpl.Port {
+			t.Errorf("%s: deploy.DatabasePort is %d, the template's port %d", engine, got, tmpl.Port)
+		}
+	}
+}

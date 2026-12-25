@@ -2,10 +2,13 @@ package volumes
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hashicorp/yamux"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -356,5 +359,88 @@ func TestRestoreWaitsForTheAgentToTakeTheData(t *testing.T) {
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("pause %v: %v, want %q", c.pause, err, c.want)
 		}
+	}
+}
+
+type lost struct{ *fakeAgent }
+
+func (lost) VolumeOut(context.Context, agentops.VolumeOutArgs, func(io.Reader) error) (agentops.VolumeStreamResult, error) {
+	return agentops.VolumeStreamResult{}, fmt.Errorf("web1 %w", deploy.ErrServerDisconnected)
+}
+
+// A copy whose server's connection ended says so, not that the target failed.
+func TestCopyOfADisconnectedServerSaysWhy(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	far, _ := g.onServer(true, nil)
+	g.d.Server = func(context.Context, int64) (Ops, bool, func(), error) { return lost{far}, true, func() {}, nil }
+	if err := g.copyNow(ModeLive); err == nil {
+		t.Fatal("the copy did not fail")
+	}
+	if e := g.copies()[0].Error; !strings.Contains(e, "the server disconnected") {
+		t.Errorf("the reason: %q", e)
+	}
+}
+
+type reset struct{ *fakeAgent }
+
+func (reset) VolumeOut(context.Context, agentops.VolumeOutArgs, func(io.Reader) error) (agentops.VolumeStreamResult, error) {
+	return agentops.VolumeStreamResult{}, fmt.Errorf("reading the data: %w", yamux.ErrConnectionReset)
+}
+
+// A copy whose stream was reset says that the connection was cut, not that the target failed.
+func TestCopyOverAResetStreamSaysWhy(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	far, _ := g.onServer(true, nil)
+	g.d.Server = func(context.Context, int64) (Ops, bool, func(), error) { return reset{far}, true, func() {}, nil }
+	if err := g.copyNow(ModeLive); err == nil {
+		t.Fatal("the copy did not fail")
+	}
+	if e := g.copies()[0].Error; !strings.Contains(e, "the connection to the server was cut") {
+		t.Errorf("the reason: %q", e)
+	}
+}
+
+// rereading is an agent that reads a changed volume again: for a while it sends no data, only
+// signs that it is at work.
+type rereading struct{ *fakeAgent }
+
+type quietReader struct {
+	r     io.Reader
+	alive func()
+	done  bool
+}
+
+func (q *quietReader) OnAlive(f func()) { q.alive = f }
+
+func (q *quietReader) Read(b []byte) (int, error) {
+	if !q.done {
+		q.done = true
+		n, err := q.r.Read(b[:min(len(b), 512)])
+		return n, err
+	}
+	for range 20 {
+		time.Sleep(50 * time.Millisecond)
+		if q.alive != nil {
+			q.alive()
+		}
+	}
+	return q.r.Read(b)
+}
+
+func (s rereading) VolumeOut(ctx context.Context, a agentops.VolumeOutArgs, consume func(io.Reader) error) (agentops.VolumeStreamResult, error) {
+	return s.fakeAgent.VolumeOut(ctx, a, func(r io.Reader) error { return consume(&quietReader{r: r}) })
+}
+
+// Signs of life count at the floor, so that a healthy live copy of a big volume is not cut.
+func TestSignsOfLifeCountAtTheFloor(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	far, _ := g.onServer(true, nil)
+	g.d.Server = func(context.Context, int64) (Ops, bool, func(), error) { return rereading{far}, true, func() {}, nil }
+	g.d.minRate, g.d.rateOver = 4<<10, 300*time.Millisecond
+	if err := g.copyNow(ModeLive); err != nil {
+		t.Fatal(err)
 	}
 }

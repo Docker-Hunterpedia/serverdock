@@ -104,10 +104,10 @@ export function settingWords(setting: string): string {
 }
 
 /** The words of the two answers to a conflict. */
-export const choiceWords = (setting: string, use: string, note = '') => {
+export const choiceWords = (setting: string, use: string, note = '', template = false) => {
 	if (setting === 'service') return use === 'keep' ? 'Leave it out' : 'Create it again, empty';
 	if (use === 'keep') return "Keep the app's";
 	// A variable of an env file that was not pasted: the file's side is that it is not there.
 	if (note.includes('was not pasted')) return note.includes('may not be') ? 'Use the pasted value' : 'Remove it';
-	return note.startsWith('no value') ? 'Leave it empty' : "Use the file's";
+	return note.startsWith('no value') ? 'Leave it empty' : template ? "Use the template's" : "Use the file's";
 };

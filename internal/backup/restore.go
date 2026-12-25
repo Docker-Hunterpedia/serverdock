@@ -92,6 +92,9 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 		return runOut{}, err
 	}
 	rid, _ := res.LastInsertId()
+	if d.Restored != nil {
+		defer d.Restored(p.Service) // runs after finish, however the job ends
+	}
 	finish := func(state, msg string) {
 		var e any
 		if msg != "" {
@@ -161,6 +164,13 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 			return runOut{Restore: rid, State: "failed"}, errors.New(msg)
 		}
 		defer release()
+	}
+	if d.Replacing != nil {
+		if err := d.Replacing(ctx, p.Service); err != nil {
+			msg := "nothing was restored: " + err.Error()
+			finish("failed", msg)
+			return runOut{Restore: rid, State: "failed"}, errors.New(msg)
+		}
 	}
 	_, err = d.Ops.BackupRestore(ctx, agentops.BackupArgs{Container: pp.container, Service: p.Service, Target: from.Args, Key: b.key,
 		DataKey: base64.StdEncoding.EncodeToString(dataKey), Dump: spec, DumpBytes: b.dump, DumpSHA256: b.sha, RawBytes: b.raw})
