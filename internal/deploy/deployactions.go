@@ -649,6 +649,10 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		if err := kept(ctx, tx); err != nil {
 			return err
 		}
+		// The earlier variables may hold one that runs code (envGate).
+		if err := d.rollbackEnvGate(ctx, tx, c, r.id, snap); err != nil {
+			return err
+		}
 		// The token rules again, on what the service is NOW: a concurrent admin
 		// set_source, set_public_port or env_set is seen here, in the enqueue's transaction.
 		var imageRef string
