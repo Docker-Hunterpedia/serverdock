@@ -10,6 +10,7 @@ docs = [
   "https://github.com/docker-library/official-images/blob/master/library/wordpress",
   "https://github.com/docker-library/official-images/blob/master/library/mysql",
 ]
+needs = { memory_mb = 520 }
 web = { service = "wordpress", port = 80 }
 
 [first_account]

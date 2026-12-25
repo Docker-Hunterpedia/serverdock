@@ -136,6 +136,7 @@
 				<dt>Volumes</dt>
 				<dd>{template.volumes.join(', ') || 'none'}</dd>
 				{#if template.generated.length}<dt>Variables ServerDock makes</dt><dd>{#each template.generated as g (g)}<code>{g}</code>{' '}{/each}</dd>{/if}
+				{#if template.needs.memory_mb}<dt>Memory</dt><dd>About {template.needs.memory_mb} MB when we tried it: much of a 1 GB server.</dd>{/if}
 				<dt>HTTPS</dt>
 				<dd>{template.needs.https ? 'Needed: it needs a domain.' : 'Not needed to install.'}</dd>
 			</dl>

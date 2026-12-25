@@ -54,6 +54,8 @@ type Web struct {
 // Needs is what the app cannot work without.
 type Needs struct {
 	HTTPS bool `toml:"https" json:"https"`
+	// MemoryMB is said where it is much for a small server: what the app used when tried.
+	MemoryMB int `toml:"memory_mb" json:"memory_mb,omitempty"`
 }
 
 // FirstAccount is who can sign in to a fresh install.
