@@ -29,7 +29,8 @@ const defaultHoldMin = 30
 const (
 	tickImage    = "image_unconfirmed"
 	tickSiblings = "siblings"
-	tickTwice    = "runs_twice" // a copy only
+	tickTwice    = "runs_twice"        // a copy only
+	tickLive     = "files_may_not_fit" // a copy of volumes only
 )
 
 // The modes of app_moves.
@@ -237,9 +238,13 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 			*m.pin = pin
 		}
 	}
-	// The app itself.
+	// The app itself. A database's files are not copied while it runs (plan 0042's rule).
+	database := "a managed database cannot be moved"
+	if s.mode == modeCopy {
+		database = "a database is not copied by its files while it runs, and ServerDock cannot yet restore a backup of it into another database: dump it with its own tools and load the dump into the new one by hand"
+	}
 	for _, c := range []struct{ query, why string }{
-		{`SELECT EXISTS (SELECT 1 FROM databases WHERE service_id = ?1)`, "a managed database cannot be moved"},
+		{`SELECT EXISTS (SELECT 1 FROM databases WHERE service_id = ?1)`, database},
 		{`SELECT EXISTS (SELECT 1 FROM db_poolers WHERE service_id = ?1)`, "a database's connection pooler cannot be moved"},
 		{`SELECT EXISTS (SELECT 1 FROM compose_stacks c JOIN services s ON s.project_id = c.project_id WHERE s.id = ?1)`, "an app of a Compose project cannot be moved"},
 		{`SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND state = 'found')`, foundVolumeMessage},
@@ -377,7 +382,7 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	if s.mode == modeCopy {
 		out.Outage = fmt.Sprintf("%s keeps running on %s; nothing of it is stopped or changed.", in.Service, out.From)
 		if s.volumes > 0 {
-			out.Outage += " Its volumes are read while it runs, so files that change meanwhile may not fit together."
+			out.Ticks = append(out.Ticks, MoveTick{tickLive, "Its volumes are copied while it runs: files that change while they are copied may not fit together."})
 		}
 		out.Ticks = append(out.Ticks, MoveTick{tickTwice, fmt.Sprintf("The copy runs beside %s with the same variables and data. From its first start, its processes and workers can work the same queues and send the same mail and webhooks a second time.", in.Service)})
 		if err := copyStays(ctx, q, &out, s.app); err != nil {

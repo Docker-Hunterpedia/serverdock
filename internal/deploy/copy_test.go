@@ -25,7 +25,7 @@ func (m *moveRig) copyIt(who actions.Actor, in CopyIn) (MoveOut, error) {
 	return res.Out.(MoveOut), nil
 }
 
-var theCopy = CopyIn{Service: "p/web", Server: "web2", Accept: []string{tickTwice}}
+var theCopy = CopyIn{Service: "p/web", Server: "web2", Accept: []string{tickTwice, tickLive}}
 
 // Until a copy has a transfer of its own it is refused: a move's would stop the original.
 func TestCopyIsNotBuiltWithoutItsTransfer(t *testing.T) {
@@ -63,13 +63,53 @@ func TestCopyPlan(t *testing.T) {
 			t.Errorf("%q is not said: %s", want, stays)
 		}
 	}
-	if !p.Ready || len(p.Ticks) != 1 || p.Ticks[0].Key != tickTwice || !strings.Contains(p.Ticks[0].Text, "queues") || !strings.Contains(p.Ticks[0].Text, "mail") ||
+	if !p.Ready || len(p.Ticks) != 2 || p.Ticks[1].Key != tickTwice || !strings.Contains(p.Ticks[1].Text, "queues") || !strings.Contains(p.Ticks[1].Text, "mail") ||
 		!strings.Contains(p.Outage, "keeps running") {
 		t.Fatalf("%+v", p)
 	}
 	// The same app cannot be moved as it is.
 	if move := m.plan(t); move.Ready || len(move.Ticks) != 0 {
 		t.Fatalf("%+v", move)
+	}
+}
+
+// Volumes are read while the app runs, so their copy needs a tick of its own; a database's
+// files are not copied that way at all.
+func TestCopyOfLiveFiles(t *testing.T) {
+	m := newMoveRig(t)
+	m.runner.cfg.Hooks.Copies = true
+	planned := func() MovePlanOut {
+		t.Helper()
+		res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.plan", []byte(`{"service":"p/web","server":"web2","mode":"copy"}`), actions.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Out.(MovePlanOut)
+	}
+	p := planned()
+	i := slices.IndexFunc(p.Ticks, func(k MoveTick) bool { return k.Key == tickLive })
+	if i < 0 || !strings.Contains(p.Ticks[i].Text, "may not fit together") {
+		t.Fatalf("%+v", p.Ticks)
+	}
+	if _, err := m.copyIt(adminActor(), CopyIn{Service: "p/web", Server: "web2", Accept: []string{tickTwice}}); err == nil || !strings.Contains(err.Error(), tickLive) {
+		t.Fatal("without the tick", err)
+	}
+
+	mustExec(t, m.st, `UPDATE service_volumes SET detached_at = 'x'`)
+	if p := planned(); !p.Ready || slices.ContainsFunc(p.Ticks, func(k MoveTick) bool { return k.Key == tickLive }) {
+		t.Fatalf("without volumes: %+v", p)
+	}
+
+	mustExec(t, m.st, `INSERT INTO databases(service_id, engine, db_name, db_user, keep, created_at) VALUES (1, 'postgres', 'app', 'app', 7, 'x')`)
+	if p := planned(); p.Ready || !strings.Contains(strings.Join(p.Blocks, "; "), "not copied by its files while it runs") {
+		t.Fatalf("%+v", p)
+	}
+	if _, err := m.copyIt(adminActor(), theCopy); err == nil || !strings.Contains(err.Error(), "dump it with its own tools") {
+		t.Fatal(err)
+	}
+	var n int
+	if err := m.st.R.QueryRow(`SELECT count(*) FROM app_moves`).Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
 	}
 }
 
@@ -86,7 +126,7 @@ func TestCopyRefusals(t *testing.T) {
 			t.Error(name, "copied")
 		}
 	}
-	if _, err := m.copyIt(adminActor(), CopyIn{Service: "p/web", Server: "web2"}); err == nil || !strings.Contains(err.Error(), tickTwice) {
+	if _, err := m.copyIt(adminActor(), CopyIn{Service: "p/web", Server: "web2", Accept: []string{tickLive}}); err == nil || !strings.Contains(err.Error(), tickTwice) {
 		t.Error("without the tick", err)
 	}
 	for name, in := range map[string]MoveIn{

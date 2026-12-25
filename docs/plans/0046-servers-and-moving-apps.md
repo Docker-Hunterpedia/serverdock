@@ -219,6 +219,8 @@ new app's rows → build or pull → check → [hold jobs, stop old] → transfe
 - **Stays with the original:** domains, webhook and CI deploy hook, commit statuses, alert routing, API tokens limited to the app, automatic updates, backup schedules and public ports. Scheduled jobs are copied switched off; automatic deploys are off.
 - **Always a tick:** the copy runs beside the original with the same variables and data, so its workers can work the same queues and send the same mail twice.
 - Domains and public ports do not block a copy, as it gets none. Secret variables and files can be left out, as in a clone.
+- **Volumes are read while the original runs**, so the plan of an app with volumes asks for a tick: files that change while they are copied may not fit together. There is no "stop for the copy".
+- **A managed database is blocked**, by the rule of volume backups (plan 0042): a database's data folder is not copied while it runs. "Known" means what 0042 means, a row in `databases`; an app that runs a database image by hand is not recognised and gets the tick only. The way out is by hand (dump, load into the new one): managed databases exist on the panel's server only, and `backups.restore` takes only a database's own backups.
 - The row goes `preparing`, `running`, then `done` or `failed`; there is no switch and no way back.
 
 ### The name stays
