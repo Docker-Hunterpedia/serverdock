@@ -1013,6 +1013,11 @@ func (rn *run) pull(ctx context.Context) *failure {
 		}
 		return f
 	}
+	// The server says which digest it pulled, and later deploys and moves pull by what is
+	// recorded here: one of another repository would run another image with this app's secrets.
+	if res.RepoDigest != "" && !policy.SameRepository(pullRef, res.RepoDigest) {
+		return &failure{code: CodePolicy, msg: "the server reported a digest of another repository than the one it was asked to pull; nothing was changed"}
+	}
 	rn.imageID, rn.digest = res.ImageID, res.RepoDigest
 	if rn.snap.PinDigest != "" && !strings.HasSuffix(res.RepoDigest, "@"+rn.snap.PinDigest) {
 		return &failure{code: CodeImageMismatch, msg: "the pulled image is not the one that was checked; nothing was changed"}

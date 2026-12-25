@@ -295,12 +295,17 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 			}
 		case digest.String == "":
 			block("the running version has no registry digest and no commit to build: deploy it once from a registry, then move it")
+		case !policy.SameRepository(s.snap.ImageRef, digest.String):
+			// The server reported it: another repository is another image, which would get the
+			// app's variables and data.
+			block("the recorded digest %s is not of the app's image %s: deploy it again, then move it",
+				agent.CleanText(digest.String, 300), agent.CleanText(s.snap.ImageRef, 300))
 		default:
 			s.ref = digest.String
-			out.Image = out.To + " pulls the same image, by its digest"
+			out.Image = out.To + " pulls " + agent.CleanText(digest.String, 300)
 			// What an enrolled server reports is no proof; a digest the app was pinned to is.
 			if s.from != "" && !strings.HasSuffix(s.snap.ImageRef, digest.String) {
-				out.Ticks = append(out.Ticks, MoveTick{tickImage, agent.CleanText(s.from, 64) + " reported this version of the image. ServerDock could not confirm it."})
+				out.Ticks = append(out.Ticks, MoveTick{tickImage, agent.CleanText(s.from, 64) + " reported this version of the image, " + agent.CleanText(digest.String, 300) + ". ServerDock could not confirm it."})
 			}
 		}
 	}
