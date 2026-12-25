@@ -13197,7 +13197,7 @@ export interface components {
             versions: {
                 deploys: number[];
                 image_id: string;
-                /** @description removed, gone (it was already missing), removed_unrecorded (removed, but the record could not be written: its rollback may show Ready until the next cleanup) or refused (Docker kept it: a container uses it, or it has more than one tag) */
+                /** @description removed, gone (it was already missing), removed_unrecorded (removed, but the record could not be written: its rollback may show Ready until the next cleanup) or refused (Docker kept it: a container uses it, or it also has a name ServerDock did not give it) */
                 outcome: string;
                 size?: number | null;
             }[];

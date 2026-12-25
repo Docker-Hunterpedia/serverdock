@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"sort"
 )
 
@@ -21,8 +22,8 @@ type KeepWhy struct {
 	LiveFor []int64
 	// Volume: an app image that a kept volume's data was written by (plan 0042).
 	Volume bool
-	// Upload: the newest build of an app that is built from uploads only.
-	Upload bool
+	// Upload are the services built from uploads only whose newest build it is.
+	Upload []int64
 	// Window are the services whose newest versions (their Versions kept setting) hold it.
 	Window []int64
 }
@@ -97,7 +98,10 @@ func keepSet(ctx context.Context, q keepQuerier) (KeepSet, error) {
 	if err := scanPairs(ctx, q, `SELECT image_id, service_id FROM builds b WHERE source = 'upload' AND image_id IS NOT NULL
 			AND number = (SELECT MAX(number) FROM builds WHERE service_id = b.service_id AND source = 'upload' AND status = 'succeeded' AND image_tag IS NOT NULL AND image_id IS NOT NULL)
 			AND NOT EXISTS (SELECT 1 FROM git_sources g WHERE g.service_id = b.service_id)
-			AND service_id IN `+localServicesSQL, func(id string, _ int64) { ks.at(id).Upload = true }); err != nil {
+			AND service_id IN `+localServicesSQL, func(id string, svc int64) {
+		w := ks.at(id)
+		w.Upload = append(w.Upload, svc)
+	}); err != nil {
 		return nil, err
 	}
 	// Each service's window of newest versions.
@@ -108,6 +112,7 @@ func keepSet(ctx context.Context, q keepQuerier) (KeepSet, error) {
 		return nil, err
 	}
 	for _, w := range ks {
+		slices.Sort(w.Upload)
 		sort.Slice(w.Window, func(i, j int) bool { return w.Window[i] < w.Window[j] })
 		sort.Slice(w.LiveFor, func(i, j int) bool { return w.LiveFor[i] < w.LiveFor[j] })
 	}
