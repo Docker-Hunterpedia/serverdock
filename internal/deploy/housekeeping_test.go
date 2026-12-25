@@ -17,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 )
 
@@ -196,6 +197,37 @@ func TestCleanupLeavesImagesAloneDuringAJob(t *testing.T) {
 	}
 	if len(g.ops.removed) != 0 || res.Out.(CleanupOut).Skipped == "" {
 		t.Fatalf("removed %v during a job", g.ops.removed)
+	}
+}
+
+// With a schedule the next backup is always queued. Until it runs it must not hold up the
+// clean-up, or images would never be removed on an installation that has backups.
+func TestCleanupIsNotHeldUpByTheNextScheduledBackup(t *testing.T) {
+	for _, tc := range []struct {
+		kind, state string
+		removed     int
+	}{
+		{jobs.KindBackupScheduled, "queued", 1},
+		{jobs.KindVolumeBackupScheduled, "queued", 1},
+		{jobs.KindBackupScheduled, "running", 0},
+		{jobs.KindVolumeBackupScheduled, "running", 0},
+		{jobs.KindBackup, "queued", 0}, // asked for by a person: it runs next
+	} {
+		t.Run(tc.kind+" "+tc.state, func(t *testing.T) {
+			g := newHKRig(t)
+			g.seed()
+			g.deployRow(1, 1, img(1), false, "failed")
+			g.ops.images = []agentops.ImageEntry{{ID: img(1), RepoTags: []string{}, Size: 1}}
+			mustExec(t, g.st, `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
+				VALUES (?, 'service:1', ?, 'system', 'system', 'x', 'now', '{}', '2026-12-12T03:00:00.000Z', 60, 'now')`, tc.kind, tc.state)
+			res, err := g.reg.Invoke(context.Background(), adminActor(), "cleanup.run", json.RawMessage(`{}`), actions.Options{Confirm: "images"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out := res.Out.(CleanupOut); len(g.ops.removed) != tc.removed || (out.Skipped == "") != (tc.removed == 1) {
+				t.Fatalf("removed %v, summary %q; want %d removed", g.ops.removed, out.Summary, tc.removed)
+			}
+		})
 	}
 }
 

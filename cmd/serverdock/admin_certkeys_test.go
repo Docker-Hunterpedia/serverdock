@@ -9,7 +9,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -92,7 +91,7 @@ func dropAdminCiphertexts(t *testing.T, data string) {
 // error instead of hanging.
 func startRefused(t *testing.T, data string) error {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), startWait)
 	defer cancel()
 	return runServer(ctx, serverConfig{Data: data, ControlSocket: shortSock(t)}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 }
