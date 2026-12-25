@@ -41,8 +41,6 @@ var previewRules = map[string]previewRule{
 	// The source, and builds and deploys by hand: ServerDock does them, from the pull request.
 	"services.set_source": previewRefused, "services.set_git_source": previewRefused, "services.set_static": previewRefused,
 	"services.set_config_file": previewRefused, "services.set_volumes": previewRefused,
-	// services.redeploy is allowed: the same image again, which also brings back a container
-	// that is gone.
 	"services.deploy": previewRefused, "services.rollback": previewRefused,
 	"services.auto_update_set": previewRefused, "services.auto_update_resume": previewRefused,
 	"builds.start": previewRefused, "builds.upload_begin": previewRefused, "builds.start_upload": previewRefused,
@@ -59,8 +57,11 @@ var previewRules = map[string]previewRule{
 
 	"services.update": previewSomeRefused, "services.remove_login": previewSomeRefused,
 	"services.env_set": previewSomeRefused, "services.files_set": previewSomeRefused,
+	// The same image again, which also brings back a container that is gone; not for a
+	// preview that is ending.
+	"services.redeploy": previewSomeRefused,
 
-	"services.redeploy": previewAllowed, "image_hooks.delete": previewAllowed, "image_hooks.get": previewAllowed,
+	"image_hooks.delete": previewAllowed, "image_hooks.get": previewAllowed,
 	"previews.list": previewAllowed, "previews.compose_diff": previewAllowed, "previews.settings_get": previewAllowed,
 	"services.delete": previewAllowed, "services.restart": previewAllowed, "services.retry_port": previewAllowed,
 	"services.set_command":         previewAllowed,
@@ -235,6 +236,15 @@ func previewSometimes(ctx context.Context, q queryer, name, ref, image string) e
 	case "services.update":
 		if image != "" {
 			return actions.Conflict("%s", previewMessage)
+		}
+		return nil
+	case "services.redeploy":
+		var ending bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews v JOIN projects p ON p.id = v.project_id WHERE p.name = ? AND v.state IN ('removing', 'limit'))`, project).Scan(&ending); err != nil {
+			return err
+		}
+		if ending {
+			return actions.Conflict("this preview is being removed or is over the limit, so nothing is deployed to it")
 		}
 		return nil
 	case "services.env_set", "services.files_set":
