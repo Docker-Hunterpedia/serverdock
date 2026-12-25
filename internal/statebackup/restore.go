@@ -802,8 +802,8 @@ func endOldAccess(ctx context.Context, tx *sql.Tx, now time.Time) (ended Ended, 
 			WHERE state = 'queued'`, []any{restoreCancelReason, ts, restoreCancelReason}, &ended.Jobs},
 		// An old archive never restarts an old app by itself (plan 0044): what was under way
 		// waits for a person.
-		{"adoptions", `UPDATE adoptions SET state = 'attention', step_job_id = NULL, reason_code = 'restored', reason = ?
-			WHERE state IN ` + jobs.WorkingAdoptionSQL, []any{restoreCancelReason}, nil},
+		{"adoptions", `UPDATE adoptions SET state = 'attention', step_job_id = NULL, reason_code = 'restored', reason = ?, finished_at = ?
+			WHERE state IN ` + jobs.WorkingAdoptionSQL, []any{restoreCancelReason, ts}, nil},
 	} {
 		var there bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`, s.table).Scan(&there); err != nil {

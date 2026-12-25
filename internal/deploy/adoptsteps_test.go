@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -63,23 +64,45 @@ func TestClearAdopted(t *testing.T) {
 	g.live(g.svc, 1, "10.250.0.2")
 	mustExec(t, g.st, `UPDATE services SET public_port = 8081 WHERE id = ?`, g.svc)
 	ctx := context.Background()
+	var rows []string
+	done := func(action, _ string, err error) { rows = append(rows, fmt.Sprintf("%s %t", action, err == nil)) }
 
 	g.ops.stopErrFn = func(string) error { return errors.New("no") }
-	if _, err := g.runner.ClearAdopted(ctx, []int64{g.svc}); err == nil || !strings.Contains(err.Error(), "could not be stopped") {
+	if _, err := g.runner.ClearAdopted(ctx, []int64{g.svc}, done); err == nil || !strings.Contains(err.Error(), "could not be stopped") {
 		t.Fatalf("err = %v", err)
 	}
 	g.ops.stopErrFn = nil
 	g.ops.removeFn = func(string) error { return errors.New("no") }
-	left, err := g.runner.ClearAdopted(ctx, []int64{g.svc})
+	left, err := g.runner.ClearAdopted(ctx, []int64{g.svc}, done)
 	if err != nil || len(left) != 1 {
 		t.Fatalf("%q %v", left, err)
 	}
 	g.ops.removeFn = nil
-	if left, err := g.runner.ClearAdopted(ctx, []int64{g.svc}); err != nil || len(left) != 0 || !g.noContainers() {
+	if left, err := g.runner.ClearAdopted(ctx, []int64{g.svc}, done); err != nil || len(left) != 0 || !g.noContainers() {
 		t.Fatalf("%q %v", left, err)
 	}
 	var ports int
 	if err := g.st.R.QueryRow(`SELECT count(*) FROM services WHERE public_port IS NOT NULL`).Scan(&ports); err != nil || ports != 0 {
 		t.Errorf("%d public ports %v", ports, err)
+	}
+	// One row for each stop and each removal, with what became of it.
+	want := "adopt.stop_new false,adopt.stop_new true,adopt.remove_new false,adopt.stop_new true,adopt.remove_new true"
+	if got := strings.Join(rows, ","); got != want {
+		t.Errorf("rows %s", got)
+	}
+}
+
+// SHOULD 2: a deploy that was picked before the adoption took the service changes nothing.
+func TestAdoptHeldServiceStopsAPickedDeploy(t *testing.T) {
+	g := newRRig(t)
+	d, _ := g.deploy(g.svc)
+	j, ok, err := g.js.Pick(context.Background(), "boot")
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	holdService(t, g.st, g.svc, "returning")
+	_ = g.runner.Run(context.Background(), j)
+	if r := g.row(d); r.status != "failed" || !g.noContainers() || g.ops.count("pull") != 0 {
+		t.Errorf("%+v", r)
 	}
 }

@@ -626,9 +626,27 @@ func (s *Scheduler) record(ctx context.Context, j Job, runErr, cause error) {
 	cancelled := errors.As(cause, &cc)
 	// A failed write is tried once more. If it fails again the row stays
 	// "running" and the next boot's pass resolves it (plan 0004, Reconciler).
+	// The end of an adoption's job starts the way back, or says that it wants a person, so
+	// it is tried until it is written (plan 0044, SHOULD 4) or the server stops.
 	try := func(f func() error) error {
-		if err := f(); err != nil {
-			return f()
+		err := f()
+		if err != nil {
+			err = f()
+		}
+		if j.Kind != KindAdopt && j.Kind != KindAdoptReturn {
+			return err
+		}
+		for wait := 100 * time.Millisecond; err != nil; wait = min(2*wait, 30*time.Second) {
+			s.cfg.Log.Error("jobs: the end of an adoption's job cannot be written; trying again", "job", j.ID, "err", err.Error())
+			select {
+			case <-s.stopped:
+				return err // the next start sees a job that is still running
+			case <-time.After(wait):
+			}
+			again, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			ctx = again
+			err = f()
+			cancel()
 		}
 		return nil
 	}

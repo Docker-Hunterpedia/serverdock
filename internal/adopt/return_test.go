@@ -43,7 +43,7 @@ func (f *fakeApps) QueueStep(_ context.Context, _ actions.Actor, _ int64, servic
 	return res.LastInsertId()
 }
 
-func (f *fakeApps) Clear(_ context.Context, services []int64) ([]string, error) {
+func (f *fakeApps) Clear(_ context.Context, services []int64, _ func(string, string, error)) ([]string, error) {
 	f.g.w.calls = append(f.g.w.calls, "clear")
 	f.calls = append(f.calls, fmt.Sprintf("clear %d", len(services)))
 	return f.left, f.clear
@@ -316,5 +316,26 @@ func TestAdoptReturnKeepsTheFirstReason(t *testing.T) {
 	}
 	if got := g.text(`SELECT state, reason FROM adoptions`); got != "returned|the copy failed" {
 		t.Errorf("%q", got)
+	}
+}
+
+// A failed try is tried again, and a container that the adoption never stopped is not
+// started: it is as it was, or somebody else stopped it since.
+func TestAdoptReturnRetriesAndLeavesUntouchedOnesAlone(t *testing.T) {
+	g, j := returned(t)
+	g.apps.clear = errors.New("cannot be stopped")
+	if err := g.run.Run(context.Background(), j); !jobs.IsRetryable(err) {
+		t.Errorf("not tried again: %v", err)
+	}
+	g.apps.clear = nil
+	g.exec(`UPDATE adoption_containers SET stop_touched = 0, policy_touched = 0`)
+	g.w.calls = nil
+	if err := g.run.Run(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range g.w.calls {
+		if strings.HasPrefix(c, "start") || strings.HasPrefix(c, "policy") || strings.HasPrefix(c, "stop") {
+			t.Errorf("an untouched container was changed: %q", c)
+		}
 	}
 }

@@ -71,18 +71,18 @@ func registerAfter(r *actions.Registry, x *Runner) {
 func (x *Runner) now() time.Time { return time.Now() }
 
 // open is the adoption of project that is not over.
-func (x *Runner) open(ctx context.Context, project string) (id int64, state, stopped, chosen string, err error) {
+func (x *Runner) open(ctx context.Context, project string) (id int64, job sql.NullInt64, state, stopped, chosen string, err error) {
 	var at sql.NullString
-	err = x.d.DB.R.QueryRowContext(ctx, `SELECT id, state, stopped_at, choices_json FROM adoptions WHERE project_name = ? AND state NOT IN ('returned', 'closed') ORDER BY id DESC LIMIT 1`, project).
-		Scan(&id, &state, &at, &chosen)
+	err = x.d.DB.R.QueryRowContext(ctx, `SELECT id, job_id, state, stopped_at, choices_json FROM adoptions WHERE project_name = ? AND state NOT IN ('returned', 'closed') ORDER BY id DESC LIMIT 1`, project).
+		Scan(&id, &job, &state, &at, &chosen)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = actions.NotFound("there is no open adoption of that name")
 	}
-	return id, state, at.String, chosen, err
+	return id, job, state, at.String, chosen, err
 }
 
 func (x *Runner) goBack(ctx context.Context, actor actions.Actor, in GoBackIn) (GoBackOut, error) {
-	id, state, stopped, chosen, err := x.open(ctx, in.Project)
+	id, _, state, stopped, chosen, err := x.open(ctx, in.Project)
 	if err != nil {
 		return GoBackOut{}, err
 	}
@@ -137,15 +137,15 @@ func (x *Runner) goBack(ctx context.Context, actor actions.Actor, in GoBackIn) (
 }
 
 func (x *Runner) close(ctx context.Context, in CloseIn) error {
-	id, state, _, _, err := x.open(ctx, in.Project)
+	id, job, state, _, _, err := x.open(ctx, in.Project)
 	if err != nil {
 		return err
 	}
 	if state != jobs.AdoptionAdopted && state != jobs.AdoptionAttention {
 		return actions.Conflict("an adoption that is %s cannot be finished: wait until it ends", state)
 	}
-	res, err := x.d.DB.W.ExecContext(ctx, `UPDATE adoptions SET state = 'closed', step_job_id = NULL, finished_at = ? WHERE id = ? AND state = ?`,
-		jobs.FormatTime(x.now()), id, state)
+	res, err := x.d.DB.W.ExecContext(ctx, `UPDATE adoptions SET state = 'closed', step_job_id = NULL, finished_at = ? WHERE id = ? AND job_id IS ? AND state = ?`,
+		jobs.FormatTime(x.now()), id, job, state)
 	if err := changed(res, err); err != nil {
 		return actions.Conflict("the adoption changed meanwhile; look at it again")
 	}

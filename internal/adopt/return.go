@@ -43,6 +43,7 @@ func (x *Runner) giveBack(ctx context.Context, j jobs.Job) error {
 			a.Alert(a.project, "The old app of "+a.source+" could not be brought back: "+agent.CleanText(err.Error(), 300)+
 				". Open its adoption; the commands that start it by hand are in DATA/adoptions.")
 		}
+		return jobs.Retryable(err) // ten tries, each of which does what is missing
 	}
 	return err
 }
@@ -83,8 +84,9 @@ func (a *adoption) giveBack(ctx context.Context, chosen string) error {
 		}
 	}
 	// M3: every new container is stopped before an old one starts.
-	left, err := a.x.apps.Clear(ctx, services)
-	a.record(ctx, "adopt.remove_new", a.project, nil, err)
+	left, err := a.x.apps.Clear(ctx, services, func(action, container string, err error) {
+		a.record(ctx, action, container, nil, err)
+	})
 	if err != nil {
 		return fmt.Errorf("the new app could not be stopped, so the old one was not started: %w", err)
 	}
@@ -188,7 +190,8 @@ func (a *adoption) startOld(ctx context.Context) (failed []string, err error) {
 				failed = append(failed, "the restart policy of "+o.Name+" could not be set back")
 			}
 		}
-		if !o.running {
+		// Only one that the adoption stopped is started (rows 0 and 1 touched nothing).
+		if !o.running || !o.stopTouched {
 			continue
 		}
 		// A container that runs is left alone by the agent.

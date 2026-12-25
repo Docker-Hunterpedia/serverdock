@@ -85,9 +85,10 @@ func stepDeploy(ctx context.Context, q rowQuerier, job int64) (bool, error) {
 // removed. No row of the service and no volume is touched. err means that something may
 // still run, or a port may still be taken, so the old app must not be started; left names
 // what is stopped and could not be removed.
-func (r *Runner) ClearAdopted(ctx context.Context, services []int64) (left []string, err error) {
+// done is called for each stop and each removal of a container, with what became of it.
+func (r *Runner) ClearAdopted(ctx context.Context, services []int64, done func(action, container string, err error)) (left []string, err error) {
 	for _, service := range services {
-		notes, cerr := r.clearAdopted(ctx, service)
+		notes, cerr := r.clearAdopted(ctx, service, done)
 		left = append(left, notes...)
 		if cerr != nil {
 			err = errors.Join(err, fmt.Errorf("service %d: %w", service, cerr))
@@ -96,7 +97,7 @@ func (r *Runner) ClearAdopted(ctx context.Context, services []int64) (left []str
 	return left, err
 }
 
-func (r *Runner) clearAdopted(ctx context.Context, service int64) (left []string, err error) {
+func (r *Runner) clearAdopted(ctx context.Context, service int64, done func(action, container string, err error)) (left []string, err error) {
 	unlock, err := r.cfg.Locks.Lock(ctx, service)
 	if err != nil {
 		return nil, err
@@ -147,7 +148,23 @@ func (r *Runner) clearAdopted(ctx context.Context, service int64) (left []string
 		return nil, errors.New("Docker could not list the containers")
 	}
 	for _, id := range containersOfService(list, strconv.FormatInt(service, 10)) {
+		name := id[:12]
+		for _, c := range list.Containers {
+			if c.ID == id && c.Name != "" {
+				name = c.Name
+			}
+		}
 		what, serr := r.stopAndRemove(step, id, grace)
+		if done != nil {
+			stopErr, removeErr := serr, error(nil)
+			if what == "removed" {
+				stopErr, removeErr = nil, serr
+			}
+			done("adopt.stop_new", name, stopErr)
+			if stopErr == nil {
+				done("adopt.remove_new", name, removeErr)
+			}
+		}
 		switch {
 		case serr == nil:
 			r.cfg.Tracker.Untrack(id)

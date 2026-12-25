@@ -312,6 +312,10 @@ func TestAReturnThatDoesNotSucceed(t *testing.T) {
 		if state, _ := r.adoption(t); state != AdoptionAttention {
 			t.Fatal(state)
 		}
+		var ended sql.NullString
+		if err := r.st.R.QueryRow(`SELECT finished_at FROM adoptions`).Scan(&ended); err != nil || !ended.Valid {
+			t.Fatal("attention has no end time", err)
+		}
 		// The next start leaves attention alone.
 		if err := r.st.WriteTx(ctx, func(tx *sql.Tx) error { return ReturnWorkingTx(ctx, tx, time.Now()) }); err != nil {
 			t.Fatal(err)
@@ -388,4 +392,37 @@ func TestTheEndOfAdoptCancelsItsRunningDeploy(t *testing.T) {
 	<-deployRuns
 	close(fail)
 	waitFor(t, "the cancel and the return", func() bool { return cancelled.Load() && returned.Load() })
+}
+
+// SHOULD 4: the end of an adoption's job is what starts the way back, so a failing write is
+// tried again until it holds.
+func TestAdoptEndIsWrittenInTheEnd(t *testing.T) {
+	r := newAdoption(t, AdoptionCopying)
+	r.exec(t, `CREATE TRIGGER no_end BEFORE UPDATE OF state ON jobs WHEN new.state = 'failed' BEGIN SELECT RAISE(ABORT, 'disk'); END`)
+	sched, err := NewScheduler(Config{Store: r.js, Run: func(_ context.Context, j Job) error {
+		if j.Kind == KindAdopt {
+			return errors.New("boom")
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { sched.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	sched.OpenGate()
+	time.Sleep(500 * time.Millisecond)
+	if got := r.state(t, r.job); got != StateRunning {
+		t.Fatalf("job %s", got)
+	}
+	r.exec(t, `DROP TRIGGER no_end`)
+	deadline := time.Now().Add(15 * time.Second)
+	for r.state(t, r.job) == StateRunning && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if state, job := r.adoption(t); r.state(t, r.job) != StateFailed || state == AdoptionCopying {
+		t.Errorf("job %s, adoption %s, %s", r.state(t, r.job), state, job)
+	}
 }
