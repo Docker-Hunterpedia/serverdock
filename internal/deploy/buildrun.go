@@ -115,6 +115,8 @@ type buildRow struct {
 	folder string
 	// Where the app runs, and so where its image goes.
 	server Server
+	// The build runs on a builder server: what it says of a failure stays in the panel.
+	remoteBuilder bool
 }
 
 func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildIn) (RunBuildOut, error) {
@@ -160,7 +162,11 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 			if status != "failed" {
 				state = "error"
 			}
-			e.report(b, state, publicStatus(code, msg))
+			text := publicStatus(code, msg)
+			if b.remoteBuilder {
+				text = builderStatus(code)
+			}
+			e.report(b, state, text)
 		}
 		if code == build.CodeCancelled {
 			return RunBuildOut{Build: b.number, Status: status}, ctx.Err()
@@ -302,6 +308,17 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	run := e.Builder.Run
 	if !builder.Local {
 		log.Line("== building on the builder server " + builder.Name)
+		// An upload is built here whatever was chosen.
+		if req.Source == nil {
+			b.remoteBuilder = true
+			// The lasting record of which server made this image, should it turn out bad.
+			if err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE builds SET builder_name = ? WHERE id = ?`, builder.Name, b.id)
+				return err
+			}); err != nil {
+				return fail(build.CodeBuilder, "where the build runs could not be recorded")
+			}
+		}
 		run = func(ctx context.Context, req build.Request, log *build.LogBuffer, onStage func(string)) (build.Result, error) {
 			return e.runOn(ctx, builder, req, log, onStage)
 		}
@@ -418,6 +435,26 @@ func publicStatus(code, msg string) string {
 		return "The builder could not run the build"
 	}
 	return statusText(msg)
+}
+
+// builderStatus is publicStatus for a build on a builder server, whose own words never leave
+// the panel: a fixed text for each code.
+func builderStatus(code string) string {
+	switch code {
+	case build.CodeLoad, build.CodeTransfer, build.CodeDiskFull, build.CodeBuilder, build.CodeBuilderOffline:
+		return publicStatus(code, "")
+	case build.CodePrecheck:
+		return "The repository could not be checked"
+	case build.CodeConfig:
+		return "serverdock.toml was not accepted"
+	case build.CodeOOM:
+		return "The build ran out of memory"
+	case build.CodeTimeout:
+		return "The build took too long"
+	case build.CodeCancelled:
+		return "The build was stopped"
+	}
+	return "The build failed"
 }
 
 func statusText(msg string) string {

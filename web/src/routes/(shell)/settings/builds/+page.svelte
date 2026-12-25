@@ -169,17 +169,17 @@
 	/** What the server list knows of a choice; the save asks the server itself. */
 	function serverWords(s: ServerRow): string {
 		const facts = [s.arch ?? 'processor not known', s.builder ? 'builder on' : 'not a builder'];
-		if (s.status !== 'connected') facts.push('not connected');
+		if (s.status === 'revoked') facts.push('revoked');
+		else if (s.status !== 'connected') facts.push('not connected');
 		return `${s.name} (${facts.join(', ')})`;
 	}
 	async function saveBuilders(e: SubmitEvent) {
 		e.preventDefault();
-		if (bbusy || !limits) return;
+		if (bbusy) return;
 		bbusy = true;
 		await say('Saving…');
 		try {
-			// The limits go along as they are saved, not as they are typed.
-			const out = await runAction<BuildsOut>('builds.settings_set', { ...limits, server_amd64: chosen.amd64, server_arm64: chosen.arm64 });
+			const out = await runAction<BuildsOut>('builds.set_builders', { server_amd64: chosen.amd64, server_arm64: chosen.arm64 });
 			fillBuilders(out);
 			await say('Saved. The choice applies from the next build.');
 		} catch (err) {
@@ -473,6 +473,9 @@
 								{#if saved[arch] && !servers.some((s) => s.name === saved[arch])}<option value={saved[arch]}>{saved[arch]} (not in the server list)</option>{/if}
 								{#each servers as s (s.name)}<option value={s.name}>{serverWords(s)}</option>{/each}
 							</select>
+							{#if servers.some((s) => s.name === saved[arch] && s.status === 'revoked')}
+								<p class="warn"><StatusIcon name="warn" /> {saved[arch]} is revoked: builds for {arch} fail until you choose another builder or none.</p>
+							{/if}
 						</div>
 					{/each}
 					<div class="actions"><button type="submit" class="primary" aria-disabled={bbusy ? 'true' : undefined}>{bbusy ? 'Saving…' : 'Save builders'}</button></div>

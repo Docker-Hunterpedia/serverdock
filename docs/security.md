@@ -289,6 +289,7 @@ An enrolled server builds only after `serverdock-agent builder on` on its own co
 |---|---|
 | Read the source, the Git credential it is given and **all** variables of the apps built there (the app's `serverdock.toml` names which of them the build gets) | Nothing on that server. A stored Git credential may cover more than one repository: give builders credentials that do not |
 | Control every image it builds | The panel checks each archive (names, layers, digests, labels, processor) before the app's server sees it, and the server checks it again; neither can tell what the program in it does |
+| Name the commit of a build that was not given one (a manual build of a branch) | Nothing: the commit shown for such a build is the builder's word |
 | Keep source code in its caches | Until `builder off` there, **also after the server was removed from the panel** |
 | Send a hostile log, failure text or archive | The panel cleans and redacts the log again, keeps no output of a build whose secret cannot be blanked, puts only fixed texts in commit statuses, and ends a build that sends no image within its time limit |
 

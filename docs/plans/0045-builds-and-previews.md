@@ -193,7 +193,7 @@ CREATE TABLE image_hooks (
 | `jobs.run_preview_step` | mutate, system only | — | — | — | no |
 | `previews.remove_closed` | **destructive, system only** | — | — | — | no |
 | `services.set_git_source` with `method` | as today: sensitive | fresh code | no | no | no |
-| `builds.settings_set` with the default builders | as today | as today | no | as today | no |
+| `builds.set_builders` `{server_amd64?, server_arm64?}` (the default builders: they are sent every app's source, Git token and build variables) | mutate, sensitive, session only | fresh code | no | no | no |
 | `image_hooks.get`, `ci.workflow` | read, admin | yes | no | admin | no |
 | `image_hooks.create`, `image_hooks.delete` | as `webhooks.create`, `.delete` | as there | no | as there | no |
 | `services.deploy_image` `{service, digest, commit}` | mutate, `WebhookOnly`, target = the service | no | no | no | no |

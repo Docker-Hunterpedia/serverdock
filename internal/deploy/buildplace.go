@@ -145,6 +145,12 @@ func (e *BuildEngine) place(ctx context.Context, target Server, arch string, upl
 	case err != nil:
 		return no("the build settings could not be read")
 	case name != "":
+		// A second lock: neither setting lets one server be both.
+		if kept, err := ForkServer(ctx, e.DB.R, name); err != nil {
+			return no("the servers kept for forks could not be read")
+		} else if kept {
+			return no("%s is kept for the previews of forks, so it builds nothing else: choose another %s builder in Settings › Builds", name, arch)
+		}
 		return e.usableBuilder(ctx, RemoteServer(name), arch)
 	case arch == runtime.GOARCH:
 		return LocalServer(), nil

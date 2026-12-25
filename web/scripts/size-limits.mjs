@@ -64,7 +64,9 @@
 // Raised to 540 KB with 45-B merged (its web changes on top of the preview screens) and a failed preview's build
 // reason and the guide's limit on the previews page: measured 539.8 KB.
 // Raised to 543.5 KB for "What changes in the Compose file" (JS_TRACKS.composeChanges): measured 543.1 KB, 3.3 KB more.
-export const BUDGET = 543_500;
+// Set to 549.5 KB with 45-C4 and the screens of 45-F in one build: measured 544.9 KB, the ceiling is that plus 4.6 KB (a multiple of 500), never above
+// 620 KB (ADR 0042 point 1; maintainer approved size raises for Phase 2 on 2026-12-24).
+export const BUDGET = 549_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -257,7 +259,9 @@ export const JS_TRACKS = {
 	// Plan 0045 F1, F2: the preview screens (see BUDGET above); 12.2 KB over the allowance without this track.
 	previewScreens: 15_200,
 	// Plan 0045: what a Compose file changes (previews, the approval dialog, the Compose page), measured +3.3 KB.
-	composeChanges: 3_400
+	composeChanges: 3_400,
+	// The tracks of 45-C4 and 45-F were measured apart; in one build they take 0.5 KB more than their sum.
+	merged0045: 600
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

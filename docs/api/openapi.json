@@ -2407,6 +2407,10 @@
           "build": {
             "additionalProperties": false,
             "properties": {
+              "builder": {
+                "description": "the builder server it was built on; absent: the panel's server",
+                "type": "string"
+              },
               "commit": {
                 "type": "string"
               },
@@ -2503,6 +2507,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "builder": {
+                  "description": "the builder server it was built on; absent: the panel's server",
+                  "type": "string"
+                },
                 "commit": {
                   "type": "string"
                 },
@@ -2631,6 +2639,83 @@
         ],
         "type": "object"
       },
+      "BuildsSetBuildersInput": {
+        "additionalProperties": false,
+        "properties": {
+          "server_amd64": {
+            "description": "the builder server that builds for amd64; empty: none. Left out: unchanged",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server_arm64": {
+            "description": "the builder server that builds for arm64; empty: none. Left out: unchanged",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "BuildsSetBuildersOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "image": {
+            "description": "the pinned BuildKit image",
+            "type": "string"
+          },
+          "server_amd64": {
+            "description": "the builder server for amd64; empty: none chosen",
+            "type": "string"
+          },
+          "server_arm64": {
+            "description": "the builder server for arm64; empty: none chosen",
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": false,
+            "properties": {
+              "cache_mb": {
+                "description": "size cap of the build cache (512 to 102400, default 5120)",
+                "type": "integer"
+              },
+              "concurrency": {
+                "description": "builds that may run at once: always 1 (builds share one slot with backups and restores, so a deploy or restart is never held up behind them)",
+                "type": "integer"
+              },
+              "cpus_milli": {
+                "description": "CPU of the BuildKit container in thousandths (250 to 16000, default 1000)",
+                "type": "integer"
+              },
+              "memory_mb": {
+                "description": "memory of the BuildKit container, no swap (256 to 16384, default 1024)",
+                "type": "integer"
+              },
+              "timeout_s": {
+                "description": "the longest a build may take (300 to 7200, default 1800)",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "memory_mb",
+              "cpus_milli",
+              "cache_mb",
+              "concurrency",
+              "timeout_s"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "settings",
+          "image",
+          "server_amd64",
+          "server_arm64"
+        ],
+        "type": "object"
+      },
       "BuildsSettingsGetInput": {
         "additionalProperties": false,
         "properties": {},
@@ -2711,20 +2796,6 @@
           "memory_mb": {
             "description": "memory of the BuildKit container, no swap (256 to 16384, default 1024)",
             "type": "integer"
-          },
-          "server_amd64": {
-            "description": "the builder server that builds for amd64; empty: none. Left out: unchanged",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "server_arm64": {
-            "description": "the builder server that builds for arm64; empty: none. Left out: unchanged",
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "timeout_s": {
             "description": "the longest a build may take (300 to 7200, default 1800)",
@@ -55309,6 +55380,185 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/builds.set_builders": {
+      "post": {
+        "operationId": "builds.set_builders",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildsSetBuildersInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BuildsSetBuildersOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Choose the builder server for each processor. From the next build on, apps for that processor are fetched and built there: root on that server can read their source, Git tokens and variables, and controls every image it builds. Needs fresh two-factor confirmation; API tokens cannot run it.",
+        "tags": [
+          "builds"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
     "/api/v1/actions/builds.settings_get": {
       "post": {
         "operationId": "builds.settings_get",
@@ -55662,7 +55912,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Set the build limits (the complete set). Memory and CPU apply from the next build (the build container is recreated); the cache cap is enforced after each build. Optionally chooses the builder server for each processor: root on that server can read the source, the tokens and variables of what is built there, and controls every image it builds.",
+        "summary": "Set the build limits (the complete set). Memory and CPU apply from the next build (the build container is recreated); the cache cap is enforced after each build.",
         "tags": [
           "builds"
         ],
