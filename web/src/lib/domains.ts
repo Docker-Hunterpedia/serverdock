@@ -108,6 +108,7 @@ export function dnsAnnouncement(r: DnsCheck): string {
 /** What the "Certificate" column says. */
 export function certificateText(d: Domain): { main: string; sub: string } {
 	if (d.source === 'upload') {
+		if (!d.certificate_id && d.site_certificate?.internal_ca) return { main: 'Internal CA', sub: 'Accepted only by devices with its root' };
 		if (!d.certificate_id && d.site_certificate?.installed) return { main: 'Your own authority', sub: 'The key is on the server' };
 		const has = !!d.sha256;
 		return { main: 'Uploaded by you', sub: has ? (d.issuer ? `Issuer: ${d.issuer}` : '') : 'None uploaded yet' };

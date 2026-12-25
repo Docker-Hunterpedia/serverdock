@@ -9,11 +9,13 @@
 	import CertDialog from '../../../../../../../../lib/CertDialog.svelte';
 	import Card from '../../../../../../../../lib/Card.svelte';
 	import PageHeading from '../../../../../../../../lib/PageHeading.svelte';
+	import InternalCert from '../../../../../../../../lib/InternalCert.svelte';
 	import SiteCert from '../../../../../../../../lib/SiteCert.svelte';
 	import StepUpDialog from '../../../../../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../../lib/api';
 	import { dateOnly, stepCtx, type Cert, type CertSaved } from '../../../../../../../../lib/certs';
 	import { domainPath, domainsPath, listDomains, type Domain, type DomainChange } from '../../../../../../../../lib/domains';
+	import { privateName, zoneHolds, type CA, type CAs } from '../../../../../../../../lib/internalca';
 	import { notDone, servicePath } from '../../../../../../../../lib/services';
 
 	const project = $derived(page.params.project ?? '');
@@ -24,7 +26,11 @@
 	let existing: Domain | undefined = $state();
 	let certs: Cert[] = $state([]);
 	let loaded = $state(false);
-	let choice = $state<'acme' | 'stored' | 'own'>('acme');
+	let choice = $state<'acme' | 'stored' | 'own' | 'internal'>('acme');
+	let cas: CA[] = $state([]);
+	// A private name (plan 0046 G): no public certificate.
+	const priv = $derived(privateName(name));
+	const internal = $derived(priv || !!existing?.site_certificate?.internal_ca || cas.some((c) => c.state === 'active' && zoneHolds(c.zones, name)));
 	// The enrolled server the app is on; empty for this one.
 	let server = $state('');
 	let picked = $state(0);
@@ -45,13 +51,20 @@
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		try {
-			const [l, cs, svc] = await Promise.all([listDomains(ref, c.signal), runAction<{ certificates: Cert[] }>('certificates.list', {}, c.signal), runAction<{ server?: string }>('services.get', { service: ref }, c.signal)]);
+			const [l, cs, svc, ca] = await Promise.all([listDomains(ref, c.signal), runAction<{ certificates: Cert[] }>('certificates.list', {}, c.signal), runAction<{ server?: string }>('services.get', { service: ref }, c.signal), runAction<CAs>('internal_ca.get', {}, c.signal).catch(() => ({ cas: [] as CA[] }))]);
 			if (c !== ctrl) return;
 			existing = l.domains.find((d) => d.name === name);
 			certs = cs.certificates;
+			cas = ca.cas;
 			server = svc.server && svc.server !== 'local' ? svc.server : '';
 			loaded = true;
-			if (existing?.site_certificate && (existing.source !== 'upload' ? existing.site_certificate.state !== 'installed' : !existing.certificate_id)) {
+			if (existing?.site_certificate?.internal_ca && existing.source === 'upload' && !existing.certificate_id) {
+				choice = 'internal';
+				picked = covering[0]?.id ?? 0;
+			} else if (privateName(name) && !existing?.certificate_id && !existing?.site_certificate) {
+				choice = 'internal';
+				picked = covering[0]?.id ?? 0;
+			} else if (existing?.site_certificate && (existing.source !== 'upload' ? existing.site_certificate.state !== 'installed' : !existing.certificate_id)) {
 				choice = 'own';
 				picked = covering[0]?.id ?? 0;
 			} else if (existing?.source === 'upload') {
@@ -85,6 +98,7 @@
 	async function reread() {
 		try {
 			existing = (await listDomains(ref)).domains.find((d) => d.name === name) ?? existing;
+			if (internal) cas = (await runAction<CAs>('internal_ca.get')).cas;
 		} catch {
 			/* what is shown stays; the status says what was done */
 		}
@@ -114,7 +128,7 @@
 
 	async function save(e: SubmitEvent) {
 		e.preventDefault();
-		if (busy || choice === 'own') return;
+		if (busy || choice === 'own' || choice === 'internal') return;
 		error = null;
 		busy = true;
 		try {
@@ -172,8 +186,14 @@
 		<Card id="choice" title="Certificate" landmark={false}>
 			<fieldset>
 				<legend class="sr">Where the certificate for {name} comes from</legend>
+				{#if !priv}
 				<label class="radio"><input type="radio" name="source" value="acme" bind:group={choice} aria-describedby="src-acme-h" /> Let's Encrypt (automatic)</label>
 				<p id="src-acme-h" class="hint">Free. ServerDock gets it and renews it. The domain must point at this server.</p>
+				{/if}
+				{#if internal}
+				<label class="radio"><input type="radio" name="source" value="internal" bind:group={choice} aria-describedby="src-ica-h" /> A certificate of the internal CA</label>
+				<p id="src-ica-h" class="hint">This panel signs it. Only devices with its root accept it.</p>
+				{/if}
 				{#if !server}
 				<label class="radio"><input type="radio" name="source" value="stored" bind:group={choice} aria-describedby="src-stored-h" /> A stored certificate</label>
 				<div id="src-stored-h" class="stored">
@@ -198,15 +218,20 @@
 				<p id="src-own-h" class="hint">The key is made on {server || 'this server'}; you have the request signed.{#if server}{' '}A stored certificate cannot be used on {server}: its key would have to be sent there.{/if}</p>
 			</fieldset>
 			<div class="actions">
-				{#if choice !== 'own'}
+				{#if choice !== 'own' && choice !== 'internal'}
 					<button type="submit" class="primary" aria-disabled={busy || unchanged ? 'true' : undefined}>{choice === 'acme' ? 'Use Let\'s Encrypt…' : 'Use this certificate…'}</button>
 				{/if}
 				{#if !server}<a class="button" href="/settings/certificates">Manage certificates</a>{/if}
 				<a class="button" href={domainPath(ref, name)}>Cancel</a>
 			</div>
-			{#if unchanged && choice !== 'own'}<p class="hint">This is already what {name} uses.</p>{/if}
+			{#if unchanged && choice !== 'own' && choice !== 'internal'}<p class="hint">This is already what {name} uses.</p>{/if}
 		</Card>
 	</form>
+	{#if choice === 'internal' && existing}
+		<div class="narrow">
+			<InternalCert domain={existing} {server} {cas} {say} fail={stop} {caught} changed={reread} />
+		</div>
+	{/if}
 	{#if choice === 'own' && existing}
 		<div class="narrow">
 			<SiteCert domain={existing} {server} {say} fail={stop} {caught} changed={reread} />

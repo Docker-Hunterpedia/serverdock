@@ -38,6 +38,7 @@
 	} from '../../../../../../../lib/domains';
 	import { acceptingNames, DNS_CHECK_STAYS, namesQuestion, wildcardBase, DEEP_NAME, deepName, FIXABLE, listZones, proxyWarnings, enrolled, removalLines, type RecordResultOut, type Schemas, type Zone } from '../../../../../../../lib/dns';
 	import { domainNotice, takeDomainNotice, takeRecordResult } from '../../../../../../../lib/domainflow.svelte';
+	import { privateName, REVOKE_BEFORE, REVOKE_BOLD } from '../../../../../../../lib/internalca';
 	import { getService, notDone, servicePath, type Service } from '../../../../../../../lib/services';
 
 	// A member reads the domain's state; everything that changes it is an administrator's.
@@ -72,6 +73,8 @@
 	const d = $derived(watch.domains.find((x) => x.name === domainName));
 	const notFound = $derived(!!watch.list && !d);
 	const upload = $derived(d?.source === 'upload');
+	// A private name (plan 0046 G): no public certificate, DNS record, proxy or tunnel.
+	const priv = $derived(privateName(domainName));
 	$effect(() => {
 		// The switch shows what the server saved; a refused change goes back to it.
 		testOn = d?.test_certs ?? false;
@@ -320,7 +323,9 @@
 		const at = server ?? 'this server';
 		const own = !d.site_certificate
 			? []
-			: [d.site_certificate.installed ? `${at} keeps a working key and certificate until the certificate ends. If the server was taken over, revoke the certificate at your own authority.` : `${at} keeps the key it made for your own authority. If the server was taken over, revoke at your own authority any certificate you had signed for it.`];
+			: d.site_certificate.internal_ca
+				? [`${at} keeps a working key and certificate until the certificate ends. ${REVOKE_BEFORE}${REVOKE_BOLD}.`]
+				: [d.site_certificate.installed ? `${at} keeps a working key and certificate until the certificate ends. If the server was taken over, revoke the certificate at your own authority.` : `${at} keeps the key it made for your own authority. If the server was taken over, revoke at your own authority any certificate you had signed for it.`];
 		const ok = await confirm?.ask({
 			title: `Remove ${name}?`,
 			lines: [...(wild ? [`After that, visitors of ${name}, their cookies included, reach ${wild.service} through ${wild.name}.`] : []), ...(d.challenge === 'dns' && server ? [DNS_CHECK_STAYS(server)] : []), `Visitors can no longer reach ${svcName} at ${name}.${d.source === 'upload' ? (stored ? ` The stored certificate ${stored} stays in Settings › Certificates.` : d.site_certificate ? '' : ' No certificate was chosen, so none is kept.') : ' ServerDock keeps the stored certificate, so adding the domain again reuses it.'} The proxy loads the new configuration once.`, ...own],
@@ -386,7 +391,7 @@
 			title: `Switch ${name} to automatic HTTPS?`,
 			lines: [
 				`ServerDock will ask Let's Encrypt for a free certificate for ${name}. Until it arrives, visitors see a certificate warning.`,
-				...(d.site_certificate?.installed ? ['The certificate of your own authority and its key stay on the server of the app.'] : []),
+				...(d.site_certificate?.installed ? [`The certificate of ${d.site_certificate.internal_ca ? 'the internal CA' : 'your own authority'} and its key stay on the server of the app.`] : []),
 				...(stored ? [`The stored certificate ${stored} is kept in Settings › Certificates, for other domains to use.`] : []),
 				'You will be asked for a fresh code from your authenticator app.'
 			],
@@ -411,7 +416,7 @@
 	const rows = $derived(
 		d
 			? ([
-					['Source', d.source === 'upload' ? (d.certificate_name ? `Stored certificate ${d.certificate_name}` : d.site_certificate?.installed ? 'Signed by your own authority; the key is on the server of the app' : d.site_certificate ? 'Your own authority (no certificate is installed)' : 'A stored certificate (none chosen yet)') : d.state === 'test' ? "Automatic (Let's Encrypt staging, test)" : "Automatic (Let's Encrypt)"],
+					['Source', d.source === 'upload' ? (d.certificate_name ? `Stored certificate ${d.certificate_name}` : d.site_certificate?.installed ? `Signed by ${d.site_certificate.internal_ca ? 'the internal CA' : 'your own authority'}; the key is on the server of the app` : priv ? 'The internal CA (no certificate is installed)' : d.site_certificate ? 'Your own authority (no certificate is installed)' : 'A stored certificate (none chosen yet)') : d.state === 'test' ? "Automatic (Let's Encrypt staging, test)" : "Automatic (Let's Encrypt)"],
 					['Certificate check', d.challenge === 'dns' ? 'By a DNS check at Cloudflare' : d.challenge === 'http' ? 'Over HTTP' : ''],
 					['Issuer', d.issuer ?? ''],
 					['Valid from', d.not_before ? absoluteUTC(d.not_before) : ''],
@@ -523,7 +528,7 @@
 			</Card>
 		</div>
 
-		{#if may && svc}
+		{#if may && svc && !priv}
 			<div class="stack">
 				<Card id="route" title="How visitors reach it" landmark={false}>
 					<RouteCard
@@ -544,7 +549,7 @@
 			</div>
 		{/if}
 
-		{#if may && !d.name.startsWith('*.') && !d.via}
+		{#if may && !priv && !d.name.startsWith('*.') && !d.via}
 			<div class="stack">
 				<Card id="proxy" title="Cloudflare proxy" landmark={false}>
 					<div class="cardtext">
@@ -588,7 +593,7 @@
 				{#if upload}
 					<div class="acts">
 						<a class="button" href="{domainPath(ref, d.name)}/certificate">Choose the certificate<span class="sr"> for {d.name}</span></a>
-						<button type="button" onclick={useAutomatic} aria-disabled={busy ? 'true' : undefined}>Switch {d.name} to automatic HTTPS</button>
+						{#if !priv}<button type="button" onclick={useAutomatic} aria-disabled={busy ? 'true' : undefined}>Switch {d.name} to automatic HTTPS</button>{/if}
 					</div>
 				{:else}
 					<div class="acts"><a class="button" href="{domainPath(ref, d.name)}/certificate">Use my own certificate<span class="sr"> for {d.name}</span></a></div>
