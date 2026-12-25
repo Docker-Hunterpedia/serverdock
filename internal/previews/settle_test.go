@@ -611,3 +611,62 @@ func TestSettleHooks(t *testing.T) {
 		}
 	}
 }
+
+// A fork's row queues nothing while forks or previews are off, or once its approver is gone.
+func TestSettleRefusesAFork(t *testing.T) {
+	for name, c := range map[string]struct{ set, want string }{
+		"forks off":        {`UPDATE preview_settings SET forks = 0`, "failed: previews of forks are switched off"},
+		"previews off":     {`UPDATE preview_settings SET enabled = 0`, "failed: previews are switched off"},
+		"approver deleted": {`UPDATE previews SET approved_by = NULL`, "waiting: the person who approved this commit is no longer an administrator: approve it again"},
+		"approver demoted": {`UPDATE users SET scope = 'read' WHERE id = 2`, "waiting: the person who approved this commit is no longer an administrator: approve it again"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSettleRig(t, nil)
+			s.event(ev{"opened", shaA, 1, false})
+			s.exec(`INSERT INTO users(id, username, created_at) VALUES (2, 'bo', 0)`)
+			s.exec(`UPDATE previews SET fork = 1, approved_sha = head_sha, approved_by = 2, approved_at = 'x'`)
+			s.server("fork", "D1")
+			s.exec(`UPDATE preview_settings SET forks = 1, server_name = 'fork', shared_site_ok = 0`)
+			s.exec(c.set)
+			s.settle()
+			s.boot()
+			if got := s.state(); got != c.want {
+				t.Errorf("%q, want %q", got, c.want)
+			}
+			if got := s.count("jobs") + " " + s.count("projects"); got != "0 1" {
+				t.Error("something was made: ", got)
+			}
+		})
+	}
+}
+
+// A project that an adoption holds is not copied, and its data not either.
+func TestSettleHeldProject(t *testing.T) {
+	hold := func(s *settleRig) {
+		s.exec(`INSERT INTO adoptions(id, project_id, project_name, source_name, digest, choices_json, state, created_at) VALUES (1, 1, 'shop', 'old', 'd', '{}', 'attention', 'x')`)
+		s.exec(`INSERT INTO adoption_containers(adoption_id, container_id, container_name, created, started_at, position, service_id, image_id, image_digest, was_running, restart_name)
+			VALUES (1, ?, 'c', 'x', 'x', 0, 2, 'i', 'd', 1, 'always')`, strings.Repeat("a", 64))
+	}
+	s := newSettleRig(t, nil)
+	hold(s)
+	s.open()
+	held := (&jobs.HeldError{Adoption: 1, State: jobs.AdoptionAttention, Source: "old"}).Error()
+	if got := s.state(); !strings.Contains(got, held) || s.count("projects") != "1" || s.count("jobs") != "0" {
+		t.Fatal(got)
+	}
+	s.exec(`DELETE FROM adoptions`)
+	s.settle()
+	if got := s.pending(); got != "deploy shop-pr-1/db" {
+		t.Fatal(got, s.state())
+	}
+	// Held since the project was made: the copy of its data does not start.
+	s = newSettleRig(t, nil)
+	s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'u', login_hash = 'h'`)
+	s.open()
+	hold(s)
+	s.end("deploy", ok)
+	s.settle()
+	if got := s.state(); !strings.Contains(got, held) || s.pending() != "" {
+		t.Fatal(got, s.pending())
+	}
+}

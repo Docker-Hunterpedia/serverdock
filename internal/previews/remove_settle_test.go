@@ -219,14 +219,20 @@ func TestRemovalThenReopened(t *testing.T) {
 	}
 }
 
-// A fork closed and reopened at a new commit: the old approval does not come back.
-func TestRemovalClearsAnOldApproval(t *testing.T) {
-	s := newSettleRig(t, nil)
-	s.event(ev{"opened", shaA, 1, false})
-	s.exec(`UPDATE previews SET state = 'removing', reason_code = 'reopened', fork = 1, approved_sha = head_sha, approved_by = 1, approved_at = 'x', head_sha = ?`, shaB)
-	s.settle()
-	if got := s.text(`SELECT state || ' ' || ifnull(approved_sha, '-') FROM previews`) + s.pending(); got != "waiting -" {
-		t.Fatal(got)
+// The last delete ends a fork's approval: reopened or rebuilt while it was still being
+// removed, at the same commit or a new one, it waits.
+func TestRemovalEndsTheApproval(t *testing.T) {
+	for _, head := range []string{shaA, shaB} {
+		for reason, want := range map[string]string{"reopened": "waiting -", "closed": "closed -"} {
+			s := newSettleRig(t, nil)
+			s.event(ev{"opened", shaA, 1, false})
+			s.exec(`UPDATE previews SET state = 'removing', reason_code = ?, fork = 1, approved_sha = head_sha, approved_by = 1, approved_at = 'x', head_sha = ?`, reason, head)
+			s.exec(`UPDATE preview_settings SET server_name = NULL`)
+			s.settle()
+			if got := s.text(`SELECT state || ' ' || ifnull(approved_sha || approved_at, '-') FROM previews`) + s.pending(); got != want {
+				t.Errorf("%s at %.1s: %q, want %q", reason, head, got, want)
+			}
+		}
 	}
 }
 

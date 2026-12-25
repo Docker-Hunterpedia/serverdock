@@ -132,23 +132,19 @@ func (s *settling) deleteServices(services []service, reading bool) error {
 func (s *settling) finish() error {
 	now := s.stamp()
 	if _, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET applied_sha = NULL, applied_at = NULL, read_sha = NULL, compose_file = NULL, seeded_at = NULL,
-		retries = 0, reason = NULL, updated_at = ? WHERE id = ?`, now, s.id); err != nil {
+		retries = 0, reason = NULL, approved_sha = NULL, approved_by = NULL, approved_at = NULL, updated_at = ? WHERE id = ?`, now, s.id); err != nil {
 		return err
 	}
-	s.applied, s.appliedAt, s.readSHA, s.seededAt, s.retries = "", "", "", "", 0
+	s.applied, s.appliedAt, s.readSHA, s.seededAt, s.retries, s.approved = "", "", "", "", 0, ""
 	if s.p.Resolve != nil {
 		key := s.alertKey()
 		s.after = append(s.after, func() { s.p.Resolve(key) })
 	}
 	if s.reasonCode == reasonReopened && s.hasSettings {
 		state := "creating"
-		// An approval of an earlier commit does not come back with the preview.
-		if s.fork && s.approved != s.head {
+		// The approval ended with the preview, whatever commit it named.
+		if s.fork {
 			state = "waiting"
-			s.approved = ""
-			if _, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET approved_sha = NULL, approved_by = NULL, approved_at = NULL WHERE id = ?`, s.id); err != nil {
-				return err
-			}
 		}
 		if _, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET state = ?, reason_code = NULL WHERE id = ?`, state, s.id); err != nil {
 			return err

@@ -218,3 +218,52 @@ func TestList(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// An approval ends with its preview: after Remove, neither a reopen nor Rebuild starts the
+// fork's code again without a person.
+func TestApprovalEndsWithThePreview(t *testing.T) {
+	for name, again := range map[string]func(*rig){
+		"closed and reopened": func(g *rig) {
+			g.event(ev{"closed", shaA, 2, true})
+			g.event(ev{"reopened", shaA, 3, true})
+		},
+		"rebuild": func(g *rig) {
+			if _, err := g.rebuild(); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := forkRig(t)
+			if _, err := g.approve(shaA); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := g.removeButton(); err != nil {
+				t.Fatal(err)
+			}
+			// Settle ends the removal; the approval ends with it.
+			if err := (&Previews{DB: g.st}).Settle(context.Background(), 1); err != nil {
+				t.Fatal(err)
+			}
+			if got := g.row(); got != "closed removed a -" {
+				t.Fatal(got)
+			}
+			// A closed row that still holds an approval starts again without it, too.
+			g.exec(`UPDATE previews SET approved_sha = head_sha, approved_by = 1, approved_at = 'x'`)
+			again(g)
+			if got := g.row(); got != "waiting - a -" {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestListCleansTheReason(t *testing.T) {
+	g := eventRig(t, nil)
+	g.event(ev{"opened", shaA, 1, false})
+	g.exec(`UPDATE previews SET state = 'failed', reason = ?`, "web: \x1b[31mred \u202e")
+	out, err := call[ListOut](g, admin(), "previews.list", m{})
+	if err != nil || len(out.Previews) != 1 || strings.ContainsAny(out.Previews[0].Reason, "\x1b\u202e") {
+		t.Fatalf("%v %+v", err, out)
+	}
+}

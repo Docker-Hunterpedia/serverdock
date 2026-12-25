@@ -234,6 +234,9 @@ func (s *settling) make() error {
 	// switched-off setting run on; nothing more is queued for them.
 	switch {
 	case !s.enabled:
+		if s.state == "creating" {
+			return s.set("failed", "previews are switched off")
+		}
 		return nil
 	case s.fork && !s.forks:
 		if s.state == "creating" {
@@ -322,6 +325,37 @@ func (s *settling) limit() (string, error) {
 	return "", nil
 }
 
+// held says why the project may not be copied now, "" when it may: an adoption holds one of
+// its services (plan 0044).
+func (s *settling) held() (string, error) {
+	rows, err := s.tx.QueryContext(s.ctx, `SELECT id FROM services WHERE project_id = ?`, s.baseID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return "", err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	for _, id := range ids {
+		var h *jobs.HeldError
+		switch err := jobs.Held(s.ctx, s.tx, id, 0); {
+		case errors.As(err, &h):
+			return h.Error(), nil
+		case err != nil:
+			return "", err
+		}
+	}
+	return "", nil
+}
+
 // apply makes or changes the preview's project for the commit want. done false: the row says
 // what it waits for, and nothing more happens now.
 func (s *settling) apply(want string) (bool, error) {
@@ -333,6 +367,12 @@ func (s *settling) apply(want string) (bool, error) {
 		if reason != "" {
 			return false, s.set("limit", reason)
 		}
+	}
+	if reason, err := s.held(); err != nil || reason != "" {
+		if err != nil {
+			return false, err
+		}
+		return false, s.set("failed", reason)
 	}
 	if s.compose != "" && s.readSHA != want {
 		return false, s.step(jobs.KindPreviewRead, want, "reading the Compose file")
@@ -759,6 +799,12 @@ func (s *settling) seeded(want string) (bool, error) {
 	}
 	if open {
 		return false, s.set("failed", "a copy of a database needs a password: a service has an address and no login")
+	}
+	if reason, err := s.held(); err != nil || reason != "" {
+		if err != nil {
+			return false, err
+		}
+		return false, s.set("failed", reason)
 	}
 	return false, s.step(jobs.KindPreviewSeed, want, "copying the data")
 }

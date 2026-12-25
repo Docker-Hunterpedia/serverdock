@@ -294,6 +294,9 @@ event ──► waiting (fork) ──approve──► creating ──► active 
 
 | Condition for 45-B (security review of 45-S) |
 |---|
+| `settle` queues nothing for a fork's row while `forks = 0` or `enabled = 0`; a row in `creating` says why |
+| An approver or enabler who was deleted (`approved_by`, `enabled_by` NULL) counts as no longer an admin |
+| `settle` asks whether an adoption holds the project before it copies it or its data |
 | `settle` sets `previews.project_id` in the transaction that creates the project, and never adopts an existing project named `…-pr-N` |
 | `BeforeBuild` clears `req.Username` and `req.Token` for a fork, and `[build] secrets` stops a fork's build (they are added after the hook: wrap `req.Config.Use`). Better: the GitHub token is not requested for a fork at all |
 | The login is checked again right before the seed; `settle` writes `auto_deploy = 0` |
@@ -304,7 +307,7 @@ event ──► waiting (fork) ──approve──► creating ──► active 
 It compares row, services and jobs, **in one write transaction**, queues what is missing and sets the state. It can run at any time and any number of times.
 
 0. **`closed`:** nothing. **Settings row gone:** set `removing`, `base_gone`. **`limit`:** nothing, until an event or Rebuild sets `creating`.
-1. **`removing`:** queue a delete for each service that has none queued or running, databases last. When the last service is gone, clear `applied_*`, `read_sha`, `compose_file`, `seeded_at` and `retries`, and set `closed`. **A reopen during `removing`** is only noted in `reason_code`; after the last delete the row becomes `creating` (a fork: `waiting`, unless that commit is approved) instead of `closed`.
+1. **`removing`:** queue a delete for each service that has none queued or running, databases last. When the last service is gone, clear `applied_*`, `read_sha`, `compose_file`, `seeded_at` and `retries`, and set `closed`. **A reopen during `removing`** is only noted in `reason_code`; The last delete also clears `approved_sha`, `approved_by` and `approved_at`: **an approval ends with its preview**. After it the row becomes `creating` (a fork: always `waiting`) instead of `closed`. A fork's preview that is reopened or rebuilt after it was closed waits for an approval too.
 2. **Which commit:** a fork's `approved_sha`, otherwise `head_sha`. None approved: `waiting`, and nothing more happens. A newer commit that waits shows as `waiting` but does not stop the approved one.
 3. **Not applied yet:** count the limits. With a Compose file, queue `preview_read` unless `read_sha` is that commit. Then make or change the project and set `applied_sha` and `applied_at`.
 4. **Databases** that are not live: queue their deploys. Then one `preview_seed` for all chosen databases, if `seeded_at` is empty. If one of them fails, `seeded_at` stays empty.
