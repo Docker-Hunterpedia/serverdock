@@ -450,3 +450,20 @@ func TestBuildWithANextQueuesNoDeploy(t *testing.T) {
 		t.Fatalf("%v, %d deploys", err, countRows(t, g.st, "deploys"))
 	}
 }
+
+// A redeploy brings nothing back to a preview that is ending.
+func TestPreviewRedeployByState(t *testing.T) {
+	st := guardFixture(t)
+	for state, refused := range map[string]bool{
+		"waiting": false, "creating": false, "active": false, "failed": false, "limit": true, "removing": true,
+	} {
+		mustExec(t, st, `UPDATE previews SET state = '`+state+`'`)
+		err := guardErr(t, st, "services.redeploy", map[string]any{"service": "base-pr-7/web"})
+		if errors.Is(err, actions.ErrConflict) != refused || !refused && err != nil {
+			t.Errorf("%s: %v", state, err)
+		}
+		if err := guardErr(t, st, "services.redeploy", map[string]any{"service": "other/web"}); err != nil {
+			t.Errorf("%s, another app: %v", state, err)
+		}
+	}
+}
