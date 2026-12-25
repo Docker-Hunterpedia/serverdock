@@ -948,7 +948,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Install the signed certificate on the domain's server and serve the domain with it. Without a certificate: remove it and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Install the signed certificate on the domain's server and serve the domain with it. With remove instead: delete the certificate and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied. */
         post: operations["certificates.site_install"];
         delete?: never;
         options?: never;
@@ -1679,7 +1679,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Everything Docker holds on this server: containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock. */
+        /** Everything Docker holds on this server, or on an enrolled one (server; what it shows there its root decides): containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock. */
         post: operations["docker.inventory"];
         delete?: never;
         options?: never;
@@ -6358,6 +6358,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -6469,11 +6471,13 @@ export interface components {
         CertificatesSiteInstallInput: {
             /**
              * Format: password
-             * @description the signed certificate and any intermediates, PEM, no private key; empty removes the certificate and its key from the server, for a domain that no longer uses it
+             * @description the signed certificate and any intermediates, PEM, no private key
              */
             chain_pem?: string;
             /** @description the domain */
             name: string;
+            /** @description instead of a chain: remove the certificate and its key from the server, for a domain that no longer uses it. The key cannot be brought back */
+            remove?: boolean;
         };
         CertificatesSiteInstallOutput: {
             /** @description the proxy serves this change now */
@@ -6549,6 +6553,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -6835,7 +6841,10 @@ export interface components {
             /** @description the file's text; no secret is in it */
             workflow: string;
         };
-        CleanupPreviewInput: Record<string, never>;
+        CleanupPreviewInput: {
+            /** @description an enrolled server; absent: this server */
+            server?: string;
+        };
         CleanupPreviewOutput: {
             images: {
                 created?: string;
@@ -6857,7 +6866,10 @@ export interface components {
             /** @description run only: images that were removed but whose removal could not be recorded; their rollback may show Ready until the next cleanup records them */
             unrecorded?: number;
         };
-        CleanupRunInput: Record<string, never>;
+        CleanupRunInput: {
+            /** @description an enrolled server; absent: this server */
+            server?: string;
+        };
         CleanupRunOutput: {
             images: {
                 created?: string;
@@ -8140,6 +8152,8 @@ export interface components {
         DockerInventoryInput: {
             /** @description skip the cached answer when it is older than 10 seconds */
             fresh?: boolean;
+            /** @description an enrolled server; absent: this server */
+            server?: string;
         };
         DockerInventoryOutput: {
             cleanup: {
@@ -8219,6 +8233,8 @@ export interface components {
                 /** @description the page keeps the newest only */
                 truncated?: boolean;
             };
+            /** @description what that server's root lets the panel see and remove (agent --docker-page) */
+            mode?: string;
             networks: {
                 driver: string;
                 id: string;
@@ -8252,6 +8268,8 @@ export interface components {
             };
             /** Format: date-time */
             sampled_at: string;
+            /** @description the enrolled server read; absent: this server */
+            server?: string;
             volumes: {
                 anonymous?: boolean;
                 driver: string;
@@ -8293,6 +8311,8 @@ export interface components {
                 ref: string;
             }[];
             kind: string;
+            /** @description an enrolled server; absent: this server */
+            server?: string;
         };
         DockerPruneOutput: {
             /** @description the previewed sizes of what was removed (an estimate) */
@@ -8318,6 +8338,8 @@ export interface components {
         };
         DockerPrunePreviewInput: {
             kind: string;
+            /** @description an enrolled server; absent: this server */
+            server?: string;
         };
         DockerPrunePreviewOutput: {
             build_cache?: {
@@ -8356,7 +8378,10 @@ export interface components {
             /** @description the container list was cut, so each candidate's users were read one by one */
             users_checked?: boolean;
         };
-        DockerVolumeSizesInput: Record<string, never>;
+        DockerVolumeSizesInput: {
+            /** @description an enrolled server; absent: this server */
+            server?: string;
+        };
         DockerVolumeSizesOutput: {
             /** Format: date-time */
             sampled_at: string;
@@ -8463,6 +8488,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -8752,6 +8779,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -8894,6 +8923,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -9000,6 +9031,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -9141,6 +9174,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -9280,6 +9315,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -9424,6 +9461,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -9564,6 +9603,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -9711,6 +9752,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -9850,6 +9893,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -9991,6 +10036,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -13162,6 +13209,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -13728,6 +13777,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -14121,6 +14172,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -14648,6 +14701,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -15165,6 +15220,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -15647,6 +15704,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -16090,6 +16149,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -16602,6 +16663,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -17029,6 +17092,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -17499,6 +17564,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -17950,6 +18017,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -18375,6 +18444,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -18802,6 +18873,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -19237,6 +19310,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -19705,6 +19780,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */

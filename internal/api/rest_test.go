@@ -437,8 +437,10 @@ func validInput(name string) string {
 		return `{"name":"wild","chain_pem":"x","key_pem":"y"}`
 	case "certificates.get", "certificates.delete":
 		return `{"name":"wild"}`
-	case "certificates.site_request", "certificates.site_install":
+	case "certificates.site_request":
 		return `{"name":"app.example.org"}`
+	case "certificates.site_install":
+		return `{"name":"app.example.org","remove":true}`
 	case "certificates.inspect":
 		return `{"chain_pem":"x"}`
 	case "domains.use_certificate":

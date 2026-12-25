@@ -3520,6 +3520,13 @@
                           "description": "the server holds a certificate for this name",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate, at most 100",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -3883,7 +3890,7 @@
         "additionalProperties": false,
         "properties": {
           "chain_pem": {
-            "description": "the signed certificate and any intermediates, PEM, no private key; empty removes the certificate and its key from the server, for a domain that no longer uses it",
+            "description": "the signed certificate and any intermediates, PEM, no private key",
             "format": "password",
             "type": "string",
             "writeOnly": true
@@ -3891,6 +3898,10 @@
           "name": {
             "description": "the domain",
             "type": "string"
+          },
+          "remove": {
+            "description": "instead of a chain: remove the certificate and its key from the server, for a domain that no longer uses it. The key cannot be brought back",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4107,6 +4118,13 @@
                   "installed": {
                     "description": "the server holds a certificate for this name",
                     "type": "boolean"
+                  },
+                  "names": {
+                    "description": "the names in the installed certificate, at most 100",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "not_after": {
                     "description": "when the installed one ends",
@@ -5039,7 +5057,12 @@
       },
       "CleanupPreviewInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "CleanupPreviewOutput": {
@@ -5110,7 +5133,12 @@
       },
       "CleanupRunInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "CleanupRunOutput": {
@@ -9080,6 +9108,10 @@
           "fresh": {
             "description": "skip the cached answer when it is older than 10 seconds",
             "type": "boolean"
+          },
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
           }
         },
         "type": "object"
@@ -9375,6 +9407,10 @@
             ],
             "type": "object"
           },
+          "mode": {
+            "description": "what that server's root lets the panel see and remove (agent --docker-page)",
+            "type": "string"
+          },
           "networks": {
             "items": {
               "additionalProperties": false,
@@ -9490,6 +9526,10 @@
           },
           "sampled_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "server": {
+            "description": "the enrolled server read; absent: this server",
             "type": "string"
           },
           "volumes": {
@@ -9646,6 +9686,10 @@
           },
           "kind": {
             "type": "string"
+          },
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
           }
         },
         "required": [
@@ -9735,6 +9779,10 @@
         "additionalProperties": false,
         "properties": {
           "kind": {
+            "type": "string"
+          },
+          "server": {
+            "description": "an enrolled server; absent: this server",
             "type": "string"
           }
         },
@@ -9863,7 +9911,12 @@
       },
       "DockerVolumeSizesInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "DockerVolumeSizesOutput": {
@@ -10172,6 +10225,13 @@
                   "installed": {
                     "description": "the server holds a certificate for this name",
                     "type": "boolean"
+                  },
+                  "names": {
+                    "description": "the names in the installed certificate, at most 100",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "not_after": {
                     "description": "when the installed one ends",
@@ -11149,6 +11209,13 @@
                     "description": "the server holds a certificate for this name",
                     "type": "boolean"
                   },
+                  "names": {
+                    "description": "the names in the installed certificate, at most 100",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "not_after": {
                     "description": "when the installed one ends",
                     "type": "string"
@@ -11580,6 +11647,13 @@
                       "description": "the server holds a certificate for this name",
                       "type": "boolean"
                     },
+                    "names": {
+                      "description": "the names in the installed certificate, at most 100",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "not_after": {
                       "description": "when the installed one ends",
                       "type": "string"
@@ -11883,6 +11957,13 @@
                   "installed": {
                     "description": "the server holds a certificate for this name",
                     "type": "boolean"
+                  },
+                  "names": {
+                    "description": "the names in the installed certificate, at most 100",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "not_after": {
                     "description": "when the installed one ends",
@@ -12311,6 +12392,13 @@
                     "description": "the server holds a certificate for this name",
                     "type": "boolean"
                   },
+                  "names": {
+                    "description": "the names in the installed certificate, at most 100",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "not_after": {
                     "description": "when the installed one ends",
                     "type": "string"
@@ -12733,6 +12821,13 @@
                   "installed": {
                     "description": "the server holds a certificate for this name",
                     "type": "boolean"
+                  },
+                  "names": {
+                    "description": "the names in the installed certificate, at most 100",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "not_after": {
                     "description": "when the installed one ends",
@@ -13167,6 +13262,13 @@
                     "description": "the server holds a certificate for this name",
                     "type": "boolean"
                   },
+                  "names": {
+                    "description": "the names in the installed certificate, at most 100",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "not_after": {
                     "description": "when the installed one ends",
                     "type": "string"
@@ -13593,6 +13695,13 @@
                   "installed": {
                     "description": "the server holds a certificate for this name",
                     "type": "boolean"
+                  },
+                  "names": {
+                    "description": "the names in the installed certificate, at most 100",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "not_after": {
                     "description": "when the installed one ends",
@@ -14034,6 +14143,13 @@
                     "description": "the server holds a certificate for this name",
                     "type": "boolean"
                   },
+                  "names": {
+                    "description": "the names in the installed certificate, at most 100",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "not_after": {
                     "description": "when the installed one ends",
                     "type": "string"
@@ -14456,6 +14572,13 @@
                   "installed": {
                     "description": "the server holds a certificate for this name",
                     "type": "boolean"
+                  },
+                  "names": {
+                    "description": "the names in the installed certificate, at most 100",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "not_after": {
                     "description": "when the installed one ends",
@@ -14884,6 +15007,13 @@
                   "installed": {
                     "description": "the server holds a certificate for this name",
                     "type": "boolean"
+                  },
+                  "names": {
+                    "description": "the names in the installed certificate, at most 100",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "not_after": {
                     "description": "when the installed one ends",
@@ -24858,6 +24988,13 @@
                           "description": "the server holds a certificate for this name",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate, at most 100",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -26552,6 +26689,13 @@
                       "description": "the server holds a certificate for this name",
                       "type": "boolean"
                     },
+                    "names": {
+                      "description": "the names in the installed certificate, at most 100",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "not_after": {
                       "description": "when the installed one ends",
                       "type": "string"
@@ -27701,6 +27845,13 @@
                           "installed": {
                             "description": "the server holds a certificate for this name",
                             "type": "boolean"
+                          },
+                          "names": {
+                            "description": "the names in the installed certificate, at most 100",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
                           },
                           "not_after": {
                             "description": "when the installed one ends",
@@ -29279,6 +29430,13 @@
                           "description": "the server holds a certificate for this name",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate, at most 100",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -30795,6 +30953,13 @@
                           "description": "the server holds a certificate for this name",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate, at most 100",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -32225,6 +32390,13 @@
                           "description": "the server holds a certificate for this name",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate, at most 100",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -33520,6 +33692,13 @@
                         "installed": {
                           "description": "the server holds a certificate for this name",
                           "type": "boolean"
+                        },
+                        "names": {
+                          "description": "the names in the installed certificate, at most 100",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
                         },
                         "not_after": {
                           "description": "when the installed one ends",
@@ -35057,6 +35236,13 @@
                           "description": "the server holds a certificate for this name",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate, at most 100",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -36310,6 +36496,13 @@
                         "installed": {
                           "description": "the server holds a certificate for this name",
                           "type": "boolean"
+                        },
+                        "names": {
+                          "description": "the names in the installed certificate, at most 100",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
                         },
                         "not_after": {
                           "description": "when the installed one ends",
@@ -37705,6 +37898,13 @@
                           "description": "the server holds a certificate for this name",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate, at most 100",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -39016,6 +39216,13 @@
                           "description": "the server holds a certificate for this name",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate, at most 100",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -40263,6 +40470,13 @@
                         "installed": {
                           "description": "the server holds a certificate for this name",
                           "type": "boolean"
+                        },
+                        "names": {
+                          "description": "the names in the installed certificate, at most 100",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
                         },
                         "not_after": {
                           "description": "when the installed one ends",
@@ -41520,6 +41734,13 @@
                         "installed": {
                           "description": "the server holds a certificate for this name",
                           "type": "boolean"
+                        },
+                        "names": {
+                          "description": "the names in the installed certificate, at most 100",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
                         },
                         "not_after": {
                           "description": "when the installed one ends",
@@ -42797,6 +43018,13 @@
                         "installed": {
                           "description": "the server holds a certificate for this name",
                           "type": "boolean"
+                        },
+                        "names": {
+                          "description": "the names in the installed certificate, at most 100",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
                         },
                         "not_after": {
                           "description": "when the installed one ends",
@@ -44198,6 +44426,13 @@
                         "installed": {
                           "description": "the server holds a certificate for this name",
                           "type": "boolean"
+                        },
+                        "names": {
+                          "description": "the names in the installed certificate, at most 100",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
                         },
                         "not_after": {
                           "description": "when the installed one ends",
@@ -59413,7 +59648,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Install the signed certificate on the domain's server and serve the domain with it. Without a certificate: remove it and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Install the signed certificate on the domain's server and serve the domain with it. With remove instead: delete the certificate and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied.",
         "tags": [
           "certificates"
         ],
@@ -67212,7 +67447,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Everything Docker holds on this server: containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock.",
+        "summary": "Everything Docker holds on this server, or on an enrolled one (server; what it shows there its root decides): containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock.",
         "tags": [
           "docker"
         ],
