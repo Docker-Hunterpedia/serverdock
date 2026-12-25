@@ -104,6 +104,14 @@ func TestRemovalFailedDeleteRunsOnce(t *testing.T) {
 				!strings.Contains(s.alerts[0], "Still there: the services db, web of project shop-pr-1, with their volumes") {
 				t.Fatal(s.alerts)
 			}
+			// The page says why (systems S4); the alert does not carry the job's words.
+			var why string
+			if err := s.st.R.QueryRow(`SELECT error FROM jobs WHERE kind = 'service_delete' AND state = 'failed'`).Scan(&why); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.state(); !strings.Contains(got, "(web: "+why+")") || strings.Contains(s.alerts[0], why) {
+				t.Fatal(got, why)
+			}
 			s.now = s.now.Add(time.Second)
 			again(s)
 			if got := s.pending(); got != "service_delete shop-pr-1/web" {

@@ -83,7 +83,7 @@ func (s *settling) remove() error {
 
 func (s *settling) deleteServices(services []service, reading bool) error {
 	programs := slices.ContainsFunc(services, func(x service) bool { return x.engine == "" })
-	var failed string
+	var failed, cause string
 	for _, x := range services {
 		if x.engine != "" && (programs || reading) {
 			continue // after the programs, and after a copy of data has stopped
@@ -100,6 +100,10 @@ func (s *settling) deleteServices(services []service, reading bool) error {
 			continue
 		case state != jobs.StateSucceeded && text != interruptedText && finished >= s.updated:
 			failed = "removing " + x.name + " failed: it is tried again daily, or press Remove"
+			// The job's own words, on the page only: no alert and no status carries them.
+			if c := agent.CleanText(text, 160); c != "" {
+				cause = x.name + ": " + c
+			}
 			continue
 		}
 		var project string
@@ -129,6 +133,9 @@ func (s *settling) deleteServices(services []service, reading bool) error {
 			left[i] = x.name
 		}
 		s.alert(fmt.Sprintf("%s. Still there: the services %s of project %s, with their volumes", failed, strings.Join(left, ", "), projectName(s.base, s.baseID, s.number)))
+	}
+	if cause != "" {
+		failed += " (" + cause + ")"
 	}
 	return s.set("removing", failed)
 }
