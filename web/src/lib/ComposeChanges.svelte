@@ -22,7 +22,9 @@
 	const short = (sha: string | undefined) => (sha ?? '').slice(0, 7);
 	/** What the status says when the answer arrives: the list itself is not announced. */
 	const result = (d: NonNullable<ComposeDiffOut['diff']>) =>
-		`Changes read: ${d.services.length} service${d.services.length === 1 ? '' : 's'} listed${d.services.some((s) => s.fields.some((f) => f.host)) ? ', new access to the server' : ''}.`;
+		d.services.length
+			? `Changes read: ${d.services.length} service${d.services.length === 1 ? '' : 's'} listed${d.services.some((s) => s.fields.some((f) => f.host)) ? ', new access to the server' : ''}.`
+			: 'Changes read: no service is listed as different.';
 	const outcome = $derived(out?.available && out.diff ? result(out.diff) : '');
 	const sentence = (s: string | undefined) => (s ? s[0].toUpperCase() + s.slice(1) : '');
 

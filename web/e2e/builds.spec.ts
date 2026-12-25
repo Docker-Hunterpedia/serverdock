@@ -274,6 +274,8 @@ test.describe('Builds tab: a git service', () => {
 		await expect(page.getByTestId('git-auto')).toContainText('Off');
 		await expect(page.getByTestId('git-method')).toHaveText('Railpack (no Dockerfile needed)');
 		await expect(page.getByTestId('builds-run-on')).toContainText('This server');
+		await page.getByRole('button', { name: 'Build in GitHub Actions' }).click();
+		await expect(page.getByTestId('ci-needs-dockerfile')).toContainText('needs a Dockerfile');
 		await expect(page.getByTestId('card-source').getByText('tok-12345678')).toHaveCount(0);
 
 		await page.getByRole('button', { name: 'Switch to an image' }).click();

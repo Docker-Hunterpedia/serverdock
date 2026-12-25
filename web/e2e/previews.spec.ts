@@ -290,6 +290,16 @@ async function mockDiff(page: Page, answer: (input: { number: number }) => Parti
 	return asked;
 }
 
+test('[mocked previews] the Compose changes: with no difference the status says so', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	await mock(page, STATES, { ...SETTINGS, compose_path: 'compose.yaml' });
+	await mockDiff(page, () => ({ available: true, commit: SHA, diff: { ...CHANGES, services: [], truncated: false } }));
+	await goto(page, server);
+	const section = page.getByTestId('card-previews').locator('details').filter({ has: page.getByText('What changes in the Compose file: pull request 14', { exact: true }) }).first();
+	await section.locator('summary').first().press('Enter');
+	await expect(section.getByRole('status')).toHaveText('Changes read: no service is listed as different.');
+});
+
 test('[mocked previews] the Compose changes: read when opened, every state in words', async ({ page, server, admin }) => {
 	await open(page, server, admin);
 	await mock(page, STATES, { ...SETTINGS, compose_path: 'compose.yaml' });

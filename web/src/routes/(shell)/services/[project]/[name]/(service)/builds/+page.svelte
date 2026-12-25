@@ -81,9 +81,10 @@
 	const ciOffered = $derived(isAdmin() && !svc.database && !svc.static);
 
 	// The builders chosen for the whole panel; which one applies depends on the app's server's processor.
-	let builders: { server_amd64: string; server_arm64: string } | undefined = $state();
+	let builders: { server_amd64: string; server_arm64: string } | null | undefined = $state();
 	const runsOn = $derived.by(() => {
-		if (!builders) return 'Status unknown';
+		if (builders === undefined) return 'Reading…';
+		if (builders === null) return 'Status unknown';
 		const chosen = (['amd64', 'arm64'] as const).filter((a) => builders![`server_${a}`]).map((a) => `${builders![`server_${a}`]} for ${a}`);
 		return chosen.length ? `${chosen.join(', ')}; otherwise this server` : 'This server';
 	});
@@ -142,7 +143,7 @@
 		try {
 			builders = await runAction<{ server_amd64: string; server_arm64: string }>('builds.settings_get');
 		} catch {
-			builders = undefined; // said as unknown
+			builders = null; // said as unknown
 		}
 	}
 	async function loadChoices() {
@@ -164,6 +165,7 @@
 		ctx.extraRefresh = () => {
 			void loadBuilds();
 			void ciSteps?.load();
+			if (isAdmin()) void loadBuilders();
 		};
 		void loadHook();
 		void loadBuilds();

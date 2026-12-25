@@ -31,7 +31,8 @@
 	let repo = $state(first?.repo_url ?? '');
 	let branch = $state(first?.branch ?? 'main');
 	let dockerfile = $state(first?.dockerfile && first.dockerfile !== 'Dockerfile' ? first.dockerfile : '');
-	let method: 'dockerfile' | 'railpack' = $state(first?.method === 'railpack' ? 'railpack' : 'dockerfile');
+	// Without the choice there is no Railpack (the server refuses that pair, so it should never be saved).
+	let method: 'dockerfile' | 'railpack' = $state(untrack(() => railpack) && first?.method === 'railpack' ? 'railpack' : 'dockerfile');
 	let context = $state(first?.context_dir ?? '');
 	let access: 'public' | 'token' | 'github' = $state(first?.kind === 'github' ? 'github' : first?.credential ? 'token' : 'public');
 	let credential = $state(first?.credential ?? '');
