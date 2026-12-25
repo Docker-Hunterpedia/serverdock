@@ -55,7 +55,7 @@ func newMoveRig(t *testing.T) *moveRig {
 	m.live = addDeploy(t, g.st, m.old, 1, "succeeded", nil)
 	mustExec(t, g.st, `DELETE FROM deploys WHERE id = ?`, m.live)
 	mustExec(t, g.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, repo_digest, image_id, actor_kind, actor_id, created_at)
-		VALUES (?, ?, 1, 'deploy', ?, 'succeeded', ?, 'sha256:old', 'user', '1', 'x')`, m.live, m.old, string(raw), moveDigest)
+		VALUES (?, ?, 1, 'deploy', ?, 'succeeded', ?, ?, 'user', '1', 'x')`, m.live, m.old, string(raw), moveDigest, "sha256:"+strings.Repeat("d", 64))
 	mustExec(t, g.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, m.live, m.old)
 	mustExec(t, g.st, `INSERT INTO cron_jobs(service_id, name, schedule, timezone, command_json, timeout_s, enabled, next_at, created_at, updated_at)
 		VALUES (?, 'nightly', '0 1 * * *', 'UTC', '["true"]', 60, 1, 5, 1, 1)`, m.old)

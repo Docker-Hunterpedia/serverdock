@@ -37,6 +37,8 @@ type MoveIn struct {
 	Project string   `json:"project,omitempty" doc:"the new project's name; one is chosen when absent"`
 	MaxMin  int      `json:"max_down_min,omitempty" doc:"give up and go on as before after this many minutes of outage (1 to 360, default 30)"`
 	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
+	// KeepName swaps the two projects' names in the commit (the last app of its project only).
+	KeepName bool `json:"keep_name,omitempty" doc:"the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move"`
 }
 
 // Validate implements actions.Validator.
@@ -84,19 +86,21 @@ type MoveTick struct {
 
 // MovePlanOut is what a move would do.
 type MovePlanOut struct {
-	Service string           `json:"service"`
-	From    string           `json:"from" doc:"the server it runs on"`
-	To      string           `json:"to"`
-	Project string           `json:"project" doc:"the project the app will be in"`
-	Ready   bool             `json:"ready" doc:"nothing blocks it"`
-	Blocks  []string         `json:"blocks"`
-	Ticks   []MoveTick       `json:"ticks"`
-	Volumes []string         `json:"volumes" doc:"the volumes whose contents are copied"`
-	Sizes   map[string]int64 `json:"volume_bytes,omitempty" doc:"the size of each volume; one that is absent could not be read"`
-	Free    *int64           `json:"free_bytes,omitempty" doc:"free on the new server's Docker disk"`
-	Image   string           `json:"image" doc:"how the new server gets the image"`
-	Outage  string           `json:"outage"`
-	Stays   []string         `json:"stays" doc:"what stays behind"`
+	Service string `json:"service"`
+	From    string `json:"from" doc:"the server it runs on"`
+	To      string `json:"to"`
+	Project string `json:"project" doc:"the project the app will be in"`
+	// CanKeepName: the form offers the tick.
+	CanKeepName bool             `json:"can_keep_name" doc:"this takes the last app of the project with it, so keep_name is possible"`
+	Ready       bool             `json:"ready" doc:"nothing blocks it"`
+	Blocks      []string         `json:"blocks"`
+	Ticks       []MoveTick       `json:"ticks"`
+	Volumes     []string         `json:"volumes" doc:"the volumes whose contents are copied"`
+	Sizes       map[string]int64 `json:"volume_bytes,omitempty" doc:"the size of each volume; one that is absent could not be read"`
+	Free        *int64           `json:"free_bytes,omitempty" doc:"free on the new server's Docker disk"`
+	Image       string           `json:"image" doc:"how the new server gets the image"`
+	Outage      string           `json:"outage"`
+	Stays       []string         `json:"stays" doc:"what stays behind"`
 }
 
 // moveSubject is what a plan found, for moves.move.
@@ -332,6 +336,9 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	if err := d.moveTarget(ctx, q, in, &out, &s); err != nil {
 		return out, s, err
 	}
+	if err := judgeKeepName(ctx, q, in, &out, s); err != nil {
+		return out, s, err
+	}
 	out.Ready = len(out.Blocks) == 0
 	return out, s, nil
 }
@@ -446,6 +453,31 @@ func (d *svcDeps) moveTarget(ctx context.Context, q moveQuerier, in MoveIn, out 
 	}
 	if taken {
 		out.Blocks = append(out.Blocks, name+" has an app named "+s.name+" already")
+	}
+	return nil
+}
+
+// judgeKeepName says whether the old project's name can go along, and blocks a move that asks
+// for it when it cannot.
+func judgeKeepName(ctx context.Context, q moveQuerier, in MoveIn, out *MovePlanOut, s moveSubject) error {
+	can, err := canKeepName(ctx, q, s.projectID, s.app, s.newProject)
+	if err != nil {
+		return err
+	}
+	out.CanKeepName = can
+	if !in.KeepName {
+		return nil
+	}
+	if !can {
+		out.Blocks = append(out.Blocks, "the name "+s.project+" can only go along with the last app of the project, when all others moved to the same new project")
+		return nil
+	}
+	var busy int
+	if err := q.QueryRowContext(ctx, otherProjectJobs, s.projectID, s.newProject, 0).Scan(&busy); err != nil {
+		return err
+	}
+	if busy > 0 {
+		out.Blocks = append(out.Blocks, "a job of one of the two projects is queued or running: the names cannot be swapped beside it")
 	}
 	return nil
 }
