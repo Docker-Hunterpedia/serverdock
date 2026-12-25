@@ -340,8 +340,11 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 	// (the number of lines that fitted, halved at most) rather than cut at its end.
 	tail := LogTail
 	missing := ""
-	for round := 0; ; round++ {
-		if round > 0 {
+	// Docker's tail counts pieces of 16 KiB, not lines: a full tail can begin in the middle
+	// of a line, where half a secret would no longer be found (plan 0047).
+	skipFirst := false
+	for round, again := 0, false; ; again = true {
+		if again {
 			src.Close()
 			src = nil // the deferred close must not see a closed or failed stream
 			next, n, err := l.openTail(ctx, container, tail, *buf)
@@ -361,20 +364,30 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 		last := round == maxTailRounds || tail == 1
 		l.writeHead(ctx, cw, rd, h, stages, container, instance, note)
 		fmt.Fprintf(cw, "--- container output (the newest %d lines at most; %d KiB in all) ---\n", tail, LogMaxBytes>>10)
+		if skipFirst {
+			fmt.Fprint(cw, "--- the first of these lines is left out: it can be the end of a longer one ---\n")
+		}
 		room := LogMaxBytes - cw.n - cutMarkerRoom
 		if room < int64(first) {
 			return errors.New("the deploy's header is too large")
 		}
 		lc := &lineCounter{w: cw}
 		rw := rd.Writer(lc) // secrets are removed before a byte reaches the file, across chunk boundaries
-		rw.Write((*buf)[:first])
-		n, err := io.CopyBuffer(rw, io.LimitReader(src, room-int64(first)), *buf)
-		n += int64(first)
+		pieces := &pieceCounter{r: io.MultiReader(bytes.NewReader(bytes.Clone((*buf)[:first])), src)}
+		var out io.Reader = pieces
+		if skipFirst {
+			out = &afterFirstLine{r: pieces}
+		}
+		n, err := io.CopyBuffer(rw, struct{ io.Reader }{io.LimitReader(out, room)}, *buf)
 		cut := false
 		if err == nil && n >= room {
 			var one [1]byte
-			m, _ := io.ReadAtLeast(src, one[:], 1)
+			m, _ := io.ReadAtLeast(out, one[:], 1)
 			cut = m > 0
+		}
+		if err == nil && !cut && !skipFirst && pieces.count() >= tail {
+			skipFirst = true // read once more: it shows only now that the tail was full
+			continue
 		}
 		if err == nil {
 			// The source was cut at the cap: what the writer holds back may be the start
@@ -395,6 +408,8 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 		if cut && !last {
 			// Ask again for as many lines as fitted, at most half of this round's.
 			tail = max(1, min(lc.lines, tail/2))
+			skipFirst = skipFirst || lc.lines > 1 // fewer lines than there are: a full tail
+			round++
 			continue
 		}
 		if cut {
@@ -426,6 +441,53 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 	}
 	ok = true
 	return nil
+}
+
+// dockerPiece is the most Docker gives of one line as one entry of its tail.
+const dockerPiece = 16 << 10
+
+// pieceCounter counts the entries of Docker's log in what is read through it.
+type pieceCounter struct {
+	r         io.Reader
+	done, cur int // the pieces of the ended lines; the bytes of the line that has not ended
+}
+
+func (c *pieceCounter) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	for b := p[:n]; len(b) > 0; {
+		i := bytes.IndexByte(b, '\n')
+		if i < 0 {
+			c.cur += len(b)
+			break
+		}
+		c.done += (c.cur + i + 1 + dockerPiece - 1) / dockerPiece
+		c.cur, b = 0, b[i+1:]
+	}
+	return n, err
+}
+
+func (c *pieceCounter) count() int { return c.done + (c.cur+dockerPiece-1)/dockerPiece }
+
+// afterFirstLine gives what follows the first line break of r.
+type afterFirstLine struct {
+	r    io.Reader
+	past bool
+}
+
+func (a *afterFirstLine) Read(p []byte) (int, error) {
+	for {
+		n, err := a.r.Read(p)
+		if a.past {
+			return n, err
+		}
+		if i := bytes.IndexByte(p[:n], '\n'); i >= 0 {
+			a.past = true
+			return copy(p, p[i+1:n]), err
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
 }
 
 // openTail asks the agent for the newest tail lines of the container's output and

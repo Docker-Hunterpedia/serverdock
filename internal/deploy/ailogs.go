@@ -233,6 +233,7 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, win agent.
 	past := win.Since != 0 || win.Until != 0
 	budget := aiReadBytes
 	var lines []aiLine
+	skipped := false
 	for _, c := range containers {
 		if budget <= 0 || ctx.Err() != nil {
 			out.note("%s was not read: one call reads at most %d MiB in %d seconds.", c.label, aiReadBytes>>20, int(aiReadTime/time.Second))
@@ -287,6 +288,10 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, win agent.
 			out.Back = got.oldest
 		}
 		lines = append(lines, got.lines...)
+		skipped = skipped || got.skipped
+	}
+	if skipped {
+		out.note("The first line read of each container is left out: it can be the second half of a longer one.")
 	}
 	return lines, nil
 }
@@ -297,6 +302,7 @@ type aiGot struct {
 	read, long             int
 	oldest                 time.Time
 	complete, full, failed bool
+	skipped                bool // the first line was left out
 }
 
 // aiRead reads one container's stream, at most *budget bytes of it. A last line without its
@@ -306,6 +312,9 @@ func aiRead(r io.Reader, where string, stamped bool, budget *int) (got aiGot) {
 	br := bufio.NewReaderSize(lim, aiLongLine)
 	var buf []byte
 	var pem pemFilter
+	// The first line can be the second half of a longer one: Docker's tail counts pieces of
+	// 16 KiB, and log rotation cuts lines too. Half a secret is not recognised.
+	first := true
 	for tooLong := false; ; {
 		part, err := br.ReadSlice('\n')
 		if len(buf)+len(part) <= aiLongLine+8*dockerStampLen {
@@ -333,6 +342,11 @@ func aiRead(r io.Reader, where string, stamped bool, budget *int) (got aiGot) {
 				got.full, got.failed = got.full || line == agent.LogWindowFullLine, true
 				continue
 			}
+		}
+		if first {
+			first, got.skipped, tooLong = false, true, false
+			pem.long(line) // it can still open a key block
+			continue
 		}
 		got.read++
 		if !at.IsZero() && (got.oldest.IsZero() || at.Before(got.oldest)) {

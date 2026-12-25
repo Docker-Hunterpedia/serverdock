@@ -161,7 +161,7 @@ func engineWith(t *testing.T, install *string, cid string, out []string) string 
 		case "containers/" + cid + "/json":
 			_, _ = fmt.Fprintf(w, `{"Id":%q,"Name":"/web","State":{"Status":"running","Running":true},"Config":{"Tty":true,"Labels":%s},"NetworkSettings":{"Networks":{}}}`, cid, labels())
 		case "containers/" + cid + "/logs":
-			for _, line := range out {
+			for _, line := range append([]string{"the end of a longer line"}, out...) {
 				if r.URL.Query().Get("timestamps") == "1" {
 					_, _ = io.WriteString(w, time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")+" ")
 				}

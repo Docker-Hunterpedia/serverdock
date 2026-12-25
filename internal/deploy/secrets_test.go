@@ -480,3 +480,28 @@ func TestReadRedactedLoneInvalidBytesDoNotCutTheTailBeforeRedaction(t *testing.T
 		}
 	}
 }
+
+// A tail that is full can begin with the second half of a long line, and half a secret is
+// not recognised: that first line is not kept. A tail that is not full keeps its first line.
+func TestKeepLeavesOutTheFirstLineOfAFullTail(t *testing.T) {
+	g := newLogRig(t)
+	g.dl.Secrets = func(context.Context, int64) (*redact.Redactor, error) {
+		return redact.ForSecrets("SECRET-abcdef-123456"), nil
+	}
+	d := addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2")
+	g.src.set("c1", "ET-abcdef-123456 tail\n"+strings.Repeat("more\n", LogTail-1))
+	if err := g.dl.Keep(context.Background(), d, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.fileText(d); strings.Contains(got, "ET-abcdef") || !strings.Contains(got, "is left out") || strings.Count(got, "more\n") != LogTail-1 {
+		t.Errorf("a full tail: %.600q", got)
+	}
+	d2 := addDeploy(t, g.st, g.svc, 2, "failed", "10.250.0.3")
+	g.src.set("c1", "Error: it did not start\nmore\n")
+	if err := g.dl.Keep(context.Background(), d2, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.fileText(d2); !strings.Contains(got, "Error: it did not start") || strings.Contains(got, "is left out") {
+		t.Errorf("a short output: %q", got)
+	}
+}

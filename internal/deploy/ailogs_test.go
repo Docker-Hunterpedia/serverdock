@@ -36,10 +36,11 @@ func (s *aiSource) LogsWindow(_ context.Context, c string, _ int, w agent.LogWin
 	if s.old {
 		return nil, hub.ErrNoPastLogs
 	}
-	return io.NopCloser(strings.NewReader(s.out[c])), nil
+	// A read begins with a line that is always left out.
+	return io.NopCloser(strings.NewReader(aiStampText + "the end of a longer line\n" + s.out[c])), nil
 }
 func (s *aiSource) LogsOnce(_ context.Context, c string, _ int) (io.ReadCloser, error) {
-	return io.NopCloser(strings.NewReader(strings.ReplaceAll(s.out[c], aiStampText, ""))), nil
+	return io.NopCloser(strings.NewReader("the end of a longer line\n" + strings.ReplaceAll(s.out[c], aiStampText, ""))), nil
 }
 func (s *aiSource) Logs(ctx context.Context, c string, n int) (io.ReadCloser, error) {
 	return s.LogsOnce(ctx, c, n)
@@ -335,7 +336,7 @@ func TestAITraceOnlyOfTheNamedProjects(t *testing.T) {
 	id := fmt.Sprintf("%08x", time.Now().Unix()) + strings.Repeat("d", 24)
 	r.write(r.svc, reqlog.Entry{ID: id, Method: "GET", Domain: "shop.example.com", Status: 502, Path: "/u/x@example.com/" + logSecret,
 		Address: "203.0.113.9", Via: "direct", Country: "DE", CFCountry: "FR", Agent: "curl-agent", Ray: "230b030023ae2822-SJC"})
-	r.output = outputSrc("handling " + id + " from 203.0.113.9 with " + logSecret + "\nother line\n")
+	r.output = outputSrc("the end of a longer line\nhandling " + id + " from 203.0.113.9 with " + logSecret + "\nother line\n")
 	out, err := r.live.AITrace(context.Background(), []string{"p"}, id)
 	if err != nil {
 		t.Fatal(err)

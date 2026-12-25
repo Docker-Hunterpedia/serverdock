@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -1325,5 +1326,28 @@ func TestKeptLogNamesTheContainer(t *testing.T) {
 	text, _, err := g.dl.readUnredacted(g.svc, d)
 	if err != nil || !strings.Contains(text, "container: "+ids[3][:12]+" (worker.1)\n") {
 		t.Fatal(err, text)
+	}
+}
+
+// A full tail can begin in the middle of a line, so its first line is not kept. A tail that
+// was not full begins at the container's first line, which is kept.
+func TestPieceCounterAndFirstLine(t *testing.T) {
+	long := strings.Repeat("x", 2*dockerPiece) + "\n"
+	for _, c := range []struct {
+		in     string
+		pieces int
+		rest   string
+	}{
+		{"", 0, ""},
+		{"a\nb\n", 2, "b\n"},
+		{"a\nb", 2, "b"},
+		{"no end", 1, ""},
+		{long + "b\n", 4, "b\n"}, // 32 KiB and its line break are three pieces
+	} {
+		p := &pieceCounter{r: iotest.OneByteReader(strings.NewReader(c.in))}
+		got, err := io.ReadAll(&afterFirstLine{r: p})
+		if err != nil || string(got) != c.rest || p.count() != c.pieces {
+			t.Errorf("%.20q: rest %q, %d pieces, %v", c.in, got, p.count(), err)
+		}
 	}
 }
