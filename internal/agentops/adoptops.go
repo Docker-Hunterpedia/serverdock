@@ -248,7 +248,9 @@ func (h *handlers) adoptFolder(ctx context.Context, src string) (string, os.File
 	return real, st, nil
 }
 
-var errFolderChanged = opErr(agent.CodeConflict, "the folder or file changed while it was copied, so the copy cannot be trusted")
+func errFolderChanged() error {
+	return opErr(agent.CodeConflict, "the folder or file changed while it was copied, so the copy cannot be trusted")
+}
 
 // sameAs reports whether what Docker read is what stands at the path: its mode and time.
 func sameAs(st os.FileInfo, docker dockerapi.ArchiveStat) bool {
@@ -263,7 +265,7 @@ func (h *handlers) adoptUnchanged(ctx context.Context, s adoptSource) error {
 		return err
 	}
 	if real != s.real || !os.SameFile(st, s.before) || st.Mode() != s.before.Mode() || !st.ModTime().Equal(s.before.ModTime()) {
-		return errFolderChanged
+		return errFolderChanged()
 	}
 	return nil
 }
@@ -441,7 +443,7 @@ func (h *handlers) adoptStream(ctx context.Context, a AdoptCopyArgs, src adoptSo
 	}
 	defer body.Close()
 	if a.Kind == AdoptFolder && !sameAs(src.before, stat) {
-		return TreeSum{}, errFolderChanged
+		return TreeSum{}, errFolderChanged()
 	}
 	pr, pw := io.Pipe()
 	read := make(chan error, 1)
@@ -503,7 +505,7 @@ func (h *handlers) adoptFile(ctx context.Context, raw json.RawMessage, _ *agent.
 	}
 	defer body.Close()
 	if !sameAs(src.before, stat) {
-		return nil, errFolderChanged
+		return nil, errFolderChanged()
 	}
 	vt := NewVolumeTar(body, TarOptions{MaxEntries: 1, MaxBytes: AdoptMaxFile})
 	hdr, err := vt.Next()

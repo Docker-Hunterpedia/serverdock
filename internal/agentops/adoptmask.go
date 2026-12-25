@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -35,7 +36,7 @@ func (m *masker) add(name, value string) {
 			forms = append(forms, p)
 		}
 	}
-	for _, f := range urlPassword.FindAllStringSubmatch(value, -1) {
+	for _, f := range urlPassword().FindAllStringSubmatch(value, -1) {
 		forms = append(forms, f[1])
 	}
 	for _, f := range slices.Clone(forms) {
@@ -53,16 +54,18 @@ const secretWord = `[A-Za-z0-9_.-]*(?i:pass|secret|token|key|auth)[A-Za-z0-9_.-]
 
 var (
 	// scheme://user:PASSWORD@
-	urlPassword = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]*:([^\s/]+)@`)
+	urlPassword = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]*:([^\s/]+)@`) })
 	// http(s)://TOKEN@, as Git hosts take a token: the name of a user is shorter.
-	urlToken = regexp.MustCompile(`(?i)https?://([^/\s:@]{8,})(?::x-oauth-basic)?@`)
+	urlToken = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)https?://([^/\s:@]{8,})(?::x-oauth-basic)?@`) })
 	// NAME=VALUE, --flag=VALUE, Name: VALUE and --flag VALUE, where the name says secret. A
 	// value may begin with one "-", not with two: that is the next flag.
-	namedSecret = regexp.MustCompile(`(?:(` + secretWord + `)(?:=|:[ \t]+(?:(?i:bearer|basic|token)[ \t]+)?)|(--?` + secretWord + `)[ \t]+)((?:"[^"]*"|'[^']*'|-?[^\s"'-])(?:"[^"]*"|'[^']*'|[^\s"'])*)`)
-	secretFlag  = regexp.MustCompile(`^--?` + secretWord + `$`)
-	flagIs      = regexp.MustCompile(`^(--?` + secretWord + `)=`)
+	namedSecret = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?:(` + secretWord + `)(?:=|:[ \t]+(?:(?i:bearer|basic|token)[ \t]+)?)|(--?` + secretWord + `)[ \t]+)((?:"[^"]*"|'[^']*'|-?[^\s"'-])(?:"[^"]*"|'[^']*'|[^\s"'])*)`)
+	})
+	secretFlag = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^--?` + secretWord + `$`) })
+	flagIs     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(--?` + secretWord + `)=`) })
 	// A reference to a variable is not the secret itself.
-	onlyRef = regexp.MustCompile(`^["']?\$[{(]?[A-Za-z_][A-Za-z0-9_]*[})]?["']?$`)
+	onlyRef = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^["']?\$[{(]?[A-Za-z_][A-Za-z0-9_]*[})]?["']?$`) })
 )
 
 type span struct {
@@ -94,16 +97,16 @@ func (m masker) hits(s, flag string) []span {
 		}
 	}
 	guess := func(from, to int, name string) {
-		if from >= 0 && from < to && !onlyRef.MatchString(s[from:to]) {
+		if from >= 0 && from < to && !onlyRef().MatchString(s[from:to]) {
 			spans = append(spans, span{from: from, to: to, text: adoptHidden, guessed: true, name: name})
 		}
 	}
-	for _, re := range []*regexp.Regexp{urlPassword, urlToken} {
+	for _, re := range []*regexp.Regexp{urlPassword(), urlToken()} {
 		for _, f := range re.FindAllStringSubmatchIndex(s, -1) {
 			guess(f[2], f[3], "")
 		}
 	}
-	for _, f := range namedSecret.FindAllStringSubmatchIndex(s, -1) {
+	for _, f := range namedSecret().FindAllStringSubmatchIndex(s, -1) {
 		name := 2
 		if f[name] < 0 {
 			name = 4
@@ -118,7 +121,7 @@ func (m masker) hits(s, flag string) []span {
 	if flag != "" && !strings.HasPrefix(s, "--") {
 		guess(0, len(s), flag)
 	}
-	if f := flagIs.FindStringSubmatchIndex(s); f != nil { // --password=all of the rest
+	if f := flagIs().FindStringSubmatchIndex(s); f != nil { // --password=all of the rest
 		guess(f[1], len(s), s[f[2]:f[3]])
 	}
 	// The earliest first and, at one place, the longest: what overlaps becomes one.
@@ -188,7 +191,7 @@ func (m masker) argv(in []string) (out []string, hidden []AdoptHidden) {
 			continue
 		}
 		flag := ""
-		if i > 0 && secretFlag.MatchString(in[i-1]) {
+		if i > 0 && secretFlag().MatchString(in[i-1]) {
 			flag = in[i-1]
 		}
 		masked, parts := m.mask(a, flag)
@@ -218,7 +221,7 @@ func AdoptSpans(values []AdoptValue, argv []string) [][]AdoptSpan {
 	out := make([][]AdoptSpan, len(argv))
 	for i, a := range argv {
 		flag := ""
-		if i > 0 && secretFlag.MatchString(argv[i-1]) {
+		if i > 0 && secretFlag().MatchString(argv[i-1]) {
 			flag = argv[i-1]
 		}
 		for _, h := range m.hits(a, flag) {

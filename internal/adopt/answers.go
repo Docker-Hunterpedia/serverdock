@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
@@ -61,7 +62,7 @@ const (
 
 // A value may stand in a shell line as "$NAME" only where that means the same: these
 // characters are one word without quotes, and the line itself has no quoting.
-var shellPlain = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+var shellPlain = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`) })
 
 type place struct {
 	container, field string
@@ -229,7 +230,7 @@ func (a answers) apply(ps PlanService, c agentops.AdoptContainer, svc *compose.S
 					b.WriteString("$(" + name + ")")
 					return nil
 				}
-				if strings.ContainsAny(arg, "'\"\\`") || strings.Contains(arg, "((") || !shellPlain.MatchString(text) || at > 0 && arg[at-1] == '$' {
+				if strings.ContainsAny(arg, "'\"\\`") || strings.Contains(arg, "((") || !shellPlain().MatchString(text) || at > 0 && arg[at-1] == '$' {
 					return actions.InvalidInput("%s: the value of %s cannot be replaced in this shell line without changing what it means: change the health check in the old app first", where, name)
 				}
 				b.WriteString(`"$` + name + `"`)
