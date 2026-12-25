@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { certNames, holdsPrivateKey } from '../src/lib/certnames.ts';
+import { heldText, holdsPrivateKey, pastedCerts } from '../src/lib/certnames.ts';
 
 // A certificate made once with openssl for this test; it has no use.
-const CERT = `-----BEGIN CERTIFICATE-----
+const AUTHORITY = `-----BEGIN CERTIFICATE-----
 MIIB2zCCAYGgAwIBAgIUYxf0QfqBw3wkbsAUTFvBLnbUKicwCgYIKoZIzj0EAwIw
 ETEPMA0GA1UEAwwGYS50ZXN0MCAXDTI2MTIyNTIwMTEwN1oYDzIxMjYxMjAxMjAx
 MTA3WjARMQ8wDQYDVQQDDAZhLnRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC
@@ -17,12 +17,40 @@ Y29ycC50ZXN0MAoGCCqGSM49BAMCA0gAMEUCIFHn/8CXWdo3qNDxBk9+DThxW0UW
 -----END CERTIFICATE-----
 `;
 
-test('every name of the first certificate is read, not only the one asked for', () => {
-	assert.deepEqual(certNames(CERT + CERT), ['app.example.org', 'other.example.org', 'the IP address 10.0.0.7', 'the e-mail address a@b.test', 'a name of another kind']);
+const CERT = `-----BEGIN CERTIFICATE-----
+MIIB1zCCAX6gAwIBAgIUATXJjoflYn+/qiy32nfK19t1EGUwCgYIKoZIzj0EAwIw
+ETEPMA0GA1UEAwwGYS50ZXN0MCAXDTI2MTIyNTIxMDI1NVoYDzIxMjYxMjAxMjEw
+MjU1WjARMQ8wDQYDVQQDDAZhLnRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC
+AAR2/H92on7QjUhVv0cV5LIJDb9TWs9zja+hP1Ng0DZPZtW9mR7tsFXwGEcjpEbQ
+pl9vB9+NsG3NU4+6UvLQHni2o4GxMIGuMB0GA1UdDgQWBBQA4Xvy+JhgwTGf202W
+rVom1AOY2jAfBgNVHSMEGDAWgBQA4Xvy+JhgwTGf202WrVom1AOY2jAMBgNVHRMB
+Af8EAjAAMF4GA1UdEQRXMFWCD2FwcC5leGFtcGxlLm9yZ4IRb3RoZXIuZXhhbXBs
+ZS5vcmeHBAoAAAeBCGFAYi50ZXN0oB8GCisGAQQBgjcUAgOgEQwPYWRtaW5AY29y
+cC50ZXN0MAoGCCqGSM49BAMCA0cAMEQCIANDNkIC5Hnbh8B1yOObpdb1ALM678bl
+5w5PQrFcYSMGAiB1/XZDPwRqJ0PH4AKrx+o/1dBcyyPZDXQmmxSxrAJa6A==
+-----END CERTIFICATE-----
+`;
+
+const NAMES = ['app.example.org', 'other.example.org', 'the IP address 10.0.0.7', 'the e-mail address a@b.test', 'a name of another kind'];
+
+test('every name of each server certificate is read, and authorities stand apart', () => {
+	assert.deepEqual(pastedCerts(CERT), { certs: [NAMES], authorities: 0 });
+	// The authority first, as some hand it out: its names are not taken for the certificate's.
+	assert.deepEqual(pastedCerts(AUTHORITY + CERT), { certs: [NAMES], authorities: 1 });
+	assert.equal(heldText(pastedCerts(AUTHORITY + CERT)), `${NAMES.join(', ')} (and one certificate of an authority).`);
+	assert.equal(heldText(pastedCerts(CERT + CERT)), `certificate 1: ${NAMES.join(', ')}; certificate 2: ${NAMES.join(', ')}.`);
+	assert.equal(heldText(pastedCerts(AUTHORITY + AUTHORITY)), 'no server certificate (and 2 certificates of an authority).');
 });
 
 test('what cannot be read is not guessed', () => {
-	for (const bad of ['', 'hello', '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----', CERT.replace(/.{64}\n-----END/, '-----END')]) assert.equal(certNames(bad), undefined, bad.slice(0, 40));
+	for (const bad of ['', 'hello', '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----', CERT.replace(/\n.{20,64}\n-----END/, '\n-----END')]) assert.equal(pastedCerts(bad), undefined, bad.slice(0, 40));
+});
+
+test('no more is looked at than a chain holds, or shown than a page can', () => {
+	assert.equal(pastedCerts(CERT + ' '.repeat(64 * 1024)), undefined);
+	const { certs } = pastedCerts(CERT.repeat(40));
+	assert.equal(certs.flat().length, 100);
+	assert.ok(certs.flat().every((n) => n.length <= 253));
 });
 
 test('a private key is seen in any of its forms', () => {

@@ -103,19 +103,28 @@ test('each state is said, and automatic is one choice away', async ({ page, serv
 	const waiting = 'The certificate is on the server, but it is not in use yet.';
 	await open(page, server, admin, { ...own('waiting', { installed: true, reason: waiting }), state: 'needs_action', message: msg('site_cert_waiting', '▲ Certificate not in use', waiting, '') });
 	const state = page.getByTestId('site-state');
-	await expect(state).toContainText(`Installed on the server, but not in use yet. ${waiting}`);
+	const use = page.getByTestId('site-use');
+	await expect(use).toContainText(`Installed on the server, but not in use yet. ${waiting}`);
 	await expectNoSidewaysScroll(page);
 	await expectNoAxeViolations(page, 'own certificate, not in use');
 	for (const [d, text] of [
-		[own('installed', { installed: true, not_after: '2099-01-02T00:00:00Z' }), 'Installed. It ends on'],
+		[own('installed', { installed: true, not_after: '2099-01-02T00:00:00Z', names: [NAME, 'www.example.com'] }), `Installed. It ends on`],
 		[own('installed', { installed: true, not_after: '2020-01-02T00:00:00Z' }), 'Expired.'],
-		[own('failed', { reason: 'the certificate is not for web servers' }), 'Not installed. Why: the certificate is not for web servers'],
 		[own('not_served', { installed: true, reason: 'The agent on web-2 cannot serve this certificate.' }), 'Not in use: ServerDock there is too old.']
 	] as const) {
 		await mockDomains(page, [d]);
 		await page.reload();
-		await expect(state).toContainText(text);
+		await expect(use).toContainText(text);
+		// The domain uses it: nothing of it can be removed.
+		await expect(page.getByRole('button', { name: /^Remove the certificate/ })).toHaveCount(0);
 	}
+	await mockDomains(page, [own('installed', { installed: true, not_after: '2099-01-02T00:00:00Z', names: [NAME, 'www.example.com'] })]);
+	await page.reload();
+	await expect(use).toContainText(`It holds: ${NAME}, www.example.com.`);
+	await mockDomains(page, [own('failed', { reason: 'the server does not hold this certificate.' })]);
+	await page.reload();
+	await expect(state).toContainText('Not on the server. Why: the server does not hold this certificate.');
+	await expect(use).toHaveCount(0);
 	const sent: unknown[] = [];
 	await page.route('**/api/v1/actions/domains.use_automatic', (r) => {
 		sent.push(r.request().postDataJSON());
@@ -127,11 +136,54 @@ test('each state is said, and automatic is one choice away', async ({ page, serv
 	await expect.poll(() => sent).toEqual([{ name: NAME }]);
 });
 
+test('what is in use and what became of the last request are said apart', async ({ page, server, admin }) => {
+	const soon = '2099-01-02T00:00:00Z';
+	// A renewal was refused: the old certificate still serves, and the request still waits.
+	await open(page, server, admin, own('requested', { installed: true, not_after: soon, reason: 'the certificate is for another key' }));
+	const use = page.getByTestId('site-use');
+	const state = page.getByTestId('site-state');
+	await expect(use).toContainText('Installed. It ends on');
+	await expect(state).toContainText('The last certificate was not installed. Why: the certificate is for another key The signing request still waits');
+	await expectNoSidewaysScroll(page);
+	await expectNoAxeViolations(page, 'refused renewal');
+	// A renewal waits for its signature while the old one has run out.
+	await mockDomains(page, [own('requested', { installed: true, not_after: '2020-01-02T00:00:00Z' })]);
+	await page.reload();
+	await expect(use).toContainText('Expired. It ended on');
+	await expect(state).toContainText('Waiting for the signed certificate.');
+	await expect(state).not.toContainText('present certificate');
+	// The domain was switched back to Let's Encrypt: nothing warns visitors, and it can be removed.
+	await mockDomains(page, [{ ...own('installed', { installed: true, not_after: '2020-01-02T00:00:00Z' }), source: 'automatic' }]);
+	await page.reload();
+	await page.getByRole('radio', { name: 'A certificate signed by your own authority' }).check();
+	await expect(use).toContainText(`Not in use. web-2 keeps the certificate installed before (it ended on`);
+	await expect(use).toContainText(`${NAME} is not served with it.`);
+	await expect(use).not.toContainText('Visitors are warned');
+	await expect(state).toHaveCount(0);
+	const sent: unknown[] = [];
+	await page.route('**/api/v1/actions/certificates.site_install', (r) => {
+		sent.push(r.request().postDataJSON());
+		return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { domain: domain({ name: NAME }), applied: true } }) });
+	});
+	await page.getByRole('button', { name: 'Remove the certificate and its key from web-2…' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Remove the certificate and its key from web-2?' });
+	await expect(dialog).toContainText('The key cannot be brought back');
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	expect(sent).toEqual([]);
+	await page.getByRole('button', { name: 'Remove the certificate and its key from web-2…' }).click();
+	await mockDomains(page, [domain({ name: NAME })]);
+	await dialog.getByRole('button', { name: 'Remove' }).click();
+	await expect(status(page)).toContainText('The certificate and its key were removed from web-2.');
+	await expect(use).toHaveCount(0);
+	expect(sent).toEqual([{ name: NAME, remove: true }]);
+});
+
 test('removing a domain with a certificate of your own says what stays on the server', async ({ page, server, admin }) => {
 	await open(page, server, admin, own('installed', { installed: true, not_after: '2099-01-02T00:00:00Z' }));
 	await page.goto(`${server.baseURL}/services/shop/web/domains/${NAME}`);
 	await page.getByRole('button', { name: `Remove ${NAME}` }).first().click();
 	const dialog = page.getByRole('dialog', { name: `Remove ${NAME}?` });
 	await expect(dialog).toContainText('web-2 keeps a working key and certificate until the certificate ends. If the server was taken over, revoke the certificate at your own authority.');
+	await expect(dialog).not.toContainText('none is kept');
 	await expectNoAxeViolations(page, 'remove with an own certificate');
 });

@@ -45,7 +45,7 @@
 <section class="banner" data-testid="restore-hold" aria-labelledby="hold-h">
 	<h2 id="hold-h"><StatusIcon name="warn" /> Held after a restore</h2>
 	<p>ServerDock was restored from a backup, and {one ? 'this app was' : `these ${refs.length} apps were`} not running then. {one ? 'It' : 'They'} may have been moved to another server since.</p>
-	<p>Nothing of {one ? 'it' : 'them'} starts by itself: no scheduled job, no deploy by webhook or image hook, no automatic update, and a stopped app is not started. {one ? 'A deploy by hand also ends the hold.' : 'A deploy by hand also ends the hold of that app.'}</p>
+	<p>Nothing of {one ? 'it' : 'them'} starts by itself: no scheduled job, no deploy by webhook or image hook, no automatic update, and a stopped app is not started.{#if isAdmin()}{' '}{one ? 'A deploy by hand also ends the hold.' : 'A deploy by hand also ends the hold of that app.'}{/if}</p>
 	{#if !one}
 		<ul>
 			{#each refs as r (r)}<li><code>{r}</code></li>{/each}
@@ -55,7 +55,7 @@
 	{#if isAdmin()}
 		<p><button type="button" onclick={confirm} aria-disabled={busy ? 'true' : undefined}>{one ? 'Confirm: it may run here' : 'Confirm: they may run here'}</button></p>
 	{:else}
-		<p>An administrator can confirm {one ? 'it' : 'them'}.</p>
+		<p>An administrator has to confirm this.</p>
 	{/if}
 </section>
 

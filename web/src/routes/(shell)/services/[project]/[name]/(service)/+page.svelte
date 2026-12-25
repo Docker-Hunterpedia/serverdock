@@ -80,7 +80,7 @@
 				{/if}
 				{#if several}
 					{#if several.missing.length}
-						<p class="warn" data-testid="state-missing"><span aria-hidden="true">◆</span> Missing: {names(several.missing)}. ServerDock cannot find {several.missing.length === 1 ? 'that container' : 'those containers'}; a restart cannot bring {several.missing.length === 1 ? 'it' : 'them'} back. <button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy to create {several.missing.length === 1 ? 'it' : 'them'} again</button></p>
+						<p class="warn" data-testid="state-missing"><span aria-hidden="true">◆</span> Missing: {names(several.missing)}. ServerDock cannot find {several.missing.length === 1 ? 'that container' : 'those containers'}; a restart cannot bring {several.missing.length === 1 ? 'it' : 'them'} back. {#if !ctx.noStart}<button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy to create {several.missing.length === 1 ? 'it' : 'them'} again</button>{/if}</p>
 					{/if}
 					{#if several.down.length}
 						<p class="warn" data-testid="state-partly"><StatusIcon name={several.webUp ? 'warn' : 'error'} /> {several.running} of {several.of} containers run. Not running: {names(several.down)}. {visitorsServed(list!)}</p>

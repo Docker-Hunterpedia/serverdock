@@ -83,12 +83,15 @@ export const KEEP_OPTION = { label: "Keep ServerDock's DNS records at Cloudflare
 export async function deletionRecords(services: string[]): Promise<{ lines: string[]; option?: typeof KEEP_OPTION }> {
 	try {
 		const list = await runAction<Schemas['DomainsListOutput']>('domains.list');
-		const records = list.domains.filter((d) => services.includes(d.service)).flatMap((d) => d.records ?? []);
-		if (!records.length) return { lines: [] };
-		return { lines: [...removalLines(records), 'Records you made by hand stay: delete them yourself.'], option: KEEP_OPTION };
+		const domains = list.domains.filter((d) => services.includes(d.service));
+		// What a certificate of an own authority leaves on the server, deleted app or not.
+		const keys = domains.filter((d) => d.site_certificate).map((d) => `The server of ${d.name} keeps the key it made for your own authority, and any certificate installed with it. If the server was taken over, revoke the certificate at your own authority.`);
+		const records = domains.flatMap((d) => d.records ?? []);
+		if (!records.length) return { lines: keys };
+		return { lines: [...keys, ...removalLines(records), 'Records you made by hand stay: delete them yourself.'], option: KEEP_OPTION };
 	} catch (e) {
 		if (e instanceof ApiError && e.status === 401) throw e;
-		return { lines: ['ServerDock could not read the DNS records of these domains. The ones it made are deleted with them, unless you keep them.'], option: KEEP_OPTION };
+		return { lines: ['ServerDock could not read the domains. DNS records it made are deleted with them, unless you keep them. A key made on a server for your own authority stays there.'], option: KEEP_OPTION };
 	}
 }
 

@@ -170,7 +170,7 @@
 	</p>
 	<Alerts error={summary} {links} {status} bind:this={alerts} />
 	{#if offer}
-		<p><button type="button" class="primary" onclick={redeploy} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy now</button></p>
+		{#if !ctx.noStart}<p><button type="button" class="primary" onclick={redeploy} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy now</button></p>{/if}
 	{/if}
 	{#if warning}<p class="hint warn-line" data-testid="memory-warning">Warning: {warning}.</p>{/if}
 	<form novalidate onsubmit={save}>

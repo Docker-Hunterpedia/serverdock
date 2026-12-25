@@ -1,5 +1,5 @@
 import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
-import { deployFixture, mockAction, mockActionError, mockServiceDetail, serviceFixture } from './seed';
+import { deployFixture, deployGetFixture, mockAction, mockActionError, mockServiceDetail, serviceFixture } from './seed';
 
 // Plan 0046: what a restored ServerDock holds, and an app that was moved to another server. All
 // answers are mocked.
@@ -71,14 +71,42 @@ test('the list names every held app and confirms them together; moved apps are m
 	expect(sent).toEqual([{ services: ['shop/api', 'shop/worker'] }]);
 });
 
-test('a moved app offers no deploy and no restart, and says where it does not run', async ({ page, server, admin }) => {
-	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'old', state: 'moved', active_deploy: null }), [deployFixture({ number: 1, active: false })]);
+const live = [deployFixture({ number: 2, active: true, was_live: true }), deployFixture({ number: 1, was_live: true })];
+const starts = /^(Deploy|Redeploy|Restart|Build now|Deploy now|Redeploy now)$|^Roll back/;
+
+test('a moved app offers nothing that would start it here, and says where it does not run', async ({ page, server, admin }) => {
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'old', state: 'moved', active_deploy: null, git: { url: 'https://example.com/r.git', branch: 'main' } }), [deployFixture({ number: 1, was_live: true })]);
+	await mockAction(page, 'deploys.get', deployGetFixture({ deploy: { number: 1, status: 'succeeded', stage: 'done', was_live: true } }));
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/shop/old`);
 	await expect(page.getByTestId('moved')).toContainText('cannot be deployed or restarted here');
 	await expect(page.getByTestId('moved-card')).toBeVisible();
-	for (const name of ['Deploy', 'Redeploy', 'Restart']) await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: starts })).toHaveCount(0);
 	await expect(page.locator('.pill', { hasText: 'not deployed' })).toHaveCount(0);
 	await noSideways(page);
 	await expectNoAxeViolations(page, 'moved app');
+	await page.goto(`${server.baseURL}/services/shop/old/deploys`);
+	await expect(page.getByRole('link', { name: 'Details of deploy #1' })).toBeVisible();
+	await expect(page.getByRole('button', { name: starts })).toHaveCount(0);
+	await expect(page.getByRole('heading', { name: /Promote/ })).toHaveCount(0);
+	await page.goto(`${server.baseURL}/services/shop/old/deploys/1`);
+	await expect(page.getByRole('heading', { level: 1 })).toContainText('#1');
+	await expect(page.getByRole('button', { name: starts })).toHaveCount(0);
+});
+
+test('a held app: a member is told that an administrator has to confirm it, and is offered no start', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	server.sql("UPDATE users SET scope = 'write'");
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', state: 'exited', restore_held: true }), live);
+	await page.goto(`${server.baseURL}/services/shop/api`);
+	const hold = page.getByTestId('restore-hold');
+	await expect(hold).toContainText('An administrator has to confirm this.');
+	await expect(hold).not.toContainText('A deploy by hand');
+	await expect(hold.getByRole('button')).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Refresh' })).toBeVisible();
+	await expect(page.getByRole('button', { name: starts })).toHaveCount(0);
+	await noSideways(page);
+	await page.goto(`${server.baseURL}/services/shop/api/deploys`);
+	await expect(page.getByRole('link', { name: 'Details of deploy #1' })).toBeVisible();
+	await expect(page.getByRole('button', { name: starts })).toHaveCount(0);
 });

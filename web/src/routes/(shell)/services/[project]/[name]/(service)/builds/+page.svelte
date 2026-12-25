@@ -378,7 +378,7 @@
 {#if git || uploaded}
 	<div class="stack"><Card landmark={false} id="c-builds" title="Builds" testid="card-builds">
 		{#snippet actions()}
-			{#if git && !folder}<button type="button" class="primary" onclick={startBuild} aria-disabled={ctx.busy ? 'true' : undefined}>Build now</button>{/if}
+			{#if git && !folder && !ctx.noStart}<button type="button" class="primary" onclick={startBuild} aria-disabled={ctx.busy ? 'true' : undefined}>Build now</button>{/if}
 		{/snippet}
 		{#if folder}<p class="hint">{FOLDER_REASON}</p>{/if}
 		{#if buildsError}

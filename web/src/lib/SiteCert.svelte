@@ -8,7 +8,7 @@
 	import Mark from './Mark.svelte';
 	import PemField from './PemField.svelte';
 	import { ApiError, runAction, withStepUp } from './api';
-	import { certNames, holdsPrivateKey } from './certnames';
+	import { heldText, holdsPrivateKey, pastedCerts } from './certnames';
 	import { dateOnly, stepCtx } from './certs';
 	import type { Domain, DomainChange } from './domains';
 
@@ -35,28 +35,29 @@
 	let dialog: ConfirmDialog | undefined = $state();
 	let field: PemField | undefined = $state();
 
-	const names = $derived(chain.trim() ? certNames(chain) : undefined);
-	const daysLeft = $derived(cert?.not_after ? Math.floor((Date.parse(cert.not_after) - Date.now()) / 86_400_000) : undefined);
-	const shown = $derived.by(() => {
-		if (!cert) return undefined;
+	const pasted = $derived(chain.trim() ? pastedCerts(chain) : undefined);
+	// Two things are said apart (plan 0046 D): what is in use now, and what became of the last
+	// request. The domain uses this certificate when no stored one and no automatic one is chosen.
+	const chosen = $derived(domain.source === 'upload' && !domain.certificate_id);
+	const installed = $derived.by(() => {
+		if (!cert?.installed) return undefined;
 		const until = cert.not_after ? dateOnly(cert.not_after) : 'a date ServerDock does not know';
-		const why = cert.reason ? ` ${cert.reason}` : '';
-		switch (cert.state) {
-			case 'requested':
-				return { icon: undefined, symbol: '…', word: 'Waiting for the signed certificate', text: cert.installed ? `The certificate installed before stays on ${where} (it ends on ${until}).` : `The present certificate serves ${domain.name} until the signed one is installed.` };
-			case 'waiting':
-				return { icon: 'warn' as const, symbol: undefined, word: 'Installed on the server, but not in use yet', text: cert.reason ?? '' };
-			case 'not_served':
-				return { icon: 'error' as const, symbol: undefined, word: 'Not in use: ServerDock there is too old', text: cert.reason ?? '' };
-			case 'failed':
-				return { icon: 'error' as const, symbol: undefined, word: 'Not installed', text: `Why:${why || ' ServerDock was not told.'}` };
-			case 'installed':
-				if (daysLeft !== undefined && daysLeft < 0) return { icon: 'error' as const, symbol: undefined, word: 'Expired', text: `It ended on ${until}. Visitors are warned. Make a new signing request.` };
-				if (daysLeft !== undefined && daysLeft <= 30) return { icon: 'warn' as const, symbol: undefined, word: 'Installed, ends soon', text: `It ends on ${until}. ServerDock cannot renew it: make a new signing request in time.` };
-				return { icon: undefined, symbol: '✓', word: 'Installed', text: `It ends on ${until}. ServerDock cannot renew it: you sign a new one before then.` };
-			default:
-				return { icon: undefined, symbol: '◌', word: 'Unknown', text: '' };
-		}
+		const names = cert.names?.length ? ` It holds: ${cert.names.join(', ')}.` : '';
+		const days = cert.not_after ? Math.floor((Date.parse(cert.not_after) - Date.now()) / 86_400_000) : undefined;
+		const expired = days !== undefined && days < 0;
+		if (!chosen) return { icon: undefined, symbol: '◌', word: 'Not in use', text: `${where} keeps the certificate installed before (${expired ? 'it ended' : 'it ends'} on ${until}). ${domain.name} is not served with it.${names}` };
+		if (cert.state === 'waiting') return { icon: 'warn' as const, symbol: undefined, word: 'Installed on the server, but not in use yet', text: `${cert.reason ?? ''} It ${expired ? 'ended' : 'ends'} on ${until}.${names}` };
+		if (cert.state === 'not_served') return { icon: 'error' as const, symbol: undefined, word: 'Not in use: ServerDock there is too old', text: `${cert.reason ?? ''}${names}` };
+		if (expired) return { icon: 'error' as const, symbol: undefined, word: 'Expired', text: `It ended on ${until}. Visitors are warned. Make a new signing request.${names}` };
+		if (days !== undefined && days <= 30) return { icon: 'warn' as const, symbol: undefined, word: 'Installed, ends soon', text: `It ends on ${until}. ServerDock cannot renew it: make a new signing request in time.${names}` };
+		return { icon: undefined, symbol: '✓', word: 'Installed', text: `It ends on ${until}. ServerDock cannot renew it: you sign a new one before then.${names}` };
+	});
+	const asked = $derived.by(() => {
+		if (!cert) return undefined;
+		if (cert.state === 'failed') return { icon: 'error' as const, symbol: undefined, word: 'Not on the server', text: `Why: ${cert.reason ?? 'ServerDock was not told.'}` };
+		if (cert.state !== 'requested') return undefined;
+		if (cert.reason) return { icon: 'error' as const, symbol: undefined, word: 'The last certificate was not installed', text: `Why: ${cert.reason} The signing request still waits: paste the right certificate, or make a new request.` };
+		return { icon: undefined, symbol: '…', word: 'Waiting for the signed certificate', text: cert.installed ? '' : `The present certificate serves ${domain.name} until the signed one is installed.` };
 	});
 
 	// A private key is refused here, before anything is sent, and the box is cleared.
@@ -130,14 +131,16 @@
 		e.preventDefault();
 		if (busy) return;
 		chainError = undefined;
-		if (!chain.trim()) {
+		// What is confirmed here is what is sent: the box can change while the dialogs are open.
+		const sent = chain;
+		if (!sent.trim()) {
 			chainError = 'Paste the signed certificate first.';
 			return void (await fail(chainError));
 		}
 		const ok = await dialog?.ask({
 			title: `Install this certificate for ${domain.name}?`,
 			lines: [
-				names === undefined ? 'The names in it could not be read here. The server checks the certificate before it takes it.' : names.length === 0 ? 'It holds no name.' : `It holds: ${names.join(', ')}.`,
+				pasted ? `It holds: ${heldText(pasted)}` : 'The names in it could not be read here. The server checks the certificate before it takes it.',
 				`${where} keeps it with its key, and serves ${domain.name} with it.`
 			],
 			confirm: 'Install'
@@ -148,7 +151,7 @@
 		stepCtx.verb = 'Install';
 		say(`Installing the certificate on ${where}…`);
 		try {
-			const out = await withStepUp(() => runAction<DomainChange>('certificates.site_install', { name: domain.name, chain_pem: chain }));
+			const out = await withStepUp(() => runAction<DomainChange>('certificates.site_install', { name: domain.name, chain_pem: sent }));
 			field?.clear();
 			chain = '';
 			request = undefined;
@@ -161,6 +164,32 @@
 			busy = false;
 		}
 	}
+
+	async function remove() {
+		if (busy) return;
+		const ok = await dialog?.ask({
+			title: `Remove the certificate and its key from ${where}?`,
+			lines: [`The key cannot be brought back: a certificate that was signed for it cannot be installed again. To use your own authority for ${domain.name} later, make a new signing request.`],
+			confirm: 'Remove',
+			danger: true
+		});
+		if (!ok) return;
+		busy = true;
+		stepCtx.why = `to remove the certificate of ${domain.name}`;
+		stepCtx.verb = 'Remove';
+		say(`Removing the certificate from ${where}…`);
+		try {
+			await withStepUp(() => runAction<DomainChange>('certificates.site_install', { name: domain.name, remove: true }));
+			request = undefined;
+			await changed();
+			say(`The certificate and its key were removed from ${where}.`);
+		} catch (err) {
+			await changed();
+			await caught(err, 'Not removed: ');
+		} finally {
+			busy = false;
+		}
+	}
 </script>
 
 <ConfirmDialog bind:this={dialog} />
@@ -169,8 +198,11 @@
 	<div class="cardtext">
 		<p>The private key is made on {where} and never leaves it, so a certificate that was bought together with its key cannot be used {server ? 'here' : 'this way (add it as a stored certificate instead)'}.</p>
 		<p class="hint">Removing the domain{server ? ' or revoking the server' : ''} leaves a working key and certificate on {where} until the certificate ends. If a server was taken over, revoke the certificate at your own authority.</p>
-		{#if shown}
-			<p data-testid="site-state"><strong><Mark symbol={shown.symbol} icon={shown.icon} /> {shown.word}.</strong> {shown.text}</p>
+		{#if installed}
+			<p data-testid="site-use"><strong><Mark symbol={installed.symbol} icon={installed.icon} /> {installed.word}.</strong> {installed.text}</p>
+		{/if}
+		{#if asked}
+			<p data-testid="site-state"><strong><Mark symbol={asked.symbol} icon={asked.icon} /> {asked.word}.</strong> {asked.text}</p>
 		{/if}
 		<p><button type="button" onclick={makeRequest} aria-disabled={busy ? 'true' : undefined}>{cert ? 'Make a new signing request…' : 'Make a signing request…'}</button></p>
 		{#if request}
@@ -190,9 +222,15 @@
 	{#if cert}
 		<form novalidate onsubmit={install} class="cardtext">
 			<PemField bind:this={field} bind:value={chain} id="site-chain" label="Signed certificate and intermediates" hint="PEM. No private key." maxBytes={64 * 1024} error={chainError} onproblem={(m) => void fail(m)} />
-			{#if names}<p data-testid="cert-names">The pasted certificate holds: {names.length ? names.join(', ') : 'no name'}.</p>{/if}
+			{#if pasted}<p data-testid="cert-names">The pasted certificate holds: {heldText(pasted)}</p>{/if}
 			<p><button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Install the certificate…</button></p>
 		</form>
+		<!-- Not while the domain uses it: the server refuses that. -->
+		{#if !(chosen && cert.installed)}
+			<div class="cardtext">
+				<p><button type="button" onclick={remove} aria-disabled={busy ? 'true' : undefined}>Remove the certificate and its key from {where}…</button></p>
+			</div>
+		{/if}
 	{/if}
 </Card>
 

@@ -323,7 +323,7 @@
 			: [d.site_certificate.installed ? `${at} keeps a working key and certificate until the certificate ends. If the server was taken over, revoke the certificate at your own authority.` : `${at} keeps the key it made for your own authority. If the server was taken over, revoke at your own authority any certificate you had signed for it.`];
 		const ok = await confirm?.ask({
 			title: `Remove ${name}?`,
-			lines: [...(wild ? [`After that, visitors of ${name}, their cookies included, reach ${wild.service} through ${wild.name}.`] : []), ...(d.challenge === 'dns' && server ? [DNS_CHECK_STAYS(server)] : []), `Visitors can no longer reach ${svcName} at ${name}. ${d.source === 'upload' ? (stored ? `The stored certificate ${stored} stays in Settings › Certificates.` : 'No certificate was chosen, so none is kept.') : 'ServerDock keeps the stored certificate, so adding the domain again reuses it.'} The proxy loads the new configuration once.`, ...own],
+			lines: [...(wild ? [`After that, visitors of ${name}, their cookies included, reach ${wild.service} through ${wild.name}.`] : []), ...(d.challenge === 'dns' && server ? [DNS_CHECK_STAYS(server)] : []), `Visitors can no longer reach ${svcName} at ${name}.${d.source === 'upload' ? (stored ? ` The stored certificate ${stored} stays in Settings › Certificates.` : d.site_certificate ? '' : ' No certificate was chosen, so none is kept.') : ' ServerDock keeps the stored certificate, so adding the domain again reuses it.'} The proxy loads the new configuration once.`, ...own],
 			confirm: `Remove ${name}`,
 			danger: true,
 			...(d.records?.length
@@ -411,7 +411,7 @@
 	const rows = $derived(
 		d
 			? ([
-					['Source', d.source === 'upload' ? (d.certificate_name ? `Stored certificate ${d.certificate_name}` : d.site_certificate ? 'Signed by your own authority; the key is on the server of the app' : 'A stored certificate (none chosen yet)') : d.state === 'test' ? "Automatic (Let's Encrypt staging, test)" : "Automatic (Let's Encrypt)"],
+					['Source', d.source === 'upload' ? (d.certificate_name ? `Stored certificate ${d.certificate_name}` : d.site_certificate?.installed ? 'Signed by your own authority; the key is on the server of the app' : d.site_certificate ? 'Your own authority (no certificate is installed)' : 'A stored certificate (none chosen yet)') : d.state === 'test' ? "Automatic (Let's Encrypt staging, test)" : "Automatic (Let's Encrypt)"],
 					['Certificate check', d.challenge === 'dns' ? 'By a DNS check at Cloudflare' : d.challenge === 'http' ? 'Over HTTP' : ''],
 					['Issuer', d.issuer ?? ''],
 					['Valid from', d.not_before ? absoluteUTC(d.not_before) : ''],

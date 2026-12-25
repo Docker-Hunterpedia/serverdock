@@ -29,12 +29,16 @@ function nodes(der: Uint8Array): Node[] {
 // The OID 2.5.29.17, subjectAltName.
 const isAltNames = (n: Node | undefined) => n?.tag === 6 && n.body.length === 3 && n.body[0] === 0x55 && n.body[1] === 0x1d && n.body[2] === 0x11;
 
-function altNames(n: Node, depth: number): Node | undefined {
+// basicConstraints, 2.5.29.19.
+const isConstraints = (n: Node | undefined) => n?.tag === 6 && n.body.length === 3 && n.body[0] === 0x55 && n.body[1] === 0x1d && n.body[2] === 0x13;
+
+/** The value of the extension the test picks. */
+function extension(n: Node, is: (n: Node | undefined) => boolean, depth: number): Node | undefined {
 	if (!(n.tag & 0x20) || depth > 8) return undefined; // only a constructed node holds others
 	const inner = nodes(n.body);
-	if (isAltNames(inner[0])) return inner[inner.length - 1];
+	if (is(inner[0])) return inner[inner.length - 1];
 	for (const c of inner) {
-		const found = altNames(c, depth + 1);
+		const found = extension(c, is, depth + 1);
 		if (found) return found;
 	}
 	return undefined;
@@ -51,16 +55,49 @@ function nameOf(n: Node): string {
 	return 'a name of another kind';
 }
 
-/** The names of the first certificate in the text; undefined when it cannot be read. */
-export function certNames(pem: string): string[] | undefined {
-	const block = /-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\s]+)-----END CERTIFICATE-----/.exec(pem);
-	if (!block) return undefined;
+// What is pasted is looked at only up to these, as much as a page can show.
+const MAX_TEXT = 64 * 1024;
+const MAX_NAMES = 100;
+const MAX_NAME = 253;
+
+export type Pasted = {
+	/** The names of each certificate that is not one of an authority; at most 100 in all. */
+	certs: string[][];
+	/** How many certificates of authorities stand beside them. */
+	authorities: number;
+};
+
+/** The certificates in the text; undefined when it cannot be read, or is larger than a chain is. */
+export function pastedCerts(pem: string): Pasted | undefined {
+	if (pem.length > MAX_TEXT) return undefined;
+	const out: Pasted = { certs: [], authorities: 0 };
+	let room = MAX_NAMES;
 	try {
-		const der = Uint8Array.from(atob(block[1].replace(/\s/g, '')), (c) => c.charCodeAt(0));
-		const ext = altNames(nodes(der)[0], 0);
-		if (!ext || ext.tag !== 4) return [];
-		return nodes(nodes(ext.body)[0].body).map(nameOf);
+		for (const block of pem.matchAll(/-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\s]+)-----END CERTIFICATE-----/g)) {
+			const cert = nodes(Uint8Array.from(atob(block[1].replace(/\s/g, '')), (c) => c.charCodeAt(0)))[0];
+			const basic = extension(cert, isConstraints, 0);
+			// A SEQUENCE whose first value, a BOOLEAN, says that it is an authority.
+			const first = basic?.tag === 4 ? nodes(nodes(basic.body)[0].body)[0] : undefined;
+			if (first?.tag === 1 && first.body[0] !== 0) {
+				out.authorities++;
+				continue;
+			}
+			const alt = extension(cert, isAltNames, 0);
+			const names = alt?.tag === 4 ? nodes(nodes(alt.body)[0].body).slice(0, room).map((n) => nameOf(n).slice(0, MAX_NAME)) : [];
+			room -= names.length;
+			out.certs.push(names);
+		}
 	} catch {
 		return undefined;
 	}
+	return out.certs.length + out.authorities ? out : undefined;
+}
+
+/** What is said about them, one sentence. */
+export function heldText({ certs, authorities }: Pasted): string {
+	const holds = (names: string[]) => (names.length ? names.join(', ') : 'no name');
+	const parts = certs.length === 1 ? [holds(certs[0])] : certs.map((names, i) => `certificate ${i + 1}: ${holds(names)}`);
+	if (!certs.length) parts.push('no server certificate');
+	const cas = authorities ? ` (and ${authorities === 1 ? 'one certificate' : `${authorities} certificates`} of an authority)` : '';
+	return `${parts.join('; ')}${cas}.`;
 }

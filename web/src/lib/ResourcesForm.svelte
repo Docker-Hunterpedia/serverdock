@@ -111,7 +111,7 @@
 	<p class="note">Changes are saved now and used by the next deploy.</p>
 	<Alerts error={summary} {links} {status} bind:this={alerts} />
 	{#if offer}
-		<p class="deploy-now"><button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined}>Deploy now</button></p>
+		{#if !ctx.noStart}<p class="deploy-now"><button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined}>Deploy now</button></p>{/if}
 	{/if}
 	<form novalidate onsubmit={save} oninput={clear}>
 		<Field id="r-mem" label="Memory limit (MB)" bind:value={mem} inputmode="numeric" error={errors.mem} hint={memHint + from('app.memory')} describedby={mem.trim() === '' ? 'r-nomem' : undefined} />
