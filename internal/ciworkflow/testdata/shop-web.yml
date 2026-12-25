@@ -56,7 +56,7 @@ jobs:
           # The job log may be public: nothing of a refusal is printed.
           echo "$answer" | jq -c '{accepted, ignored, status: .results[0].data.status, deploy: .results[0].data.deploy}'
           if ! echo "$answer" | jq -e '.accepted == 1 or .ignored == "already received"' > /dev/null; then
-            echo "ServerDock refused the deploy: the reason is in ServerDock's audit log."
+            echo "ServerDock refused the deploy: ServerDock shows the reason on the app's Builds page."
             exit 1
           fi
           echo "ServerDock has the request. The result is there."
