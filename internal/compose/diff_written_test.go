@@ -203,3 +203,76 @@ func TestReviewNamesWhatItDoesNotCompare(t *testing.T) {
 		t.Errorf("%+v", web)
 	}
 }
+
+// The list and the mapping of environment are not one text.
+func TestReviewTellsTheFormsOfEnvironmentApart(t *testing.T) {
+	g := newRig(t)
+	file := func(env string) string {
+		return "services:\n  web:\n    image: nginx:1\n    environment: " + env + "\n"
+	}
+	vars := []any{map[string]any{"name": "X", "value": "1"}}
+	if _, err := g.call(admin(), "compose.deploy", map[string]any{"project": "shop", "file": file(`["A=${X}"]`), "variables": vars}); err != nil {
+		t.Fatal(err)
+	}
+	if v, refused := g.review(file(`["A=${X}"]`)); refused != nil || len(v.Services) != 0 {
+		t.Fatalf("the applied file: %+v %v", v, refused)
+	}
+	v, refused := g.review(file(`{A: "A=${X}"}`))
+	if refused != nil {
+		t.Fatal(refused)
+	}
+	if f := diffOfField(diffOfService(v, "web"), "env", "A"); f == nil || f.Change != DiffUnknown {
+		t.Errorf("%+v", v.Services)
+	}
+}
+
+// A name that depends on a variable is shown only when it is plainly a name.
+func TestReviewShowsNoTextInAnOpenName(t *testing.T) {
+	g := newRig(t)
+	g.appliedShop()
+	v, refused := g.review("services:\n  web:\n    image: nginx:1\n    environment: [\"${K}:hunter2\", \"${K:-DB_PASSWORD=hunter2}\", \"postgres://u:hunter2@h/${DB}\", \"APP_${K}\"]\n")
+	b, _ := json.Marshal(v)
+	if refused != nil || strings.Contains(string(b), "hunter2") {
+		t.Fatalf("%s %v", b, refused)
+	}
+	for _, name := range []string{openName, openName + " (2)", openName + " (3)", "APP_${K}"} {
+		if diffOfField(diffOfService(v, "web"), "env", name) == nil {
+			t.Errorf("no %q: %s", name, b)
+		}
+	}
+}
+
+// An address with a password or a token is not shown as what is built.
+func TestReviewShowsNoPasswordInABuild(t *testing.T) {
+	g := newRig(t)
+	g.appliedShop()
+	for _, build := range []string{
+		`"https://user:hunter2@git.example.com/x.git"`,
+		`"https://hunter2@git.example.com/x.git"`,
+		`{context: "https://user:hunter2@git.example.com/x.git"}`,
+		`{context: ".", dockerfile: "https://hunter2@git.example.com/Dockerfile"}`,
+	} {
+		v, refused := g.review("services:\n  web:\n    build: " + build + "\n")
+		b, _ := json.Marshal(v)
+		if refused != nil || strings.Contains(string(b), "hunter2") {
+			t.Fatalf("%s: %s %v", build, b, refused)
+		}
+		if f := diffOfField(diffOfService(v, "web"), "source", ""); f == nil || !f.NewHidden {
+			t.Errorf("%s: %s", build, b)
+		}
+	}
+}
+
+// external that depends on a variable is said to be unchecked, not passed in silence.
+func TestReviewSaysWhatItDidNotCheck(t *testing.T) {
+	g := newRig(t)
+	g.appliedShop()
+	v, refused := g.review("services:\n  web:\n    image: nginx:1\n    volumes: [\"data:/data\"]\nvolumes:\n  data: {external: \"${E}\"}\nnetworks:\n  default: {external: \"${E}\"}\n")
+	if refused != nil {
+		t.Fatal(refused)
+	}
+	want := []string{place("volumes.data.external"), place("networks.default.external")}
+	if !slices.Equal(v.NotChecked, want) {
+		t.Errorf("%q, want %q", v.NotChecked, want)
+	}
+}

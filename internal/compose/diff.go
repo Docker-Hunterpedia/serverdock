@@ -48,9 +48,10 @@ const (
 
 // DiffView is what a file changes.
 type DiffView struct {
-	Services  []DiffService `json:"services" doc:"those that differ or could not be compared: the file's in its order, then the removed ones"`
-	Unchanged []string      `json:"unchanged" doc:"services without a difference"`
-	Truncated bool          `json:"truncated,omitempty" doc:"there is more than is listed: variables (see env_cut) or removed services"`
+	Services   []DiffService `json:"services" doc:"those that differ or could not be compared: the file's in its order, then the removed ones"`
+	Unchanged  []string      `json:"unchanged" doc:"services without a difference"`
+	Truncated  bool          `json:"truncated,omitempty" doc:"there is more than is listed: variables (see env_cut) or removed services"`
+	NotChecked []string      `json:"not_checked,omitempty" doc:"places of the file that were not checked, as a variable is not there: a deploy may still refuse them"`
 	// NeverCompared is to be shown with the view: "unchanged" says nothing of these.
 	NeverCompared string `json:"never_compared" doc:"what of a file is never compared, a sentence to show with the view"`
 }
@@ -341,7 +342,12 @@ func (s diffSide) sourceField(base state, hide *stored) (out []DiffField, handle
 		is += ", also sets (not compared): " + named(b.Other)
 	}
 	d.Old, d.OldCut = shownText(old)
-	d.New, d.NewCut = shownText(is)
+	// Looked at as written: cleaned, the "//" of an address with a password is gone.
+	if looksSecret(b.Context) || looksSecret(b.Dockerfile) {
+		d.NewHidden = true
+	} else {
+		d.New, d.NewCut = shownText(is)
+	}
 	return append([]DiffField{d}, beside...), true
 }
 
@@ -726,7 +732,9 @@ func Review(ctx context.Context, d Deps, c actions.Call, project string, file []
 			others = append(others, l.Vals)
 		}
 	}
-	view, err = diffView(ctx, sides, removed, others...)
+	if view, err = diffView(ctx, sides, removed, others...); err == nil {
+		view.NotChecked = st.NotChecked
+	}
 	return view, nil, err
 }
 

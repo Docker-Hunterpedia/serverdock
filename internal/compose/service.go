@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/netip"
 	pathpkg "path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -622,6 +623,11 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 		return nil
 	}
 	var out []EnvVar
+	// The two forms are not one text: {A: "A=x"} sets another value than ["A=x"].
+	form, open := "environment{}", 0
+	if n.Kind == yaml.SequenceNode {
+		form = "environment[]"
+	}
 	add := func(p, name, value string, secret, has bool) {
 		l.written[name] = true
 		if err := policy.ValidateEnvName(name); err != nil {
@@ -631,7 +637,7 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 		if !has {
 			// "NAME" alone takes the value from the variables of the request (Compose takes
 			// it from the shell; ServerDock never reads its own environment).
-			l.keepText(sEnv+name, writtenPart{key: "environment", shown: name, sum: sha256.Sum256([]byte(name)), ref: true, complete: true})
+			l.keepText(sEnv+name, writtenPart{key: form, shown: name, sum: sha256.Sum256([]byte(name)), ref: true, complete: true})
 			v, ok := l.ip.vars[name]
 			if !ok {
 				l.ip.missing = append(l.ip.missing, name)
@@ -656,7 +662,7 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 			used, found := len(l.ip.missing), len(l.problems)
 			v, sec, ok := l.scalar(path+"."+p[0].Value, p[1])
 			l.lacks(l.ip.missing[used:], sEnv+p[0].Value)
-			l.keepWritten("environment", p[1], sEnv+p[0].Value)
+			l.keepWritten(form, p[1], sEnv+p[0].Value)
 			if !ok {
 				continue
 			}
@@ -683,16 +689,24 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 			// A name that depends on a variable is answered as written: which variable it is
 			// is not known, nor then which of the app's are left out.
 			if l.review && len(l.ip.missing) > named {
+				// What is not plainly a name may hold anything, a password too.
+				if !plainName.MatchString(asWritten) {
+					open++
+					asWritten = openName
+					if open > 1 {
+						asWritten += " (" + strconv.Itoa(open) + ")"
+					}
+				}
 				l.openNames, l.written[asWritten] = true, true
 				l.lacks(l.ip.missing[named:], sEnv+asWritten)
-				l.keepWritten("environment", l.deref(c), sEnv+asWritten)
+				l.keepWritten(form, l.deref(c), sEnv+asWritten)
 				out = append(out, EnvVar{Name: asWritten})
 				l.forgive(used, found)
 				continue
 			}
 			l.lacks(lacking, sEnv+name)
 			if has {
-				l.keepWritten("environment", l.deref(c), sEnv+name)
+				l.keepWritten(form, l.deref(c), sEnv+name)
 			}
 			add(p, name, value, sec, has)
 			l.forgive(used, found)
@@ -709,6 +723,12 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 	}
 	return out
 }
+
+// plainName is a name that depends on a variable and can be shown as written; openName stands
+// for every other.
+var plainName = regexp.MustCompile(`^(?:[A-Za-z0-9_]|\$\{[A-Za-z_][A-Za-z0-9_]*\})+$`)
+
+const openName = "a name that depends on a variable"
 
 // writtenName is the part of a NAME=value entry, as written, that its name comes from: up to
 // the first "=" outside a ${}, or all of it.

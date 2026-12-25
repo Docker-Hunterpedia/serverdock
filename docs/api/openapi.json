@@ -4600,6 +4600,13 @@
                 "description": "what of a file is never compared, a sentence to show with the view",
                 "type": "string"
               },
+              "not_checked": {
+                "description": "places of the file that were not checked, as a variable is not there: a deploy may still refuse them",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "services": {
                 "description": "those that differ or could not be compared: the file's in its order, then the removed ones",
                 "items": {
@@ -19237,6 +19244,13 @@
               "never_compared": {
                 "description": "what of a file is never compared, a sentence to show with the view",
                 "type": "string"
+              },
+              "not_checked": {
+                "description": "places of the file that were not checked, as a variable is not there: a deploy may still refuse them",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "services": {
                 "description": "those that differ or could not be compared: the file's in its order, then the removed ones",
@@ -44601,6 +44615,13 @@
               "never_compared": {
                 "description": "what of a file is never compared, a sentence to show with the view",
                 "type": "string"
+              },
+              "not_checked": {
+                "description": "places of the file that were not checked, as a variable is not there: a deploy may still refuse them",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "services": {
                 "description": "those that differ or could not be compared: the file's in its order, then the removed ones",

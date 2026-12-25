@@ -6548,6 +6548,8 @@ export interface components {
             diff?: {
                 /** @description what of a file is never compared, a sentence to show with the view */
                 never_compared: string;
+                /** @description places of the file that were not checked, as a variable is not there: a deploy may still refuse them */
+                not_checked?: string[];
                 /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
                 services: {
                     /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
@@ -11150,6 +11152,8 @@ export interface components {
             diff?: {
                 /** @description what of a file is never compared, a sentence to show with the view */
                 never_compared: string;
+                /** @description places of the file that were not checked, as a variable is not there: a deploy may still refuse them */
+                not_checked?: string[];
                 /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
                 services: {
                     /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
@@ -19565,6 +19569,8 @@ export interface components {
             diff?: {
                 /** @description what of a file is never compared, a sentence to show with the view */
                 never_compared: string;
+                /** @description places of the file that were not checked, as a variable is not there: a deploy may still refuse them */
+                not_checked?: string[];
                 /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
                 services: {
                     /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */

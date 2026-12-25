@@ -22,6 +22,9 @@ import (
 type Stack struct {
 	Name     string
 	Services []Service // in deploy order: every service after the ones it depends on
+	// NotChecked are, of a file read for the view of its changes, the places a rule could not
+	// be held against.
+	NotChecked []string
 	// Notes are the keys that are accepted and do nothing, or not quite what they say.
 	Notes []Note
 	// Suggestions are published ports that ServerDock does not open by itself.
@@ -179,7 +182,7 @@ func loadStack(src Source, project string, vars []Var, files []EnvFile, review b
 		l.note("variables."+clip(name, 60), "no value was given: it is empty where the file uses it")
 	}
 	sort.SliceStable(l.notes, func(i, j int) bool { return l.notes[i].Path < l.notes[j].Path })
-	st.Notes = l.notes
+	st.Notes, st.NotChecked = l.notes, l.notChecked
 	st.Suggestions = suggest(st.Services, nil)
 	return st, nil
 }
@@ -190,15 +193,16 @@ func yamlErr(err error) string {
 }
 
 type loader struct {
-	review   bool
-	src      Source
-	ip       *interpolator
-	problems []Problem
-	notes    []Note
-	nodes    int
-	volumes  map[string]string // top-level volumes: the name in the file -> ServerDock's
-	volUser  map[string]string // volume -> the service that mounts it
-	anon     map[string]bool   // names given to volumes the file does not name
+	review     bool
+	src        Source
+	ip         *interpolator
+	problems   []Problem
+	notes      []Note
+	notChecked []string
+	nodes      int
+	volumes    map[string]string // top-level volumes: the name in the file -> ServerDock's
+	volUser    map[string]string // volume -> the service that mounts it
+	anon       map[string]bool   // names given to volumes the file does not name
 	// networks are the file's own, true without a setting; joined those each service names.
 	networks map[string]bool
 	joined   map[string][]string
@@ -222,6 +226,18 @@ func (l *loader) bad(path, format string, a ...any) {
 	if len(l.problems) < maxProblems {
 		l.problems = append(l.problems, Problem{Path: path, Reason: fmt.Sprintf(format, a...)})
 	}
+}
+
+// unchecked notes a rule that could not be held against a value: a variable went into it
+// that is not there.
+func (l *loader) unchecked(path string, used int) bool {
+	if !l.review || len(l.ip.missing) == used {
+		return false
+	}
+	if len(l.notChecked) < maxProblems {
+		l.notChecked = append(l.notChecked, place(path))
+	}
+	return true
 }
 
 func (l *loader) note(path, format string, a ...any) {
@@ -475,7 +491,11 @@ func (l *loader) topVolumes(n *yaml.Node) {
 			used, found = len(l.ip.missing), len(l.problems)
 			switch q[0].Value {
 			case "external":
-				if s, ok := l.plain(path+".external", q[1]); ok && s == "false" {
+				s, ok := l.plain(path+".external", q[1])
+				if l.unchecked(path+".external", used) {
+					continue
+				}
+				if ok && s == "false" {
 					l.note(path+".external", "not external is what a volume is without it")
 					continue
 				}
@@ -529,7 +549,11 @@ func (l *loader) topNetworks(n *yaml.Node) {
 				key := path + "." + q[0].Value
 				switch q[0].Value {
 				case "external":
-					if s, plain := l.plain(key, q[1]); plain && s == "false" {
+					s, plain := l.plain(key, q[1])
+					if l.unchecked(key, used) {
+						continue
+					}
+					if plain && s == "false" {
 						l.note(key, "not external is what a network is without it")
 						continue
 					}
