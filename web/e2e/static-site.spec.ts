@@ -60,6 +60,7 @@ test('a static site shows its files, not a container, and its settings change th
 	await expect(page.getByRole('button', { name: 'Redeploy', exact: true })).toBeVisible();
 	const tabs = page.getByRole('navigation', { name: 'Service sections' });
 	await expect(tabs.getByRole('link', { name: 'Logs' })).toHaveCount(0);
+	await expect(tabs.getByRole('link', { name: 'Terminal' })).toHaveCount(0);
 	await expect(tabs.getByRole('link', { name: 'Jobs' })).toBeVisible();
 	await sound(page, 'a published static site');
 

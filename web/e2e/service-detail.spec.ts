@@ -21,7 +21,7 @@ test.describe('Service detail: seeded history', () => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
 		const nav = page.getByRole('navigation', { name: 'Service sections' });
-		await expect(nav.getByRole('link')).toHaveText(['General', 'Deploys', 'Logs', 'Environment', 'Domains', 'Jobs', 'Protection', 'Requests', 'Builds', 'Settings']);
+		await expect(nav.getByRole('link')).toHaveText(['General', 'Deploys', 'Logs', 'Terminal', 'Environment', 'Domains', 'Jobs', 'Protection', 'Requests', 'Builds', 'Settings']);
 		const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
 		await expect(crumbs.getByRole('listitem')).toHaveText(['Services', 'shop', 'api']);
 		await expect(crumbs.locator('[aria-current="page"]')).toHaveText('api');
@@ -37,7 +37,7 @@ test.describe('Service detail: seeded history', () => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api', '/deploys');
 		const nav = page.getByRole('navigation', { name: 'Service sections' });
-		for (const name of ['General', 'Deploys', 'Logs', 'Environment', 'Domains', 'Jobs', 'Protection', 'Requests', 'Builds', 'Settings']) {
+		for (const name of ['General', 'Deploys', 'Logs', 'Terminal', 'Environment', 'Domains', 'Jobs', 'Protection', 'Requests', 'Builds', 'Settings']) {
 			const link = nav.getByRole('link', { name, exact: true });
 			// Focusing a tab brings it fully into the strip (WebKit on macOS does not tab to links, so focus() is used).
 			await link.focus();

@@ -114,6 +114,7 @@
 		['', 'General'],
 		['deploys', 'Deploys'],
 		['logs', 'Logs'],
+		['terminal', 'Terminal'],
 		['environment', 'Environment'],
 		['domains', 'Domains'],
 		['jobs', 'Jobs'],
@@ -124,7 +125,7 @@
 	];
 	// Settings holds nothing a member may use.
 	// A static site has no output to follow; only one built from an image can have commands around a deploy.
-	const sections = $derived(SECTIONS.filter(([key]) => (key !== 'settings' || isAdmin()) && !(svc?.static && (key === 'logs' || (key === 'jobs' && !svc.static.dir.startsWith('/'))))));
+	const sections = $derived(SECTIONS.filter(([key]) => ((key !== 'settings' && key !== 'terminal') || isAdmin()) && !(svc?.static && (key === 'logs' || key === 'terminal' || (key === 'jobs' && !svc.static.dir.startsWith('/'))))));
 	/** A member beside a folder of the server: only Redeploy and Restart (plan 0039). */
 	const folder = $derived(!isAdmin() && usesServerFolder(svc));
 	const section = $derived(page.route.id?.split('/(service)')[1]?.slice(1) ?? '');
