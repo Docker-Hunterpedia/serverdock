@@ -360,7 +360,7 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 				return out, s, err
 			}
 			switch {
-			case !again || d.Builds == nil || s.snap.Commit == "":
+			case !again || d.Builds == nil && own == 0 || s.snap.Commit == "": // a running move has been built
 				wayOut := "Deploy it once from a Git repository or a registry, then move it."
 				if s.to == "" {
 					wayOut = "Run `serverdock up` there as a new app."

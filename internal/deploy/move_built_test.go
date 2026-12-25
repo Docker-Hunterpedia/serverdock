@@ -423,3 +423,19 @@ func TestFailedBuiltMoveDeletesNoVolume(t *testing.T) {
 		t.Fatal(made, left, err)
 	}
 }
+
+// The job of a built move asks the refusals again without what only making the new app
+// needed: it is not refused for want of a builder.
+func TestBuiltMoveIsNotRefusedWhenItRuns(t *testing.T) {
+	m := newBuiltRig(t)
+	out, _ := m.move(t)
+	mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+	if err := m.runJob(out.Job); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, m.st, `UPDATE jobs SET state = 'succeeded' WHERE id = ?`, out.Job)
+	r := &Runner{cfg: RunnerConfig{DB: m.st}}
+	if err := r.moveRuns(context.Background(), openMove{id: out.Move}); err != nil {
+		t.Fatal(err)
+	}
+}
