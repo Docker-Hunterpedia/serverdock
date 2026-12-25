@@ -410,15 +410,19 @@ type planState struct {
 	listedAt string
 }
 
-// busySQL counts the service jobs that make image removal unsafe.
-const busySQL = `SELECT count(*) FROM jobs WHERE state IN ('queued', 'running') AND lock_key LIKE 'service:%'`
+// busySQL counts the service jobs that make image removal unsafe. A scheduled backup counts
+// only while it runs: with a schedule the next one is always queued, often for tomorrow, and
+// counting it would switch the clean-up off for good.
+const busySQL = `SELECT count(*) FROM jobs WHERE state IN ('queued', 'running') AND lock_key LIKE 'service:%'
+	AND NOT (state = 'queued' AND kind IN ('` + jobs.KindBackupScheduled + `', '` + jobs.KindVolumeBackupScheduled + `'))`
 
 // busyQuerier is *sql.DB or *sql.Tx.
 type busyQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// busyJobs is the one busy rule (plan 0019 R4): queued or running work of any service.
+// busyJobs is the one busy rule (plan 0019 R4): queued or running work of any service, except a
+// scheduled backup that waits for its time.
 func busyJobs(ctx context.Context, q busyQuerier) (int, error) {
 	var n int
 	err := q.QueryRowContext(ctx, busySQL).Scan(&n)
