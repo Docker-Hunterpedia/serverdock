@@ -110,10 +110,6 @@ func (p *Previews) beforeBuild(ctx context.Context, service int64, req *build.Re
 		}
 		req.Config = &step
 	}
-	if o.fork {
-		// B3 builds a fork on the server for forks; until then it is not built anywhere.
-		return errors.New("builds of forks are not available yet")
-	}
 	return nil
 }
 

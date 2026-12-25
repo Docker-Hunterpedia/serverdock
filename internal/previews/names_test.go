@@ -96,11 +96,14 @@ func TestPreviewBuildHook(t *testing.T) {
 	refused("an older commit", shaB, "another commit")
 	s.exec(`UPDATE git_sources SET pinned_ref = NULL WHERE service_id = ?`, web)
 	refused("no ref", shaA, "has none")
-	// A fork: the approved commit, no credential, no secret; and not built before B3.
+	// A fork: the approved commit, no credential, no secret; and built where the panel's side puts it (deploy.TestAForkIsBuiltOnItsServerOnly).
 	s.exec(`UPDATE git_sources SET pinned_ref = 'refs/pull/1/head' WHERE service_id = ?`, web)
 	s.exec(`UPDATE previews SET fork = 1, approved_sha = ?, approved_by = 1, approved_at = 'x', head_sha = ?`, shaA, shaB)
 	refused("the newest commit of a fork", shaB, "another commit")
-	req = refused("a fork", shaA, "not available yet")
+	req = request(shaA, "TICKED")
+	if err := h.BeforeBuild(context.Background(), web, req); err != nil {
+		t.Fatal(err)
+	}
 	if req.Token != "" || req.Username != "" || req.Preview == nil || !req.Preview.Fork || req.Preview.Ref != "refs/pull/1/head" {
 		t.Errorf("a fork's request: %+v", req.Preview)
 	}
