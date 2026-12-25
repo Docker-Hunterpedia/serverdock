@@ -174,6 +174,11 @@ func TestMoveToTheSwitch(t *testing.T) {
 	if err != nil || snap.Move != out.Move || snap.ImageRef != moveDigest || len(snap.Mounts) != 1 {
 		t.Fatal(err, raw)
 	}
+	// From the start until its job ends, the move's lock pauses the image clean-up of every
+	// server (busySQL): the image is pulled and not yet referenced on the target.
+	if n, err := busyJobs(ctx, m.st.R); err != nil || n != 1 {
+		t.Fatal("the clean-up does not wait for a move", n, err)
+	}
 	var filling, jobsOff int
 	if err := m.st.R.QueryRow(`SELECT (SELECT count(*) FROM spare_volumes WHERE service_id = ?1 AND state = 'filling'), (SELECT count(*) FROM cron_jobs WHERE service_id = ?1 AND enabled = 0)`, newID).Scan(&filling, &jobsOff); err != nil || filling != 1 || jobsOff != 1 {
 		t.Fatal(err, filling, jobsOff)
