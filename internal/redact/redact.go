@@ -64,6 +64,38 @@ func (r *Redactor) String(s string) string {
 	return out
 }
 
+// Lines is String for a text of several lines that are taken apart again: a value that
+// reaches over several lines leaves a placeholder on each, so the line breaks stay.
+func (r *Redactor) Lines(s string) string {
+	if r == nil || len(r.values) == 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for i := 0; i < len(s); {
+		v := ""
+		if r.first[s[i]] {
+			v = r.longest(s[i:])
+		}
+		if v == "" {
+			i++
+			continue
+		}
+		b.WriteString(s[last:i])
+		b.WriteString(Placeholder)
+		for range strings.Count(v, "\n") {
+			b.WriteString("\n" + Placeholder)
+		}
+		i += len(v)
+		last = i
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
 // scan redacts s from its start. It stops at the first position at or after limit
 // that is not inside a match, and returns the redacted text and how many bytes of
 // s it consumed. A match that begins before limit is replaced whole, even when it

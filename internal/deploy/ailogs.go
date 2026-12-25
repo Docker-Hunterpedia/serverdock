@@ -69,6 +69,13 @@ type AILogs struct {
 
 func (o *AILogs) note(format string, a ...any) { o.Notes = append(o.Notes, fmt.Sprintf(format, a...)) }
 
+// noteKeys says how many lines the key filter took; the number never depends on a search.
+func (o *AILogs) noteKeys(n int) {
+	if n > 0 {
+		o.note("%d lines were dropped because they looked like part of a key.", n)
+	}
+}
+
 // AISearch is one search_logs call. Zero times are "not asked for".
 type AISearch struct {
 	Project, App, Text string
@@ -233,7 +240,7 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, win agent.
 	past := win.Since != 0 || win.Until != 0
 	budget := aiReadBytes
 	var lines []aiLine
-	skipped := false
+	skipped, keyed := false, 0
 	for _, c := range containers {
 		if budget <= 0 || ctx.Err() != nil {
 			out.note("%s was not read: one call reads at most %d MiB in %d seconds.", c.label, aiReadBytes>>20, int(aiReadTime/time.Second))
@@ -288,8 +295,9 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, win agent.
 			out.Back = got.oldest
 		}
 		lines = append(lines, got.lines...)
-		skipped = skipped || got.skipped
+		skipped, keyed = skipped || got.skipped, keyed+got.keyed
 	}
+	out.noteKeys(keyed)
 	if skipped {
 		out.note("The first line read of each container is left out: it can be the second half of a longer one.")
 	}
@@ -303,6 +311,7 @@ type aiGot struct {
 	oldest                 time.Time
 	complete, full, failed bool
 	skipped                bool // the first line was left out
+	keyed                  int  // lines dropped as part of a key
 }
 
 // aiRead reads one container's stream, at most *budget bytes of it. A last line without its
@@ -361,7 +370,7 @@ func aiRead(r io.Reader, where string, stamped bool, budget *int) (got aiGot) {
 		pem.feed(aiLine{at: at, where: where, text: cleanRaw(line)})
 	}
 	*budget = int(lim.N)
-	got.lines = pem.kept
+	got.lines, got.keyed = pem.kept, pem.dropped
 	return got
 }
 
@@ -394,37 +403,99 @@ func dockerStamp(s string) (time.Time, bool) {
 // stand inside a secret.
 func cleanRaw(s string) string { return agent.CleanLogText(bundle.StripANSI(s), wideCap(len(s))) }
 
-// pemFilter drops PEM blocks, also unfinished ones, and lines of long base64.
+// pemFilter drops PEM blocks, also unfinished ones, and lines that look like key text.
 type pemFilter struct {
-	inside bool
-	kept   []aiLine
+	inside  bool
+	other   int // lines inside a block that cannot be key text
+	dropped int // lines dropped as part of a key
+	kept    []aiLine
 }
+
+// A block that is not followed by key text ends: one line with "-----BEGIN", which anyone
+// who can reach the app may write into its log, must not hide all that follows.
+const pemOtherLines = 8
 
 func (f *pemFilter) feed(l aiLine) {
 	begin := strings.LastIndex(l.text, "-----BEGIN ")
 	end := strings.LastIndex(l.text, "-----END ")
 	switch {
 	case begin >= 0:
-		f.inside = end < begin
+		f.inside, f.other = end < begin, 0
+		f.dropped++
+		return
 	case end >= 0:
 		if !f.inside {
 			// The start of the block was before the read: the short last line of its body
 			// stands above.
 			for len(f.kept) > 0 && base64Line(f.kept[len(f.kept)-1].text, 1) {
 				f.kept = f.kept[:len(f.kept)-1]
+				f.dropped++
 			}
 		}
 		f.inside = false
-	case !f.inside && !base64Line(l.text, 40):
-		f.kept = append(f.kept, l)
+		f.dropped++
+		return
 	}
+	if f.inside {
+		if keyText(l.text) {
+			f.other = 0
+		} else if f.other++; f.other >= pemOtherLines {
+			f.inside = false
+		}
+	}
+	if f.inside || looksLikeKey(l.text) {
+		f.dropped++
+		return
+	}
+	f.kept = append(f.kept, l)
 }
 
 // long is told of a dropped line, which can open or close a block.
 func (f *pemFilter) long(s string) {
 	if begin, end := strings.LastIndex(s, "-----BEGIN "), strings.LastIndex(s, "-----END "); begin >= 0 || end >= 0 {
-		f.inside = end < begin
+		f.inside, f.other = end < begin, 0
 	}
+}
+
+// lastField is the last word of a line: what follows a logger's prefix.
+func lastField(s string) string {
+	s = strings.TrimSpace(s)
+	return s[strings.LastIndexAny(s, " \t")+1:]
+}
+
+// keyText says whether a line inside a block can be a line of its body.
+func keyText(s string) bool {
+	w := lastField(s)
+	return len(w) >= 16 && (base64Line(w, 16) || mixed(w))
+}
+
+// looksLikeKey drops a line of long base64, also in the URL alphabet, and a line that ends in
+// a long run of it behind a prefix.
+func looksLikeKey(s string) bool {
+	if base64Line(s, 40) {
+		return true
+	}
+	w := lastField(s)
+	return mixed(w) && (len(w) >= 60 || (len(w) >= 40 && w == strings.TrimSpace(s)))
+}
+
+// mixed says whether w is of one of the base64 alphabets and has upper case, lower case and
+// digits, as key text has and a name or a path seldom does.
+func mixed(w string) bool {
+	var upper, lower, digit bool
+	for i := 0; i < len(w); i++ {
+		switch c := w[i]; {
+		case c >= 'A' && c <= 'Z':
+			upper = true
+		case c >= 'a' && c <= 'z':
+			lower = true
+		case c >= '0' && c <= '9':
+			digit = true
+		case c != '+' && c != '/' && c != '=' && c != '-' && c != '_':
+			return false
+		}
+	}
+	return upper && lower && digit
 }
 
 func base64Line(s string, min int) bool {
@@ -514,18 +585,21 @@ func isAlnumByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
 }
 
-// aiClean removes from a line what does not leave the server: the project's secrets, then
-// the common forms, then e-mail and IP addresses. It does not cut.
-func aiClean(line string, rd *redact.Redactor) string {
-	s := aiPatterns().Text(rd.String(line))
+// aiClean removes from a text what does not leave the server: the project's secrets, then
+// the common forms, then e-mail and IP addresses. It does not cut. A text of several lines
+// keeps its line breaks.
+func aiClean(text string, rd *redact.Redactor) string {
+	s := aiPatterns().Text(rd.Lines(text))
 	if strings.Contains(s, "@") || strings.Contains(s, "%40") {
 		s = aiEmail().ReplaceAllString(s, "[email]")
 	}
 	return hideAddresses(s)
 }
 
-// aiCleanAll cleans every line, before anything is searched or cut. It stops at a deadline,
-// which does not depend on the search text: then no line may be given.
+// aiCleanAll cleans every line, before anything is searched or cut. The lines of one
+// container are cleaned as one text, so that a secret or a form over two or more of them is
+// found. It stops at a deadline, which does not depend on the search text: then no line may
+// be given.
 func (l *LiveLogs) aiCleanAll(ctx context.Context, lines []aiLine, rd *redact.Redactor) bool {
 	limit := l.aiCleanFor
 	if limit == 0 {
@@ -533,11 +607,24 @@ func (l *LiveLogs) aiCleanAll(ctx context.Context, lines []aiLine, rd *redact.Re
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	for i := range lines {
+	for from, to := 0, 0; from < len(lines); from = to {
 		if ctx.Err() != nil {
 			return false
 		}
-		lines[i].text = aiClean(lines[i].text, rd)
+		var text []string
+		for to = from; to < len(lines) && lines[to].where == lines[from].where; to++ {
+			text = append(text, lines[to].text)
+		}
+		cleaned := strings.Split(aiClean(strings.Join(text, "\n"), rd), "\n")
+		for i := range text {
+			// A removal that took a line break with it leaves no way to say which line is
+			// which: none of them is given.
+			if len(cleaned) != len(text) {
+				lines[from+i].text = redact.Placeholder
+				continue
+			}
+			lines[from+i].text = cleaned[i]
+		}
 	}
 	return ctx.Err() == nil
 }
@@ -546,11 +633,11 @@ func (l *LiveLogs) aiCleanAll(ctx context.Context, lines []aiLine, rd *redact.Re
 // newest of them that fit, oldest first. A line that holds text only inside what was removed
 // is left out without a word.
 func (l *LiveLogs) aiGive(ctx context.Context, lines []aiLine, rd *redact.Redactor, text string, out *AILogs) []string {
-	slices.SortStableFunc(lines, func(a, b aiLine) int { return a.at.Compare(b.at) })
-	if !l.aiCleanAll(ctx, lines, rd) {
+	if !l.aiCleanAll(ctx, lines, rd) { // before the sort: the containers' lines still stand together
 		out.note(aiTooSlow)
 		return nil
 	}
+	slices.SortStableFunc(lines, func(a, b aiLine) int { return a.at.Compare(b.at) })
 	drop := unplaced()
 	var given []string
 	size := 0
@@ -634,6 +721,7 @@ func (l *LiveLogs) AIDeployLog(ctx context.Context, project, app string, number 
 	if long > 0 {
 		out.note("%d lines over 64 KiB were dropped.", long)
 	}
+	out.noteKeys(pem.dropped)
 	out.Lines = l.aiGive(ctx, pem.kept, rd, "", &out)
 	return out, nil
 }

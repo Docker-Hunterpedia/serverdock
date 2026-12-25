@@ -383,3 +383,56 @@ func TestNoLinesWhenCleaningTakesTooLong(t *testing.T) {
 		}
 	}
 }
+
+// A form or a secret over several lines is found, and the line breaks stay.
+func TestAICleansAContainersLinesTogether(t *testing.T) {
+	l := &LiveLogs{}
+	rd, ok := redact.ForOutside([]string{"correct\nhorse\nbattery"}, nil)
+	if !ok {
+		t.Fatal("refused")
+	}
+	var out AILogs
+	var lines []aiLine
+	for i, s := range []string{"DB_PASSWORD:", "  Unkn0wnSecretValue", `"name": "API_TOKEN",`, `"value": "Zz9secretvalue"`, "say correct", "horse", "battery now", "end"} {
+		lines = append(lines, aiLine{where: "web", at: time.Unix(int64(i), 0), text: s})
+	}
+	got := strings.Join(l.aiGive(t.Context(), lines, rd, "", &out), "\n")
+	for _, leak := range []string{"Unkn0wnSecretValue", "Zz9secretvalue", "correct", "horse", "battery"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("%q: %s", leak, got)
+		}
+	}
+	if strings.Count(got, "\n") != 7 || !strings.HasSuffix(got, "end") {
+		t.Errorf("%s", got)
+	}
+}
+
+// One line that only looks like the start of a key hides a few lines, which are counted,
+// and not all that follows. Key text behind a prefix and in the URL alphabet is dropped.
+func TestAIKeyFilter(t *testing.T) {
+	var f pemFilter
+	feed := func(s string) { f.feed(aiLine{text: s}) }
+	feed("GET /?q=-----BEGIN x")
+	for i := range 12 {
+		feed(fmt.Sprintf("request %d served in 3ms", i))
+	}
+	if len(f.kept) != 12-pemOtherLines+1 || f.dropped != pemOtherLines {
+		t.Fatalf("kept %d, dropped %d", len(f.kept), f.dropped)
+	}
+	const body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj"
+	f = pemFilter{}
+	for _, s := range []string{"I " + body, "2026 app: " + strings.ReplaceAll(body, "9", "_"), strings.ReplaceAll(body[:44], "B", "-")} {
+		feed(s)
+	}
+	if len(f.kept) != 0 || f.dropped != 3 {
+		t.Errorf("kept %v", f.kept)
+	}
+	f = pemFilter{}
+	normal := []string{"GET /api/v1/projects/42/services/web/deploys?limit=20 200 3ms", "commit 9f2c4e1a7b3d5f6e8a0c2b4d6f8e0a1c3b5d7f9e", "id 0b4e7a0e-5f1c-4b8e-9d3a-2f6c1e8b7a90 done", "com.example.billing.service.impl.InvoiceServiceImpl started"}
+	for _, s := range normal {
+		feed(s)
+	}
+	if len(f.kept) != len(normal) || f.dropped != 0 {
+		t.Errorf("a normal log: kept %d, dropped %d", len(f.kept), f.dropped)
+	}
+}

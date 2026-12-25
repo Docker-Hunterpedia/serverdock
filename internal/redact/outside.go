@@ -43,6 +43,11 @@ var (
 // and encodings. It is false when they would be more than one call may hold.
 func ForOutside(values, files []string) (*Redactor, bool) {
 	all := slices.Clone(values)
+	for _, v := range values {
+		if strings.Contains(v, "\r\n") { // lines of output end without the "\r"
+			all = append(all, strings.ReplaceAll(v, "\r\n", "\n"))
+		}
+	}
 	for _, f := range files {
 		all = append(all, FileLines(f)...)
 	}
