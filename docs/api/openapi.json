@@ -21514,7 +21514,7 @@
             ]
           },
           "server": {
-            "description": "the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. Only image services can run on another server",
+            "description": "the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. A static site and a public port are for this server only; an image built here is sent to that server, whose agent has to be new enough",
             "type": "string"
           },
           "static": {

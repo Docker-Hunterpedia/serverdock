@@ -11765,7 +11765,7 @@ export interface components {
             project: string;
             /** @description needs a container port; exposes the app on this host port over plain HTTP */
             public_port?: number | null;
-            /** @description the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. Only image services can run on another server */
+            /** @description the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. A static site and a public port are for this server only; an image built here is sent to that server, whose agent has to be new enough */
             server?: string;
             /** @description makes a static site: the deploy publishes files that ServerDock's own proxy serves, with no container. dir is a folder of the image (absolute), or, for a git source without a Dockerfile, a folder of the repository (relative). Chosen at creation; a service cannot become or stop being one */
             static?: {

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -171,14 +173,14 @@ func roomyDisk(string) (free, total uint64, err error) { return 100 << 30, 200 <
 type sendTarget struct {
 	d      *sendDaemon
 	s      *hub.Session
-	leased int // leases taken and not released
+	leased atomic.Int32 // leases taken and not released
 	took   []string
 }
 
 func (s *sendTarget) For(_ context.Context, srv Server, caps ...string) (*Lease, error) {
-	s.leased++
+	s.leased.Add(1)
 	s.took = append(s.took, srv.Name+" "+strings.Join(caps, ","))
-	return &Lease{Ops: agentops.NewClient(s.s), release: func() { s.leased-- }}, nil
+	return &Lease{Ops: agentops.NewClient(s.s), release: func() { s.leased.Add(-1) }}, nil
 }
 
 func newSendTarget(t *testing.T, root string, set ...func(map[string]agent.Handler)) *sendTarget {
@@ -349,8 +351,8 @@ func TestHostileBuilderLeavesNothing(t *testing.T) {
 					t.Fatalf("err %v, the target holds %v", err, d.named())
 				}
 				t.Log(err)
-				if lt != nil && lt.leased != 0 {
-					t.Fatalf("%d leases are still held", lt.leased)
+				if lt != nil && lt.leased.Load() != 0 {
+					t.Fatalf("%d leases are still held", lt.leased.Load())
 				}
 			})
 		}
@@ -436,8 +438,8 @@ func TestBuiltRemovalAndDailyClean(t *testing.T) {
 	b.e.CleanBuiltImages(ctx)
 	// b1 is queued to be deployed, b3 is being built, b4 is newer than it.
 	want := []string{names[1], names[3], names[4]}
-	if got := lt.d.named(); !slices.Equal(got, want) || lt.leased != 0 {
-		t.Fatalf("%v, want %v (leases %d)", got, want, lt.leased)
+	if got := lt.d.named(); !slices.Equal(got, want) || lt.leased.Load() != 0 {
+		t.Fatalf("%v, want %v (leases %d)", got, want, lt.leased.Load())
 	}
 	// Once nothing names b1 and nothing builds, only the newest name's rules are left.
 	mustExec(t, b.st, `DELETE FROM deploys`)
@@ -448,10 +450,6 @@ func TestBuiltRemovalAndDailyClean(t *testing.T) {
 	r.removeOldBuilt(ctx, svc)
 	if got := lt.d.named(); len(got) != 0 {
 		t.Fatalf("%v", got)
-	}
-	// A service that is deleted loses every build's image.
-	if n := r.allBuiltBelow(ctx, svc); n != 5 {
-		t.Fatalf("below %d", n)
 	}
 }
 
@@ -491,8 +489,8 @@ func TestRunOnABuilder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a := <-got; a.TimeoutS != set.TimeoutS || lt.leased != 0 || !slices.Equal(lt.took, []string{"maker " + agent.CapBuild}) {
-		t.Fatalf("timeout %d, leases %v %d", a.TimeoutS, lt.took, lt.leased)
+	if a := <-got; a.TimeoutS != set.TimeoutS || lt.leased.Load() != 0 || !slices.Equal(lt.took, []string{"maker " + agent.CapBuild}) {
+		t.Fatalf("timeout %d, leases %v %d", a.TimeoutS, lt.took, lt.leased.Load())
 	}
 	req.Source, req.Repo, req.Ref, req.Commit = noSource{}, build.Repo{}, "", ""
 	if _, err := b.e.runOn(ctx, RemoteServer("maker"), req, log, func(string) {}); err != nil {
@@ -595,8 +593,8 @@ func TestSendingEndsWithAQuietBuilder(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			_, err := quiet(t).RunBuild(ctx, sendRequest(e.sendSink(RemoteServer("box"), sendRef, log)), log, nil)
-			if err == nil || !strings.Contains(err.Error(), c.want) || ctx.Err() != nil || lt.leased != 0 {
-				t.Fatalf("%v (leases %d, %v)", err, lt.leased, ctx.Err())
+			if err == nil || !strings.Contains(err.Error(), c.want) || ctx.Err() != nil || lt.leased.Load() != 0 {
+				t.Fatalf("%v (leases %d, %v)", err, lt.leased.Load(), ctx.Err())
 			}
 		})
 	}
@@ -638,5 +636,134 @@ func TestUploadForAnotherServerAndItsJobLimit(t *testing.T) {
 	set.TimeoutS = 7200
 	if buildJobTimeout(set, true) > jobs.MaxBuildTimeoutS {
 		t.Fatal("over the queue's bound")
+	}
+}
+
+// What the relay promises while it runs and after: the lease is held for the sending, another
+// image than the one sent is not believed, and a load that may still be going on keeps the
+// next one away.
+func TestSendingKeepsItsPromises(t *testing.T) {
+	ctx := context.Background()
+	box := RemoteServer("box")
+	archive := sendArchive(sendRef, sendRef, "", layerTar(10))
+	var lt *sendTarget
+	var inside atomic.Int32
+	// after runs the real image_in and then answers with what change makes of it.
+	after := func(change func(v any, err error) (any, error)) func(map[string]agent.Handler) {
+		return func(ops map[string]agent.Handler) {
+			real := ops[agent.OpImageIn]
+			ops[agent.OpImageIn] = func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+				inside.Store(lt.leased.Load())
+				return change(real(ctx, raw, out))
+			}
+		}
+	}
+	send := func(change func(v any, err error) (any, error)) (*BuildEngine, error) {
+		lt = newSendTarget(t, t.TempDir(), after(change))
+		e := &BuildEngine{Servers: lt}
+		_, err := e.sendSink(box, sendRef, build.NewLogBuffer(nil))(ctx, bytes.NewReader(archive))
+		return e, err
+	}
+	if _, err := send(func(v any, err error) (any, error) { return v, err }); err != nil || inside.Load() != 1 {
+		t.Fatalf("%v, leases inside image_in %d", err, inside.Load())
+	}
+	_, err := send(func(any, error) (any, error) {
+		return agentops.ImageInResult{ID: "sha256:" + strings.Repeat("f", 64)}, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "another image") {
+		t.Fatalf("another id: %v", err)
+	}
+	for _, code := range []string{agent.CodeCancelled, agent.CodeTimeout, agent.CodeDiskFull} {
+		e, err := send(func(any, error) (any, error) { return nil, &agent.OpError{Code: code, Msg: "stopped late"} })
+		if err == nil {
+			t.Fatal(code)
+		}
+		if err := e.checkTarget(ctx, box); err == nil || !strings.Contains(err.Error(), "still be unpacking") {
+			t.Errorf("after %s: %v", code, err)
+		}
+	}
+}
+
+// A deleted app's images are asked for until the server has answered well and a late load can
+// no longer give a name; a server that was busy loses nothing from the list.
+func TestDeletedAppsImagesGo(t *testing.T) {
+	ctx := context.Background()
+	b := newBuildRig(t)
+	b.createGit("web", m{"deploy": true})
+	var svc int64
+	if err := b.st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&svc); err != nil {
+		t.Fatal(err)
+	}
+	onServer(t, b, "box")
+	var busy atomic.Bool
+	lt := newSendTarget(t, t.TempDir(), func(ops map[string]agent.Handler) {
+		real := ops[agent.OpBuiltImagesRemove]
+		ops[agent.OpBuiltImagesRemove] = func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+			if busy.Load() {
+				return nil, &agent.OpError{Code: agent.CodeConflict, Msg: "busy"}
+			}
+			return real(ctx, raw, out)
+		}
+	})
+	now := time.Now()
+	b.e.Servers, b.e.Now = lt, func() time.Time { return now }
+	name := fmt.Sprintf("serverdock.invalid/s%d:b1", svc)
+	if _, err := b.e.sendSink(RemoteServer("box"), name, build.NewLogBuffer(nil))(ctx, bytes.NewReader(sendArchive(name, name, "", layerTar(10)))); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		if err := noteBuiltGone(ctx, tx, svc, now); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM builds WHERE service_id = ?`, svc)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows := func() int {
+		g, err := goneBuilt(ctx, b.st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(g)
+	}
+	busy.Store(true)
+	now = now.Add(3 * time.Hour)
+	b.e.CleanBuiltImages(ctx)
+	if rows() != 1 || len(lt.d.named()) != 1 {
+		t.Fatalf("busy: %d rows, %v", rows(), lt.d.named())
+	}
+	busy.Store(false)
+	now = now.Add(-3 * time.Hour)
+	b.e.CleanBuiltImages(ctx)
+	if rows() != 1 || len(lt.d.named()) != 0 {
+		t.Fatalf("within the late window: %d rows, %v", rows(), lt.d.named())
+	}
+	now = now.Add(3 * time.Hour)
+	b.e.CleanBuiltImages(ctx)
+	if rows() != 0 {
+		t.Fatal("the row stays after a good answer and the window")
+	}
+}
+
+// The job of a build or an upload whose image goes elsewhere has the transfer's time, and an
+// app for sent folders on another server can be sent to.
+func TestJobLimitsAndUploadToAnotherServer(t *testing.T) {
+	b := newBuildRig(t)
+	limit := func(name string) int {
+		var s int
+		if err := b.st.R.QueryRow(`SELECT j.timeout_s FROM jobs j JOIN builds b ON b.job_id = j.id JOIN services s ON s.id = b.service_id WHERE s.name = ?`, name).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	b.createGit("here", m{"deploy": true})
+	b.createGit("there", nil)
+	onServer(t, b, "box")
+	b.e.svc.Gate = gateFunc(func() error { return nil })
+	must[BuildStartOut](b.svcRig, "builds.start", m{"service": "p/there"})
+	set := build.Defaults()
+	if got := limit("there") - limit("here"); got != int(build.LoadMaxTime/time.Second) || limit("here") != buildJobTimeout(set, false) {
+		t.Fatalf("%d %d", limit("here"), limit("there"))
 	}
 }

@@ -33,8 +33,9 @@ import (
 type Deps struct {
 	// DiskFree reads the free space and size of the disks image_in fills (nil: the real one).
 	// Tests set it, so that they do not depend on how full the machine's disk is.
-	DiskFree build.DiskFree
-	Docker   *dockerapi.Client
+	DiskFree  build.DiskFree
+	imageWait time.Duration // tests
+	Docker    *dockerapi.Client
 	// Instance is this install's id (lowercase hex). The agent sets
 	// serverdock.instance to it itself and derives the app network's name from
 	// it; the caller never names either.
@@ -197,7 +198,8 @@ type handlers struct {
 	// built is what image_in loaded (a remote agent's); imageLock is held by image_in and
 	// built_images_remove, one at a time.
 	built     *builtSet
-	imageLock sync.Mutex
+	imageLock chan struct{}
+	imageWait time.Duration // how long image_in waits for it
 	// building holds the one build_run that runs.
 	building chan struct{}
 
@@ -252,7 +254,10 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	if d.ProxyStore != nil && d.ProxyState == nil {
 		d.ProxyState = d.ProxyStore.Status
 	}
-	h := &handlers{Deps: d, building: make(chan struct{}, 1), network: NetworkName(d.Instance), labels: []string{LabelInstance + "=" + d.Instance}}
+	if d.imageWait <= 0 {
+		d.imageWait = buildBusy
+	}
+	h := &handlers{Deps: d, building: make(chan struct{}, 1), imageLock: make(chan struct{}, 1), imageWait: d.imageWait, network: NetworkName(d.Instance), labels: []string{LabelInstance + "=" + d.Instance}}
 	if d.Remote {
 		h.acmeExtra = extraACMEDirectory(d.Log)
 		h.pulled = loadPulled(d.PulledFile)

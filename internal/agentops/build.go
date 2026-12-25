@@ -135,7 +135,9 @@ func (h *handlers) buildRun(ctx context.Context, raw json.RawMessage, out *agent
 			}
 		}
 	}()
-	defer func() { close(done); <-stopped }()
+	// The heartbeat ends before the end frame: one written after it would spoil the result.
+	quiet := sync.OnceFunc(func() { close(done); <-stopped })
+	defer quiet()
 
 	log := build.NewLogBuffer(req.Secrets())
 	log.Tap = func(line string) { _ = frames.send(frameLog, []byte(line)) }
@@ -156,6 +158,7 @@ func (h *handlers) buildRun(ctx context.Context, raw json.RawMessage, out *agent
 		_, err = h.Builder.Run(ctx, req, log, func(stage string) { _ = frames.send(frameStage, []byte(stage)) })
 	}
 	log.Flush()
+	quiet()
 	if err != nil {
 		f := buildFailure{Code: build.CodeBuild, Msg: log.Redact(agent.CleanText(err.Error(), 480))}
 		var bf *build.Failure

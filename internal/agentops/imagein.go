@@ -55,10 +55,17 @@ func (h *handlers) imageIn(ctx context.Context, raw json.RawMessage, out *agent.
 	if err := a.Check(); err != nil {
 		return nil, opErr(agent.CodeInvalid, "%v", err)
 	}
-	if !h.imageLock.TryLock() {
+	// A clean-up after a deploy holds the lock for a moment: a finished build waits for it.
+	wait := time.NewTimer(h.imageWait)
+	defer wait.Stop()
+	select {
+	case h.imageLock <- struct{}{}:
+		defer func() { <-h.imageLock }()
+	case <-wait.C:
 		return nil, opErr(agent.CodeConflict, msgImageBusy)
+	case <-ctx.Done():
+		return nil, opErr(agent.CodeCancelled, "cancelled")
 	}
-	defer h.imageLock.Unlock()
 	old, listed := h.built.get(a.Ref)
 	switch info, err := h.Docker.ImageInspect(ctx, a.Ref); {
 	case errors.Is(err, dockerapi.ErrNotFound):
@@ -177,10 +184,12 @@ func (h *handlers) builtImagesRemove(ctx context.Context, raw json.RawMessage, _
 	if err := a.Check(); err != nil {
 		return nil, opErr(agent.CodeInvalid, "%v", err)
 	}
-	if !h.imageLock.TryLock() {
+	select {
+	case h.imageLock <- struct{}{}:
+		defer func() { <-h.imageLock }()
+	default: // a clean-up runs again later
 		return nil, opErr(agent.CodeConflict, msgImageBusy)
 	}
-	defer h.imageLock.Unlock()
 	containers, err := h.Docker.ContainerList(ctx, dockerapi.ListOptions{All: true})
 	if err != nil {
 		return nil, h.fail(ctx, agent.OpBuiltImagesRemove, err)

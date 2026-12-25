@@ -1,6 +1,8 @@
 package agentops
 
 import (
+	"time"
+
 	"net/netip"
 	"path/filepath"
 	"testing"
@@ -38,3 +40,6 @@ func BuiltNames(pulledFile string) map[string]string {
 
 // MaxBuilt is the bound of that list.
 const MaxBuilt = maxBuilt
+
+// SetImageWait sets how long image_in waits for the image lock.
+func SetImageWait(d *Deps, w time.Duration) { d.imageWait = w }

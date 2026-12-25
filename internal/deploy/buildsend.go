@@ -189,7 +189,7 @@ func (e *BuildEngine) sendSink(srv Server, tag string, log *build.LogBuffer) bui
 		case err != nil:
 			var oe *agent.OpError
 			if whole && (ctx.Err() != nil || errors.Is(err, ErrServerDisconnected) ||
-				errors.As(err, &oe) && (oe.Code == agent.CodeTimeout || oe.Code == agent.CodeCancelled)) {
+				errors.As(err, &oe) && (oe.Code == agent.CodeTimeout || oe.Code == agent.CodeCancelled || oe.Code == agent.CodeDiskFull)) {
 				e.setLate(srv)
 			}
 			if build.Refused(err) {

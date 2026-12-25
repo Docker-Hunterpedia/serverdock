@@ -3,10 +3,12 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -86,13 +88,72 @@ func builtRemoval(ctx context.Context, db *store.Store, service int64) (a agento
 	return agentops.BuiltImagesRemoveArgs{Service: service, Below: below.Int64, Keep: slices.Sorted(maps.Keys(keep))}, true, nil
 }
 
-// allBuiltBelow is the bound that takes every build of a service that is being deleted.
-func (r *Runner) allBuiltBelow(ctx context.Context, service int64) int64 {
-	var below int64
-	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT COALESCE(MAX(number) + 1, 0) FROM builds WHERE service_id = ?`, service).Scan(&below); err != nil {
-		return 0
+// A deleted app's images are on another server, which may be busy or away. What is to go is
+// written down in the transaction that deletes the app (a meta row), and stays until that
+// server answered well after the time a late load may still give a name has passed.
+const builtGonePrefix = "built_gone:"
+
+type builtGone struct {
+	Server string `json:"server"`
+	Below  int64  `json:"below"` // one past the app's newest build
+	At     int64  `json:"at"`    // Unix seconds of the delete
+}
+
+// noteBuiltGone records, for an app on another server that was ever built, what its delete
+// leaves there.
+func noteBuiltGone(ctx context.Context, tx *sql.Tx, service int64, now time.Time) error {
+	var server sql.NullString
+	var below sql.NullInt64
+	err := tx.QueryRowContext(ctx, `SELECT p.server_name, (SELECT MAX(number) + 1 FROM builds WHERE service_id = s.id)
+		FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, service).Scan(&server, &below)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (server.String == "" || !below.Valid) {
+		return nil
 	}
-	return below
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(builtGone{Server: server.String, Below: below.Int64, At: now.Unix()})
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		builtGonePrefix+strconv.FormatInt(service, 10), string(raw))
+	return err
+}
+
+// goneBuilt reads what deleted apps left on other servers.
+func goneBuilt(ctx context.Context, db *store.Store) (map[int64]builtGone, error) {
+	rows, err := db.R.QueryContext(ctx, `SELECT key, value FROM meta WHERE substr(key, 1, ?) = ?`, len(builtGonePrefix), builtGonePrefix)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[int64]builtGone{}
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			return nil, err
+		}
+		id, err := strconv.ParseInt(key[len(builtGonePrefix):], 10, 64)
+		var g builtGone
+		if err == nil && json.Unmarshal([]byte(value), &g) == nil && id > 0 && g.Below > 0 {
+			out[id] = g
+		}
+	}
+	return out, rows.Err()
+}
+
+// removeGoneBuilt asks at once for what the delete of service left; the row stays for the
+// daily job, which also catches a load that ends late.
+func (r *Runner) removeGoneBuilt(ctx context.Context, service int64) {
+	gone, err := goneBuilt(context.WithoutCancel(ctx), r.cfg.DB)
+	if err != nil {
+		r.cfg.Log.Warn("what a deleted app left could not be read; the daily job removes it", "service", service, "err", agent.CleanText(err.Error(), 200))
+		return
+	}
+	if g, ok := gone[service]; ok {
+		r.removeBuilt(ctx, agentops.BuiltImagesRemoveArgs{Service: service, Below: g.Below})
+	}
 }
 
 // removeOldBuilt takes, after a deploy on an enrolled server, the images of the service that
@@ -144,12 +205,21 @@ func (e *BuildEngine) CleanBuiltImages(ctx context.Context) {
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		e.Log.Warn("the built apps on other servers could not all be read", "err", agent.CleanText(err.Error(), 200))
 	}
+	gone, err := goneBuilt(ctx, e.DB)
+	if err != nil {
+		e.Log.Warn("what deleted apps left on other servers could not be read", "err", agent.CleanText(err.Error(), 200))
+	}
+	for _, g := range gone {
+		if _, ok := services[g.Server]; !ok {
+			services[g.Server] = nil
+		}
+	}
 	for _, server := range slices.Sorted(maps.Keys(services)) {
-		e.cleanServer(ctx, RemoteServer(server), services[server])
+		e.cleanServer(ctx, RemoteServer(server), services[server], gone)
 	}
 }
 
-func (e *BuildEngine) cleanServer(ctx context.Context, srv Server, services []int64) {
+func (e *BuildEngine) cleanServer(ctx context.Context, srv Server, services []int64, gone map[int64]builtGone) {
 	ctx, cancel := context.WithTimeout(ctx, removeBound)
 	defer cancel()
 	lease, err := e.Servers.For(ctx, srv, agent.CapImage)
@@ -157,13 +227,36 @@ func (e *BuildEngine) cleanServer(ctx context.Context, srv Server, services []in
 		return // away, busy or too old: tomorrow
 	}
 	defer lease.Release()
+	failed := func(service int64, err error) {
+		e.Log.Warn("old built images were not removed", "server", srv.Name, "service", service, "err", agent.CleanText(err.Error(), 200))
+	}
 	for _, service := range services {
 		a, ok, err := builtRemoval(ctx, e.DB, service)
 		if err == nil && ok {
 			_, err = lease.Ops.BuiltImagesRemove(ctx, a)
 		}
 		if err != nil {
-			e.Log.Warn("old built images were not removed", "server", srv.Name, "service", service, "err", agent.CleanText(err.Error(), 200))
+			failed(service, err)
+		}
+	}
+	for _, service := range slices.Sorted(maps.Keys(gone)) {
+		g := gone[service]
+		if !strings.EqualFold(g.Server, srv.Name) {
+			continue
+		}
+		if _, err := lease.Ops.BuiltImagesRemove(ctx, agentops.BuiltImagesRemoveArgs{Service: service, Below: g.Below}); err != nil {
+			failed(service, err)
+			continue
+		}
+		if e.now().Sub(time.Unix(g.At, 0)) < 2*build.LoadMaxTime {
+			continue // a load that was running may still give its name
+		}
+		err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, builtGonePrefix+strconv.FormatInt(service, 10))
+			return err
+		})
+		if err != nil {
+			failed(service, err)
 		}
 	}
 }

@@ -370,7 +370,7 @@ func TestImageInIsAloneOnTheServer(t *testing.T) {
 	const ref = "serverdock.invalid/s7:b3"
 	archive, _ := builtArchive(ref, "")
 	f := &imageDocker{hold: make(chan struct{}), holding: make(chan struct{}, 1)}
-	r := newImageRig(t, f, "")
+	r := newImageRig(t, f, "", func(d *agentops.Deps) { agentops.SetImageWait(d, 100*time.Millisecond) })
 	first := make(chan error, 1)
 	go func() {
 		_, err := r.send(ref, archive)
@@ -509,5 +509,34 @@ func TestImageInFailsWhenTheIDCannotBeSaved(t *testing.T) {
 	close(f.hold)
 	if err := <-sent; code(err) != agent.CodeUnavailable {
 		t.Fatalf("%v", err)
+	}
+}
+
+// An image that arrives while another is being loaded or a clean-up runs waits its turn.
+func TestImageInWaitsForTheImageLock(t *testing.T) {
+	const ref, next = "serverdock.invalid/s7:b3", "serverdock.invalid/s7:b4"
+	a, _ := builtArchive(ref, "")
+	b, want := builtArchive(next, "")
+	f := &imageDocker{hold: make(chan struct{}), holding: make(chan struct{}, 2)}
+	r := newImageRig(t, f, "")
+	first := make(chan error, 1)
+	go func() { _, err := r.send(ref, a); first <- err }()
+	<-f.holding
+	second := make(chan error, 1)
+	go func() {
+		id, err := r.send(next, b)
+		if err == nil && id != want {
+			err = errors.New("another id: " + id)
+		}
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		t.Fatalf("it did not wait: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(f.hold)
+	if err := errors.Join(<-first, <-second); err != nil {
+		t.Fatal(err)
 	}
 }
