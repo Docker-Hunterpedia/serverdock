@@ -428,6 +428,9 @@ func (d *svcDeps) removeInternalCA(ctx context.Context, in InternalCARemoveIn) (
 		return none, mapDomainErr(err)
 	}
 	d.resolveAlert(alerts.KindInternalCAEnding + ":" + strconv.FormatInt(cas[i].ID, 10))
+	if cas[i].State == domainstore.CAActive {
+		d.resolveAlert(alerts.InternalCARestored(cas[i].Name, "").Key) // nothing is left to confirm
+	}
 	return d.internalCAs(ctx)
 }
 
