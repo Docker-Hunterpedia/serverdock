@@ -255,14 +255,36 @@ func TestTheHookRefuses(t *testing.T) {
 	if n := g.count(`SELECT COUNT(*) FROM deploys`); n != 0 {
 		t.Fatalf("%d deploys were queued", n)
 	}
+	// The newest refusal of a signed request is kept for the page; what was refused before
+	// the action ran (a wrong secret, a bad body) is not.
+	hook := func() deploy.ImageHookOut {
+		out, err := g.call("image_hooks.get", `{"service":"shop/web"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(deploy.ImageHookOut)
+	}
+	if h := hook(); h.RefusedAt == "" || h.Refusal == "" || strings.Contains(h.Refusal, g.secret) {
+		t.Fatalf("no refusal was kept: %+v", h)
+	}
 	// A call that did not run is forgotten: the same delivery runs once the reason is gone.
 	g.exec(`INSERT INTO service_volumes(service_id, kind, host_path, target, read_only, created_at) VALUES (1, 'bind', '/srv', '/srv', 1, 'x')`)
 	if out, err := g.run("3000", ciRepo+"@"+digestA); err == nil || !strings.Contains(out, "refused the deploy") || strings.Contains(out, "folder of the server") {
 		t.Fatalf("beside a bind mount: %v: %s", err, out)
 	}
+	if h := hook(); !strings.Contains(h.Refusal, "folder of the server") {
+		t.Fatalf("the refusal: %q", h.Refusal)
+	}
 	g.exec(`DELETE FROM service_volumes`)
 	if out, err := g.run("3000", ciRepo+"@"+digestA); err != nil || !strings.Contains(out, `"status":"queued"`) {
 		t.Fatalf("the same delivery again: %v: %s", err, out)
+	}
+	if h := hook(); h.RefusedAt != "" || h.Refusal != "" {
+		t.Fatalf("a taken request left the refusal: %+v", h)
+	}
+	// The refusal goes with its hook.
+	if code := post(g.secret, time.Now(), "other-repo-1", `{"image":"ghcr.io/acme/other@`+digestA+`"}`); code >= 500 || hook().Refusal == "" {
+		t.Fatalf("%d %+v", code, hook())
 	}
 	// A deleted hook verifies nothing.
 	if _, err := g.call("image_hooks.delete", `{"service":"shop/web"}`); err != nil {
@@ -270,6 +292,9 @@ func TestTheHookRefuses(t *testing.T) {
 	}
 	if got := post(g.secret, time.Now(), "after-delete-1", good); got != 401 {
 		t.Errorf("after delete: %d", got)
+	}
+	if n := g.count(`SELECT COUNT(*) FROM meta WHERE key LIKE 'image_hook_refused.%'`); n != 0 || hook().Refusal != "" {
+		t.Errorf("%d refusals are left after the delete", n)
 	}
 }
 

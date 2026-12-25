@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"runtime"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/ciworkflow"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -31,6 +33,49 @@ type ImageHookOut struct {
 	Repository string `json:"repository" doc:"the only image repository the hook deploys from: that of the service's image"`
 	// RegistryCredential says that a credential is stored for the repository's registry.
 	RegistryCredential bool `json:"registry_credential" doc:"a private package is pulled only with one (registries.set)"`
+	// The newest signed request whose deploy ServerDock refused, until one is taken.
+	RefusedAt string `json:"refused_at,omitempty"`
+	Refusal   string `json:"refusal,omitempty" doc:"why the newest signed request was refused; a request with a wrong secret or clock is not listed"`
+}
+
+// refusalKey holds the last refusal of one hook, in meta.
+func refusalKey(publicID string) string { return "image_hook_refused." + publicID }
+
+type hookRefusal struct {
+	At     string `json:"at"`
+	Reason string `json:"reason"`
+}
+
+// noteRefusal keeps why the hook's newest request was refused, for the service's page, or
+// forgets it once a request is taken. Only a message written for a person is kept. Best
+// effort: the answer to the CI job does not depend on it.
+func (e *BuildEngine) noteRefusal(ctx context.Context, d *svcDeps, actorID string, refused error) {
+	pub, ok := strings.CutPrefix(actorID, "imagehook:")
+	if !ok {
+		return
+	}
+	var ue *actions.UserError
+	if refused != nil && !errors.As(refused, &ue) {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if refused == nil {
+			_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, refusalKey(pub))
+			return err
+		}
+		v, err := json.Marshal(hookRefusal{At: e.stamp(), Reason: agent.CleanText(ue.Msg, 300)})
+		if err != nil {
+			return err
+		}
+		// Only for a hook that still exists, so that none is left of a removed one.
+		_, err = tx.ExecContext(ctx, `INSERT INTO meta(key, value) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM image_hooks WHERE public_id = ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, refusalKey(pub), string(v), pub)
+		return err
+	})
+	if err != nil {
+		d.Log.Warn("the refusal of a deploy hook's request could not be kept", "err", err)
+	}
 }
 
 // ImageHookCreateOut is the only time the secret is shown.
@@ -147,7 +192,24 @@ func (e *BuildEngine) imageHook(ctx context.Context, d *svcDeps, r svcRow) (Imag
 		return ImageHookOut{}, err
 	}
 	out.Exists, out.Path, out.LastUsedAt = true, hookPathPrefix+pub, last.String
+	var v string
+	switch err := d.DB.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, refusalKey(pub)).Scan(&v); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return ImageHookOut{}, err
+	default:
+		var h hookRefusal
+		if json.Unmarshal([]byte(v), &h) == nil {
+			out.RefusedAt, out.Refusal = h.At, h.Reason
+		}
+	}
 	return out, nil
+}
+
+// forgetRefusal drops the kept refusal of the service's hook, before the hook goes.
+func forgetRefusal(ctx context.Context, tx *sql.Tx, service int64) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key IN (SELECT 'image_hook_refused.' || public_id FROM image_hooks WHERE service_id = ?)`, service)
+	return err
 }
 
 func (e *BuildEngine) imageHookCreate(ctx context.Context, d *svcDeps, in ServiceRefIn) (ImageHookCreateOut, error) {
@@ -176,6 +238,9 @@ func (e *BuildEngine) imageHookCreate(ctx context.Context, d *svcDeps, in Servic
 			return err
 		}
 		// A new id and secret each time: the old ones stop working at once.
+		if err := forgetRefusal(ctx, tx, r.id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM image_hooks WHERE service_id = ?`, r.id); err != nil {
 			return err
 		}
@@ -194,6 +259,9 @@ func (e *BuildEngine) imageHookDelete(ctx context.Context, d *svcDeps, in Servic
 		return ImageHookOut{}, err
 	}
 	if err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if err := forgetRefusal(ctx, tx, r.id); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM image_hooks WHERE service_id = ?`, r.id)
 		return err
 	}); err != nil {
@@ -368,7 +436,9 @@ func (e *BuildEngine) RegisterImageHooks(reg *actions.Registry, notice func(aler
 		Name: "services.deploy_image", Summary: "Queue a deploy of an image a CI job pushed (only the service's deploy hook can run this).",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, WebhookAllowed: true, WebhookOnly: true, Target: func(in DeployImageIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in DeployImageIn) (DeployImageOut, error) {
-			return e.deployImage(ctx, c, d, in, notice)
+			out, err := e.deployImage(ctx, c, d, in, notice)
+			e.noteRefusal(ctx, d, c.Actor.ID(), err)
+			return out, err
 		},
 	})
 }
