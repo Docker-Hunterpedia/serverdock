@@ -693,8 +693,16 @@ func (ss *ServerSync) enableDomains(b *serverBundle) {
 		},
 		KeepIP: func(context.Context) bool { return false },
 		Status: func(ctx context.Context, names []string) ([]agentops.HostCertStatus, error) {
+			// A send runs under its caller's lease. A sync is not "synced" yet: asking the
+			// resolver here would make it wait for itself.
+			if l, ok := ctx.Value(leaseKey{}).(*Lease); ok && l != nil && l.caller != nil && strings.EqualFold(l.caller.name, name) {
+				return certStatusOn(ctx, l, name, names)
+			}
 			return ss.CertStatus(ctx, name, names)
 		},
-		NoRoots: func() bool { return false },
+		// No certificate event of another server reaches the database (plan 0031): only the
+		// server's own answer says which names have a certificate.
+		AgentStatusOnly: true,
+		NoRoots:         func() bool { return false },
 	})
 }

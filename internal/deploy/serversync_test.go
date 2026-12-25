@@ -179,6 +179,7 @@ func (b *fakeBox) handlers() map[string]agent.Handler {
 		agent.OpCertStatus: func(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
 			var a agentops.CertStatusArgs
 			_ = json.Unmarshal(raw, &a)
+			b.note("cert_status")
 			b.mu.Lock()
 			defer b.mu.Unlock()
 			out := agentops.CertStatusResult{}
