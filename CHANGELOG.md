@@ -7,6 +7,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Added
 - **Previews of pull requests.** A project can get a copy of itself for each pull or merge request (GitHub, GitLab, Gitea or Forgejo; not Bitbucket), at an address of its own, removed when the request is closed or too old. Off until an administrator switches it on. Pull requests from forks and bots are off separately, run only on a server kept for them, and need an approval per commit. `serverdock app previews <project>` lists them and builds one again.
 - **Build in GitHub Actions.** An app's Builds page writes a workflow that builds the image on GitHub and asks ServerDock to deploy it through a signed hook.
+- **Build without a Dockerfile, with Railpack.** An app built from Git can choose Railpack as its build method; the variable `PORT` is added when it does. It has not been run against real Railpack yet. See the guide on Git providers.
 - **What a Compose file changes.** `compose.check` now answers, and `previews.compose_diff` answers for the Compose file of a pull request's preview: services added, removed and changed, with old and new image, command, ports, volumes, limits and health check. Of variables only the names are shown, and a command that looks as if it held a password is left out (this recognises common forms, not every one).
 
 ### Security

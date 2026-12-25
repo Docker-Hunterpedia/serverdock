@@ -43,3 +43,15 @@ What a builder server can read: the source, the Git credential it is given (a st
 ## The processor
 
 An image is built for the processor of the server that runs it. A `FROM` line with `--platform` that names another processor makes the build fail. Remove the `--platform`.
+
+## Without a Dockerfile: Railpack
+
+A service built from Git can be built by [Railpack](https://railpack.com) instead, which works out from the files how to build and start the app. Choose **Build with: Railpack (no Dockerfile needed)** in the source on the app's Builds page, or `"method": "railpack"` in `services.set_git_source`. ServerDock never switches by itself. It was tried only against a stand-in for the builder so far, **not yet with real Railpack**.
+
+- **Port.** The app has to listen on the port in `PORT`. When you switch, ServerDock adds that variable with the service's port, unless you have one; deploy or build to apply it. A preview gets only the variables listed for previews: list `PORT` there.
+- **Build secrets.** `[build] secrets` in `serverdock.toml` work, and every build step sees each of them as a variable. The planning step is told the names only. A name starting with `RAILPACK_` is refused.
+- **Settings of Railpack** go into a `railpack.json` in the folder that is built. `[build] args` and `[build] dockerfile` are for a Dockerfile; `args` are refused.
+- **Not for** a static site that serves a folder of the repository, or for a folder you send with `serverdock up`.
+- **What it downloads.** The frontend image is pinned by digest (v0.46.2). It takes its builder and runtime images, and `alpine`, by tag from their registries, and downloads the language versions your app asks for. Builds need the internet and more disk than a small Dockerfile build; how much has not been measured.
+- A passing download fault is tried once more. A build's time limit covers planning and building together, and a failure says which of the two it was. The repository may be at most 1 GB.
+

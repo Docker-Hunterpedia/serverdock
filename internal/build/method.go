@@ -3,7 +3,7 @@ package build
 // Method is how a service is built (plan 0045): builds.method and git_sources.method.
 type Method string
 
-// The methods. Only the Dockerfile one builds today; Railpack is track 45-D.
+// The methods: the repository's Dockerfile, or Railpack's plan of it (railpack.go).
 const (
 	MethodDockerfile Method = "dockerfile"
 	MethodRailpack   Method = "railpack"

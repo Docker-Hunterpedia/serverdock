@@ -303,15 +303,20 @@
 
 <div class="stack"><Card landmark={false} id="c-source" title="Source" subpage testid="card-source">
 	{#if editing}
-		<GitSourceForm initial={git} {tokens} {github} busy={saving} confirm={git ? 'Save source' : 'Save and build from git'} onsave={saveGit} oncancel={() => (editing = false)} dockerfileMark={mark(config, 'build.dockerfile')} />
+		<GitSourceForm initial={git} {tokens} {github} busy={saving} confirm={git ? 'Save source' : 'Save and build from git'} onsave={saveGit} oncancel={() => (editing = false)} dockerfileMark={mark(config, 'build.dockerfile')} railpack={!svc.static || svc.static.dir.startsWith('/')} />
 	{:else if git}
 		<dl class="kv wide">
 			<dt>Repository</dt>
 			<dd><code data-testid="git-repo">{git.repo_url}</code></dd>
 			<dt>Branch</dt>
 			<dd><code>{git.branch}</code></dd>
-			<dt>Dockerfile</dt>
-			<dd><code>{git.dockerfile}</code>{#if mark(config, 'build.dockerfile')}<br />{mark(config, 'build.dockerfile')}{/if}</dd>
+			{#if git.method === 'railpack'}
+				<dt>Build with</dt>
+				<dd data-testid="git-method">Railpack (no Dockerfile needed)</dd>
+			{:else}
+				<dt>Dockerfile</dt>
+				<dd><code>{git.dockerfile}</code>{#if mark(config, 'build.dockerfile')}<br />{mark(config, 'build.dockerfile')}{/if}</dd>
+			{/if}
 			<dt>Context</dt>
 			<dd>{git.context_dir ? git.context_dir : 'The repository root'}</dd>
 			<dt>Access</dt>

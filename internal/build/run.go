@@ -101,6 +101,14 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 			log.Line("== the builder could not be stopped")
 		}
 	}()
+	// A failure of Railpack's two runs names the run: they share one time limit.
+	var railpackRun string
+	defer func() {
+		var f *Failure
+		if railpackRun != "" && errors.As(err, &f) && (f.Code == CodeBuild || f.Code == CodeTimeout || f.Code == CodeOOM) {
+			err = &Failure{Code: f.Code, Msg: "Railpack's " + railpackRun + " run: " + f.Msg, Left: f.Left}
+		}
+	}()
 
 	if req.Source == nil {
 		onStage(StagePrecheck)
@@ -129,7 +137,7 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	}
 
 	onStage(StageBuild)
-	if req.Preview != nil {
+	if req.Preview != nil || req.Method == MethodRailpack {
 		// BuildKit's copies of earlier folders have the same names for every service.
 		if err := b.forgetSources(bctx, id); err != nil {
 			return Result{}, b.ctxFailure(bctx, err)
@@ -148,6 +156,13 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		req.exported = true
 		if argv, err = req.Argv(); err != nil {
 			return Result{}, &Failure{Code: CodeBuild, Msg: "the build settings are not valid: " + agent.CleanText(err.Error(), 200)}
+		}
+		if req.Method == MethodRailpack {
+			railpackRun = "plan"
+			if err := b.railpackPlan(bctx, id, req, log, set); err != nil {
+				return Result{}, b.ctxFailure(bctx, err)
+			}
+			railpackRun = "build"
 		}
 		log.Line("== building the fetched folder")
 	} else if req.Source != nil {
@@ -450,6 +465,9 @@ func (b *Builder) classify(log *LogBuffer, code int, set Settings) *Failure {
 	}
 	if log.Contains("source denied by policy") {
 		return &Failure{Code: CodeBuild, Msg: "the Dockerfile adds files from a Git repository (ADD with a Git address), which a build of an uploaded folder may not do: put the files in the folder, or build the app from Git"}
+	}
+	if log.Contains("failed to read dockerfile") && log.Contains("no such file or directory") {
+		return &Failure{Code: CodeBuild, Msg: "there is no Dockerfile at the path the service names. Add one or correct the path; a service built from Git can also use Railpack, which needs none (the build method of its source)"}
 	}
 	tail := log.Tail(3)
 	msg := "the build failed"

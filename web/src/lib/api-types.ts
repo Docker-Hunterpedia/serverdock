@@ -3957,7 +3957,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Build a service from a Dockerfile in a git repository (https), or change its repository, branch, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs fresh two-factor confirmation; API tokens cannot run it. */
+        /** Build a service from a git repository (https), with its Dockerfile or with Railpack, or change its repository, branch, method, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs fresh two-factor confirmation; API tokens cannot run it. */
         post: operations["services.set_git_source"];
         delete?: never;
         options?: never;
@@ -12557,6 +12557,8 @@ export interface components {
                 dockerfile?: string;
                 /** @description build through the connected GitHub App: a push to the branch builds and deploys, and commit statuses are sent. The repository must be on github.com and the app installed on it */
                 github?: boolean;
+                /** @description how it is built: dockerfile, or railpack (no Dockerfile needed; the variable PORT is added with the service's port unless there is one). Left out: unchanged, dockerfile for a new source */
+                method?: string;
                 /** @description https://host/owner/repo; no user name, token, query or fragment */
                 repo_url: string;
                 /** @description the stored git token (with write access to commit statuses) that sends them; with status_provider */
@@ -12822,6 +12824,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -13374,6 +13378,8 @@ export interface components {
                 github_repo?: string;
                 /** @description git (any https repository) or github (through the GitHub App) */
                 kind: string;
+                /** @description how it is built */
+                method: string;
                 repo_url: string;
                 /** @description the name of the git token that sends them */
                 status_credential?: string;
@@ -13753,6 +13759,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -14266,6 +14274,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -14769,6 +14779,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -15237,6 +15249,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -15429,6 +15443,8 @@ export interface components {
                 dockerfile?: string;
                 /** @description build through the connected GitHub App: a push to the branch builds and deploys, and commit statuses are sent. The repository must be on github.com and the app installed on it */
                 github?: boolean;
+                /** @description how it is built: dockerfile, or railpack (no Dockerfile needed; the variable PORT is added with the service's port unless there is one). Left out: unchanged, dockerfile for a new source */
+                method?: string;
                 /** @description https://host/owner/repo; no user name, token, query or fragment */
                 repo_url: string;
                 /** @description the stored git token (with write access to commit statuses) that sends them; with status_provider */
@@ -15666,6 +15682,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -16164,6 +16182,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -16577,6 +16597,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -17033,6 +17055,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -17470,6 +17494,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -17881,6 +17907,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -18294,6 +18322,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -18715,6 +18745,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -19169,6 +19201,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;

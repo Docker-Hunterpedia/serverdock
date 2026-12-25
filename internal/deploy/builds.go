@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -124,6 +125,7 @@ const placeholderImage = build.ImageHost + "/pending:none"
 type GitSourceIn struct {
 	RepoURL    string `json:"repo_url" doc:"https://host/owner/repo; no user name, token, query or fragment"`
 	Branch     string `json:"branch" doc:"the branch to build"`
+	Method     string `json:"method,omitempty" enum:"dockerfile,railpack" doc:"how it is built: dockerfile, or railpack (no Dockerfile needed; the variable PORT is added with the service's port unless there is one). Left out: unchanged, dockerfile for a new source"`
 	Dockerfile string `json:"dockerfile,omitempty" doc:"the Dockerfile's path inside the context (default Dockerfile)"`
 	ContextDir string `json:"context_dir,omitempty" doc:"a subdirectory of the repository to build in (default: the root)"`
 	Credential string `json:"credential,omitempty" doc:"the name of a stored git token (git_tokens.set) for a private repository; not with github"`
@@ -179,6 +181,11 @@ func (g GitSourceIn) normalised() GitSourceIn {
 // Validate implements the static checks.
 func (g GitSourceIn) Validate() error {
 	g = g.normalised()
+	switch build.Method(g.Method) {
+	case "", build.MethodDockerfile, build.MethodRailpack:
+	default:
+		return errors.New("method: dockerfile or railpack")
+	}
 	repo, err := build.ParseRepoURL(g.RepoURL)
 	if err != nil {
 		return fmt.Errorf("repo_url: %w", err)
@@ -220,6 +227,7 @@ type GitSourceOut struct {
 	RepoURL          string `json:"repo_url"`
 	Branch           string `json:"branch"`
 	Dockerfile       string `json:"dockerfile"`
+	Method           string `json:"method" enum:"dockerfile,railpack" doc:"how it is built"`
 	ContextDir       string `json:"context_dir,omitempty"`
 	Credential       string `json:"credential,omitempty" doc:"the name of the git token used, if any"`
 	GitHubRepo       string `json:"github_repo,omitempty"`
@@ -404,16 +412,17 @@ type gitRow struct {
 	statusLost                                    bool
 	folder                                        string         // a static site's folder of the repository, built without a Dockerfile
 	configPath                                    sql.NullString // where serverdock.toml is read; NULL: not read
+	method                                        build.Method
 }
 
 func loadGit(ctx context.Context, q rowQuerier, service int64) (gitRow, bool, error) {
 	var g gitRow
 	err := q.QueryRowContext(ctx, `SELECT g.kind, g.repo_url, g.branch, g.dockerfile, g.context_dir, g.credential_id, c.name, c.id IS NOT NULL AND c.token IS NULL,
 		g.github_installation, g.github_repo, g.auto_deploy, g.status_provider, sc.name, sc.host, sc.id IS NOT NULL AND sc.token IS NULL,
-		CASE WHEN g.static_folder THEN COALESCE((SELECT json_extract(static_json, '$.dir') FROM services WHERE id = g.service_id), '') ELSE '' END, g.config_path
+		CASE WHEN g.static_folder THEN COALESCE((SELECT json_extract(static_json, '$.dir') FROM services WHERE id = g.service_id), '') ELSE '' END, g.config_path, g.method
 		FROM git_sources g LEFT JOIN git_credentials c ON c.id = g.credential_id LEFT JOIN git_credentials sc ON sc.id = g.status_credential_id WHERE g.service_id = ?`, service).
 		Scan(&g.kind, &g.repoURL, &g.branch, &g.dockerfile, &g.contextDir, &g.credentialID, &g.credentialName, &g.tokenLost, &g.installation, &g.githubRepo, &g.autoDeploy,
-			&g.statusProvider, &g.statusName, &g.statusHost, &g.statusLost, &g.folder, &g.configPath)
+			&g.statusProvider, &g.statusName, &g.statusHost, &g.statusLost, &g.folder, &g.configPath, &g.method)
 	if errors.Is(err, sql.ErrNoRows) {
 		return gitRow{}, false, nil
 	}
@@ -421,7 +430,7 @@ func loadGit(ctx context.Context, q rowQuerier, service int64) (gitRow, bool, er
 }
 
 func (g gitRow) out() *GitSourceOut {
-	return &GitSourceOut{Kind: g.kind, RepoURL: g.repoURL, Branch: g.branch, Dockerfile: g.dockerfile, ContextDir: g.contextDir,
+	return &GitSourceOut{Kind: g.kind, RepoURL: g.repoURL, Branch: g.branch, Dockerfile: g.dockerfile, ContextDir: g.contextDir, Method: string(g.method),
 		Credential: g.credentialName.String, GitHubRepo: g.githubRepo.String, AutoDeploy: g.autoDeploy, TokenLost: g.tokenLost,
 		StatusProvider: g.statusProvider.String, StatusCredential: g.statusName.String, StatusTokenLost: g.statusLost}
 }
@@ -441,20 +450,28 @@ const gitServiceMessage = "this service builds from a git repository: start a bu
 
 // saveGit writes a service's git source in tx (resolving the credential and, for
 // GitHub, the installation, which the caller looked up before the transaction).
-func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g GitSourceIn, installation int64, now string) error {
+func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g GitSourceIn, installation int64, now string) (toRailpack bool, _ error) {
 	g = g.normalised()
 	repo, err := build.ParseRepoURL(g.RepoURL)
 	if err != nil {
-		return actions.InvalidInput("repo_url: %v", err)
+		return false, actions.InvalidInput("repo_url: %v", err)
+	}
+	var had string
+	if err := tx.QueryRowContext(ctx, `SELECT method FROM git_sources WHERE service_id = ?`, service).Scan(&had); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	method := cmp.Or(g.Method, had, string(build.MethodDockerfile))
+	if method == string(build.MethodRailpack) && g.Dockerfile != "Dockerfile" {
+		return false, actions.InvalidInput("dockerfile: a Railpack build uses no Dockerfile: leave it out")
 	}
 	// A folder of ready files is built without them; the default is what such a source shows.
 	if g.Dockerfile != "Dockerfile" || g.ContextDir != "" {
 		var folder bool
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT substr(json_extract(static_json, '$.dir'), 1, 1) <> '/' FROM services WHERE id = ?), 0)`, service).Scan(&folder); err != nil {
-			return err
+			return false, err
 		}
 		if folder {
-			return actions.InvalidInput("%s", staticNoDockerfileMessage)
+			return false, actions.InvalidInput("%s", staticNoDockerfileMessage)
 		}
 	}
 	kind := "git"
@@ -463,7 +480,7 @@ func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g 
 		kind = "github"
 		r, err := githubRepoOf(repo)
 		if err != nil {
-			return actions.InvalidInput("%v", err)
+			return false, actions.InvalidInput("%v", err)
 		}
 		inst, ghRepo = installation, r
 	}
@@ -472,13 +489,13 @@ func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g 
 		var host string
 		err := tx.QueryRowContext(ctx, `SELECT id, host FROM git_credentials WHERE name = ?`, g.Credential).Scan(&id, &host)
 		if errors.Is(err, sql.ErrNoRows) {
-			return actions.InvalidInput("credential: no git token named %q (git_tokens.set)", g.Credential)
+			return false, actions.InvalidInput("credential: no git token named %q (git_tokens.set)", g.Credential)
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		if host != repo.HostKey() {
-			return actions.InvalidInput("credential: that token is for another host; a token is only ever sent to its own host")
+			return false, actions.InvalidInput("credential: that token is for another host; a token is only ever sent to its own host")
 		}
 		cred = id
 	}
@@ -491,7 +508,7 @@ func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g 
 		var c sql.NullInt64
 		err := tx.QueryRowContext(ctx, `SELECT repo_url, status_provider, status_credential_id FROM git_sources WHERE service_id = ?`, service).Scan(&oldURL, &p, &c)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
+			return false, err
 		}
 		if old, perr := build.ParseRepoURL(oldURL); err == nil && perr == nil && p.Valid && c.Valid && sameRepo(old, repo) {
 			statusProvider, statusCred = p.String, c.Int64
@@ -502,33 +519,36 @@ func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g 
 		var host string
 		err := tx.QueryRowContext(ctx, `SELECT id, host FROM git_credentials WHERE name = ?`, g.StatusCredential).Scan(&id, &host)
 		if errors.Is(err, sql.ErrNoRows) {
-			return actions.InvalidInput("status_credential: no git token named %q (git_tokens.set)", g.StatusCredential)
+			return false, actions.InvalidInput("status_credential: no git token named %q (git_tokens.set)", g.StatusCredential)
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		if host != repo.HostKey() {
-			return actions.InvalidInput("status_credential: that token is for another host; a token is only ever sent to its own host")
+			return false, actions.InvalidInput("status_credential: that token is for another host; a token is only ever sent to its own host")
 		}
 		statusProvider, statusCred = g.statusProvider(), id
 	}
 	if err := separateTokens(ctx, tx, cred, statusCred); err != nil {
-		return err
+		return false, err
 	}
 	// A new Git source reads serverdock.toml (config_path ''), unless the service had it
 	// switched off; a change keeps the switch.
 	auto := g.AutoDeploy == nil || *g.AutoDeploy
-	_, err = tx.ExecContext(ctx, `INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, auto_deploy, status_provider, status_credential_id, created_at, updated_at, config_path)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT CASE WHEN config_file_off THEN NULL ELSE '' END FROM services WHERE id = ?))
+	_, err = tx.ExecContext(ctx, `INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, auto_deploy, status_provider, status_credential_id, created_at, updated_at, config_path, method)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT CASE WHEN config_file_off THEN NULL ELSE '' END FROM services WHERE id = ?), ?)
 		ON CONFLICT(service_id) DO UPDATE SET kind = excluded.kind, repo_url = excluded.repo_url, branch = excluded.branch, dockerfile = excluded.dockerfile,
 			context_dir = excluded.context_dir, credential_id = excluded.credential_id, github_installation = excluded.github_installation,
 			github_repo = excluded.github_repo, auto_deploy = excluded.auto_deploy, status_provider = excluded.status_provider,
-			status_credential_id = excluded.status_credential_id, updated_at = excluded.updated_at`,
-		service, kind, repo.URL, g.Branch, g.Dockerfile, g.ContextDir, cred, inst, ghRepo, auto, statusProvider, statusCred, now, now, service)
+			status_credential_id = excluded.status_credential_id, updated_at = excluded.updated_at, method = excluded.method`,
+		service, kind, repo.URL, g.Branch, g.Dockerfile, g.ContextDir, cred, inst, ghRepo, auto, statusProvider, statusCred, now, now, service, method)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return markStaticFolder(ctx, tx, service)
+	if err := markStaticFolder(ctx, tx, service); err != nil {
+		return false, err
+	}
+	return method == string(build.MethodRailpack) && had != method, nil
 }
 
 // separateTokens keeps the fetch tokens and the status tokens apart, over every
@@ -574,13 +594,14 @@ func (e *BuildEngine) githubInstallation(ctx context.Context, g GitSourceIn) (in
 	return inst, nil
 }
 
-func (e *BuildEngine) setGitSource(ctx context.Context, d *svcDeps, in SetGitSourceIn) (ServiceChangeOut, error) {
+func (e *BuildEngine) setGitSource(ctx context.Context, c actions.Call, d *svcDeps, in SetGitSourceIn) (ServiceChangeOut, error) {
 	inst, err := e.githubInstallation(ctx, in.Git)
 	if err != nil {
 		return ServiceChangeOut{}, err
 	}
 	var id int64
 	var before savedSettings
+	var port int
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		cur, err := d.load(ctx, tx, in.Service)
 		if err != nil {
@@ -589,8 +610,14 @@ func (e *BuildEngine) setGitSource(ctx context.Context, d *svcDeps, in SetGitSou
 		id = cur.id
 		now := d.stamp()
 		before, _ = d.savedSettings(ctx, cur.id) // what is committed: this write is not yet
-		if err := e.saveGit(ctx, tx, cur.id, in.Git, inst, now); err != nil {
+		toRailpack, err := e.saveGit(ctx, tx, cur.id, in.Git, inst, now)
+		if err != nil {
 			return err
+		}
+		if toRailpack {
+			if port, err = addPort(ctx, tx, d.Box, cur.id, c.Actor, now); err != nil {
+				return err
+			}
 		}
 		// A service that deployed an image keeps that image_ref until its first build
 		// replaces it; a plain deploy is refused from now on (gitServiceMessage).
@@ -608,7 +635,11 @@ func (e *BuildEngine) setGitSource(ctx context.Context, d *svcDeps, in SetGitSou
 	if err != nil {
 		return ServiceChangeOut{}, err
 	}
-	return ServiceChangeOut{Service: so, Applied: true, Notice: d.savedNotice(ctx, id, before, "saved: the next build uses this source")}, nil
+	notice := "saved: the next build uses this source"
+	if port != 0 {
+		notice += fmt.Sprintf(". The variable PORT=%d was added: Railpack's images listen where it says", port)
+	}
+	return ServiceChangeOut{Service: so, Applied: true, Notice: d.savedNotice(ctx, id, before, notice)}, nil
 }
 
 // MemberCommitMessage is why a member cannot name the commit to build.
@@ -910,13 +941,13 @@ func registerBuildActions(r *actions.Registry, d *svcDeps, e *BuildEngine) {
 		e.Log = slog.New(slog.DiscardHandler)
 	}
 	actions.Register(r, actions.Def[SetGitSourceIn, ServiceChangeOut]{
-		Name: "services.set_git_source", Summary: "Build a service from a Dockerfile in a git repository (https), or change its repository, branch, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs fresh two-factor confirmation; API tokens cannot run it.",
+		Name: "services.set_git_source", Summary: "Build a service from a git repository (https), with its Dockerfile or with Railpack, or change its repository, branch, method, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs fresh two-factor confirmation; API tokens cannot run it.",
 		// Sensitive (fresh two-factor confirmation, no API tokens): it decides which
 		// repository a stored git token is sent to, and that repository's Dockerfile can
 		// read the token (ADR 0021, G18).
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in SetGitSourceIn) string { return in.Service },
-		Execute: func(ctx context.Context, _ actions.Call, in SetGitSourceIn) (ServiceChangeOut, error) {
-			return e.setGitSource(ctx, d, in)
+		Execute: func(ctx context.Context, c actions.Call, in SetGitSourceIn) (ServiceChangeOut, error) {
+			return e.setGitSource(ctx, c, d, in)
 		},
 	})
 	actions.Register(r, actions.Def[BuildStartIn, BuildStartOut]{

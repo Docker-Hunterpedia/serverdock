@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -193,6 +194,10 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		// whatever is saved while the build runs.
 		g, ok, gitErr = loadGit(ctx, tx, b.service)
 		var repo, dockerfile, dir any
+		method := build.MethodDockerfile
+		if ok && gitErr == nil && b.source != "upload" && g.method == build.MethodRailpack {
+			method = build.MethodRailpack
+		}
 		// An upload records no repository: it is never shown to be the same program as another.
 		if ok && gitErr == nil && b.source != "upload" {
 			repo, dockerfile, dir = g.repoURL, g.dockerfile, g.contextDir
@@ -200,8 +205,8 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 				dockerfile, dir = nil, g.folder
 			}
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'running', started_at = COALESCE(started_at, ?), stage = ?, source_repo = ?, source_dockerfile = ?, source_dir = ? WHERE id = ? AND status IN ('queued', 'running')`,
-			e.stamp(), build.StageBuilder, repo, dockerfile, dir, b.id)
+		_, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'running', started_at = COALESCE(started_at, ?), stage = ?, source_repo = ?, source_dockerfile = ?, source_dir = ?, method = ? WHERE id = ? AND status IN ('queued', 'running')`,
+			e.stamp(), build.StageBuilder, repo, dockerfile, dir, string(method), b.id)
 		return err
 	}); err != nil {
 		return RunBuildOut{}, errors.New("the build could not be recorded")
@@ -230,6 +235,9 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 			return fail(build.CodeBuild, "the saved repository URL is not valid any more")
 		}
 		req = build.Request{Repo: repoURL, Ref: g.branch, Commit: b.commit, Dockerfile: g.dockerfile, ContextDir: g.contextDir, Folder: g.folder, Tag: build.ImageTag(b.service, b.number)}
+		if g.method == build.MethodRailpack {
+			req.Method, req.SecretsMAC = g.method, e.secretsMAC
+		}
 		b.folder = g.folder
 		var noToken bool
 		if p := e.Preview; p != nil && p.NoGitCredential != nil {
@@ -813,7 +821,21 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 	if file.Build.Dockerfile != nil {
 		req.Dockerfile = *file.Build.Dockerfile
 	}
+	if req.Method == build.MethodRailpack {
+		// Said here, in words about the file: a builder server would only refuse the request.
+		if _, err := req.Argv(); err != nil {
+			return fmt.Errorf("%s: %s", appconfig.FileName, strings.TrimPrefix(err.Error(), "build: "))
+		}
+	}
 	return nil
+}
+
+// secretsMAC makes Railpack's secrets-hash: an HMAC under the install's key.
+func (e *BuildEngine) secretsMAC(data []byte) string {
+	if e.Box == nil {
+		return ""
+	}
+	return hex.EncodeToString(e.Box.MAC("build secrets-hash", data))
 }
 
 // buildNext is what the build job's payload says follows the build, nil for the deploy.

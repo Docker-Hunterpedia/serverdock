@@ -10,7 +10,7 @@
 
 	type Props = {
 		/** The saved source, when editing. */
-		initial?: { repo_url: string; branch: string; dockerfile?: string; context_dir?: string; credential?: string; kind?: string; auto_deploy?: boolean; status_provider?: string; status_credential?: string };
+		initial?: { repo_url: string; branch: string; dockerfile?: string; method?: string; context_dir?: string; credential?: string; kind?: string; auto_deploy?: boolean; status_provider?: string; status_credential?: string };
 		tokens: GitToken[] | undefined;
 		github: GithubStatus | undefined;
 		confirm: string;
@@ -22,13 +22,16 @@
 		prefix?: string;
 		/** What serverdock.toml says about the Dockerfile, when the live version's file names one. */
 		dockerfileMark?: string;
+		/** False for a static site that serves a folder of the repository: Railpack is not for it. */
+		railpack?: boolean;
 	};
-	let { initial, tokens, github, confirm, busy, onsave, oncancel, prefix = 'gs', dockerfileMark = '' }: Props = $props();
+	let { initial, tokens, github, confirm, busy, onsave, oncancel, prefix = 'gs', dockerfileMark = '', railpack = true }: Props = $props();
 	const first = untrack(() => initial);
 
 	let repo = $state(first?.repo_url ?? '');
 	let branch = $state(first?.branch ?? 'main');
 	let dockerfile = $state(first?.dockerfile && first.dockerfile !== 'Dockerfile' ? first.dockerfile : '');
+	let method: 'dockerfile' | 'railpack' = $state(first?.method === 'railpack' ? 'railpack' : 'dockerfile');
 	let context = $state(first?.context_dir ?? '');
 	let access: 'public' | 'token' | 'github' = $state(first?.kind === 'github' ? 'github' : first?.credential ? 'token' : 'public');
 	let credential = $state(first?.credential ?? '');
@@ -76,8 +79,8 @@
 		}
 		summary = null;
 		links = [];
-		const git: GitSourceInput = { repo_url: r, branch: branch.trim(), auto_deploy: auto };
-		if (dockerfile.trim()) git.dockerfile = dockerfile.trim();
+		const git: GitSourceInput = { repo_url: r, branch: branch.trim(), auto_deploy: auto, method };
+		if (method === 'dockerfile' && dockerfile.trim()) git.dockerfile = dockerfile.trim();
 		if (context.trim()) git.context_dir = context.trim();
 		if (access === 'token') git.credential = credential;
 		if (access === 'github') git.github = true;
@@ -95,7 +98,17 @@
 	<Alerts error={summary} {links} bind:this={alerts} />
 	<Field id={id('repo')} label="Repository address" bind:value={repo} autocomplete="off" inputmode="text" error={errors.repo} hint="For example https://github.com/owner/repo. Only https. Never put a token in the address." />
 	<Field id={id('branch')} label="Branch" bind:value={branch} autocomplete="off" error={errors.branch} hint="The branch to build. A push to it builds when automatic builds are on." />
-	<Field id={id('dockerfile')} label="Dockerfile (optional)" bind:value={dockerfile} autocomplete="off" hint={`Its path inside the context. Empty means Dockerfile.${dockerfileMark}`} />
+	{#if railpack}
+		<fieldset>
+			<legend>Build with</legend>
+			<label class="chk"><input type="radio" name="{prefix}-method" value="dockerfile" bind:group={method} /> Dockerfile</label>
+			<label class="chk"><input type="radio" name="{prefix}-method" value="railpack" bind:group={method} aria-describedby="{prefix}-rp-hint" /> Railpack (no Dockerfile needed)</label>
+			<p id="{prefix}-rp-hint" class="hint">Railpack works out how to build the app and downloads what that needs. The app has to listen on the port in <code>PORT</code>, which is added to the variables.</p>
+		</fieldset>
+	{/if}
+	{#if method === 'dockerfile'}
+		<Field id={id('dockerfile')} label="Dockerfile (optional)" bind:value={dockerfile} autocomplete="off" hint={`Its path inside the context. Empty means Dockerfile.${dockerfileMark}`} />
+	{/if}
 	<Field id={id('context')} label="Context folder (optional)" bind:value={context} autocomplete="off" hint="A folder of the repository to build in. Empty means the root." />
 
 	<fieldset>

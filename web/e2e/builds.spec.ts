@@ -261,6 +261,8 @@ test.describe('Builds tab: a git service', () => {
 		await page.getByRole('radio', { name: 'A stored git token' }).check();
 		await page.getByLabel('Git token', { exact: true }).selectOption('gh-read');
 		await page.getByLabel('Build automatically').uncheck();
+		await page.getByRole('radio', { name: 'Railpack (no Dockerfile needed)' }).check();
+		await expect(page.getByLabel('Dockerfile (optional)')).toHaveCount(0);
 		await expectNoAxeViolations(page, 'builds tab, edit source');
 		await expect(page.getByTestId('token-warning')).toContainText('read-only token');
 		await expireStepUp(server);
@@ -269,6 +271,7 @@ test.describe('Builds tab: a git service', () => {
 		await expect(page.getByRole('status').filter({ hasText: 'Git source saved. It applies to the next build.' })).toBeVisible();
 		await expect(page.getByTestId('card-source')).toContainText('Git token gh-read');
 		await expect(page.getByTestId('git-auto')).toContainText('Off');
+		await expect(page.getByTestId('git-method')).toHaveText('Railpack (no Dockerfile needed)');
 		await expect(page.getByTestId('card-source').getByText('tok-12345678')).toHaveCount(0);
 
 		await page.getByRole('button', { name: 'Switch to an image' }).click();
