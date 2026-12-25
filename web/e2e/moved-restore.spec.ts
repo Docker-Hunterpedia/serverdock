@@ -25,7 +25,7 @@ test('a held app says why, what is held and what confirming starts, and confirms
 	await hold.getByRole('button', { name: 'Confirm: it may run here' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Let shop/api run here again?' });
 	await expect(dialog).toContainText('A stopped app is started');
-	await expect(dialog).toContainText('Two copies would write different data.');
+	await expect(dialog).toContainText('Make sure first that it does not run on another server now. Two copies would write different data.');
 	expect(sent).toHaveLength(0);
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	expect(sent).toHaveLength(0);
@@ -66,7 +66,9 @@ test('the list names every held app and confirms them together; moved apps are m
 	await noSideways(page);
 	await expectNoAxeViolations(page, 'held and moved in the list');
 	await hold.getByRole('button', { name: 'Confirm: they may run here' }).click();
-	await page.getByRole('dialog', { name: 'Let 2 apps run here again?' }).getByRole('button', { name: 'Confirm' }).click();
+	const both = page.getByRole('dialog', { name: 'Let 2 apps run here again?' });
+	await expect(both).toContainText('Make sure first that none of them runs on another server now. Two copies would write different data.');
+	await both.getByRole('button', { name: 'Confirm' }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Confirmed 2 apps.' })).toHaveCount(1);
 	expect(sent).toEqual([{ services: ['shop/api', 'shop/worker'] }]);
 });
@@ -109,4 +111,29 @@ test('a held app: a member is told that an administrator has to confirm it, and 
 	await page.goto(`${server.baseURL}/services/shop/api/deploys`);
 	await expect(page.getByRole('link', { name: 'Details of deploy #1' })).toBeVisible();
 	await expect(page.getByRole('button', { name: starts })).toHaveCount(0);
+});
+
+test('on the other tabs a moved app offers nothing that would run it, and says why', async ({ page, server, admin }) => {
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'old', state: 'moved', active_deploy: null, git: { url: 'https://example.com/r.git', branch: 'main' } }), []);
+	await mockAction(page, 'cron.list', { jobs: [{ name: 'nightly', command: ['true'], schedule: '0 3 * * *', timezone: 'UTC' }], runs: [] });
+	await signIn(page, server, admin);
+	const reason = page.getByTestId('moved-reason').first();
+	const gone = /^(Add job|Run now.*|Save commands|Run command|Save copies and workers|Open port|Expose on this port|Build now)$/;
+	for (const path of ['jobs', 'builds', 'settings']) {
+		await page.goto(`${server.baseURL}/services/shop/old/${path}`);
+		await expect(reason).toHaveText('This app was moved to another server, so it cannot be changed to run here.');
+		await expect(page.getByRole('button', { name: gone })).toHaveCount(0);
+		await noSideways(page);
+	}
+});
+
+test('the list of held apps fits a narrow screen with large text', async ({ page, server, admin }) => {
+	await mockAction(page, 'services.list', { services: [held('api'), held('worker')] });
+	await signIn(page, server, admin);
+	await page.setViewportSize({ width: 320, height: 800 });
+	await page.goto(`${server.baseURL}/services`);
+	await expect(page.getByTestId('restore-hold')).toBeVisible();
+	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+	await expect(page.getByText('2 held after a restore')).toBeVisible();
+	await noSideways(page);
 });

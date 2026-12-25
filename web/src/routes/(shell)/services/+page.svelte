@@ -352,8 +352,9 @@
 		margin: 0 0 1rem;
 	}
 	.search {
-		flex: 1 1 15rem;
-		max-width: 22.5rem;
+		flex: 1 1 min(15rem, 100%);
+		min-width: 0;
+		max-width: min(22.5rem, 100%);
 		min-height: var(--target);
 		border: 1px solid var(--field);
 		border-radius: 0.625rem;
@@ -492,7 +493,9 @@
 		border-radius: 999px;
 		border: 1px solid var(--line-2);
 		color: var(--muted);
-		white-space: nowrap;
+		/* One line, unless large text on a narrow screen leaves no room for it. */
+		max-width: 100%;
+		overflow-wrap: anywhere;
 	}
 	/* A problem keeps its word, its icon and a red border, so a collapsed project never hides it. */
 	.pill.bad {

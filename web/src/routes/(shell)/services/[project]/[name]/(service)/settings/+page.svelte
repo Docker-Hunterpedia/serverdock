@@ -36,7 +36,8 @@
 		type DeleteOutput,
 		type DockerInfo,
 		type ServiceChange,
-		type UpdateInput
+		type UpdateInput,
+		MOVED_REASON
 	} from '../../../../../../../lib/services';
 
 	const ctx = useService();
@@ -632,11 +633,12 @@
 				<a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a>
 			</p>
 			<div class="actions">
-				<button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>{svc.public_port ? 'Change public port' : 'Expose on this port'}</button>
+				{#if !ctx.moved}<button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>{svc.public_port ? 'Change public port' : 'Expose on this port'}</button>{/if}
 				{#if svc.public_port}<button type="button" onclick={clearPort} aria-disabled={ctx.busy ? 'true' : undefined}>Stop exposing</button>{/if}
 				{#if canRetry}<button type="button" onclick={tryAgain} aria-disabled={ctx.busy ? 'true' : undefined}>Try again</button>{/if}
 				<span class="inline" aria-hidden="true">{pStatus}</span>
 			</div>
+			{#if ctx.moved}<p class="hint" data-testid="moved-reason">{MOVED_REASON}</p>{/if}
 		</form>
 	</section>
 

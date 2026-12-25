@@ -165,6 +165,10 @@ export class ServiceCtx {
 	 * "Deploy now" after a save (variables, limits, storage): a redeploy when something is live (it reuses the live image with
 	 * the saved settings), the first deploy otherwise. It is queued, not done: the message says so.
 	 */
+	get moved() {
+		return this.service?.state === 'moved';
+	}
+
 	get noStart() {
 		return cannotStart(this.service, isAdmin());
 	}
