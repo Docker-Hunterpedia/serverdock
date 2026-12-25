@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path"
 	"runtime"
 	"strings"
@@ -188,9 +187,9 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 			return
 		}
 		id, err := Load(lctx, b.cfg.Docker, rawR, LoadOptions{Ref: req.Tag, Arch: runtime.GOARCH, Unpack: b.cfg.Unpack, Free: b.cfg.Free,
-			Unwatched: unwatched(log), Interrupt: func(cause error) { rawR.CloseWithError(cause) }})
+			Unwatched: b.unwatched(log), Interrupt: func(cause error) { rawR.CloseWithError(cause) }})
 		if NameMayAppear(err) {
-			log.Line("== note: Docker may still finish loading; if " + req.Tag + " appears, remove it with docker image rm")
+			log.Line("== note: Docker may still finish loading; if " + req.Tag + " appears, ServerDock removes it within a day")
 		}
 		if NameLeft(err) {
 			b.cfg.Log.Warn("the image of a failed load could not be removed", "image", req.Tag)
@@ -294,15 +293,13 @@ func loadFailure(err error, log *LogBuffer) *Failure {
 
 // unwatched lets a ServerDock that runs in a container load an image: it cannot see the
 // host's directories. Anywhere else an unreadable disk refuses the load.
-func unwatched(log *LogBuffer) func() {
-	for _, marker := range []string{"/.dockerenv", "/run/.containerenv"} {
-		if _, err := os.Lstat(marker); err == nil {
-			return func() {
-				log.Line("== note: ServerDock runs in a container and cannot read the free space of Docker's disk, so it is not watched during this load")
-			}
-		}
+func (b *Builder) unwatched(log *LogBuffer) func() {
+	if !b.cfg.InContainer {
+		return nil
 	}
-	return nil
+	return func() {
+		log.Line("== note: ServerDock runs in a container and cannot read the free space of Docker's disk, so it is not watched during this load")
+	}
 }
 
 // firstWrite calls f once, before the first write goes on to w.

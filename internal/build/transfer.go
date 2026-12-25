@@ -170,10 +170,10 @@ func (g *guard) start() error {
 		g.clock = time.AfterFunc(g.o.maxTime, func() { g.cancel(ErrLoadTooLong) })
 	}
 	s, err := g.d.ImageStore(g.ctx)
-	var dirs []string
-	if err == nil {
-		dirs, err = imageDirs(s)
+	if err != nil {
+		return ErrLoadNoDisk // Docker did not say where it keeps images: nothing to go on
 	}
+	dirs, err := imageDirs(s)
 	if err == nil {
 		_, err = g.room(dirs)
 	}

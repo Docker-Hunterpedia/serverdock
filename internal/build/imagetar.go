@@ -69,7 +69,7 @@ const (
 	errManifest    = refusedError("the image archive's manifests do not describe one image the same way")
 	errMetaSize    = refusedError("the image archive's metadata is too large")
 	errNoManifest  = refusedError("the image archive has no manifest")
-	errTooLarge    = refusedError("the image archive unpacks to more than there is room for on this server's disk")
+	errTooLarge    = refusedError("the image needs more room than there is on the server's disk")
 	errLabel       = refusedError("the image archive's image carries a serverdock.* label, which ServerDock reserves")
 	errPlatform    = refusedError("the image archive's image is not for this server's processor")
 	errTrailing    = refusedError("the image archive goes on after its end")
@@ -229,6 +229,10 @@ type carried struct {
 
 // blob copies one blob to w and records it.
 func (c *carried) blob(ctx context.Context, w *tar.Writer, r io.Reader, digest string, size int64) error {
+	// Docker keeps the blobs beside what they unpack to: both count.
+	if err := c.take(size); err != nil {
+		return err
+	}
 	sum := sha256.New()
 	in := bufio.NewReaderSize(io.TeeReader(r, io.MultiWriter(w, sum)), copyBuffer)
 	first, _ := in.Peek(4) // a short blob gives fewer; a read error comes again below
@@ -245,6 +249,7 @@ func (c *carried) blob(ctx context.Context, w *tar.Writer, r io.Reader, digest s
 	case !isGzip && !isZstd && len(first) > 0 && first[0] == '{' && size <= maxMeta && c.docBytes+int(size) <= maxDocs:
 		doc = &bytes.Buffer{}
 	case !isGzip && !isZstd:
+		// An uncompressed layer is a second time on the disk, unpacked.
 		if err := c.take(size); err != nil {
 			return err
 		}

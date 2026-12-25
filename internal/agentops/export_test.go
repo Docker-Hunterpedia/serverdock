@@ -29,7 +29,8 @@ func SetDiskFree(d *Deps, f build.DiskFree) { d.diskFree = f }
 // BuiltNames is the built images the agent with this pulled file knows, with their ids.
 func BuiltNames(pulledFile string) map[string]string {
 	out := map[string]string{}
-	for _, e := range loadBuilt(filepath.Join(filepath.Dir(pulledFile), "built.json")).all() {
+	b, _ := loadBuilt(filepath.Join(filepath.Dir(pulledFile), "built.json"))
+	for _, e := range b.all() {
 		out[e.Ref] = e.ID
 	}
 	return out

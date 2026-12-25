@@ -77,6 +77,9 @@ type Config struct {
 	// (ADR 0044).
 	Unpack unpacker
 
+	// InContainer says that ServerDock itself runs in a container.
+	InContainer bool
+
 	// Free reads the free space watched during a load; nil for the real one.
 	Free DiskFree
 
@@ -155,6 +158,16 @@ const (
 	CodeTokenLost  = "token_lost" // the git token was lost with the master key
 	CodeSourceGone = "source_gone"
 )
+
+// Untag removes a name a build of this server left in Docker, by name and unforced; a name
+// Docker does not have is fine.
+func (b *Builder) Untag(ctx context.Context, ref string) error {
+	err := b.cfg.Docker.ImageUntag(ctx, ref)
+	if errors.Is(err, dockerapi.ErrNotFound) {
+		return nil
+	}
+	return err
+}
 
 // Sweep stops and removes a BuildKit container left by an earlier process (its idle
 // timer died with it, or an older version only stopped it), and with it an exported

@@ -18,6 +18,7 @@ import (
 
 // loadFake is the Docker of one load.
 type loadFake struct {
+	noStore  bool
 	got      strings.Builder
 	info     dockerapi.ImageInfo // what inspect says after the load; ID "" is the manifest's
 	loadErr  error
@@ -73,6 +74,9 @@ func (f *loadFake) ImageUntag(_ context.Context, ref string) error {
 }
 
 func (f *loadFake) ImageStore(context.Context) (dockerapi.ImageStore, error) {
+	if f.noStore {
+		return dockerapi.ImageStore{}, errors.New("no answer")
+	}
 	return dockerapi.ImageStore{Root: "/fake/docker"}, nil
 }
 
@@ -110,20 +114,21 @@ func TestLoad(t *testing.T) {
 		untag  bool
 		loaded bool
 	}{
-		"taken":                      {loaded: true},
-		"the config's id is taken":   {f: loadFake{info: dockerapi.ImageInfo{ID: "config"}}, loaded: true},
-		"another id":                 {f: loadFake{info: dockerapi.ImageInfo{ID: "sha256:" + sha("x")}}, want: ErrLoadOtherID, untag: true, loaded: true},
-		"a reserved label":           {f: loadFake{info: dockerapi.ImageInfo{HasReservedLabel: true}}, want: ErrLoadLabel, untag: true, loaded: true},
-		"another processor":          {f: loadFake{info: dockerapi.ImageInfo{OS: "linux", Architecture: "mips"}}, want: ErrLoadPlatform, untag: true, loaded: true},
-		"the name was there before":  {f: loadFake{info: dockerapi.ImageInfo{HasReservedLabel: true}, there: true}, want: ErrLoadLabel, loaded: true},
-		"docker fails":               {f: loadFake{loadErr: failed}, want: failed, untag: true},
-		"a full disk":                {o: func(o *LoadOptions) { o.Free = full }, want: ErrLoadDiskFull, untag: true},
-		"under five percent":         {o: func(o *LoadOptions) { o.Free = lowShare }, want: ErrLoadDiskFull, untag: true},
-		"the disk cannot be read":    {o: func(o *LoadOptions) { o.Free = unreadable }, want: ErrLoadNoDisk, untag: true},
-		"unreadable, in a container": {o: func(o *LoadOptions) { o.Free, o.Unwatched = unreadable, func() {} }, loaded: true},
-		"unpacks past the room":      {o: func(o *LoadOptions) { o.Free = tight }, want: errTooLarge, untag: true},
-		"too many bytes":             {o: func(o *LoadOptions) { o.maxBytes = 1000 }, want: ErrLoadTooBig, untag: true},
-		"too long":                   {f: loadFake{after: time.Hour}, o: func(o *LoadOptions) { o.maxTime = 200 * time.Millisecond }, want: ErrLoadTooLong, untag: true},
+		"taken":                                 {loaded: true},
+		"the config's id is taken":              {f: loadFake{info: dockerapi.ImageInfo{ID: "config"}}, loaded: true},
+		"another id":                            {f: loadFake{info: dockerapi.ImageInfo{ID: "sha256:" + sha("x")}}, want: ErrLoadOtherID, untag: true, loaded: true},
+		"a reserved label":                      {f: loadFake{info: dockerapi.ImageInfo{HasReservedLabel: true}}, want: ErrLoadLabel, untag: true, loaded: true},
+		"another processor":                     {f: loadFake{info: dockerapi.ImageInfo{OS: "linux", Architecture: "mips"}}, want: ErrLoadPlatform, untag: true, loaded: true},
+		"the name was there before":             {f: loadFake{info: dockerapi.ImageInfo{HasReservedLabel: true}, there: true}, want: ErrLoadLabel, loaded: true},
+		"docker fails":                          {f: loadFake{loadErr: failed}, want: failed, untag: true},
+		"a full disk":                           {o: func(o *LoadOptions) { o.Free = full }, want: ErrLoadDiskFull, untag: true},
+		"under five percent":                    {o: func(o *LoadOptions) { o.Free = lowShare }, want: ErrLoadDiskFull, untag: true},
+		"the disk cannot be read":               {o: func(o *LoadOptions) { o.Free = unreadable }, want: ErrLoadNoDisk, untag: true},
+		"unreadable, in a container":            {o: func(o *LoadOptions) { o.Free, o.Unwatched = unreadable, func() {} }, loaded: true},
+		"docker names no store, in a container": {f: loadFake{noStore: true}, o: func(o *LoadOptions) { o.Unwatched = func() {} }, want: ErrLoadNoDisk, untag: true},
+		"unpacks past the room":                 {o: func(o *LoadOptions) { o.Free = tight }, want: errTooLarge, untag: true},
+		"too many bytes":                        {o: func(o *LoadOptions) { o.maxBytes = 1000 }, want: ErrLoadTooBig, untag: true},
+		"too long":                              {f: loadFake{after: time.Hour}, o: func(o *LoadOptions) { o.maxTime = 200 * time.Millisecond }, want: ErrLoadTooLong, untag: true},
 		// Neither a Docker that stops reading nor one that unpacks for long is the sender's
 		// silence (D3).
 		"docker stops reading": {f: loadFake{before: 400 * time.Millisecond}, o: func(o *LoadOptions) { o.stall, o.FromStart = 100*time.Millisecond, true }, loaded: true},
@@ -256,5 +261,23 @@ func TestDiskMargin(t *testing.T) {
 	o.Free = func(string) (uint64, uint64, error) { return 10 << 30, 250 << 30, nil }
 	if room, err := (&guard{o: &o}).room([]string{"/x"}); err != nil || room != 5<<30 {
 		t.Fatalf("10 GB free on a 250 GB disk: room %d, %v", room, err)
+	}
+}
+
+func TestDiskMarginOnAHugeDisk(t *testing.T) {
+	o := LoadOptions{Free: func(string) (uint64, uint64, error) { return 6 << 30, 2000 << 30, nil }}
+	if room, err := (&guard{o: &o}).room([]string{"/x"}); err != nil || room != 1<<30 {
+		t.Fatalf("6 GB free on a 2 TB disk: room %d, %v", room, err)
+	}
+}
+
+// The archive's own blobs take room beside what they unpack to.
+func TestUnpackLimitCountsTheArchive(t *testing.T) {
+	c := &carried{o: relayOptions{MaxUnpacked: func() int64 { return 100 }}, left: -1}
+	if err := c.take(60); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.take(60); !errors.Is(err, errTooLarge) {
+		t.Fatalf("%v", err)
 	}
 }

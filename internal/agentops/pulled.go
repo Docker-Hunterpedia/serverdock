@@ -98,9 +98,10 @@ type builtImage struct {
 
 // unsure reports a name Docker may still be about to give: its load did not end well, and
 // Docker's older image store goes on with a load it has in full. Such a name stays on the
-// list although Docker does not have it.
+// list although Docker does not have it. Added is from before the load, which may itself
+// take the whole of LoadMaxTime, so the wait is twice that.
 func (e builtImage) unsure() bool {
-	return e.ID == "" && time.Since(time.Unix(e.Added, 0)) < build.LoadMaxTime
+	return e.ID == "" && time.Since(time.Unix(e.Added, 0)) < 2*build.LoadMaxTime
 }
 
 // builtSet is the images this agent loaded itself, kept apart from the pulled ids so that
@@ -115,26 +116,32 @@ type builtSet struct {
 var errBuiltFull = errors.New("agentops: the list of built images is full")
 
 // loadBuilt reads the file; a missing or damaged one is an empty set, and its images are
-// then neither started nor removed by this agent: build again.
-func loadBuilt(path string) *builtSet {
+// then neither started nor removed by this agent: build again. The error says that a file
+// that is there could not be used.
+func loadBuilt(path string) (*builtSet, error) {
 	b := &builtSet{path: path}
 	if path == "" {
-		return b
+		return b, nil
 	}
 	raw, err := os.ReadFile(path)
-	if err != nil || len(raw) > 256<<10 {
-		return b
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return b, nil
+	case err != nil:
+		return b, err
+	case len(raw) > 256<<10:
+		return b, errors.New("the file is too large")
 	}
 	var list []builtImage
-	if json.Unmarshal(raw, &list) != nil {
-		return b
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return b, err
 	}
 	for _, e := range list {
 		if len(b.list) < maxBuilt && builtRefRe().MatchString(e.Ref) && (e.ID == "" || imageIDRe().MatchString(e.ID)) {
 			b.list = append(b.list, e)
 		}
 	}
-	return b
+	return b, nil
 }
 
 func (b *builtSet) hasRef(ref string) bool {
@@ -160,14 +167,27 @@ func (b *builtSet) all() []builtImage {
 // the name is not kept.
 func (b *builtSet) add(ref string, gone func(ref string) bool) error {
 	if b.hasRef(ref) {
+		// A name that is loaded again starts its wait again.
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for i := range b.list {
+			if b.list[i].Ref == ref && b.list[i].ID == "" {
+				b.list[i].Added = time.Now().Unix()
+				return b.save()
+			}
+		}
 		return nil
 	}
 	if list := b.all(); len(list) >= maxBuilt {
+		var dropped []string
 		for _, e := range list {
 			if !e.unsure() && gone(e.Ref) {
-				if err := b.drop(e.Ref); err != nil {
-					return err
-				}
+				dropped = append(dropped, e.Ref)
+			}
+		}
+		if len(dropped) > 0 {
+			if err := b.drop(dropped...); err != nil {
+				return err
 			}
 		}
 	}
@@ -197,10 +217,10 @@ func (b *builtSet) setID(ref, id string) error {
 	return b.save()
 }
 
-func (b *builtSet) drop(ref string) error {
+func (b *builtSet) drop(refs ...string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.list = slices.DeleteFunc(slices.Clone(b.list), func(e builtImage) bool { return e.Ref == ref })
+	b.list = slices.DeleteFunc(slices.Clone(b.list), func(e builtImage) bool { return slices.Contains(refs, e.Ref) })
 	return b.save()
 }
 

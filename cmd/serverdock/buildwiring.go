@@ -10,6 +10,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/commitstatus"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
@@ -57,7 +58,8 @@ func newBuildWiring(st *store.Store, box *secretbox.Box, docker *dockerapi.Clien
 	pol := outboundPolicy(st, docker)
 	cache := webhook.DBReplay{DB: st} // per-source quotas, survives restarts
 	b := build.New(build.Config{Docker: docker, Instance: instance, Policy: pol, Log: log, Unpack: build.UnpackLayer,
-		Settings: func(ctx context.Context) (build.Settings, error) { return build.LoadSettings(ctx, st.R) }})
+		InContainer: policy.RunningInContainer(policy.OSBindFS()),
+		Settings:    func(ctx context.Context) (build.Settings, error) { return build.LoadSettings(ctx, st.R) }})
 	gh := &github.App{DB: st, Box: box, Cache: cache, Policy: pol, Log: log}
 	w := &buildWiring{
 		builder: b, github: gh,
@@ -76,9 +78,11 @@ func (w *buildWiring) sweep(ctx context.Context, wg *sync.WaitGroup) {
 
 // dailyWithBuildSweep tries once more, with the daily job, what Sweep at start removes: the
 // cache of a fork's build that could not be removed when the build ended.
-func dailyWithBuildSweep(next func(context.Context), sweep func(context.Context)) func(context.Context) {
+func dailyWithBuildSweep(next func(context.Context), sweeps ...func(context.Context)) func(context.Context) {
 	return func(ctx context.Context) {
 		next(ctx)
-		sweep(ctx)
+		for _, sweep := range sweeps {
+			sweep(ctx)
+		}
 	}
 }

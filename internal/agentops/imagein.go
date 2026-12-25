@@ -99,8 +99,11 @@ func (h *handlers) imageIn(ctx context.Context, raw json.RawMessage, out *agent.
 		}
 		return nil, h.imageInError(ctx, err)
 	}
+	// Without its id on the list the image cannot be started after a restart. The name stays,
+	// so a clean-up takes it.
 	if err := h.built.setID(a.Ref, id); err != nil {
 		h.Log.Warn("the built image's id could not be saved", "err", agent.CleanText(err.Error(), 128))
+		return nil, opErr(agent.CodeUnavailable, "the image was loaded, but its id could not be saved")
 	}
 	return ImageInResult{ID: id}, nil
 }
@@ -176,7 +179,16 @@ func (h *handlers) builtImagesRemove(ctx context.Context, raw json.RawMessage, _
 	var res BuiltImagesRemoveResult
 	var failed error
 	prefix := "serverdock.invalid/s" + strconv.FormatInt(a.Service, 10) + ":b"
-	for _, e := range h.built.all() {
+	list := h.built.all()
+	// A build from cache can give the same image under the next name. Of this service's names
+	// for one image the newest stays, so that the list does not fill with them.
+	newest := map[string]string{}
+	for _, e := range list {
+		if strings.HasPrefix(e.Ref, prefix) && e.ID != "" {
+			newest[e.ID] = e.Ref
+		}
+	}
+	for _, e := range list {
 		number, ours := strings.CutPrefix(e.Ref, prefix)
 		if n, err := strconv.ParseInt(number, 10, 64); !ours || err != nil || n >= a.Below {
 			continue
@@ -189,7 +201,7 @@ func (h *handlers) builtImagesRemove(ctx context.Context, raw json.RawMessage, _
 		case err != nil:
 			failed = err
 			continue
-		case stays[info.ID] || stays[e.ID]:
+		case (stays[info.ID] || stays[e.ID]) && (e.ID != info.ID || newest[e.ID] == e.Ref):
 			continue
 		default:
 			// By name and unforced: an image with another name too loses only ours.

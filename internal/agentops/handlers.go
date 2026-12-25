@@ -251,7 +251,10 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		if d.PulledFile != "" {
 			built = filepath.Join(filepath.Dir(d.PulledFile), "built.json")
 		}
-		h.built = loadBuilt(built)
+		var err error
+		if h.built, err = loadBuilt(built); err != nil {
+			d.Log.Warn("the list of built images could not be read: what it named is neither started nor removed; build again", "err", agent.CleanText(err.Error(), 128))
+		}
 		for _, id := range d.pulledSeed {
 			_ = h.pulled.add(id)
 		}

@@ -466,3 +466,48 @@ func TestBuiltImagesRemove(t *testing.T) {
 		t.Errorf("list %q", left)
 	}
 }
+
+// Of a service's names for one image the newest stays, so that rebuilds from cache do not
+// fill the list while that image is live.
+func TestRebuiltNamesOfALiveImage(t *testing.T) {
+	id := digest("same")
+	entries, names := map[string]string{}, map[string]string{}
+	for i := 1; i <= 4; i++ {
+		n := fmt.Sprintf("serverdock.invalid/s1:b%d", i)
+		entries[n], names[n] = id, id
+	}
+	entries["serverdock.invalid/s2:b1"], names["serverdock.invalid/s2:b1"] = id, id
+	pulled := filepath.Join(t.TempDir(), "pulled.json")
+	writeBuilt(t, pulled, entries)
+	r := newImageRig(t, &imageDocker{names: names, used: []string{id}}, pulled)
+	n, err := r.c.BuiltImagesRemove(context.Background(), agentops.BuiltImagesRemoveArgs{Service: 1, Below: 9, Keep: []string{id}})
+	left := slices.Sorted(maps.Keys(agentops.BuiltNames(pulled)))
+	if err != nil || n != 3 || len(left) != 2 || left[1] != "serverdock.invalid/s2:b1" {
+		t.Fatalf("%d %v %q", n, err, left)
+	}
+}
+
+func TestImageInFailsWhenTheIDCannotBeSaved(t *testing.T) {
+	const ref = "serverdock.invalid/s7:b3"
+	archive, _ := builtArchive(ref, "")
+	f := &imageDocker{hold: make(chan struct{}), holding: make(chan struct{})}
+	r := newImageRig(t, f, "")
+	file := filepath.Join(filepath.Dir(r.pulled), "built.json")
+	sent := make(chan error, 1)
+	go func() {
+		_, err := r.send(ref, archive)
+		sent <- err
+	}()
+	<-f.holding
+	// The name is saved by now; the id that follows has nowhere to go.
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(file, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	close(f.hold)
+	if err := <-sent; code(err) != agent.CodeUnavailable {
+		t.Fatalf("%v", err)
+	}
+}

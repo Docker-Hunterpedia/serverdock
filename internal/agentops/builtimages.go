@@ -25,9 +25,10 @@ func (a ImageInArgs) Check() error {
 }
 
 // BuiltImagesRemoveArgs is the request of built_images_remove: the built images of one
-// service with a build number below Below go, except those in Keep (image ids). The panel
-// reads Below (its next build number) before it reads Keep, so an image that arrives between
-// the two stays.
+// service with a build number below Below go, except those in Keep (image ids). Below is the
+// number of the service's oldest build that has not ended, otherwise its next number; Keep
+// holds the images of queued and running deploys too. The panel reads both in one read
+// transaction.
 type BuiltImagesRemoveArgs struct {
 	Service int64    `json:"service"`
 	Below   int64    `json:"below"`
