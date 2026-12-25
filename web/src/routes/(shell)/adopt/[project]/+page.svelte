@@ -2,9 +2,9 @@
 	// One adoption (plan 0044, D6). It goes on without this page: the page only reads it, again while ServerDock works,
 	// and says each state once. Nothing here calls an app taken over before its state is "adopted".
 	import { page } from '$app/state';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../lib/api';
-	import { MANUAL_WAY_BACK, type Adoption } from '../../../../lib/adopt';
+	import type { Adoption } from '../../../../lib/adopt';
 	import { loadErrorMessage } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
 	import Alerts from '../../../../lib/Alerts.svelte';
@@ -26,6 +26,8 @@
 	let gone = false;
 	let said = '';
 	let why = '';
+	let readAt = $state('');
+	let stageEl: HTMLElement | undefined = $state();
 	let wait = 2000; // between tries while nothing was read yet: doubled, up to half a minute
 
 	async function load() {
@@ -36,10 +38,13 @@
 			a = out.adoptions[0];
 			none = !a;
 			readError = '';
-			// Once for each state, not for each count of a step.
-			if (a && a.state !== said) {
-				if (said) status = a.stage;
-				said = a.state;
+			readAt = absolute(new Date().toISOString());
+			wait = 2000;
+			// Each new stage or reason, once: a step's count changes only a few times in a run.
+			const now = a ? [a.stage, a.reason].filter(Boolean).join('. ') : '';
+			if (now !== said) {
+				if (said) status = now;
+				said = now;
 			}
 		} catch (e) {
 			if (gone) return;
@@ -47,11 +52,12 @@
 			if (msg === undefined) return;
 			readError = msg;
 		}
-		// Again while ServerDock works, and while nothing was read yet; not in a tab nobody sees.
+		// Again while ServerDock works, and after a read that failed; not in a tab nobody sees.
 		clearTimeout(timer);
-		if (gone || document.hidden || !(a ? a.working : !none)) return;
-		timer = setTimeout(load, a ? 2000 : wait);
-		if (!a) wait = Math.min(wait * 2, 30_000);
+		if (gone || document.hidden || !(readError || (a ? a.working : !none))) return;
+		const working = !!a?.working;
+		timer = setTimeout(load, working ? 2000 : wait);
+		if (!working) wait = Math.min(wait * 2, 30_000);
 	}
 	const seen = () => (document.hidden ? clearTimeout(timer) : void load());
 	onMount(() => {
@@ -84,14 +90,20 @@
 				return;
 			}
 			// Whatever became of it, the page reads the state again before it says why.
-			await load();
+			await reread();
 			if (err instanceof ApiError) return err;
 			actionError = 'That did not work.';
 			return;
 		} finally {
 			busy = false;
 		}
+		await reread();
+	}
+	/** Reads again; when the button that had the focus is gone with the old state, the focus goes to the stage. */
+	async function reread() {
 		await load();
+		await tick();
+		if (document.activeElement === document.body) stageEl?.focus();
 	}
 
 	async function goBack() {
@@ -143,13 +155,14 @@
 		<p>{readError ? 'It could not be read. Trying again.' : 'Loading…'}</p>
 	{:else}
 		<Card id="state" title="State">
-			<p data-testid="stage"><strong>{a.stage}</strong></p>
+			<p data-testid="stage" tabindex="-1" bind:this={stageEl}><strong>{a.stage}</strong></p>
+			{#if readError}<p>Last read at {readAt}; it may have changed since. Trying again.</p>{/if}
 			{#if a.working}
 				<p>You can leave this page: the work goes on without it. Come back from Docker, then Adopt running containers.</p>
 			{:else if a.state === 'adopted'}
 				<p>Adopted on {absolute(a.finished_at)}. The old containers are stopped and kept. Nobody outside reaches the new app until you add a domain or a public port.</p>
 			{:else if a.state === 'attention'}
-				<p>ServerDock could not finish or undo this by itself. Choose whether to go back to the old app or to keep the new apps. {MANUAL_WAY_BACK}</p>
+				<p>ServerDock could not finish or undo this by itself. Choose whether to go back to the old app or to keep the new apps. The commands that start the old app by hand are in this file on the server: <code>{a.by_hand_file}</code></p>
 			{/if}
 			{#if a.reason}<p>{a.state === 'returned' ? 'Why, and what was kept:' : 'Reason:'} {a.reason}</p>{/if}
 			<div class="actions">

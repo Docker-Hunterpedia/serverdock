@@ -565,6 +565,10 @@
                   },
                   "type": "array"
                 },
+                "by_hand_file": {
+                  "description": "in attention: the file on the server with the commands that start the old app by hand",
+                  "type": "string"
+                },
                 "created_at": {
                   "type": "string"
                 },

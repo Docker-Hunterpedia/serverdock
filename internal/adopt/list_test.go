@@ -3,6 +3,7 @@ package adopt
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -51,6 +52,10 @@ func TestAdoptList(t *testing.T) {
 		out, _ := call(g, read, `{"project":"shop"}`)
 		if a := out.Adoptions[0]; a.Stage != want.stage || !slices.Equal(a.Actions, want.actions) {
 			t.Errorf("%s: %q %q", state, a.Stage, a.Actions)
+		}
+		// Only in attention is somebody to go to the server: then the file with the commands is named.
+		if got := out.Adoptions[0].ByHandFile; (state == "attention") != (filepath.IsAbs(got) && strings.HasSuffix(got, "/adoptions/1.txt")) {
+			t.Errorf("%s: by hand file %q", state, got)
 		}
 	}
 	g.exec(`UPDATE adoption_containers SET gone = 1 WHERE container_name = 'shop-db-1'`)

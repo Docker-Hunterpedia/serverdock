@@ -85,6 +85,20 @@
 	});
 	const stale = $derived(plan !== undefined && plannedFor !== JSON.stringify({ ...planInput(), project: project.trim() || plan.project }));
 
+	const STALE = 'Something changed since this check. Check again.';
+	// Said once when the plan goes stale: the sentence at its top may be far off screen.
+	let wasStale = false;
+	$effect(() => {
+		if (stale !== wasStale) status = stale ? STALE : '';
+		wasStale = stale;
+	});
+
+	/** After an Adopt that was refused, the open points are marked until they are answered. */
+	let tried = $state(false);
+	const open = $derived(new Set(tried ? answers().open.map((o) => o.id) : []));
+	const marked = (id: string) => (open.has(id) ? { 'aria-invalid': 'true' as const, 'aria-describedby': `${id}-error` } : {});
+	let limitError = $state('');
+
 	async function refuse(message: string, at: { id: string; text: string }[] = []) {
 		alert = message;
 		links = at;
@@ -98,9 +112,14 @@
 		if (busy) return;
 		alert = null;
 		links = [];
+		tried = false;
+		limitError = '';
 		const input = planInput();
 		if (!input.containers.length) return refuse('Choose what to adopt first.', groups.length ? [{ id: 'pick-0', text: 'Go to the list' }] : []);
-		if (!/^\d+$/.test(limit.trim()) || Number(limit) < 1 || Number(limit) > 360) return refuse('The longest time down is a number of minutes from 1 to 360. Nothing was checked.', [{ id: 'a-limit', text: 'Go to the field' }]);
+		if (!/^\d+$/.test(limit.trim()) || Number(limit) < 1 || Number(limit) > 360) {
+			limitError = 'A number of minutes from 1 to 360.';
+			return refuse('The longest time down is a number of minutes from 1 to 360. Nothing was checked.', [{ id: 'a-limit', text: 'Go to the field' }]);
+		}
 		busy = true;
 		status = 'Checking. Nothing is changed…';
 		try {
@@ -161,15 +180,16 @@
 
 	async function adopt() {
 		if (busy || !plan?.ready) return;
-		if (stale) return refuse('Something changed since this check. Check again. Nothing was changed.', [{ id: 'check-again', text: 'Check again' }]);
-		const { out, open } = answers();
-		if (open.length) return refuse(`${open.length} ${open.length === 1 ? 'answer is' : 'answers are'} missing. Nothing was changed.`, open);
+		if (stale) return refuse(`${STALE} Nothing was changed.`, [{ id: 'check-again', text: 'Check again' }]);
+		const { out, open: missing } = answers();
+		tried = missing.length > 0;
+		if (tried) return refuse(`${missing.length} ${missing.length === 1 ? 'answer is' : 'answers are'} missing. Nothing was changed.`, missing);
 		alert = null;
 		links = [];
 		const name = plan.project;
 		const r = await dialog!.ask({
 			title: `Adopt ${name}?`,
-			lines: [plan.downtime.text, 'The old containers are stopped and kept. Nothing is deleted. Commands are stored readable.', 'Your next step is a fresh authenticator code, if the last one is older than 5 minutes.'],
+			lines: [`Adopting stops these containers: ${plan.services.filter(adopted).map((s) => s.container).join(', ')}.`, plan.downtime.text, 'The old containers are stopped and kept. Nothing is deleted. Commands are stored readable.', 'Your next step is a fresh authenticator code, if the last one is older than 5 minutes.'],
 			label: `Type ${name} to confirm`,
 			value: '',
 			match: name,
@@ -189,7 +209,10 @@
 			await goto(`/adopt/${encodeURIComponent(name)}`);
 		} catch (err) {
 			if (err instanceof Cancelled) status = 'Cancelled. Nothing was changed.';
-			else await refuse(err instanceof ApiError ? err.message : 'It could not be started.');
+			else {
+				const msg = err instanceof ApiError ? err.message : 'It could not be started.';
+				await refuse(msg, /check again/i.test(msg) ? [{ id: 'check-again', text: 'Check again' }] : []);
+			}
 		} finally {
 			busy = false;
 		}
@@ -208,7 +231,7 @@
 	</div>
 </div>
 
-<Alerts error={alert} {links} {status} bind:this={alerts} />
+<div class="errors"><Alerts error={alert} {links} {status} bind:this={alerts} /></div>
 
 <div class="stack narrow">
 	{#if adoptions.length}
@@ -235,8 +258,8 @@
 					{/each}
 				</fieldset>
 				<Field id="a-project" label="New project's name (optional before the check)" bind:value={project} autocomplete="off" />
-				<Field id="a-limit" label="Longest time the app may be down, in minutes (1 to 360)" bind:value={limit} inputmode="numeric" autocomplete="off" />
-				<div class="actions"><button type="submit" id="check-again" class="primary" aria-disabled={busy ? 'true' : undefined}>Check what would happen</button></div>
+				<Field id="a-limit" label="Longest time the app may be down, in minutes (1 to 360)" bind:value={limit} inputmode="numeric" autocomplete="off" error={limitError} />
+				<div class="actions"><button type="submit" id="check-again" class="primary" aria-disabled={busy ? 'true' : undefined}>{plan ? 'Check again' : 'Check what would happen'}</button></div>
 			</form>
 		{/if}
 	</Card>
@@ -245,7 +268,7 @@
 		<section class="panel" aria-labelledby="plan-title">
 			<div class="pad">
 				<h2 id="plan-title" tabindex="-1">{plan.ready ? `What adopting ${plan.project} would do` : 'It cannot be adopted as it is'}</h2>
-				{#if stale}<p><strong>Something changed since this check. Check again.</strong></p>{/if}
+				{#if stale}<p><strong>{STALE}</strong></p>{/if}
 				<p><strong>{plan.downtime.text}</strong></p>
 				<p>{COMMANDS_READABLE}</p>
 				{#each plan.warnings ?? [] as w (w)}<p><strong>Warning:</strong> {w}</p>{/each}
@@ -276,9 +299,10 @@
 								<p>Variables, stored as secrets: {s.variables.filter((v) => v.state === 'secret').map((v) => v.name).join(', ') || 'none'}.{#if s.variables.some((v) => v.state === 'from_image')}{' '}Set by the image, so left out: {s.variables.filter((v) => v.state === 'from_image').map((v) => v.name).join(', ')}.{/if}</p>
 								{#each s.variables.filter((v) => v.state === 'short') as v (v.name)}
 									<fieldset>
-										<legend>{v.name} is under 8 characters, too short to be a secret</legend>
-										<label class="chk"><input type="radio" id={at(id, 'v', v.name, 'plain')} name={at(id, 'v', v.name)} value="plain" bind:group={short[at(id, 'v', v.name)]} /> <span>Store it in plain text</span></label>
-										<label class="chk"><input type="radio" name={at(id, 'v', v.name)} value="leave" bind:group={short[at(id, 'v', v.name)]} /> <span>Leave it out</span></label>
+										<legend>{s.container}: {v.name} is under 8 characters, too short to be a secret</legend>
+										<label class="chk"><input type="radio" id={at(id, 'v', v.name, 'plain')} name={at(id, 'v', v.name)} value="plain" {...marked(at(id, 'v', v.name, 'plain'))} bind:group={short[at(id, 'v', v.name)]} /> <span>Store it in plain text</span></label>
+										<label class="chk"><input type="radio" name={at(id, 'v', v.name)} value="leave" {...marked(at(id, 'v', v.name, 'plain'))} bind:group={short[at(id, 'v', v.name)]} /> <span>Leave it out</span></label>
+										{#if open.has(at(id, 'v', v.name, 'plain'))}<p class="error" id="{at(id, 'v', v.name, 'plain')}-error">Choose one of the two.</p>{/if}
 									</fieldset>
 								{/each}
 							{/if}
@@ -291,11 +315,12 @@
 										{@const hidden = (c.hidden ?? []).filter((h) => h.arg === arg)}
 										{#each hidden.length ? hidden : [{ arg, part: -1, name: '' }] as h (h.part)}
 											{@const m = at(k, arg, h.part)}
-											<Field id={m} label={h.part < 0 ? `Move argument ${arg + 1} to a variable named (optional)` : `Variable for the hidden text${h.name ? ` after ${h.name}` : ''} in argument ${arg + 1}`} bind:value={() => move[m] ?? '', (v) => (move[m] = v)} autocomplete="off" />
+											<Field id={m} label={h.part < 0 ? `Move argument ${arg + 1} to a variable named (optional)` : `Variable for the hidden text${h.name ? ` after ${h.name}` : ''} in argument ${arg + 1}`} bind:value={() => move[m] ?? '', (v) => (move[m] = v)} autocomplete="off" error={open.has(m) ? 'Name the variable for the hidden text.' : undefined} />
 											{#if move[m]?.trim()}<label class="chk"><input type="checkbox" bind:checked={plain[m]} /> <span>That text is under 8 characters: store it as a plain variable</span></label>{/if}
 										{/each}
 									{/each}
-									<label class="chk"><input type="checkbox" id={at(k, 'ns')} bind:checked={noSecret[k]} /> <span>What the {fieldWord(c.field)} of {s.container} still shows holds no secret</span></label>
+									<label class="chk"><input type="checkbox" id={at(k, 'ns')} bind:checked={noSecret[k]} {...marked(at(k, 'ns'))} /> <span>What the {fieldWord(c.field)} of {s.container} still shows holds no secret</span></label>
+									{#if open.has(at(k, 'ns'))}<p class="error" id="{at(k, 'ns')}-error">Not answered yet.</p>{/if}
 								</fieldset>
 							{/each}
 							{#if s.ports?.length}
@@ -312,7 +337,8 @@
 								{/if}
 							{/if}
 							{#each s.confirm ?? [] as d, i (i)}
-								<label class="chk"><input type="checkbox" id={at(id, 't', i)} bind:checked={ticked[statement(id, d)]} /> <span>{d.text}{d.target ? `: ${d.target}` : ''}{d.names?.length ? ` (${d.names.join(', ')})` : ''}</span></label>
+								<label class="chk"><input type="checkbox" id={at(id, 't', i)} bind:checked={ticked[statement(id, d)]} {...marked(at(id, 't', i))} /> <span>{s.container}: {d.text}{d.target ? `: ${d.target}` : ''}{d.names?.length ? ` (${d.names.join(', ')})` : ''}</span></label>
+								{#if open.has(at(id, 't', i))}<p class="error" id="{at(id, 't', i)}-error">Not answered yet.</p>{/if}
 							{/each}
 						{/if}
 						{#if s.notes?.length}<ul>{#each s.notes as f, i (i)}<li><code>{f.field}</code>: {f.reason}</li>{/each}</ul>{/if}
@@ -340,7 +366,8 @@
 					<pre tabindex="0" role="region" aria-label="Commands that start the old containers">{plan.by_hand.join('\n')}</pre>
 				{/if}
 				{#if plan.ready}
-					<div class="actions"><button type="button" class="primary" onclick={adopt} aria-disabled={busy || stale ? 'true' : undefined}>Adopt {plan.project}…</button></div>
+					{#if stale}<p id="stale-here">{STALE}</p>{/if}
+					<div class="actions"><button type="button" class="primary" onclick={adopt} aria-disabled={busy || stale ? 'true' : undefined} aria-describedby={stale ? 'stale-here' : undefined}>Adopt {plan.project}…</button></div>
 				{:else}
 					<p>Nothing was changed. Deal with what blocks it, or leave a container alone, then check again.</p>
 				{/if}
@@ -381,6 +408,11 @@
 	.svc {
 		border-top: 1px solid var(--line);
 		margin-top: 1rem;
+	}
+	.errors :global(li a) {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
 	}
 	.plainlist {
 		padding-left: 0;

@@ -57,10 +57,10 @@ test('a refused dry run says what blocks it, and offers no start', async ({ page
 	await page.goto(`${server.baseURL}/docker/containers`);
 	await page.getByRole('link', { name: 'Adopt running containers' }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Adopt running containers' })).toBeVisible();
-	await page.getByRole('button', { name: 'Check what would happen' }).click();
+	await page.getByRole('button', { name: /^Check (again|what would happen)$/ }).click();
 	await expect(page.getByRole('alert')).toContainText('Choose what to adopt first.');
 	await page.getByRole('checkbox', { name: /Compose project old/ }).check();
-	await page.getByRole('button', { name: 'Check what would happen' }).click();
+	await page.getByRole('button', { name: /^Check (again|what would happen)$/ }).click();
 	await expect(page.getByRole('heading', { name: 'It cannot be adopted as it is' })).toBeFocused();
 	await expect(page.getByText('a privileged container cannot be adopted')).toBeVisible();
 	await expect(page.getByRole('button', { name: /^Adopt / })).toHaveCount(0);
@@ -78,7 +78,7 @@ test('the dry run, its questions, the typed name, a fresh code and the progress'
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/adopt`);
 	await page.getByRole('checkbox', { name: /Compose project old/ }).check();
-	await page.getByRole('button', { name: 'Check what would happen' }).click();
+	await page.getByRole('button', { name: /^Check (again|what would happen)$/ }).click();
 	await expect(page.getByRole('heading', { name: 'What adopting shop would do' })).toBeFocused();
 	await expect(page.getByText(UNREACHED).first()).toBeVisible();
 	await expect(page.getByText('Commands are stored readable')).toBeVisible();
@@ -89,6 +89,14 @@ test('the dry run, its questions, the typed name, a fresh code and the progress'
 	// Nothing is sent while a question is open, and each one is a link to its field.
 	await page.getByRole('button', { name: 'Adopt shop…' }).click();
 	await expect(page.getByRole('alert')).toContainText('answers are missing. Nothing was changed.');
+	// The open points are marked at their fields.
+	const protection = page.getByRole('checkbox', { name: /old-web-1: .*a read-only root/ });
+	await expect(protection).toHaveAttribute('aria-invalid', 'true');
+	await expect(protection).toHaveAccessibleDescription('Not answered yet.');
+	await expect(page.getByLabel('Variable for the hidden text after --token in argument 2')).toHaveAttribute('aria-invalid', 'true');
+	await expect(page.getByRole('radio', { name: 'Leave it out' })).toHaveAccessibleDescription('Choose one of the two.');
+	await expectNoAxeViolations(page, 'adopt, open points');
+	expect((await page.getByRole('alert').getByRole('link').first().boundingBox())!.height).toBeGreaterThanOrEqual(36); // --target: 44 px, 36 with a fine pointer on a wide screen
 	await page.getByRole('alert').getByRole('link', { name: /name the variable for the hidden text/ }).click();
 	await expect(page.getByLabel('Variable for the hidden text after --token in argument 2')).toBeFocused();
 	await page.getByLabel('Variable for the hidden text after --token in argument 2').fill('API_TOKEN');
@@ -96,6 +104,12 @@ test('the dry run, its questions, the typed name, a fresh code and the progress'
 	await page.getByRole('radio', { name: 'Leave it out' }).check();
 	await page.getByRole('checkbox', { name: /a read-only root/ }).check();
 	await page.getByLabel('Port of old-web-1 that a domain will reach').selectOption('80');
+	await expect(protection).not.toHaveAttribute('aria-invalid', 'true');
+	// A change that makes the plan old is said at once, and beside the button.
+	await page.getByRole('checkbox', { name: /Leave old-db-1 alone/ }).check();
+	await expect(page.getByRole('status').filter({ hasText: 'Something changed since this check.' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Adopt shop…' })).toHaveAccessibleDescription('Something changed since this check. Check again.');
+	await page.getByRole('checkbox', { name: /Leave old-db-1 alone/ }).uncheck();
 
 	// The start: the name, then a fresh code.
 	let fresh = false;
@@ -106,9 +120,17 @@ test('the dry run, its questions, the typed name, a fresh code and the progress'
 		sent.push({ body: r.request().postDataJSON() as Record<string, unknown>, confirm: r.request().headers()['sd-confirm'] });
 		return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { adoption: 1, job: 2 } }) });
 	});
+	// A start that is refused because things changed leads to the check.
+	await page.route('**/api/v1/actions/adopt.start', (r) => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'what runs here changed since the check: check again' } }) }), { times: 1 });
+	await page.getByRole('button', { name: 'Adopt shop…' }).click();
+	await page.getByRole('dialog', { name: 'Adopt shop?' }).getByLabel('Type shop to confirm').fill('shop');
+	await page.getByRole('button', { name: 'Stop the old app and adopt' }).click();
+	await page.getByRole('alert').getByRole('link', { name: 'Check again' }).click();
+	await expect(page.getByRole('button', { name: 'Check again', exact: true })).toBeFocused();
 	await page.getByRole('button', { name: 'Adopt shop…' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Adopt shop?' });
 	await expect(dialog).toContainText(UNREACHED);
+	await expect(dialog).toContainText('Adopting stops these containers: old-web-1, old-db-1.');
 	await expectNoAxeViolations(page, 'adopt, confirmation');
 	await dialog.getByLabel('Type shop to confirm').fill('shop');
 	await page.unroute('**/api/v1/actions/adopt.list');
@@ -150,11 +172,12 @@ test('the dry run, its questions, the typed name, a fresh code and the progress'
 
 test('attention: go back, also when a container is gone; then the case is closed', async ({ page, server, admin }) => {
 	await mockServices(page, []);
-	await mockAction(page, 'adopt.list', { adoptions: [adoption('attention', 'Waits for you: the old app may be stopped', { reason: 'it could not be started' })] });
+	await mockAction(page, 'adopt.list', { adoptions: [adoption('attention', 'Waits for you: the old app may be stopped', { reason: 'it could not be started', by_hand_file: '/var/lib/serverdock/adoptions/1.txt' })] });
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/adopt/shop`);
 	await expect(page.getByRole('button', { name: 'Keep the new apps…' })).toBeVisible();
 	await expect(page.getByText('it could not be started')).toBeVisible();
+	await expect(page.getByText('/var/lib/serverdock/adoptions/1.txt')).toBeVisible();
 	await expectNoAxeViolations(page, 'adopt, attention');
 	await noHorizontalScroll(page);
 	await shot(page, 'attention');
@@ -180,8 +203,9 @@ test('attention: go back, also when a container is gone; then the case is closed
 	await mockAction(page, 'adopt.list', { adoptions: [adoption('returned', 'The old app is not fully back, these containers are gone: old-db-1', { reason: 'kept volume data' })] });
 	await dialog.getByRole('button', { name: 'Go back all the same' }).click();
 	await expect(page.getByTestId('stage')).toContainText('not fully back');
+	await expect(page.getByRole('status').filter({ hasText: 'kept volume data' })).toBeVisible();
 	expect(sent).toEqual([{ project: 'shop' }, { project: 'shop', accept_gone: true }]);
-	await expect(page.getByText('kept volume data')).toBeVisible();
+	await expect(page.getByText('Why, and what was kept: kept volume data')).toBeVisible();
 
 	await mockAction(page, 'adopt.close', {});
 	await page.getByRole('button', { name: 'I have dealt with it…' }).click();
@@ -191,6 +215,8 @@ test('attention: go back, also when a container is gone; then the case is closed
 	await mockAction(page, 'adopt.list', { adoptions: [adoption('returned', 'The old app is not fully back, these containers are gone: old-db-1', { actions: [] })] });
 	await dialog.getByRole('button', { name: 'I have dealt with it' }).click();
 	await expect(page.getByRole('button', { name: 'I have dealt with it…' })).toHaveCount(0);
+	// The button is gone: the focus is on what became of it.
+	await expect(page.getByTestId('stage')).toBeFocused();
 });
 
 test('a tick belongs to its statement: a new one is not ticked by its place', async ({ page, server, admin }) => {
@@ -203,12 +229,12 @@ test('a tick belongs to its statement: a new one is not ticked by its place', as
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/adopt`);
 	await page.getByRole('checkbox', { name: /Compose project old/ }).check();
-	await page.getByRole('button', { name: 'Check what would happen' }).click();
+	await page.getByRole('button', { name: /^Check (again|what would happen)$/ }).click();
 	await page.getByRole('checkbox', { name: /a read-only root/ }).check();
 
 	await page.unroute('**/api/v1/actions/adopt.plan');
 	await mockAction(page, 'adopt.plan', plan({ services: [service({ confirm: [readBy, root] })] }));
-	await page.getByRole('button', { name: 'Check what would happen' }).click();
+	await page.getByRole('button', { name: /^Check (again|what would happen)$/ }).click();
 	await expect(page.getByRole('checkbox', { name: /These read this folder/ })).not.toBeChecked();
 	await expect(page.getByRole('checkbox', { name: /a read-only root/ })).toBeChecked();
 
@@ -216,13 +242,14 @@ test('a tick belongs to its statement: a new one is not ticked by its place', as
 	await page.getByRole('checkbox', { name: /These read this folder/ }).check();
 	await page.unroute('**/api/v1/actions/adopt.plan');
 	await mockAction(page, 'adopt.plan', plan({ services: [service({ confirm: [{ ...readBy, names: ['backup', 'sync'] }, root] })] }));
-	await page.getByRole('button', { name: 'Check what would happen' }).click();
+	await page.getByRole('button', { name: /^Check (again|what would happen)$/ }).click();
 	await expect(page.getByRole('checkbox', { name: /backup, sync/ })).not.toBeChecked();
 
 	// A time that is no number of minutes is refused at the field, not replaced.
 	await page.getByLabel('Longest time the app may be down').fill('60 min');
-	await page.getByRole('button', { name: 'Check what would happen' }).click();
+	await page.getByRole('button', { name: /^Check (again|what would happen)$/ }).click();
 	await expect(page.getByRole('alert')).toContainText('from 1 to 360');
+	await expect(page.getByLabel('Longest time the app may be down')).toHaveAttribute('aria-invalid', 'true');
 });
 
 test('the containers named: those that run, or all of a stack where none does', async ({ page, server, admin }) => {
@@ -238,11 +265,11 @@ test('the containers named: those that run, or all of a stack where none does', 
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/adopt`);
 	await page.getByRole('checkbox', { name: /Compose project one/ }).check();
-	await page.getByRole('button', { name: 'Check what would happen' }).click();
+	await page.getByRole('button', { name: /^Check (again|what would happen)$/ }).click();
 	await expect(page.getByText('Whether files changed inside the container is not known')).toBeVisible();
 	await page.getByRole('checkbox', { name: /Compose project one/ }).uncheck();
 	await page.getByRole('checkbox', { name: /Compose project two/ }).check();
-	await page.getByRole('button', { name: 'Check what would happen' }).click();
+	await page.getByRole('button', { name: /^Check (again|what would happen)$/ }).click();
 	await expect.poll(() => asked).toEqual([[id('a')], [id('b'), id('d')]]);
 });
 
@@ -257,7 +284,8 @@ test('Docker cannot be read: the adoptions keep their links, and nothing is call
 	await expect(page.getByText('There is no container')).toHaveCount(0);
 });
 
-test('a lost connection is tried again; a lost answer stays said while the page follows; closed', async ({ page, server, admin, problems }) => {
+test('a lost connection is tried again; a lost answer stays said while the page follows; closed', async ({ page, server, admin, problems, allow5xx }) => {
+	allow5xx();
 	await mockServices(page, []);
 	await signIn(page, server, admin);
 	let reads = 0;
@@ -280,10 +308,15 @@ test('a lost connection is tried again; a lost answer stays said while the page 
 	await expectNoAxeViolations(page, 'adopt, returning');
 	await noHorizontalScroll(page);
 
+	// Reading fails: the old stage is not left to look current.
+	await page.route('**/api/v1/actions/adopt.list', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'internal', message: 'the database is busy' } }) }), { times: 1 });
+	await expect(page.getByText(/Last read at .* UTC; it may have changed since/)).toBeVisible();
+
 	now = adoption('closed', 'Finished', { working: false, actions: [] });
 	await expect(page.getByTestId('stage')).toHaveText('Finished');
 	await expect(page.getByRole('button', { name: 'Finish…' })).toHaveCount(0);
-	// The two requests that were cut on purpose are the only console errors.
+	await expect(page.getByText('Last read at')).toHaveCount(0);
+	// The requests made to fail on purpose are the only console errors.
 	for (let i = problems.length - 1; i >= 0; i--) if (/ERR_FAILED|Failed to load resource/.test(problems[i])) problems.splice(i, 1);
 });
 
