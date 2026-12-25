@@ -167,10 +167,10 @@
 				<dt>Health check</dt>
 				<dd><strong>{health.what}</strong><span class="sl">{health.how}</span></dd>
 				<dt>Deploys</dt>
-				<dd data-testid="card-strategy"><strong>{strategyWord(svc.strategy)}</strong><span class="sl">{svc.strategy === 'stop_first' ? 'Short downtime: the old version stops, then the new one starts.' : 'No downtime: traffic moves once the new version is healthy.'}</span></dd>
+				<dd data-testid="card-strategy"><strong>{strategyWord(svc.effective_strategy ?? svc.strategy)}</strong><span class="sl">{(svc.effective_strategy ?? svc.strategy) === 'stop_first' ? 'Short downtime: the old version stops, then the new one starts.' : 'No downtime: traffic moves once the new version is healthy.'}</span></dd>
 			</dl>
 			<div class="cardtext">
-				{#if forced}<p class="hint" data-testid="strategy-forced"><span aria-hidden="true">◆</span> The next deploy runs stop-first: a writable mount forces it.</p>{/if}
+				{#if forced}<p class="hint" data-testid="strategy-forced"><span aria-hidden="true">◆</span> A writable mount forces stop-first, whatever the settings say.</p>{/if}
 				{#if svc.route_error}
 					<p class="warn" data-testid="route-error"><StatusIcon name="error" /> Route problem: {svc.route_error} {#if isAdmin()}<a href="{servicePath(svc)}/settings#port">Open Settings to try again</a>.{:else}An administrator can try again.{/if}</p>
 				{:else if svc.public_port && svc.routes_stale}

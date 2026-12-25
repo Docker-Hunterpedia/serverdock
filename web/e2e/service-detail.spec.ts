@@ -829,6 +829,8 @@ test.describe('Service detail: review fixes', () => {
 			await r.fulfill({ response: res, json: body });
 		});
 		await open(page, server.baseURL, 'shop/api');
+		await expect(page.getByTestId('card-strategy')).toContainText('Stop-first');
+		await expect(page.getByTestId('card-strategy')).not.toContainText('No downtime');
 		await page.getByRole('button', { name: 'Redeploy', exact: true }).click();
 		await expect(dialog(page, 'Redeploy shop/api?')).toContainText('stop-first: the app is briefly down');
 	});
