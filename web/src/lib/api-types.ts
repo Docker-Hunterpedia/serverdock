@@ -17853,6 +17853,8 @@ export interface components {
             project: string;
         };
         TemplatesClaimedOutput: {
+            /** @description claimed, or closing: sign-up closes when the queued deploy has succeeded, and the project stays unclaimed until then */
+            account: string;
             changed: string[];
             notice: string;
             project: string;
@@ -17873,6 +17875,7 @@ export interface components {
                 kind: string;
                 note: string;
             };
+            generated: string[];
             homepage: string;
             id: string;
             images: {
@@ -17890,6 +17893,7 @@ export interface components {
             summary: string;
             /** @description of the template */
             version: string;
+            volumes: string[];
             web: {
                 port: number;
                 service: string;
@@ -17950,6 +17954,7 @@ export interface components {
                     kind: string;
                     note: string;
                 };
+                generated: string[];
                 homepage: string;
                 id: string;
                 images: {
@@ -17967,6 +17972,7 @@ export interface components {
                 summary: string;
                 /** @description of the template */
                 version: string;
+                volumes: string[];
                 web: {
                     port: number;
                     service: string;
@@ -17977,18 +17983,32 @@ export interface components {
             project: string;
         };
         TemplatesStatusOutput: {
-            /** @description unclaimed, claimed, or empty for a generated password */
+            /** @description unclaimed, closing (claimed, and the deploy that closes sign-up is not live yet), claimed, or empty for a generated password */
             account: string;
             /** @description the version in this ServerDock */
             available?: string;
+            /** @description the claim also closes sign-up, for everyone */
+            closes_signup?: boolean;
             databases: string[];
             /** @description the version of the template that was applied last */
             installed: string;
+            missing: string[];
             /** @description left out when the template left the catalog: no more updates come */
             name?: string;
             /** @description about the first account */
             note?: string;
             project: string;
+            states: {
+                /** @description the newest deploy: none, queued, running, failed or live */
+                deploy: string;
+                domain?: string;
+                /** @description a version of the service is live */
+                live: boolean;
+                /** @description the name of a site login in front of the service */
+                login?: string;
+                /** @description <project>/<service> */
+                service: string;
+            }[];
             template: string;
             /** @description <project>/<service> of the service a domain serves */
             web?: string;
@@ -18010,10 +18030,12 @@ export interface components {
             project: string;
         };
         TemplatesUpdateCheckOutput: {
-            /** @description unclaimed, claimed, or empty for a generated password */
+            /** @description unclaimed, closing (claimed, and the deploy that closes sign-up is not live yet), claimed, or empty for a generated password */
             account: string;
             /** @description the version in this ServerDock */
             available?: string;
+            /** @description the claim also closes sign-up, for everyone */
+            closes_signup?: boolean;
             databases: string[];
             /** @description of what was seen: give it to compose.deploy */
             digest?: string;
@@ -18029,6 +18051,7 @@ export interface components {
             installed: string;
             /** @description services of the project that the file does not list: compose.deploy leaves them as they are */
             kept?: string[];
+            missing: string[];
             /** @description left out when the template left the catalog: no more updates come */
             name?: string;
             /** @description about the first account */
@@ -18103,6 +18126,17 @@ export interface components {
                 /** @description name:target[:ro] */
                 volumes?: string[];
                 working_dir?: string;
+            }[];
+            states: {
+                /** @description the newest deploy: none, queued, running, failed or live */
+                deploy: string;
+                domain?: string;
+                /** @description a version of the service is live */
+                live: boolean;
+                /** @description the name of a site login in front of the service */
+                login?: string;
+                /** @description <project>/<service> */
+                service: string;
             }[];
             template: string;
             /** @description <project>/<service> of the service a domain serves */

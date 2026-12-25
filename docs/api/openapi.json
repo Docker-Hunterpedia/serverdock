@@ -40133,6 +40133,10 @@
       "TemplatesClaimedOutput": {
         "additionalProperties": false,
         "properties": {
+          "account": {
+            "description": "claimed, or closing: sign-up closes when the queued deploy has succeeded, and the project stays unclaimed until then",
+            "type": "string"
+          },
           "changed": {
             "items": {
               "type": "string"
@@ -40148,6 +40152,7 @@
         },
         "required": [
           "project",
+          "account",
           "changed",
           "notice"
         ],
@@ -40212,6 +40217,12 @@
             ],
             "type": "object"
           },
+          "generated": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "homepage": {
             "type": "string"
           },
@@ -40270,6 +40281,12 @@
             "description": "of the template",
             "type": "string"
           },
+          "volumes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "web": {
             "additionalProperties": false,
             "properties": {
@@ -40299,7 +40316,9 @@
           "web",
           "needs",
           "first_account",
-          "images"
+          "images",
+          "volumes",
+          "generated"
         ],
         "type": "object"
       },
@@ -40480,6 +40499,12 @@
                   ],
                   "type": "object"
                 },
+                "generated": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "homepage": {
                   "type": "string"
                 },
@@ -40538,6 +40563,12 @@
                   "description": "of the template",
                   "type": "string"
                 },
+                "volumes": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "web": {
                   "additionalProperties": false,
                   "properties": {
@@ -40567,7 +40598,9 @@
                 "web",
                 "needs",
                 "first_account",
-                "images"
+                "images",
+                "volumes",
+                "generated"
               ],
               "type": [
                 "object",
@@ -40599,12 +40632,16 @@
         "additionalProperties": false,
         "properties": {
           "account": {
-            "description": "unclaimed, claimed, or empty for a generated password",
+            "description": "unclaimed, closing (claimed, and the deploy that closes sign-up is not live yet), claimed, or empty for a generated password",
             "type": "string"
           },
           "available": {
             "description": "the version in this ServerDock",
             "type": "string"
+          },
+          "closes_signup": {
+            "description": "the claim also closes sign-up, for everyone",
+            "type": "boolean"
           },
           "databases": {
             "items": {
@@ -40616,6 +40653,12 @@
             "description": "the version of the template that was applied last",
             "type": "string"
           },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "description": "left out when the template left the catalog: no more updates come",
             "type": "string"
@@ -40626,6 +40669,39 @@
           },
           "project": {
             "type": "string"
+          },
+          "states": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "deploy": {
+                  "description": "the newest deploy: none, queued, running, failed or live",
+                  "type": "string"
+                },
+                "domain": {
+                  "type": "string"
+                },
+                "live": {
+                  "description": "a version of the service is live",
+                  "type": "boolean"
+                },
+                "login": {
+                  "description": "the name of a site login in front of the service",
+                  "type": "string"
+                },
+                "service": {
+                  "description": "\u003cproject\u003e/\u003cservice\u003e",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "deploy",
+                "live"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "template": {
             "type": "string"
@@ -40640,6 +40716,8 @@
           "template",
           "installed",
           "account",
+          "states",
+          "missing",
           "databases"
         ],
         "type": "object"
@@ -40695,12 +40773,16 @@
         "additionalProperties": false,
         "properties": {
           "account": {
-            "description": "unclaimed, claimed, or empty for a generated password",
+            "description": "unclaimed, closing (claimed, and the deploy that closes sign-up is not live yet), claimed, or empty for a generated password",
             "type": "string"
           },
           "available": {
             "description": "the version in this ServerDock",
             "type": "string"
+          },
+          "closes_signup": {
+            "description": "the claim also closes sign-up, for everyone",
+            "type": "boolean"
           },
           "databases": {
             "items": {
@@ -40747,6 +40829,12 @@
           },
           "kept": {
             "description": "services of the project that the file does not list: compose.deploy leaves them as they are",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "missing": {
             "items": {
               "type": "string"
             },
@@ -40993,6 +41081,39 @@
             },
             "type": "array"
           },
+          "states": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "deploy": {
+                  "description": "the newest deploy: none, queued, running, failed or live",
+                  "type": "string"
+                },
+                "domain": {
+                  "type": "string"
+                },
+                "live": {
+                  "description": "a version of the service is live",
+                  "type": "boolean"
+                },
+                "login": {
+                  "description": "the name of a site login in front of the service",
+                  "type": "string"
+                },
+                "service": {
+                  "description": "\u003cproject\u003e/\u003cservice\u003e",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "deploy",
+                "live"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "template": {
             "type": "string"
           },
@@ -41006,6 +41127,8 @@
           "template",
           "installed",
           "account",
+          "states",
+          "missing",
           "databases",
           "ok",
           "problems",
