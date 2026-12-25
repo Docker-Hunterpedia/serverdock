@@ -258,7 +258,7 @@ func newVolRig(t *testing.T, image string) *volRig {
 	k.releaseServer, k.releaseApp = relSrv, relApp
 	k.project = "sd-vb-switch"
 	k.args = []string{"server", "--data", k.data, "--control-socket", k.sock, "--listen", k.listen, "--https-listen", k.https,
-		"--docker-socket", "/var/run/docker.sock", "--allow-loopback-registry", "--app-subnet", "10.233.1.0/24", "--project-pool", "10.234.1.0/24"}
+		"--docker-socket", "/var/run/docker.sock", "--allow-loopback-registry", "--app-subnet", "10.231.246.0/24", "--project-pool", "10.232.246.0/24"}
 	t.Cleanup(k.cleanup)
 	g.killRig, g.endpoint = k, srv.URL
 	return g
@@ -484,7 +484,7 @@ func TestKillNineVolumeCopyOfSeveralContainers(t *testing.T) {
 	}
 	g := newVolRig(t, image)
 	g.project = "sd-43a-copy"
-	g.args[len(g.args)-3], g.args[len(g.args)-1] = "10.233.2.0/24", "10.234.2.0/24"
+	g.args[len(g.args)-3], g.args[len(g.args)-1] = "10.231.247.0/24", "10.232.247.0/24"
 	// While stall is set an upload is not read, so the copy stands still with the app stopped.
 	var stall atomic.Bool
 	release := make(chan struct{})
@@ -640,7 +640,7 @@ func TestKillNineDuringAStopGrace(t *testing.T) {
 	}
 	g := newVolRig(t, image)
 	g.project = "sd-43a-grace"
-	g.args[len(g.args)-3], g.args[len(g.args)-1] = "10.233.3.0/24", "10.234.3.0/24"
+	g.args[len(g.args)-3], g.args[len(g.args)-1] = "10.231.248.0/24", "10.232.248.0/24"
 	p := g.start()
 	g.setup()
 	p.Stop()

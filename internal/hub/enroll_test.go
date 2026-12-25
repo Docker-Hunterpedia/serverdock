@@ -21,7 +21,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
-	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 // enrollEnv is the hub as runServer builds it with enrolled servers: the agent
@@ -59,10 +59,7 @@ func newEnrollEnv(t *testing.T, opts ...Option) *enrollEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := storetest.Open(t)
 	reg := &servers.Registry{DB: st, Signer: mgr, Now: now}
 	flaky := &flakyRegistry{Registry: reg}
 	e := &enrollEnv{hub: New(ctx, quiet, append([]Option{WithRegistry(flaky, mgr)}, opts...)...), reg: reg, flaky: flaky, pki: mgr, fp: mgr.CAFingerprint(),
@@ -84,7 +81,7 @@ func newEnrollEnv(t *testing.T, opts ...Option) *enrollEnv {
 	e.addr = raw.Addr().String()
 	e.url = "wss://" + e.addr + agent.ConnectPath
 	e.base = "https://" + e.addr
-	t.Cleanup(func() { cancel(); e.srv.Close(); <-done; st.Close() })
+	t.Cleanup(func() { cancel(); e.srv.Close(); <-done })
 	return e
 }
 

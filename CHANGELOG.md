@@ -13,6 +13,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **More kinds of secrets are removed from build logs, MCP answers, the support bundle and change requests:** cookie headers, passwords given on a command line, `pass`, `pwd` and similar names, the bodies of private keys, JSON Web Tokens, and the usual keys of AWS, GitHub, GitLab, Slack, Stripe, OpenAI, Anthropic, Google, npm, PyPI, Docker Hub, Hugging Face and SendGrid. It stays a safety net: a secret in an unusual form can still show.
 
 ### Fixed
+- **An SFTP backup target whose folder could not be set up** (a full disk, a request that was cut off) left an empty marker file behind and failed from then on. The file is now removed or written at the next try.
 - **HTTPS of an app on a connected server** stopped after several restarts of ServerDock (each of them also waited a minute for that server), and "Try again now" said it had worked when it had not. Both are repaired; names paused this way are resumed by the upgrade.
 - **A build that is cancelled, times out or loses its stream now stops.** It could go on running in the builder, with its Git token and build secrets, until the builder was next restarted.
 - When the connection is lost during a change, the panel now says that the change may have gone through.

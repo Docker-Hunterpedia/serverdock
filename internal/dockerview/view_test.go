@@ -22,6 +22,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 const install = "0123456789abcdef0123456789abcdef"
@@ -130,11 +131,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	if _, err := st.W.Exec(`UPDATE meta SET value = ? WHERE key = 'install_id'`, install); err != nil {
 		t.Fatal(err)
 	}

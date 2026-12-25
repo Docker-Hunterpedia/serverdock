@@ -23,6 +23,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream/s3test"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -130,6 +131,7 @@ type rig struct {
 	agent    *fakeAgent
 	sched    *jobs.Scheduler
 	bucket   *s3test.Fake
+	bd       *backup.Deps
 	now      time.Time
 	running  string
 	problems []string
@@ -171,6 +173,7 @@ func newRig(t *testing.T) *rig {
 	}
 	bd := &backup.Deps{DB: st, Box: box, Jobs: g.sched, Locks: &deploy.ServiceLocks{}, Log: log, Now: clock, S3Dial: dial}
 	backup.Register(g.reg, bd)
+	g.bd = bd
 	locks := &deploy.ServiceLocks{}
 	g.d = &Deps{DB: st, Box: box, Ops: g.agent, Jobs: g.sched, Refresh: refresher{}, Instance: "0123456789abcdef", Log: log, Now: clock,
 		Open: func(ctx context.Context, id, estimate int64, _ func(int)) (Place, error) {
@@ -315,6 +318,19 @@ func TestCopyIsStoredReadBackAndListed(t *testing.T) {
 	}
 	if b = g.copies()[0]; b.State != "failed" || !strings.Contains(b.Error, "read back") || len(g.bucket.Keys()) != 2 {
 		t.Fatalf("%+v %v", b, g.bucket.Keys())
+	}
+}
+
+// A folder on the server takes only ServerDock's own names: a volume copy's is one.
+func TestCopyToAFolderTarget(t *testing.T) {
+	g := newRig(t)
+	g.bd.Dirs = targets.Dirs{Data: t.TempDir()}
+	g.must(admin(), "backups.target_set", map[string]any{"kind": "local", "name": "disk"})
+	if err := g.copyNow("stop"); err != nil {
+		t.Fatal(err)
+	}
+	if b := g.copies()[0]; b.State != "verified" {
+		t.Fatalf("%+v", b)
 	}
 }
 

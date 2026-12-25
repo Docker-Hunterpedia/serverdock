@@ -40,7 +40,7 @@ exec docker-entrypoint.sh mysqld --persisted-globals-load=OFF --general-log=OFF 
 )
 
 const (
-	postgresSet = `exec psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres <<'SDEOF'
+	postgresSet = postgresNoLimit + `exec psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres <<'SDEOF'
 \getenv u POSTGRES_USER
 \getenv p POSTGRES_PASSWORD
 SET log_statement = 'none';
@@ -55,7 +55,7 @@ DROP ROLE IF EXISTS serverdock_reader;
 ALTER ROLE :"u" PASSWORD :'p';
 SDEOF`
 	// Each try must succeed with the password and fail without it.
-	postgresTry = `t() { PGPASSWORD="$1" psql -XAtq -h 127.0.0.1 -U "$POSTGRES_USER" -d postgres -c 'SELECT 1' 2>/dev/null; }
+	postgresTry = postgresNoLimit + `t() { PGPASSWORD="$1" psql -XAtq -h 127.0.0.1 -U "$POSTGRES_USER" -d postgres -c 'SELECT 1' 2>/dev/null; }
 [ "$(t "$POSTGRES_PASSWORD")" = 1 ] && ! t "x$POSTGRES_PASSWORD"`
 	mysqlTry = `t() { MYSQL_PWD="$2" mysql -h127.0.0.1 --protocol=tcp -u"$1" -N -e 'SELECT 1' 2>/dev/null; }
 [ "$(t "$MYSQL_USER" "$MYSQL_PASSWORD")" = 1 ] && [ "$(t root "$MYSQL_ROOT_PASSWORD")" = 1 ] &&

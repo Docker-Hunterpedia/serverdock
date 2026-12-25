@@ -1083,7 +1083,8 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 		o.ServerStatus = d.serverStatus(r.server.String)
 	}
 	o.EnvLost, o.FilesLost, o.Database = r.envLost, r.filesLost, r.database
-	o.DatabaseOpen, o.DatabaseUnchecked = r.databaseOpen, r.unchecked
+	// Before the first deploy there is nothing to check.
+	o.DatabaseOpen, o.DatabaseUnchecked = r.databaseOpen, r.unchecked && r.activeDeploy.Valid
 	o.Volumes = volumesOf(mounts)
 	o.DNSName = r.name
 	o.EffectiveStrategy = r.strategy

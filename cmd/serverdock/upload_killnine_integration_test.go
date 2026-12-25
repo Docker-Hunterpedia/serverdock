@@ -45,7 +45,7 @@ func killUpload(t *testing.T, at string) {
 	srv, release := testbin.ReserveAddrs(t, 2)
 	k.releaseServer, k.releaseApp = release, func() {}
 	k.args = []string{"server", "--data", k.data, "--control-socket", k.sock, "--listen", srv[0], "--https-listen", srv[1],
-		"--docker-socket", "/var/run/docker.sock", "--app-subnet", "10.233.1.0/24", "--project-pool", "10.234.0.0/24"}
+		"--docker-socket", "/var/run/docker.sock", "--app-subnet", "10.231.245.0/24", "--project-pool", "10.232.245.0/24"}
 	t.Cleanup(k.cleanup)
 	t.Cleanup(func() { // the builder of the third case has labels of its own
 		if k.instance == "" {

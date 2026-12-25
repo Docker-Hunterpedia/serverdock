@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -125,6 +127,30 @@ func TestOwnContainerOnly(t *testing.T) {
 	}
 	if !slices.Contains(f.env, "PGOPTIONS=-c statement_timeout=0") {
 		t.Error("a time limit of the role can cut the query:", f.env)
+	}
+}
+
+// A time limit a person set for the role cuts even the SET that would lift it, so the
+// connection itself has none.
+func TestEveryPsqlStartsWithoutATimeLimit(t *testing.T) {
+	for name, script := range map[string]string{"compare": postgresCompare, "state": postgresState, "set": postgresSet, "try": postgresTry} {
+		before, _, ok := strings.Cut(script, "psql ")
+		if !ok || !strings.Contains(before, "export PGOPTIONS='-c statement_timeout=0'\n") {
+			t.Error(name, "can be cut by the role's time limit")
+		}
+	}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(f, "_test.go") && strings.Contains(string(src), "psql") && !strings.Contains(string(src), "postgresNoLimit") && !strings.Contains(string(src), "noTimeLimit") {
+			t.Error(f, "has a psql without it")
+		}
 	}
 }
 

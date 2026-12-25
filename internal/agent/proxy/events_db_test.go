@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
-	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 // Events that arrive before the registry is wired wait in the 64-entry buffer, are
@@ -14,11 +14,7 @@ import (
 // plugs domains.record_cert_event in), and the overflow is counted (plan 0006 step 6).
 func TestEventsBeforeRegistryAreBufferedThenWritten(t *testing.T) {
 	resetSink(t)
-	db, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := storetest.Open(t)
 	if _, err := db.W.Exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`); err != nil {
 		t.Fatal(err)
 	}

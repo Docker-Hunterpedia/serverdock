@@ -12,6 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
@@ -36,6 +37,7 @@ type trackDeps struct {
 	Log      *slog.Logger
 	// The backup target's dialer and keys, and who re-checks a job's actor.
 	S3Dial      func(allowPrivate bool) stream.DialFunc
+	Dirs        targets.Dirs // the folders a local target may be
 	OpenWrapped func(aad string, wrapped []byte) ([]byte, error)
 	Refresh     deploy.ActorRefresher
 	// Runner and Locks are made after the wiring, so they are asked for when a job runs.

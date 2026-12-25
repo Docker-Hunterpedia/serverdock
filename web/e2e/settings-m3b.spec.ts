@@ -122,7 +122,7 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await signIn(page, server, admin);
 		await openSettings(page, server);
 		await expect(page.getByTestId('storage-empty')).toContainText('No mounts');
-		await expect(page.getByTestId('storage-notices')).toContainText('ServerDock does not back up volumes yet');
+		await expect(page.getByTestId('storage-notices')).toContainText('A volume is copied only when you back it up, by hand or on a schedule, under Volume backups on this page');
 		await expectNoAxeViolations(page, 'settings, storage empty');
 		// Enter in an Add field adds the volume only: nothing is saved and no code is asked for.
 		const reqs = countApiRequests(page);
@@ -268,7 +268,7 @@ test.describe('Delete service with volumes', () => {
 		await expect(d.getByRole('button', { name: 'Delete shop/api, keep volumes' })).toBeVisible();
 		await expectNoAxeViolations(page, 'delete dialog with volumes');
 		await box.check();
-		await expect(box).toHaveAccessibleDescription(/The data in this volume is deleted and cannot be recovered\. ServerDock does not back up volumes yet\./);
+		await expect(box).toHaveAccessibleDescription(/The data in this volume is deleted and cannot be recovered\./);
 		await expect(dialog(page, 'Delete shop/api and its data?')).toBeVisible();
 		await expect(page.getByRole('dialog').getByRole('button', { name: 'Delete shop/api and its volumes' })).toBeVisible();
 		await expectNoAxeViolations(page, 'delete dialog, also delete checked');

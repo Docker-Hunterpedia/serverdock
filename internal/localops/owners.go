@@ -38,7 +38,7 @@ SELECT left(role, 30) || ' owns ' || string_agg(left(what, 38), ', ' ORDER BY wh
 // otherOwners refuses a helper's database in which another role owns something: asked again
 // with the app stopped, as the last thing before the dump.
 func (h *handlers) otherOwners(ctx context.Context, id string, env []string) error {
-	out, _, code, err := h.run(ctx, id, []string{"sh", "-c", `exec psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "${POSTGRES_DB:-$POSTGRES_USER}" <<'SDEOF'
+	out, _, code, err := h.run(ctx, id, []string{"sh", "-c", postgresNoLimit + `exec psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "${POSTGRES_DB:-$POSTGRES_USER}" <<'SDEOF'
 ` + postgresSession + `
 ` + postgresOwners + ` ORDER BY 1;
 SDEOF`}, env)

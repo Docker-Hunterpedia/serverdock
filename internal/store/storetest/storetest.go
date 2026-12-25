@@ -55,13 +55,22 @@ func build() {
 // test ends. It is the same as store.Open on t.TempDir().
 func Open(t testing.TB) *store.Store {
 	t.Helper()
+	return OpenIn(t, t.TempDir())
+}
+
+// OpenIn is Open in a directory of the test's own. A database that is already there is
+// opened as it is, so a test can close a store and open it again.
+func OpenIn(t testing.TB, dir string) *store.Store {
+	t.Helper()
 	once.Do(build)
 	if tmplErr != nil {
 		t.Fatalf("storetest: build the migrated template: %v", tmplErr)
 	}
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, dbFile), template, 0o600); err != nil {
-		t.Fatal(err)
+	file := filepath.Join(dir, dbFile)
+	if _, err := os.Stat(file); os.IsNotExist(err) {
+		if err := os.WriteFile(file, template, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	st, err := store.Open(context.Background(), dir)
 	if err != nil {

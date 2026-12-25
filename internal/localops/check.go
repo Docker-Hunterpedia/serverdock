@@ -135,8 +135,7 @@ var pgGrants = sync.OnceValue(func() string {
 // bounded, so it is not one query.
 var pgQueries = sync.OnceValue(func() []string {
 	grants := `SELECT json_build_object('grants', ` + pgList(pgGrants()) + `)`
-	// A time limit a person set for the role or the server must not end the check.
-	return []string{"SET statement_timeout = 0", grants, `SELECT json_build_object(` +
+	return []string{grants, `SELECT json_build_object(` +
 		`'databases', ` + pgList(`SELECT datname AS n FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres', current_database())`) + `,` +
 		`'roles', ` + pgList(`SELECT rolname AS n FROM pg_roles WHERE rolname !~ '^pg_' AND rolname <> current_user AND rolname <> '`+ReaderAccount+`'`) + `,` +
 		`'settings', ` + pgList(`SELECT concat_ws(' ', 'database ' || d.datname, 'role ' || r.rolname) || ': ' || split_part(c, '=', 1) AS n FROM pg_db_role_setting s LEFT JOIN pg_database d ON d.oid = s.setdatabase LEFT JOIN pg_roles r ON r.oid = s.setrole, unnest(s.setconfig) c WHERE r.rolname IS DISTINCT FROM '`+ReaderAccount+`'`+
@@ -158,7 +157,7 @@ func (h *handlers) checkPostgres(ctx context.Context, container, ip string, vars
 		argv = append(argv, "-c", q)
 	}
 	out, errText, code, err := h.run(ctx, container, argv,
-		[]string{"PGPASSWORD=" + pw, "PGCONNECT_TIMEOUT=10"})
+		[]string{"PGPASSWORD=" + pw, "PGCONNECT_TIMEOUT=10", noTimeLimit})
 	if err != nil {
 		return nil, err
 	}

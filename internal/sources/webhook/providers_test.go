@@ -13,6 +13,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 const hookSecret = "sdwh_0123456789abcdef0123456789abcdef"
@@ -31,11 +32,7 @@ var providerRepos = map[string]string{
 
 func providerRig(t *testing.T) (*Resolver, *store.Store) {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	box, _ := secretbox.New(bytes.Repeat([]byte{4}, 32))
 	exec := func(q string, a ...any) {
 		if _, err := st.W.Exec(q, a...); err != nil {
