@@ -199,8 +199,9 @@ func (d *svcDeps) moveBuilt(ctx context.Context, tx *sql.Tx, next jobs.BuildNext
 	}
 	var ref, from string
 	var job int64
-	err := tx.QueryRowContext(ctx, `SELECT to_ref, from_ref, job_id FROM app_moves WHERE id = ? AND to_service_id = ? AND state = 'preparing' AND job_id IS NOT NULL`,
-		next.ID, built.Service).Scan(&ref, &from, &job)
+	// A cancel that came first wins: the flag is read in the transaction that would queue.
+	err := tx.QueryRowContext(ctx, `SELECT m.to_ref, m.from_ref, m.job_id FROM app_moves m JOIN jobs j ON j.id = m.job_id AND j.cancel_requested = 0
+		WHERE m.id = ? AND m.to_service_id = ? AND m.state = 'preparing'`, next.ID, built.Service).Scan(&ref, &from, &job)
 	if errors.Is(err, sql.ErrNoRows) {
 		return actions.Conflict("the move this build belongs to is not open any more")
 	}
@@ -712,15 +713,14 @@ type AppMovesOut struct {
 
 func (d *svcDeps) listMoves(ctx context.Context, _ actions.Call, _ actions.None) (AppMovesOut, error) {
 	out := AppMovesOut{Moves: []AppMove{}}
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, mode, from_ref, to_ref, COALESCE(from_server, 'local'), COALESCE(to_server, 'local'), state,
-		COALESCE(reason_code, ''), COALESCE(reason, ''), created_at, COALESCE(stopped_at, ''), COALESCE(up_at, ''), COALESCE(raw_bytes, 0) FROM app_moves ORDER BY id DESC LIMIT 50`)
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT `+appMoveColumns+` FROM app_moves ORDER BY id DESC LIMIT 50`)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var m AppMove
-		if err := rows.Scan(&m.ID, &m.Mode, &m.From, &m.To, &m.FromServer, &m.ToServer, &m.State, &m.ReasonCode, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes); err != nil {
+		if err := rows.Scan(m.fields()...); err != nil {
 			return out, err
 		}
 		out.Moves = append(out.Moves, m)

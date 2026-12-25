@@ -1,0 +1,140 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+)
+
+// Plan 0046 A: one move, and cancelling it. A move, and a way back, can be cancelled until its
+// commit: the job that works on it is cancelled, and SettleMoves says what is left.
+
+// MoveRefIn names one move.
+type MoveRefIn struct {
+	Move int64 `json:"move" doc:"the move's id, as moves.list shows it"`
+}
+
+// Validate implements actions.Validator.
+func (in MoveRefIn) Validate() error {
+	if in.Move < 1 {
+		return errors.New("move must be 1 or more")
+	}
+	return nil
+}
+
+// MoveGetOut is one move with where to follow it.
+type MoveGetOut struct {
+	AppMove
+	Deploy     int    `json:"deploy,omitempty" doc:"the number of the move's deploy, of the app named by to; of the way back, of from"`
+	Build      int    `json:"build,omitempty" doc:"the number of the new app's build, of an app that is built again"`
+	MaxDownMin int    `json:"max_down_min"`
+	FinishedAt string `json:"finished_at,omitempty"`
+}
+
+// MoveCancelOut is the output of moves.cancel.
+type MoveCancelOut struct {
+	Move int64 `json:"move"`
+	// Status is "cancelled" (nothing had started) or "cancelling" (the job stops at its next
+	// safe point, and the old app runs again if it was stopped).
+	Status string `json:"status" enum:"cancelled,cancelling"`
+}
+
+const appMoveColumns = `id, mode, from_ref, to_ref, COALESCE(from_server, 'local'), COALESCE(to_server, 'local'), state,
+	COALESCE(reason_code, ''), COALESCE(reason, ''), created_at, COALESCE(stopped_at, ''), COALESCE(up_at, ''), COALESCE(raw_bytes, 0)`
+
+func (m *AppMove) fields() []any {
+	return []any{&m.ID, &m.Mode, &m.From, &m.To, &m.FromServer, &m.ToServer, &m.State, &m.ReasonCode, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes}
+}
+
+func (d *svcDeps) getMove(ctx context.Context, _ actions.Call, in MoveRefIn) (MoveGetOut, error) {
+	var out MoveGetOut
+	err := d.DB.R.QueryRowContext(ctx, `SELECT `+appMoveColumns+`, max_hold_min, COALESCE(finished_at, ''),
+			COALESCE((SELECT number FROM deploys d WHERE d.id = app_moves.deploy_id), 0),
+			COALESCE((SELECT MAX(number) FROM builds b WHERE b.service_id = app_moves.to_service_id), 0)
+		FROM app_moves WHERE id = ?`, in.Move).Scan(append(out.fields(), &out.MaxDownMin, &out.FinishedAt, &out.Deploy, &out.Build)...)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, actions.NotFound("no move %d", in.Move)
+	}
+	return out, err
+}
+
+func (d *svcDeps) cancelMove(ctx context.Context, _ actions.Call, in MoveRefIn) (MoveCancelOut, error) {
+	out := MoveCancelOut{Move: in.Move, Status: "cancelled"}
+	if d.Jobs == nil {
+		return out, actions.Unavailable("moving apps is not available on this server")
+	}
+	var last int64
+	// A build that ends while it is being cancelled can have queued the move's deploy: the
+	// move then names another job, which is cancelled too. There are no more than two.
+	for range 2 {
+		var state string
+		var job sql.NullInt64
+		err := d.DB.R.QueryRowContext(ctx, `SELECT state, job_id FROM app_moves WHERE id = ?`, in.Move).Scan(&state, &job)
+		if errors.Is(err, sql.ErrNoRows) {
+			return out, actions.NotFound("no move %d", in.Move)
+		}
+		if err != nil {
+			return out, err
+		}
+		if job.Valid && job.Int64 == last {
+			break
+		}
+		if state != "preparing" && state != "running" && state != "returning" {
+			if last != 0 {
+				break
+			}
+			if state == "switched" {
+				return out, actions.Conflict("the app has switched already: use Go back")
+			}
+			return out, actions.Conflict("the move has ended (%s): there is nothing to cancel", state)
+		}
+		if !job.Valid {
+			return out, actions.Conflict("the move has no job to cancel")
+		}
+		last = job.Int64
+		if err := d.cancelMoveJob(ctx, job.Int64, &out); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+// cancelMoveJob cancels the build or the deploy of a move. One that is queued, or that ended
+// without the move being settled, is settled here.
+func (d *svcDeps) cancelMoveJob(ctx context.Context, job int64, out *MoveCancelOut) error {
+	var kind, was string
+	err := d.DB.R.QueryRowContext(ctx, `SELECT kind, state FROM jobs WHERE id = ?`, job).Scan(&kind, &was)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if was == jobs.StateQueued || was == jobs.StateRunning {
+		var now string
+		if kind == jobs.KindBuild {
+			if d.Builds == nil || d.Builds.Jobs == nil {
+				return actions.Unavailable("builds are not available on this server")
+			}
+			now, err = was, d.Builds.Jobs.Cancel(ctx, job, "cancelled")
+		} else {
+			now, err = d.Jobs.CancelDeploy(ctx, job, "cancelled", nonCancellableStages)
+		}
+		switch {
+		case errors.Is(err, jobs.ErrStageNotCancellable):
+			return actions.Conflict("the app is switching and cannot be cancelled now (not_cancellable)")
+		case errors.Is(err, jobs.ErrNotCancellable):
+			// It ended meanwhile: the move's state says how.
+			return nil
+		case err != nil:
+			return err
+		}
+		if now == jobs.StateRunning {
+			out.Status = "cancelling"
+			return nil
+		}
+		d.Builds.cancelled(ctx, job)
+	}
+	d.settleCancelled(ctx, job)
+	return nil
+}

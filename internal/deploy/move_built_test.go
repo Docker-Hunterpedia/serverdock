@@ -221,3 +221,39 @@ func TestMovePlanOfABuiltAppRefusals(t *testing.T) {
 		})
 	}
 }
+
+// moves.cancel while the build waits or runs ends the move, and a build that still ends well
+// after a cancel queues no deploy.
+func TestCancelOfAMoveThatBuilds(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		t.Run(map[bool]string{false: "queued", true: "running"}[running], func(t *testing.T) {
+			m := newBuiltRig(t)
+			out, _ := m.move(t)
+			if running {
+				mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+			}
+			res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.cancel", []byte(`{"move":1}`), actions.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := map[bool]string{false: "cancelled", true: "cancelling"}[running]; res.Out.(MoveCancelOut).Status != want {
+				t.Fatalf("%+v", res.Out)
+			}
+			if running {
+				// The builder did not notice in time.
+				_ = m.runJob(out.Job)
+				mustExec(t, m.st, `UPDATE jobs SET state = 'cancelled' WHERE id = ?`, out.Job)
+				if err := SettleMoves(context.Background(), m.st, m.e.Jobs.(MoveDeleter), out.Job, m.e.now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var data int
+			if err := m.st.R.QueryRow(`SELECT count(*) FROM jobs WHERE kind = ?`, jobs.KindDataDeploy).Scan(&data); err != nil {
+				t.Fatal(err)
+			}
+			if state, _ := m.moveState(t); state != "failed" || data != 0 {
+				t.Fatal(state, data)
+			}
+		})
+	}
+}

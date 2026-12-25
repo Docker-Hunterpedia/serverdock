@@ -408,3 +408,76 @@ func TestMoveRoom(t *testing.T) {
 		}
 	}
 }
+
+// moves.cancel ends a move, and a way back, before the commit; the app that ran before goes
+// on. moves.get says where to follow it.
+func TestMoveGetAndCancel(t *testing.T) {
+	ctx := context.Background()
+	m := newMoveRig(t)
+	res, err := m.move()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := res.(MoveOut).Move
+	if id != 1 {
+		t.Fatal(id)
+	}
+	seen, err := m.reg.Invoke(ctx, adminActor(), "moves.get", []byte(`{"move":1}`), actions.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := seen.Out.(MoveGetOut)
+	if got.State != "preparing" || got.From != "p/web" || got.To != "p-2/web" || got.ToServer != "web2" || got.Deploy != 1 || got.Build != 0 || got.MaxDownMin != 30 {
+		t.Fatalf("%+v", got)
+	}
+	cancel := func(who actions.Actor) (any, error) {
+		res, err := m.reg.Invoke(ctx, who, "moves.cancel", []byte(`{"move":1}`), actions.Options{})
+		return res.Out, err
+	}
+	for name, who := range map[string]actions.Actor{
+		"a member":      actions.UserActor("2", actions.RoleMember, actions.ScopeAdmin, time.Now().Add(time.Hour)),
+		"a write token": actions.TokenActor("3", actions.RoleAdmin, actions.ScopeWrite),
+	} {
+		if _, err := cancel(who); err == nil {
+			t.Error(name, "cancelled")
+		}
+	}
+	if _, err := m.reg.Invoke(ctx, adminActor(), "moves.cancel", []byte(`{"move":9}`), actions.Options{}); err == nil {
+		t.Error("no such move")
+	}
+	out, err := cancel(actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin))
+	if err != nil || out.(MoveCancelOut).Status != "cancelled" {
+		t.Fatal(out, err)
+	}
+	var state string
+	var deletes int
+	if err := m.st.R.QueryRow(`SELECT state, (SELECT count(*) FROM jobs WHERE kind = ?) FROM app_moves`, jobs.KindServiceDelete).Scan(&state, &deletes); err != nil || state != "failed" || deletes != 1 {
+		t.Fatal(state, deletes, err)
+	}
+	if err := mayRunMove(ctx, m.st.R, m.old, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cancel(adminActor()); err == nil || !strings.Contains(err.Error(), "nothing to cancel") {
+		t.Fatal(err)
+	}
+
+	// After the switch there is Go back, and that can be cancelled until its own commit.
+	b := newMoveRig(t)
+	newID := b.switched(t)
+	if _, err := b.reg.Invoke(ctx, adminActor(), "moves.cancel", []byte(`{"move":1}`), actions.Options{}); err == nil || !strings.Contains(err.Error(), "Go back") {
+		t.Fatal(err)
+	}
+	mustExec(t, b.st, `UPDATE servers SET cert_serial = '09'`)
+	if _, err := b.back(adminActor(), `{"service":"p-2/web","accept":["server_away"]}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.reg.Invoke(ctx, adminActor(), "moves.cancel", []byte(`{"move":1}`), actions.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.st.R.QueryRow(`SELECT state FROM app_moves`).Scan(&state); err != nil || state != "switched" {
+		t.Fatal(state, err)
+	}
+	if mayRunMove(ctx, b.st.R, newID, 0) != nil || mayRunMove(ctx, b.st.R, b.old, 0) == nil {
+		t.Fatal("the new app is the live one")
+	}
+}

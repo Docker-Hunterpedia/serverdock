@@ -76,7 +76,7 @@ const movingMessage = "the app is being moved; try again when the move has ended
 // preparingBlocks are the actions that change what moves: refused for the old app while the
 // move prepares. Everything else on it goes on until it is stopped.
 var preparingBlocks = []string{"services.deploy", "services.redeploy", "services.rollback", "services.delete", "services.promote",
-	"services.set_", "builds.start", "volumes.", "databases.", "domains.", "environments.", "projects.clone"}
+	"services.set_", "builds.start", "volumes.", "databases.", "domains.", "environments.", "projects.clone", "compose.deploy"}
 
 // moveFree are the actions a move never refuses: they end things.
 func moveFree(name string) bool {
@@ -96,6 +96,13 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 		return err
 	}
 	for _, id := range services {
+		// A Compose file is applied step by step: judged as a whole, so that no step saves a
+		// part of it for an app that must not start.
+		if name == "compose.deploy" {
+			if err := mayRunMove(ctx, d.DB.R, id, 0); err != nil {
+				return err
+			}
+		}
 		var state string
 		var old bool
 		err := d.DB.R.QueryRowContext(ctx, `SELECT state, from_service_id IS ?1 FROM app_moves WHERE mode = 'move' AND state IN ('preparing', 'running', 'returning')
@@ -234,8 +241,8 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 	return errs
 }
 
-// registerMoveActions adds moves.plan, list, move and go_back. Cancel is deploys.cancel on the
-// app being deployed for now.
+// registerMoveActions adds moves.plan, list, get, move, go_back and cancel; copy is not built
+// yet.
 func registerMoveActions(r *actions.Registry, d *svcDeps) {
 	if e := d.Builds; e != nil {
 		if e.FollowUps == nil {
@@ -252,6 +259,16 @@ func registerMoveActions(r *actions.Registry, d *svcDeps) {
 		Name: "moves.list", Summary: "The moves of apps between servers, newest first.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
 		Execute: d.listMoves,
+	})
+	actions.Register(r, actions.Def[MoveRefIn, MoveGetOut]{
+		Name: "moves.get", Summary: "One move of an app between servers, and the numbers of its deploy and build.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
+		Execute: d.getMove,
+	})
+	actions.Register(r, actions.Def[MoveRefIn, MoveCancelOut]{
+		Name: "moves.cancel", Summary: "Cancel a move, or a way back, before it has switched. The app that ran before goes on.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in MoveRefIn) string { return fmt.Sprintf("move %d", in.Move) },
+		Execute: d.cancelMove,
 	})
 	actions.Register(r, actions.Def[MoveIn, MoveOut]{
 		Name: "moves.move", Summary: "Move an app to another server: a new app is made there, the old one is stopped, its volumes are copied, and the new one takes over. The old volumes are kept.",
