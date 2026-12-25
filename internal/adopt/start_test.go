@@ -749,3 +749,17 @@ func TestAdoptMakesNoBindMount(t *testing.T) {
 		t.Errorf("%d mounts that are not volumes", n)
 	}
 }
+
+// D4-4: an adopted app, a database among them, is given no public port, forward or domain.
+func TestAdoptOpensNothing(t *testing.T) {
+	g := newStarter(t)
+	g.queued()
+	if n := g.count("adoption_containers"); n != 2 {
+		t.Fatalf("%d containers", n)
+	}
+	for _, q := range []string{"services WHERE public_port IS NOT NULL", "port_forwards", "domains"} {
+		if n := g.count(q); n != 0 {
+			t.Errorf("%s: %d", q, n)
+		}
+	}
+}

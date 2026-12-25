@@ -185,3 +185,27 @@ func TestAdoptedRunsNeedsEveryContainerRunning(t *testing.T) {
 		g.ops.mu.Unlock()
 	}
 }
+
+// D4-4: a step deploy is judged by the policy like every deploy: a mount of a folder of the
+// system, put into the rows by hand, never reaches a container.
+func TestAdoptedStepDeployKeepsThePolicy(t *testing.T) {
+	g := newRRig(t)
+	g.start(false)
+	holdService(t, g.st, g.svc, "starting")
+	mustExec(t, g.st, `UPDATE services SET image_ref = ? WHERE id = ?`, adoptedDigest, g.svc)
+	mustExec(t, g.st, `INSERT INTO service_volumes(service_id, kind, host_path, target, read_only, created_at) VALUES (?, 'bind', '/etc', '/host', 0, 'x')`, g.svc)
+	var adoption int64
+	if err := g.st.R.QueryRow(`SELECT id FROM adoptions`).Scan(&adoption); err != nil {
+		t.Fatal(err)
+	}
+	job, err := QueueAdopted(context.Background(), AdoptDeploys{DB: g.st, Queue: g.sched}, AdoptStep{Adoption: adoption, Service: "p/web",
+		ImageID: testImageID, RepoDigest: adoptedDigest, Actor: actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite)})
+	if err == nil {
+		if s := g.wait(job); s != jobs.StateFailed {
+			t.Fatalf("job %s: %+v", s, g.row(1))
+		}
+	}
+	if !g.noContainers() {
+		t.Error("a container was made")
+	}
+}
