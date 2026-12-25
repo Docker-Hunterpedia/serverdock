@@ -11,11 +11,13 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 )
 
+// The character set is named: in a container without a locale the client would take latin1
+// and every other letter would be lost.
 // mysql reads the statements from its input, so that a password is never an argument. A name
 // stands in them as a hexadecimal literal, which holds no character of SQL; the database
 // looks it up in information_schema and quotes what it finds before it is part of a
 // statement.
-const myClient = `printf '%s\n' "$SD_SQL" | exec mysql --connect-timeout=10 -u "$SD_USER" -N -B -r`
+const myClient = `printf '%s\n' "$SD_SQL" | exec mysql --default-character-set=utf8mb4 --connect-timeout=10 -u "$SD_USER" -N -B -r`
 
 func (h *handlers) mysql(ctx context.Context, container, user, password, script string) (clientRun, error) {
 	return h.client(ctx, container, []string{"sh", "-c", myClient},

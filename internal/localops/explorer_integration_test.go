@@ -503,7 +503,7 @@ func explorerMySQL(t *testing.T, image string) {
 		"mysql", "--protocol=TCP", "-h", "127.0.0.1", "-uroot", "-proot-pw", "-e", "SELECT 1")
 	root := func(script string) string {
 		t.Helper()
-		out, failed := r.sh(t, `printf '%s\n' "$S" | mysql -uroot -N -B -r 2>&1`, "S="+script, "MYSQL_PWD=root-pw")
+		out, failed := r.sh(t, `printf '%s\n' "$S" | mysql --default-character-set=utf8mb4 -uroot -N -B -r 2>&1`, "S="+script, "MYSQL_PWD=root-pw")
 		if failed {
 			t.Fatalf("%s: %s", script, out)
 		}
@@ -592,7 +592,7 @@ func explorerMySQL(t *testing.T, image string) {
 		t.Errorf("a view: %d rows, %v", len(p.Rows), err)
 	}
 	root("USE my_app; CREATE TABLE touched (a int); CREATE TABLE gone (a int); CREATE VIEW broken AS SELECT * FROM gone; DROP TABLE gone;\n" +
-		"DELIMITER //\nCREATE FUNCTION writes() RETURNS int MODIFIES SQL DATA BEGIN INSERT INTO touched VALUES (1); RETURN 1; END//\nDELIMITER ;\n" +
+		"DELIMITER //\nCREATE FUNCTION writes() RETURNS int DETERMINISTIC MODIFIES SQL DATA BEGIN INSERT INTO touched VALUES (1); RETURN 1; END//\nDELIMITER ;\n" +
 		"CREATE VIEW writing AS SELECT writes() AS x;")
 	_, err = read("rows", "writing", 0)
 	wantOp(t, err, agent.CodeConflict, "never allows")
