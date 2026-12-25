@@ -365,7 +365,7 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 		l.writeHead(ctx, cw, rd, h, stages, container, instance, note)
 		fmt.Fprintf(cw, "--- container output (the newest %d lines at most; %d KiB in all) ---\n", tail, LogMaxBytes>>10)
 		if skipFirst {
-			fmt.Fprint(cw, "--- the first of these lines is left out: it can be the end of a longer one ---\n")
+			_, _ = fmt.Fprint(cw, "--- the first of these lines is left out: it can be the end of a longer one ---\n")
 		}
 		room := LogMaxBytes - cw.n - cutMarkerRoom
 		if room < int64(first) {
