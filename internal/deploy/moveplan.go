@@ -84,17 +84,19 @@ type MoveTick struct {
 
 // MovePlanOut is what a move would do.
 type MovePlanOut struct {
-	Service string     `json:"service"`
-	From    string     `json:"from" doc:"the server it runs on"`
-	To      string     `json:"to"`
-	Project string     `json:"project" doc:"the project the app will be in"`
-	Ready   bool       `json:"ready" doc:"nothing blocks it"`
-	Blocks  []string   `json:"blocks"`
-	Ticks   []MoveTick `json:"ticks"`
-	Volumes []string   `json:"volumes" doc:"the volumes whose contents are copied"`
-	Image   string     `json:"image" doc:"how the new server gets the image"`
-	Outage  string     `json:"outage"`
-	Stays   []string   `json:"stays" doc:"what stays behind"`
+	Service string           `json:"service"`
+	From    string           `json:"from" doc:"the server it runs on"`
+	To      string           `json:"to"`
+	Project string           `json:"project" doc:"the project the app will be in"`
+	Ready   bool             `json:"ready" doc:"nothing blocks it"`
+	Blocks  []string         `json:"blocks"`
+	Ticks   []MoveTick       `json:"ticks"`
+	Volumes []string         `json:"volumes" doc:"the volumes whose contents are copied"`
+	Sizes   map[string]int64 `json:"volume_bytes,omitempty" doc:"the size of each volume; one that is absent could not be read"`
+	Free    *int64           `json:"free_bytes,omitempty" doc:"free on the new server's Docker disk"`
+	Image   string           `json:"image" doc:"how the new server gets the image"`
+	Outage  string           `json:"outage"`
+	Stays   []string         `json:"stays" doc:"what stays behind"`
 }
 
 // moveSubject is what a plan found, for moves.move.
@@ -453,19 +455,35 @@ func (d *svcDeps) moveTarget(ctx context.Context, q moveQuerier, in MoveIn, out 
 func (d *svcDeps) judgeServers(ctx context.Context, out *MovePlanOut, s moveSubject) {
 	caps := []string{agent.CapDeploy}
 	if s.volumes > 0 {
-		caps = append(caps, agent.CapVolumeStream)
+		// The size of a volume is asked with the Docker ops (plan 0046 C).
+		caps = append(caps, agent.CapVolumeStream, agent.CapServerOps)
 	}
+	reachable := true
 	for _, server := range []string{s.from, s.to} {
 		if server == "" {
 			continue
 		}
 		if d.Gate == nil {
 			out.Blocks = append(out.Blocks, "this ServerDock cannot reach other servers")
+			reachable = false
 			continue
 		}
 		if err := d.Gate.Check(ctx, RemoteServer(server), caps...); err != nil {
 			out.Blocks = append(out.Blocks, agent.CleanText(err.Error(), 300))
+			reachable = false
 		}
+	}
+	// Room for the data, while nothing is stopped yet.
+	if s.volumes > 0 && reachable {
+		room := MoveRoom{Free: -1, Why: "this ServerDock cannot ask for it"}
+		if d.Hooks != nil && d.Hooks.MoveRoom != nil {
+			room = d.Hooks.MoveRoom(ctx, s.app, s.from, s.to)
+		}
+		out.Sizes = room.Sizes
+		if room.Free >= 0 {
+			out.Free = &room.Free
+		}
+		out.Blocks = append(out.Blocks, roomBlocks(out.Volumes, room, out.From, out.To)...)
 	}
 	// A builder of the target's processor, and room for the image there.
 	if s.commit != "" {

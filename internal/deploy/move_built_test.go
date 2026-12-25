@@ -25,6 +25,9 @@ func newBuiltRig(t *testing.T, set ...func(map[string]agent.Handler)) *builtRig 
 	t.Helper()
 	h := &DataHooks{}
 	WireMoves(h)
+	h.MoveRoom = func(context.Context, int64, string, string) MoveRoom {
+		return MoveRoom{Sizes: map[string]int64{"data": 100}, Free: 100 << 30, Total: 200 << 30}
+	}
 	h.MoveTransfer = func(context.Context, DataDeploy) (func(), error) { return func() {}, nil }
 	b := newBuildRig(t, func(d *ServiceDeps) { d.Hooks, d.Gate = h, gateFunc(func() error { return nil }) })
 	b.e.Servers = newSendTarget(t, t.TempDir(), set...)

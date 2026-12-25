@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"slices"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
@@ -37,6 +40,8 @@ func newMoveRig(t *testing.T) *moveRig {
 	RegisterServiceActions(g.reg, ServiceDeps{DB: g.st, Routes: g.routes, Jobs: g.sched, Hooks: h, Box: testBox(t, 1), Gate: gateFunc(func() error { return nil }),
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	m := &moveRig{rrig: g, old: g.svc}
+	g.ops.volSizes = []dockerapi.VolumeSize{{Name: volumeName(instance, m.old, "data", ""), Size: 100, SizeKnown: true}}
+	g.ops.diskFree, g.ops.diskTotal = 100<<30, 200<<30
 	mustExec(t, g.st, `INSERT INTO servers(name, state, cert_serial, cert_sha256, cert_not_after, enrolled_at, instance_id, created_at, updated_at)
 		VALUES ('web2', 'enrolled', '02', '02', 'x', 'x', 'bbbbbbbbbbbbbbbb', 'x', 'x')`)
 	mustExec(t, g.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'data', '/data', 'x')`, m.old)
@@ -55,6 +60,18 @@ func newMoveRig(t *testing.T) *moveRig {
 	mustExec(t, g.st, `INSERT INTO cron_jobs(service_id, name, schedule, timezone, command_json, timeout_s, enabled, next_at, created_at, updated_at)
 		VALUES (?, 'nightly', '0 1 * * *', 'UTC', '["true"]', 60, 1, 5, 1, 1)`, m.old)
 	return m
+}
+
+func (f *fakeOps) VolumeSizes(context.Context) (agentops.VolumeSizesResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return agentops.VolumeSizesResult{Volumes: f.volSizes}, nil
+}
+
+func (f *fakeOps) ServerInfo(context.Context) (agent.ServerInfoResult, json.RawMessage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return agent.ServerInfoResult{DockerRootFreeBytes: f.diskFree, DockerRootTotalBytes: f.diskTotal}, nil, nil
 }
 
 func (m *moveRig) plan(t *testing.T) MovePlanOut {
@@ -325,5 +342,69 @@ func TestCancelOfAQueuedMoveDeployEndsTheMove(t *testing.T) {
 	var state string
 	if err := m.st.R.QueryRow(`SELECT state FROM app_moves`).Scan(&state); err != nil || state != "failed" {
 		t.Fatal(state, err)
+	}
+}
+
+// The size of the volumes and the room on the target are asked while nothing is stopped: by
+// the plan, by the move and once more by the job. What cannot be read is said and blocks.
+func TestMoveRoom(t *testing.T) {
+	ok := newMoveRig(t).plan(t)
+	if !ok.Ready || ok.Sizes["data"] != 100 || ok.Free == nil || *ok.Free != 100<<30 {
+		t.Fatalf("%+v", ok)
+	}
+	for name, c := range map[string]struct {
+		set  func(m *moveRig)
+		want string
+	}{
+		"no size":            {func(m *moveRig) { m.ops.volSizes = nil }, "size of volume data on local could not be read"},
+		"size unknown":       {func(m *moveRig) { m.ops.volSizes[0].SizeKnown = false }, "size of volume data on local could not be read"},
+		"no free space":      {func(m *moveRig) { m.ops.diskFree = agent.FreeUnknown }, "free space on web2 could not be read"},
+		"too big":            {func(m *moveRig) { m.ops.volSizes[0].Size = 100 << 30 }, "do not fit"},
+		"into the margin":    {func(m *moveRig) { m.ops.diskFree = 5<<30 + 99 }, "keeps 5.0 GB"},
+		"unknown disk size":  {func(m *moveRig) { m.ops.diskFree, m.ops.diskTotal = 4<<30, 0 }, "keeps 5.0 GB"},
+		"a small disk":       {func(m *moveRig) { m.ops.diskFree, m.ops.diskTotal = 1<<30+99, 8<<30 }, "keeps 1.0 GB"},
+		"a hostile huge one": {func(m *moveRig) { m.ops.volSizes[0].Size = 1<<63 - 1 }, "do not fit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMoveRig(t)
+			c.set(m)
+			if p := m.plan(t); p.Ready || !strings.Contains(strings.Join(p.Blocks, "; "), c.want) {
+				t.Fatalf("%q", p.Blocks)
+			}
+			if _, err := m.move(); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatal(err)
+			}
+		})
+	}
+	// Just enough.
+	m := newMoveRig(t)
+	m.ops.diskFree = 5<<30 + 100
+	if p := m.plan(t); !p.Ready {
+		t.Fatalf("%q", p.Blocks)
+	}
+	// The disk filled up after the move was queued: the job stops nothing.
+	res, err := m.move()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newID int64
+	if err := m.st.R.QueryRow(`SELECT to_service_id FROM app_moves`).Scan(&newID); err != nil {
+		t.Fatal(err)
+	}
+	m.ops.diskFree = 1 << 30
+	release, err := m.runner.cfg.Hooks.MoveTransfer(context.Background(), DataDeploy{Job: res.(MoveOut).Job, Service: newID, Snapshot: Snapshot{Move: res.(MoveOut).Move}, on: m.runner})
+	release()
+	var state string
+	var stopped sql.NullString
+	if err == nil || !strings.Contains(err.Error(), "do not fit") {
+		t.Fatal(err)
+	}
+	if err := m.st.R.QueryRow(`SELECT state, stopped_at FROM app_moves`).Scan(&state, &stopped); err != nil || state != "preparing" || stopped.Valid {
+		t.Fatal(state, stopped, err)
+	}
+	for _, n := range m.ops.names() {
+		if strings.HasPrefix(n, "stop:") {
+			t.Fatal(m.ops.names())
+		}
 	}
 }

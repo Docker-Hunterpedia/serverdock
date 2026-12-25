@@ -82,6 +82,9 @@ type DataHooks struct {
 	// when not nil, is called when the deploy ends, on every way out. A deploy of a move is
 	// refused without MoveTransfer and MoveCommit.
 	MoveTransfer func(ctx context.Context, d DataDeploy) (release func(), err error)
+	// MoveRoom asks the two servers of a move for the size of the app's volumes and the free
+	// space on the target. moves.plan says it cannot be read without it.
+	MoveRoom func(ctx context.Context, service int64, from, to string) MoveRoom
 	// MoveCommit records the switch of a move, or the way back, in the deploy's commit transaction.
 	MoveCommit func(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 }

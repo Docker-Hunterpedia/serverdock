@@ -338,7 +338,14 @@ type moveOps interface {
 
 // WireMoveRunner sets the transfer and the commit of a move, once there is a runner.
 func WireMoveRunner(h *DataHooks, r *Runner) {
-	h.MoveTransfer, h.MoveCommit = r.moveTransfer, r.moveCommit
+	h.MoveRoom, h.MoveCommit = r.moveRoom, r.moveCommit
+	h.MoveTransfer = func(ctx context.Context, d DataDeploy) (func(), error) {
+		// Looked at once more while the old app still runs.
+		if err := r.roomForMove(ctx, d); err != nil {
+			return func() {}, err
+		}
+		return r.moveTransfer(ctx, d)
+	}
 }
 
 // openMove is the open move that a deploy runs.
