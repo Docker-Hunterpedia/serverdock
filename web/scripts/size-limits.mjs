@@ -68,7 +68,8 @@
 // Raised to 543.5 KB for "What changes in the Compose file" (JS_TRACKS.composeChanges): measured 543.1 KB, 3.3 KB more.
 // Set to 549.5 KB with 45-C4 and the screens of 45-F in one build: measured 544.9 KB, the ceiling is that plus 4.6 KB (a multiple of 500), never above
 // 620 KB (ADR 0042 point 1; maintainer approved size raises for Phase 2 on 2026-12-23).
-export const BUDGET = 549_500;
+// Block 3 merged: 557.9 KB measured, so 562.5 KB (the measured total plus at most 5 KB, ADR 0042 point 1).
+export const BUDGET = 562_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -268,7 +269,10 @@ export const JS_TRACKS = {
 	merged0045: 1_100,
 	// Plan 0044 D6 (adopting running containers: finding them, the dry run with its questions, the progress page): measured
 	// +9.8 KB (515.0 -> 524.8 KB), and 0.4 KB for what the review asked (525.2 KB), and 0.9 KB for the accessibility review (526.1 KB). Two route chunks, opened rarely; the first load grows by 0.1 KB.
-	adoptScreens: 11_100
+	adoptScreens: 11_100,
+	// Block 3 merged (2026-12-25): adoption and the previews, builder servers, Compose changes and Railpack in one build take
+	// 0.7 KB more than their tracks, measured 557.9 KB in all, first load 45.6 KB.
+	mergedBlock3: 800
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
