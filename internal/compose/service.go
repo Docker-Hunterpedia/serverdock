@@ -737,6 +737,10 @@ func (l *loader) mounts(path, svc string, n *yaml.Node) []Volume {
 			l.bad(p, "the volume %s is already used by %s: a volume belongs to one service in ServerDock", source, other)
 			continue
 		}
+		if slices.ContainsFunc(out, func(v Volume) bool { return v.Name == l.volumes[source] }) {
+			l.bad(p, "the volume %s is mounted at two places: in ServerDock a volume is at one place of an app", source)
+			continue
+		}
 		l.volUser[source] = svc
 		out = append(out, Volume{Name: l.volumes[source], Target: target, ReadOnly: ro})
 	}

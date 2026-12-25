@@ -82,7 +82,9 @@ type Volume struct {
 	Name, Target string
 	ReadOnly     bool
 	// Folder is the cleaned source of a mounted folder of the project ("data" for
-	// "./data"), and Path the place of its line. See folders.go.
+	// "./data"), and Path the place of its line. See folders.go. Nobody makes a volume from a
+	// Volume with a Folder by themselves (a template, an adopted container): only a person's
+	// answer "empty" to the question in apply does.
 	Folder, Path string
 }
 

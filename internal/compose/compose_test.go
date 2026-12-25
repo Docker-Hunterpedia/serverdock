@@ -317,3 +317,9 @@ func TestSelfReferencingAliasIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// Valid Compose, and never possible here: without this the apply stopped half way, with the app
+// made and its volumes not.
+func TestOneVolumeAtTwoPlacesIsRefusedByTheCheck(t *testing.T) {
+	refused(t, "services: {web: {image: nginx, volumes: ['a:/x', 'a:/y']}}\nvolumes: {a: {}}\n", "services.web.volumes[1]", "at two places")
+}
