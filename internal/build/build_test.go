@@ -397,6 +397,9 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 	case "sh": // an upload's folder is made, or the constant Dockerfile of a folder build
 		return f.prepareCode, nil
 	}
+	if argv[0] == "killall" || argv[0] == "rm" {
+		return 0, nil
+	}
 	switch argv[3] {
 	case "debug":
 		if f.notReady {

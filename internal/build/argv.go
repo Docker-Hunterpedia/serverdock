@@ -269,6 +269,9 @@ func pruneSourcesArgv() []string {
 	return []string{"buildctl", "--addr", buildkitSocket, "prune", "--filter", "type==source.local"}
 }
 
+// endClientsArgv ends every buildctl in the builder.
+func endClientsArgv() []string { return []string{"killall", "buildctl"} }
+
 // readyArgv answers once buildkitd is up.
 func readyArgv() []string {
 	return []string{"buildctl", "--addr", buildkitSocket, "debug", "workers"}
