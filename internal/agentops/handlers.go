@@ -27,6 +27,14 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
+// BuildKit is what a builder server's agent does with its *build.Builder.
+type BuildKit interface {
+	Run(ctx context.Context, req build.Request, log *build.LogBuffer, onStage func(string)) (build.Result, error)
+	ReadRepoFile(ctx context.Context, req build.Request, path string, log *build.LogBuffer) (data []byte, found bool, err error)
+	Sweep(ctx context.Context)
+	Remove(ctx context.Context) error
+}
+
 // Deps is what the agent-side handlers need. Docker, Instance and CheckCreate
 // are required: there is no default policy, and a nil CheckCreate is refused at
 // construction rather than treated as "allow".
@@ -120,7 +128,9 @@ type Deps struct {
 
 	// Builder is this enrolled server's own BuildKit (plan 0045). It builds only while the
 	// console said `builder on`. Nil: build_run is not served and no build/1 is listed.
-	Builder *build.Builder
+	Builder    BuildKit
+	buildAlive time.Duration // tests; 0: the package's
+	buildEnded func()        // tests: after build_run's last frame
 
 	// Upgrade is the agent's own upgrade (plan 0032 D5): set only for an enrolled agent that
 	// serverdock installed. Nil: agent_upgrade is not served and server_info lists no upgrade/1.
@@ -256,6 +266,12 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	}
 	if d.imageWait <= 0 {
 		d.imageWait = buildBusy
+	}
+	if d.buildAlive <= 0 {
+		d.buildAlive = buildAlive
+	}
+	if d.buildEnded == nil {
+		d.buildEnded = func() {}
 	}
 	h := &handlers{Deps: d, building: make(chan struct{}, 1), imageLock: make(chan struct{}, 1), imageWait: d.imageWait, network: NetworkName(d.Instance), labels: []string{LabelInstance + "=" + d.Instance}}
 	if d.Remote {

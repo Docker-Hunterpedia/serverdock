@@ -124,7 +124,7 @@ func (h *handlers) buildRun(ctx context.Context, raw json.RawMessage, out *agent
 	done, stopped := make(chan struct{}), make(chan struct{})
 	go func() { // a build is silent for long stretches
 		defer close(stopped)
-		t := time.NewTicker(buildAlive)
+		t := time.NewTicker(h.buildAlive)
 		defer t.Stop()
 		for {
 			select {
@@ -168,6 +168,7 @@ func (h *handlers) buildRun(ctx context.Context, raw json.RawMessage, out *agent
 		why, _ := json.Marshal(f)
 		_ = frames.send(frameFailure, why)
 		_ = frames.fw.Abort()
+		h.buildEnded()
 		return nil, opErr(agent.CodeDocker, "the build failed")
 	}
 	if err := frames.fw.Close(); err != nil {

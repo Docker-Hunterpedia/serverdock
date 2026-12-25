@@ -16,11 +16,11 @@ import (
 
 // Preview marks a build as a preview's.
 type Preview struct {
-	Project int64 // the project the previews are of: its previews share one cache
-	Fork    bool  // a stranger's commit: a cache of its own, removed at the end
+	Project int64 `json:"project"` // the project the previews are of: its previews share one cache
+	Fork    bool  `json:"fork"`    // a stranger's commit: a cache of its own, removed at the end
 	// Ref is where Request.Commit has to be: refs/heads/<branch> for the repository's own
 	// branch, refs/pull/<n>/head or refs/merge-requests/<n>/head for a fork.
-	Ref string
+	Ref string `json:"ref"`
 }
 
 const (

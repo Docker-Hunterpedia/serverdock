@@ -465,6 +465,8 @@ An enrolled server becomes a builder **on its own console**: `serverdock-agent b
 | 14 | `built_images_remove` matches the parsed name exactly (`s1` is not `s12`), only names in the agent's list, never forced, never one a container uses; an image with a foreign name loses only our tag |
 | 15 | From a builder only cleaned, redacted log text and an archive that passes are believed; the panel sets commit, tag, service and limits itself |
 
+A blob that no manifest names is not refused (accepted after C3's measurements): the archive's limit of 4,096 entries and its byte limit bound what such blobs can cost.
+
 Tests to require: a missing blob while another app's image holds that layer; the same with the layer nowhere; wrong bytes under a right name; manifests that disagree; a small layer that unpacks to a huge size; an agent restart in the middle of a load. The missing-blob tests run on real Docker with the containerd image store in C1.
 
 | New op | Class | What it does |
@@ -701,6 +703,7 @@ Each is one session and ends with its tests green.
 - **C2** `image_in`, `built_images_remove`, `pulled.go`. **After the security review of C1's design.** Test: hostile hub (a foreign ref that exists, every other form of `ref`, a missing blob, another service), cut stream, full disk, trickle; **a load whose unpacking takes longer than 60 s succeeds**; crash point 11; agent restart, then redeploy; fuzzing.
 - **C3** `builder on/off` with its limits, `build_run`. Test: hostile builder (foreign names, labels, small layers that unpack to a huge size, 11 GB), **with an enrolled server and with the panel's server as target**; crash point 12; settings here do not change a builder.
 - **C4** Choice of place, Git services on enrolled servers, `wrong_arch`, `BuildRecorded`. Test: each rule; builder or target away before the start; the daily clean-up, then a rollback of a built app there; a recorded commit built under another app's name: `next` is queued once after a good build and never after another end, no status is sent, a commit that is gone is named.
+  - Added by the C3 reviews, each with a test: the failure codes `builder_offline` and `transfer_failed` (and `disk_full`), with the server's name for a person signed in and never in a commit status; a `built_gone` row of a revoked server that never comes back ends after 90 days, with one sentence in the docs that says what then stays on such a machine (a re-enrolled one included); `buildJobTimeout` adds the transfer's time when the builder **or** the app is elsewhere, not only the app.
 - **C5** `OomScoreAdj`, caches, source export. Test: a `RUN` step has the score; a cache mount written by a preview is not seen by production, by another project or by the next fork; the token is nowhere in the build; `Sweep` and "Clear build cache" with all volumes.
 - **C6** Measurements: idle memory again; answer times on 1 GB.
 

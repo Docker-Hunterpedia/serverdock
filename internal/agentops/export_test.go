@@ -43,3 +43,9 @@ const MaxBuilt = maxBuilt
 
 // SetImageWait sets how long image_in waits for the image lock.
 func SetImageWait(d *Deps, w time.Duration) { d.imageWait = w }
+
+// SetBuildAlive sets how often build_run shows that it is at work.
+func SetBuildAlive(d *Deps, every time.Duration) { d.buildAlive = every }
+
+// SetBuildEnded runs f after build_run's last frame and before its answer.
+func SetBuildEnded(d *Deps, f func()) { d.buildEnded = f }

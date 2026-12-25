@@ -843,3 +843,31 @@ func TestABuilderThatDoesNotKeepTheLimit(t *testing.T) {
 		}
 	}
 }
+
+// Both ways an app is deleted write down what it leaves on its server: the delete job's rows
+// and "forget" for a server that was revoked.
+func TestBothDeletesNoteTheImagesLeft(t *testing.T) {
+	ctx := context.Background()
+	b := newBuildRig(t)
+	b.createGit("web", m{"deploy": true})
+	b.createGit("api", m{"deploy": true})
+	id := func(name string) (n int64) {
+		if err := b.st.R.QueryRow(`SELECT id FROM services WHERE name = ?`, name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	web, api := id("web"), id("api")
+	onServer(t, b, "box")
+	r := &Runner{cfg: RunnerConfig{DB: b.st}}
+	if _, err := r.deleteRows(ctx, web); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.e.svc.forget(ctx, svcRow{id: api}, "p/api", ErrServerRevoked, false); err != nil {
+		t.Fatal(err)
+	}
+	gone, err := goneBuilt(ctx, b.st)
+	if err != nil || len(gone) != 2 || gone[web].Server != "box" || gone[web].Below != 2 || gone[api].Below != 2 {
+		t.Fatalf("%+v %v", gone, err)
+	}
+}

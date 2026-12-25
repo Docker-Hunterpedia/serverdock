@@ -1,6 +1,7 @@
 package agentops_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,12 @@ import (
 
 func buildClient(t *testing.T, ops map[string]agent.Handler) (*agentops.Client, func()) {
 	t.Helper()
+	s, cut := buildSession(t, ops)
+	return agentops.NewClient(s), cut
+}
+
+func buildSession(t *testing.T, ops map[string]agent.Handler) (*hub.Session, func()) {
+	t.Helper()
 	quiet := slog.New(slog.DiscardHandler)
 	ctx, cancel := context.WithCancel(context.Background())
 	h := hub.New(ctx, quiet)
@@ -38,7 +45,7 @@ func buildClient(t *testing.T, ops map[string]agent.Handler) (*agentops.Client, 
 	for range 1000 {
 		if s, ok := h.Get(hub.LocalID); ok {
 			<-s.HelloDone()
-			return agentops.NewClient(s), func() { _ = a.Close() }
+			return s, func() { _ = a.Close() }
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -222,3 +229,64 @@ func TestStagesCountOnce(t *testing.T) {
 		t.Fatalf("%v %v", stages, err)
 	}
 }
+
+// failingBuilder prints a secret and fails with the end of its log, as the real one does.
+type failingBuilder struct{ agentops.BuildKit }
+
+func (failingBuilder) Run(_ context.Context, _ build.Request, log *build.LogBuffer, onStage func(string)) (build.Result, error) {
+	onStage(build.StageBuild)
+	_, _ = io.WriteString(log, "#9 0.1 the pin is hunter2\n")
+	return build.Result{}, &build.Failure{Code: build.CodeBuild, Msg: "failed: " + strings.Join(log.Tail(3), " / ")}
+}
+
+// build_run itself, frame by frame: a secret that cannot be blanked is in no frame, not even in
+// the failure's text, and no sign of life follows the end of the data, which would spoil the
+// answer after it.
+func TestBuildRunKeepsItsSecretAndItsEnd(t *testing.T) {
+	data := t.TempDir()
+	if err := agentops.WriteBuilder(data, agentops.BuilderLimits{MemoryMB: 512, CPUsMilli: 500, CacheMB: 1024}); err != nil {
+		t.Fatal(err)
+	}
+	docker := dockerapi.New(filepath.Join(t.TempDir(), "no.sock"))
+	t.Cleanup(docker.Close)
+	deps := agentops.Deps{Docker: docker, Instance: vcInstance, CheckCreate: policy.CheckCreateAgent, Log: slog.New(slog.DiscardHandler),
+		Remote: true, PulledFile: filepath.Join(t.TempDir(), "pulled.json"), Data: data, Builder: failingBuilder{}}
+	agentops.SetBuildAlive(&deps, time.Millisecond)
+	agentops.SetBuildEnded(&deps, func() { time.Sleep(10 * time.Millisecond) }) // room for a late heartbeat
+	ops, err := agentops.Handlers(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := buildSession(t, ops)
+	req := buildRequest(noImage)
+	req.BuildSecrets = []build.BuildSecret{{Name: "PIN", Value: "hunter2"}}
+	// Every part of a request has to pass the agent's strict reading of it.
+	req.Preview = &build.Preview{Project: 7, Ref: "refs/heads/main"}
+	args, err := build.Remote(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		var frames strings.Builder
+		var ended, refused error
+		err := s.CallData(context.Background(), agent.OpBuildRun, args, func(br *bufio.Reader, result func() (json.RawMessage, error)) error {
+			if first, _ := br.Peek(1); string(first) == "{" {
+				_, err := result()
+				return err
+			}
+			fr := agentops.NewFrameReader(br)
+			_, ended = io.Copy(&frames, fr)
+			_, refused = result()
+			return nil
+		})
+		var oe *agent.OpError
+		if err != nil || !errors.Is(ended, agentops.ErrFrameAborted) || !errors.As(refused, &oe) || oe.Msg != "the build failed" {
+			t.Fatalf("build %d: %v, data %v, answer %v", i, err, ended, refused)
+		}
+		if got := frames.String(); strings.Contains(got, "hunter2") || !strings.Contains(got, "is not kept") || !strings.Contains(got, `x{"code":"build_failed"`) {
+			t.Fatalf("frames: %q", got)
+		}
+	}
+}
+
+func noImage(context.Context, io.Reader) (string, error) { return "", errors.New("unused") }

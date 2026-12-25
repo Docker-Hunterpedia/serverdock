@@ -83,7 +83,10 @@ type Request struct {
 type Sink func(ctx context.Context, archive io.Reader) (imageID string, err error)
 
 // BuildSecret is one secret of a build: the name the Dockerfile mounts it by, and its value.
-type BuildSecret struct{ Name, Value string }
+type BuildSecret struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
 
 // The limits of build arguments and secrets. They keep the exec within Docker's limits here
 // (dockerapi.MaxExecArgs arguments of 4,096 bytes, 8 variables).
