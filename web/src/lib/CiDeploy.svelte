@@ -3,7 +3,6 @@
 	// Service > Builds, "Build in GitHub Actions" (plan 0045 F): the steps in order, the deploy hook's state and the
 	// way back. Every step says in words what to do; copying and downloading are only a help. The hook's secret is
 	// returned once: it is held in this component only, and the page is not left before it is marked as saved.
-	import { beforeNavigate } from '$app/navigation';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { Cancelled, runAction, withStepUp } from './api';
 	import { webhookUrl } from './builds';
@@ -12,7 +11,7 @@
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import { copyText } from './copy';
 	import Field from './Field.svelte';
-	import { guard as unsaved } from './flow.svelte';
+	import OnceSecret from './OnceSecret.svelte';
 	import { loadErrorMessage } from './services';
 	import type { ServiceCtx } from './servicectx.svelte';
 	import { absolute } from './time';
@@ -38,7 +37,9 @@
 	let info: ImageHook | undefined = $state(untrack(() => initial));
 	let loadError: string | null = $state(null);
 	let secret: string | null = $state(null);
-	let saved = $state(false);
+	/** The button whose "Copied" is shown; the status line says it once. */
+	let copied = $state('');
+	let imageError: string | undefined = $state();
 	let busy = $state(false);
 	let image = $state('');
 	let branch = $state(untrack(() => ctx.service?.git?.branch ?? 'main'));
@@ -47,10 +48,11 @@
 	let arch = $state('');
 	let branchError: string | undefined = $state();
 	let archError: string | undefined = $state();
-	let written: (Workflow & { branch: string }) | undefined = $state();
+	let written: (Workflow & { branch: string; from: string }) | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let ctrl: AbortController | undefined;
 
+	const STALE = 'What to build changed: write the workflow again.';
 	/** The workflow pushes to GitHub's registry, so the app has to deploy from there. */
 	const imageReady = $derived(!!info && !svc.git && info.repository.startsWith('ghcr.io/'));
 
@@ -77,25 +79,7 @@
 	onDestroy(() => {
 		ctrl?.abort();
 		secret = null;
-		unsaved.unsavedSecret = false;
 	});
-
-	// The secret is not shown again: in-app navigation and closing the tab wait until it is marked as saved.
-	const unkept = $derived(!!secret && !saved);
-	$effect(() => {
-		unsaved.unsavedSecret = unkept;
-	});
-	beforeNavigate((nav) => {
-		// Signing out and an ended session go through: the sign-out has asked already.
-		const to = nav.to?.url.pathname ?? '';
-		if (unkept && unsaved.unsavedSecret && nav.type !== 'leave' && !to.startsWith('/signed-out') && !to.startsWith('/login')) {
-			nav.cancel();
-			ctx.say('Tick "I have saved the secret" before you leave this page. It is not shown again.');
-		}
-	});
-	function beforeUnload(e: BeforeUnloadEvent) {
-		if (unkept) e.preventDefault();
-	}
 
 	/** One change at a time: what it says while it runs, and an honest word when it was cancelled or refused. */
 	async function change(saying: string, fn: (ref: string) => Promise<void>) {
@@ -116,8 +100,15 @@
 	async function saveImage(e: Event) {
 		e.preventDefault();
 		const name = image.trim();
-		if (!name.startsWith('ghcr.io/')) {
-			ctx.say('Enter an image that begins with ghcr.io/, with a tag, for example ghcr.io/owner/app:latest.');
+		// The registry refuses capitals in the name; a tag may have them.
+		const repository = name.split('@')[0].replace(/:[^/:]*$/, '');
+		imageError =
+			!name.startsWith('ghcr.io/') || repository !== repository.toLowerCase()
+				? 'Enter an image that begins with ghcr.io/, with its name in lowercase, for example ghcr.io/owner/app:latest.'
+				: undefined;
+		if (imageError) {
+			ctx.say('The image was not saved. Check the marked field.');
+			await tick();
 			document.getElementById('ci-image')?.focus();
 			return;
 		}
@@ -128,7 +119,14 @@
 			await ctx.load(false);
 			await load();
 			ctx.say(`Image saved. ${ref} now deploys ${name}. The first run on GitHub makes this image; do not deploy before it.`);
+			// The form is gone: the focus stays in its step.
+			await focusOn('ci-step1');
 		});
+	}
+
+	async function focusOn(id: string) {
+		await tick();
+		document.getElementById(id)?.focus();
 	}
 
 	async function create() {
@@ -148,7 +146,6 @@
 			if (ctx.ref !== ref) return;
 			const { secret: s, ...rest } = out;
 			secret = s;
-			saved = false;
 			info = rest;
 			onhook(true);
 			ctx.say(`Hook ${replacing ? 'replaced' : 'made'}. The secret is shown once, in step 2: save it now.`);
@@ -165,7 +162,7 @@
 				lines: [
 					'The deploy hook is deleted: its address stops working at once, and so does a deploy it queued that has not started. The version that is live keeps running.',
 					'ServerDock changes nothing on GitHub. Delete the workflow file there, or every push still builds and is then refused.',
-					...(build && !svc.git ? ['Next, name the git repository to build from. Until you save it, the app keeps deploying its image.'] : [])
+					...(build ? ['Next, name the git repository to build from. Until you save it, the app keeps deploying its image.'] : [])
 				],
 				confirm: build ? 'Delete hook and go on' : 'Delete hook',
 				danger: true
@@ -185,13 +182,21 @@
 				onhook(false);
 				ctx.say('Deploy hook deleted.');
 			} else ctx.say('Steps closed.');
-			unsaved.unsavedSecret = false;
 			onclose(build);
 		});
 	}
 
+	/** What the written file was made from: after a change it is not shown any more. */
+	const inputs = () => JSON.stringify([branch.trim(), dockerfile.trim(), context.trim(), arch]);
+	const file = $derived(written?.from === inputs() ? written : undefined);
+	const stale = $derived(!!written && !file);
+
 	async function write(e: Event) {
 		e.preventDefault();
+		if (!imageReady) {
+			ctx.say('First do step 1.');
+			return;
+		}
 		branchError = branch.trim() ? undefined : 'Enter the branch whose pushes deploy.';
 		archError = remote && !arch ? "Choose the processor of the app's server." : undefined;
 		if (branchError || archError) {
@@ -201,17 +206,20 @@
 			return;
 		}
 		const input = { service: ctx.ref, branch: branch.trim(), dockerfile: dockerfile.trim(), context: context.trim(), arch };
+		const from = inputs();
 		await change('Writing the workflow…', async (ref) => {
 			const out = await runAction<Workflow>('ci.workflow', input);
 			if (ctx.ref !== ref) return;
-			written = { ...out, branch: input.branch };
+			written = { ...out, branch: input.branch, from };
 			info = out;
 			ctx.say('Workflow written. Go on with step 4.');
 		});
 	}
 
 	async function copy(text: string, what: string) {
-		ctx.say((await copyText(text)) ? `${what} copied.` : 'Could not copy. Select the text and copy it yourself.');
+		const ok = await copyText(text);
+		copied = ok ? what : '';
+		ctx.say(ok ? `${what} copied.` : 'Could not copy. Select the text and copy it yourself.');
 	}
 	function download(w: Workflow) {
 		const url = URL.createObjectURL(new Blob([w.workflow], { type: 'text/yaml' }));
@@ -220,11 +228,11 @@
 		a.download = w.file.slice(w.file.lastIndexOf('/') + 1);
 		a.click();
 		setTimeout(() => URL.revokeObjectURL(url), 1000);
+		copied = 'Download';
 		ctx.say('Download started.');
 	}
 </script>
 
-<svelte:window onbeforeunload={beforeUnload} />
 <ConfirmDialog bind:this={confirmDialog} />
 
 <Card landmark={false} id="c-ci" title="Build in GitHub Actions" subpage testid="card-ci">
@@ -251,37 +259,35 @@
 		</dl>
 		{#if info.exists}<p class="hint">A request turned away for its secret, its time or its form is not listed here. Refresh reads this again.</p>{/if}
 
-		<ol class="steps">
+		<ol class="steps" role="list">
 			<li>
-				<h3>1. Name the image on GitHub's registry</h3>
+				<h3 id="ci-step1" tabindex="-1">1. Name the image on GitHub's registry</h3>
+				{#if !info.registry_credential}
+					<p data-testid="ci-private">A private package also needs a credential for ghcr.io, saved in <a href="/settings/registries">Settings, Registries</a>.</p>
+				{/if}
 				{#if imageReady}
 					<p data-testid="ci-image-done"><span aria-hidden="true">●</span> Done. The app deploys from <code>{info.repository}</code>.</p>
 				{:else}
 					<form onsubmit={saveImage} novalidate>
-						<Field id="ci-image" label="Image" hint="ghcr.io/<owner>/<name>:latest, in lowercase." bind:value={image} />
+						<Field id="ci-image" label="Image" hint="ghcr.io/<owner>/<name>:latest, in lowercase." error={imageError} bind:value={image} />
 						{#if svc.git}<p class="hint">Saving the image stops building from git here. The version that is live keeps running.</p>{/if}
 						<div class="actions"><button type="submit" aria-disabled={busy ? 'true' : undefined}>Save image</button></div>
 					</form>
 				{/if}
 			</li>
 			<li>
-				<h3>2. Make the deploy hook</h3>
+				<h3 id="ci-step2" tabindex="-1">2. Make the deploy hook</h3>
 				<p>The hook is the address GitHub calls, with a secret that signs the call. Making it needs a fresh two-factor code.</p>
 				{#if !imageReady}<p class="hint" id="ci-hook-why">First do step 1.</p>{/if}
 				<div class="actions">
 					<button type="button" class={info.exists || !imageReady ? '' : 'primary'} onclick={() => (imageReady ? void create() : ctx.say('First do step 1.'))} aria-disabled={busy || !imageReady ? 'true' : undefined} aria-describedby={imageReady ? undefined : 'ci-hook-why'}>{info.exists ? 'Replace hook' : 'Make hook'}</button>
 				</div>
 				{#if secret}
-					<section class="secret" aria-labelledby="ci-secret-h" data-testid="ci-secret">
-						<h4 id="ci-secret-h" tabindex="-1">Hook secret</h4>
-						<p class="strong"><StatusIcon name="warn" /> You will not see this again. Save it now, for step 5; to get a new one, replace the hook.</p>
-						<p><code class="long">{secret}</code></p>
-						<div class="actions"><button type="button" onclick={() => void copy(secret!, 'Secret')}>Copy secret</button></div>
-						<p><label class="check"><input type="checkbox" bind:checked={saved} /> I have saved the secret</label></p>
-						{#if saved}
-							<div class="actions"><button type="button" onclick={() => ((secret = null), ctx.say('Secret hidden. It cannot be shown again.'))}>Hide the secret</button></div>
-						{/if}
-					</section>
+					{#key secret}
+						<OnceSecret {secret} id="ci-secret" title="Hook secret" level={4} testid="ci-secret" say={(m) => ctx.say(m)} onhide={() => ((secret = null), ctx.say('Secret hidden. It cannot be shown again.'), void focusOn('ci-step2'))}>
+							Save it now, for step 5; to get a new one, replace the hook.
+						</OnceSecret>
+					{/key}
 				{/if}
 			</li>
 			<li>
@@ -305,59 +311,57 @@
 			</li>
 			<li>
 				<h3>4. Make the GitHub environment and limit it to the branch</h3>
-				{#if written}
-					<p>In the repository on GitHub, open Settings, then Environments, and make a new environment named <code class="long">{written.environment}</code>. Under "Deployment branches and tags" choose "Selected branches and tags" and add the branch <code class="long">{written.branch}</code>. Do this before the first run.</p>
+				{#if file}
+					<p>In the repository on GitHub, open Settings, then Environments, and make a new environment named <code class="long">{file.environment}</code>. Under "Deployment branches and tags" choose "Selected branches and tags" and add the branch <code class="long">{file.branch}</code>. Do this before the first run.</p>
 				{:else}
-					<p class="hint">Step 3 names the environment.</p>
+					<p class="hint">{stale ? STALE : 'Step 3 names the environment.'}</p>
 				{/if}
 			</li>
 			<li>
 				<h3>5. Add the two secrets</h3>
-				{#if written}
+				{#if file}
 					<p>In that environment, add two environment secrets.</p>
 					<dl class="secrets">
-						<dt>Name <code class="long">{written.secrets[0]}</code></dt>
+						<dt>Name <code class="long">{file.secrets[0]}</code></dt>
 						<dd>
 							{#if info.path}Value <code class="long" data-testid="ci-url">{webhookUrl(info.path)}</code>
-								<button type="button" onclick={() => void copy(webhookUrl(info!.path!), 'Address')}>Copy address</button>
+								<button type="button" onclick={() => void copy(webhookUrl(info!.path!), 'Address')}>Copy address</button>{#if copied === 'Address'}{' '}<span aria-hidden="true">Copied</span>{/if}
 							{:else}Value: the hook's address. Make the hook in step 2.{/if}
 						</dd>
-						<dt>Name <code class="long">{written.secrets[1]}</code></dt>
+						<dt>Name <code class="long">{file.secrets[1]}</code></dt>
 						<dd>Value: the hook secret of step 2. It is shown only when the hook is made or replaced.</dd>
 					</dl>
 					<p class="hint">GitHub must reach that address from the internet, with a certificate it trusts.</p>
 				{:else}
-					<p class="hint">Their names and values follow from step 3.</p>
+					<p class="hint">{stale ? STALE : 'Their names and values follow from step 3.'}</p>
+				{/if}
+				{#if file}
+					<h4>What ServerDock cannot check</h4>
+					<ul class="warnings">
+						{#each file.warnings as w (w)}<li>{w}</li>{/each}
+					</ul>
 				{/if}
 			</li>
 			<li>
 				<h3>6. Save the workflow file</h3>
-				{#if written}
-					<p>Save the text below as <code class="long" data-testid="ci-file">{written.file}</code> in the repository, then commit and push it to <code class="long">{written.branch}</code>. It holds no secret.</p>
+				{#if file}
+					<p>Save the text below as <code class="long" data-testid="ci-file">{file.file}</code> in the repository, then commit and push it to <code class="long">{file.branch}</code>. It holds no secret.</p>
 					<!-- svelte-ignore a11y_no_noninteractive_tabindex (a region that scrolls must be reachable by keyboard) -->
-					<pre tabindex="0" role="region" aria-label="Workflow file">{written.workflow}</pre>
+					<pre tabindex="0" role="region" aria-label="Workflow file">{file.workflow}</pre>
 					<div class="actions">
-						<button type="button" onclick={() => download(written!)}>Download the file</button>
-						<button type="button" onclick={() => void copy(written!.workflow, 'Workflow')}>Copy the text</button>
+						<button type="button" onclick={() => download(file!)}>Download the file</button>
+						{#if copied === 'Download'}<span aria-hidden="true">Download started</span>{/if}
+						<button type="button" onclick={() => void copy(file!.workflow, 'Workflow')}>Copy the text</button>
+						{#if copied === 'Workflow'}<span aria-hidden="true">Copied</span>{/if}
 					</div>
 				{:else}
-					<p class="hint">Step 3 writes the file.</p>
+					<p class="hint">{stale ? STALE : 'Step 3 writes the file.'}</p>
 				{/if}
 			</li>
 		</ol>
 
-		{#if !info.registry_credential}
-			<p data-testid="ci-private">A private package also needs a credential for ghcr.io, saved in <a href="/settings/registries">Settings, Registries</a>.</p>
-		{/if}
-		{#if written}
-			<h3>What ServerDock cannot check</h3>
-			<ul class="warnings">
-				{#each written.warnings as w (w)}<li>{w}</li>{/each}
-			</ul>
-		{/if}
-
 		<div class="actions">
-			<button type="button" onclick={() => void remove(true)} aria-disabled={busy ? 'true' : undefined}>{svc.git ? 'Keep building here' : 'Build here instead'}</button>
+			{#if !svc.git}<button type="button" onclick={() => void remove(true)} aria-disabled={busy ? 'true' : undefined}>Build here instead</button>{/if}
 			{#if info.exists}
 				<button type="button" onclick={() => void remove(false)} aria-disabled={busy ? 'true' : undefined}>Delete hook</button>
 			{:else}
@@ -383,18 +387,12 @@
 		margin: 0 0 0.5rem;
 		font-size: 1rem;
 	}
-	h4:focus {
+	h3:focus {
 		outline: none;
 	}
 	select {
 		min-height: var(--target);
 		max-width: 100%;
-	}
-	.secret {
-		margin: 0.75rem 0 0;
-		padding: 0.75rem 1rem;
-		border: 2px solid var(--text);
-		border-radius: 0.625rem;
 	}
 	.secrets dd {
 		margin: 0.25rem 0 0.75rem 1.25rem;
@@ -403,20 +401,8 @@
 		overflow-wrap: anywhere;
 		word-break: break-all;
 	}
-	.strong,
 	.error {
 		font-weight: 600;
-	}
-	.check {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.75rem;
-		min-height: var(--target);
-		font-weight: 600;
-	}
-	.check input {
-		width: 1.5rem;
-		height: 1.5rem;
 	}
 	pre {
 		max-height: 20rem;

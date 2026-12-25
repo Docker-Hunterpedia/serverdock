@@ -32,9 +32,26 @@ test('the steps in order: image, hook with its secret, what to build, environmen
 	await expect(page.getByRole('status').filter({ hasText: /^Steps closed\.$/ })).toBeVisible();
 	await page.getByRole('button', { name: 'Build in GitHub Actions' }).click();
 
+	await expect(card.locator('ol.steps')).toHaveAttribute('role', 'list');
+	await expect(card.locator('ol.steps > li').first().getByTestId('ci-private')).toBeVisible();
+	// Writing before step 1 sends nothing.
+	let written = 0;
+	page.on('request', (r) => void (r.url().endsWith('/api/v1/actions/ci.workflow') && written++));
+	await card.getByRole('button', { name: 'Write the workflow' }).focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('status').filter({ hasText: 'First do step 1.' })).toBeVisible();
+	expect(written).toBe(0);
+	// A wrong name says so at the field.
+	await card.getByLabel('Image').fill('ghcr.io/Acme/Shop:latest');
+	await card.getByRole('button', { name: 'Save image' }).click();
+	await expect(card.getByLabel('Image')).toBeFocused();
+	await expect(card.getByLabel('Image')).toHaveAttribute('aria-invalid', 'true');
+	await expect(card.getByLabel('Image')).toHaveAccessibleDescription(/with its name in lowercase/);
+
 	await card.getByLabel('Image').fill(`${IMAGE}:latest`);
 	await card.getByRole('button', { name: 'Save image' }).click();
 	await expect(card.getByTestId('ci-image-done')).toContainText(IMAGE);
+	await expect(card.getByRole('heading', { name: /^1\. / })).toBeFocused();
 	await expect(page.getByRole('status').filter({ hasText: 'The first run on GitHub makes this image; do not deploy before it.' })).toBeVisible();
 
 	await expireStepUp(server);
@@ -54,6 +71,13 @@ test('the steps in order: image, hook with its secret, what to build, environmen
 	await page.getByRole('link', { name: 'Deploys', exact: true }).first().click();
 	await expect(page.getByRole('status').filter({ hasText: 'Tick "I have saved the secret"' })).toBeVisible();
 	await expect(page).toHaveURL(/\/builds$/);
+	// The box comes into view, also when the refusal was said before.
+	await expect(box.getByRole('heading', { name: 'Hook secret' })).toBeFocused();
+	await box.getByRole('checkbox').focus();
+	await page.getByRole('link', { name: 'Deploys', exact: true }).first().click();
+	await expect(box.getByRole('heading', { name: 'Hook secret' })).toBeFocused();
+	await box.getByRole('button', { name: 'Copy secret' }).click();
+	await expect(box.getByText('Copied', { exact: true })).toBeVisible();
 	await expect(box).toContainText(secret);
 	// A Refresh that fails keeps the secret and its checkbox where they are.
 	await page.route('**/api/v1/actions/image_hooks.get', (route) => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'the panel is restarting' } }) }));
@@ -69,6 +93,7 @@ test('the steps in order: image, hook with its secret, what to build, environmen
 	await box.getByRole('checkbox', { name: 'I have saved the secret' }).check();
 	await box.getByRole('button', { name: 'Hide the secret' }).click();
 	await expect(box).toHaveCount(0);
+	await expect(card.getByRole('heading', { name: /^2\. / })).toBeFocused();
 
 	await card.getByRole('button', { name: 'Write the workflow' }).click();
 	await expect(card.getByTestId('ci-file')).toHaveText('.github/workflows/serverdock-shop.web.yml');
@@ -84,12 +109,26 @@ test('the steps in order: image, hook with its secret, what to build, environmen
 	const download = page.waitForEvent('download');
 	await card.getByRole('button', { name: 'Download the file' }).click();
 	expect((await download).suggestedFilename()).toBe('serverdock-shop.web.yml');
+	await expect(card.getByText('Download started', { exact: true })).toBeVisible();
+	await card.getByRole('button', { name: 'Copy the text' }).click();
+	await expect(card.getByText('Copied', { exact: true })).toBeVisible();
+	await card.getByRole('button', { name: 'Copy address' }).click();
+	await expect(card.getByText('Copied', { exact: true })).toBeVisible();
+	// The warnings come before the file they are about.
+	const text = await card.innerText();
+	expect(text.indexOf('What ServerDock cannot check')).toBeLessThan(text.indexOf('6. Save the workflow file'));
+	// A changed input takes the old file away.
+	await card.getByLabel('Branch').fill('release');
+	await expect(card.getByTestId('ci-file')).toHaveCount(0);
+	await expect(card).toContainText('What to build changed: write the workflow again.');
+	await card.getByRole('button', { name: 'Write the workflow' }).click();
+	await expect(card).toContainText('add the branch release.');
 	await expectNoAxeViolations(page, 'the CI steps, workflow written');
 	await noHScroll(page);
 
 	// Opened again, the page shows the mode by itself, and no secret.
 	await page.reload();
-	await expect(page.getByTestId('source-ci')).toContainText('GitHub Actions builds it');
+	await expect(page.getByTestId('source-ci')).toContainText('A deploy hook for GitHub Actions is set up');
 	await expect(page.getByTestId('card-ci').getByTestId('ci-hook')).toContainText('Set up');
 	await expect(page.getByTestId('card-ci').getByRole('heading', { name: 'Build in GitHub Actions' })).not.toBeFocused();
 	await expect(page.getByTestId('ci-secret')).toHaveCount(0);
@@ -130,4 +169,15 @@ test('a refused request is said with its reason; building here again deletes the
 	await expect(card).toHaveCount(0);
 	await expect(page.getByLabel('Repository address')).toBeVisible();
 	expect(server.query('SELECT 1 FROM image_hooks')).toHaveLength(0);
+});
+
+test('an app that builds from git offers no second way to keep building here', async ({ page, server, admin }) => {
+	seedService(server, { project: 'shop', name: 'web', image: `${IMAGE}:latest`, containerPort: 8080 });
+	server.sql(`INSERT INTO git_sources(service_id, kind, repo_url, branch, created_at, updated_at) SELECT id, 'git', 'https://git.example.com/acme/shop', 'main', created_at, updated_at FROM services WHERE name = 'web'`);
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/web/builds`);
+	await page.getByRole('button', { name: 'Build in GitHub Actions' }).click();
+	const card = page.getByTestId('card-ci');
+	await expect(card.getByRole('button', { name: 'Close the steps' })).toBeVisible();
+	await expect(card.getByRole('button', { name: /Keep building here|Build here instead/ })).toHaveCount(0);
 });

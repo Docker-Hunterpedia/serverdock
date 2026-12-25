@@ -345,7 +345,7 @@
 				<p>This app is built here from a folder sent with <code>serverdock up</code>. To deploy new code, run <code>serverdock up</code> again in that folder.</p>
 			{:else}
 				<p>This service deploys the image <code>{svc.image_ref}</code>.</p>
-				{#if hook?.exists}<p data-testid="source-ci">GitHub Actions builds it and asks ServerDock to deploy it: see below.</p>{/if}
+				{#if hook?.exists}<p data-testid="source-ci">A deploy hook for GitHub Actions is set up: see below.</p>{/if}
 			{/if}
 			{#if isAdmin()}
 				<p class="hint">To build from a Dockerfile in a git repository instead, add a git source. A push or a webhook call can then build and deploy it.</p>
