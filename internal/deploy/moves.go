@@ -53,7 +53,7 @@ func mayRunMove(ctx context.Context, q jobs.RowQuerier, service, job int64) erro
 		"moving":   "this app is being moved, and waits",
 		"returned": "this app was given back to the one it was moved from",
 		"arriving": "this app is being moved here, and only the move may start it",
-		"left":     "this app is what a move that failed left behind: delete it",
+		"left":     "this app is what a move that failed left behind: it is removed when its server is connected, or delete it",
 	}[reason])
 }
 
@@ -157,8 +157,11 @@ func MoveAppsOfJob(ctx context.Context, db *store.Store, job int64) ([]MovedApp,
 
 // MoveDeleter queues the delete of the new app of a move that failed.
 type MoveDeleter interface {
-	EnqueueDelete(ctx context.Context, n jobs.NewDelete) (jobs.Deleted, error)
+	EnqueueMoveCleanup(ctx context.Context, n jobs.NewDelete, move int64) (jobs.Deleted, error)
 }
+
+// MoveCleanupReason is why the system may run jobs.run_move_cleanup.
+const MoveCleanupReason = "delete the new app that a move an administrator started left behind when it failed"
 
 // SettleMoves ends every move that nothing works on any more and that did not commit: it is
 // failed, and its new app is deleted with the volumes the move made. The old app and its
@@ -177,7 +180,7 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 	}); err != nil {
 		return err
 	}
-	rows, err := db.R.QueryContext(ctx, `SELECT m.id, m.to_service_id, m.to_ref, m.job_id FROM app_moves m
+	rows, err := db.R.QueryContext(ctx, `SELECT m.id, m.to_service_id, m.to_ref, COALESCE(m.to_server, '') FROM app_moves m
 		WHERE m.state IN ('preparing', 'running') AND (?1 = 0 OR m.job_id = ?1 OR EXISTS
 			(SELECT 1 FROM jobs j WHERE j.id = ?1 AND j.lock_key = 'service:' || m.to_service_id))
 		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.lock_key = 'service:' || m.to_service_id AND j.state IN ('queued', 'running'))`, job)
@@ -185,19 +188,18 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 		return err
 	}
 	type cut struct {
-		id, job int64
-		to      sql.NullInt64
-		ref     string
+		id     int64
+		to     sql.NullInt64
+		ref    string
+		server string
 	}
 	var all []cut
 	for rows.Next() {
 		var c cut
-		var j sql.NullInt64
-		if err := rows.Scan(&c.id, &c.to, &c.ref, &j); err != nil {
+		if err := rows.Scan(&c.id, &c.to, &c.ref, &c.server); err != nil {
 			rows.Close()
 			return err
 		}
-		c.job = j.Int64
 		all = append(all, c)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
@@ -230,15 +232,12 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 		if !failed || !c.to.Valid {
 			continue
 		}
-		var actor jobs.Job
-		if actor, err = jobs.NewStore(db, nil).Get(ctx, c.job); err == nil {
-			_, err = del.EnqueueDelete(ctx, jobs.NewDelete{ServiceID: c.to.Int64, Target: c.ref, Actor: actor.Actor, StopGraceS: 10, DeleteVolumes: true})
-		}
-		if err != nil {
-			errs = errors.Join(errs, fmt.Errorf("the new app %s of a failed move stays and can be deleted by hand: %w", c.ref, err))
+		// A server that cannot be asked now is asked when it is synced (RetryMoveCleanup).
+		if up, ok := del.(interface{ ServerReady(string) bool }); !ok || up.ServerReady(c.server) {
+			errs = errors.Join(errs, removeLeft(ctx, del, leftApp{move: c.id, service: c.to.Int64, ref: c.ref}))
 		}
 	}
-	return errs
+	return errors.Join(errs, ForgetRevokedMoves(ctx, db, now))
 }
 
 // registerMoveActions adds moves.plan, list, get, move, go_back and cancel; copy is not built

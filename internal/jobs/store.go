@@ -406,6 +406,8 @@ type NewDelete struct {
 	InTx func(ctx context.Context, tx *sql.Tx) error
 	// preview marks a delete of the preview path (preview.go).
 	preview *PreviewStep
+	// cleanup is the failed move whose new app is deleted (movecleanup.go).
+	cleanup int64
 }
 
 // Deleted is the result of EnqueueDelete.
@@ -426,7 +428,7 @@ func (n NewDelete) check() error {
 	if n.StopGraceS < 0 || n.StopGraceS > 300 {
 		return invalid("stop_grace_s must be 0..300")
 	}
-	if n.preview == nil {
+	if n.preview == nil && n.cleanup == 0 {
 		if err := n.Actor.validate(); err != nil {
 			return err
 		}
@@ -467,6 +469,11 @@ func (s *Store) enqueueDeleteTx(ctx context.Context, tx *sql.Tx, n NewDelete) (D
 			return out, err
 		}
 	}
+	if n.cleanup != 0 {
+		if err := CheckMoveCleanup(ctx, tx, n.ServiceID, n.cleanup); err != nil {
+			return out, err
+		}
+	}
 	if n.InTx != nil {
 		if err := n.InTx(ctx, tx); err != nil {
 			return out, err
@@ -487,8 +494,9 @@ func (s *Store) enqueueDeleteTx(ctx context.Context, tx *sql.Tx, n NewDelete) (D
 		Service       int64  `json:"service"`
 		Target        string `json:"target"`
 		DeleteVolumes bool   `json:"delete_volumes,omitempty"`
+		Move          int64  `json:"move,omitempty"`
 		*PreviewStep
-	}{n.ServiceID, n.Target, n.DeleteVolumes, n.preview})
+	}{n.ServiceID, n.Target, n.DeleteVolumes, n.cleanup, n.preview})
 	out.JobID, err = insertJob(ctx, tx, NewJob{Kind: KindServiceDelete, LockKey: lock, Actor: n.Actor, Confirm: n.Target, Payload: payload,
 		MaxAttempts: 1, TimeoutS: DeleteTimeoutSeconds(n.StopGraceS, containers), low: n.preview != nil}, now)
 	return out, err

@@ -32,6 +32,11 @@ func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int
 		if err != nil {
 			return err
 		}
+		// Volumes are named after service ids, and apps made after the archive may have left
+		// theirs on a server: the restored counter starts far above any of them.
+		if _, err := tx.ExecContext(ctx, `UPDATE sqlite_sequence SET seq = seq + 1000000 WHERE name = 'services'`); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE services SET restore_hold = 1 WHERE active_deploy_id IS NOT NULL AND static_json IS NULL`)
 		if err != nil {
 			return err

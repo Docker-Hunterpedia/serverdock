@@ -389,6 +389,9 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 		if isPreviewJob(j) {
 			return r.runSystemPreview(ctx, j)
 		}
+		if moveCleanupOf(j) != 0 {
+			return r.runSystemCleanup(ctx, j)
+		}
 		return r.runSystemDeploy(ctx, j)
 	}
 	var action string
@@ -498,6 +501,14 @@ func RegisterJobActions(reg *actions.Registry, r *Runner) {
 		Target: func(in RunDeleteIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in RunDeleteIn) (RunDeleteOut, error) {
 			return r.removeClosed(ctx, c, in.Job)
+		},
+	})
+	actions.Register(reg, actions.Def[RunDeleteIn, RunDeleteOut]{
+		Name: "jobs.run_move_cleanup", Summary: "Delete the new app that a failed move left behind, with the volumes that move made (only the job runner can invoke this, as the system).",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, ConsoleOnly: true, System: MoveCleanupReason,
+		Target: func(in RunDeleteIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in RunDeleteIn) (RunDeleteOut, error) {
+			return r.moveCleanup(ctx, c, in.Job)
 		},
 	})
 	// The data deploy of plan 0042 has an action of its own: it is not one a member or a

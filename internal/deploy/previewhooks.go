@@ -57,6 +57,47 @@ func isPreviewJob(j jobs.Job) bool {
 	return j.Kind == jobs.KindPreviewRead || j.Kind == jobs.KindPreviewSeed || previewStepOf(j).Preview != 0
 }
 
+// cleanupKey carries the failed move of a system clean-up into runDelete.
+type cleanupKey struct{}
+
+// moveCleanupOf is the failed move of a clean-up job, 0 for every other job.
+func moveCleanupOf(j jobs.Job) int64 {
+	var p struct {
+		Move int64 `json:"move"`
+	}
+	if j.Kind != jobs.KindServiceDelete || json.Unmarshal(j.Payload, &p) != nil {
+		return 0
+	}
+	return p.Move
+}
+
+func (r *Runner) runSystemCleanup(ctx context.Context, j jobs.Job) error {
+	var p deletePayload
+	if err := agent.DecodeArgs(j.Payload, &p); err != nil {
+		return errors.New("the delete job has no target")
+	}
+	raw, _ := json.Marshal(RunDeleteIn{Job: j.ID, Service: p.Target})
+	_, err := r.cfg.Inv.Invoke(ctx, "jobs.run_move_cleanup", raw, actions.Options{RequestID: jobs.RequestID(j.ID, j.Attempt)})
+	return err
+}
+
+// moveCleanup is jobs.run_move_cleanup: the job is read again, and refused unless it is the
+// system's delete of what a failed move left.
+func (r *Runner) moveCleanup(ctx context.Context, c actions.Call, id int64) (RunDeleteOut, error) {
+	j, err := r.cfg.Jobs.Get(ctx, id)
+	if err != nil {
+		return RunDeleteOut{}, errors.New("the job could not be read")
+	}
+	var p deletePayload
+	if j.Actor.Kind != string(actions.KindSystem) || j.Actor.Blob != jobs.SystemActorBlob || moveCleanupOf(j) == 0 || agent.DecodeArgs(j.Payload, &p) != nil {
+		return RunDeleteOut{}, &actions.DeniedError{Reason: "move cleanup: this is not a clean-up job"}
+	}
+	if err := jobs.CheckMoveCleanup(ctx, r.cfg.DB.R, p.Service, p.Move); err != nil {
+		return RunDeleteOut{}, err
+	}
+	return r.runDelete(context.WithValue(ctx, cleanupKey{}, p.Move), c, id)
+}
+
 func (r *Runner) runSystemPreview(ctx context.Context, j jobs.Job) error {
 	opts := actions.Options{RequestID: jobs.RequestID(j.ID, j.Attempt)}
 	action, in := "jobs.run_preview_step", any(RunPreviewIn{Job: j.ID})
