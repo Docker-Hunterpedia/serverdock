@@ -339,7 +339,7 @@ func TestChangedLoginIsSent(t *testing.T) {
 	s.exec(`UPDATE preview_settings SET login_hash = 'h3'`)
 	s.event(ev{"updated", shaC, 3, false})
 	s.settle()
-	if len(sent) == 0 || protected() {
+	if out, _ := readPreviews(context.Background(), s.st.R, ""); len(sent) == 0 || protected() || !out[0].LoginPending {
 		t.Fatal("counted as sent: ", sent)
 	}
 	down, sent = nil, nil
@@ -347,6 +347,17 @@ func TestChangedLoginIsSent(t *testing.T) {
 	if len(sent) != 1 || !protected() {
 		t.Fatal(sent)
 	}
+	// A change made while one is being sent stays to be sent.
+	s.p.Routes = func(context.Context, int64) error {
+		s.exec(`UPDATE previews SET login_pending = login_pending + 1`)
+		return nil
+	}
+	s.exec(`UPDATE previews SET login_pending = 1`)
+	s.p.sendRoutes(1)
+	if got := s.text(`SELECT login_pending FROM previews`); got != "2" {
+		t.Fatal(got)
+	}
+	s.p.Routes = func(_ context.Context, service int64) error { sent = append(sent, service); return down }
 	// With nothing live there is nothing to send.
 	s.exec(`UPDATE services SET active_deploy_id = NULL`)
 	s.exec(`UPDATE previews SET login_pending = 1`)

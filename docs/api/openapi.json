@@ -19589,6 +19589,9 @@
             "description": "from a fork or a bot: each commit needs an approval",
             "type": "boolean"
           },
+          "login_pending": {
+            "type": "boolean"
+          },
           "needs_approval": {
             "type": "boolean"
           },
@@ -19900,6 +19903,9 @@
                   "description": "from a fork or a bot: each commit needs an approval",
                   "type": "boolean"
                 },
+                "login_pending": {
+                  "type": "boolean"
+                },
                 "needs_approval": {
                   "type": "boolean"
                 },
@@ -20013,6 +20019,9 @@
             "description": "from a fork or a bot: each commit needs an approval",
             "type": "boolean"
           },
+          "login_pending": {
+            "type": "boolean"
+          },
           "needs_approval": {
             "type": "boolean"
           },
@@ -20116,6 +20125,9 @@
           },
           "fork": {
             "description": "from a fork or a bot: each commit needs an approval",
+            "type": "boolean"
+          },
+          "login_pending": {
             "type": "boolean"
           },
           "needs_approval": {

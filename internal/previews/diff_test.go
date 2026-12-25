@@ -63,10 +63,14 @@ func TestComposeDiffOfAPreview(t *testing.T) {
 	g.exec(`UPDATE previews SET compose_file = x'00' WHERE id = 5`)
 	reason(DiffUnreadable)
 	// The same settings keep the file; another path drops it.
-	store("services: {}\n")
+	store("services:\n  web:\n    image: nginx:1\n")
 	g.save(m{"compose_path": "compose.yaml", "forks": false})
 	reason("")
 	g.save(m{"compose_path": "other.yaml", "forks": false})
+	reason(DiffNotRead)
+	// So does another spelling of the repository's address.
+	store("services:\n  web:\n    image: nginx:1\n")
+	g.save(m{"compose_path": "other.yaml", "forks": false, "repository": "https://git.example.net/acme/shop.git"})
 	reason(DiffNotRead)
 	// A fork that nobody approved: nothing of it was fetched, and the answer says so.
 	g.exec(`UPDATE previews SET fork = 1, state = 'waiting', read_sha = NULL, compose_file = NULL WHERE id = 5`)

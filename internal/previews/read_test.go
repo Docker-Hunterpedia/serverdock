@@ -95,6 +95,9 @@ func TestReadNeverAForkUnapproved(t *testing.T) {
 	s, asked := readRig(t)
 	s.server("other", "D2")
 	s.exec(`PRAGMA ignore_check_constraints = ON`)
+	// The settings' token is for the repository's own branches only.
+	s.exec(`INSERT INTO git_credentials(id, name, host, username, token, created_at, updated_at) VALUES (5, 'ci', 'git.example.net', 'u', x'00', 'x', 'x')`)
+	s.exec(`UPDATE preview_settings SET credential_id = 5`)
 	s.exec(`UPDATE preview_settings SET forks = 1, server_name = 'other'`)
 	s.exec(`UPDATE previews SET fork = 1`)
 	for _, set := range []string{`UPDATE previews SET approved_sha = NULL`, `UPDATE previews SET approved_sha = '` + shaB + `'`} {
@@ -123,7 +126,7 @@ func TestReadFailuresAreFixedSentences(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.p.ReadFile = func(context.Context, deploy.PreviewRead) ([]byte, bool, error) { return nil, false, nil }
-	if err := s.read(shaA); err == nil || err.Error() != "the commit has no file at the Compose path of the preview settings" {
+	if err := s.read(shaA); err == nil || err.Error() != "the commit has no file at the Compose path of the preview settings: then press Rebuild" {
 		t.Fatal(err)
 	}
 }
@@ -158,33 +161,82 @@ func TestReadAgain(t *testing.T) {
 	}
 }
 
-// A file that arrives after the path was changed is not kept, and the new path is read.
+// A file that arrives after the path or the repository was changed is not kept, and is read
+// again.
 func TestReadOfAnOldPath(t *testing.T) {
-	s, _ := readRig(t)
-	s.p.ReadFile = func(context.Context, deploy.PreviewRead) ([]byte, bool, error) {
-		s.exec(`UPDATE preview_settings SET compose_path = 'other.yaml'`)
-		return []byte("x"), true, nil
-	}
-	if err := s.read(shaA); err != nil || s.count("previews WHERE read_sha IS NOT NULL") != "0" {
-		t.Fatal(err)
-	}
-	s.end("preview_read", ok)
-	s.settle()
-	if got := s.pending(); got != "preview_read" {
-		t.Fatal(got, s.state())
+	for _, change := range []string{`compose_path = 'other.yaml'`, `repo_url = repo_url || '.git'`} {
+		s, _ := readRig(t)
+		s.p.ReadFile = func(context.Context, deploy.PreviewRead) ([]byte, bool, error) {
+			s.exec(`UPDATE preview_settings SET ` + change)
+			return []byte("x"), true, nil
+		}
+		if err := s.read(shaA); err != nil || s.count("previews WHERE read_sha IS NOT NULL") != "0" {
+			t.Fatal(change, err)
+		}
+		s.end("preview_read", ok)
+		s.settle()
+		if got := s.pending(); got != "preview_read" {
+			t.Fatal(change, got, s.state())
+		}
 	}
 }
 
 func TestReadSaysWhatIsWrongWithTheFile(t *testing.T) {
 	s, _ := readRig(t)
 	for said, want := range map[string]string{
-		"the file is over 64 KiB":                                  "the Compose file is over 64 KiB",
-		"the file is not a plain file (a folder, or a link)":       "the Compose path is not a plain file (a folder or a link)",
-		"the path of the file has a link or a file where a folder": "the Compose path is not a plain file (a folder or a link)",
+		"the file is over 64 KiB":                                  "the Compose file is over 64 KiB: then press Rebuild",
+		"the file is not a plain file (a folder, or a link)":       "the Compose path is not a plain file (a folder or a link): then press Rebuild",
+		"the path of the file has a link or a file where a folder": "the Compose path is not a plain file (a folder or a link): then press Rebuild",
 	} {
 		s.p.ReadFile = func(context.Context, deploy.PreviewRead) ([]byte, bool, error) { return nil, false, errors.New(said) }
 		if err := s.read(shaA); err == nil || err.Error() != want {
 			t.Error(said, err)
 		}
+	}
+}
+
+// Closed and reopened while its file was read: the cancelled read is not this round's.
+func TestReadAfterCloseAndReopen(t *testing.T) {
+	s, _ := readRig(t)
+	s.exec(`UPDATE jobs SET state = 'running' WHERE kind = 'preview_read'`)
+	s.close(2)
+	s.reopen(3)
+	s.exec(`UPDATE previews SET updated_at = '2000-01-01T00:00:00.000Z'`)
+	s.end("preview_read", cancelled)
+	s.settle()
+	if got := s.pending(); got != "preview_read" {
+		t.Fatal(got, s.state())
+	}
+}
+
+// A corrected path brings a failed preview back.
+func TestReadCorrectedPath(t *testing.T) {
+	s, _ := readRig(t)
+	s.end("preview_read", failed)
+	s.settle()
+	if !strings.HasPrefix(s.state(), "failed") {
+		t.Fatal(s.state())
+	}
+	s.exec(`UPDATE previews SET updated_at = '2000-01-01T00:00:00.000Z'`)
+	s.exec(`UPDATE jobs SET finished_at = '2001-01-01T00:00:00.000Z'`)
+	s.save(m{"compose_path": "other.yaml"})
+	s.settle()
+	if got := s.pending(); got != "preview_read" {
+		t.Fatal(got, s.state())
+	}
+}
+
+// A clock set back does not queue a failed read at every settle.
+func TestReadClockSetBack(t *testing.T) {
+	s, _ := readRig(t)
+	s.exec(`UPDATE previews SET updated_at = '2999-01-01T00:00:00.000Z'`)
+	s.end("preview_read", failed)
+	s.settle()
+	if s.pending() == "preview_read" {
+		s.end("preview_read", failed)
+		s.settle()
+	}
+	if got := s.pending(); got != "" {
+		t.Fatal(got, s.state())
 	}
 }

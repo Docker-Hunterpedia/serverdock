@@ -68,15 +68,15 @@ func (p *Previews) read(ctx context.Context, _ actions.Call, j jobs.Job) error {
 	data, found, err := p.ReadFile(ctx, in)
 	switch {
 	case err != nil && strings.Contains(err.Error(), "is over 64 KiB"):
-		return errors.New("the Compose file is over 64 KiB")
+		return errors.New("the Compose file is over 64 KiB: then press Rebuild")
 	case err != nil && (strings.Contains(err.Error(), "is not a plain file") || strings.Contains(err.Error(), "has a link or a file where")):
-		return errors.New("the Compose path is not a plain file (a folder or a link)")
+		return errors.New("the Compose path is not a plain file (a folder or a link): then press Rebuild")
 	case err != nil:
 		// What the builder said can quote the repository.
 		p.log().Warn("a preview's Compose file could not be read", "preview", step.Preview, "err", agent.CleanText(err.Error(), 200))
 		return errors.New("it could not be fetched from the repository: see the log of ServerDock, then press Rebuild")
 	case !found:
-		return errors.New("the commit has no file at the Compose path of the preview settings")
+		return errors.New("the commit has no file at the Compose path of the preview settings: then press Rebuild")
 	}
 	sealed, err := p.Box.Seal(composeAAD(step.Preview), data)
 	if err != nil {

@@ -50,6 +50,8 @@ Each commit of a preview gets one commit status, named "ServerDock preview": pen
 
 ## What the Compose file changes
 
+Previews cannot be made from this file yet: with a path here, only the comparison works and new commits are not deployed.
+
 `previews.compose_diff` (`{"project": "shop", "number": 7}`) compares the Compose file at the preview's commit with what was last applied to the project, or, where no file was ever applied, with the settings of its services. Members and administrators can ask, and API tokens with write access; AI clients cannot. Each call is in the audit log.
 
 The panel shows it on **Services > Previews**, and in the approval dialog before the code, when you open **What changes in the Compose file**. The Compose page shows the same for a file before you deploy it.

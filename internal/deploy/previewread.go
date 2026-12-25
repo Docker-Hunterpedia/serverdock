@@ -29,30 +29,40 @@ type repoReader interface {
 	ReadRepoFile(ctx context.Context, req build.Request, path string, log *build.LogBuffer) ([]byte, bool, error)
 }
 
-// ReadPreviewFile reads the file; found false when the commit has none. A fork's read gets
-// no credential, whatever in names.
-func (e *BuildEngine) ReadPreviewFile(ctx context.Context, in PreviewRead) (data []byte, found bool, err error) {
+// previewReadRequest is what the read fetches with. A fork gets no credential, whatever in
+// names.
+func (e *BuildEngine) previewReadRequest(ctx context.Context, in PreviewRead) (req build.Request, err error) {
 	repo, err := build.ParseRepoURL(in.Repo)
 	if err != nil {
-		return nil, false, errors.New("the repository's address is not valid")
+		return req, errors.New("the repository's address is not valid")
 	}
-	req := build.Request{Repo: repo, Ref: in.Ref, Commit: in.Commit, Dockerfile: "Dockerfile", Tag: build.ImageTag(1, 1),
+	req = build.Request{Repo: repo, Ref: in.Ref, Commit: in.Commit, Dockerfile: "Dockerfile", Tag: build.ImageTag(1, 1),
 		Preview: &build.Preview{Project: in.Base, Fork: in.Fork, Ref: in.Ref}}
 	switch {
 	case in.Fork:
 	case in.Installation != 0:
 		if e.GitHub == nil {
-			return nil, false, errors.New("the GitHub App is not available on this server")
+			return req, errors.New("the GitHub App is not available on this server")
 		}
 		tok, err := e.GitHub.Token(ctx, in.Installation, in.GitHubRepo)
 		if err != nil {
-			return nil, false, errors.New("a GitHub installation token could not be obtained (is the app still installed on the repository?)")
+			return req, errors.New("a GitHub installation token could not be obtained (is the app still installed on the repository?)")
 		}
 		req.Username, req.Token = "x-access-token", tok
 	case in.Credential != 0:
 		if req.Username, req.Token, err = e.gitToken(ctx, in.Credential); err != nil {
-			return nil, false, errors.New("the git token could not be read")
+			return req, errors.New("the git token could not be read")
 		}
+	}
+	return req, nil
+}
+
+// ReadPreviewFile reads the file; found false when the commit has none. A fork's read gets
+// no credential, whatever in names.
+func (e *BuildEngine) ReadPreviewFile(ctx context.Context, in PreviewRead) (data []byte, found bool, err error) {
+	req, err := e.previewReadRequest(ctx, in)
+	if err != nil {
+		return nil, false, err
 	}
 	target, arch := LocalServer(), runtime.GOARCH
 	if in.Server != "" {
