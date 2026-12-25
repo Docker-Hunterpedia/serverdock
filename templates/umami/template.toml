@@ -12,12 +12,18 @@ docs = [
 web = { service = "umami", port = 3000 }
 
 [first_account]
-kind = "default"
-note = "Sign in as admin with the password umami, then change it."
+kind   = "default_password"
+recipe = "umami"
+note   = """
+Umami starts with the password admin / umami. After the first deploy ServerDock changes it, straight to the app, to the value of the variable SERVERDOCK_ADMIN_PASSWORD, and checks that the old one is refused. Only then can the app get a domain. Sign in as admin with that value."""
 
 [[database]]
 service = "db"
 engine  = "postgres"
+
+[[variable]]
+name     = "ADMIN_PASSWORD"
+generate = 24
 
 [[variable]]
 name     = "DB_PASSWORD"

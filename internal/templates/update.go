@@ -36,6 +36,8 @@ type StatusOut struct {
 	// States are what the project has now, so that a page can say what runs and what is missing.
 	States       []ServiceState `json:"states"`
 	ClosesSignup bool           `json:"closes_signup,omitempty" doc:"the claim also closes sign-up, for everyone"`
+	PasswordStep string         `json:"password_step,omitempty" doc:"for an app with a published password that ServerDock changes: waiting (not running yet), changing or todo"`
+	PasswordNote string         `json:"password_note,omitempty" doc:"why the last try did not finish"`
 	// Missing is what an install that did not finish left out.
 	Missing []string `json:"missing"`
 	// Databases are what can be backed up before an update.
@@ -158,6 +160,9 @@ func (d Deps) status(ctx context.Context, project string) (StatusOut, *Template,
 	out.Web = project + "/" + all[i].Web.Service
 	out.ClosesSignup = len(all[i].FirstAccount.Then) > 0
 	out.Missing = missing(all[i], project, out)
+	if all[i].FirstAccount.Recipe != "" && out.Account == "unclaimed" {
+		out.PasswordStep, out.PasswordNote = d.passwordStep(project, out)
+	}
 	return out, all[i], nil
 }
 

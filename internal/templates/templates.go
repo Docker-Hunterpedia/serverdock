@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
@@ -32,6 +33,8 @@ type Deps struct {
 	compose.Deps
 	// Files is the catalog. It is read when it is asked for.
 	Files fs.FS
+	// Password is the agent's app_password; nil: an app with a published password stays shut.
+	Password func(context.Context, agentops.AppPasswordArgs) (agentops.AppPasswordResult, error)
 }
 
 // ListOut is the output of templates.list.
@@ -132,8 +135,9 @@ type ClaimedOut struct {
 	Notice  string   `json:"notice"`
 }
 
-// Register adds the template actions and the guard of unclaimed projects.
-func Register(r *actions.Registry, d Deps) {
+// Register adds the template actions and the guard of unclaimed projects. It returns what
+// is to be told how each deploy ended.
+func Register(r *actions.Registry, d Deps) func(service int64, status string) {
 	if d.Registry == nil || d.Files == nil {
 		panic("templates: Register needs the registry and the catalog")
 	}
@@ -196,6 +200,7 @@ func Register(r *actions.Registry, d Deps) {
 		Execute: d.claimed,
 	})
 	d.registerUpdate(r)
+	return d.deployed
 }
 
 func (d Deps) find(id string) (*Template, error) {
@@ -245,6 +250,9 @@ func (d Deps) install(ctx context.Context, c actions.Call, in InstallIn) (Instal
 		return out, err
 	}
 	closed := t.FirstAccount.Kind != AccountGenerated
+	if t.FirstAccount.Recipe != "" && (in.Domain != "" || in.LoginUser != "") {
+		return out, actions.InvalidInput("%s starts with a published password: ServerDock changes it after the first deploy, and only then can you add a domain", t.Name)
+	}
 	switch {
 	case t.Needs.HTTPS && in.Domain == "":
 		return out, actions.InvalidInput("domain: %s needs HTTPS, so give its address", t.Name)

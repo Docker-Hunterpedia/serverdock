@@ -358,6 +358,19 @@ func (c *Client) HealthCheck(ctx context.Context, a HealthArgs) (HealthResult, e
 	return r, nil
 }
 
+// AppPassword replaces the published password of one app (app_password).
+func (c *Client) AppPassword(ctx context.Context, a AppPasswordArgs) (AppPasswordResult, error) {
+	var r AppPasswordResult
+	if err := c.call(ctx, agent.OpAppPassword, a, &r, nil); err != nil {
+		return AppPasswordResult{}, err
+	}
+	if r.State != PasswordOurs && r.State != PasswordOther && r.State != PasswordUnclear {
+		return AppPasswordResult{}, bad(agent.OpAppPassword, "result")
+	}
+	r.Err = agent.CleanText(r.Err, 128)
+	return r, nil
+}
+
 // Events streams this install's container events to fn until ctx ends, the
 // stream ends (nil: the caller resyncs and reconnects) or fn returns an error
 // (which stops the stream and is returned). onReady (may be nil) is called once

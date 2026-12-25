@@ -988,7 +988,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved})
 	// Templates and adoption (plan 0044): their actions.
-	templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS})
+	templateDeployed := templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS,
+		Password: opsClient.AppPassword})
 	adopt.Register(reg, adopt.Deps{})
 	// One-click databases (plan 0008): services made from pinned templates, through the same actions.
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
@@ -1118,7 +1119,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		DeleteSignal: sched.DeleteSignal, CancelWork: sched.CancelServiceWork, LogRoot: logs.Root, KeepLog: logs.Keep, KeepLogNote: logs.KeepWithNote, PruneLogs: logs.Prune,
 		Instance: installID, Policy: cfg.policyOptions(),
 		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box,
-		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: alertEngine.DeployFinished,
+		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: func(service int64, number int, status, stage, code string, final bool) {
+			alertEngine.DeployFinished(service, number, status, stage, code, final)
+			templateDeployed(service, status)
+		},
 		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold, Hooks: tr.Hooks})
 	cronJobs.SetRunner(runner)
 	deploy.RegisterJobActions(reg, runner)

@@ -15,9 +15,9 @@ import (
 
 // The kinds of a first account (plan 0044, E).
 const (
-	AccountGenerated = "generated" // ServerDock makes the password
-	AccountSetup     = "setup"     // the first visitor makes the account
-	AccountDefault   = "default"   // the app starts with a known login
+	AccountGenerated = "generated"        // ServerDock makes the password
+	AccountSetup     = "setup"            // the first visitor makes the account
+	AccountDefault   = "default_password" // the app starts with a known login
 )
 
 // Template is one entry of the catalog.
@@ -58,8 +58,10 @@ type Needs struct {
 
 // FirstAccount is who can sign in to a fresh install.
 type FirstAccount struct {
-	Kind string `toml:"kind" json:"kind" doc:"generated, setup or default"`
+	Kind string `toml:"kind" json:"kind" doc:"generated, setup or default_password"`
 	Note string `toml:"note" json:"note"`
+	// Recipe names how ServerDock changes a published password (kind default_password).
+	Recipe string `toml:"recipe" json:"recipe,omitempty"`
 	// Then is what happens once the account is claimed: effects of a fixed list.
 	Then []Effect `toml:"then" json:"-"`
 }
@@ -228,7 +230,10 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 	switch t.FirstAccount.Kind {
 	case AccountGenerated, AccountSetup, AccountDefault:
 	default:
-		return nil, errors.New("template.toml: [first_account] with kind generated, setup or default is required")
+		return nil, errors.New("template.toml: [first_account] with kind generated, setup or default_password is required")
+	}
+	if (t.FirstAccount.Kind == AccountDefault) != (recipes[t.FirstAccount.Recipe] != "") {
+		return nil, errors.New("template.toml: first_account: the kind default_password names a recipe, and only it does")
 	}
 	if t.FirstAccount.Note == "" || len(t.Docs) == 0 || t.Check.Status < 100 {
 		return nil, errors.New("template.toml: first_account.note, docs and check.status are required")
@@ -319,6 +324,20 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 			return x.Default != nil && *x.Default == v.before && slices.Contains(uses[x.Name], use{e.Service, e.Variable})
 		}) {
 			return nil, fmt.Errorf("template.toml: first_account.then: %s: %s must come from a [[variable]] with the default %q", e.Effect, e.Variable, v.before)
+		}
+	}
+	if want := recipes[t.FirstAccount.Recipe]; want != "" {
+		if len(t.FirstAccount.Then) != 0 {
+			return nil, errors.New("template.toml: first_account: a recipe has no effects besides its own")
+		}
+		uses, err := t.uses()
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(t.Variables, func(x Variable) bool {
+			return x.Generate >= 12 && slices.Contains(uses[x.Name], use{t.Web.Service, want})
+		}) {
+			return nil, fmt.Errorf("template.toml: the recipe needs %s of %s from a generated variable", want, t.Web.Service)
 		}
 	}
 	for name, tag := range t.Test.From {

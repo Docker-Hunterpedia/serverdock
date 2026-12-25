@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"runtime"
 	"strings"
@@ -55,6 +56,11 @@ type rig struct {
 	reg   *actions.Registry
 	box   *secretbox.Box
 	log   *bytes.Buffer
+	// password plays the agent's app_password; asked are the requests it got.
+	password agentops.AppPasswordResult
+	asked    []agentops.AppPasswordArgs
+	dies     bool // the process ends while the agent is at it
+	deployed func(service int64, status string)
 }
 
 func newRig(t *testing.T) *rig {
@@ -89,7 +95,14 @@ func newRig(t *testing.T) *rig {
 	d := compose.Deps{Registry: g.reg, DB: st, Box: box}
 	compose.Register(g.reg, d)
 	databases.RegisterRegistration(g.reg, databases.Deps{DB: st, Registry: g.reg})
-	Register(g.reg, Deps{Deps: d, Files: g.files})
+	g.password = agentops.AppPasswordResult{State: agentops.PasswordOurs}
+	g.deployed = Register(g.reg, Deps{Deps: d, Files: g.files, Password: func(_ context.Context, a agentops.AppPasswordArgs) (agentops.AppPasswordResult, error) {
+		g.asked = append(g.asked, a)
+		if g.dies {
+			runtime.Goexit()
+		}
+		return g.password, nil
+	}})
 	return g
 }
 
@@ -161,7 +174,7 @@ func TestInstallMakesPasswordsAndOpensNothing(t *testing.T) {
 			t.Errorf("%s is not a secret", v.Name)
 		}
 	}
-	if len(env.Vars) != 3 {
+	if len(env.Vars) != 4 {
 		t.Errorf("variables: %+v", env.Vars)
 	}
 	for _, s := range []string{"stats/db", "stats/umami"} {
@@ -523,7 +536,11 @@ func TestAnInstallKilledAtEveryStepStaysShut(t *testing.T) {
 			finished := false
 			go func() {
 				defer close(done)
-				g.call("templates.install", m{"template": template, "project": "app", "deploy": true, "domain": "app.example.com", "login_user": "owner", "login_password": login})
+				in := m{"template": template, "project": "app", "deploy": true}
+				if template != "umami" {
+					maps.Copy(in, m{"domain": "app.example.com", "login_user": "owner", "login_password": login})
+				}
+				g.call("templates.install", in)
 				finished = true
 			}()
 			<-done
@@ -604,6 +621,12 @@ func (g *rig) exec(q string, args ...any) {
 	}
 }
 
+// live gives the live deploys what the pipeline records of a running container.
+func (g *rig) live(project string) {
+	g.t.Helper()
+	g.exec(`UPDATE deploys SET ip = '10.250.7.' || (id + 10) WHERE ip IS NULL AND status = 'succeeded'`)
+}
+
 // ready gives the app what a claim needs: a login, an address and a live deploy.
 func (g *rig) ready(project, web string) {
 	g.t.Helper()
@@ -612,9 +635,16 @@ func (g *rig) ready(project, web string) {
 	g.ran(project)
 }
 
-// claim is the whole claim: the press, and the deploy it queues succeeding.
+// claim is the whole claim: the press, and the deploy it queues succeeding. Umami has no
+// press: ServerDock changes its password.
 func (g *rig) claim(project, web string) {
 	g.t.Helper()
+	if web == "umami" {
+		g.ran(project)
+		g.live(project)
+		g.must("templates.claimed", m{"project": project})
+		return
+	}
 	g.ready(project, web)
 	g.must("templates.claimed", m{"project": project})
 	g.ran(project)
@@ -929,5 +959,95 @@ func TestTheStatusSaysWhatIsMissing(t *testing.T) {
 	got := g.must("templates.status", m{"project": "blog"}).(StatusOut)
 	if len(got.Missing) != 1 || !strings.Contains(got.Missing[0], "blog/db is not recorded") || got.ClosesSignup || len(got.States) != 2 || got.States[0].Deploy != "none" {
 		t.Errorf("%+v", got)
+	}
+}
+
+// An app with a published password: nothing is published until ServerDock changed it and
+// proved it, and whatever stops that leaves it shut.
+func TestAPublishedPasswordIsChangedBeforeAnAddress(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.refused("templates.install", m{"template": "umami", "project": "stats", "domain": "stats.example.com"}, "published password")
+	g.must("templates.install", m{"template": "umami", "project": "stats"})
+	const web = "stats/umami"
+	shut := func() {
+		t.Helper()
+		if got := g.account("stats"); got != "unclaimed" {
+			t.Fatal(got)
+		}
+		g.must("services.set_login", m{"service": web, "username": "owner", "password": login})
+		g.refused("domains.add", m{"service": web, "name": "stats.example.com"}, "published password")
+		g.refused("services.set_public_port", m{"service": web, "public_port": 3000}, "published password")
+		g.refused("ports.set", m{"service": web, "proto": "tcp", "public_port": 3002, "container_port": 3000, "public": true}, "published password")
+	}
+	status := func() StatusOut { return g.must("templates.status", m{"project": "stats"}).(StatusOut) }
+	shut()
+	g.refused("templates.claimed", m{"project": "stats"}, "not running yet")
+	g.ran("stats")
+	g.live("stats")
+	for state, want := range map[string]string{agentops.PasswordOther: "neither the published one", agentops.PasswordUnclear: "nothing is proven"} {
+		g.password = agentops.AppPasswordResult{State: state, Err: "why"}
+		g.refused("templates.claimed", m{"project": "stats"}, want)
+		shut()
+		if got := status(); got.PasswordStep != stepTodo || !strings.Contains(got.PasswordNote, want) {
+			t.Errorf("%+v", got)
+		}
+	}
+	g.password = agentops.AppPasswordResult{State: agentops.PasswordOurs}
+	// The process dies with the password already changed: the mark stays, and the repeat,
+	// which finds ours signing in, finishes.
+	g.dies = true
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		g.call("templates.claimed", m{"project": "stats"})
+	}()
+	<-done
+	shut()
+	g.dies = false
+	g.must("templates.claimed", m{"project": "stats"})
+	if got := status(); got.Account != "claimed" || got.PasswordStep != "" {
+		t.Fatalf("%+v", got)
+	}
+	last := g.asked[len(g.asked)-1]
+	if last.Recipe != "umami" || last.Password != g.secrets(web)["SERVERDOCK_ADMIN_PASSWORD"] || len(last.Password) < 24 || !strings.HasSuffix(last.Target, ":3000") {
+		t.Errorf("asked %s %s", last.Recipe, last.Target)
+	}
+	if strings.Contains(g.log.String(), last.Password) {
+		t.Error("the password was logged")
+	}
+	g.must("domains.add", m{"service": web, "name": "stats.example.com"})
+
+	// Old data can hold the published password again.
+	err := Deps{Deps: compose.Deps{DB: g.st}, Files: g.files}.recipeGuard(context.Background(), "backups.restore", "stats", false)
+	if err == nil || !strings.Contains(err.Error(), "remove the project's domain") {
+		t.Error(err)
+	}
+}
+
+// The first healthy deploy starts the change by itself, once; a restore asks for it again.
+func TestAHealthyDeployChangesThePassword(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "umami", "project": "stats"})
+	g.ran("stats")
+	g.live("stats")
+	var web int64
+	if err := g.st.R.QueryRow(`SELECT s.id FROM services s WHERE s.name = 'umami'`).Scan(&web); err != nil {
+		t.Fatal(err)
+	}
+	g.deployed(web, "failed")
+	g.deployed(web, "succeeded")
+	for end := time.Now().Add(10 * time.Second); g.account("stats") != "claimed"; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("not claimed")
+		}
+	}
+	d := Deps{Deps: compose.Deps{DB: g.st}, Files: g.files}
+	if err := d.recipeGuard(context.Background(), "volumes.restore", "stats", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.account("stats"); got != "unclaimed" {
+		t.Errorf("after a restore: %s", got)
 	}
 }

@@ -15,6 +15,7 @@ import (
 var guarded = map[string]bool{
 	"domains.add": true, "domains.move": true, "ports.set": true, "services.create": true,
 	"services.remove_login": true, "services.set_public_port": true, "services.rollback": true,
+	"backups.restore": true, "volumes.restore": true, "volumes.switch": true,
 }
 
 const unclaimedMessage = "the first account of this template is not claimed yet"
@@ -45,6 +46,14 @@ func (d Deps) guard(ctx context.Context, name string, in any) error {
 	}
 	if !ok {
 		return nil // the action refuses it
+	}
+	publishes := name == "domains.add" || name == "domains.move" || name == "ports.set" || f.PublicPort != nil || f.Domain != ""
+	if err := d.recipeGuard(ctx, name, project, publishes); err != nil {
+		return err
+	}
+	switch name {
+	case "backups.restore", "volumes.restore", "volumes.switch":
+		return nil
 	}
 	if name == "services.rollback" {
 		return d.reopens(ctx, f.Service, project, service, f.To)

@@ -121,6 +121,14 @@ func (d Deps) claimed(ctx context.Context, c actions.Call, in ProjectIn) (Claime
 		return out, nil
 	}
 	t := all[i]
+	if t.FirstAccount.Recipe != "" {
+		// There is nothing to confirm: this is "try again".
+		if err := d.secure(ctx, in.Project, t); err != nil {
+			return out, err
+		}
+		out.Notice = "The published password is replaced: sign in as admin with the one in the variables of " + in.Project + "/" + t.Web.Service + "."
+		return out, nil
+	}
 	// Nobody can have made an account before the app ran and had an address.
 	var live, addressed bool
 	err = d.DB.R.QueryRowContext(ctx, `SELECT s.active_deploy_id IS NOT NULL, EXISTS(SELECT 1 FROM domains x WHERE x.service_id = s.id)

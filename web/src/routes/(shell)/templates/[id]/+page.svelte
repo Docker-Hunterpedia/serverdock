@@ -30,7 +30,9 @@
 	let password = $state('');
 	let deployNow = $state(true);
 	let errors: Record<string, string> = $state({});
-	const closed = $derived(template?.first_account.kind !== 'generated');
+	// Such an app gets no address until ServerDock changed its password.
+	const later = $derived(template?.first_account.kind === 'default_password');
+	const closed = $derived(!later && template?.first_account.kind !== 'generated');
 	const needsLogin = $derived(closed && (template?.needs.https || domain.trim() !== ''));
 
 	onMount(() => {
@@ -149,7 +151,7 @@
 		<Card id="install" title="Install">
 			<form onsubmit={install} novalidate>
 				<Field id="t-project" label="New project's name" bind:value={project} error={errors.project} autocomplete="off" />
-				<Field id="t-domain" label={template.needs.https ? 'Domain' : 'Domain (optional)'} bind:value={domain} error={errors.domain} autocomplete="off" hint={template.needs.https ? 'Point its DNS record at this server first.' : 'Without one the app has no public address yet; add one later on the service page.'} />
+				{#if later}<p class="hint">Add a domain on the project's service after ServerDock has changed the default password.</p>{:else}<Field id="t-domain" label={template.needs.https ? 'Domain' : 'Domain (optional)'} bind:value={domain} error={errors.domain} autocomplete="off" hint={template.needs.https ? 'Point its DNS record at this server first.' : 'Without one the app has no public address yet; add one later on the service page.'} />{/if}
 				{#if needsLogin}
 					<fieldset>
 						<legend>Site login in front of the app</legend>

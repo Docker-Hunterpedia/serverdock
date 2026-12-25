@@ -16,7 +16,7 @@ export type UpdateOutput = Schemas['TemplatesUpdateOutput'];
 export const ACCOUNT_WORDS: Record<string, string> = {
 	generated: 'ServerDock makes the password.',
 	setup: 'The first visitor makes the account.',
-	default: 'The app starts with a known password.'
+	default_password: 'The app starts with a known password, which ServerDock changes before it can get an address.'
 };
 
 /** How far a service is, in words. */

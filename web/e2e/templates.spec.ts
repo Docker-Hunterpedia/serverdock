@@ -127,3 +127,18 @@ test('the first account: no claim without an address, numbered steps and a confi
 	await expect(page.getByRole('alert')).toContainText('not now');
 	expect(claims).toBe(1);
 });
+
+// Umami has no claim button: the page says that ServerDock changes the password, and where that stands.
+test('an app with a published password: no domain at install and no claim button', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/templates/umami`);
+	await expect(page.getByLabel('Domain', { exact: true })).toHaveCount(0);
+	await page.getByRole('checkbox', { name: 'Deploy now' }).uncheck();
+	await page.getByRole('button', { name: 'Install', exact: true }).click();
+	const account = page.getByRole('region', { name: 'The first account' });
+	await expect(account).toContainText('ServerDock is changing the default password.');
+	await expect(account).toContainText('after the first healthy deploy');
+	await expect(account.getByRole('button')).toHaveCount(0);
+	await expectNoAxeViolations(page, 'templates, password not changed yet');
+	await noHorizontalScroll(page);
+});

@@ -70,6 +70,15 @@
 			status = `Checked. ${(info?.states ?? []).map((x) => `${x.service}: ${deployWords(x)}`).join('. ')}.`;
 		});
 
+	const retry = () =>
+		run('Changing the password…', async () => {
+			asking = `to change the default password of ${project}`;
+			const out = await withStepUp(() => runAction<{ notice: string }>('templates.claimed', { project }));
+			await load();
+			status = out.notice;
+			await focus('account-title');
+		});
+
 	async function claim() {
 		if (busy) return;
 		const at = web?.domain ? ` at https://${web.domain}` : '';
@@ -156,7 +165,17 @@
 		</Card>
 		<Card id="account" title="The first account" subpage>
 			{#each lines(info.note ?? '') as l, n (n)}<p>{l}</p>{/each}
-			{#if info.account === 'closing'}
+			{#if info.password_step}
+				<p><strong>ServerDock is changing the default password.</strong> Until that is proven the app gets no domain and no port.</p>
+				{#if info.password_step === 'waiting'}
+					<p>It happens after the first healthy deploy of {info.web}.</p>
+				{:else if info.password_step === 'changing'}
+					<p>Changing it now.</p>
+				{:else}
+					<p>{info.password_note ? `The last try did not finish: ${info.password_note}` : 'Not done yet.'}</p>
+					<div class="actions"><button type="button" class="primary" onclick={retry} aria-disabled={busy ? 'true' : undefined}>Try again</button></div>
+				{/if}
+			{:else if info.account === 'closing'}
 				<p><strong>Sign-up is closing.</strong> The site login stays until the deploy of {info.web} has succeeded.</p>
 				{#if web?.deploy === 'failed'}<p>The deploy failed. Look at <a href="/services/{info.web}/deploys">its deploys</a>, then press again.</p>{/if}
 				<div class="actions"><button type="button" class="primary" onclick={claim} aria-disabled={busy ? 'true' : undefined}>Try again</button></div>

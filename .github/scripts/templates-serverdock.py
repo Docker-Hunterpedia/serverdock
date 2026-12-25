@@ -240,8 +240,15 @@ def vw_sign_in(port, email, login):
 
 # ---- one template ----
 
+def refuses_published(port):
+    """Umami: the password everyone knows is answered with exactly "wrong password"."""
+    status, body = ask(port, "/api/auth/login", False, "POST", json.dumps({"username": "admin", "password": "umami"}), {"Content-Type": "application/json"})
+    return status == 401 and b"incorrect-username-password" in body
+
+
 def install(panel, meta, name, port):
-    closed = meta["first_account"]["kind"] != "generated"
+    recipe = meta["first_account"]["kind"] == "default_password"
+    closed = not recipe and meta["first_account"]["kind"] != "generated"
     https = meta.get("needs", {}).get("https", False)
     web = f"{name}/{meta['web']['service']}"
     extra = {}
@@ -254,6 +261,10 @@ def install(panel, meta, name, port):
         panel.call("services.set_login", service=web, username=LOGIN, password=LOGIN_PASSWORD)
         # A claim needs an address the account could have been made at.
         panel.call("domains.add", service=web, name=name + ".example.com")
+    if recipe:
+        # ServerDock changes the password by itself after the first deploy; only then a port.
+        deployed(panel, [s["service"] for s in out["services"]])
+        wait_for(name + " to get its own password", 300, lambda: panel.call("templates.status", project=name)["account"] == "claimed")
     panel.call("services.set_public_port", service=web, public_port=port)
     deployed(panel, [s["service"] for s in out["services"]])
     return web, [s["service"] for s in out["services"]], closed
@@ -268,6 +279,8 @@ def try_template(panel, old, new, name, meta, port):
     if closed:
         status = ask(port, check["path"], login=False)[0]
         must(status == 401, f"{name}: without the site login the app answers {status}")
+    if meta["first_account"]["kind"] == "default_password":
+        must(refuses_published(port), name + ": the published password still works")
     value = secrets.token_hex(8)
     before = containers(panel, name)
     as_tested(before, tested(name, meta, older=True), "after the install")
@@ -308,6 +321,8 @@ def try_template(panel, old, new, name, meta, port):
     as_tested(after, tested(name, meta, older=False), "after the update")
     must(volumes(after) == volumes(before), f"{name}: other volumes after the update")
     marker(after, value, write=False)
+    if meta["first_account"]["kind"] == "default_password":
+        must(refuses_published(port), name + ": the published password works after the update")
     if name == "vaultwarden":
         must(vw_sign_in(port, "first@example.com", login=False), "vaultwarden: signing in fails after the update")
         must(vw_register(port, "fourth@example.com", login=False)[0] != 200, "vaultwarden: sign-up is open after the update")

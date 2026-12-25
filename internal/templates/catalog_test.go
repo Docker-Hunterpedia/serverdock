@@ -24,7 +24,7 @@ func TestTheCatalogLoads(t *testing.T) {
 			}
 		}
 	}
-	if strings.Join(ids, " ") != "actual listmonk uptime-kuma vaultwarden wordpress" {
+	if strings.Join(ids, " ") != "actual listmonk umami uptime-kuma vaultwarden wordpress" {
 		t.Errorf("templates: %v", ids)
 	}
 }
@@ -40,8 +40,10 @@ func TestAWrongTemplateIsRefused(t *testing.T) {
 	}
 	lock, meta, file := read("images.lock"), read("umami/template.toml"), read("umami/compose.yaml")
 	for name, c := range map[string]struct{ file, old, new, want string }{
-		"no first account":             {"meta", "[first_account]\nkind = \"default\"\nnote = \"Sign in as admin with the password umami, then change it.\"\n", "", "first_account"},
-		"an unknown kind":              {"meta", `kind = "default"`, `kind = "none"`, "first_account"},
+		"no first account":             {"meta", "kind   = \"default_password\"\n", "", "first_account"},
+		"an unknown kind":              {"meta", `"default_password"`, `"none"`, "first_account"},
+		"an unknown recipe":            {"meta", `recipe = "umami"`, `recipe = "other"`, "recipe"},
+		"a password that is not made":  {"compose", "${ADMIN_PASSWORD}", "fixed-password-1234", ""},
 		"an unknown key":               {"meta", "licence", "license", "unknown key"},
 		"a tag not locked":             {"compose", "umami:3.5.1", "umami:3.5.0", "no digest"},
 		"a broken digest":              {"lock", "sha256:3a7d", "sha256:XXXX", "not a digest"},

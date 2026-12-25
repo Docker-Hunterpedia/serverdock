@@ -260,6 +260,7 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpNetworkInspect:   h.networkInspect,
 		agent.OpEvents:           h.events,
 		agent.OpHealthCheck:      h.health,
+		agent.OpAppPassword:      h.appPassword,
 		agent.OpProxyApply:       h.proxyApply,
 		agent.OpServerInfo:       h.serverInfo,
 
