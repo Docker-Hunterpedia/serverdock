@@ -50,6 +50,8 @@ func rig(t testing.TB, opt Options) *Manager {
 // given holds the ports freePort has handed out, so that one test gets no port twice.
 var given sync.Map
 
+// freePort is free for TCP and for UDP: a test that holds hundreds of UDP sockets otherwise
+// gets the number of one of them now and then, and its forward cannot open.
 func freePort(t testing.TB) uint16 {
 	t.Helper()
 	for range 100 {
@@ -58,7 +60,12 @@ func freePort(t testing.TB) uint16 {
 			t.Fatal(err)
 		}
 		port := uint16(ln.Addr().(*net.TCPAddr).Port)
+		u, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(port)})
 		ln.Close()
+		if err != nil {
+			continue
+		}
+		u.Close()
 		if _, dup := given.LoadOrStore(port, true); !dup {
 			return port
 		}
