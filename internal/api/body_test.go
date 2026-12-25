@@ -24,7 +24,8 @@ func serveFixture(t *testing.T, h http.Handler) string {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	served := make(chan error, 1)
-	go func() { served <- Serve(ctx, ln, h, time.Second) }()
+	// Go keeps a refused request's connection for half a second, and looks at it twice a second.
+	go func() { served <- Serve(ctx, ln, h, 10*time.Second) }()
 	t.Cleanup(func() {
 		stop()
 		if err := <-served; err != nil {
@@ -289,5 +290,42 @@ func TestStrangersCannotHoldThePanelsMemoryOrConnections(t *testing.T) {
 	}
 	if _, ok := p.take("another"); ok {
 		t.Error("more places than there are")
+	}
+}
+
+// A request that is refused before anything reads its body is answered although the body never
+// ends: Go would otherwise wait for it, and few clients could take every connection.
+func TestARefusedRequestDoesNotKeepItsConnection(t *testing.T) {
+	f := newFixture(t, true)
+	addr := serveFixture(t, f.h)
+	for name, c := range map[string]struct {
+		line, host, kind string
+		want             int
+	}{
+		"a GET with a body":    {"GET /healthz", "127.0.0.1:8443", "application/json", 200},
+		"a wrong content type": {"POST /api/v1/auth/login", "127.0.0.1:8443", "text/plain", 400},
+		"no credential":        {"POST " + actionPath("t.write"), "127.0.0.1:8443", "application/json", 401},
+		"no such path":         {"POST /api/v1/nothing", "127.0.0.1:8443", "application/json", 405},
+		"a wrong host name":    {"POST /api/v1/auth/login", "evil.example", "application/json", 421},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			conn, err := net.Dial("tcp", addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			if _, err := fmt.Fprintf(conn, "%s HTTP/1.1\r\nHost: %s\r\nContent-Type: %s\r\nContent-Length: 1000\r\n\r\n{", c.line, c.host, c.kind); err != nil {
+				t.Fatal(err)
+			}
+			code, body := (&held{t: t, conn: conn}).answer()
+			if code != c.want {
+				t.Errorf("%d %s", code, body)
+			}
+			if _, err := conn.Read(make([]byte, 1)); err == nil || strings.Contains(err.Error(), "timeout") {
+				t.Errorf("the connection stays open: %v", err)
+			}
+		})
 	}
 }
