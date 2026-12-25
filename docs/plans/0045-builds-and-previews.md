@@ -449,7 +449,7 @@ An enrolled server becomes a builder **on its own console**: `serverdock-agent b
 
 | # | Condition |
 |---|---|
-| 1 | The archive is checked on the panel and again on the agent: `relayImage`'s allow-list, with `ref` as the only name |
+| 1 | The archive is checked on the panel and again on the agent: `relayImage`'s allow-list, with `ref` as the only name. Unpacking layers to compare `diff_ids` is the panel's alone ([ADR 0044](../decisions/0044-slim-agent-does-not-unpack.md)) |
 | 2 | Every blob named by `manifest.json`, `index.json` and the manifest they lead to is in this archive, with the stated size and a SHA-256 computed while streaming; otherwise the load is broken before the archive ends |
 | 3 | `manifest.json` and `index.json` describe the same config and layers. One image manifest: no nested index, no attestation, no foreign layers or urls. If manifests come first, hold the needed set and compare at the end |
 | 4 | Manifest and config at most 1 MB each, at most 127 layers |
@@ -457,7 +457,7 @@ An enrolled server becomes a builder **on its own console**: `serverdock-agent b
 | 6 | The name is saved before the load (a failed save refuses it); the id is added after it, only from the agent's own inspect of `ref` |
 | 7 | Names have their own bounded list (`pulled.go` keeps 256 ids only): a name pushes out no id of a running app, and a dropped entry leaves no image nobody can remove |
 | 8 | The panel records the id this agent reports, never the builder's |
-| 9 | After the load the image is inspected: a reserved label, a wrong processor or any other name fails it; removed by id, never forced, the name kept if that fails. Startable only after these checks |
+| 9 | A reserved label or a wrong processor in the archive's config refuses it before Docker sees a manifest. After the load the image is inspected: a reserved label, a wrong processor or an id that is not this archive's fails it; `ref` is removed by name, never by id and never forced, and stays in the list if that fails. Another name on the same image is no reason to fail. Startable only after these checks |
 | 10 | The agent enforces 10 GB, 60 minutes in all and 60 s without a byte until the last byte; the protocol's 2 h 10 min is only the outer bound |
 | 11 | The disk is watched until Docker answers, at the larger of 5 % and 1 GB, for Docker's data root **and** containerd's directory; a test shows that cancelling stops unpacking and frees space |
 | 12 | The same limits and checks when the target is the panel's own server |

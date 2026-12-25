@@ -52,9 +52,11 @@ The panel opens `image_in` at the first archive byte, not before, so the target'
 
 **A second caller (D4).** `image_in` and `built_images_remove` take the agent's one image lock without waiting: while it is held, both answer "busy" at once. The load fails with that; the clean-up runs again later.
 
-**`built_images_remove` (D1, D8).** The request gets `below`: `{"service", "below": <n>, "keep": [ids]}`. The panel reads `below` (the next build number) **before** it reads `keep`, and the agent removes only names whose `b` is smaller, so an image that arrives between the two is not removed. The type in `agentops/builtimages.go` changes before any agent announces `image/1`. It is sent after a deploy, and by **the daily job for every service on an enrolled server**, so that what a crash left goes even without another deploy; servers that are away are skipped.
+**`built_images_remove` (D1, D8, S1).** The request gets `below`: `{"service", "below": <n>, "keep": [ids]}`. The panel reads `below` (the next build number) **before** it reads `keep`, and the agent removes only names whose `b` is smaller, so an image that arrives between the two is not removed. The type in `agentops/builtimages.go` changes before any agent announces `image/1`. It takes a name only when all of this holds: it is in the agent's own list, it parses as a built name with exactly this service, its `b` is below `below`, neither the listed id nor the id Docker has for it is in `keep`, and no container, running or not, uses that id. It is removed by name and unforced, so an image with another name too loses only ours. It is sent after a deploy, and by **the daily job for every service on an enrolled server**, so that what a crash left goes even without another deploy; servers that are away are skipped.
 
-**Nothing else interrupts a transfer.** An agent update and a certificate renewal of the builder or the target wait while a transfer runs, at most as long as the transfer's own limit (60 minutes).
+**What waits and what cuts.** An agent update and a certificate renewal of the builder or the target wait while a transfer runs, at most as long as the transfer's own limit (60 minutes). **Removing or revoking a server does not wait: it closes that server's session at once, which cuts the transfer** and cancels the load there (S4).
+
+**The list of names (M2).** A file of the agent's own, next to the pulled ids: name and, after the load, id; at most 512 entries. A name leaves it only when Docker says the name is gone (removed, or not found). When it is full, names Docker no longer has are dropped, and if it is still full the load is refused; an entry is never dropped to make room. A container is created from an id that is in this list or among the pulled ids.
 
 ### Who checks what, and when
 
@@ -65,27 +67,34 @@ One function in `internal/build` (today's `relayImage`, extended), run by the pa
 | Before the build (panel) | target attached, has `image/1`, processor | nothing is built |
 | Request (agent) | `ref` form; one `image_in` at a time, under the lock `built_images_remove` takes; `ref` absent or in the agent's own list; then the name is saved (5, 6) | refused, no byte taken |
 | Each entry, as it comes | today's allow-list, each once, fresh header; at most 4096 entries | pipe broken |
-| Each blob, as it passes | SHA-256 equals the name; a gzip or zstd blob is unpacked and the digest of the result kept; a zstd window over **8 MiB** is refused by name; JSON blobs of at most 1 MiB are kept, 4 MiB in all | pipe broken |
-| `index.json`, `manifest.json`, `oci-layout` | at most 1 MiB each, **held back, not yet written to Docker** | pipe broken |
-| End of the data (the zero frame and the tar's end) | `index.json`: one image manifest, no index, the name is `ref`, its blob is carried. Manifest and config of the OCI or Docker v2 types; `manifest.json`: the same config and layers in the same order, `RepoTags` is `ref`. **Every digest named is carried, and every layer unpacks to the `diff_id` the config claims** (2, 3). Only `ref` itself, never `docker.io/<ref>`. C2 adds: at most 127 layers (4), and no `urls` or foreign layer types (3) | pipe broken; Docker never saw a manifest |
-| Only then | write the three metadata files and the closing blocks | — |
-| Docker's answer | every line is `Loaded image: <ref>` (or the older store's "already exists, renaming"), with no error; any other line is a failure (finding 3) | the name is removed, if it was not there before; kept in the list if that fails |
-| After the load | inspect: no reserved label, the right processor, no other name (9); the id goes into the list (6) | as above |
+| Each blob, as it passes | SHA-256 equals the name, and its size is kept; JSON blobs of at most 1 MiB are kept, 4 MiB in all. **Panel only:** a gzip or zstd blob is unpacked and the digest of the result kept; a zstd window over **8 MiB** is refused by name; the unpacked bytes of all layers have a limit (R1) | pipe broken |
+| `index.json`, `manifest.json`, `oci-layout` | at most 1 MiB each, **held back, not written to Docker** | pipe broken |
+| End of the data (the zero frame and the tar's end) | `index.json`: one image manifest, no index, the name is `ref`, its blob is carried. Manifest and config of the OCI or Docker v2 types; `manifest.json`: the same config and layers in the same order, `RepoTags` is `ref`. **Every digest named is carried, with the stated size** (2, 3); at most 127 layers (4); layer types exactly OCI or Docker `tar`, `+gzip`, `+zstd`; no `urls`. An uncompressed layer's `diff_id` is its digest; **on the panel every layer unpacks to the `diff_id` the config claims**. The held config has no reserved label and names Linux and the target's processor (S2). Only `ref` itself, never `docker.io/<ref>` | pipe broken; Docker never saw a manifest |
+| Only then | **ServerDock writes the three metadata files itself** from the checked values (nothing else of the builder's metadata goes on), then the closing blocks | — |
+| Docker's answer | every line is `Loaded image: <ref>` (or the older store's "already exists, renaming"), with no error; any other line is a failure (finding 3) | `ref` is removed by name, if it was not there before; kept in the list if that fails |
+| After the load | inspect `ref`: no reserved label, the right processor, and the id is this archive's manifest digest (containerd store) or config digest (classic store) (9, S3); the id goes into the list (6) | `ref` is removed **by name**, unforced, never by id, if it was not there before |
 
-The panel records the id the target reports (8), and cleans and redacts the builder's log again (15).
+The same image may have a second name (the same commit built for two apps, or a rebuild from cache), so other names are not a reason to refuse (M1); the archive can name only `ref`, and Docker's answer is checked.
+
+The panel records the id the target reports (8), checks it against the archive it relayed the same way, and cleans and redacts the builder's log again (15).
 
 Holding the metadata back is what makes "before the archive ends" simple: until the last check has passed, Docker holds content with nothing that names it.
 
-**The config's `diff_ids` must be checked** (the first version of this text said Docker would catch a wrong one; it does not). Docker, on both image stores, keeps the files it already has for a claimed layer ID and never looks at the carried blob: an archive whose own layer is present and rightly named, with another image's ID in its config, gets that image's files. The relay checks all of the above since the fixes on `w2/relay-checks`; C2 builds on that function and adds only what the table says it adds. Layers may be uncompressed, gzip or zstd: BuildKit passes a base image's compression on.
+**The config's `diff_ids` must be checked** (the first version of this text said Docker would catch a wrong one; it does not). Docker, on both image stores, keeps the files it already has for a claimed layer ID and never looks at the carried blob: an archive whose own layer is present and rightly named, with another image's ID in its config, gets that image's files. The relay checks all of the above since the fixes on `w2/relay-checks`; C2 builds on that function and adds what the table says. **The unpacking is done on the panel only** ([ADR 0044](../decisions/0044-slim-agent-does-not-unpack.md), S5): with it the slim agent is over its 4.25 MB. Layers may be uncompressed, gzip or zstd: BuildKit passes a base image's compression on.
 
 **The 8 MiB window (D2).** BuildKit's encoder declares at most 8 MiB at every level, 22 included (seen on real output); RFC 8878 asks decoders to support 8 MB and encoders not to need more; the `zstd` program stays within it up to level 19 (from its documentation, not run here). A base image made with `--long` or `--ultra` is refused with that reason.
 
-### Limits (agent's own, condition 10)
+### Limits (condition 10), on an agent and on the panel's own server alike (12, M4)
 
-- 10 GB counted on the frames' payload; 60 minutes from the request.
-- 60 s **of waiting for the panel**, until the zero frame (D3): the timer runs only while a read of the stream is pending, so a slow disk, where Docker stops reading and so does the agent, is not blamed on the link; the 60 minutes cover the rest. The protocol's `InputIdle` is 6 minutes, so this is a timer of its own, and `aliveFrame` does not reset it.
-- The disk is watched with `watchDisk` (as `volume_in`) until Docker has answered, for Docker's data root and containerd's directory (11).
+One function in `internal/build` does the load, for `image_in` and for a build loaded on the panel's own server:
+
+- 10 GB of archive; 60 minutes (the agent: from the request; the panel's own server: from the first byte, the build before it has its own limit).
+- 60 s **of waiting for bytes**, until the data's end (D3): the timer runs only while a read is pending, so a slow disk, where Docker stops reading and so does ServerDock, is not blamed on the link; the 60 minutes cover the rest. The protocol's `InputIdle` is 6 minutes, so this is a timer of its own, and `aliveFrame` does not reset it.
+- **The disk (11, M3)** is watched from the first byte until Docker has answered: the load is cancelled when less than 5 % or 1 GB, whichever is more, is free on Docker's data root or on containerd's directory. containerd's directory: Docker says whether it uses the containerd store and where containerd's socket is. A containerd that Docker runs itself (socket under `/run/docker` or `/var/run/docker`) keeps its data under the data root. Otherwise it is the `root` of `/etc/containerd/config.toml`, or `/var/lib/containerd`. A root set only by a flag or an imported file is not seen.
+- **When the figures cannot be read, the load is refused.** The one exception is the panel's own server when ServerDock runs in a container, which cannot see the host's directories: the load goes on and the build log says the disk was not watched.
+- The unpacked limit of the panel (R1): what is free on those disks less that margin, at the first byte.
 - The load's context is the op's: any end above cancels the request to Docker.
+- The after-load checks above apply on the panel's own server too.
 
 ### How it fails
 
@@ -101,20 +110,22 @@ Holding the metadata back is what makes "before the archive ends" simple: until 
 
 ### Memory and CPU (D2)
 
-On the panel and on each agent that relays: a pipe and copy buffers, the kept JSON blobs (4 MiB at most), 3 metadata files of 1 MiB, the list of digests, and the unpacking: a few hundred KiB for gzip, up to the 8 MiB window for zstd, one layer at a time. Nothing is written to a file by ServerDock.
+On the panel and on each agent that receives: a pipe and copy buffers, the kept JSON blobs (4 MiB at most), 3 metadata files of 1 MiB, the list of digests, and on the panel the unpacking: a few hundred KiB for gzip, up to the 8 MiB window for zstd, one layer at a time. Nothing is written to a file by ServerDock.
 
 The check itself, on one core of the development machine (`docs/architecture.md` on `w2/relay-checks` has the table): 1.2 s of CPU for 150 MB of programs in gzip, 3.1 s for 500 MB, 0.8 s for 500 MB of random data, 0.4 s for 150 MB in zstd; memory grew by 4 MiB (gzip) and 11 MiB (zstd).
+
+**Weight on the slim agent (S5).** Its file limit is 4,250,000 bytes gzipped. Without C2 it is 4,182,685; with the check's unpacking linked in, before any `image_in` code, 4,283,327. So the agents do not unpack; the panel does ([ADR 0044](../decisions/0044-slim-agent-does-not-unpack.md)).
 
 **The busy figures above are without any of this.** The prototype hashed blobs and unpacked nothing. C2 measures the slim and the full agent again with the real checks, and writes "building" and "receiving" figures beside the idle row in `docs/architecture.md` (the footprint review confirms them).
 
 ### Tests C2 adds beyond the plan's list
 
-Finding 2 as a refusal (the archive of `TestMissingBlobIsFilledByDocker` through `image_in`); finding 3 (a wrong `diff_id` on real Docker fails the load and leaves no name); 128 layers; a foreign layer; D1 (a load between the panel's `keep` and the removal); D3 (a Docker that stops reading for more than 60 s); D4; D6 (a builder that fails after its zero frame); D7 in both directions.
+Finding 2 as a refusal (the archive of `TestMissingBlobIsFilledByDocker` through `image_in`); finding 3 (a wrong `diff_id` on real Docker fails the panel's load and leaves no name); 128 layers; a foreign layer; D1 (a load between the panel's `keep` and the removal); D3 (a Docker that stops reading for more than 60 s); D4; D6 (a builder that fails after its zero frame); D7 in both directions; M1 (a second name on the same image is taken); M2 (a full list refuses); M3 (cancelling a load stops the unpacking and frees the space, on real Docker); S1 (a name a container uses stays); S3; S4 (revoking the server cuts a load).
 
 ## Not shown by this proof
 
 - A real unpacking longer than 60 s. The 75 s were silence put into the prototype after Docker had answered. It shows that the stream and the hub wait, not that Docker does.
-- The same on Docker's classic image store (findings 2 and 3 were seen on the containerd store only).
+- Findings 2 and 3 on Docker's classic image store (they were seen on the containerd store only; finding 6 was confirmed on 25.0.5).
 - Memory on the bench's 1 GB VM.
 - An image with a base from a registry. The proof's image is `FROM scratch`, so which layer media types BuildKit passes on from a base image is not seen.
 - The panel's memory during a transfer.
