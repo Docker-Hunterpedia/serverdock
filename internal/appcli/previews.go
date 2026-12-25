@@ -71,6 +71,14 @@ func (c *cli) previewRebuild(ctx context.Context, project string, number int) er
 	if c.json {
 		return c.printValue(out)
 	}
-	c.say("The preview of pull request %d is being made again. See it with: serverdock app previews %s", number, project)
+	// What the server answered: a fork's commit waits for an approval, a full server says limit.
+	state := out.State
+	if out.Reason != "" {
+		state += ": " + out.Reason
+	}
+	if out.NeedsApproval {
+		state += " (needs approval in the panel)"
+	}
+	c.say("The preview of pull request %d is now %s. See it with: serverdock app previews %s", number, state, project)
 	return nil
 }

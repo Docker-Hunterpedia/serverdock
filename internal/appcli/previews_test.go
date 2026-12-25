@@ -24,7 +24,7 @@ func TestPreviews(t *testing.T) {
 	if _, body := p.calls("previews.list"); body != `{"project":"shop"}` {
 		t.Errorf("%s", body)
 	}
-	r.does(t, exitOK, "pull request 7 is being made again", "", "previews", "shop", "rebuild", "7")
+	r.does(t, exitOK, "pull request 7 is now creating.", "", "previews", "shop", "rebuild", "7")
 	if _, body := p.calls("previews.rebuild"); body != `{"number":7,"project":"shop"}` {
 		t.Errorf("%s", body)
 	}
@@ -35,6 +35,8 @@ func TestPreviews(t *testing.T) {
 	if got, _ := p.calls("previews.rebuild"); got != n {
 		t.Error("a refused command line rebuilt")
 	}
+	p.on("previews.rebuild", m{"project": "shop", "number": 12, "state": "waiting", "reason": "a new commit", "needs_approval": true})
+	r.does(t, exitOK, "pull request 12 is now waiting: a new commit (needs approval in the panel).", "", "previews", "shop", "rebuild", "12")
 	p.on("previews.list", m{"previews": []m{}})
 	r.does(t, exitOK, "shop has no previews.", "", "previews", "shop")
 }
