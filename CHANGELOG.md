@@ -6,6 +6,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ### Terminal (plan 0047)
 - **A web terminal in an app's container,** for administrators who are signed in, with a fresh two-factor code. It ends the shell and what was started in it when you leave, sign out or lose your role, after 15 minutes without typing or 1 hour, and when ServerDock restarts. What you type is not recorded. [Guide](docs/guides/terminal.md).
+- **A shell on the server in the panel,** off until root turns it on at the server itself (`sudo serverdock host-shell enable --user NAME`). Each shell needs a signed-in administrator, the server's name and a one-time code of its own, and ends after 10 minutes without typing or 30 minutes. `doctor` says whether it is on. [Guide](docs/guides/server-shell.md).
 
 ### Security
 - **A refused webhook delivery can be sent again only 20 times an hour.** A signed push from GitLab, Gitea or Bitbucket whose build was refused could be sent again without end, and every try added to the audit log. After 20 in an hour for one hook, sending the same push again is answered "already received" for up to 72 hours; a build by hand still works. Refused deliveries take nothing from the limit of new pushes.

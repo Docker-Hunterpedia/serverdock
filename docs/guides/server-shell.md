@@ -25,6 +25,12 @@ If the account can become root without a password, add `--allow-root`. That is s
 
 The account is checked again each time a shell opens. To shut an account that has no password, expire it: `sudo usermod --expiredate 1 NAME`.
 
+## Open it in the panel
+
+Go to **Servers**, open this server, and find the card **Shell on the server**. Type the server's name and the code from your authenticator, then **Open shell**. Each shell takes its own code: a confirmation you gave a minute ago does not count.
+
+One shell is open at a time. It ends after 10 minutes without typing, after 30 minutes at the latest, when you leave the page, sign out or lose your role, and when ServerDock restarts. Below the card is the list of open terminals, those in apps too, each with **End**. `serverdock doctor` says whether the shell is on.
+
 ## See and turn off
 
 ```sh

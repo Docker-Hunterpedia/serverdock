@@ -115,6 +115,7 @@ const (
 	IDBindGroup    = "bind-group"
 	IDDatabase     = "database"
 	IDAgentToken   = "agent-token"
+	IDHostShell    = "host-shell"
 )
 
 // SkippableNames are the names --skip-check accepts, in report order. The two Docker
@@ -380,6 +381,7 @@ func Run(ctx context.Context, env Env) *Report {
 			step{[]string{IDBindRoot, IDBindGroup}, r.checkBindRoots},
 			step{[]string{IDDatabase}, r.checkDatabase},
 			step{[]string{IDAgentToken}, r.checkLegacyAgentToken},
+			step{[]string{IDHostShell}, r.checkHostShell},
 			step{[]string{IDSSHPassword}, r.checkSSHPassword},
 			step{[]string{IDHostFirewall}, r.checkHostFirewall},
 			step{[]string{IDBuildKitProfile}, r.checkBuildKitProfile},

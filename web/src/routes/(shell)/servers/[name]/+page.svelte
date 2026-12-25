@@ -15,6 +15,7 @@
 	import Badge from '../../../../lib/Badge.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import HostShell from '../../../../lib/terminal/HostShell.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import ServerEnroll from '../../../../lib/ServerEnroll.svelte';
@@ -460,6 +461,7 @@
 			<Card id="tunnel" title="Cloudflare tunnel" landmark={false}>
 				{#key s.name}<TunnelCard server={local ? undefined : s.name} onsay={(t) => void said(t)} />{/key}
 			</Card>
+			{#if local}<HostShell />{/if}
 		{/if}
 
 		<Card id="apps" title="Projects and services on this server" testid="server-apps" landmark={false}>

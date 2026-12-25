@@ -283,7 +283,7 @@ test('Another page is asked about, and the focus returns to Open terminal after 
 	await page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Terminal' }).click();
 	await mockActionError(page, 'terminal.open', 409, 'conflict', 'The container is not running');
 	await openButton(page).click();
-	await expect(page.getByTestId('terminal').getByRole('alert')).toContainText('The container is not running');
+	await expect(page.getByTestId('terminal').getByRole('alert').filter({ hasText: /./ })).toContainText('The container is not running');
 	await expect(openButton(page)).toBeFocused();
 });
 
