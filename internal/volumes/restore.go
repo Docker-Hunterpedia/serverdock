@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"sync/atomic"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -296,7 +297,12 @@ func (d *Deps) fill(parent context.Context, c storedCopy, name string) error {
 	}
 	var source error
 	armed.Store(false) // until the agent takes the data: it prepares the volume first
+	// An enrolled server has a time to take the data and, later, to say what it wrote.
+	taken := d.silence(ctx, cancel, d.quiet, errNotTaken)
+	defer taken()
+	answered := func() {}
 	res, err := d.ops(ctx).VolumeIn(ctx, agentops.VolumeInArgs{Service: c.service, Volume: name, Bytes: c.rawBytes, Entries: c.entries}, func(w io.Writer) error {
+		taken()
 		armed.Store(true)
 		source = func() error {
 			src, slow := d.floor(ctx, cancel, gz)
@@ -313,11 +319,17 @@ func (d *Deps) fill(parent context.Context, c storedCopy, name string) error {
 			}
 			// All is sent. The agent reads the volume back and bounds that reading itself.
 			armed.Store(false)
+			answered = d.silence(ctx, cancel, d.answer+time.Duration(c.rawBytes/resultRate+c.entries/resultEntryRate)*time.Second, errNoResult)
 			return nil
 		}()
 		return source
 	})
+	answered()
 	switch {
+	case errors.Is(context.Cause(ctx), errNotTaken):
+		return failf("%s", errNotTaken)
+	case errors.Is(context.Cause(ctx), errNoResult):
+		return failf("%s", errNoResult)
 	case errors.Is(context.Cause(ctx), errStalled):
 		return failf("the restore made no progress for %s", d.stall)
 	case errors.Is(context.Cause(ctx), errTrickle):

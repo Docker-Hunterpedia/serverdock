@@ -203,3 +203,94 @@ func TestSlowServerAboveTheFloorFinishes(t *testing.T) {
 		t.Error("the copy was too quick to pass a window")
 	}
 }
+
+// What follows the archive goes to the target too: beyond what Docker's padding can be, the
+// copy fails, on this server and on an enrolled one.
+func TestDataAfterTheArchiveIsBounded(t *testing.T) {
+	for _, remote := range []bool{false, true} {
+		g := newRig(t)
+		g.target()
+		a := g.agent
+		if remote {
+			a, _ = g.onServer(true, nil)
+		}
+		a.trail = 2 << 20
+		err := g.copyNow(ModeLive)
+		if err == nil || !strings.Contains(err.Error(), "after the end of the archive") {
+			t.Fatalf("remote %v: %v", remote, err)
+		}
+		if s := g.states(); len(s) != 1 || s[0] != "failed" {
+			t.Errorf("remote %v: %v", remote, s)
+		}
+		a.trail = 64 << 10
+		if err := g.copyNow(ModeLive); err != nil {
+			t.Errorf("remote %v: the padding of an archive: %v", remote, err)
+		}
+	}
+}
+
+// silent is an agent that accepts an op and then says nothing: at the start of a copy, before it
+// takes a restore's data, or after it took all of it.
+type silent struct {
+	*fakeAgent
+	takes bool
+}
+
+func (silent) VolumeOut(ctx context.Context, _ agentops.VolumeOutArgs, _ func(io.Reader) error) (agentops.VolumeStreamResult, error) {
+	<-ctx.Done()
+	return agentops.VolumeStreamResult{}, ctx.Err()
+}
+
+func (s silent) VolumeIn(ctx context.Context, _ agentops.VolumeInArgs, produce func(io.Writer) error) (agentops.VolumeStreamResult, error) {
+	if s.takes {
+		if err := produce(io.Discard); err != nil {
+			return agentops.VolumeStreamResult{}, err
+		}
+	}
+	<-ctx.Done()
+	return agentops.VolumeStreamResult{}, ctx.Err()
+}
+
+func TestSilentServerIsCutOff(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		restore    bool
+		takes      bool
+	}{
+		{"copy", "sent no data", false, false},
+		{"restore, no data taken", "did not take the data", true, false},
+		{"restore, no result", "did not say in time", true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newRig(t)
+			g.target()
+			far, _ := g.onServer(true, nil)
+			var backup int64
+			if c.restore {
+				if err := g.copyNow(ModeLive); err != nil {
+					t.Fatal(err)
+				}
+				backup = g.copies()[0].ID
+			}
+			g.d.Server = func(context.Context, int64) (Ops, bool, func(), error) {
+				return silent{far, c.takes}, true, func() {}, nil
+			}
+			g.d.quiet, g.d.answer = 200*time.Millisecond, 200*time.Millisecond
+			var job int64
+			if c.restore {
+				job = g.must(admin(), "volumes.restore", map[string]any{"service": svc, "backup": backup}).(QueuedOut).Job
+			} else {
+				job = g.must(admin(), "volumes.backup", map[string]any{"service": svc, "volume": "data", "mode": ModeLive}).(QueuedOut).Job
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			j, err := g.sched.Store().Get(ctx, job)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = g.d.Run(ctx, j); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err %v, want %q", err, c.want)
+			}
+		})
+	}
+}

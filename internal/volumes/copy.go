@@ -111,7 +111,12 @@ func (d *Deps) copyOut(parent context.Context, key string, target, estimate int6
 	// explain says which limit, if any, ended the copy.
 	explain := func(err error) error {
 		var oe *agent.OpError
+		var s *said
 		switch {
+		case errors.Is(context.Cause(ctx), errSilent):
+			return &said{msg: errSilent.Error(), limit: true}
+		case errors.As(err, &s):
+			return s
 		case errors.Is(context.Cause(ctx), errStalled):
 			return &said{msg: "the upload made no progress for " + d.stall.String(), limit: true}
 		case errors.Is(context.Cause(ctx), errTrickle):
@@ -159,7 +164,12 @@ func (d *Deps) copyOut(parent context.Context, key string, target, estimate int6
 	}
 	dump := &counter{h: sha256.New()}
 	gz, _ := gzip.NewWriterLevel(io.MultiWriter(enc, dump), gzip.BestSpeed)
+	// An enrolled server that never sends does not hold the job for the whole time limit: the
+	// watches below start with the first byte.
+	sent := d.silence(ctx, cancel, time.Duration(args.Grace)*time.Second+d.quiet)
+	defer sent()
 	got.res, err = d.ops(ctx).VolumeOut(ctx, args, func(r io.Reader) error {
+		sent()
 		armed.Store(true)
 		if a, ok := r.(interface{ OnAlive(func()) }); ok {
 			a.OnAlive(func() { progress.Add(1) })
@@ -172,8 +182,14 @@ func (d *Deps) copyOut(parent context.Context, key string, target, estimate int6
 			return err
 		}
 		got.tree = sum
-		_, err = io.Copy(io.Discard, tee)
-		return err
+		// What follows the archive is stored too, so it is bounded as the agent bounds it.
+		switch n, err := io.CopyN(io.Discard, tee, maxAfterArchive+1); {
+		case n > maxAfterArchive:
+			return failf("the server sent more than 1 MB after the end of the archive")
+		case !errors.Is(err, io.EOF):
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		return got, explain(err)
