@@ -217,7 +217,7 @@ func TestAdoptReturnRules(t *testing.T) {
 	g.exec(`UPDATE adoption_containers SET was_running = 0 WHERE container_id = ?`, id("b"))
 	g.w.on = func(_ context.Context, call string) error {
 		if call == "read" {
-			g.w.edit("a", func(c *agentops.AdoptContainer) { c.ImageID = "" })
+			g.w.edit("a", func(c *agentops.AdoptContainer) { c.ImageID, c.Gone = "", true })
 		}
 		return nil
 	}
@@ -289,7 +289,7 @@ func TestAdoptGoBackAndClose(t *testing.T) {
 			}
 		}
 	}
-	g.w.edit("a", func(c *agentops.AdoptContainer) { c.ImageID = "" })
+	g.w.edit("a", func(c *agentops.AdoptContainer) { c.ImageID, c.Gone = "", true })
 	if err := call("adopt.go_back", fresh(), `{"project":"shop"}`, "shop"); err == nil || !strings.Contains(err.Error(), "shop-web-1") || g.state() != jobs.AdoptionAdopted {
 		t.Errorf("a gone container: %v, %s", err, g.state())
 	}

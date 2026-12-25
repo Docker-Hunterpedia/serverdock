@@ -2,6 +2,7 @@ package agentops
 
 import (
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -66,6 +67,18 @@ var (
 	namedSecret = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?:(` + secretWord + `)(?:=|:[ \t]+(?:(?i:bearer|basic|token)[ \t]+)?)|(--?` + secretWord + `)[ \t]+)((?:"[^"]*"|'[^']*'|-?[^\s"'-])(?:"[^"]*"|'[^']*'|[^\s"'])*)`)
 	})
+	// "password": "VALUE", as JSON names it.
+	jsonSecret = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`"` + secretWord + `"\s*:\s*"((?:\\.|[^"\\])+)"`)
+	})
+	// -u name:PASSWORD and --user=name:PASSWORD; numbers only after the ":" are a group's id.
+	userPassword = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?:^|\s)(?:-u[ \t]*|--user[= \t])["']?[^\s:"'$]+:([^\s"']*[^\s"'0-9][^\s"']*)`)
+	})
+	// mysql -pPASSWORD and its relatives, written with nothing between.
+	mysqlPassword = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?:^|[\s/"';&|])(?:mysql|mariadb)[a-z-]*\s[^;&|\n]*?(?:\s)-p([^\s"'-][^\s"']*)`)
+	})
 	secretFlag = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^--?` + secretWord + `$`) })
 	flagIs     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(--?` + secretWord + `)=`) })
 	// A reference to a variable is not the secret itself.
@@ -78,6 +91,23 @@ type span struct {
 	guessed  bool
 	name     string // what stands in front of a guess
 	variable string // whose whole value it is, when not guessed
+}
+
+// flagBefore is what the arguments before argv[i] say about it: the flag that names a secret,
+// "-u" for a user with a password, "-p" for mysql's password, which stands against its flag.
+func flagBefore(argv []string, i int) string {
+	switch a := argv[i]; {
+	case i == 0:
+	case secretFlag().MatchString(argv[i-1]):
+		return argv[i-1]
+	case argv[i-1] == "-u" || argv[i-1] == "--user":
+		return "-u"
+	case len(a) > 2 && strings.HasPrefix(a, "-p"):
+		if name := path.Base(argv[0]); strings.HasPrefix(name, "mysql") && name != "mysqld" || strings.HasPrefix(name, "mariadb") && name != "mariadbd" {
+			return "-p"
+		}
+	}
+	return ""
 }
 
 // hits are the places in s that must not be shown, the earliest first. flag: the argument
@@ -125,7 +155,19 @@ func (m masker) hits(s, flag string) []span {
 		}
 		guess(f[6], f[7], s[f[name]:f[name+1]])
 	}
-	if flag != "" && !strings.HasPrefix(s, "--") {
+	for _, re := range []*regexp.Regexp{jsonSecret(), userPassword(), mysqlPassword()} {
+		for _, f := range re.FindAllStringSubmatchIndex(s, -1) {
+			guess(f[2], f[3], "")
+		}
+	}
+	switch {
+	case flag == "-p":
+		guess(2, len(s), flag)
+	case flag == "-u":
+		if name, pass, ok := strings.Cut(s, ":"); ok && strings.Trim(pass, "0123456789") != "" {
+			guess(len(name)+1, len(s), flag)
+		}
+	case flag != "" && !strings.HasPrefix(s, "--"):
 		guess(0, len(s), flag)
 	}
 	if f := flagIs().FindStringSubmatchIndex(s); f != nil { // --password=all of the rest
@@ -197,11 +239,7 @@ func (m masker) argv(in []string) (out []string, hidden []AdoptHidden) {
 			out[i] = "[too long]"
 			continue
 		}
-		flag := ""
-		if i > 0 && secretFlag().MatchString(in[i-1]) {
-			flag = in[i-1]
-		}
-		masked, parts := m.mask(a, flag)
+		masked, parts := m.mask(a, flagBefore(in, i))
 		out[i] = masked
 		for n, name := range parts {
 			hidden = append(hidden, AdoptHidden{Arg: i, Part: n, Name: name})
@@ -227,11 +265,7 @@ func AdoptSpans(values []AdoptValue, argv []string) [][]AdoptSpan {
 	}
 	out := make([][]AdoptSpan, len(argv))
 	for i, a := range argv {
-		flag := ""
-		if i > 0 && secretFlag().MatchString(argv[i-1]) {
-			flag = argv[i-1]
-		}
-		for _, h := range m.hits(a, flag) {
+		for _, h := range m.hits(a, flagBefore(argv, i)) {
 			s := AdoptSpan{From: h.from, To: h.to}
 			if !h.guessed {
 				s.Variable = h.variable

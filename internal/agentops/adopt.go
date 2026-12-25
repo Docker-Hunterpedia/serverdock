@@ -228,6 +228,9 @@ type AdoptContainer struct {
 	// Changed counts files and folders changed outside the mounts; -1: not read.
 	Changed     int  `json:"changed"`
 	ChangedMore bool `json:"changed_more,omitempty"`
+	// Gone: the container is not there, or is another one by now. One that is there and only
+	// cannot be judged (its image was removed, say) is not gone: Docker still starts it.
+	Gone bool `json:"gone,omitempty"`
 	// Raw is set only when the values were asked for.
 	Raw *AdoptRaw `json:"raw,omitempty"`
 }
@@ -313,11 +316,28 @@ func gone(r AdoptRef, why string) AdoptContainer {
 	return AdoptContainer{ID: r.ID, Changed: -1, StopGraceS: -1, Refused: []AdoptFinding{{Field: "container", Reason: why}}}
 }
 
+// unjudged is a container that is there and is not judged: what the way back needs of it, to
+// start it, is said all the same.
+func unjudged(r AdoptRef, in inspected, why string) AdoptContainer {
+	c := gone(r, why)
+	c.Name, c.Running = cleanName(in.Name), in.State.Status == "running"
+	c.Created, _ = dockerapi.NormTime(in.Created)
+	c.StartedAt, _ = dockerapi.NormTime(in.State.StartedAt)
+	if v := in.Config["StopTimeout"]; v != nil {
+		if n := num(v); n >= 0 && n <= 300 {
+			c.StopGraceS = int(n)
+		}
+	}
+	return c
+}
+
 func (a *adopter) one(ctx context.Context, r AdoptRef, def dockerapi.AdoptDefaults, sh shares, chosen map[string]bool, values bool) (AdoptContainer, error) {
 	const changedSince = "it is gone, or was made again since the list was read"
 	body, err := a.Docker.AdoptInspect(ctx, r.ID)
 	if errors.Is(err, dockerapi.ErrNotFound) {
-		return gone(r, changedSince), nil
+		c := gone(r, changedSince)
+		c.Gone = true
+		return c, nil
 	} else if err != nil {
 		return AdoptContainer{}, err
 	}
@@ -326,20 +346,19 @@ func (a *adopter) one(ctx context.Context, r AdoptRef, def dockerapi.AdoptDefaul
 		return AdoptContainer{}, errors.New("adopt: bad inspect answer")
 	}
 	if t, ok := dockerapi.NormTime(in.Created); !ok || !madeAt(t, r.Created) {
-		return gone(r, changedSince), nil
+		c := gone(r, changedSince)
+		c.Gone = true
+		return c, nil
 	}
 	for k := range in.labels() {
 		if policy.IsReservedLabelKey(k) {
-			c := gone(r, "it belongs to ServerDock (a serverdock.* label)")
-			c.Name = cleanName(in.Name)
+			c := unjudged(r, in, "it belongs to ServerDock (a serverdock.* label)")
 			return c, nil
 		}
 	}
 	imgBody, err := a.Docker.AdoptImage(ctx, in.Image)
 	if errors.Is(err, dockerapi.ErrNotFound) {
-		c := gone(r, "its image is not on this server any more")
-		c.Name = cleanName(in.Name)
-		return c, nil
+		return unjudged(r, in, "its image is not on this server any more"), nil
 	} else if err != nil {
 		return AdoptContainer{}, err
 	}

@@ -35,3 +35,14 @@ func RecordAttentionTx(ctx context.Context, tx *sql.Tx, adoption int64, now time
 		Detail: agent.CleanText("The adoption of "+source+" waits for a person, and the old app may be stopped."+reason+
 			" Open the adoption; the commands that start the old app by hand are in adoptions/ in ServerDock's data directory.", 700)}, now)
 }
+
+// RecordGoneTx records that the old app of adoption was given back without some of its
+// containers; the adoption's reason names them.
+func RecordGoneTx(ctx context.Context, tx *sql.Tx, adoption int64, now time.Time) error {
+	var project, reason string
+	if err := tx.QueryRowContext(ctx, `SELECT project_name, coalesce(reason, '') FROM adoptions WHERE id = ?`, adoption).Scan(&project, &reason); err != nil {
+		return err
+	}
+	return alerts.Record(ctx, tx, alerts.Alert{Key: AdoptionAlertKey(adoption) + ":gone", Kind: alerts.KindAdoption,
+		Title: "The old app is not fully back: " + project, Detail: agent.CleanText(reason, 700)}, now)
+}

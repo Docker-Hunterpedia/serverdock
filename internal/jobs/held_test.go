@@ -465,3 +465,46 @@ func TestAttentionRecordsOneAlert(t *testing.T) {
 		t.Error("a second alert was recorded", n, unsent)
 	}
 }
+
+// The end of an adoption's job that could be written only later still cancels the step deploy
+// that the way back flagged.
+func TestAdoptLateEndStillCancelsTheStep(t *testing.T) {
+	r := newAdoption(t, AdoptionStarting)
+	r.exec(t, `CREATE TRIGGER no_end BEFORE UPDATE OF state ON jobs WHEN new.state = 'failed' BEGIN SELECT RAISE(ABORT, 'disk'); END`)
+	running, cancelled, fail := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	sched, err := NewScheduler(Config{Store: r.js, Run: func(ctx context.Context, j Job) error {
+		switch j.Kind {
+		case KindAdopt:
+			<-fail
+			return errors.New("boom")
+		case KindDeploy:
+			close(running)
+			<-ctx.Done()
+			close(cancelled)
+			return ctx.Err()
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { sched.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	sched.OpenGate()
+	for r.state(t, r.job) != StateRunning {
+		time.Sleep(10 * time.Millisecond)
+	}
+	r.step(t, r.web)
+	sched.Notify()
+	<-running
+	close(fail)
+	time.Sleep(300 * time.Millisecond) // the write is being tried again
+	r.exec(t, `DROP TRIGGER no_end`)
+	select {
+	case <-cancelled:
+	case <-time.After(15 * time.Second):
+		t.Error("the step deploy runs on")
+	}
+}

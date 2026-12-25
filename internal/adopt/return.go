@@ -52,7 +52,7 @@ const wayBack = " | the way back: "
 const firstReason = `CASE WHEN instr(reason, '` + wayBack + `') > 0 THEN substr(reason, 1, instr(reason, '` + wayBack + `') - 1) ELSE reason END`
 
 func (a *adoption) sayWayBack(ctx context.Context, text string) {
-	if _, err := a.DB.W.ExecContext(ctx, `UPDATE adoptions SET reason = concat_ws('`+wayBack+`', `+firstReason+`, ?) WHERE id = ? AND job_id = ?`,
+	if _, err := a.DB.W.ExecContext(ctx, `UPDATE adoptions SET reason = substr(concat_ws('`+wayBack+`', substr(`+firstReason+`, 1, 200), ?), 1, 512) WHERE id = ? AND job_id = ?`,
 		agent.CleanText(text, 500), a.id, a.job); err != nil {
 		return // the job's error says it too
 	}
@@ -96,18 +96,35 @@ func (a *adoption) giveBack(ctx context.Context, chosen string) error {
 	if err := a.ours(ctx); err != nil {
 		return err
 	}
-	failed, err := a.startOld(ctx)
+	failed, gone, there, err := a.startOld(ctx)
 	if err != nil {
 		return err
 	}
-	a.dropVolumes(ctx, services)
-	if failed = append(failed, left...); len(failed) > len(left) {
-		return errors.New(strings.Join(failed, "; "))
+	var says []string
+	if len(gone) > 0 {
+		says = append(says, "these old containers are gone (removed or made again) and were not started: "+strings.Join(gone, ", "))
 	}
-	reason := strings.Join(left, "; ")
-	res, err := a.DB.W.ExecContext(ctx, `UPDATE adoptions SET state = 'returned', step_job_id = NULL, finished_at = ?, reason = nullif(concat_ws('; ', `+firstReason+`, nullif(?, '')), '') WHERE id = ? AND job_id = ? AND state = ?`,
-		jobs.FormatTime(time.Now()), agent.CleanText(reason, 500), a.id, a.job, a.state)
-	if err := changed(res, err); err != nil {
+	if len(failed) > 0 { // the volumes stay: the old app does not run
+		return errors.New(strings.Join(append(append(says, failed...), left...), "; "))
+	}
+	kept, err := a.dropVolumes(ctx, services, there)
+	if err != nil {
+		return err
+	}
+	if len(kept) > 0 {
+		says = append(says, "the new volumes are kept, so delete them only when you no longer need their data: "+strings.Join(kept, ", "))
+	}
+	reason := strings.Join(append(says, left...), "; ")
+	err = a.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE adoptions SET state = 'returned', step_job_id = NULL, finished_at = ?,
+			reason = nullif(substr(concat_ws('; ', substr(`+firstReason+`, 1, 150), nullif(?, '')), 1, 512), '') WHERE id = ? AND job_id = ? AND state = ?`,
+			jobs.FormatTime(time.Now()), agent.CleanText(reason, 500), a.id, a.job, a.state)
+		if err := changed(res, err); err != nil || len(gone) == 0 {
+			return err
+		}
+		return jobs.RecordGoneTx(ctx, tx, a.id, time.Now())
+	})
+	if err != nil {
 		return err
 	}
 	_ = RemoveByHand(a.Data, a.id) // left behind, it only says what is already done
@@ -135,7 +152,7 @@ func (a *adoption) awaitDocker(ctx context.Context) error {
 	}
 }
 
-// look reads the old containers; one that is gone, or was made again, is marked so.
+// look reads the old containers that are there; one that is gone, or was made again, is not.
 func (a *adoption) look(ctx context.Context) (map[string]agentops.AdoptContainer, error) {
 	refs := make([]agentops.AdoptRef, len(a.old))
 	for i, o := range a.old {
@@ -147,7 +164,7 @@ func (a *adoption) look(ctx context.Context) (map[string]agentops.AdoptContainer
 	}
 	out := map[string]agentops.AdoptContainer{}
 	for _, c := range read.Containers {
-		if c.ImageID != "" {
+		if !c.Gone {
 			out[c.ID] = c
 		}
 	}
@@ -155,11 +172,12 @@ func (a *adoption) look(ctx context.Context) (map[string]agentops.AdoptContainer
 }
 
 // startOld gives the old containers their restart policy back and starts, in order, those
-// that ran (D4-9). Every one is tried; failed names those that do not run.
-func (a *adoption) startOld(ctx context.Context) (failed []string, err error) {
-	there, err := a.look(ctx)
+// that ran (D4-9). Every one is tried; failed names those that do not run, gone those that
+// are not there any more, and there is how the others are afterwards.
+func (a *adoption) startOld(ctx context.Context) (failed, gone []string, there map[string]agentops.AdoptContainer, err error) {
+	there, err = a.look(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	// M2: a stop that was sent goes on in Docker. One that was touched and still runs as it
 	// did is looked at again after its own stop time.
@@ -175,15 +193,16 @@ func (a *adoption) startOld(ctx context.Context) (failed []string, err error) {
 	}
 	if wait > 0 {
 		if err := sleep(ctx, wait); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 	}
 	var started []old
 	for _, o := range a.old {
 		if _, ok := there[o.ID]; !ok {
 			if _, err := a.DB.W.ExecContext(ctx, `UPDATE adoption_containers SET gone = 1 WHERE adoption_id = ? AND container_id = ?`, a.id, o.ID); err != nil {
-				return nil, err
+				return nil, nil, nil, err
 			}
+			gone = append(gone, o.Name)
 			continue
 		}
 		if o.policyTouched {
@@ -206,21 +225,21 @@ func (a *adoption) startOld(ctx context.Context) (failed []string, err error) {
 		started = append(started, o)
 	}
 	if len(started) == 0 {
-		return failed, nil
+		return failed, gone, there, nil
 	}
 	if err := sleep(ctx, a.x.settle); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	there, err = a.look(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	for _, o := range started {
 		if !there[o.ID].Running {
 			failed = append(failed, o.Name+" was started and does not run")
 		}
 	}
-	return failed, nil
+	return failed, gone, there, nil
 }
 
 func sleep(ctx context.Context, d time.Duration) error {
@@ -232,17 +251,28 @@ func sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// dropVolumes removes the volumes this adoption made, if no container of the new app ever
-// started (D4-8). In doubt they stay.
-func (a *adoption) dropVolumes(ctx context.Context, services []int64) {
-	for _, service := range services {
-		var started bool
-		// The stage start is written before Docker is asked to start anything.
-		err := a.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM deploy_stages s JOIN deploys d ON d.id = s.deploy_id
-			JOIN adoption_containers c ON c.service_id = d.service_id WHERE c.adoption_id = ? AND s.stage = 'start' AND s.state IN ('running', 'ok', 'failed'))`, a.id).Scan(&started)
-		if err != nil || started {
-			return
+// dropVolumes removes the volumes this adoption made, if it is certain that nothing is only
+// in them: every old container is there, every one that ran runs again, the record was not
+// brought back by a state restore (which does not know what happened since), and no container
+// of the new app ever started (D4-8). In any doubt they stay, and kept names them: ServerDock
+// may keep a volume too long, and never removes one too early.
+func (a *adoption) dropVolumes(ctx context.Context, services []int64, there map[string]agentops.AdoptContainer) (kept []string, err error) {
+	var doubt bool
+	// The stage start is written before Docker is asked to start anything.
+	err = a.DB.R.QueryRowContext(ctx, `SELECT coalesce(reason_code, '') = 'restored'
+		OR EXISTS (SELECT 1 FROM adoption_containers WHERE adoption_id = adoptions.id AND gone = 1)
+		OR EXISTS (SELECT 1 FROM deploy_stages s JOIN deploys d ON d.id = s.deploy_id JOIN adoption_containers c ON c.service_id = d.service_id
+			WHERE c.adoption_id = adoptions.id AND s.stage = 'start' AND s.state IN ('running', 'ok', 'failed'))
+		FROM adoptions WHERE id = ?`, a.id).Scan(&doubt)
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range a.old {
+		if c, ok := there[o.ID]; !ok || o.running && !c.Running {
+			doubt = true
 		}
+	}
+	for _, service := range services {
 		for _, o := range a.old {
 			if o.service != service {
 				continue
@@ -252,14 +282,22 @@ func (a *adoption) dropVolumes(ctx context.Context, services []int64) {
 					continue
 				}
 				name := policy.VolumeDockerName(a.Instance, service, m.newName)
+				if doubt {
+					kept = append(kept, name)
+					continue
+				}
 				err := a.Ops.VolumeRemove(ctx, name, service)
 				if agentops.IsCode(err, agent.CodeNotFound) {
 					continue
 				}
 				a.record(ctx, "adopt.volume_remove", name, nil, err)
+				if err != nil {
+					kept = append(kept, name)
+				}
 			}
 		}
 	}
+	return kept, nil
 }
 
 // audited makes one change of a container and records it: the intent first, then what became

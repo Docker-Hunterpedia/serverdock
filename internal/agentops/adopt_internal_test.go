@@ -311,6 +311,7 @@ type adoptDocker struct {
 	volumes    map[string]map[string]any
 	networks   map[string]map[string]any
 	changes    []map[string]any
+	noImages   bool // the images were removed
 }
 
 func (d *adoptDocker) serve(t *testing.T) *dockerapi.Client {
@@ -358,7 +359,7 @@ func (d *adoptDocker) serve(t *testing.T) *dockerapi.Client {
 			if c, ok := d.containers[parts[1]]; ok {
 				v = c
 			}
-		case len(parts) == 3 && parts[0] == "images":
+		case len(parts) == 3 && parts[0] == "images" && !d.noImages:
 			v = map[string]any{"Id": parts[1], "Config": map[string]any{"Cmd": []any{"/bin/sh"}, "Env": []any{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}}}
 		case len(parts) == 2 && parts[0] == "volumes":
 			if c, ok := d.volumes[parts[1]]; ok {
@@ -594,9 +595,24 @@ func TestAdoptReadRefusesServerDockAndAChangedContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, c := range out.(AdoptReadResult).Containers {
-		if len(c.Refused) != 1 || c.ImageID != "" || c.Env != nil {
+		// The first is there; the second was made again and the third is missing.
+		if len(c.Refused) != 1 || c.ImageID != "" || c.Env != nil || c.Gone != (i > 0) {
 			t.Errorf("container %d: %+v", i, c)
 		}
+	}
+}
+
+// Docker starts a container whose image was removed, so it is not gone: the way back needs to
+// know whether it runs, since when and how long a stop takes.
+func TestAdoptReadKnowsAContainerWithoutItsImage(t *testing.T) {
+	d := newAdoptDocker()
+	c := d.container(t, 'a', "app", []any{}, nil)
+	sub(c, "Config")["StopTimeout"] = 30
+	sub(c, "State")["StartedAt"] = "2026-12-25T01:00:00Z"
+	d.noImages = true
+	got := read(t, d, 'a')[0]
+	if got.Gone || got.ImageID != "" || !got.Running || got.StartedAt == "" || got.StopGraceS != 30 || got.Name != "app" || len(got.Refused) != 1 || got.Env != nil {
+		t.Errorf("%+v", got)
 	}
 }
 

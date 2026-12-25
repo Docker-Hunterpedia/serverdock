@@ -10,8 +10,10 @@ package main
 // Needs Docker and SD_TEST_APP_IMAGE.
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -36,6 +38,7 @@ const (
 	killInstead
 	killAfterwards
 	away
+	holdIt // until e.release is closed, then as pass
 )
 
 type adoptE2E struct {
@@ -47,9 +50,10 @@ type adoptE2E struct {
 	image, instance     string
 	web, db             string // the old containers' ids
 
-	mu   sync.Mutex
-	hook func(method, path string) moment
-	dead chan struct{} // closed when the hook killed the server
+	mu      sync.Mutex
+	hook    func(method, path string) moment
+	dead    chan struct{}
+	release chan struct{} // closed when the hook killed the server
 }
 
 const (
@@ -119,11 +123,15 @@ func (e *adoptE2E) serveProxy() {
 		p := version.ReplaceAllString(r.URL.Path, "")
 		e.mu.Lock()
 		what := pass
+		release := e.release
 		if e.hook != nil {
 			what = e.hook(r.Method, p)
 		}
 		dead := e.dead
-		if what == killInstead || what == killAfterwards {
+		if what == holdIt {
+			release = e.release
+		}
+		if what == killInstead || what == killAfterwards || what == holdIt {
 			e.hook = nil
 		}
 		e.mu.Unlock()
@@ -136,6 +144,12 @@ func (e *adoptE2E) serveProxy() {
 			kill()
 			w.WriteHeader(http.StatusInternalServerError)
 			return
+		case holdIt:
+			close(dead)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
 		case away:
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -447,10 +461,178 @@ func TestIntegrationAdoptEndToEnd(t *testing.T) {
 			_, _ = e.proc.Wait(10 * time.Second)
 			e.start()
 			e.adopted()
+			// Row 10b: a domain is open on the new app when the way back begins.
+			e.openDomain()
 			c(e)
 			e.settles("returned")
 			// Row 10b: the new app has run, so its volumes hold data and stay.
 			e.oldRuns(true)
 		})
 	}
+}
+
+// openDomain gives the adopted web app a port and a domain, by their own actions.
+func (e *adoptE2E) openDomain() {
+	e.t.Helper()
+	web := e.query(`SELECT p.name || '/' || s.name FROM adoption_containers c JOIN services s ON s.id = c.service_id
+		JOIN projects p ON p.id = s.project_id WHERE c.container_id = '` + e.web + `'`)
+	e.admin.reauth()
+	e.admin.must("services.update", map[string]any{"service": web, "container_port": 8080})
+	e.admin.must("domains.add", map[string]any{"service": web, "name": "adopted.e2e.example.com"})
+	if n := e.query(`SELECT count(*) FROM domains WHERE name = 'adopted.e2e.example.com'`); n != "1" {
+		e.t.Fatalf("the domain: %s", n)
+	}
+}
+
+// D4-12: after a state restore nothing starts an old container by itself. An archive cannot
+// hold a moving adoption (the archive's job and the adoption's are both long ones, and one of
+// those runs at a time), so it says "adopted". It is restored once while that is still true and
+// once after the way back, when it is not.
+func TestIntegrationAdoptAfterAStateRestore(t *testing.T) {
+	e := newAdoptE2E(t)
+	e.adopt()
+	e.settles("adopted")
+	const pass = "a passphrase for the state archive of this test 0044"
+	e.admin.reauth()
+	e.admin.must("state.set_passphrase", map[string]any{"passphrase": pass})
+	e.admin.must("housekeeping.run_now", map[string]any{})
+	var archive string
+	for until := time.Now().Add(2 * time.Minute); archive == ""; time.Sleep(200 * time.Millisecond) {
+		found, _ := filepath.Glob(filepath.Join(e.data, statebackup.StateDir, "*"+statebackup.Ext))
+		if len(found) > 0 && e.query(`SELECT count(*) FROM jobs WHERE state = 'running' AND kind = 'housekeeping'`) == "0" {
+			archive = found[0]
+		} else if time.Now().After(until) {
+			t.Fatal("no state archive")
+		}
+	}
+	restore := func() {
+		t.Helper()
+		e.proc.Stop()
+		var out, errOut bytes.Buffer
+		if code := stateRestore([]string{"restore", "--data", e.data, "--yes", archive}, strings.NewReader(pass+"\n"), false, os.Geteuid(), &out, &errOut); code != 0 {
+			t.Fatalf("state restore: %d %s", code, errOut.String())
+		}
+		e.start()
+		// Long enough for the boot passes and the resync.
+		time.Sleep(20 * time.Second)
+		e.admin.signIn() // the restore ended every session
+	}
+
+	restore()
+	e.adopted()
+
+	e.goBack()
+	e.settles("returned")
+	e.oldRuns(true)
+	restore()
+	// The old app stays as the way back left it, and the restored records, which say that the
+	// new app is live, bring nothing up beside it (the proxy above checks every start).
+	e.oldRuns(true)
+	if got := e.query(`SELECT state FROM adoptions`); got != "adopted" {
+		t.Errorf("the restored adoption is %q", got)
+	}
+}
+
+// newVolumes are the volumes the adoption made; holds says whether one of them holds file
+// with that text.
+func (e *adoptE2E) newVolumes() []string {
+	return strings.Fields(e.docker("volume", "ls", "-q", "--filter", "label="+e.newOnes()))
+}
+
+func (e *adoptE2E) holds(file, text string) bool {
+	for _, v := range e.newVolumes() {
+		if e.docker("run", "--rm", "--network", "none", "-v", v+":/d:ro", "alpine", "sh", "-c", "cat /d/"+file+" 2>/dev/null || true") == text {
+			return true
+		}
+	}
+	return false
+}
+
+// The way back never removes a new volume that may be the only copy.
+func TestIntegrationAdoptKeepsTheOnlyCopy(t *testing.T) {
+	// The old app and its data are removed while it is adopted: docker compose down -v.
+	t.Run("old containers removed", func(t *testing.T) {
+		e := newAdoptE2E(t)
+		copies := 0
+		dead := e.arm(func(m, p string) moment {
+			if m == "PUT" && strings.HasSuffix(p, "/archive") {
+				copies++
+			}
+			if copies == 2 && m == "POST" && p == "/containers/create" {
+				return killInstead // both copies are in, nothing of the new app has started
+			}
+			return pass
+		})
+		e.adopt()
+		e.died(dead)
+		e.docker("rm", "-f", e.web, e.db)
+		e.docker("volume", "rm", e2eVolume)
+		e.start()
+		e.settles("returned")
+		if !e.holds("f", "kept") {
+			t.Errorf("the copy of the data is gone: %q", e.newVolumes())
+		}
+		if got := e.query(`SELECT reason FROM adoptions`); !strings.Contains(got, "are gone") || !strings.Contains(got, "volumes are kept") {
+			t.Errorf("reason %q", got)
+		}
+		if got := e.query(`SELECT count(*) FROM alerts WHERE key LIKE '%:gone'`); got != "1" {
+			t.Errorf("alerts: %s", got)
+		}
+	})
+
+	// A record from the middle of the copy comes back after the app was used for a while, and a
+	// person goes back. The server does not make an archive while an adoption moves, so the
+	// record is taken from the database itself and left as a state restore leaves it.
+	t.Run("an old record", func(t *testing.T) {
+		e := newAdoptE2E(t)
+		release := make(chan struct{})
+		e.mu.Lock()
+		e.release = release
+		e.mu.Unlock()
+		reached := e.arm(nth(1, holdIt, func(m, p string) bool { return m == "PUT" && strings.HasSuffix(p, "/archive") }))
+		e.adopt()
+		select {
+		case <-reached:
+		case <-time.After(90 * time.Second):
+			t.Fatal("no copy")
+		}
+		db := filepath.Join(e.data, "serverdock.db")
+		old := filepath.Join(t.TempDir(), "old.db")
+		exec := func(path, q string) {
+			t.Helper()
+			c, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
+			if err == nil {
+				_, err = c.Exec(q)
+				c.Close()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		exec(db, `VACUUM INTO '`+old+`'`)
+		close(release)
+		e.settles("adopted")
+		for _, v := range e.newVolumes() {
+			e.docker("run", "--rm", "--network", "none", "-v", v+":/d", "alpine", "sh", "-c", "echo week > /d/week")
+		}
+		e.proc.Stop()
+		b, err := os.ReadFile(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(db + "-wal")
+		os.Remove(db + "-shm")
+		if err := os.WriteFile(db, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		exec(db, `UPDATE adoptions SET state = 'attention', step_job_id = NULL, reason_code = 'restored', reason = 'restored', finished_at = created_at`)
+		before := len(e.newVolumes())
+		e.start()
+		e.goBack()
+		e.settles("returned")
+		if got := len(e.newVolumes()); got != before || !e.holds("week", "week") {
+			t.Errorf("%d of %d new volumes are left", got, before)
+		}
+		e.oldRuns(true)
+	})
 }

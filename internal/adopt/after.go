@@ -90,7 +90,7 @@ func (x *Runner) goBack(ctx context.Context, actor actions.Actor, in GoBackIn) (
 		return GoBackOut{}, actions.Conflict("it is going back already")
 	}
 	// SHOULD 7: what is missing is said before the running app is removed.
-	if state == jobs.AdoptionAdopted && !in.AcceptGone {
+	if (state == jobs.AdoptionAdopted || state == jobs.AdoptionAttention) && !in.AcceptGone {
 		a := &adoption{Deps: x.d, x: x, id: id}
 		if err := a.rows(ctx, chosen); err != nil {
 			return GoBackOut{}, err

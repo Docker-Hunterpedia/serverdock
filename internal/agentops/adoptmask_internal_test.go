@@ -30,3 +30,33 @@ func TestAdoptWarnsAboutFoldersAboveTheSocket(t *testing.T) {
 		}
 	}
 }
+
+func TestAdoptHidesPasswordsWithoutAName(t *testing.T) {
+	var m masker
+	for _, argv := range [][]string{
+		{"mysqldump", "-pS3cretPass9", "db"}, {"/usr/bin/mariadb", "-uroot", "-pS3cretPass9"}, {"sh", "-c", "exec mysql -u root -pS3cretPass9 db"},
+		{"curl", "-u", "admin:S3cretPass9", "http://x"}, {"curl", "--user=admin:S3cretPass9"}, {"sh", "-c", "curl -u admin:S3cretPass9 http://x"},
+		{"x", `{"password":"S3cretPass9"}`}, {"x", `--config={"db":{"apiKey": "S3cretPass9"}}`},
+	} {
+		out, hidden := m.argv(argv)
+		if len(hidden) == 0 || strings.Contains(strings.Join(out, " "), "S3cretPass9") {
+			t.Errorf("%q: %q", argv, out)
+		}
+		spans := AdoptSpans(nil, argv)
+		n := 0
+		for _, s := range spans {
+			n += len(s)
+		}
+		if n != len(hidden) {
+			t.Errorf("%q: %d places for %d parts", argv, n, len(hidden))
+		}
+	}
+	for _, argv := range [][]string{
+		{"redis-cli", "-p", "6379"}, {"server", "-port8080"}, {"mysqld", "-pidfile=x"}, {"docker", "run", "-u", "1000:1000"}, {"sh", "-c", "chown -u app:1000 x"},
+		{"x", "--user", "app"}, {"mysql", "-p$PASSWORD"},
+	} {
+		if out, hidden := m.argv(argv); len(hidden) != 0 {
+			t.Errorf("%q hidden: %q", argv, out)
+		}
+	}
+}

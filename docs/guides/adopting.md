@@ -20,7 +20,7 @@ ServerDock keeps a command readable, as for every app: everybody who can read th
 
 ## Afterwards
 
-- **Go back** (`adopt.go_back`) stops the new app and starts the old containers again. They continue with their data as it was when they were stopped. What was written since then stays in the new volumes.
+- **Go back** (`adopt.go_back`) stops the new app and starts the old containers again. They continue with their data as it was when they were stopped. What was written since then stays in the new volumes. ServerDock removes a new volume only when nothing can be in it alone: every old container is there and running again, no new app was ever started, and the record was not brought back by a state restore. Otherwise it keeps the volumes and names them; delete them when you no longer need their data. A container that was removed or made again is not started, and you are told which.
 - **Finish** (`adopt.close`) ends the record and deletes nothing. Removing the old containers is up to you.
 - If ServerDock is stopped during an adoption and does not start again, nobody starts the old app by itself: use the commands below.
 - An adoption that needs attention raises one alert, and `adopt.list` says where it stands.

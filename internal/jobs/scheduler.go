@@ -684,8 +684,11 @@ func (s *Scheduler) record(ctx context.Context, j Job, runErr, cause error) {
 		s.cfg.Log.Error("jobs: record result (the boot pass will resolve it)", "job", j.ID, "err", err)
 	}
 	// The end of an adoption's job may have sent it back and flagged a running deploy.
+	// A write that was tried again left ctx behind it cancelled: this needs its own.
 	if j.Kind == KindAdopt {
-		s.cancelFlagged(ctx)
+		fresh, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		s.cancelFlagged(fresh)
 	}
 }
 
