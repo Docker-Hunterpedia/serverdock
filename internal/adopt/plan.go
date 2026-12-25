@@ -279,8 +279,9 @@ var notCarried = []string{
 	"Sparse files are copied at their full size, so a copy can need more space than the sizes shown here.",
 }
 
-// Register adds the adoption actions: adopt.plan.
+// Register adds the adoption actions that change nothing: adopt.plan and adopt.list.
 func Register(r *actions.Registry, d Deps) {
+	registerList(r, d)
 	actions.Register(r, actions.Def[PlanIn, PlanOut]{
 		Name: "adopt.plan", Summary: "What adopting containers that already run on this server would do: what each would become, what is refused and why, what would be left out, sizes and the outage. Variables by name only. Nothing is changed. A signed-in admin only.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, SessionOnly: true, AuditRead: true,
