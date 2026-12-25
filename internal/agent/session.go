@@ -484,7 +484,8 @@ func (i inputReader) Read(p []byte) (int, error) {
 // what it reads before the result line. A read has no idle limit (the op's own rules say when
 // a silent stream ends); a write that the hub does not read ends the stream after
 // DataWriteTimeout. The op's Timeout and a stream the hub closes end both, with ctx
-// cancelled. Writes must come from one goroutine at a time, and the handler returns only after
+// cancelled. A stream the hub closes is noticed only while r is being read, so ctx ends only
+// then: the reader of r must never wait for anything but the stream. Writes must come from one goroutine at a time, and the handler returns only after
 // its reader of r has. No progress line may be sent. release ends the watch of ctx.
 func (o *Out) Duplex(ctx context.Context) (r io.Reader, w io.Writer, release func(), err error) {
 	if !o.spec.Duplex {
