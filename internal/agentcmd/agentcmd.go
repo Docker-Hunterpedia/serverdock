@@ -244,6 +244,8 @@ func (a Agent) Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 			return err
 		}
 		cc.Ops = ops
+		// Before the first dial: an app that a cut-off volume copy left stopped is started.
+		agentops.RecoverCopies(ctx, ops[agent.OpContainerList], log)
 		if edge != nil {
 			// Before the first dial: the last saved route list, so the apps are served
 			// whether or not the hub is reachable (plan 0031 D7).

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -73,6 +74,9 @@ func (r *Runner) HoldApp(ctx context.Context, service int64) (*AppHold, error) {
 		return nil, err
 	}
 	if !local { // the same, with that server's containers and routes; its lease lasts until the release
+		if rr.lease != nil && rr.lease.caller != nil {
+			rr.lost = rr.lease.caller.s.Closed()
+		}
 		h, err := rr.HoldApp(rr.leaseCtx(ctx), service)
 		if err != nil {
 			done()
@@ -116,10 +120,16 @@ func (r *Runner) HoldApp(ctx context.Context, service int64) (*AppHold, error) {
 		return nil, err
 	}
 	// What runs now is stopped for the copy and comes back. One that somebody had stopped is left
-	// alone by the copy; the resync after the job starts it, as it does for any live version.
+	// alone by the copy; the resync after the job starts it, as it does for any live version
+	// (this server's and, for a volume job, an enrolled one's).
 	held := slices.DeleteFunc(live, func(c liveContainer) bool { return !c.Running })
 	if len(held) == 0 { // nothing runs, so there is nothing to stop and no page to put up
 		return h, nil
+	}
+	// Before the page goes up: an agent without instances/1 stops one container only.
+	if len(held) > 1 && r.lease != nil && !r.lease.HasCap(agent.CapInstances) {
+		commands()
+		return nil, actions.Conflict("update the agent of %s first: it cannot stop an app of several containers for a copy", r.server.Name)
 	}
 	for _, c := range held {
 		h.Containers = append(h.Containers, c.ID)
@@ -218,7 +228,17 @@ const appAnswersBound = 3 * time.Second
 // that does not run counts at once, so that it keeps the page up only when no web copy is
 // left. The error names the ones that did not come back.
 func (r *Runner) awaitHealthy(ctx context.Context, service, deploy int64, held []liveContainer, snap Snapshot) error {
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	if r.lost != nil { // an enrolled server whose session ends can say no more: no point in waiting
+		go func() {
+			select {
+			case <-r.lost:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
 	o := &oldVersion{port: snap.ContainerPort, health: snap.gated(), addr: map[string]string{}, extra: map[string]bool{}, down: map[string]string{}}
 	for _, c := range held {
 		o.ids = append(o.ids, c.ID)
@@ -226,12 +246,17 @@ func (r *Runner) awaitHealthy(ctx context.Context, service, deploy int64, held [
 	}
 	rn := &run{r: r, jobCtx: ctx, snap: snap, old: o, svc: svcInfo{id: service}}
 	reason, unverified := rn.gateOld(ctx)
+	select {
+	case <-r.lost: // nil for this server
+		return errors.New("the server disconnected; the app is looked at when it is back")
+	default:
+	}
 	if reason == "" && !unverified && len(o.down) == 0 {
 		return nil
 	}
 	msg := "the app did not answer after it was started again"
-	lctx, cancel := context.WithTimeout(ctx, recordBound)
-	defer cancel()
+	lctx, lcancel := context.WithTimeout(ctx, recordBound)
+	defer lcancel()
 	wanted, err := versionInstances(lctx, r.cfg.DB.R, deploy)
 	if err != nil || len(wanted) < 2 {
 		return errors.New(msg)

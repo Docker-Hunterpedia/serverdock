@@ -74,10 +74,10 @@ type SyncConfig struct {
 	Registries *RegistryResolver
 	// Slot takes a slot of the hub's global sync cap (hub.SyncSlot); CheckNow uses it.
 	Slot func(ctx context.Context) (release func(), err error)
-	// RetryDelays are the waits between the attempts of a failed sync on connect (nil: 30 s,
-	// 2 min, 10 min, then stop).
 	// CutStopWait replaces the wait before the second look after a cut-off copy (tests).
 	CutStopWait time.Duration
+	// RetryDelays are the waits between the attempts of a failed sync on connect (nil: 30 s,
+	// 2 min, 10 min, then stop).
 	RetryDelays []time.Duration
 	// Raise and Resolve are the alert engine's (*alerts.Engine); nil sends none.
 	Raise   func(alerts.Alert)

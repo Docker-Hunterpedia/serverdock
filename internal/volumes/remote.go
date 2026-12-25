@@ -91,7 +91,14 @@ func (d *Deps) silence(ctx context.Context, cancel context.CancelCauseFunc, wait
 	return func() { t.Stop() }
 }
 
-var errTrickle = errors.New("the transfer with the server averaged under 64 KB/s for 10 minutes")
+// serverGone is the reason of a job whose server's connection ended under it.
+const serverGone = "the server disconnected during the operation"
+
+var errTrickle = errors.New("averaged under 64 KB/s for 10 minutes")
+
+// aliveSeconds is what one sign of life counts as, in seconds at the floor's rate: an agent that
+// reads a changed volume again sends no data for as long as that takes.
+const aliveSeconds = 10
 
 // floor counts what goes to or from an enrolled server and cancels when it averaged under
 // d.minRate over d.rateOver: a server that only trickles would otherwise hold the one slot of a
@@ -124,10 +131,14 @@ func (f *floorReader) Read(p []byte) (int, error) {
 
 func (f *floorReader) stop() { f.end.Do(func() { close(f.done) }) }
 
-// OnAlive passes the agent's sign that it is reading again what it had sent.
+// OnAlive counts the agent's sign that it is reading again what it had sent, and passes it on.
+// The copy's time limit still bounds a server that only says that it is alive.
 func (f *floorReader) OnAlive(fn func()) {
 	if a, ok := f.r.(interface{ OnAlive(func()) }); ok {
-		a.OnAlive(fn)
+		a.OnAlive(func() {
+			f.n.Add(f.d.minRate * aliveSeconds)
+			fn()
+		})
 	}
 }
 

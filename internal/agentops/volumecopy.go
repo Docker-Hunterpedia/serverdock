@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path"
 	"slices"
 	"strconv"
@@ -541,6 +542,21 @@ func (h *handlers) removeHelper(ctx context.Context, id string) {
 		return
 	}
 	h.leftHelpers.Delete(id)
+}
+
+// recoverAtStartBound bounds the look at start: the agent has to report ready and dial.
+const recoverAtStartBound = time.Minute
+
+// RecoverCopies starts what a cut-off volume copy left stopped, without waiting for the control
+// plane to ask for the containers: an enrolled agent calls it with its container_list handler
+// before it dials, so that a server that restarted during a copy with Stop runs its app also
+// while the panel is away. The first container list does it again if this did not.
+func RecoverCopies(ctx context.Context, list agent.Handler, log *slog.Logger) {
+	ctx, cancel := context.WithTimeout(ctx, recoverAtStartBound)
+	defer cancel()
+	if _, err := list(ctx, json.RawMessage("{}"), nil); err != nil {
+		log.Warn("the containers could not be looked at; a cut-off volume copy is looked at again when the panel asks", "err", agent.CleanText(err.Error(), 200))
+	}
 }
 
 // recoverCopies runs once per process, at the first container list (the resync's, as it
