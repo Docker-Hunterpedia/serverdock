@@ -238,6 +238,9 @@ type Registry struct {
 	// guard, when set, can refuse any action that is not a read, after the policy allowed it
 	// and before it runs.
 	guard atomic.Pointer[Guard]
+
+	// uploadLimit holds a one-app upload token to its app (upload.go).
+	uploadLimit atomic.Pointer[UploadLimit]
 }
 
 // Guard refuses an action for what it would change: in is the action's decoded input. Its error
@@ -720,6 +723,9 @@ func (r *Registry) prep(name string, raw json.RawMessage) (*action, *prepared, e
 
 func (r *Registry) check(ctx context.Context, actor Actor, executor string, act *action, p *prepared, opts Options) error {
 	err := r.authorize(actor, executor, act, p.target, opts)
+	if err == nil && actor.uploadOnly {
+		err = r.checkUploadOnly(ctx, actor, p.input)
+	}
 	if err == nil {
 		return nil
 	}
@@ -738,6 +744,16 @@ func (r *Registry) check(ctx context.Context, actor Actor, executor string, act 
 }
 
 func (r *Registry) invoke(ctx context.Context, actor Actor, executor, name string, raw json.RawMessage, opts Options) (Result, error) {
+	res, err := r.run(ctx, actor, executor, name, raw, opts)
+	// builds.upload_info answers only paths of the token's own app: a folder named like
+	// another app is not that app's name.
+	if actor.uploadOnly && (err != nil || name != "builds.upload_info") {
+		return r.hideOthers(ctx, actor, res, err)
+	}
+	return res, err
+}
+
+func (r *Registry) run(ctx context.Context, actor Actor, executor, name string, raw json.RawMessage, opts Options) (Result, error) {
 	act, p, err := r.prep(name, raw)
 	if err != nil {
 		return Result{}, err

@@ -75,11 +75,13 @@ func (s *Store) RefreshJobActor(ctx context.Context, a actions.Actor, enqueuedAt
 			expires          int64
 			revoked          sql.NullInt64
 			canSignIn        bool
+			uploadOnly       bool
+			uploadService    sql.NullInt64
 		)
-		err := s.st.R.QueryRowContext(ctx, `SELECT t.scope, t.expires_at, t.revoked_at,
+		err := s.st.R.QueryRowContext(ctx, `SELECT t.scope, t.expires_at, t.revoked_at, t.upload_only, t.upload_service_id,
 			EXISTS (SELECT 1 FROM users u WHERE u.id = t.user_id AND u.password_hash IS NOT NULL AND u.totp_confirmed_at IS NOT NULL),
 			COALESCE((SELECT scope FROM users WHERE id = t.user_id), '')
-			FROM api_tokens t WHERE t.id = ? AND t.upload_only = 0`, id).Scan(&scope, &expires, &revoked, &canSignIn, &userScope)
+			FROM api_tokens t WHERE t.id = ?`, id).Scan(&scope, &expires, &revoked, &uploadOnly, &uploadService, &canSignIn, &userScope)
 		if errors.Is(err, sql.ErrNoRows) {
 			return actions.Actor{}, jobDenied("the API token that queued this job no longer exists")
 		}
@@ -94,7 +96,11 @@ func (s *Store) RefreshJobActor(ctx context.Context, a actions.Actor, enqueuedAt
 		if sc == 0 || role == 0 {
 			return actions.Actor{}, jobDenied("the API token's scope is not valid")
 		}
-		return actions.TokenActor(a.ID(), role, sc), nil
+		actor := actions.TokenActor(a.ID(), role, sc)
+		if uploadOnly {
+			actor = actor.WithUploadOnly(uploadService.Int64)
+		}
+		return actor, nil
 	case actions.KindUser:
 		var (
 			scope              string

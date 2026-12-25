@@ -102,6 +102,7 @@ type buildRow struct {
 	project, name, imageHint string
 	source                   string // git | upload
 	uploadID, uploadSum      string
+	uploadSize               int64
 	// What serverdock.toml gave the build: the row it is kept in, 0 for none.
 	configID int64
 	// The folder of the repository a static site's build publishes: the source's, or the file's.
@@ -116,9 +117,9 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	var commit, repo, provider sql.NullString
 	var inst sql.NullInt64
 	err := e.DB.R.QueryRowContext(ctx, `SELECT b.id, b.service_id, b.number, b.status, b.ref, b.commit_sha, b.status_repo, b.status_installation, b.status_provider, pr.name, s.name,
-		b.source, ifnull(b.upload_id, ''), ifnull(b.upload_sha256, '')
+		b.source, ifnull(b.upload_id, ''), ifnull(b.upload_sha256, ''), ifnull(b.upload_bytes, 0)
 		FROM builds b JOIN services s ON s.id = b.service_id JOIN projects pr ON pr.id = s.project_id WHERE b.job_id = ?`, in.Job).
-		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name, &b.source, &b.uploadID, &b.uploadSum)
+		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name, &b.source, &b.uploadID, &b.uploadSum, &b.uploadSize)
 	if err != nil {
 		return RunBuildOut{}, errors.New("the build could not be read")
 	}
@@ -186,7 +187,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		if e.Uploads == nil {
 			return fail(build.CodeSourceGone, "uploads are not available on this server")
 		}
-		src, err := e.Uploads.Source(ctx, b.service, b.uploadID, b.uploadSum)
+		src, err := e.Uploads.Source(ctx, b.service, b.uploadID, b.uploadSum, b.uploadSize)
 		if err != nil {
 			return fail(build.CodeSourceGone, "the uploaded files are gone; run serverdock up again")
 		}
@@ -311,6 +312,19 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		e.report(b, commitstatus.Running, fmt.Sprintf("Built; deploying (#%d)", dep.Deploy))
 	}
 	return RunBuildOut{Build: b.number, Status: "succeeded", Deploy: dep.Deploy}, nil
+}
+
+// sweepUploads removes the files of uploads that no queued or running build names.
+func (e *BuildEngine) sweepUploads() {
+	s, ok := e.Uploads.(interface{ Sweep(context.Context) error })
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := s.Sweep(ctx); err != nil {
+		e.Log.Warn("the old uploads could not be swept", "err", err.Error())
+	}
 }
 
 func statusText(msg string) string {
@@ -491,6 +505,8 @@ func (e *BuildEngine) sendProviderStatus(buildID int64, state, desc string) {
 // the deploy came from a build that reports statuses, the final one is sent. It does
 // one indexed read and never blocks.
 func (e *BuildEngine) DeployDone(j jobs.Job) {
+	// Every job that ran ends here, however it ended: an upload whose build is over goes now.
+	e.sweepUploads()
 	if j.Kind != jobs.KindDeploy && j.Kind != jobs.KindDataDeploy {
 		return
 	}

@@ -32,6 +32,7 @@ func TestFolderBuild(t *testing.T) {
 	want := []string{"buildctl", "--addr", buildkitSocket, "build", "--progress", "plain", "--frontend", "dockerfile.v0",
 		"--local", "dockerfile=/tmp/sd-src", "--local", "context=/tmp/sd-src",
 		"--opt", "context:src=https://github.com/acme/app.git#" + r.Commit + ":site/public",
+		"--opt", "build-arg:BUILDKIT_CACHE_MOUNT_NS=s7",
 		"--output", "type=docker,name=serverdock.invalid/s7:b3"}
 	if !slices.Equal(f.execs[build], want) {
 		t.Fatalf("argv\n got %q\nwant %q", f.execs[build], want)

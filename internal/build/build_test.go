@@ -152,6 +152,7 @@ func TestArgvHasNoInjectionAndNoToken(t *testing.T) {
 	}
 	want := []string{"buildctl", "--addr", buildkitSocket, "build", "--progress", "plain", "--frontend", "dockerfile.v0",
 		"--opt", "context=https://github.com/acme/app.git#" + r.Commit + ":svc/api",
+		"--opt", "build-arg:BUILDKIT_CACHE_MOUNT_NS=s7",
 		"--opt", "filename=docker/Dockerfile",
 		"--output", "type=docker,name=serverdock.invalid/s7:b3",
 		"--secret", "id=GIT_AUTH_HEADER.github.com,env=" + authEnv}
@@ -231,6 +232,7 @@ type fakeDocker struct {
 	stdin         []byte // what was fed to tar
 	tarCode       int
 	blockBuild    chan struct{}
+	pruneCode     int  // of the prune of the kept build folders
 	dieOnBuild    bool // the build stops the container (buildkitd killed)
 	oomKilled     bool // State.OOMKilled
 	exitCode      int  // State.ExitCode
@@ -402,6 +404,9 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 		}
 		return 0, nil
 	case "prune":
+		if slices.Contains(argv, "--filter") {
+			return f.pruneCode, nil
+		}
 		return 0, nil
 	}
 	if f.blockBuild != nil {

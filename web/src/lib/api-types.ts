@@ -769,6 +769,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/builds.start_upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Build what was uploaded and, when the build succeeds, deploy it. An administrator, an admin token, or a token that may only upload to that app. */
+        post: operations["builds.start_upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/builds.upload_begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask to send a folder to a service (serverdock up). Gives an id for ten minutes. An administrator, an admin token, or a token that may only upload to that app. */
+        post: operations["builds.upload_begin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/builds.upload_info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Where serverdock up finds an app's Dockerfile, context folder and serverdock.toml. An administrator, an admin token, or a token that may only upload to that app. */
+        post: operations["builds.upload_info"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/certificates.add": {
         parameters: {
             query?: never;
@@ -5542,6 +5593,8 @@ export interface components {
                 reason?: string;
                 reason_code?: string;
                 ref: string;
+                /** @description git, or upload for a folder sent with serverdock up */
+                source: string;
                 /** @description builder, precheck, build, load or deploy */
                 stage?: string;
                 started_at?: string;
@@ -5570,6 +5623,8 @@ export interface components {
                 reason?: string;
                 reason_code?: string;
                 ref: string;
+                /** @description git, or upload for a folder sent with serverdock up */
+                source: string;
                 /** @description builder, precheck, build, load or deploy */
                 stage?: string;
                 started_at?: string;
@@ -5659,6 +5714,50 @@ export interface components {
             /** @description queued; or duplicate when that commit was already built or queued */
             status: string;
             superseded?: number;
+        };
+        BuildsStartUploadInput: {
+            /** @description <project>/<service> */
+            service: string;
+            /** @description the SHA-256 of the gzip tar that was sent, in lowercase hex */
+            sha256: string;
+            /** @description the id of builds.upload_begin, after its archive arrived */
+            upload: string;
+        };
+        BuildsStartUploadOutput: {
+            /** @description the build's number within the service */
+            build: number;
+            job?: number;
+            service: string;
+            /** @description queued; or duplicate when that commit was already built or queued */
+            status: string;
+            superseded?: number;
+        };
+        BuildsUploadBeginInput: {
+            /** @description the size of the gzip tar that will be sent, at most 100 MB */
+            bytes: number;
+            /** @description <project>/<service> */
+            service: string;
+            /** @description the size of the files in it, at most 512 MB */
+            unpacked_bytes: number;
+        };
+        BuildsUploadBeginOutput: {
+            expires_at: string;
+            no_port?: boolean;
+            replaced_by_push?: boolean;
+            /** @description send the gzip tar to PUT /api/v1/uploads/{id} with the same credential */
+            upload: string;
+        };
+        BuildsUploadInfoInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        BuildsUploadInfoOutput: {
+            /** @description where in the upload serverdock.toml is read; empty when it is not read */
+            config_path: string;
+            /** @description the folder of the upload that is built; empty for all of it */
+            context_dir: string;
+            /** @description the Dockerfile, relative to the context folder; serverdock.toml may name another */
+            dockerfile: string;
         };
         CertificatesAddInput: {
             /**
@@ -11526,6 +11625,8 @@ export interface components {
             stop_grace_s?: number | null;
             /** @description blue_green (default) or stop_first */
             strategy?: string;
+            /** @description make a service without an image or a repository; its first image comes from serverdock up (image_ref, git, server and deploy must then be empty) */
+            upload?: boolean;
         };
         ServicesCreateOutput: {
             /** @description the proxy's routes reflect this change (nothing route-related is waiting) */
@@ -18554,6 +18655,8 @@ export interface components {
             name: string;
             /** @description read, write or admin */
             scope: string;
+            /** @description <project>/<service>, with write scope: the token may only upload to this app (serverdock up) and read its builds and deploys */
+            upload_service?: string;
         };
         TokensCreateOutput: {
             /** Format: date-time */
@@ -18580,6 +18683,10 @@ export interface components {
                 prefix: string;
                 revoked: boolean;
                 scope: string;
+                /** @description it may only upload to one app */
+                upload_only?: boolean;
+                /** @description the app it may upload to */
+                upload_service?: string;
             }[];
         };
         TokensRevokeInput: {
@@ -24421,6 +24528,357 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["BuildsStartOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "builds.start_upload": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuildsStartUploadInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["BuildsStartUploadOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "builds.upload_begin": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuildsUploadBeginInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["BuildsUploadBeginOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "builds.upload_info": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuildsUploadInfoInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["BuildsUploadInfoOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

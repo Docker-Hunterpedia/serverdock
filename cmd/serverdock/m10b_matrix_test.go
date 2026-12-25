@@ -73,6 +73,7 @@ var m10bMatrix = []m10bRow{
 // "the same state as X" holds because no op runs between the two points (checked against the code when
 // the list was made); if one stops holding, add a row instead.
 var m10bExcluded = []struct{ Strategy, Point, Reason string }{
+	{"both", "upload_claim:before", "not a stage of a deploy: a request on the control plane, plan 0044; TestKillNineDuringAnUpload kills there"},
 	{"both", "pull:after", "the same state as check:before (rundeploy.go, adjacent)"},
 	{"both", "check:after", "the same state as the next point (maintenance:before for stop-first, start:before for blue-green); no op between them"},
 	{"stop_first", "maintenance:after", "the same state as stop_old_first:before (adjacent)"},

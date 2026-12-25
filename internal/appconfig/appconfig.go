@@ -200,6 +200,36 @@ type raw struct {
 
 var processName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9-]{0,19}$`) })
 
+// Peek is what "serverdock up" reads of a file before it packs a folder: [build]
+// dockerfile ("" when it names none) and [app] port (0). The build reads and checks the
+// whole file again.
+func Peek(data []byte) (dockerfile string, port int, err error) {
+	var r struct {
+		App *struct {
+			Port *int `toml:"port"`
+		} `toml:"app"`
+		Build *struct {
+			Dockerfile *string `toml:"dockerfile"`
+		} `toml:"build"`
+	}
+	if len(data) > MaxBytes {
+		return "", 0, &Error{Msg: fmt.Sprintf("the file is over %d KiB", MaxBytes>>10)}
+	}
+	if _, err := toml.Decode(string(data), &r); err != nil {
+		return "", 0, &Error{Msg: "it is not valid TOML"}
+	}
+	if r.App != nil && r.App.Port != nil {
+		port = *r.App.Port
+	}
+	if r.Build == nil || r.Build.Dockerfile == nil {
+		return "", port, nil
+	}
+	if err := build.ValidPath(*r.Build.Dockerfile, false); err != nil {
+		return "", 0, &Error{Msg: "[build] dockerfile: " + err.Error()}
+	}
+	return *r.Build.Dockerfile, port, nil
+}
+
 // Read parses and checks a file. The error is an *Error: the first thing wrong.
 func Read(data []byte, opts Options) (File, error) {
 	var none File

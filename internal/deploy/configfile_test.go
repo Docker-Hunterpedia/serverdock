@@ -398,7 +398,7 @@ func TestAPortFromTheFileCannotBeAForwardedOne(t *testing.T) {
 
 type fakeUploads struct{ err error }
 
-func (f fakeUploads) Source(context.Context, int64, string, string) (build.Source, error) {
+func (f fakeUploads) Source(context.Context, int64, string, string, int64) (build.Source, error) {
 	return noFiles{}, f.err
 }
 

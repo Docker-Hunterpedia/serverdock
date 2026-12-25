@@ -1,5 +1,6 @@
 <script lang="ts">
 	// A service's General tab: the live version at a glance, then how it is reached beside its container and image updates, then usage.
+	import { builtHere } from '../../../../../../lib/versions';
 	import { onDestroy, tick } from 'svelte';
 	import StaticSite from '../../../../../../lib/StaticSite.svelte';
 	import Card from '../../../../../../lib/Card.svelte';
@@ -149,7 +150,7 @@
 		{:else}
 			<div class="cardtext">
 				<p>Nothing is running: this service has no live version yet.</p>
-				{#if svc.git}<p class="hint">Next deploy builds <code>{svc.git.branch}</code> from git.</p>{:else}<p class="hint">Next deploy uses <code>{svc.image_ref}</code>.</p>{/if}
+				{#if svc.git}<p class="hint">Next deploy builds <code>{svc.git.branch}</code> from git.</p>{:else if builtHere(svc.image_ref)}<p class="hint">Next deploy runs the image of the newest upload.</p>{:else}<p class="hint">Next deploy uses <code>{svc.image_ref}</code>.</p>{/if}
 			</div>
 		{/if}
 	</Card>

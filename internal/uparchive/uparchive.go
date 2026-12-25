@@ -53,6 +53,7 @@ const (
 	ReasonEnv     = "may hold secrets"
 	ReasonSecret  = "may hold a key or a password"
 	ReasonIgnored = ".dockerignore"
+	ReasonOutside = "outside the folder that is built"
 )
 
 // Options of an archive.
@@ -66,9 +67,15 @@ type Options struct {
 	// Dockerfile is sent even when .dockerignore names it, as Docker does; "" is
 	// "Dockerfile". Relative, with "/".
 	Dockerfile string
+	// Context is the folder inside the folder that is built, relative with "/"; "" is all
+	// of it. BuildKit reads the ignore file there, with patterns relative to it, and uses
+	// nothing outside it, so only the config file is sent from there.
+	Context string
 	// Config is the app's config file, sent even when .dockerignore names it; "" is
 	// "serverdock.toml".
 	Config string
+	// List fills Report.Names.
+	List bool
 	// Lower limits than the usual ones; 0 keeps the usual one.
 	Packed, Unpacked int64
 	Entries          int
@@ -90,6 +97,10 @@ type Report struct {
 	// Included are the files sent although by name they may be secret, because Include
 	// names them or their folder; show them too.
 	Included []string
+	// Maybe are files sent whose names sometimes hold a secret, up to 100; say so.
+	Maybe []string
+	// Names are all files and links that are sent, when Options.List asks for them.
+	Names []string
 	// LeftOut is .git and what .dockerignore names, up to 100; More counts the rest.
 	LeftOut []LeftOut
 	More    int
@@ -148,6 +159,9 @@ func Write(ctx context.Context, w io.Writer, folder string, opts Options) (Repor
 		opts.Config = "serverdock.toml"
 	}
 	opts.Dockerfile, opts.Config = path.Clean(opts.Dockerfile), path.Clean(opts.Config)
+	if opts.Context = path.Clean(opts.Context); opts.Context == "." {
+		opts.Context = ""
+	}
 	include := make([]string, len(opts.Include))
 	for i, n := range opts.Include {
 		include[i] = path.Clean(n)
@@ -166,7 +180,7 @@ func Write(ctx context.Context, w io.Writer, folder string, opts Options) (Repor
 		}
 	}
 	p := &packer{ctx: ctx, root: root, tw: tar.NewWriter(gz), opts: opts, dirs: map[string]bool{},
-		keep: []string{ignoreName, opts.Dockerfile, opts.Dockerfile + ignoreName, opts.Config}}
+		keep: []string{path.Join(opts.Context, ignoreName), opts.Dockerfile, opts.Dockerfile + ignoreName, opts.Config}}
 	if err := p.readIgnore(); err != nil {
 		return Report{}, err
 	}
@@ -207,12 +221,12 @@ func (p *packer) open(name string, dir bool) (*os.File, fs.FileInfo, error) {
 }
 
 // readIgnore reads the patterns as BuildKit chooses them: "<Dockerfile>.dockerignore"
-// beside the Dockerfile when there is one, else ".dockerignore".
+// beside the Dockerfile when there is one, else ".dockerignore" of the context folder.
 func (p *packer) readIgnore() error {
 	name := p.opts.Dockerfile + ignoreName
 	st, err := p.root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
-		name = ignoreName
+		name = path.Join(p.opts.Context, ignoreName)
 		st, err = p.root.Lstat(name)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
@@ -272,12 +286,15 @@ func (p *packer) leaveOut(name, reason string) error {
 	return nil
 }
 
-// plainName takes off what marks a copy: "id_rsa.bak", ".npmrc.orig~".
+// plainName takes off what marks a copy: "id_rsa.bak", ".npmrc.orig~", "server.key.pem.1".
 func plainName(base string) string {
 	for {
 		was := base
 		for _, suffix := range []string{"~", ".bak", ".old", ".orig", ".backup", ".save", ".swp", ".copy"} {
 			base = strings.TrimSuffix(base, suffix)
+		}
+		if n := strings.TrimRight(base, "0123456789"); n != base && strings.HasSuffix(n, ".") {
+			base = strings.TrimSuffix(n, ".")
 		}
 		if base == was {
 			return base
@@ -290,40 +307,64 @@ func template(base string) bool {
 	return slices.ContainsFunc([]string{".example", ".sample", ".template", ".dist"}, func(s string) bool { return strings.HasSuffix(base, s) })
 }
 
-// envFile: ".env" and its near forms (".env.local", ".env-prod", ".envrc", "prod.env"),
-// but for the examples.
+// envFile: ".env" and its near forms (".env.local", ".env-prod", ".envrc.local",
+// "prod.env"), but for the examples.
 func envFile(base string) bool {
 	b := plainName(strings.ToLower(base))
 	if template(b) {
 		return false
 	}
-	return b == ".env" || b == ".envrc" || strings.HasSuffix(b, ".env") ||
+	return b == ".env" || b == ".envrc" || strings.HasSuffix(b, ".env") || strings.HasPrefix(b, ".envrc.") ||
 		strings.HasPrefix(b, ".env.") || strings.HasPrefix(b, ".env-") || strings.HasPrefix(b, ".env_")
 }
 
-// secretName says whether a name is one that private keys and passwords have.
-func secretName(base string, dir bool) bool {
-	b := plainName(strings.ToLower(base))
+// secretName says whether a name is one that private keys and passwords have. parent is
+// the name of the folder it is in.
+func secretName(parent, base string, dir bool) bool {
+	b, parent := plainName(strings.ToLower(base)), strings.ToLower(parent)
 	if dir {
-		return b == ".ssh" || b == ".aws" || b == ".gnupg"
+		return b == ".ssh" || b == ".aws" || b == ".gnupg" || b == ".kube" || b == ".azure" || parent == ".config" && b == "gcloud"
 	}
 	switch b {
-	case "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk",
-		".npmrc", ".pypirc", ".netrc", "_netrc", ".git-credentials":
+	case ".npmrc", ".pypirc", ".netrc", "_netrc", ".git-credentials", ".dockercfg", "kubeconfig",
+		".pgpass", ".my.cnf", ".htpasswd", ".vault-token", "credentials.json", "service-account.json",
+		".terraformrc", ".s3cfg", "application_default_credentials.json":
 		return true
 	}
-	ext := path.Ext(b)
-	return slices.Contains([]string{".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".ppk"}, ext)
+	// Files that are secret only where they are: the sign-ins of Docker, the GitHub CLI and Cargo.
+	if parent == ".docker" && b == "config.json" || parent == "gh" && b == "hosts.yml" ||
+		parent == ".cargo" && (b == "credentials" || b == "credentials.toml") {
+		return true
+	}
+	// Private keys under whatever follows the usual name; the public half may go.
+	for _, key := range []string{"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"} {
+		if strings.HasPrefix(b, key) && !strings.HasSuffix(b, ".pub") {
+			return true
+		}
+	}
+	if strings.HasSuffix(b, ".tfvars.json") || strings.HasSuffix(b, ".tfstate") || strings.Contains(b, ".tfstate.") {
+		return true
+	}
+	return slices.Contains([]string{".pem", ".key", ".p8", ".p12", ".pfx", ".jks", ".keystore", ".ppk", ".kdbx", ".tfvars"}, path.Ext(b))
+}
+
+// maybeSecret are names that hold a secret in some projects and a plain setting in others.
+func maybeSecret(base string) bool {
+	switch plainName(strings.ToLower(base)) {
+	case "auth.json", "secrets.yml", "secrets.yaml", "secrets.json", "secrets.toml", ".yarnrc.yml":
+		return true
+	}
+	return false
 }
 
 // never says why a name stays behind whatever .dockerignore says, unless Include covers it.
-func (p *packer) never(base string, dir bool) string {
+func (p *packer) never(parent, base string, dir bool) string {
 	switch {
 	case strings.EqualFold(base, ".git"):
 		return ReasonGit
 	case !p.opts.IncludeEnv && envFile(base):
 		return ReasonEnv
-	case secretName(base, dir):
+	case secretName(parent, base, dir):
 		return ReasonSecret
 	}
 	return ""
@@ -332,6 +373,19 @@ func (p *packer) never(base string, dir bool) string {
 // covered says whether Include names name, or a folder it is in.
 func (p *packer) covered(name string) bool {
 	return slices.ContainsFunc(p.opts.Include, func(n string) bool { return name == n || strings.HasPrefix(name, n+"/") })
+}
+
+// inContext is name relative to the context folder ("" for the folder itself), and false
+// when it lies outside.
+func (p *packer) inContext(name string) (string, bool) {
+	c := p.opts.Context
+	if c == "" {
+		return name, true
+	}
+	if name == c {
+		return "", true
+	}
+	return strings.CutPrefix(name, c+"/")
 }
 
 // under says whether one of the kept paths is below dir.
@@ -378,7 +432,7 @@ func (p *packer) walk(dir string, parent patternmatcher.MatchInfo, secret bool) 
 		}
 		name := path.Join(dir, e.Name())
 		isDir := e.IsDir() // of the entry itself: a link to a folder is a link
-		reason := p.never(e.Name(), isDir)
+		reason := p.never(path.Base(dir), e.Name(), isDir)
 		if reason == "" && secret {
 			reason = ReasonSecret
 		}
@@ -392,16 +446,23 @@ func (p *packer) walk(dir string, parent patternmatcher.MatchInfo, secret bool) 
 				continue
 			}
 		}
+		rel, inside := p.inContext(name)
+		if !inside && !slices.Contains(p.keep, name) && (!isDir || !p.under(name)) {
+			if err := p.leaveOut(name, ReasonOutside); err != nil {
+				return err
+			}
+			continue
+		}
 		ignored := false
 		var info patternmatcher.MatchInfo
-		if p.ignore != nil {
-			ignored, info, err = p.ignore.MatchesUsingParentResults(name, parent)
+		if p.ignore != nil && inside && rel != "" {
+			ignored, info, err = p.ignore.MatchesUsingParentResults(rel, parent)
 			if err != nil {
 				return errors.New(".dockerignore has a pattern that cannot be read")
 			}
 		}
 		if ignored && !slices.Contains(p.keep, name) {
-			if !isDir || !p.under(name) && !p.reincluded(name) {
+			if !isDir || !p.under(name) && !p.reincluded(rel) {
 				if err := p.leaveOut(name, ReasonIgnored); err != nil {
 					return err
 				}
@@ -411,8 +472,15 @@ func (p *packer) walk(dir string, parent patternmatcher.MatchInfo, secret bool) 
 		if !utf8.ValidString(name) {
 			return fmt.Errorf("the name %s is not UTF-8", quoted(name))
 		}
-		if reason != "" && !isDir {
+		switch {
+		case isDir:
+		case reason != "":
 			p.report.Included = append(p.report.Included, shown(name))
+		case maybeSecret(e.Name()) && len(p.report.Maybe) < maxLeftOut:
+			p.report.Maybe = append(p.report.Maybe, shown(name))
+		}
+		if !isDir && p.opts.List {
+			p.report.Names = append(p.report.Names, shown(name))
 		}
 		switch t := e.Type(); {
 		case t.IsDir():

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -55,6 +56,8 @@ const usageText = `usage: serverdock app <command>
   jobs APP                                         its scheduled jobs
   call ACTION [JSON | -]                           any action of the API
 
+To send the folder you are in to an app, see: serverdock up --help
+
 APP is PROJECT/NAME. deploy, redeploy, rollback and promote wait for the end; --no-wait returns at once.
 --json prints the panel's answer as it is.
 `
@@ -74,10 +77,18 @@ type cli struct {
 
 // Main runs `serverdock app ...`.
 func Main(args []string, stdout, stderr io.Writer) int {
-	dir, err := os.UserConfigDir()
+	c, err := newCLI(stdout, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "serverdock app:", err)
 		return exitFailed
+	}
+	return c.run(args)
+}
+
+func newCLI(stdout, stderr io.Writer) (*cli, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return nil, err
 	}
 	c := &cli{
 		in: os.Stdin, out: stdout, err: stderr, path: filepath.Join(dir, "serverdock", "cli.json"),
@@ -105,7 +116,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr)
 		return string(b), err
 	}
-	return c.run(args)
+	return c, nil
 }
 
 // usageError is a command line that can't be run.
@@ -140,7 +151,11 @@ func (c *cli) run(args []string) int {
 		fmt.Fprintf(c.err, "serverdock app: unknown command %q\n\n%s", args[0], usageText)
 		return exitUsage
 	}
-	err := cmd(context.Background(), args[1:])
+	return c.exit("serverdock app "+args[0], cmd(context.Background(), args[1:]))
+}
+
+// exit prints why a command failed and gives its exit code.
+func (c *cli) exit(name string, err error) int {
 	var ue usageError
 	var ce *codeError
 	switch {
@@ -150,15 +165,15 @@ func (c *cli) run(args []string) int {
 		fmt.Fprint(c.out, usageText)
 		return exitOK
 	case errors.As(err, &ue):
-		fmt.Fprintf(c.err, "serverdock app %s: %s\n", args[0], ue)
+		fmt.Fprintf(c.err, "%s: %s\n", name, ue)
 		return exitUsage
 	case errors.As(err, &ce):
 		if ce.text != "" {
-			fmt.Fprintf(c.err, "serverdock app %s: %s\n", args[0], ce.text)
+			fmt.Fprintf(c.err, "%s: %s\n", name, ce.text)
 		}
 		return ce.code
 	}
-	fmt.Fprintf(c.err, "serverdock app %s: %s\n", args[0], plain(err))
+	fmt.Fprintf(c.err, "%s: %s\n", name, plain(err))
 	return exitFailed
 }
 
@@ -339,7 +354,9 @@ func (c *cli) login(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := cl.call(ctx, "system.info", m{}, nil); err != nil {
+	// A token that may only upload is refused here, but only after it was accepted.
+	var refused *apiError
+	if err := cl.call(ctx, "system.info", m{}, nil); err != nil && !(errors.As(err, &refused) && refused.Status == http.StatusForbidden && refused.Code == "denied") {
 		return err
 	}
 	if err := saveProfile(c.path, p); err != nil {

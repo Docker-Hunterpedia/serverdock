@@ -44,6 +44,7 @@ Each copy in the bucket holds the master key and every secret, encrypted with th
 
 ## Things to know
 
+- **Apps made with `serverdock up` have to be sent again.** The archive holds no images and no uploaded folders: on a new machine, run `serverdock up` again from each app's original folder.
 - **The list of off-site copies comes back from the archive.** It shows the copies known when that archive was made, not the archive's own upload or later ones. ServerDock only deletes copies it has recorded, so nothing is lost; copies it no longer tracks can be removed by hand.
 - **A passphrase change does not change old copies.** Copies made before the change still need the passphrase they were made with; the key fingerprint tells you which.
 - **Weak or unverified passphrases are not uploaded.** If Settings says "Off-site copies wait for a stronger backup passphrase", set the passphrase again there.

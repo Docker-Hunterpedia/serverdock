@@ -31,7 +31,7 @@ func preparedBuilder(t *testing.T) (*Builder, *fakeDocker) {
 
 func TestClearCacheRefusedWhileABuildRuns(t *testing.T) {
 	b, f := preparedBuilder(t)
-	_, release, err := b.acquire(context.Background(), Defaults(), NewLogBuffer(nil))
+	_, release, err := b.acquire(context.Background(), Defaults(), NewLogBuffer(nil), false)
 	if err != nil {
 		t.Fatal(err)
 	}

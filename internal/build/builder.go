@@ -170,12 +170,21 @@ func (b *Builder) retire(ctx context.Context, info dockerapi.ContainerInfo) erro
 
 // acquire makes sure the BuildKit container runs with the current settings and
 // counts one more build on it. release must be called once.
-func (b *Builder) acquire(ctx context.Context, set Settings, log *LogBuffer) (id string, release func(), err error) {
+//
+// fresh starts the container anew: a build that was cancelled or timed out left its
+// buildctl process running in it, since Docker does not end an exec with its connection.
+func (b *Builder) acquire(ctx context.Context, set Settings, log *LogBuffer, fresh bool) (id string, release func(), err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.idle != nil {
 		b.idle.Stop()
 		b.idle = nil
+	}
+	if fresh {
+		if err := b.endLocked(ctx); err != nil {
+			b.armLocked()
+			return "", nil, err
+		}
 	}
 	id, err = b.ensureLocked(ctx, set, log)
 	if err != nil {
@@ -192,6 +201,29 @@ func (b *Builder) acquire(ctx context.Context, set Settings, log *LogBuffer) (id
 			b.armLocked()
 		})
 	}, nil
+}
+
+// endLocked retires a running builder container, with whatever still runs in it. It
+// refuses while a build is counted on it, which the job queue never lets happen.
+func (b *Builder) endLocked(ctx context.Context) error {
+	fail := func(msg string) error { return &Failure{Code: CodeBuilder, Msg: msg} }
+	if b.active > 0 {
+		return fail("another build is running; try again when it has ended")
+	}
+	info, err := b.cfg.Docker.ContainerInspect(ctx, b.name())
+	switch {
+	case errors.Is(err, dockerapi.ErrNotFound):
+		return nil
+	case err != nil:
+		return fail("Docker could not be asked about the BuildKit container: " + agent.CleanText(err.Error(), 200))
+	case info.Labels[LabelBuilder] != b.cfg.Instance || !info.State.Running:
+		return nil // ensureLocked refuses a stranger and starts a stopped one
+	}
+	b.id = ""
+	if err := b.retire(ctx, info); err != nil {
+		return fail("the BuildKit container could not be started anew, so nothing was built; try again")
+	}
+	return nil
 }
 
 // armLocked starts the idle stop when no build runs and the container may be up.

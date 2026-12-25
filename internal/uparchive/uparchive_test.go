@@ -461,3 +461,38 @@ func TestAnIncludeThatNamesNothing(t *testing.T) {
 		}
 	}
 }
+
+// Names that keys and sign-ins have stay behind; those that only sometimes hold one go,
+// and are said.
+func TestMoreSecretNames(t *testing.T) {
+	stay := []string{"id_rsa_prod", "id_ed25519_github", "id_ecdsa.backup", "AuthKey.p8", "server.key.pem.1", "vault.kdbx",
+		".docker/config.json", ".dockercfg", ".kube/config", "kubeconfig", ".pgpass", ".my.cnf", ".htpasswd", ".vault-token",
+		".config/gh/hosts.yml", "infra/terraform.tfstate", "infra/terraform.tfstate.backup", "prod.tfvars", "a.tfvars.json",
+		"credentials.json", "service-account.json", ".envrc.local",
+		".cargo/credentials", "home/.cargo/credentials.toml", ".config/gcloud/legacy/tokens", ".azure/accessTokens", ".terraformrc", ".s3cfg", "application_default_credentials.json"}
+	maybe := []string{".yarnrc.yml", "auth.json", "config/secrets.yml"}
+	plain := []string{"id_rsa_prod.pub", ".docker/nginx.conf", "config.json", "hosts.yml", "release.v1.2", "main.go", "terraform.tf",
+		".cargo/config.toml", "docs/credentials", "gcloud/setup.sh"}
+	dir := t.TempDir()
+	for _, name := range append(append(append([]string{}, stay...), maybe...), plain...) {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep, err := Write(context.Background(), io.Discard, dir, Options{List: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := slices.Sorted(slices.Values(rep.Names))
+	want := slices.Sorted(slices.Values(append(append([]string{}, maybe...), plain...)))
+	if !slices.Equal(sent, want) {
+		t.Errorf("sent %v, want %v", sent, want)
+	}
+	if got := slices.Sorted(slices.Values(rep.Maybe)); !slices.Equal(got, slices.Sorted(slices.Values(maybe))) {
+		t.Errorf("said may hold a secret: %v", got)
+	}
+}

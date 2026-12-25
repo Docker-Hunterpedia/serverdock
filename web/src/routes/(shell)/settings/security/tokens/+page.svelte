@@ -7,7 +7,7 @@
 	import Field from '../../../../../lib/Field.svelte';
 	import Mark from '../../../../../lib/Mark.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
-	import { runAction, withStepUp, type TokenCreated, type TokenRow } from '../../../../../lib/api';
+	import { ApiError, runAction, withStepUp, type TokenCreated, type TokenRow } from '../../../../../lib/api';
 	import { isAdmin } from '../../../../../lib/me.svelte';
 	import { copyText } from '../../../../../lib/copy';
 	import type { Mark as MarkInfo } from '../../../../../lib/mark';
@@ -32,6 +32,7 @@
 	let tokenName = $state('');
 	let tokenScope = $state('read');
 	let canAsk = $state(false);
+	let uploadApp = $state('');
 	let preset = $state('90');
 	let customDays = $state('');
 	let tokenErrors: Record<string, string> = $state({});
@@ -53,6 +54,7 @@
 		tokenName = '';
 		tokenScope = 'read';
 		canAsk = false;
+		uploadApp = '';
 		preset = '90';
 		customDays = '';
 		tokenErrors = {};
@@ -75,16 +77,19 @@
 		if (!tokenName.trim()) tokenErrors.name = 'Say what the token is for.';
 		if (!Number.isInteger(days) || days < 1 || days > 365) tokenErrors.days = 'Enter a whole number of days from 1 to 365.';
 		if (Object.keys(tokenErrors).length) return dlgFail('Fix the highlighted fields.', [...(tokenErrors.name ? [{ id: 'token-name', text: 'Name' }] : []), ...(tokenErrors.days ? [{ id: 'token-days', text: 'Expires in (days)' }] : [])]);
+		const upload_service = tokenScope === 'write' && isAdmin() ? uploadApp.trim() : '';
 		busyToken = true;
 		dlgStatus = 'Creating the token…';
 		try {
-			created = await withStepUp(() => runAction<TokenCreated>('tokens.create', { name: tokenName.trim(), scope: tokenScope, expires_in_days: days, ...(canAsk && tokenScope === 'read' ? { can_propose: true } : {}) }));
+			created = await withStepUp(() => runAction<TokenCreated>('tokens.create', { name: tokenName.trim(), scope: tokenScope, expires_in_days: days, ...(canAsk && tokenScope === 'read' ? { can_propose: true } : {}), ...(upload_service ? { upload_service } : {}) }));
 			dlgStatus = 'Token created. It is shown once.';
 			view.tokens = (await runAction<{ tokens: TokenRow[] }>('tokens.list')).tokens;
 			await tick();
 			document.getElementById('new-token-heading')?.focus();
 		} catch (err) {
 			dlgStatus = '';
+			// A refusal about the app (unknown, a database, on another server) stays by the form.
+			if (upload_service && err instanceof ApiError && [400, 404, 409].includes(err.status)) return void dlgFail(err.message, [{ id: 'token-app', text: 'Only upload to one app' }]);
 			dlg?.close();
 			await view.handle(err);
 		} finally {
@@ -138,7 +143,7 @@
 		{#snippet cell(t, key)}
 			{#if key === 'name'}{t.name}
 			{:else if key === 'prefix'}<code>sd_{t.prefix}…</code>
-			{:else if key === 'scope'}{t.scope}{t.can_propose ? ', may ask for changes' : ''}
+			{:else if key === 'scope'}{t.scope}{t.can_propose ? ', may ask for changes' : ''}{t.upload_only ? `, only uploads to ${t.upload_service ?? 'a deleted app'}` : ''}
 			{:else if key === 'expires'}{absolute(t.expires_at)}
 			{:else if key === 'used'}{absolute(t.last_used_at)}
 			{:else if key === 'state'}<Mark symbol={tokenState(t).symbol} icon={tokenState(t).icon} /> {tokenState(t).word}
@@ -174,6 +179,9 @@
 			{#if tokenScope === 'read'}
 				<label class="radio"><input type="checkbox" bind:checked={canAsk} aria-describedby="can-ask-h" /> May ask for changes</label>
 				<p id="can-ask-h" class="hint">An AI client can then request a deploy, a restart or the deletion of a service. Nothing happens before you approve it on Change requests.</p>
+			{/if}
+			{#if tokenScope === 'write' && isAdmin()}
+				<Field id="token-app" label="Only upload to one app (optional)" bind:value={uploadApp} autocomplete="off" hint="As project/service. The token can then only send a folder to that app (serverdock up) and read its builds and deploys. What it sends runs as the app, so its holder can read the app’s variables, volumes and databases." />
 			{/if}
 			<div class="field">
 				<label for="token-expiry">Expires</label>
