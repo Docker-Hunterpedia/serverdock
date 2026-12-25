@@ -51,7 +51,7 @@ jobs:
           test "$LINT" = success && test "$GO_TEST" = success
 
   # The Go tests under -race, in parts that run at the same time. The first two packages take
-  # longest, "heavy" is the next four; "rest" is every other package, so a new one is never forgotten.
+  # longest, "heavy" and "state" are the next ones; "rest" is every other package, so a new one is never forgotten.
   go-test:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -60,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [deploy, cmd, heavy, rest, testhooks]
+        part: [deploy, cmd, heavy, state, rest, testhooks]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -81,9 +81,10 @@ jobs:
           cmd) .github/scripts/split-tests.sh ./cmd/serverdock 4 ;;
           # Together with rest these came to the job's 35 minutes.
           heavy) go test -race -timeout 20m ./internal/api ./internal/auth ./internal/backup ./internal/jobs ;;
+          state) go test -race -timeout 20m ./internal/store ./internal/shield ./internal/actions ./internal/alerts ./internal/dockerview ;;
           rest)
             all=$(go list ./...)
-            mapfile -t pkgs < <(grep -vE '^[^/]+/[^/]+/[^/]+/(internal/(deploy|api|auth|backup|jobs)|cmd/serverdock)$' <<<"$all")
+            mapfile -t pkgs < <(grep -vE '^[^/]+/[^/]+/[^/]+/(internal/(deploy|api|auth|backup|jobs|store|shield|actions|alerts|dockerview)|cmd/serverdock)$' <<<"$all")
             go test -race -timeout 20m "${pkgs[@]}"
             ;;
           testhooks)
