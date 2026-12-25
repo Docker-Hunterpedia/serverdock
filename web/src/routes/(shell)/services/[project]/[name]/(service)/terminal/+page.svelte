@@ -158,11 +158,11 @@
 		try {
 			// xterm.js first: a terminal that cannot be shown is not opened.
 			const xterm = await import('../../../../../../../lib/terminal/xterm');
-			const out = await withStepUp(() => runAction<{ id: string; max_seconds: number }>('terminal.open', { service: ref, ...(which ? { instance: which } : {}) }), `to open a terminal in ${target}`, 'Open terminal');
+			const out = await withStepUp(() => runAction<{ id: string; attach_key: string; max_seconds: number }>('terminal.open', { service: ref, ...(which ? { instance: which } : {}) }), `to open a terminal in ${target}`, 'Open terminal');
 			if (gone || ctx.ref !== ref) return;
 			phase = 'open';
 			await tick();
-			attach(xterm, out.id, out.max_seconds);
+			attach(xterm, out.id, out.attach_key, out.max_seconds);
 		} catch (e) {
 			if (gone) return;
 			phase = 'closed';
@@ -172,7 +172,7 @@
 		}
 	}
 
-	function attach(xterm: typeof import('../../../../../../../lib/terminal/xterm'), id: string, maxSeconds: number) {
+	function attach(xterm: typeof import('../../../../../../../lib/terminal/xterm'), id: string, key: string, maxSeconds: number) {
 		const theme = () => {
 			const style = getComputedStyle(document.documentElement);
 			const colour = (name: string) => style.getPropertyValue(name).trim();
@@ -231,8 +231,12 @@
 		let taken = 0;
 		const decoder = new TextDecoder();
 		let connected = false;
+		// The server is heard from every 30 s: a connection that went silent is lost, though the browser may not know yet.
+		let heard = Date.now();
 		s.onopen = () => {
 			connected = true;
+			heard = Date.now();
+			send(proto.frame(proto.ATTACH, encoder.encode(key)));
 			send(proto.sizeFrame(t.cols, t.rows));
 			if (ending) return send(proto.frame(proto.END));
 			// Focus first, then the one message with the target and the way out.
@@ -242,6 +246,7 @@
 		};
 		s.onmessage = (m) => {
 			if (s !== socket) return;
+			heard = Date.now();
 			const msg = new Uint8Array(m.data as ArrayBuffer);
 			const payload = msg.subarray(1);
 			if (msg[0] === proto.DATA) {
@@ -255,6 +260,7 @@
 				});
 			} else if (msg[0] === proto.NOTICE) {
 				const n = JSON.parse(decoder.decode(payload)) as proto.Notice;
+				if (n.warning === 'alive') return;
 				warningKind = n.warning;
 				warning = proto.noticeText(n);
 				if (n.warning === 'input_dropped') say(warning);
@@ -273,6 +279,7 @@
 		const show = () => {
 			const minutes = Math.max(0, Math.ceil((until - Date.now()) / 60_000));
 			left = `Ends in at most ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`;
+			if (connected && !end && Date.now() - heard > proto.SILENT_MS) void finished((end = { reason: 'connection_lost', may_still_run: true }));
 		};
 		show();
 		clock = setInterval(show, 10_000);

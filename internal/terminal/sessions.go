@@ -74,7 +74,10 @@ type Config struct {
 }
 
 // Terminals opens, runs and ends the web terminals.
-type Terminals struct{ c Config }
+type Terminals struct {
+	c    Config
+	keys attachKeys
+}
 
 // New returns Terminals; a zero Now and Limits are the clock and DefaultLimits.
 func New(c Config) *Terminals {
@@ -90,7 +93,7 @@ func New(c Config) *Terminals {
 	if c.Registry == nil {
 		c.Registry = &Registry{}
 	}
-	return &Terminals{c}
+	return &Terminals{c: c}
 }
 
 func newID() string {
@@ -139,7 +142,7 @@ func (t *Terminals) open(ctx context.Context, actor actions.Actor, ref, instance
 // ErrGone is a terminal that cannot be attached: unknown, used, too old or another session's.
 var ErrGone = errors.New("terminal: there is no such terminal to open")
 
-// Pending is a claimed terminal whose socket is not yet served. Call Run or Abandon once.
+// Pending is a claimed terminal whose socket is not yet served. Call Run once.
 type Pending struct {
 	t         *Terminals
 	info      Info
@@ -147,9 +150,9 @@ type Pending struct {
 	opened    time.Time
 }
 
-// Claim takes a waiting terminal of this session, once.
-func (t *Terminals) Claim(ctx context.Context, id string, s *auth.Session) (*Pending, error) {
-	if s == nil || s.Role != actions.RoleAdmin || !agentops.ValidMarkerID(id) {
+// Claim takes a waiting terminal of this session, once, for who has its attach key.
+func (t *Terminals) Claim(ctx context.Context, id, key string, s *auth.Session) (*Pending, error) {
+	if s == nil || s.Role != actions.RoleAdmin || !agentops.ValidMarkerID(id) || !t.keyFits(id, key) {
 		return nil, ErrGone
 	}
 	now := t.c.Now()
@@ -168,11 +171,9 @@ func (t *Terminals) Claim(ctx context.Context, id string, s *auth.Session) (*Pen
 	if err != nil {
 		return nil, err
 	}
+	t.forgetKey(id)
 	return p, nil
 }
-
-// Abandon ends a claimed terminal whose socket could not be opened.
-func (p *Pending) Abandon(ctx context.Context) { p.t.finish(ctx, p.info.ID, ConnectionLost, false) }
 
 // finish writes how a terminal ended; one that has ended keeps its first reason.
 func (t *Terminals) finish(ctx context.Context, id string, why Reason, mayStillRun bool) {

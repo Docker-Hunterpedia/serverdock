@@ -8,6 +8,8 @@ export const RESIZE = 3;
 export const ACK = 4;
 export const END = 5;
 export const NOTICE = 7;
+/** The socket's first message: the attach key that opened the terminal (never in the address, which a proxy may log). */
+export const ATTACH = 8;
 
 /** The most one message carries; a paste is split. */
 export const MAX_PAYLOAD = 16 * 1024;
@@ -73,7 +75,7 @@ export function endText(e: End): string {
 		case 'ended_by_admin':
 			return 'An administrator ended it.';
 		case 'container_stopped':
-			return 'This container was replaced by a new deploy.';
+			return 'The container was stopped, restarted or replaced by a new deploy.';
 		case 'not_opened':
 			return 'The terminal could not be opened.';
 		case 'panel_restarted':
@@ -83,6 +85,9 @@ export function endText(e: End): string {
 	}
 	return 'The connection was lost.';
 }
+
+/** This long without a word from the server, which speaks every 30 seconds, and the connection is lost. */
+export const SILENT_MS = 90_000;
 
 /** The most one paste may hold: what the server keeps for a program that has not read it yet. */
 export const MAX_PASTE = 64 * 1024;

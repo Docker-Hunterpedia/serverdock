@@ -78,6 +78,9 @@ const (
 	WarnLimit = "limit"
 	// WarnDropped: the program did not take what was typed or pasted, and some is gone.
 	WarnDropped = "input_dropped"
+	// WarnAlive warns of nothing: it is sent at each check, so that a page that hears
+	// nothing for long knows its connection is lost (systems L3).
+	WarnAlive = "alive"
 )
 
 // Notice is the payload of a TTYNotice message.
@@ -212,6 +215,13 @@ func (p *Pending) Run(ctx context.Context, b Browser) {
 		end.MayStillRun = !res.Ended
 	case errors.As(err, &refused) && !br.started.Load():
 		end.Reason, end.Message = Failed, refusal(refused)
+		end.MayStillRun = refused.Msg == agentops.MsgShellLeft
+		// An "end" that came while the agent looked for a shell is why it is over.
+		select {
+		case why := <-br.why:
+			end.Reason, end.Message = why, ""
+		default:
+		}
 	default:
 		if end.Reason == "" || end.Reason == Exited {
 			end.Reason = ConnectionLost
@@ -280,6 +290,8 @@ func refusal(e *agent.OpError) string {
 	switch {
 	case e.Msg == agentops.MsgNoShell:
 		return "This image has no shell"
+	case e.Msg == agentops.MsgShellLeft:
+		return "The shell could not be opened, although it may have been started"
 	case e.Code == agent.CodeConflict:
 		return "The container is not running"
 	case e.Code == agent.CodeNotFound, e.Code == agent.CodeRefusedUnowned:
@@ -468,6 +480,7 @@ func (br *bridge) watch(ctx context.Context, session string, output <-chan error
 			if why := br.t.look(ctx, session); why != "" {
 				return why, nil
 			}
+			br.notice(Notice{Warning: WarnAlive})
 			select {
 			case pinging <- struct{}{}:
 				// On a slow line a ping waits behind the output that is on its way: a

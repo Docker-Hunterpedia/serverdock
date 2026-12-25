@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -310,5 +311,33 @@ func TestIntegrationTerminalBash(t *testing.T) {
 	out, _ := exec.Command("docker", "exec", r.container, "sh", "-c", `grep -l "SERVERDOCK_TERMINAL=`+termID+`" /proc/[0-9]*/environ 2>/dev/null; true`).CombinedOutput()
 	if s := strings.TrimSpace(string(out)); s != "" {
 		t.Error("left:", s)
+	}
+}
+
+// Restarting the app under an open terminal ends everything of it: that is said, and never
+// that something may still run (systems S3). Several times, since whether the look into the
+// new run confirms it is a matter of timing.
+func TestIntegrationTerminalRestart(t *testing.T) {
+	image := os.Getenv("SD_TEST_APP_IMAGE")
+	if image == "" {
+		t.Skip("SD_TEST_APP_IMAGE is not set")
+	}
+	r := start(t, image, nil, nil, "/bin/sh", "-c", "true")
+	s, _ := r.session(t)
+	for i := range 6 {
+		res, err := r.open(t, s, func(x *term) error {
+			x.send(agentops.TTYData, []byte("sleep 300 & echo mark-$((6*7))\r"))
+			x.until("mark-42")
+			docker(t, "restart", "-t", "1", r.container)
+			for {
+				if typ, _ := x.frame(); typ == agentops.TTYEnd {
+					x.send(agentops.TTYEnd, nil)
+					return nil
+				}
+			}
+		})
+		if err != nil || res == nil || !res.Ended || !res.ContainerStopped {
+			t.Errorf("restart %d: %+v %v", i, res, err)
+		}
 	}
 }

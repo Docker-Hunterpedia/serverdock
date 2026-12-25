@@ -30,6 +30,7 @@ func (in OpenIn) Validate() error {
 // OpenOut says where to attach: the WebSocket GET /api/v1/terminals/{id}/attach.
 type OpenOut struct {
 	ID          string `json:"id"`
+	AttachKey   string `json:"attach_key" doc:"sent as the socket's first message, after the byte 8; works once; it is in no list and no log"`
 	MaxSeconds  int    `json:"max_seconds" doc:"the longest the terminal lasts"`
 	IdleSeconds int    `json:"idle_seconds" doc:"how long without typing ends it"`
 }
@@ -92,7 +93,7 @@ func RegisterActions(r *actions.Registry, t *Terminals) {
 				return OpenOut{}, err
 			}
 			l := t.c.Limits
-			return OpenOut{ID: id, MaxSeconds: int(l.Max / time.Second), IdleSeconds: int(l.Idle / time.Second)}, nil
+			return OpenOut{ID: id, AttachKey: t.newKey(id), MaxSeconds: int(l.Max / time.Second), IdleSeconds: int(l.Idle / time.Second)}, nil
 		},
 	})
 	actions.Register(r, actions.Def[ListIn, ListOut]{

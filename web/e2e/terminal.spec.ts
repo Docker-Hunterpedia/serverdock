@@ -11,7 +11,9 @@ const DATA = 1,
 	ANSWER = 2,
 	RESIZE = 3,
 	END = 5,
-	NOTICE = 7;
+	NOTICE = 7,
+	ATTACH = 8;
+const KEY = 'k'.repeat(43);
 const ID = 'abcdefghijklmnopqrstuvwx';
 const live = [deployFixture({ number: 1, active: true, was_live: true })];
 
@@ -20,7 +22,7 @@ type Fake = { sent: Sent[]; sockets: number; socket?: WebSocketRoute; say: (type
 
 async function fake(page: Page): Promise<Fake> {
 	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api' }), live);
-	await mockAction(page, 'terminal.open', { id: ID, max_seconds: 3600, idle_seconds: 900 });
+	await mockAction(page, 'terminal.open', { id: ID, attach_key: KEY, max_seconds: 3600, idle_seconds: 900 });
 	const f: Fake = {
 		sent: [],
 		sockets: 0,
@@ -55,6 +57,9 @@ async function running(page: Page, server: TestServer): Promise<Fake> {
 	await open(page, server);
 	await openButton(page).click();
 	await expect.poll(() => f.sent.some((s) => s.type === RESIZE)).toBe(true);
+	// The key goes first, in the socket and not in its address.
+	expect(f.sent[0]).toEqual({ type: ATTACH, text: KEY });
+	expect(f.socket!.url()).not.toContain(KEY);
 	f.say(DATA, 'ready$ ');
 	await expect(screen(page)).toContainText('ready$');
 	return f;
@@ -184,6 +189,23 @@ test('Every warning is announced and written; a lost connection never says only 
 	await expect(announced(page)).toContainText('A process may still run');
 	await page.waitForTimeout(500);
 	expect(f.sockets, 'no silent reconnect').toBe(1);
+});
+
+test('A connection that went silent is said to be lost, also before the browser notices', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await page.clock.install();
+	const f = await running(page, server);
+	// The server's word at each of its checks keeps the terminal open, and warns of nothing.
+	for (let i = 0; i < 3; i++) {
+		await page.clock.fastForward(60_000);
+		f.say(NOTICE, JSON.stringify({ warning: 'alive', seconds: 0 }));
+		f.say(DATA, `.${i}`);
+		await expect(screen(page)).toContainText(`.${i}`);
+	}
+	await expect(page.getByTestId('terminal-warning')).toHaveCount(0);
+	await page.clock.fastForward(120_000);
+	await expect(page.getByTestId('terminal-end')).toHaveText('The connection was lost.');
+	await expect(page.getByTestId('terminal-unsure')).toBeVisible();
 });
 
 test('Lines are asked about before they reach the shell, pasted or typed in by a phone keyboard', async ({ page, server, admin }) => {
