@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -44,7 +45,9 @@ func (e *BuildEngine) UntagLateImages(ctx context.Context) {
 			refs = append(refs, build.ImageTag(service, number))
 		}
 	}
-	rows.Close()
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		e.Log.Warn("the builds that failed could not all be read", "err", agent.CleanText(err.Error(), 200))
+	}
 	for _, ref := range refs {
 		if err := u.Untag(ctx, ref); err != nil {
 			e.Log.Warn("the name a failed build left could not be removed", "image", ref, "err", agent.CleanText(err.Error(), 200))
