@@ -61811,7 +61811,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Check whether a database can be upgraded to the next major version ServerDock offers: it signs in to the live database with the stored password and lists what would not come along, and looks at the backup target and the free disk space. Changes nothing.",
+        "summary": "Check whether a database can be upgraded to the next major version ServerDock offers: it signs in to the live database with the stored password and lists what would not come along, and looks at the backup target and the free disk space. Changes nothing in the database; an SFTP folder that was never used is set up with a small marker file.",
         "tags": [
           "databases"
         ],

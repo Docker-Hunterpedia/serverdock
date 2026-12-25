@@ -188,7 +188,9 @@ func (d *Deps) place(ctx context.Context, t *target, again bool) error {
 	if t.Args.SFTP == nil || t.Args.SFTP.Marker != "" {
 		return nil
 	}
-	marker, err := targets.MarkSFTP(ctx, *t.Args.SFTP, d.S3Dial(t.Args.SFTP.AllowPrivate))
+	// A request that is given up does not stop the marker half way; the SFTP side has its own
+	// bound.
+	marker, err := targets.MarkSFTP(context.WithoutCancel(ctx), *t.Args.SFTP, d.S3Dial(t.Args.SFTP.AllowPrivate))
 	if err != nil {
 		return err
 	}

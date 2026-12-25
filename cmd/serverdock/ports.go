@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/forward/ports"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
@@ -36,6 +37,9 @@ func publicPorts(alert *alerts.Engine, o ports.Options) *ports.Server {
 	}
 	return ports.New(o)
 }
+
+// agentForwarder is the forwarder as the agent gets it. A testhooks build replaces it.
+var agentForwarder = func(s *ports.Server) agentops.Forwarder { return s }
 
 // refusalAlert is quiet: anyone can cause it, forged UDP too, so it must not use up the
 // messages of an hour that a failed backup needs.

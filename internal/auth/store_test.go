@@ -17,6 +17,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 type fakeClock struct {
@@ -65,11 +66,7 @@ func newEnv(t *testing.T) *env {
 
 func openEnv(t *testing.T, dir string, key []byte) *env {
 	t.Helper()
-	st, err := store.Open(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.OpenIn(t, dir)
 	box, err := secretbox.New(key)
 	if err != nil {
 		t.Fatal(err)

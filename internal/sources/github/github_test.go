@@ -28,6 +28,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 var testKey = sync.OnceValue(func() *rsa.PrivateKey {
@@ -116,11 +117,7 @@ func (f *fakeGH) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func newApp(t *testing.T) (*App, *fakeGH, *store.Store) {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	box, _ := secretbox.New(bytes.Repeat([]byte{5}, 32))
 	f := &fakeGH{}
 	srv := httptest.NewServer(f)

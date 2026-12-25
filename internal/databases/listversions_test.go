@@ -4,15 +4,11 @@ import (
 	"context"
 	"testing"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 func TestListSaysTheVersionAndTheWayBack(t *testing.T) {
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	run := func(q string) {
 		t.Helper()
 		if _, err := st.W.Exec(q); err != nil {

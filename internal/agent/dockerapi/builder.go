@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -348,7 +349,9 @@ func (c *Client) ImageLoad(ctx context.Context, r io.Reader) (LoadedImage, error
 }
 
 // renamedOld is what Docker's older image store says before it moves a name to the new image.
-var renamedOld = regexp.MustCompile(`^The image \S+ already exists, renaming the old one with ID sha256:[0-9a-f]{64} to empty string$`)
+var renamedOld = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^The image \S+ already exists, renaming the old one with ID sha256:[0-9a-f]{64} to empty string$`)
+})
 
 // readLoad reads the answer of an image load. A load can fail with status 200 and no error
 // field: the containerd store says "Loaded image: <ref>" and then, as an ordinary line,
@@ -380,7 +383,7 @@ func readLoad(r io.Reader) (LoadedImage, error) {
 			out.Names = append(out.Names, agent.CleanText(v, 256))
 		} else if v, ok := strings.CutPrefix(s, "Loaded image ID: "); ok {
 			out.Names = append(out.Names, agent.CleanText(v, 256))
-		} else if !renamedOld.MatchString(s) {
+		} else if !renamedOld().MatchString(s) {
 			return fail(cmp.Or(s, "Docker's answer to the load is not the one of a good load"))
 		}
 	}

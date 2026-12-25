@@ -265,10 +265,15 @@ func (h *handlers) helper(ctx context.Context, service, deploy int64) (string, e
 // A line that starts with # is compared and not counted. The session's settings are its own:
 // one a person set for the role must not end or change the count.
 const (
-	postgresSession = `SET statement_timeout = 0; SET lock_timeout = 0; SET search_path = pg_catalog; SET row_security = off;`
+	// noTimeLimit is part of the environment of every psql: a time limit a person set for the role
+	// would cut even the SET that lifts it.
+	noTimeLimit     = `PGOPTIONS=-c statement_timeout=0`
+	postgresNoLimit = `export PGOPTIONS='-c statement_timeout=0'
+`
+	postgresSession = `SET lock_timeout = 0; SET search_path = pg_catalog; SET row_security = off;`
 	postgresSchemas = `n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'`
 	postgresOwn     = ` AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = `
-	postgresCompare = `exec psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "${POSTGRES_DB:-$POSTGRES_USER}" <<'SDEOF'
+	postgresCompare = postgresNoLimit + `exec psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "${POSTGRES_DB:-$POSTGRES_USER}" <<'SDEOF'
 ` + postgresSession + `
 SELECT format('SELECT %L, count(*) FROM ONLY %I.%I', n.nspname || '.' || c.relname, n.nspname, c.relname)
  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -292,7 +297,7 @@ SELECT '#database', pg_encoding_to_char(encoding), datcollate, datctype FROM pg_
 SDEOF`
 	// postgresState is everything a dump of one database has no business changing, so what a
 	// load changed of it was done by code in the dump.
-	postgresState = `set -e
+	postgresState = postgresNoLimit + `set -e
 psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "${POSTGRES_DB:-$POSTGRES_USER}" <<'SDEOF'
 ` + postgresSession + `
 SELECT 'role', rolname::text COLLATE "C", rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin, rolreplication, rolbypassrls, md5(coalesce(rolpassword, '')), rolvaliduntil FROM pg_authid WHERE rolname !~ '^pg_' ORDER BY 2;

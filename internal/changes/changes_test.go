@@ -23,6 +23,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/mcp"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 type noProxy struct{}
@@ -54,11 +55,7 @@ func newRig(t *testing.T) *rig {
 	dir := t.TempDir()
 	os.Chmod(dir, 0o700)
 	ctx := context.Background()
-	st, err := store.Open(ctx, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.OpenIn(t, dir)
 	log := slog.New(slog.DiscardHandler)
 	al, err := audit.New(st, log)
 	if err != nil {

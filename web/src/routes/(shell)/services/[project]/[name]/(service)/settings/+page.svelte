@@ -456,7 +456,7 @@
 						check: {
 							label: 'Also delete these volumes and their data',
 							hint: 'Unchecked: the volumes stay on this server and the result lists them as kept.',
-							warning: `The data in ${n === 1 ? 'this volume' : n === 2 ? 'both volumes' : `all ${n} volumes`} is deleted and cannot be recovered. ServerDock does not back up volumes yet.`,
+							warning: `The data in ${n === 1 ? 'this volume' : n === 2 ? 'both volumes' : `all ${n} volumes`} is deleted and cannot be recovered.`,
 							confirmChecked: `Delete ${ref} and its volumes`,
 							titleChecked: `Delete ${ref} and its data?`
 						}
