@@ -103,11 +103,11 @@ func (h *handlers) setPassword(ctx context.Context, raw json.RawMessage, _ *agen
 				return err
 			} else if code != 0 {
 				also := ""
-			if a.Engine == "postgres" {
-				// The script first drops the explorer's role, which fails when somebody granted it something.
-				also = "; if the database has a role " + ReaderAccount + " that was granted something, remove it first"
-			}
-			return opErr(agent.CodeDocker, "the password was not set (exit %d): the volume keeps the one it had%s", code, also)
+				if a.Engine == "postgres" {
+					// The script first drops the explorer's role, which fails when somebody granted it something.
+					also = "; if the database has a role " + ReaderAccount + " that was granted something, remove it first"
+				}
+				return opErr(agent.CodeDocker, "the password was not set (exit %d): the volume keeps the one it had%s", code, also)
 			}
 		}
 		if _, _, code, err := h.run(ctx, id, try, env); err != nil {
