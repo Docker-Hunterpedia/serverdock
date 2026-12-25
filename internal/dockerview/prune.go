@@ -185,7 +185,7 @@ func plural(n int, kind string) string {
 
 // ourVolumeName: a volume name only ServerDock's own code creates.
 func ourVolumeName(install, name string) bool {
-	return name == build.CacheVolumeName(install) || strings.HasPrefix(name, "sd-"+install[:8]+"-s")
+	return build.IsCacheVolume(name, install) || strings.HasPrefix(name, "sd-"+install[:8]+"-s")
 }
 
 // keptByDatabase: the control plane's own check, before the agent is called. It never adds

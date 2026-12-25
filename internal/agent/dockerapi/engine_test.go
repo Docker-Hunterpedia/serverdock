@@ -1159,7 +1159,7 @@ func TestBuilderCreateBodyUnmasksSystemPathsTheEngineWay(t *testing.T) {
 	c, e := startEngine(t, reply(http.StatusCreated, `{"Id":"`+id64+`"}`))
 	spec := BuilderSpec{Name: "serverdock-buildkit", Image: "moby/buildkit@sha256:" + id64, Network: "serverdock-build",
 		Memory: 1 << 30, NanoCPUs: 1e9, PidsLimit: 512, VolumeName: "serverdock-buildkit-cache", VolumeTarget: "/cache",
-		SecurityOpt: []string{"seccomp=unconfined", "apparmor=unconfined"}, UnmaskSystemPaths: true}
+		SecurityOpt: []string{"seccomp=unconfined", "apparmor=unconfined"}, UnmaskSystemPaths: true, OomScoreAdj: 1000}
 	if _, err := c.BuilderCreate(context.Background(), spec); err != nil {
 		t.Fatal(err)
 	}
@@ -1180,6 +1180,16 @@ func TestBuilderCreateBodyUnmasksSystemPathsTheEngineWay(t *testing.T) {
 	}
 	if string(h["Privileged"]) != "false" || string(h["CapAdd"]) != "[]" || string(h["MemorySwap"]) != "1073741824" {
 		t.Errorf("isolation: Privileged %s CapAdd %s MemorySwap %s", h["Privileged"], h["CapAdd"], h["MemorySwap"])
+	}
+	if string(h["OomScoreAdj"]) != "1000" {
+		t.Errorf("OomScoreAdj = %s", h["OomScoreAdj"])
+	}
+	for _, v := range []int{-1, 1001} {
+		bad := spec
+		bad.OomScoreAdj = v
+		if _, err := c.BuilderCreate(context.Background(), bad); err == nil {
+			t.Errorf("the score %d was accepted", v)
+		}
 	}
 	// Without UnmaskSystemPaths the default masks stay: the fields are left out.
 	spec.UnmaskSystemPaths = false

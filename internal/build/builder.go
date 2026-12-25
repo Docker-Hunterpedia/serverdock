@@ -44,6 +44,7 @@ type Docker interface {
 	LogsSince(ctx context.Context, id string, tail int, since time.Time, w io.Writer) error
 	VolumeInspect(ctx context.Context, name string) (dockerapi.VolumeInfo, error)
 	VolumeRemove(ctx context.Context, name string) error
+	VolumeListAll(ctx context.Context) (dockerapi.InvList[dockerapi.InvVolume], error)
 }
 
 // Labels of the BuildKit container. It deliberately carries NO serverdock.managed or
@@ -151,14 +152,22 @@ const (
 )
 
 // Sweep stops and removes a BuildKit container left by an earlier process (its idle
-// timer died with it, or an older version only stopped it). Called once at start; one
-// inspect when there is none.
+// timer died with it, or an older version only stopped it), and with it an exported
+// source, and removes the cache of a fork's build that was cut off. Called once at start;
+// one inspect and one list of volumes when there is nothing.
 func (b *Builder) Sweep(ctx context.Context) {
-	info, err := b.cfg.Docker.ContainerInspect(ctx, b.name())
-	if err != nil || info.Labels[LabelBuilder] != b.cfg.Instance {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.active > 0 {
 		return
 	}
-	if err := b.retire(ctx, info); err != nil {
+	info, err := b.cfg.Docker.ContainerInspect(ctx, b.name())
+	if err == nil && info.Labels[LabelBuilder] == b.cfg.Instance {
+		if err := b.retire(ctx, info); err != nil {
+			b.cfg.Log.Warn(err.Error())
+		}
+	}
+	if err := b.dropForkCachesLocked(ctx); err != nil {
 		b.cfg.Log.Warn(err.Error())
 	}
 }
@@ -206,6 +215,11 @@ const endBound = 30 * time.Second
 // gets a new container. left reports that it could not be stopped. fresh starts the
 // container anew beforehand, for an upload, whatever an earlier process left in it.
 func (b *Builder) acquire(ctx context.Context, set Settings, log *LogBuffer, fresh bool) (id string, release func(stopped bool) (left bool), err error) {
+	return b.acquireCache(ctx, set, b.volume(), log, fresh)
+}
+
+// acquireCache is acquire with the cache volume the container must have.
+func (b *Builder) acquireCache(ctx context.Context, set Settings, volume string, log *LogBuffer, fresh bool) (id string, release func(stopped bool) (left bool), err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.idle != nil {
@@ -219,7 +233,7 @@ func (b *Builder) acquire(ctx context.Context, set Settings, log *LogBuffer, fre
 		}
 		b.leftover = false
 	}
-	id, err = b.ensureLocked(ctx, set, log)
+	id, err = b.ensureLocked(ctx, set, volume, log)
 	if err != nil {
 		b.armLocked()
 		return "", nil, err
@@ -328,19 +342,22 @@ func (b *Builder) IdleArmed() bool {
 	return b.idle != nil
 }
 
-func (b *Builder) ensureLocked(ctx context.Context, set Settings, log *LogBuffer) (string, error) {
+func (b *Builder) ensureLocked(ctx context.Context, set Settings, volume string, log *LogBuffer) (string, error) {
 	d := b.cfg.Docker
 	restricted := b.cfg.userNSRestricted()
 	armor := apparmorOpt(restricted)
 	// The AppArmor option is part of the container: a host whose restriction changed
-	// gets a new builder (the cache volume stays).
-	configKey := set.configKey() + ";" + armor
+	// gets a new builder (the cache volume stays). So does another cache.
+	configKey := set.configKey() + ";" + armor + ";" + volume
 	info, err := d.ContainerInspect(ctx, b.name())
 	switch {
 	case err == nil && info.Labels[LabelBuilder] != b.cfg.Instance:
 		return "", &Failure{Code: CodeBuilder, Msg: "a container named " + b.name() + " exists but is not ServerDock's builder; remove it"}
 	case err == nil && (info.Labels[LabelBuilderConfig] != configKey || !imageMatches(ctx, d, info.ImageID)):
-		// Settings or the pinned image changed: recreate (the cache volume stays).
+		// Settings, the cache or the pinned image changed: recreate (the volumes stay).
+		if b.active > 0 {
+			return "", &Failure{Code: CodeBuilder, Msg: "another build is running; try again when it has ended"}
+		}
 		log.Line("== builder settings changed: recreating the BuildKit container")
 		if err := d.BuilderRemove(ctx, info.ID); err != nil {
 			return "", &Failure{Code: CodeBuilder, Msg: "the old BuildKit container could not be removed: " + agent.CleanText(err.Error(), 200)}
@@ -361,7 +378,7 @@ func (b *Builder) ensureLocked(ctx context.Context, set Settings, log *LogBuffer
 	if err := d.BuildNetworkEnsure(ctx, b.network(), labels); err != nil {
 		return "", &Failure{Code: CodeBuilder, Msg: "the build network could not be created: " + agent.CleanText(err.Error(), 200)}
 	}
-	if _, err := d.VolumeCreate(ctx, b.volume(), labels); err != nil {
+	if _, err := d.VolumeCreate(ctx, volume, labels); err != nil {
 		return "", &Failure{Code: CodeBuilder, Msg: "the build cache volume could not be created: " + agent.CleanText(err.Error(), 200)}
 	}
 	if _, err := d.ImageInspect(ctx, BuildKitImage); err != nil {
@@ -384,7 +401,8 @@ func (b *Builder) ensureLocked(ctx context.Context, set Settings, log *LogBuffer
 		SecurityOpt: []string{"seccomp=unconfined", armor},
 		// The API form of the CLI's --security-opt systempaths=unconfined.
 		UnmaskSystemPaths: true,
-		VolumeName:        b.volume(), VolumeTarget: cacheTarget,
+		VolumeName:        volume, VolumeTarget: cacheTarget,
+		OomScoreAdj: OOMScoreAdj,
 	})
 	if err != nil {
 		if restricted && strings.Contains(strings.ToLower(err.Error()), "apparmor") {
@@ -645,18 +663,41 @@ type CacheError struct {
 
 func (e *CacheError) Error() string { return e.Msg }
 
-// ClearCache empties ServerDock's BuildKit cache (plan 0019 D10): it retires the BuildKit
-// container, then removes the cache volume, never forced and only after the volume's
-// builder label is checked. It is refused while a build runs. removed is false when there
-// was no cache volume (nothing to empty: not an error). A volume that is still in use is
-// a conflict, never reported as success. A build that comes after takes b.mu when this
-// returns and creates the volume again.
+// ClearCache empties ServerDock's BuildKit caches (plan 0019 D10): it retires the BuildKit
+// container, then removes the cache volumes (production's and the previews'), never forced
+// and only after each volume's builder label is checked. It is refused while a build runs.
+// removed is false when there was no cache volume (nothing to empty: not an error). A volume
+// that is still in use is a conflict, never reported as success. A build that comes after
+// takes b.mu when this returns and creates its volume again.
 func (b *Builder) ClearCache(ctx context.Context) (removed bool, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.active > 0 {
 		return false, ErrBuildActive
 	}
+	if err := b.stopForClearLocked(ctx); err != nil {
+		return false, err
+	}
+	if removed, err = b.removeCacheVolumeLocked(ctx, b.volume()); err != nil {
+		return removed, err
+	}
+	others, lerr := b.cacheVolumes(ctx, b.volume()+"-")
+	if lerr != nil {
+		b.cfg.Log.Warn("clear cache: the volumes could not be listed", "err", agent.CleanText(lerr.Error(), 200))
+		return removed, &CacheError{Msg: "Docker could not list the volumes, so the caches of previews were not removed"}
+	}
+	for _, vol := range others {
+		did, err := b.removeCacheVolumeLocked(ctx, vol)
+		removed = removed || did
+		if err != nil {
+			return removed, err
+		}
+	}
+	return removed, nil
+}
+
+// stopForClearLocked retires the builder before a cache volume is removed.
+func (b *Builder) stopForClearLocked(ctx context.Context) error {
 	if b.idle != nil {
 		b.idle.Stop()
 		b.idle = nil
@@ -669,15 +710,20 @@ func (b *Builder) ClearCache(ctx context.Context) (removed bool, err error) {
 	case ierr == nil && info.Labels[LabelBuilder] == b.cfg.Instance:
 		if rerr := b.retire(ctx, info); rerr != nil {
 			b.cfg.Log.Warn("clear cache: " + rerr.Error())
-			return false, &CacheError{Msg: "the BuildKit container could not be stopped or removed, so the cache was not touched"}
+			return &CacheError{Msg: "the BuildKit container could not be stopped or removed, so the cache was not touched"}
 		}
 	case ierr == nil:
 		// A container with that name that is not ServerDock's builder: left alone.
 	case !errors.Is(ierr, dockerapi.ErrNotFound):
 		b.cfg.Log.Warn("clear cache: the BuildKit container could not be inspected", "err", agent.CleanText(ierr.Error(), 200))
-		return false, &CacheError{Msg: "Docker could not be asked about the BuildKit container, so the cache was not touched"}
+		return &CacheError{Msg: "Docker could not be asked about the BuildKit container, so the cache was not touched"}
 	}
-	vol := b.volume()
+	return nil
+}
+
+// removeCacheVolumeLocked removes one cache volume that carries our label.
+func (b *Builder) removeCacheVolumeLocked(ctx context.Context, vol string) (bool, error) {
+	d := b.cfg.Docker
 	vi, verr := d.VolumeInspect(ctx, vol)
 	switch {
 	case errors.Is(verr, dockerapi.ErrNotFound):

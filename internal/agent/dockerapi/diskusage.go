@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -176,7 +177,8 @@ func decodeDiskUsage(r io.Reader, instance, cacheVolume, cacheLabel string) (Dis
 				}
 				agg := &out.OtherVolumes
 				switch {
-				case e.Name == cacheVolume && e.Labels[cacheLabel] == instance:
+				// The caches of previews are named after production's.
+				case (e.Name == cacheVolume || strings.HasPrefix(e.Name, cacheVolume+"-")) && e.Labels[cacheLabel] == instance:
 					agg = &out.BuildCacheVolume
 				case e.Labels["serverdock.instance"] == instance:
 					agg = &out.OurVolumes

@@ -24,13 +24,23 @@ import (
 // serveRepo serves a repository holding files on addr's host and returns its URL.
 func serveRepo(t *testing.T, host string, files map[string][]byte) string {
 	t.Helper()
+	var err error
 	root := t.TempDir()
 	work := filepath.Join(root, "work")
 	if err := os.Mkdir(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for name, body := range files {
-		if err := os.WriteFile(filepath.Join(work, name), body, 0o755); err != nil {
+		file := filepath.Join(work, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if to, ok := strings.CutPrefix(string(body), "-> "); ok {
+			err = os.Symlink(to, file)
+		} else {
+			err = os.WriteFile(file, body, 0o755)
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 	}

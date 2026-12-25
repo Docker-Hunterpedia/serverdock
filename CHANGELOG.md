@@ -27,6 +27,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ### Changed
 - **A built image is loaded only while the disk has room.** The load is stopped when less than 5 % of the disk or 1 GB, whichever is more, would be left, when the image is larger than 10 GB, when loading takes more than 60 minutes, or when the image stands still for 60 seconds. On a large disk that is more than 95 % full, builds that loaded before are now refused.
+- **A build is the first thing the server ends when it runs out of memory.** The builder has the highest out-of-memory score, so the kernel takes the build before an app. A build stopped that way says so, and names a builder server and GitHub Actions for builds too big for the server. The builder container is created anew once.
 - **`serverdock state restore` signs everyone out,** revokes every API token, cancels queued jobs, deletes open invitations and clears unused server enrolment tokens. It then lists who can sign in and which servers are enrolled. Passwords, two-factor setups, recovery codes and stored secrets are those of the backup's date: make later changes again. People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts.
 
 ### Volume backups and databases (plan 0042)
