@@ -52,6 +52,10 @@ type PortLister interface {
 
 // ServiceDeps are what the service actions need.
 type ServiceDeps struct {
+	// TemplateResets says which variables a copy of a template's project starts over with,
+	// by service (plan 0044): what a claim of the first account had written. May be nil.
+	TemplateResets func(template string) map[string]map[string]string
+
 	DB     *store.Store
 	Routes *Routes
 	// Boot opens Routes' boot gate when it is still closed (network_ensure, then

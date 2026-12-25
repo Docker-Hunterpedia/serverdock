@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io/fs"
 	"slices"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -266,4 +267,22 @@ func (d Deps) reopens(ctx context.Context, ref, project, service string, to int)
 		}
 	}
 	return nil
+}
+
+// Resets says which variables of a template's project a copy starts over with.
+func Resets(files fs.FS) func(template string) map[string]map[string]string {
+	return func(template string) map[string]map[string]string {
+		t, err := Deps{Files: files}.find(template)
+		if err != nil {
+			return nil
+		}
+		out := map[string]map[string]string{}
+		for _, e := range t.FirstAccount.Then {
+			if out[e.Service] == nil {
+				out[e.Service] = map[string]string{}
+			}
+			out[e.Service][e.Variable] = effectValues[e.Effect].before
+		}
+		return out
+	}
 }

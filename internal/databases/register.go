@@ -54,11 +54,32 @@ func RegisterRegistration(r *actions.Registry, d Deps) {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
+	// What databases.register refuses cannot be added afterwards either.
+	r.SetGuard(d.keepRunOptions)
 	actions.Register(r, actions.Def[RegisterIn, RegisterOut]{
 		Name: "databases.register", Summary: "Record a service that already runs Postgres, MySQL or Redis as a database, so that it gets backups, restore tests and upgrades. It needs an official image with a version tag, one named volume at the image's data folder, its password variable and no open port, extra copy or own entrypoint. Nothing of the service changes. Needs fresh two-factor confirmation; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in RegisterIn) string { return in.Service },
 		Execute: d.register,
 	})
+}
+
+// keepRunOptions refuses an entrypoint, user or working directory for a database: its
+// backups and upgrades could not judge what runs.
+func (d Deps) keepRunOptions(ctx context.Context, name string, in any) error {
+	set, ok := in.(deploy.SetRunOptionsIn)
+	if !ok || name != "services.set_run_options" || len(set.Run.Entrypoint) == 0 && set.Run.User == "" && set.Run.WorkingDir == "" {
+		return nil
+	}
+	project, service, _ := strings.Cut(set.Service, "/")
+	var database bool
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM databases x JOIN services s ON s.id = x.service_id JOIN projects p ON p.id = s.project_id
+		WHERE p.name = ? AND s.name = ?)`, project, service).Scan(&database); err != nil {
+		return err
+	}
+	if database {
+		return refuse("%s is a database: it keeps the image's own entrypoint, user and working directory", set.Service)
+	}
+	return nil
 }
 
 // engineOf is the engine and major version an image of an official repository says it is.

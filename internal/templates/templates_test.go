@@ -863,7 +863,9 @@ func TestRegisterJudgesWhatIsThere(t *testing.T) {
 		return g
 	}
 	t.Run("as it is", func(t *testing.T) {
-		make(t).must("databases.register", m{"service": db})
+		g := make(t)
+		g.must("databases.register", m{"service": db})
+		g.refused("services.set_run_options", m{"service": db, "run": m{"user": "0"}}, "is a database")
 	})
 	for name, c := range map[string]struct{ sql, want string }{
 		"an open port": {`INSERT INTO port_forwards(service_id, proto, public_port, container_port, mode, public, created_at, updated_at) SELECT id, 'tcp', 15432, 5432, 'plain', 1, 1, 1 FROM services`, "open port"},
@@ -1049,5 +1051,15 @@ func TestAHealthyDeployChangesThePassword(t *testing.T) {
 	}
 	if got := g.account("stats"); got != "unclaimed" {
 		t.Errorf("after a restore: %s", got)
+	}
+}
+
+func TestResetsOfACopy(t *testing.T) {
+	resets := Resets(folders(t))
+	if got := resets("vaultwarden")["vaultwarden"]["SIGNUPS_ALLOWED"]; got != "true" {
+		t.Errorf("%q", got)
+	}
+	if got := resets("wordpress"); len(got) != 0 {
+		t.Errorf("%v", got)
 	}
 }
