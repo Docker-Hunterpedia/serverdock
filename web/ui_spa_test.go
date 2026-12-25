@@ -5,13 +5,16 @@ package web
 import (
 	"bytes"
 	"compress/gzip"
+	"io"
 	"io/fs"
+	"regexp"
 	"strings"
 	"testing"
 )
 
-// The -tags spa build embeds the real app, with its pre-compressed twins, inside the
-// 250 KB gzip JavaScript budget.
+// The -tags spa build embeds the real app, and each script and style only compressed: both
+// forms would make the program half a megabyte larger. The sizes are held by
+// web/scripts/size-check.mjs, before the plain files are removed.
 func TestSPABuildEmbedsTheApp(t *testing.T) {
 	if UI != "spa" {
 		t.Fatalf("UI = %q", UI)
@@ -20,28 +23,36 @@ func TestSPABuildEmbedsTheApp(t *testing.T) {
 	if err != nil || !strings.Contains(string(idx), "/_app/immutable/") {
 		t.Fatalf("index.html is not the SvelteKit app: %v", err)
 	}
-	total, files := 0, 0
-	err = fs.WalkDir(FS(), "_app/immutable", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".js") {
+	files := 0
+	err = fs.WalkDir(FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
 			return err
 		}
-		plain, _ := fs.ReadFile(FS(), p)
-		var b bytes.Buffer
-		w, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
-		w.Write(plain)
-		w.Close()
-		total += b.Len()
-		files++
-		if _, err := fs.Stat(FS(), p+".gz"); err != nil {
-			t.Errorf("%s has no pre-compressed twin", p)
+		if strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css") {
+			t.Errorf("%s is embedded uncompressed", p)
 		}
-		return nil
+		if !strings.HasSuffix(p, ".gz") {
+			return nil
+		}
+		files++
+		packed, err := fs.ReadFile(FS(), p)
+		if err != nil {
+			return err
+		}
+		zr, err := gzip.NewReader(bytes.NewReader(packed))
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(io.Discard, zr)
+		return err
 	})
-	if err != nil || files == 0 {
-		t.Fatalf("no JavaScript embedded: %v", err)
+	if err != nil || files < 50 {
+		t.Fatalf("%d compressed files: %v", files, err)
 	}
-	if total > 250*1000 {
-		t.Errorf("%d files, %d bytes of gzip JavaScript: over the 250 KB budget", files, total)
+	// What index.html loads first is there.
+	for _, m := range regexp.MustCompile(`"/(_app/immutable/[^"]+\.(?:js|css))"`).FindAllStringSubmatch(string(idx), -1) {
+		if _, err := fs.Stat(FS(), m[1]+".gz"); err != nil {
+			t.Error(err)
+		}
 	}
-	t.Logf("%d JavaScript files, %d bytes gzip", files, total)
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"runtime/pprof"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
@@ -142,11 +143,17 @@ type Server struct {
 	verifyLimiter *limits.Keyed
 	// liveSlots bounds the live log streams open at once (MaxLiveStreams).
 	liveSlots chan struct{}
+	// bodyTime is how long a request body may take (a test shortens it).
+	bodyTime time.Duration
+	// openBodies and largeDeliveries bound what clients without a credential occupy (body.go).
+	openBodies, largeDeliveries *places
+	deliveryLogged              atomic.Int64 // when a lost delivery was last logged
 }
 
 // New builds the route table and the servers' muxes from it.
 func New(cfg Config) *Server {
-	s := &Server{cfg: cfg, hosts: map[string]bool{}, log: cfg.Log, badTokens: cfg.BadTokens, liveSlots: make(chan struct{}, MaxLiveStreams)}
+	s := &Server{cfg: cfg, hosts: map[string]bool{}, log: cfg.Log, badTokens: cfg.BadTokens, liveSlots: make(chan struct{}, MaxLiveStreams), bodyTime: bodyTime,
+		openBodies: newPlaces(openBodies, openBodiesPerClient), largeDeliveries: newPlaces(largeDeliveries, largeDeliveriesPerClient)}
 	if s.badTokens == nil {
 		s.badTokens = limits.NewKeyed(5, 10, 0, nil)
 	}

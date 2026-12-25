@@ -216,7 +216,8 @@ func TestAnUploadIsNotCutAtTheServersBodyCap(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	served := make(chan error, 1)
-	go func() { served <- Serve(ctx, ln, h, time.Second) }()
+	// Go keeps a refused request's connection for half a second, and looks at it twice a second.
+	go func() { served <- Serve(ctx, ln, h, 10*time.Second) }()
 	defer func() {
 		stop()
 		if err := <-served; err != nil {

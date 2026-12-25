@@ -33,7 +33,6 @@ func spaFS(t *testing.T) fstest.MapFS {
 	css := strings.Repeat("body{margin:0}\n", 50)
 	return fstest.MapFS{
 		"index.html":                           {Data: []byte(`<!doctype html><html><body><script>start()</script></body></html>`)},
-		"_app/immutable/entry/app.abc.js":      {Data: []byte(js)},
 		"_app/immutable/entry/app.abc.js.gz":   {Data: gz(t, js)},
 		"_app/immutable/assets/app.abc.css":    {Data: []byte(css)},
 		"_app/immutable/assets/app.abc.css.gz": {Data: gz(t, css)},
@@ -57,7 +56,7 @@ func serve(t *testing.T, h http.Handler, path string, hdr map[string]string) *ht
 func TestSPAServesPreCompressedAssets(t *testing.T) {
 	fsys := spaFS(t)
 	h := New(Config{SPA: fsys}).Handler()
-	js := string(fsys["_app/immutable/entry/app.abc.js"].Data)
+	js := strings.Repeat("console.log('app');\n", 50) // the program carries only its .gz
 
 	// A client that accepts gzip gets the .gz as it is, with the right type and Vary.
 	rec := serve(t, h, "/_app/immutable/entry/app.abc.js", map[string]string{"Accept-Encoding": "gzip, deflate, br"})
@@ -74,12 +73,15 @@ func TestSPAServesPreCompressedAssets(t *testing.T) {
 	if got, _ := io.ReadAll(zr); string(got) != js {
 		t.Error("the gzip body does not decompress to the asset")
 	}
-	// Without gzip: the plain file, still Vary (a cache must not mix them up).
+	// Without gzip: the plain text, still Vary (a cache must not mix them up).
 	for name, ae := range map[string]string{"none": "", "identity": "identity", "q=0": "gzip;q=0", "br only": "br"} {
 		rec := serve(t, h, "/_app/immutable/entry/app.abc.js", map[string]string{"Accept-Encoding": ae})
 		if rec.Code != 200 || rec.Header().Get("Content-Encoding") != "" || rec.Body.String() != js || rec.Header().Get("Vary") != "Accept-Encoding" {
 			t.Errorf("%s: %d enc=%q vary=%q", name, rec.Code, rec.Header().Get("Content-Encoding"), rec.Header().Get("Vary"))
 		}
+	}
+	if ct := serve(t, h, "/_app/immutable/entry/app.abc.js", nil).Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Errorf("unpacked: content type %q", ct)
 	}
 	// CSS likewise; a file without a .gz is served plain even to gzip clients, without Vary.
 	if rec := serve(t, h, "/_app/immutable/assets/app.abc.css", map[string]string{"Accept-Encoding": "gzip"}); rec.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(rec.Header().Get("Content-Type"), "css") {
