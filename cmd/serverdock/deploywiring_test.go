@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -285,7 +286,18 @@ func TestLocalAgentServesTheStep3OpsAndARemoteAgentRefusesThem(t *testing.T) {
 		}
 		// An enrolled session passes an enrolled-scope op to the agent, and a remote agent
 		// process serves none of the local-only ones: "unknown op" from the agent is a refusal too.
-		_, err := remote.Call(context.Background(), sp.Name, struct{}{}, nil)
+		var err error
+		switch { // the streaming ops have calls of their own (the volume streams of plan 0042 B7 are enrolled ops)
+		case sp.EnrolledOK && sp.Data:
+			err = remote.CallData(context.Background(), sp.Name, struct{}{}, func(_ *bufio.Reader, result func() (json.RawMessage, error)) error {
+				_, err := result()
+				return err
+			})
+		case sp.EnrolledOK && sp.Input:
+			_, err = remote.CallInput(context.Background(), sp.Name, struct{}{}, func(io.Writer) error { return nil })
+		default:
+			_, err = remote.Call(context.Background(), sp.Name, struct{}{}, nil)
+		}
 		var oe *agent.OpError
 		if !errors.Is(err, hub.ErrLocalOnly) && !errors.Is(err, hub.ErrUnknownOp) && !(errors.As(err, &oe) && oe.Code == agent.CodeInvalid) {
 			t.Errorf("remote %s: %v, want it refused", sp.Name, err)
