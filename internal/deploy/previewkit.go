@@ -137,6 +137,9 @@ func (k *PreviewKit) Confine(ctx context.Context, tx *sql.Tx, service, base int6
 			return err
 		}
 	}
+	if base == 0 { // one the Compose file adds: it has the guard it was made with
+		return nil
+	}
 	// Every column but the key, so that a setting added later is copied too.
 	for _, table := range []struct{ name, key string }{{"app_guard", "service_id"}, {"guard_rules", "id"}} {
 		rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info(?) WHERE name NOT IN ('service_id', ?) ORDER BY cid`, table.name, table.key)
@@ -168,7 +171,8 @@ func (k *PreviewKit) Confine(ctx context.Context, tx *sql.Tx, service, base int6
 }
 
 // Deploy is the deploy of a preview's service with its settings now. With from, the service
-// runs the image that from runs now (by id and digest), and that becomes its image.
+// runs the image that from runs now (by id and digest), and that becomes its image; with 0
+// it runs its own.
 func (k *PreviewKit) Deploy(ctx context.Context, tx *sql.Tx, service, from int64) (jobs.NewDeploy, error) {
 	var none jobs.NewDeploy
 	if !k.Ready() {
@@ -177,6 +181,13 @@ func (k *PreviewKit) Deploy(ctx context.Context, tx *sql.Tx, service, from int64
 	r, err := scanService(tx.QueryRowContext(ctx, `SELECT `+serviceCols+serviceFrom+` WHERE s.id = ?`, service))
 	if err != nil {
 		return none, err
+	}
+	f, err := loadFrozen(ctx, tx, service)
+	if err != nil {
+		return none, err
+	}
+	if from == 0 { // an image the preview's Compose file names
+		return k.newDeploy(service, r.name, k.d.snapshotOf(r, r.imageRef, f))
 	}
 	var raw string
 	var imageID, digest sql.NullString
@@ -191,10 +202,6 @@ func (k *PreviewKit) Deploy(ctx context.Context, tx *sql.Tx, service, from int64
 	if err != nil {
 		return none, err
 	}
-	f, err := loadFrozen(ctx, tx, service)
-	if err != nil {
-		return none, err
-	}
 	snap := k.d.snapshotOf(r, live.ImageRef, f)
 	snap.ImageID, snap.RepoDigest = live.ImageID, live.RepoDigest
 	if live.ConfigFileID != 0 {
@@ -202,15 +209,23 @@ func (k *PreviewKit) Deploy(ctx context.Context, tx *sql.Tx, service, from int64
 			return none, err
 		}
 	}
-	if err := snap.Validate(); err != nil {
-		return none, actions.Conflict("%s: %v", r.name, err)
-	}
-	out, err := snap.Marshal()
+	n, err := k.newDeploy(service, r.name, snap)
 	if err != nil {
 		return none, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ?`, live.ImageRef, k.d.stamp(), service); err != nil {
 		return none, err
+	}
+	return n, nil
+}
+
+func (k *PreviewKit) newDeploy(service int64, name string, snap Snapshot) (jobs.NewDeploy, error) {
+	if err := snap.Validate(); err != nil {
+		return jobs.NewDeploy{}, actions.Conflict("%s: %v", name, err)
+	}
+	out, err := snap.Marshal()
+	if err != nil {
+		return jobs.NewDeploy{}, err
 	}
 	return jobs.NewDeploy{ServiceID: service, Kind: "deploy", Snapshot: out, Settings: snap.Settings(),
 		InTx: func(ctx context.Context, tx *sql.Tx) error { return k.d.queueCheck(ctx, tx, service, snap) }}, nil
