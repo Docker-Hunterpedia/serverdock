@@ -2,11 +2,11 @@
 
 Beside plan 0045. **Systems approved the design with edits (D1 to D8, all in it now); security's verdict is separate. No C2 code is written.** "Condition N" means the table under 45-C in the plan.
 
-Run again (real Docker, root, the pinned BuildKit image, about 3 GB of disk):
+Run again (real Docker, root, git, the pinned BuildKit image, about 3 GB of disk; `web/build` built, for the full agent):
 
-    go test -tags c1proof -count=1 -v -timeout 40m ./internal/c1proof
+    go test -tags c1proof -count=1 -v -timeout 60m ./internal/c1proof
 
-`internal/c1proof` builds the agents as shipped and once more with prototype handlers (`testdata/proto.go.txt`, added with `go build -overlay`, so no product file changes), and enrolls them with a hub in the test. The prototype has the shape of `build_run` and `image_in`, not their checks. `SD_C1_MB` sets the image size (default 500).
+The figures below are C1's, measured with prototype handlers that had the shape of `build_run` and `image_in`, not their checks. `internal/c1proof` has since been rewritten on the real operations: the builder is on, fetches from a git server of the test's own and sends through the panel's relay. It holds the six measurements of C2's footprint review, and one with builder and target on the same slim agent. `SD_C1_MB` sets the image size (default 500); the other settings are in the package's comment. Its figures replace the ones in `docs/architecture.md` once they are measured.
 
 ## What was found
 

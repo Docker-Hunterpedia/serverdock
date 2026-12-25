@@ -1,18 +1,30 @@
 //go:build c1proof && linux
 
-// Package c1proof is the proof of plan 0045 step C1, run by hand:
+// Package c1proof measures the memory of plan 0045's build transfer, run by hand:
 //
-//	SD_TEST_APP_IMAGE=... go test -tags c1proof -v -timeout 40m ./internal/c1proof
+//	go test -tags c1proof -count=1 -v -timeout 60m ./internal/c1proof
 //
-// It needs a real Docker, root, the pinned BuildKit image and about 3 GB of free disk. It builds
-// the slim and the full agent twice (as shipped, and with the prototype handlers of
-// testdata/proto.go.txt laid over internal/agentops), enrolls them with a hub in this process,
-// sends a built image from one agent to another and reads their memory.
+// It needs a real Docker, root, git, the pinned BuildKit image and about 2 GB of free disk
+// beyond the image size. It builds the slim and the full agent with the release's flags,
+// enrolls them with a hub in this process, and drives the real build_run and image_in. The
+// first six tests are the six measurements of the C2 footprint review, the seventh came with
+// C3's; each runs alone with -run.
+//
+// Settings, all optional:
+//
+//	SD_C1_MB        image size in MB (500)
+//	SD_C1_SOCKET    the Docker socket of the receiving agent, to measure the other image store
+//	SD_C1_SETTLE_S  how long an agent rests before an idle reading (90)
+//	SD_C1_AFTER_S   how long after a transfer it is read again (180)
+//
+// Differences from a release, the only ones: every agent keeps a margin of 1 GB on its disk
+// instead of 5 % (up to 5 GB), so that a well filled development disk can be used, and the
+// agent that builds has the tag testhooks, so that it fetches from the test's git server.
+// Nothing sets the units' MemoryHigh (48M slim, 128M full): compare the peaks with it.
 package c1proof
 
 import (
 	"archive/tar"
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -25,23 +37,29 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/cgi"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
+
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
-
-const ref = "serverdock.invalid/s45:b1"
 
 func run(t *testing.T, dir string, env []string, name string, args ...string) string {
 	t.Helper()
@@ -54,101 +72,54 @@ func run(t *testing.T, dir string, env []string, name string, args ...string) st
 	return string(b)
 }
 
-type binaries struct{ slim, slimProto, full, fullProto, filler string }
-
-// overlay lays the prototype over internal/agentops and adds its one call to Handlers.
-func overlay(t *testing.T, root, dir string) string {
-	t.Helper()
-	handlers := filepath.Join(root, "internal/agentops/handlers.go")
-	src, err := os.ReadFile(handlers)
-	if err != nil {
-		t.Fatal(err)
+func number(name string, otherwise int) int {
+	if n, err := strconv.Atoi(os.Getenv(name)); err == nil && n > 0 {
+		return n
 	}
-	const at = "\tif d.Remote {\n\t\tfor op, fn := range table {"
-	if bytes.Count(src, []byte(at)) != 1 {
-		t.Fatal("handlers.go changed: the proof does not know where to add its handlers")
-	}
-	patched := filepath.Join(dir, "handlers.go")
-	if err := os.WriteFile(patched, bytes.Replace(src, []byte(at), []byte("\th.c1proof(table)\n"+at), 1), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	proto, err := filepath.Abs("testdata/proto.go.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The real image_in keeps 5 % of the disk free. A developer's large, well filled disk
-	// is not what is measured: the prototype binaries keep 1 GB.
-	diskfree := filepath.Join(root, "internal/build/diskfree_unix.go")
-	src, err = os.ReadFile(diskfree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	small := filepath.Join(dir, "diskfree_unix.go")
-	const total = "uint64(st.Blocks) * uint64(st.Bsize)"
-	if bytes.Count(src, []byte(total)) != 1 {
-		t.Fatal("diskfree_unix.go changed")
-	}
-	if err := os.WriteFile(small, bytes.Replace(src, []byte(total), []byte("uint64(st.Blocks) * 0"), 1), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := json.Marshal(map[string]map[string]string{"Replace": {handlers: patched, diskfree: small,
-		filepath.Join(root, "internal/agentops/zz_c1proof.go"): proto}})
-	out := filepath.Join(dir, "overlay.json")
-	if err := os.WriteFile(out, b, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return out
+	return otherwise
 }
 
-func buildBinaries(t *testing.T, dir string) binaries {
+// build builds one program as release.yml does, with the small margin laid over it. The full
+// binary needs web/build to hold the built interface.
+func goBuild(t *testing.T, dir, name, pkg string, tags ...string) string {
 	t.Helper()
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ov := overlay(t, root, dir)
-	out := binaries{slim: filepath.Join(dir, "slim"), slimProto: filepath.Join(dir, "slim-proto"),
-		full: filepath.Join(dir, "full"), fullProto: filepath.Join(dir, "full-proto"), filler: filepath.Join(dir, "filler")}
-	// As the release builds them (release.yml): tags for the full binary, none for the slim one.
-	gobuild := func(bin, pkg string, extra ...string) {
-		run(t, root, []string{"CGO_ENABLED=0"}, "go", append(append([]string{"build", "-trimpath", "-ldflags=-s -w", "-o", bin}, extra...), pkg)...)
-	}
-	const tags = "-tags=spa,nobadger,nomysql,nopgx"
-	gobuild(out.slim, "./cmd/serverdock-agent")
-	gobuild(out.slimProto, "./cmd/serverdock-agent", "-overlay", ov)
-	gobuild(out.full, "./cmd/serverdock", tags)
-	gobuild(out.fullProto, "./cmd/serverdock", tags, "-overlay", ov)
-
-	// The builder's RUN step: a static program that writes that many MB of random bytes.
-	main := filepath.Join(dir, "filler.go")
-	if err := os.WriteFile(main, []byte(`package main
-
-import ("crypto/rand"; "io"; "os"; "strconv")
-
-func main() {
-	mb, _ := strconv.Atoi(os.Args[1])
-	f, err := os.Create("/blob")
-	if err != nil { panic(err) }
-	if _, err := io.CopyN(f, rand.Reader, int64(mb)<<20); err != nil { panic(err) }
-	if err := f.Close(); err != nil { panic(err) }
-}
-`), 0o600); err != nil {
+	diskfree := filepath.Join(root, "internal/build/diskfree_unix.go")
+	src, err := os.ReadFile(diskfree)
+	if err != nil {
 		t.Fatal(err)
 	}
-	run(t, dir, []string{"CGO_ENABLED=0"}, "go", "build", "-o", out.filler, main)
-	for _, b := range []string{out.slim, out.slimProto, out.full, out.fullProto} {
-		st, err := os.Stat(b)
-		if err != nil {
-			t.Fatal(err)
-		}
-		z := exec.Command("sh", "-c", `gzip -9 -c "$1" | wc -c`, "sh", b)
-		n, err := z.Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Logf("binary %-10s %d bytes, gzip %s", filepath.Base(b), st.Size(), strings.TrimSpace(string(n)))
+	const total = "uint64(st.Blocks) * uint64(st.Bsize)"
+	if bytes.Count(src, []byte(total)) != 1 {
+		t.Fatal("diskfree_unix.go changed: the proof does not know where to lower the margin")
 	}
-	return out
+	small := filepath.Join(dir, "diskfree_unix.go")
+	if err := os.WriteFile(small, bytes.Replace(src, []byte(total), []byte("uint64(st.Blocks) * 0 + 1"), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	overlay := filepath.Join(dir, "overlay.json")
+	raw, _ := json.Marshal(map[string]map[string]string{"Replace": {diskfree: small}})
+	if err := os.WriteFile(overlay, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, name)
+	args := []string{"build", "-trimpath", "-ldflags=-s -w", "-overlay", overlay, "-o", bin}
+	if len(tags) > 0 {
+		args = append(args, "-tags="+strings.Join(tags, ","))
+	}
+	run(t, root, []string{"CGO_ENABLED=0"}, "go", append(args, pkg)...)
+	return bin
+}
+
+func slimBinary(t *testing.T, dir string, tags ...string) string {
+	return goBuild(t, dir, "slim"+strings.Join(tags, ""), "./cmd/serverdock-agent", tags...)
+}
+
+func fullBinary(t *testing.T, dir string) string {
+	return goBuild(t, dir, "full", "./cmd/serverdock", "spa", "nobadger", "nomysql", "nopgx")
 }
 
 type panel struct {
@@ -202,8 +173,15 @@ func freePort(t *testing.T) string {
 	return l.Addr().String()
 }
 
+// options of one agent: its Docker, extra environment, and a list of built names it starts with.
+type options struct {
+	socket string
+	env    []string
+	listed int
+}
+
 // start enrolls and runs one agent. A full binary runs as `serverdock agent --proxy`.
-func (p *panel) start(t *testing.T, name, bin string, full bool) *proc {
+func (p *panel) start(t *testing.T, name, bin string, full bool, o options) *proc {
 	t.Helper()
 	data := t.TempDir()
 	added, err := p.reg.Add(context.Background(), name, 0, false)
@@ -219,7 +197,13 @@ func (p *panel) start(t *testing.T, name, bin string, full bool) *proc {
 		sub = []string{"agent"}
 	}
 	run(t, data, nil, bin, append(sub, "enroll", "--data", data, "--server", p.url, "--ca-fingerprint", p.fp, "--enroll-token-file", tok)...)
+	if o.listed > 0 {
+		writeBuiltList(t, data, o.listed)
+	}
 	args := append(sub, "--data", data, "--server", p.url, "--ca-fingerprint", p.fp)
+	if o.socket != "" {
+		args = append(args, "--docker-socket", o.socket)
+	}
 	if full {
 		args = append(args, "--proxy", "--http-listen", freePort(t), "--https-listen", freePort(t))
 	}
@@ -229,7 +213,7 @@ func (p *panel) start(t *testing.T, name, bin string, full bool) *proc {
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.Env = append(os.Environ(), "GODEBUG=disablethp=1") // as the systemd unit sets it
+	cmd.Env = append(append(os.Environ(), "GODEBUG=disablethp=1"), o.env...) // GODEBUG as the systemd unit sets it
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -336,249 +320,465 @@ func (s *slow) Write(p []byte) (int, error) {
 	return n, err
 }
 
-type inResult struct {
-	ID     string `json:"id"`
-	Bytes  int64  `json:"-"` // of the archive, and until the answer: counted here
-	SendMS int64  `json:"-"`
+// writeBuiltList gives an agent a list of n built names, as after many deploys.
+func writeBuiltList(t *testing.T, data string, n int) {
+	t.Helper()
+	var list []map[string]any
+	for i := range n {
+		sum := sha256.Sum256([]byte(strconv.Itoa(i)))
+		list = append(list, map[string]any{"ref": fmt.Sprintf("serverdock.invalid/s%d:b%d", i+1000, i+1), "id": "sha256:" + hex.EncodeToString(sum[:])})
+	}
+	raw, _ := json.Marshal(list)
+	if err := os.WriteFile(filepath.Join(data, "built.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
-func transfer(t *testing.T, builder, target *hub.Session, filler string, mb int, rate float64) (inResult, error) {
+func imageRef(n int) string { return fmt.Sprintf("serverdock.invalid/s45:b%d", n) }
+
+// docker runs the docker CLI against the receiving daemon.
+func docker(socket string, args ...string) ([]byte, error) {
+	if socket != "" {
+		args = append([]string{"-H", "unix://" + socket}, args...)
+	}
+	return exec.Command("docker", args...).CombinedOutput()
+}
+
+func dropImage(t *testing.T, socket, ref string) {
+	t.Helper()
+	t.Cleanup(func() { _, _ = docker(socket, "image", "rm", ref) })
+	_, _ = docker(socket, "image", "rm", ref)
+}
+
+func logStore(t *testing.T, socket string) {
+	t.Helper()
+	b, err := docker(socket, "info", "-f", "{{.ServerVersion}} {{.Driver}} {{.DriverStatus}}")
+	if err != nil {
+		t.Fatalf("docker info: %v: %s", err, b)
+	}
+	t.Logf("receiving daemon: %s", strings.TrimSpace(string(b)))
+}
+
+type blob struct {
+	name, digest, raw string // file in the scratch folder, its digest, the unpacked digest
+	size              int64
+}
+
+// putBlob writes one blob of an archive into dir, compressed as asked.
+func putBlob(t *testing.T, dir, compression string, write func(io.Writer) error) blob {
+	t.Helper()
+	f, err := os.CreateTemp(dir, "blob-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	packed, plain := sha256.New(), sha256.New()
+	var out io.Writer = io.MultiWriter(f, packed)
+	var z *zstd.Encoder
+	if compression == "zstd" {
+		if z, err = zstd.NewWriter(out, zstd.WithWindowSize(8<<20), zstd.WithEncoderConcurrency(1)); err != nil {
+			t.Fatal(err)
+		}
+		out = z
+	}
+	if err := write(io.MultiWriter(out, plain)); err != nil {
+		t.Fatal(err)
+	}
+	if z != nil {
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return blob{name: f.Name(), digest: hex.EncodeToString(packed.Sum(nil)), raw: hex.EncodeToString(plain.Sum(nil)), size: st.Size()}
+}
+
+// layer is a tar of one file of n bytes that do not compress to nothing: half are random.
+func layer(t *testing.T, dir, compression string, i int, n int64) blob {
+	return putBlob(t, dir, compression, func(w io.Writer) error {
+		tw := tar.NewWriter(w)
+		if err := tw.WriteHeader(&tar.Header{Name: "f" + strconv.Itoa(i), Mode: 0o644, Size: n, Typeflag: tar.TypeReg}); err != nil {
+			return err
+		}
+		chunk := make([]byte, 64<<10)
+		for left := n; left > 0; {
+			c := chunk[:min(int64(len(chunk)), left)]
+			_, _ = rand.Read(c[:len(c)/2])
+			if _, err := tw.Write(c); err != nil {
+				return err
+			}
+			left -= int64(len(c))
+		}
+		return tw.Close()
+	})
+}
+
+// archive writes a docker archive named ref, in BuildKit's order, to a file and returns its
+// path. pad makes the three metadata files that long; extra blobs are carried and named by
+// nothing.
+func archive(t *testing.T, dir, ref, compression string, layers []blob, pad int, extra []blob) string {
+	t.Helper()
+	media := "application/vnd.oci.image.layer.v1.tar"
+	if compression == "zstd" {
+		media += "+zstd"
+	}
+	text := func(s string) blob {
+		return putBlob(t, dir, "", func(w io.Writer) error { _, err := io.WriteString(w, s); return err })
+	}
+	var diffs, descs, names []string
+	for _, l := range layers {
+		diffs = append(diffs, `"sha256:`+l.raw+`"`)
+		descs = append(descs, fmt.Sprintf(`{"mediaType":%q,"digest":"sha256:%s","size":%d}`, media, l.digest, l.size))
+		names = append(names, `"blobs/sha256/`+l.digest+`"`)
+	}
+	config := text(`{"architecture":"` + runtime.GOARCH + `","os":"linux","config":{},"rootfs":{"type":"layers","diff_ids":[` + strings.Join(diffs, ",") + `]}}`)
+	manifest := text(fmt.Sprintf(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:%s","size":%d},"layers":[%s]}`,
+		config.digest, config.size, strings.Join(descs, ",")))
+	padded := func(s string) string { return s + strings.Repeat(" ", max(pad-len(s), 0)) }
+	meta := [][2]string{
+		{"index.json", padded(fmt.Sprintf(`{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":%d,"annotations":{"io.containerd.image.name":%q}}]}`, manifest.digest, manifest.size, ref))},
+		{"manifest.json", padded(`[{"Config":"blobs/sha256/` + config.digest + `","RepoTags":["` + ref + `"],"Layers":[` + strings.Join(names, ",") + `]}]`)},
+		{"oci-layout", padded(`{"imageLayoutVersion":"1.0.0"}`)},
+	}
+	blobs := append(append([]blob{config, manifest}, layers...), extra...)
+	slices.SortFunc(blobs, func(a, b blob) int { return strings.Compare(a.digest, b.digest) })
+	blobs = slices.CompactFunc(blobs, func(a, b blob) bool { return a.digest == b.digest })
+	f, err := os.CreateTemp(dir, "archive-*.tar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tw := tar.NewWriter(f)
+	entry := func(name string, size int64, r io.Reader) {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: size, Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.Copy(tw, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, b := range blobs {
+		in, err := os.Open(b.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry("blobs/sha256/"+b.digest, b.size, in)
+		_ = in.Close()
+	}
+	for _, m := range meta {
+		entry(m[0], int64(len(m[1])), strings.NewReader(m[1]))
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return f.Name()
+}
+
+// layered is an archive of mb MB of files in n layers.
+func layered(t *testing.T, ref, compression string, n, mb int) string {
+	t.Helper()
+	dir := t.TempDir()
+	var layers []blob
+	for i := range n {
+		layers = append(layers, layer(t, dir, compression, i, int64(mb)<<20/int64(n)))
+	}
+	return archive(t, dir, ref, compression, layers, 0, nil)
+}
+
+// send is one image_in of the archive in path, at rate bytes a second (0: as fast as it goes).
+func send(t *testing.T, target *hub.Session, ref, path string, rate float64) (string, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	var raw json.RawMessage
-	var sent slow
-	err := builder.CallData(ctx, agent.OpBuildRun, map[string]any{"ref": ref, "filler": filler, "mb": mb}, func(br *bufio.Reader, result func() (json.RawMessage, error)) error {
-		if first, err := br.Peek(1); err != nil {
-			return err
-		} else if first[0] == '{' {
-			_, err := result()
-			return err
-		}
-		fr := agentops.NewFrameReader(br)
-		head := bufio.NewReaderSize(fr, 1) // the first byte of the archive: the build has ended
-		if _, err := head.Peek(1); err != nil {
-			_, rerr := result()
-			return fmt.Errorf("no archive: %w (%v)", err, rerr)
-		}
-		var err error
-		raw, err = target.CallInput(ctx, agent.OpImageIn, map[string]any{"ref": ref}, func(w io.Writer) error {
-			fw := agentops.NewFrameWriter(w)
-			sent = slow{w: fw, rate: rate, start: time.Now()}
-			if _, err := io.CopyBuffer(&sent, struct{ io.Reader }{head}, make([]byte, agentops.MaxFrame)); err != nil {
-				_ = fw.Abort()
-				return err
-			}
-			return fw.Close()
-		})
-		if err != nil {
-			return err
-		}
-		_, err = result()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	return agentops.NewClient(target).ImageIn(ctx, ref, func(w io.Writer) error {
+		_, err := io.CopyBuffer(&slow{w: w, rate: rate, start: time.Now()}, struct{ io.Reader }{f}, make([]byte, agentops.MaxFrame))
 		return err
 	})
-	var res inResult
-	if err != nil {
-		return res, err
-	}
-	res.Bytes, res.SendMS = int64(sent.n), time.Since(sent.start).Milliseconds()
-	return res, json.Unmarshal(raw, &res)
 }
 
-// clean removes what a transfer left in Docker: the image and the builder with its cache.
-func clean(t *testing.T) {
+// measured runs work and logs what each agent's memory did during it and 30 s after.
+func measured(t *testing.T, what string, work func(), agents ...*proc) {
 	t.Helper()
-	_ = exec.Command("docker", "image", "rm", ref).Run()
-	for _, kind := range [][2]string{{"ps", "-aq"}, {"volume", "-q"}, {"network", "-q"}} {
-		args := []string{kind[0]}
-		if kind[0] != "ps" {
-			args = append(args, "ls")
-		}
-		args = append(args, kind[1], "--filter", "name=sd45c")
-		out, err := exec.Command("docker", args...).Output()
-		if err != nil {
-			t.Logf("docker %v: %v", args, err)
-			continue
-		}
-		for _, id := range strings.Fields(string(out)) {
-			rm := []string{kind[0], "rm", id}
-			if kind[0] == "ps" {
-				rm = []string{"rm", "-f", "-v", id}
-			}
-			if b, err := exec.Command("docker", rm...).CombinedOutput(); err != nil {
-				t.Logf("docker %v: %s", rm, b)
-			}
-		}
+	pids := make([]int, len(agents))
+	for i, a := range agents {
+		pids[i] = a.pid
+		resetPeak(t, a.pid)
 	}
-}
-
-func TestTransferBetweenTwoAgents(t *testing.T) {
-	mb, _ := strconv.Atoi(os.Getenv("SD_C1_MB"))
-	if mb == 0 {
-		mb = 500
+	end := watchOwn(pids...)
+	began := time.Now()
+	work()
+	own := end()
+	took := time.Since(began).Round(time.Second)
+	for i, a := range agents {
+		_, peak, _ := mem(t, a.pid)
+		t.Logf("%s (%s): %-6s peak VmRSS %.1f MiB, peak RssAnon %.1f MiB", what, took, a.name, peak, own[i])
 	}
-	dir := t.TempDir()
-	bins := buildBinaries(t, dir)
-	p := newPanel(t)
-	t.Cleanup(func() { clean(t) })
-
-	// Idle: the four agents at once, each its own process.
-	agents := []*proc{
-		p.start(t, "slim", bins.slim, false), p.start(t, "slim-proto", bins.slimProto, false),
-		p.start(t, "full", bins.full, true), p.start(t, "full-proto", bins.fullProto, true),
-	}
+	time.Sleep(30 * time.Second)
 	for _, a := range agents {
-		p.session(t, a.name)
-	}
-	settle, _ := strconv.Atoi(os.Getenv("SD_C1_SETTLE_S"))
-	if settle == 0 {
-		settle = 90
-	}
-	time.Sleep(time.Duration(settle) * time.Second)
-	for range 3 {
-		for _, a := range agents {
-			rss, peak, anon := mem(t, a.pid)
-			t.Logf("idle  %-11s VmRSS %.1f MiB (own %.1f, peak since start %.1f)", a.name, rss, anon, peak)
-		}
-		time.Sleep(10 * time.Second)
-	}
-	agents[0].stop()
-	agents[2].stop()
-	slim, full := agents[1], agents[3]
-
-	// Busy: each of the two, in each of the two roles.
-	for _, c := range []struct {
-		builder, target *proc
-		rate            float64
-	}{
-		{slim, full, 0},
-		{full, slim, 6 << 20},
-	} {
-		clean(t) // one image and one build cache at a time
-		for _, a := range []*proc{c.builder, c.target} {
-			resetPeak(t, a.pid)
-		}
-		own := watchOwn(c.builder.pid, c.target.pid)
-		start := time.Now()
-		res, err := transfer(t, p.session(t, c.builder.name), p.session(t, c.target.name), bins.filler, mb, c.rate)
-		if err != nil {
-			t.Fatalf("transfer: %v", err)
-		}
-		t.Logf("%s -> %s: %d bytes, the whole run %s, sending and loading %d ms, id %s",
-			c.builder.name, c.target.name, res.Bytes, time.Since(start).Round(time.Second), res.SendMS, res.ID)
-		peaks := own()
-		t.Logf("own memory (RssAnon) peak: builder %.1f MiB, target %.1f MiB", peaks[0], peaks[1])
-		if res.Bytes < int64(mb)<<20 {
-			t.Errorf("the archive holds %d bytes, less than the %d MB of random data", res.Bytes, mb)
-		}
-		got := strings.TrimSpace(run(t, dir, nil, "docker", "image", "inspect", "--format", "{{.Id}}", ref))
-		if got != res.ID {
-			t.Errorf("Docker has %s, the agent said %s", got, res.ID)
-		}
-		for role, a := range map[string]*proc{"builder": c.builder, "target": c.target} {
-			_, peak, _ := mem(t, a.pid)
-			t.Logf("busy  %-11s as %-7s peak VmRSS %.1f MiB", a.name, role, peak)
-		}
-		time.Sleep(30 * time.Second)
-		for _, a := range []*proc{c.builder, c.target} {
-			rss, _, _ := mem(t, a.pid)
-			t.Logf("after %-11s VmRSS %.1f MiB, 30 s later", a.name, rss)
-		}
+		rss, _, anon := mem(t, a.pid)
+		t.Logf("%s, 30 s after: %-6s VmRSS %.1f MiB (RssAnon %.1f)", what, a.name, rss, anon)
 	}
 }
 
-// TestMissingBlobIsFilledByDocker shows why C2 must find every named blob in the archive itself:
-// Docker (containerd image store) loads an image whose archive lacks a layer it already holds.
-// It only reports what this Docker does; SD_C1_DOCKER names another one ("docker exec -i x docker").
-func TestMissingBlobIsFilledByDocker(t *testing.T) {
-	docker := strings.Fields(os.Getenv("SD_C1_DOCKER"))
-	if len(docker) == 0 {
-		docker = []string{"docker"}
-	}
-	cli := func(stdin []byte, args ...string) (string, error) {
-		cmd := exec.Command(docker[0], append(docker[1:], args...)...)
-		cmd.Stdin = bytes.NewReader(stdin)
-		b, err := cmd.CombinedOutput()
-		return strings.TrimSpace(string(b)), err
-	}
-	layer := func() []byte {
-		data := make([]byte, 1<<20)
-		_, _ = rand.Read(data)
-		var b bytes.Buffer
-		tw := tar.NewWriter(&b)
-		_ = tw.WriteHeader(&tar.Header{Name: "secret", Mode: 0o600, Size: int64(len(data))})
-		_, _ = tw.Write(data)
-		_ = tw.Close()
-		return b.Bytes()
-	}
-	digest := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
-	// archive is a docker archive of one image with this layer; without leaves the blob out.
-	archive := func(name string, l []byte, without bool) []byte {
-		config := []byte(`{"architecture":"amd64","os":"linux","config":{},"rootfs":{"type":"layers","diff_ids":["sha256:` + digest(l) + `"]}}`)
-		desc := func(kind string, b []byte) string {
-			return `{"mediaType":"application/vnd.oci.image.` + kind + `","digest":"sha256:` + digest(b) + `","size":` + strconv.Itoa(len(b)) + `}`
+// idle logs the median of three readings ten seconds apart.
+func idle(t *testing.T, what string, a *proc) {
+	t.Helper()
+	var rss, anon []float64
+	for i := range 3 {
+		if i > 0 {
+			time.Sleep(10 * time.Second)
 		}
-		manifest := []byte(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":` + desc("config.v1+json", config) + `,"layers":[` + desc("layer.v1.tar", l) + `]}`)
-		index := strings.TrimSuffix(desc("manifest.v1+json", manifest), "}") + `,"annotations":{"io.containerd.image.name":"` + name + `"}}`
-		files := map[string][]byte{
-			"oci-layout":                       []byte(`{"imageLayoutVersion":"1.0.0"}`),
-			"index.json":                       []byte(`{"schemaVersion":2,"manifests":[` + index + `]}`),
-			"manifest.json":                    []byte(`[{"Config":"blobs/sha256/` + digest(config) + `","RepoTags":["` + name + `"],"Layers":["blobs/sha256/` + digest(l) + `"]}]`),
-			"blobs/sha256/" + digest(config):   config,
-			"blobs/sha256/" + digest(manifest): manifest,
-		}
-		if !without {
-			files["blobs/sha256/"+digest(l)] = l
-		}
-		var b bytes.Buffer
-		tw := tar.NewWriter(&b)
-		for n, body := range files {
-			_ = tw.WriteHeader(&tar.Header{Name: n, Mode: 0o644, Size: int64(len(body))})
-			_, _ = tw.Write(body)
-		}
-		_ = tw.Close()
-		return b.Bytes()
+		r, _, n := mem(t, a.pid)
+		rss, anon = append(rss, r), append(anon, n)
 	}
-	const victim, taker, nowhere = "serverdock.invalid/s45:b10", "serverdock.invalid/s45:b11", "serverdock.invalid/s45:b12"
-	t.Cleanup(func() { _, _ = cli(nil, "image", "rm", victim, taker, nowhere) })
-	store, _ := cli(nil, "info", "--format", "{{.ServerVersion}} {{.Driver}} {{.DriverStatus}}")
-	t.Logf("Docker: %s", store)
-	secret := layer()
-	out, err := cli(archive(victim, secret, false), "load")
+	slices.Sort(rss)
+	slices.Sort(anon)
+	t.Logf("idle %s: %-11s VmRSS %.1f MiB (RssAnon %.1f)", what, a.name, rss[1], anon[1])
+}
+
+// receive is measurements 1 and 2: one agent takes and loads an image through image_in.
+func receive(t *testing.T, name, bin string, full bool) {
+	socket := os.Getenv("SD_C1_SOCKET")
+	mb := number("SD_C1_MB", 500)
+	logStore(t, socket)
+	p := newPanel(t)
+	a := p.start(t, name, bin, full, options{socket: socket})
+	s := p.session(t, name)
+	ref := imageRef(1)
+	path := layered(t, ref, "", 4, mb)
+	dropImage(t, socket, ref)
+	time.Sleep(5 * time.Second)
+	measured(t, fmt.Sprintf("receiving and loading %d MB", mb), func() {
+		if _, err := send(t, s, ref, path, 0); err != nil {
+			t.Fatal(err)
+		}
+	}, a)
+}
+
+// 1. The slim agent receiving and loading. Run it once for each image store (SD_C1_SOCKET).
+func TestReceivingSlim(t *testing.T) { receive(t, "slim", slimBinary(t, t.TempDir()), false) }
+
+// 2. The full agent with its proxy, receiving.
+func TestReceivingFull(t *testing.T) { receive(t, "full", fullBinary(t, t.TempDir()), true) }
+
+// 3. The slim agent idle, with an empty list of built names and with a full one, and again
+// some minutes after a transfer.
+func TestIdleSlim(t *testing.T) {
+	socket := os.Getenv("SD_C1_SOCKET")
+	bin := slimBinary(t, t.TempDir())
+	p := newPanel(t)
+	empty := p.start(t, "empty-list", bin, false, options{socket: socket})
+	listed := p.start(t, "512-names", bin, false, options{socket: socket, listed: 512})
+	sessions := []*hub.Session{p.session(t, empty.name), p.session(t, listed.name)}
+	time.Sleep(time.Duration(number("SD_C1_SETTLE_S", 90)) * time.Second)
+	idle(t, "enrolled", empty)
+	idle(t, "enrolled", listed)
+	// The full list has no room for another name: only the empty one takes an image.
+	ref := imageRef(2)
+	path := layered(t, ref, "", 2, 20)
+	dropImage(t, socket, ref)
+	if _, err := send(t, sessions[0], ref, path, 0); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Duration(number("SD_C1_AFTER_S", 180)) * time.Second)
+	idle(t, "after a transfer", empty)
+}
+
+// gitServer serves files as one repository on every address of this machine, and returns
+// its URL at the gateway of Docker's default network, which the builder reaches.
+func gitServer(t *testing.T, files map[string][]byte) string {
+	t.Helper()
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	if err := os.Mkdir(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(work, name), body, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null"}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-q", "-m", "one"}, {"clone", "-q", "--bare", ".", filepath.Join(root, "repo.git")}} {
+		run(t, work, env, "git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+	}
+	backend := filepath.Join(strings.TrimSpace(run(t, root, nil, "git", "--exec-path")), "git-http-backend")
+	gw := strings.TrimSpace(run(t, root, nil, "docker", "network", "inspect", "bridge", "-f", "{{(index .IPAM.Config 0).Gateway}}"))
+	l, err := net.Listen("tcp", net.JoinHostPort(gw, "0"))
 	if err != nil {
-		t.Fatalf("the complete archive did not load: %s", out)
+		t.Fatal(err)
 	}
-	// The API's own answer, as dockerapi.ImageLoad reads it (the CLI only prints it).
-	api := func(body []byte) string {
-		if len(docker) != 1 {
-			return "(not asked)"
+	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: &cgi.Handler{Path: backend,
+		Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0=*"}}}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return "http://" + l.Addr().String() + "/repo.git"
+}
+
+// The builder's RUN step: a static program that writes that many MB of random bytes.
+func filler(t *testing.T, dir string) []byte {
+	t.Helper()
+	main := filepath.Join(dir, "filler.go")
+	if err := os.WriteFile(main, []byte(`package main
+
+import ("crypto/rand"; "io"; "os"; "strconv")
+
+func main() {
+	mb, _ := strconv.Atoi(os.Args[1])
+	f, err := os.Create("/blob" + os.Args[2])
+	if err != nil { panic(err) }
+	if _, err := io.CopyN(f, rand.Reader, int64(mb)<<20); err != nil { panic(err) }
+	if err := f.Close(); err != nil { panic(err) }
+}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "filler")
+	run(t, dir, []string{"CGO_ENABLED=0"}, "go", "build", "-o", bin, main)
+	b, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// 4. The slim agent building and sending: the real build_run with the builder on, through
+// the panel's relay to the full agent.
+func TestBuildingSlim(t *testing.T) { buildAndSend(t, false) }
+
+// 7. Builder and target are one slim agent: build_run and image_in run in it at once.
+func TestBuildingAndReceivingOnOneSlim(t *testing.T) { buildAndSend(t, true) }
+
+func buildAndSend(t *testing.T, one bool) {
+	mb := number("SD_C1_MB", 500)
+	dir := t.TempDir()
+	builderBin := slimBinary(t, dir, "testhooks")
+	nonce := make([]byte, 8)
+	_, _ = rand.Read(nonce)
+	df := "FROM scratch\nCOPY filler /filler\n"
+	for i := range 4 {
+		df += fmt.Sprintf("RUN [\"/filler\", \"%d\", \"%d-%x\"]\n", mb/4, i, nonce)
+	}
+	url := gitServer(t, map[string][]byte{"Dockerfile": []byte(df), "filler": filler(t, dir)})
+	p := newPanel(t)
+	builder := p.start(t, "slim", builderBin, false, options{env: []string{"SERVERDOCK_TESTHOOK_GIT_URL=" + url}})
+	target := builder // one agent has one Docker: SD_C1_SOCKET has no part in this case
+	socket := ""
+	if !one {
+		socket = os.Getenv("SD_C1_SOCKET")
+		target = p.start(t, "full", fullBinary(t, dir), true, options{socket: socket})
+	}
+	bs, ts := p.session(t, builder.name), p.session(t, target.name)
+	logStore(t, socket)
+	run(t, dir, nil, builderBin, "builder", "on", "--data", builder.data)
+	t.Cleanup(func() { run(t, dir, nil, builderBin, "builder", "off", "--data", builder.data) })
+	ref := imageRef(3)
+	dropImage(t, socket, ref)
+	time.Sleep(5 * time.Second)
+	agents := []*proc{builder}
+	if !one {
+		agents = append(agents, target)
+	}
+	measured(t, fmt.Sprintf("building and sending %d MB", mb), func() {
+		log := build.NewLogBuffer(nil)
+		req := build.Request{Repo: build.Repo{Host: "github.com", Path: "acme/app", URL: "https://github.com/acme/app.git"},
+			Ref: "main", Dockerfile: "Dockerfile", Tag: ref, TimeoutS: 1800}
+		// As the panel does it: deploy's sink is this, with its checks before it.
+		req.Sink = func(ctx context.Context, src io.Reader) (string, error) {
+			return agentops.NewClient(ts).ImageIn(ctx, ref, func(w io.Writer) error {
+				_, err := build.Relay(ctx, w, src, ref, runtime.GOARCH, 20<<30)
+				return err
+			})
 		}
-		cmd := exec.Command("curl", "-sS", "--unix-socket", "/var/run/docker.sock", "-H", "Content-Type: application/x-tar", "--data-binary", "@-", "http://docker/images/load?quiet=1")
-		cmd.Stdin = bytes.NewReader(body)
-		b, err := cmd.CombinedOutput()
-		return fmt.Sprintf("%v %s", err, strings.TrimSpace(string(b)))
-	}
-	present := func(name string) {
-		out, err := cli(nil, "image", "inspect", "--format", "{{.Id}} {{.Size}}", name)
-		t.Logf("that name afterwards: error %v: %s", err, out)
-	}
-	out, err = cli(archive(taker, secret, true), "load")
-	t.Logf("a missing layer that another image holds: load error %v: %s", err, out)
-	present(taker)
-	if err == nil {
-		out, err = cli(nil, "create", "--name", "sd-45c-missing", taker, "/none")
-		t.Logf("a container of that image: error %v: %s", err, out)
-		if err == nil {
-			got, cerr := cli(nil, "cp", "sd-45c-missing:/secret", "-")
-			t.Logf("the other image's file is in it: %v (%d bytes)", cerr == nil, len(got))
-			_, _ = cli(nil, "rm", "sd-45c-missing")
+		if _, err := agentops.NewClient(bs).RunBuild(context.Background(), req, log, nil); err != nil {
+			text, _ := log.Text()
+			t.Fatalf("%v\n%s", err, text)
 		}
+	}, agents...)
+}
+
+// 5. The panel with a build's archive passing through it, unpacked: into its own Docker, and
+// on to a slow agent. Several zstd layers, each unpacked by a decoder of its own. The panel
+// here is this test process, with its hub: what counts is what it grows by.
+func TestPanelUnpacking(t *testing.T) {
+	mb := number("SD_C1_MB", 500)
+	bin := slimBinary(t, t.TempDir())
+	p := newPanel(t)
+	a := p.start(t, "slim", bin, false, options{socket: os.Getenv("SD_C1_SOCKET")})
+	s := p.session(t, a.name)
+	logStore(t, os.Getenv("SD_C1_SOCKET"))
+	local, remote := imageRef(4), imageRef(5)
+	localPath, remotePath := layered(t, local, "zstd", 8, mb), layered(t, remote, "zstd", 8, mb)
+	dropImage(t, "", local)
+	dropImage(t, os.Getenv("SD_C1_SOCKET"), remote)
+	self := &proc{name: "panel", pid: os.Getpid()}
+	grown := func(what string, work func(src io.Reader) error, path string) {
+		debug.FreeOSMemory()
+		time.Sleep(2 * time.Second)
+		rss, _, anon := mem(t, self.pid)
+		t.Logf("%s, before: VmRSS %.1f MiB (RssAnon %.1f)", what, rss, anon)
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		measured(t, what, func() {
+			if err := work(f); err != nil {
+				t.Fatal(err)
+			}
+		}, self)
 	}
-	gone := archive(nowhere, layer(), true)
-	out, err = cli(gone, "load")
-	t.Logf("a missing layer that is nowhere: load error %v: %s", err, out)
-	present(nowhere)
-	_, _ = cli(nil, "image", "rm", nowhere)
-	t.Logf("the same through the API: %s", api(gone))
-	present(nowhere)
+	grown("panel, local load", func(src io.Reader) error {
+		d := dockerapi.New(dockerapi.DefaultSocket)
+		defer d.Close()
+		_, err := build.Load(context.Background(), d, src, build.LoadOptions{Ref: local, Arch: runtime.GOARCH, Unpack: build.UnpackLayer,
+			Free: func(string) (uint64, uint64, error) { return 100 << 30, 200 << 30, nil }})
+		return err
+	}, localPath)
+	grown("panel, relay to a slow server", func(src io.Reader) error {
+		ctx := context.Background()
+		_, err := agentops.NewClient(s).ImageIn(ctx, remote, func(w io.Writer) error {
+			_, err := build.Relay(ctx, &slow{w: w, rate: 8 << 20, start: time.Now()}, src, remote, runtime.GOARCH, 20<<30)
+			return err
+		})
+		return err
+	}, remotePath)
+}
+
+// 6. A hostile archive on the slim agent: 4096 entries, 4 MiB of JSON blobs and three
+// metadata files of 1 MiB, which it holds and parses. Nearly all its blobs are named by
+// nothing, which no rule refuses: what counts is the memory, not the answer.
+func TestHostileSlim(t *testing.T) {
+	socket := os.Getenv("SD_C1_SOCKET")
+	bin := slimBinary(t, t.TempDir())
+	p := newPanel(t)
+	a := p.start(t, "slim", bin, false, options{socket: socket})
+	s := p.session(t, a.name)
+	dir := t.TempDir()
+	ref := imageRef(6)
+	text := func(s string) blob {
+		return putBlob(t, dir, "", func(w io.Writer) error { _, err := io.WriteString(w, s); return err })
+	}
+	var extra []blob
+	for i := range 4 { // just under 4 MiB of JSON in all, with the image's own two
+		extra = append(extra, text(fmt.Sprintf(`{"n":%d,"x":[%s1]}`, i, strings.Repeat("1,", (1<<20-4096)/2))))
+	}
+	for i := range 4096 - 4 - 3 - 3 {
+		extra = append(extra, text("entry "+strconv.Itoa(i)))
+	}
+	path := archive(t, dir, ref, "", []blob{layer(t, dir, "", 0, 1<<20)}, 1<<20, extra)
+	dropImage(t, socket, ref)
+	time.Sleep(5 * time.Second)
+	measured(t, "hostile archive", func() {
+		_, err := send(t, s, ref, path, 0)
+		t.Logf("the agent answered: %v", err)
+	}, a)
 }
