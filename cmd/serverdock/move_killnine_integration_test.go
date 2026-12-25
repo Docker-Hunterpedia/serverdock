@@ -8,6 +8,7 @@ import (
 	"net"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -23,11 +24,11 @@ import (
 // and a new try or the way back works.
 //
 // Each case has its own hub and agents (the M10b rig). All of them use the one Docker daemon of
-// the machine; installs are told apart by their instance label. An agent's Docker "goes away" by
+// the machine, not two as the plan's test plan says; installs are told apart by their instance
+// label. So an image is never pulled to a daemon that lacks it. An agent's Docker "goes away" by
 // cutting the relay between the agent and the daemon's socket, so its containers run on.
 //
-// Not here: K1 (a move cannot build yet), K10 and arriving names (moves refuse domains yet), and
-// two daemons.
+// Not here: K10 and arriving names (moves refuse domains yet).
 
 // moveMarker is what version 1 writes into its volume.
 const (
@@ -453,13 +454,16 @@ func TestIntegrationMoveKillNine(t *testing.T) {
 			m.after(c.want)
 		})
 	}
-	// K2, the move queued behind another long job: it simply runs after the restart.
+	// K2, the move queued behind another long job (another move): it simply runs after the
+	// restart, and the one that was cut fails.
 	t.Run("K2-queued", func(t *testing.T) {
 		m := newMoveRig(t, outward)
 		m.admin.must("services.create", map[string]any{"project": "other", "name": "app", "image_ref": m.remoteImage, "container_port": 8080,
-			"health": map[string]any{"kind": "tcp", "timeout_s": 60, "passes": 1}})
+			"health": map[string]any{"kind": "tcp", "timeout_s": 60, "passes": 1}, "deploy": true})
+		m.waitSucceeded("other/app", 1, 4*time.Minute)
 		m.arm("pull:before")
-		m.admin.must("services.deploy", map[string]any{"service": "other/app"})
+		m.admin.reauth()
+		m.admin.mustConfirm("moves.move", "other/app", map[string]any{"service": "other/app", "server": outward.to})
 		m.waitPaused("pull:before", 2*time.Minute)
 		m.move()
 		var job string
@@ -469,6 +473,33 @@ func TestIntegrationMoveKillNine(t *testing.T) {
 		}
 		m.killHub()
 		m.after("switched")
+	})
+	// Between making the new volume and recording it as the move's own: the empty volume stays,
+	// and the clean-up says that it did not touch it. A new try has a volume of its own.
+	t.Run("volume-made-not-recorded", func(t *testing.T) {
+		m := newMoveRig(t, outward)
+		m.arm("move_volume:made")
+		m.move()
+		m.waitPaused("move_volume:made", 4*time.Minute)
+		volume := m.volume(outward.to, m.newSvc)
+		m.killHub()
+		if st := m.settled(); st != "failed" {
+			t.Fatalf("the move is %q, want failed", st)
+		}
+		m.waitFor("the new app deleted", 4*time.Minute, func() bool { return m.refOf(m.newSvc) == "" })
+		var result string
+		m.scan(`SELECT COALESCE(result, '') FROM jobs WHERE kind = 'service_delete' ORDER BY id DESC LIMIT 1`, nil, &result)
+		if !strings.Contains(result, volume+" not touched") {
+			t.Errorf("the clean-up does not say that it left %s: %q", volume, result)
+		}
+		if !m.hasVolume(volume) {
+			t.Errorf("the volume %s is gone", volume)
+		}
+		m.oneRuns(true)
+		m.holds(m.volume(outward.from, m.oldSvc), moveMarker, "after the failed move")
+		m.move()
+		m.settled()
+		m.isSwitched()
 	})
 	for _, c := range []struct{ name, point, want string }{
 		{"K11-way-back-before-its-commit", "commit:before", "switched"},
@@ -561,6 +592,15 @@ func TestIntegrationMoveServerGone(t *testing.T) {
 						t.Error("the row does not say that the old app was stopped")
 					}
 				}
+				if state, _, _ := m.row(); state == "failed" && step.gone == step.route.to && c.name != "docker-away" {
+					if ref := m.refOf(m.newSvc); ref != "" {
+						if got := m.admin.must("services.get", map[string]any{"service": ref}); got["move_left"] == nil {
+							t.Error("the app that the failed move left does not say so")
+						}
+					} else {
+						t.Error("the new app's rows are gone although its server cannot have removed anything")
+					}
+				}
 				c.back(m, step.gone)
 				m.waitSynced(step.gone, 3*time.Minute)
 				m.after(want)
@@ -584,7 +624,7 @@ func TestIntegrationMoveKeepsAVolumeThatWasThere(t *testing.T) {
 			volume := m.volume(m.route.to, next)
 			args := []string{"volume", "create"}
 			if labelled {
-				args = append(args, "--label", agentops.LabelInstance+"="+m.instance(m.route.to), "--label", agentops.LabelService+"="+i64s(next))
+				args = append(args, "--label", agentops.LabelManaged+"=1", "--label", agentops.LabelInstance+"="+m.instance(m.route.to), "--label", agentops.LabelService+"="+i64s(next))
 			}
 			if out, err := exec.Command("docker", append(args, volume)...).CombinedOutput(); err != nil {
 				t.Fatalf("docker volume create: %v: %s", err, out)
@@ -600,6 +640,9 @@ func TestIntegrationMoveKeepsAVolumeThatWasThere(t *testing.T) {
 			}
 			if st := m.settled(); st != "failed" {
 				t.Errorf("the move is %q, want failed", st)
+			}
+			if _, reason, _ := m.row(); !strings.Contains(reason, "already on that server") {
+				t.Errorf("the move failed for another reason: %q", reason)
 			}
 			m.waitFor("the new app deleted", 4*time.Minute, func() bool { return m.refOf(m.newSvc) == "" })
 			m.holds(volume, kept, "after the failed move")
