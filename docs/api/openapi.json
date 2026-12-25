@@ -4696,6 +4696,125 @@
       "ComposeCheckOutput": {
         "additionalProperties": false,
         "properties": {
+          "diff": {
+            "additionalProperties": false,
+            "description": "what the file changes in the applied state (absent when the file is refused); of a variable only its name",
+            "properties": {
+              "services": {
+                "description": "those that differ or could not be compared: the file's in its order, then the removed ones",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "base": {
+                      "description": "applied: what the last applied file said; settings: what the app has, as no file was applied",
+                      "type": "string"
+                    },
+                    "env_cut": {
+                      "description": "not every variable that differs is listed",
+                      "type": "boolean"
+                    },
+                    "fields": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "change": {
+                            "description": "added, removed, changed or not_compared",
+                            "type": "string"
+                          },
+                          "depends_on_variable": {
+                            "description": "it depends on a variable that is not there: new is the text as written in the file",
+                            "type": "boolean"
+                          },
+                          "field": {
+                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env",
+                            "type": "string"
+                          },
+                          "hidden": {
+                            "description": "of env: values are never shown",
+                            "type": "boolean"
+                          },
+                          "host": {
+                            "description": "a port of the server, or a mount, that production gets",
+                            "type": "boolean"
+                          },
+                          "name": {
+                            "description": "of env the variable's name as the file or the app writes it, of volume the path in the container",
+                            "type": "string"
+                          },
+                          "new": {
+                            "type": "string"
+                          },
+                          "new_cut": {
+                            "description": "new is only the start and the end of the text",
+                            "type": "boolean"
+                          },
+                          "new_hidden": {
+                            "description": "the new text looks as if it held a password and is not shown",
+                            "type": "boolean"
+                          },
+                          "old": {
+                            "type": "string"
+                          },
+                          "old_cut": {
+                            "description": "old is only the start and the end of the text",
+                            "type": "boolean"
+                          },
+                          "old_hidden": {
+                            "description": "the old text may hold a password or a stored value and is not shown",
+                            "type": "boolean"
+                          },
+                          "unshown": {
+                            "description": "old and new are shown alike: they differ in characters or in a part that is not shown",
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "field",
+                          "change"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "service": {
+                      "description": "the service's name",
+                      "type": "string"
+                    },
+                    "status": {
+                      "description": "added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "service",
+                    "status",
+                    "fields"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "truncated": {
+                "description": "there is more than is listed: variables (see env_cut) or removed services",
+                "type": "boolean"
+              },
+              "unchanged": {
+                "description": "services without a difference",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "services",
+              "unchanged"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "digest": {
             "description": "of what was seen: give it to compose.deploy",
             "type": "string"
@@ -19355,6 +19474,181 @@
           "behind_login",
           "expires_at",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "PreviewsComposeDiffInput": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "number"
+        ],
+        "type": "object"
+      },
+      "PreviewsComposeDiffOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "commit": {
+            "description": "the commit the compared file is from",
+            "type": "string"
+          },
+          "diff": {
+            "additionalProperties": false,
+            "properties": {
+              "services": {
+                "description": "those that differ or could not be compared: the file's in its order, then the removed ones",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "base": {
+                      "description": "applied: what the last applied file said; settings: what the app has, as no file was applied",
+                      "type": "string"
+                    },
+                    "env_cut": {
+                      "description": "not every variable that differs is listed",
+                      "type": "boolean"
+                    },
+                    "fields": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "change": {
+                            "description": "added, removed, changed or not_compared",
+                            "type": "string"
+                          },
+                          "depends_on_variable": {
+                            "description": "it depends on a variable that is not there: new is the text as written in the file",
+                            "type": "boolean"
+                          },
+                          "field": {
+                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env",
+                            "type": "string"
+                          },
+                          "hidden": {
+                            "description": "of env: values are never shown",
+                            "type": "boolean"
+                          },
+                          "host": {
+                            "description": "a port of the server, or a mount, that production gets",
+                            "type": "boolean"
+                          },
+                          "name": {
+                            "description": "of env the variable's name as the file or the app writes it, of volume the path in the container",
+                            "type": "string"
+                          },
+                          "new": {
+                            "type": "string"
+                          },
+                          "new_cut": {
+                            "description": "new is only the start and the end of the text",
+                            "type": "boolean"
+                          },
+                          "new_hidden": {
+                            "description": "the new text looks as if it held a password and is not shown",
+                            "type": "boolean"
+                          },
+                          "old": {
+                            "type": "string"
+                          },
+                          "old_cut": {
+                            "description": "old is only the start and the end of the text",
+                            "type": "boolean"
+                          },
+                          "old_hidden": {
+                            "description": "the old text may hold a password or a stored value and is not shown",
+                            "type": "boolean"
+                          },
+                          "unshown": {
+                            "description": "old and new are shown alike: they differ in characters or in a part that is not shown",
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "field",
+                          "change"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "service": {
+                      "description": "the service's name",
+                      "type": "string"
+                    },
+                    "status": {
+                      "description": "added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "service",
+                    "status",
+                    "fields"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "truncated": {
+                "description": "there is more than is listed: variables (see env_cut) or removed services",
+                "type": "boolean"
+              },
+              "unchanged": {
+                "description": "services without a difference",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "services",
+              "unchanged"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "when not available: no_compose_file, closed, not_approved, not_read, unreadable or refused",
+            "type": "string"
+          },
+          "refused": {
+            "description": "of a refused file: the places in it, without what stands there",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project",
+          "number",
+          "available"
         ],
         "type": "object"
       },
@@ -44566,6 +44860,125 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "diff": {
+            "additionalProperties": false,
+            "description": "what the file changes in the applied state (absent when the file is refused); of a variable only its name",
+            "properties": {
+              "services": {
+                "description": "those that differ or could not be compared: the file's in its order, then the removed ones",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "base": {
+                      "description": "applied: what the last applied file said; settings: what the app has, as no file was applied",
+                      "type": "string"
+                    },
+                    "env_cut": {
+                      "description": "not every variable that differs is listed",
+                      "type": "boolean"
+                    },
+                    "fields": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "change": {
+                            "description": "added, removed, changed or not_compared",
+                            "type": "string"
+                          },
+                          "depends_on_variable": {
+                            "description": "it depends on a variable that is not there: new is the text as written in the file",
+                            "type": "boolean"
+                          },
+                          "field": {
+                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env",
+                            "type": "string"
+                          },
+                          "hidden": {
+                            "description": "of env: values are never shown",
+                            "type": "boolean"
+                          },
+                          "host": {
+                            "description": "a port of the server, or a mount, that production gets",
+                            "type": "boolean"
+                          },
+                          "name": {
+                            "description": "of env the variable's name as the file or the app writes it, of volume the path in the container",
+                            "type": "string"
+                          },
+                          "new": {
+                            "type": "string"
+                          },
+                          "new_cut": {
+                            "description": "new is only the start and the end of the text",
+                            "type": "boolean"
+                          },
+                          "new_hidden": {
+                            "description": "the new text looks as if it held a password and is not shown",
+                            "type": "boolean"
+                          },
+                          "old": {
+                            "type": "string"
+                          },
+                          "old_cut": {
+                            "description": "old is only the start and the end of the text",
+                            "type": "boolean"
+                          },
+                          "old_hidden": {
+                            "description": "the old text may hold a password or a stored value and is not shown",
+                            "type": "boolean"
+                          },
+                          "unshown": {
+                            "description": "old and new are shown alike: they differ in characters or in a part that is not shown",
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "field",
+                          "change"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "service": {
+                      "description": "the service's name",
+                      "type": "string"
+                    },
+                    "status": {
+                      "description": "added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "service",
+                    "status",
+                    "fields"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "truncated": {
+                "description": "there is more than is listed: variables (see env_cut) or removed services",
+                "type": "boolean"
+              },
+              "unchanged": {
+                "description": "services without a difference",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "services",
+              "unchanged"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "digest": {
             "description": "of what was seen: give it to compose.deploy",
@@ -79300,6 +79713,188 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": true,
         "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/previews.compose_diff": {
+      "post": {
+        "operationId": "previews.compose_diff",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewsComposeDiffInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PreviewsComposeDiffOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "What the Compose file at a preview's commit changes: services, images, commands, ports, volumes and limits; of variables only the names. The texts are written by whoever opened the pull request.",
+        "tags": [
+          "previews"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
       }
     },
     "/api/v1/actions/previews.hook_reset": {

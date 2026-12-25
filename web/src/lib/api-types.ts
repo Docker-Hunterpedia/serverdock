@@ -3030,6 +3030,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/previews.compose_diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What the Compose file at a preview's commit changes: services, images, commands, ports, volumes and limits; of variables only the names. The texts are written by whoever opened the pull request. */
+        post: operations["previews.compose_diff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/previews.hook_reset": {
         parameters: {
             query?: never;
@@ -6631,6 +6648,50 @@ export interface components {
             }[];
         };
         ComposeCheckOutput: {
+            /** @description what the file changes in the applied state (absent when the file is refused); of a variable only its name */
+            diff?: {
+                /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
+                services: {
+                    /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
+                    base?: string;
+                    /** @description not every variable that differs is listed */
+                    env_cut?: boolean;
+                    fields: {
+                        /** @description added, removed, changed or not_compared */
+                        change: string;
+                        /** @description it depends on a variable that is not there: new is the text as written in the file */
+                        depends_on_variable?: boolean;
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env */
+                        field: string;
+                        /** @description of env: values are never shown */
+                        hidden?: boolean;
+                        /** @description a port of the server, or a mount, that production gets */
+                        host?: boolean;
+                        /** @description of env the variable's name as the file or the app writes it, of volume the path in the container */
+                        name?: string;
+                        new?: string;
+                        /** @description new is only the start and the end of the text */
+                        new_cut?: boolean;
+                        /** @description the new text looks as if it held a password and is not shown */
+                        new_hidden?: boolean;
+                        old?: string;
+                        /** @description old is only the start and the end of the text */
+                        old_cut?: boolean;
+                        /** @description the old text may hold a password or a stored value and is not shown */
+                        old_hidden?: boolean;
+                        /** @description old and new are shown alike: they differ in characters or in a part that is not shown */
+                        unshown?: boolean;
+                    }[];
+                    /** @description the service's name */
+                    service: string;
+                    /** @description added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared */
+                    status: string;
+                }[];
+                /** @description there is more than is listed: variables (see env_cut) or removed services */
+                truncated?: boolean;
+                /** @description services without a difference */
+                unchanged: string[];
+            } | null;
             /** @description of what was seen: give it to compose.deploy */
             digest?: string;
             /** @description the files the stack names; paste their lines as env_files */
@@ -11238,6 +11299,66 @@ export interface components {
             reason_code?: string;
             /** @description waiting, limit, creating, active, failed, removing or closed */
             state: string;
+        };
+        PreviewsComposeDiffInput: {
+            number: number;
+            project: string;
+        };
+        PreviewsComposeDiffOutput: {
+            available: boolean;
+            /** @description the commit the compared file is from */
+            commit?: string;
+            diff?: {
+                /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
+                services: {
+                    /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
+                    base?: string;
+                    /** @description not every variable that differs is listed */
+                    env_cut?: boolean;
+                    fields: {
+                        /** @description added, removed, changed or not_compared */
+                        change: string;
+                        /** @description it depends on a variable that is not there: new is the text as written in the file */
+                        depends_on_variable?: boolean;
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env */
+                        field: string;
+                        /** @description of env: values are never shown */
+                        hidden?: boolean;
+                        /** @description a port of the server, or a mount, that production gets */
+                        host?: boolean;
+                        /** @description of env the variable's name as the file or the app writes it, of volume the path in the container */
+                        name?: string;
+                        new?: string;
+                        /** @description new is only the start and the end of the text */
+                        new_cut?: boolean;
+                        /** @description the new text looks as if it held a password and is not shown */
+                        new_hidden?: boolean;
+                        old?: string;
+                        /** @description old is only the start and the end of the text */
+                        old_cut?: boolean;
+                        /** @description the old text may hold a password or a stored value and is not shown */
+                        old_hidden?: boolean;
+                        /** @description old and new are shown alike: they differ in characters or in a part that is not shown */
+                        unshown?: boolean;
+                    }[];
+                    /** @description the service's name */
+                    service: string;
+                    /** @description added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared */
+                    status: string;
+                }[];
+                /** @description there is more than is listed: variables (see env_cut) or removed services */
+                truncated?: boolean;
+                /** @description services without a difference */
+                unchanged: string[];
+            } | null;
+            message?: string;
+            number: number;
+            project: string;
+            /** @description when not available: no_compose_file, closed, not_approved, not_read, unreadable or refused */
+            reason?: string;
+            /** @description of a refused file: the places in it, without what stands there */
+            refused?: string[];
+            stale?: boolean;
         };
         PreviewsHookResetInput: {
             project: string;
@@ -19599,6 +19720,50 @@ export interface components {
             /** @description the claim also closes sign-up, for everyone */
             closes_signup?: boolean;
             databases: string[];
+            /** @description what the file changes in the applied state (absent when the file is refused); of a variable only its name */
+            diff?: {
+                /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
+                services: {
+                    /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
+                    base?: string;
+                    /** @description not every variable that differs is listed */
+                    env_cut?: boolean;
+                    fields: {
+                        /** @description added, removed, changed or not_compared */
+                        change: string;
+                        /** @description it depends on a variable that is not there: new is the text as written in the file */
+                        depends_on_variable?: boolean;
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env */
+                        field: string;
+                        /** @description of env: values are never shown */
+                        hidden?: boolean;
+                        /** @description a port of the server, or a mount, that production gets */
+                        host?: boolean;
+                        /** @description of env the variable's name as the file or the app writes it, of volume the path in the container */
+                        name?: string;
+                        new?: string;
+                        /** @description new is only the start and the end of the text */
+                        new_cut?: boolean;
+                        /** @description the new text looks as if it held a password and is not shown */
+                        new_hidden?: boolean;
+                        old?: string;
+                        /** @description old is only the start and the end of the text */
+                        old_cut?: boolean;
+                        /** @description the old text may hold a password or a stored value and is not shown */
+                        old_hidden?: boolean;
+                        /** @description old and new are shown alike: they differ in characters or in a part that is not shown */
+                        unshown?: boolean;
+                    }[];
+                    /** @description the service's name */
+                    service: string;
+                    /** @description added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared */
+                    status: string;
+                }[];
+                /** @description there is more than is listed: variables (see env_cut) or removed services */
+                truncated?: boolean;
+                /** @description services without a difference */
+                unchanged: string[];
+            } | null;
             /** @description of what was seen: give it to compose.deploy */
             digest?: string;
             /** @description the files the stack names; paste their lines as env_files */
@@ -41202,6 +41367,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["PreviewsApproveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "previews.compose_diff": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewsComposeDiffInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PreviewsComposeDiffOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

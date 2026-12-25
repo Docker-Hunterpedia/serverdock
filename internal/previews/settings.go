@@ -957,6 +957,17 @@ func Register(r *actions.Registry, d Deps) {
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Execute: func(ctx context.Context, _ actions.Call, in ListIn) (ListOut, error) { return d.list(ctx, in) },
 	})
+	actions.Register(r, actions.Def[NumberIn, ComposeDiffOut]{
+		Name: "previews.compose_diff", Summary: "What the Compose file at a preview's commit changes: services, images, commands, ports, volumes and limits; of variables only the names. The texts are written by whoever opened the pull request.",
+		// "The value differs" answers a guess, so reading leaves a trace.
+		Risk: actions.RiskRead, Scope: actions.ScopeWrite, AuditRead: true,
+		Target: func(in NumberIn) string { return in.name() },
+		// Which file was read, so that a row of guesses can be seen.
+		AuditExtra: d.readCommit,
+		Execute: func(ctx context.Context, c actions.Call, in NumberIn) (ComposeDiffOut, error) {
+			return d.composeDiff(ctx, r, c, in)
+		},
+	})
 	actions.Register(r, actions.Def[ApproveIn, PreviewOut]{
 		Name: "previews.approve", Summary: "Allow one commit of a fork's or bot's pull request to be built and run. Needs fresh two-factor confirmation.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
