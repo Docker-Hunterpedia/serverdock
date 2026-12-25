@@ -18,6 +18,7 @@
 	import StorageForm from '../../../../../../../lib/StorageForm.svelte';
 	import { deletionRecords } from '../../../../../../../lib/dns';
 	import { listNotice } from '../../../../../../../lib/flow.svelte';
+	import { builtHere } from '../../../../../../../lib/versions';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import {
@@ -192,7 +193,7 @@
 	}
 
 	// ---- the image repository (services.set_source) ----------------------------
-	let image = $state(first.image_ref);
+	let image = $state(builtHere(first.image_ref) ? '' : first.image_ref);
 	let iError = $state('');
 	let iSummary: string | null = $state(null);
 	let iStatus = $state('');
@@ -217,7 +218,7 @@
 		try {
 			const out = await withStepUp(() => runAction<ServiceChange>('services.set_source', { service: ctx.ref, image_ref: image.trim() }), `to change the image of ${ctx.ref}`, 'Save image');
 			ctx.service = out.service;
-			image = out.service.image_ref;
+			image = builtHere(out.service.image_ref) ? '' : out.service.image_ref;
 			iStatus = out.notice || 'Saved. Deploy to apply.';
 		} catch (err) {
 			if (err instanceof Cancelled) {
@@ -592,7 +593,7 @@
 		<p class="note">Where the image comes from. To deploy another tag or digest of the same repository, use Deploy instead.</p>
 		<Alerts error={iSummary} status={iStatus} bind:this={iAlerts} />
 		<form novalidate onsubmit={saveSource} oninput={() => { iError = ''; iSummary = null; }}>
-			<Field id="s-image" label="Image" bind:value={image} error={iError} hint="Any repository or registry. It is used by the next deploy; nothing changes until you deploy." />
+			<Field id="s-image" label="Image" bind:value={image} error={iError} hint="{builtHere(svc.image_ref) ? 'Empty, because this app is built here. ' : ''}Any repository or registry. It is used by the next deploy; nothing changes until you deploy." />
 			<div class="actions"><button type="submit" aria-disabled={iBusy ? 'true' : undefined}>{iBusy ? 'Saving…' : 'Change image repository'}</button><span class="inline" aria-hidden="true">{iStatus}</span></div>
 		</form>
 	</section>

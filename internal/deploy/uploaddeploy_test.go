@@ -80,7 +80,7 @@ func TestDeployOfAnUploadedAppRunsTheBuiltImage(t *testing.T) {
 		t.Errorf("another tag: %v", err)
 	}
 	images.err = &agent.OpError{Code: agent.CodeNotFound}
-	if _, err := deploy(nil); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "run `serverdock up` again") {
+	if _, err := deploy(nil); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "run serverdock up again") {
 		t.Errorf("a removed image: %v", err)
 	}
 	images.err = errors.New("Docker is away")
@@ -201,7 +201,7 @@ func TestDeployBeforeTheFirstUploadBuildSucceeded(t *testing.T) {
 	refused := func(when string) {
 		t.Helper()
 		_, err := callAs[DeployOut](u.svcRig, adminTok, "services.deploy", m{"service": "p/laptop"})
-		if !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "no build of an upload has succeeded yet: run `serverdock up` again") {
+		if !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "no build of an upload has succeeded yet: run serverdock up again") {
 			t.Errorf("%s: %v", when, err)
 		}
 	}

@@ -157,7 +157,7 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		}
 		relayed <- err
 	}()
-	code, err := b.cfg.Docker.ExecStart(bctx, eid, rawW, log)
+	code, err := b.start(bctx, eid, rawW, log)
 	log.Flush()
 	if err != nil || code != 0 {
 		rawW.CloseWithError(errors.New("build failed"))
@@ -184,8 +184,9 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 			f = b.classify(log, code, set)
 		}
 		// A failed build leaves cache behind too: trim it while the builder still runs (not
-		// after an out-of-memory stop or a cancel, which returned above or are not CodeBuild).
-		if f.Code == CodeBuild {
+		// after an out-of-memory stop or a cancel, which returned above or are not CodeBuild;
+		// nor after a broken stream, where the builder is ended).
+		if f.Code == CodeBuild && err == nil {
 			b.prune(context.WithoutCancel(ctx), id, set, log)
 		}
 		return Result{}, f
