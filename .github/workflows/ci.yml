@@ -619,7 +619,7 @@ jobs:
           echo "$f raw=$raw gzip9=$gz"
           echo "| $f | $raw | $gz |" >> "$GITHUB_STEP_SUMMARY"
       - if: needs.changes.outputs.go == 'true' && matrix.goarch == 'amd64'
-        name: release binary sizes are within their ceilings (ADR 0039, 25.5 MB gzip -9; the slim agent 4.25 MB)
+        name: release binary sizes are within their ceilings (ADR 0039, 25.5 MB gzip -9; the slim agent 4.45 MB, ADR 0042)
         shell: bash # with pipefail: without it, tee hides the check's result
         env:
           CGO_ENABLED: "0"

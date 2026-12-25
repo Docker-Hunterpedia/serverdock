@@ -6,7 +6,7 @@
 
 Docker keeps the files it already has for a layer ID an image claims, so a build that took over its builder could claim another app's layer. The panel therefore unpacks every layer of a built image and compares it with the claimed `diff_id`. The design had the receiving agent repeat this.
 
-The slim agent's file may be 4,250,000 bytes gzipped (ADR 0042). Without plan 0045's receive side it is 4,182,685; with only the unpacking check linked in (a zstd decoder, mostly) it is 4,283,327.
+The slim agent's file might be 4,250,000 bytes gzipped when this was decided (ADR 0042, raised since by its point 4). Without plan 0045's receive side it is 4,182,685; with only the unpacking check linked in (a zstd decoder, mostly) it is 4,283,327.
 
 ## Decision
 

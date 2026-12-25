@@ -34,6 +34,10 @@ Save a second token under Settings › Builds, then choose it as the **Status to
 - Bitbucket needs a link, so a panel domain must be set.
 - A git server on a private address gets no status.
 
+## Apps on a connected server
+
+An app built from Git, or from a folder you send, can run on a connected server. It is built on the panel's server; the image is checked and passed on to the other server, and is not kept on the panel. The two servers need the same processor, and the other server needs room for the unpacked image. A connected server can also be made a builder on its own console (`serverdock-agent builder on`); a folder you send is always built on the panel's server, and the build time limit is the panel's.
+
 ## The processor
 
 An image is built for the processor of the server that runs it. A `FROM` line with `--platform` that names another processor makes the build fail. Remove the `--platform`.

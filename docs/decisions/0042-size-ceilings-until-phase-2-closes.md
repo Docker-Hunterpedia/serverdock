@@ -20,7 +20,7 @@ Together that ends near 25.6 MB, which is above the ceiling of ADR 0039. It is w
 1. The panel's JavaScript ceiling follows the measurement: with each merged block it is set to the measured total plus at most 5 KB, and never above **620 KB**. It is 519 KB now. Each track has its own line and its own limit in `web/scripts/size-check.mjs`.
 2. The first load keeps its own limit. A screen's code loads with that screen.
 3. The binary ceiling stays at **25.5 MB** until a merged block needs more. It may then be raised once, to at most **26.5 MB**, with the measured number added here.
-4. The slim agent's ceiling (4.25 MB) and the idle RAM and CPU budgets do not change.
+4. The slim agent's ceiling is raised once, from 4,250,000 to **4,450,000 bytes** gzip -9. Measured with plan 0045's builder on the slim agent (`builder on/off` and `build_run`): 4,345,910 bytes; the ceiling is that plus 100 KB. The reason: an enrolled server that is a builder runs the same BuildKit driver, checks and log redaction as the panel, and a second, smaller implementation of them would be a second thing to keep safe. No zstd decoder is linked (ADR 0044; a test holds it). The idle RAM and CPU budgets do not change.
 5. When Phase 2 closes, both ceilings are set again: the measured size plus at most 0.5 MB for the binary and 5 KB for the JavaScript.
 
 **Consequences.**
