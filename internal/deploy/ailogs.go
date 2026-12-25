@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/netip"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +26,9 @@ import (
 
 // Logs for AI clients (plan 0047, 47-D). Who may read which project is asked by the caller
 // (internal/mcp) on every call; here the lines are read, bounded, cleaned and given.
+//
+// Memory is bounded per container, not per call: one container is read, cleaned in blocks
+// and reduced to the lines that can still be given before the next one is read.
 //
 // The order is the point, and is the same for all three reads: whole lines are read; PEM
 // blocks and lines of long base64 are dropped; EVERY line loses the secrets of every app of
@@ -46,6 +50,13 @@ const (
 	aiLongLine      = 64 << 10
 	aiReadTime      = 5 * time.Second
 	aiCleanTime     = 10 * time.Second
+
+	// Lines are cleaned in blocks of this many bytes, so that a call's memory does not grow
+	// with what it reads. Around each block stand at least aiAround bytes and aiAroundLines
+	// lines that are not blank, or more for a longer secret: see aiCleanBlocks.
+	aiBlock       = 128 << 10
+	aiAround      = 4 << 10
+	aiAroundLines = 3
 )
 
 const (
@@ -130,11 +141,11 @@ func (l *LiveLogs) AISearch(ctx context.Context, in AISearch) (AILogs, error) {
 	if !in.Until.IsZero() {
 		win.Until = in.Until.Unix()
 	}
-	lines, err := l.aiOutput(ctx, in.Project, in.App, win, &out)
+	lines, err := l.aiOutput(ctx, in.Project, in.App, win, rd, in.Text, &out)
 	if err != nil {
 		return AILogs{}, err
 	}
-	out.Lines = l.aiGive(ctx, lines, rd, in.Text, &out)
+	out.Lines = aiSelect(lines, &out)
 	return out, nil
 }
 
@@ -237,33 +248,42 @@ func (l *LiveLogs) aiContainers(ctx context.Context, project, app string, out *A
 	return src, release, list, nil
 }
 
-// aiOutput reads the containers within the limits of one call. A read about a past time that did not reach its end gives no lines at all.
-func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, win agent.LogWindow, out *AILogs) ([]aiLine, error) {
+// aiOutput reads the containers within the limits of one call and gives, of each, the
+// cleaned lines that hold text and can still be among the newest. A read about a past time
+// that did not reach its end gives no lines at all.
+func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, win agent.LogWindow, rd *redact.Redactor, text string, out *AILogs) ([]aiLine, error) {
 	src, release, containers, err := l.aiContainers(ctx, project, app, out)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	ctx, cancel := context.WithTimeout(ctx, aiReadTime)
-	defer cancel()
+	// Reading and cleaning each have a time of their own, over all containers.
+	readLeft, cleanLeft := aiReadTime, cmp.Or(l.aiCleanFor, aiCleanTime)
 	past := win.Since != 0 || win.Until != 0
 	budget := aiReadBytes
 	var lines []aiLine
 	skipped, keyed := false, 0
 	for _, c := range containers {
-		if budget <= 0 || ctx.Err() != nil {
+		if budget <= 0 || readLeft <= 0 || ctx.Err() != nil {
 			out.note("%s was not read: one call reads at most %d MiB in %d seconds.", c.label, aiReadBytes>>20, int(aiReadTime/time.Second))
 			continue
 		}
+		start := time.Now()
+		rctx, cancel := context.WithTimeout(ctx, readLeft)
+		defer cancel() // and as soon as this container is read; at most aiMaxContainers
 		stamped := true
 		var rc io.ReadCloser
 		err := error(hub.ErrNoPastLogs)
 		if p, ok := src.(PastLogs); ok {
-			rc, err = p.LogsWindow(ctx, c.id, aiReadLines, win)
+			rc, err = p.LogsWindow(rctx, c.id, aiReadLines, win)
 		}
 		if errors.Is(err, hub.ErrNoPastLogs) && !past {
 			stamped = false
-			rc, err = src.LogsOnce(ctx, c.id, aiReadLines)
+			rc, err = src.LogsOnce(rctx, c.id, aiReadLines)
+		}
+		if err != nil {
+			cancel()
+			readLeft -= time.Since(start)
 		}
 		switch {
 		case errors.Is(err, hub.ErrNoPastLogs):
@@ -276,9 +296,11 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, win agent.
 		}
 		got := aiRead(rc, c.label, stamped, &budget)
 		_ = rc.Close()
-		if ctx.Err() != nil {
+		if rctx.Err() != nil {
 			got.complete = false
 		}
+		cancel()
+		readLeft -= time.Since(start)
 		if got.full || (win.Until != 0 && !got.complete) {
 			out.Lines = nil
 			out.note(aiTooMuch)
@@ -303,7 +325,15 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, win agent.
 		if !got.oldest.IsZero() && (out.Back.IsZero() || got.oldest.Before(out.Back)) {
 			out.Back = got.oldest
 		}
-		lines = append(lines, got.lines...)
+		runtime.GC() // what the read left behind
+		start = time.Now()
+		if !l.aiCleanAll(ctx, got.lines, rd, cleanLeft) {
+			out.Lines = nil
+			out.note(aiTooSlow)
+			return nil, nil
+		}
+		cleanLeft -= time.Since(start)
+		lines = append(lines, aiPick(got.lines, text)...)
 		skipped, keyed = skipped || got.skipped, keyed+got.keyed
 	}
 	out.noteKeys(keyed)
@@ -605,66 +635,139 @@ func aiClean(text string, rd *redact.Redactor) string {
 	return hideAddresses(s)
 }
 
-// aiCleanAll cleans every line, before anything is searched or cut. The lines of one
-// container are cleaned as one text, so that a secret or a form over two or more of them is
-// found. It stops at a deadline, which does not depend on the search text: then no line may
-// be given.
-func (l *LiveLogs) aiCleanAll(ctx context.Context, lines []aiLine, rd *redact.Redactor) bool {
-	limit := l.aiCleanFor
-	if limit == 0 {
-		limit = aiCleanTime
-	}
+// aiCleanAll cleans every line, before anything is searched or cut. It stops at a deadline,
+// which does not depend on the search text: then no line may be given.
+func (l *LiveLogs) aiCleanAll(ctx context.Context, lines []aiLine, rd *redact.Redactor, limit time.Duration) bool {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	for from, to := 0, 0; from < len(lines); from = to {
-		if ctx.Err() != nil {
-			return false
-		}
-		var text []string
 		for to = from; to < len(lines) && lines[to].where == lines[from].where; to++ {
-			text = append(text, lines[to].text)
 		}
-		cleaned := strings.Split(aiClean(strings.Join(text, "\n"), rd), "\n")
-		for i := range text {
-			// A removal that took a line break with it leaves no way to say which line is
-			// which: none of them is given.
-			if len(cleaned) != len(text) {
-				lines[from+i].text = redact.Placeholder
-				continue
-			}
-			lines[from+i].text = cleaned[i]
+		if !aiCleanBlocks(ctx, lines[from:to], rd, aiBlock, aiAround) {
+			return false
 		}
 	}
 	return ctx.Err() == nil
 }
 
-// aiGive cleans every line, keeps those that hold text in what is left and returns the
-// newest of them that fit, oldest first. A line that holds text only inside what was removed
-// is left out without a word.
+// aiCleanBlocks cleans the lines of one container, a block of them at a time and each block
+// as one text, so that a secret or a form over several lines is found. A block is cleaned
+// together with the lines before and after it, as they were read, and only its own lines
+// are taken from the result. What stands around a block is longer than the longest secret,
+// so no secret that reaches into the block is cut; and it has several lines that are not
+// blank, because a form such as "password:" and its value can stand lines apart. The result
+// is that of cleaning all lines as one text.
+func aiCleanBlocks(ctx context.Context, lines []aiLine, rd *redact.Redactor, block, around int) bool {
+	around = max(around, rd.Longest()+1)
+	block = max(block, around)
+	// enough counts from one end of the block what has to stand around it.
+	type enough struct{ bytes, lines int }
+	add := func(e *enough, s string) bool {
+		e.bytes += len(s) + 1
+		if strings.TrimSpace(s) != "" {
+			e.lines++
+		}
+		return e.bytes >= around && e.lines >= aiAroundLines
+	}
+	var before []string // the lines before the block, as they were read
+	for from, to := 0, 0; from < len(lines); from = to {
+		if ctx.Err() != nil {
+			return false
+		}
+		text := slices.Clone(before)
+		for size := 0; to < len(lines) && size < block; to++ {
+			text = append(text, lines[to].text)
+			size += len(lines[to].text) + 1
+		}
+		own := len(text)
+		var after enough
+		for i := to; i < len(lines); i++ {
+			text = append(text, lines[i].text)
+			if add(&after, lines[i].text) {
+				break
+			}
+		}
+		// Taken now: the block's lines are about to be replaced by the cleaned ones.
+		var back enough
+		start := own
+		for start > 0 {
+			start--
+			if add(&back, text[start]) {
+				break
+			}
+		}
+		next := slices.Clone(text[start:own])
+		cleaned := strings.Split(aiClean(strings.Join(text, "\n"), rd), "\n")
+		for i := from; i < to; i++ {
+			// A removal that took a line break with it leaves no way to say which line is
+			// which: none of them is given.
+			if len(cleaned) != len(text) {
+				lines[i].text = redact.Placeholder
+				continue
+			}
+			// Only a changed line is replaced, and by a copy: neither the line as read nor
+			// the whole cleaned block is kept for the sake of the other.
+			if c := cleaned[len(before)+i-from]; c != lines[i].text {
+				lines[i].text = strings.Clone(c)
+			}
+		}
+		before = next
+		// What the block needed is freed now, not when the runtime would next do it, at twice
+		// the memory in use: that is what keeps a call's peak low.
+		runtime.GC()
+	}
+	return true
+}
+
+// aiGive cleans every line and returns the newest of those that hold text, oldest first.
 func (l *LiveLogs) aiGive(ctx context.Context, lines []aiLine, rd *redact.Redactor, text string, out *AILogs) []string {
-	if !l.aiCleanAll(ctx, lines, rd) { // before the sort: the containers' lines still stand together
+	if !l.aiCleanAll(ctx, lines, rd, cmp.Or(l.aiCleanFor, aiCleanTime)) { // before the sort: the containers' lines still stand together
 		out.note(aiTooSlow)
 		return nil
 	}
+	return aiSelect(aiPick(lines, text), out)
+}
+
+// aiPick takes cleaned lines and gives the newest that hold text in what is left, each cut,
+// and no more than one answer can take plus one, by which aiSelect knows that there were
+// more. A line that holds text only inside what was removed is left out without a word. It
+// copies what it keeps, so that the rest of what was read can be freed.
+func aiPick(lines []aiLine, text string) []aiLine {
 	slices.SortStableFunc(lines, func(a, b aiLine) int { return a.at.Compare(b.at) })
 	drop := unplaced()
+	var picked []aiLine
+	size := 0
+	for i := len(lines) - 1; i >= 0 && len(picked) <= aiMaxLines && size <= aiMaxBytes; i-- {
+		line := lines[i]
+		if text != "" && !containsFold(drop.Replace(line.text), text) {
+			continue
+		}
+		line.text = strings.Clone(agent.CleanLogText(line.text, aiLineCut))
+		size += len(aiHead(line)) + len(line.text)
+		picked = append(picked, line)
+	}
+	slices.Reverse(picked)
+	return picked
+}
+
+// aiHead stands before a line: its container and its time, when they are known.
+func aiHead(line aiLine) (head string) {
+	if line.where != "" {
+		head = line.where + " "
+	}
+	if !line.at.IsZero() {
+		head += line.at.UTC().Format("2006-01-02T15:04:05.000Z") + " "
+	}
+	return head
+}
+
+// aiSelect returns the newest of the picked lines that fit in one answer, oldest first.
+func aiSelect(lines []aiLine, out *AILogs) []string {
+	slices.SortStableFunc(lines, func(a, b aiLine) int { return a.at.Compare(b.at) })
 	var given []string
 	size := 0
 	for i := len(lines) - 1; i >= 0; i-- {
-		line := lines[i]
-		s := line.text
-		if text != "" && !containsFold(drop.Replace(s), text) {
-			continue
-		}
-		s = agent.CleanLogText(s, aiLineCut)
-		var head string
-		if line.where != "" {
-			head = line.where + " "
-		}
-		if !line.at.IsZero() {
-			head += line.at.UTC().Format("2006-01-02T15:04:05.000Z") + " "
-		}
-		s = head + s
+		s := aiHead(lines[i]) + lines[i].text
 		if len(given) >= aiMaxLines || size+len(s) > aiMaxBytes {
 			out.note("There are more lines: only the newest are given. Search for a text, or ask for an earlier time.")
 			break
@@ -819,7 +922,7 @@ func (l *LiveLogs) AITrace(ctx context.Context, projects []string, id string) (A
 			_, app, _ := strings.Cut(ref, "/")
 			out.Remote = a.server != ""
 			out.note("The request was to %s of %s. %s", app, project, forwardNote)
-			lines, err := l.aiOutput(rctx, project, "", agent.LogWindow{Timestamps: true}, &out)
+			lines, err := l.aiOutput(rctx, project, "", agent.LogWindow{Timestamps: true}, rd, id, &out)
 			if err != nil {
 				var ue *actions.UserError
 				if !errors.As(err, &ue) {
@@ -827,7 +930,7 @@ func (l *LiveLogs) AITrace(ctx context.Context, projects []string, id string) (A
 				}
 				out.note("The output was not searched: %s", ue.Msg)
 			}
-			out.Lines = append([]string{request}, l.aiGive(ctx, lines, rd, id, &out)...)
+			out.Lines = append([]string{request}, aiSelect(lines, &out)...)
 			return out, nil
 		}
 	}

@@ -51,6 +51,14 @@ func New(values ...string) *Redactor {
 	return r
 }
 
+// Longest is the length of the longest value, 0 with none: no match reaches further.
+func (r *Redactor) Longest() int {
+	if r == nil || len(r.values) == 0 {
+		return 0
+	}
+	return len(r.values[0])
+}
+
 // ForInput returns a Redactor holding every string value found in in's
 // `sd:"secret"` fields (strings, string slices, and string-valued maps).
 func ForInput(in any) *Redactor { return New(secretValues(reflect.ValueOf(in))...) }

@@ -159,3 +159,20 @@ func TestTenLogReadsAMinute(t *testing.T) {
 		t.Errorf("the eleventh: %d %s", res.Status, res.Raw)
 	}
 }
+
+func TestTwentyLogReadsAMinuteOverAllTokens(t *testing.T) {
+	r, f := newLogRig(t)
+	f.projects = []string{"shop"}
+	for i := range allLogCallsPerMinute {
+		// As if another token asked: its own limit is fresh, the one over all is not.
+		r.srv.logLimit = limits.NewKeyed(logCallsPerMinute, logCallsPerMinute, 0, nil)
+		if res := r.call(i, toolSearchLogs, `{"project":"shop"}`); res.Status != 200 {
+			t.Fatalf("call %d: %s", i, res.Raw)
+		}
+	}
+	r.srv.logLimit = limits.NewKeyed(logCallsPerMinute, logCallsPerMinute, 0, nil)
+	res := r.call(30, toolSearchLogs, `{"project":"shop"}`)
+	if res.Status != 429 || len(f.asked) != allLogCallsPerMinute || !strings.Contains(res.Raw, "all tokens together") {
+		t.Errorf("the twenty-first: %d %s", res.Status, res.Raw)
+	}
+}

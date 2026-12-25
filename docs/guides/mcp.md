@@ -57,7 +57,7 @@ Off unless you switch it on. In Settings > Security > API tokens create a **Read
 - **What leaves the server:** lines of app output, deploy logs and request logs of those projects. The client usually sends them to its AI provider, and ServerDock cannot take them back.
 - **Removed first:** the values marked secret in these projects and their usual encodings, common forms of passwords, keys, tokens and cookies, e-mail addresses and IP addresses.
 - **Not removed:** everything else your apps write. An app can also print a secret in a way ServerDock cannot recognise. Switch this on only for projects whose logs the AI company may read.
-- A search is plain text, not a pattern. One read at a time, 10 a minute per token, and each answer is at most 200 lines. The audit log records each read, without the lines or the search text.
+- A search is plain text, not a pattern. One read at a time, 10 a minute per token and 20 a minute for all tokens together, and each answer is at most 200 lines. The audit log records each read, without the lines or the search text.
 - Log text is written by strangers. The answer marks it as data; what the client then does on your own computer is out of ServerDock's hands.
 
 See [ADR 0046](../decisions/0046-logs-for-ai-clients.md).

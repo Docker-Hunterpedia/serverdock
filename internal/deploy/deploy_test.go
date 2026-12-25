@@ -20,19 +20,19 @@ import (
 
 const instance = "0123456789abcdef0123456789abcdef"
 
-func openStore(t *testing.T) *store.Store {
+func openStore(t testing.TB) *store.Store {
 	t.Helper()
 	return storetest.Open(t)
 }
 
-func mustExec(t *testing.T, st *store.Store, q string, args ...any) {
+func mustExec(t testing.TB, st *store.Store, q string, args ...any) {
 	t.Helper()
 	if _, err := st.W.Exec(q, args...); err != nil {
 		t.Fatalf("%s: %v", q, err)
 	}
 }
 
-func addService(t *testing.T, st *store.Store, name string) int64 {
+func addService(t testing.TB, st *store.Store, name string) int64 {
 	t.Helper()
 	mustExec(t, st, `INSERT OR IGNORE INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`)
 	res, err := st.W.Exec(`INSERT INTO services(project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
@@ -44,7 +44,7 @@ func addService(t *testing.T, st *store.Store, name string) int64 {
 	return id
 }
 
-func addDeploy(t *testing.T, st *store.Store, svc int64, number int, status string, ip any) int64 {
+func addDeploy(t testing.TB, st *store.Store, svc int64, number int, status string, ip any) int64 {
 	t.Helper()
 	res, err := st.W.Exec(`INSERT INTO deploys(service_id, number, kind, snapshot_json, ip, status, actor_kind, actor_id, created_at)
 		VALUES (?, ?, 'deploy', '{}', ?, ?, 'user', '1', 'x')`, svc, number, ip, status)

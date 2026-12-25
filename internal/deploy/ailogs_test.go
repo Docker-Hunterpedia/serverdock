@@ -61,7 +61,7 @@ type aiRig struct {
 }
 
 // newAIRig is a project "p" with the apps web and worker, each with a running container.
-func newAIRig(t *testing.T) *aiRig {
+func newAIRig(t testing.TB) *aiRig {
 	t.Helper()
 	st := openStore(t)
 	routes := NewRoutes(st, &fakeProxy{}, nil)
@@ -500,7 +500,7 @@ func TestNoLinesWhenTheLastContainerTakesTooLong(t *testing.T) {
 	for range 200 {
 		lines = append(lines, aiLine{where: "web", text: line})
 	}
-	if l.aiCleanAll(t.Context(), lines, nil) {
+	if l.aiCleanAll(t.Context(), lines, nil, l.aiCleanFor) {
 		t.Error("the deadline was not seen")
 	}
 }

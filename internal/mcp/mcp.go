@@ -101,6 +101,8 @@ type Server struct {
 	cfg      Config
 	rd       *bundle.Redactor
 	logLimit *limits.Keyed
+	// allLogsLimit is over all tokens together.
+	allLogsLimit *limits.Keyed
 }
 
 // New returns the MCP server.
@@ -111,7 +113,8 @@ func New(cfg Config) *Server {
 	if cfg.Limiter == nil {
 		cfg.Limiter = limits.NewKeyed(CallsPerMinute, CallBurst, 0, cfg.Now)
 	}
-	return &Server{cfg: cfg, rd: bundle.NewRedactor(nil), logLimit: limits.NewKeyed(logCallsPerMinute, logCallsPerMinute, 0, cfg.Now)}
+	return &Server{cfg: cfg, rd: bundle.NewRedactor(nil), logLimit: limits.NewKeyed(logCallsPerMinute, logCallsPerMinute, 0, cfg.Now),
+		allLogsLimit: limits.NewKeyed(allLogCallsPerMinute, allLogCallsPerMinute, 1, cfg.Now)}
 }
 
 // Exposed reports whether an action is an MCP tool (plan 0012 scope).

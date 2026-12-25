@@ -30,6 +30,8 @@ const (
 	toolTrace      = "trace_request"
 	// logCallsPerMinute is per token.
 	logCallsPerMinute = 10
+	// allLogCallsPerMinute is over all tokens together.
+	allLogCallsPerMinute = 20
 )
 
 // logNote stands before the lines.
@@ -195,6 +197,12 @@ func (s *Server) callLogs(w http.ResponseWriter, r *http.Request, id json.RawMes
 	if !s.cfg.Limiter.Take(key) || !s.logLimit.Take(key) {
 		w.Header().Set("Retry-After", "6")
 		rpcFail(w, http.StatusTooManyRequests, id, codeRateLimited, "too many log reads for this token; at most 10 a minute")
+		return
+	}
+	// A read costs processor time, so all tokens together have a limit too.
+	if !s.allLogsLimit.Take("all") {
+		w.Header().Set("Retry-After", "3")
+		rpcFail(w, http.StatusTooManyRequests, id, codeRateLimited, "too many log reads on this server; all tokens together may make 20 a minute. Try again in a few seconds")
 		return
 	}
 	reqID := newID()
