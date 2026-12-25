@@ -66,7 +66,7 @@ test.describe('Docker page', () => {
 		await open(page, server, admin, inv({ containers: [], containers_info: info(0, { failed: true }), images_info: info(1200, { truncated: true }) }));
 		await expect(page.getByRole('alert').filter({ hasText: 'Status unknown' })).toContainText('empty list would say there is nothing');
 		await expect(page.locator('tr[data-row]')).toHaveCount(0);
-		await expect(page.getByRole('link', { name: 'Containers' })).toBeVisible(); // no count for an unknown list
+		await expect(page.getByRole('link', { name: 'Containers', exact: true })).toBeVisible(); // no count for an unknown list
 		await page.getByRole('link', { name: /Images/ }).click();
 		await expect(page.getByText('Showing the newest 1 of 1200 images.')).toBeVisible();
 	});
