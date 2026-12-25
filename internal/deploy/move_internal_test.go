@@ -230,7 +230,7 @@ func TestMoveToTheSwitch(t *testing.T) {
 
 	// A stream that ends early ends the transfer, and the old volume is as it was.
 	src.cut = true
-	release, err := m.runner.moveTransfer(ctx, d)
+	release, err := m.runner.moveTransfer(ctx, d, nil)
 	release()
 	if err == nil {
 		t.Fatal("a cut copy arrived")
@@ -244,7 +244,7 @@ func TestMoveToTheSwitch(t *testing.T) {
 	}
 	mustExec(t, m.st, `UPDATE app_moves SET state = 'preparing', stopped_at = NULL`)
 	src.cut = false
-	release, err = m.runner.moveTransfer(ctx, d)
+	release, err = m.runner.moveTransfer(ctx, d, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestMoveRefusesAnotherMachine(t *testing.T) {
 	}
 	mustExec(t, m.st, `UPDATE servers SET cert_serial = '03'`)
 	d := DataDeploy{Job: out.Job, Service: newID, Snapshot: Snapshot{Move: out.Move}, on: m.runner}
-	release, err := m.runner.moveTransfer(context.Background(), d)
+	release, err := m.runner.moveTransfer(context.Background(), d, nil)
 	release()
 	if err == nil || !strings.Contains(err.Error(), "not the machine") || indexOf(m.ops.names(), "list:") >= 0 {
 		t.Fatal(err)
@@ -628,5 +628,45 @@ func TestMovePlanByThePinnedDigest(t *testing.T) {
 	out := m.plan(t)
 	if !out.Ready || len(out.Ticks) != 0 || !strings.Contains(out.Image, strings.Repeat("c", 64)) {
 		t.Fatalf("%+v", out)
+	}
+}
+
+// Docker goes on past a file it cannot read: less than half of the measured size stops the
+// move before the new app starts, unless the person accepted that on a new try.
+func TestMoveStopsWhenLessThanHalfArrives(t *testing.T) {
+	for name, c := range map[string]struct {
+		size    int64
+		accept  string
+		refused bool
+	}{
+		"all of it": {8, ``, false},
+		"a part":    {1 << 20, ``, true},
+		"accepted":  {1 << 20, `,"accept":["less_arrived"]`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMoveRig(t)
+			m.ops.volSizes[0].Size = c.size
+			res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2"`+c.accept+`}`), actions.Options{Confirm: "p/web"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := res.Out.(MoveOut)
+			var newID int64
+			if err := m.st.R.QueryRow(`SELECT to_service_id FROM app_moves WHERE id = ?`, out.Move).Scan(&newID); err != nil {
+				t.Fatal(err)
+			}
+			mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+			src := &moveOpsFake{fakeOps: m.ops, vols: map[string][]byte{volumeName(instance, m.old, "data", ""): volumeTar()}}
+			m.runner.cfg.Ops = src
+			dst := &moveOpsFake{fakeOps: newFakeOps(), vols: map[string][]byte{}}
+			dst.diskFree, dst.diskTotal = 100<<30, 200<<30
+			other := &Runner{cfg: m.runner.cfg}
+			other.cfg.Ops, other.cfg.Instance = dst, "bbbbbbbbbbbbbbbb"
+			release, err := m.runner.cfg.Hooks.MoveTransfer(context.Background(), DataDeploy{Job: out.Job, Service: newID, Snapshot: Snapshot{Move: out.Move}, ImageID: testImageID, on: other})
+			release()
+			if (err != nil) != c.refused || c.refused && !strings.Contains(err.Error(), "only 5 bytes arrived of the 1048576") {
+				t.Fatal(err)
+			}
+		})
 	}
 }

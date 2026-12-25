@@ -145,18 +145,19 @@ func roomBlocks(volumes []string, room MoveRoom, from, to string) []string {
 	return out
 }
 
-// roomForMove is the job's own look, before the transfer stage stops anything.
-func (r *Runner) roomForMove(ctx context.Context, d DataDeploy) error {
+// roomForMove is the job's own look, before the transfer stage stops anything. It answers the
+// sizes it read, which the transfer compares what arrives with.
+func (r *Runner) roomForMove(ctx context.Context, d DataDeploy) (map[string]int64, error) {
 	m, err := r.moveOfDeploy(ctx, r.cfg.DB.R, d, "preparing")
 	if err != nil {
-		return nil // a way back copies nothing, and the transfer says what else is wrong
+		return nil, nil // a way back copies nothing, and the transfer says what else is wrong
 	}
 	if err := samePins(ctx, r.cfg.DB.R, m); err != nil {
-		return err
+		return nil, err
 	}
 	vols, err := r.moveVolumes(ctx, m.from)
 	if err != nil || len(vols) == 0 {
-		return err
+		return nil, err
 	}
 	names := make([]string, len(vols))
 	for i, v := range vols {
@@ -164,8 +165,9 @@ func (r *Runner) roomForMove(ctx context.Context, d DataDeploy) error {
 	}
 	src, done := r.pick(ctx, OfProject(m.fromServer, m.fromServer != ""))
 	defer done()
-	if blocks := roomBlocks(names, r.readRoom(ctx, m.from, src, d.on), serverShown(m.fromServer), serverShown(m.toServer)); len(blocks) > 0 {
-		return actions.Conflict("%s", blocks[0])
+	room := r.readRoom(ctx, m.from, src, d.on)
+	if blocks := roomBlocks(names, room, serverShown(m.fromServer), serverShown(m.toServer)); len(blocks) > 0 {
+		return nil, actions.Conflict("%s", blocks[0])
 	}
-	return nil
+	return room.Sizes, nil
 }

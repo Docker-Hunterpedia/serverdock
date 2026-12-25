@@ -32,6 +32,9 @@ const (
 	tickTwice    = "runs_twice"        // a copy only
 	tickLive     = "files_may_not_fit" // a copy of volumes only
 	tickSource   = "source_changed"
+	// tickLess is accepted after a try in which less than half of a volume arrived; no plan
+	// asks for it.
+	tickLess = "less_arrived"
 )
 
 // engineShown is how a warning names an engine that an image says it carries.
@@ -141,6 +144,7 @@ type MovePlanOut struct {
 	Project string `json:"project" doc:"the project the app will be in"`
 	// CanKeepName: the form offers the tick.
 	CanKeepName bool             `json:"can_keep_name" doc:"this takes the last app of the project with it, so keep_name is possible"`
+	CanCopy     bool             `json:"can_copy" doc:"whether this ServerDock can copy an app (moves.copy), in either mode"`
 	Ready       bool             `json:"ready" doc:"nothing blocks it"`
 	Blocks      []string         `json:"blocks"`
 	Ticks       []MoveTick       `json:"ticks"`
@@ -208,6 +212,7 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	var s moveSubject
 	block := func(format string, a ...any) { out.Blocks = append(out.Blocks, fmt.Sprintf(format, a...)) }
 	s.mode, s.secrets = in.mode(), cmp.Or(in.Secrets, CloneCopySecrets)
+	out.CanCopy = d.Hooks != nil && d.Hooks.Copies
 	app, err := d.load(ctx, q, in.Service)
 	if err != nil {
 		return out, s, err

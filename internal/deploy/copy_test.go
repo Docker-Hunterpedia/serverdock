@@ -43,6 +43,15 @@ func TestCopyIsNotBuiltWithoutItsTransfer(t *testing.T) {
 // needs a tick, and what only a move would break does not block it.
 func TestCopyPlan(t *testing.T) {
 	m := newMoveRig(t)
+	if m.plan(t).CanCopy {
+		t.Fatal("a copy is offered without its transfer")
+	}
+	m.runner.cfg.Hooks.Copies = true
+	defer func() {
+		if !m.plan(t).CanCopy {
+			t.Error("a copy is not offered")
+		}
+	}()
 	for _, q := range []string{
 		`INSERT INTO domains(name, kind, service_id, created_at) VALUES ('a.example.com', 'app', 1, 'x')`,
 		`UPDATE services SET public_port = 9000`,

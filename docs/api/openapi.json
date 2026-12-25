@@ -18773,6 +18773,10 @@
             },
             "type": "array"
           },
+          "can_copy": {
+            "description": "whether this ServerDock can copy an app (moves.copy), in either mode",
+            "type": "boolean"
+          },
           "can_keep_name": {
             "description": "this takes the last app of the project with it, so keep_name is possible",
             "type": "boolean"
@@ -18856,6 +18860,7 @@
           "to",
           "project",
           "can_keep_name",
+          "can_copy",
           "ready",
           "blocks",
           "ticks",

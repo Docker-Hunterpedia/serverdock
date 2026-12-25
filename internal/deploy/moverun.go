@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -415,10 +416,11 @@ func WireMoveRunner(h *DataHooks, r *Runner) {
 	h.MoveRoom, h.MoveCommit, h.MoveEngines = r.moveRoom, r.moveCommit, r.moveEngines
 	h.MoveTransfer = func(ctx context.Context, d DataDeploy) (func(), error) {
 		// Looked at once more while the old app still runs.
-		if err := r.roomForMove(ctx, d); err != nil {
+		sizes, err := r.roomForMove(ctx, d)
+		if err != nil {
 			return func() {}, err
 		}
-		return r.moveTransfer(ctx, d)
+		return r.moveTransfer(ctx, d, sizes)
 	}
 }
 
@@ -464,7 +466,8 @@ func samePin(ctx context.Context, q jobs.RowQuerier, server string, pin machine)
 
 // moveTransfer is DataHooks.MoveTransfer: the new image is there and the new app not started.
 // It stops the old app, copies its volumes and compares them. Every way out runs release.
-func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func(), err error) {
+// measured is the size of each volume by its name, as read just before (nil: not compared).
+func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy, measured map[string]int64) (release func(), err error) {
 	var undo []func()
 	release = func() {
 		for i := len(undo) - 1; i >= 0; i-- {
@@ -577,6 +580,18 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 			}
 			return release, fmt.Errorf("volume %s: %w", v.name, err)
 		}
+		// Docker logs a file it cannot read and goes on, so what arrived as it was read can
+		// still be a part.
+		if size := measured[v.name]; n < size/2 {
+			accepted, err := r.moveAccepted(ctx, m.id, tickLess)
+			if err != nil {
+				return release, err
+			}
+			if !accepted {
+				return release, actions.Conflict("volume %s: only %d bytes arrived of the %d it was measured at on %s, so the new app was not started. To take it as it is, move again and accept %q",
+					v.name, n, size, serverShown(m.fromServer), tickLess)
+			}
+		}
 		bytes += n
 	}
 	if err := r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
@@ -586,6 +601,21 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 		return release, err
 	}
 	return release, nil
+}
+
+// moveAccepted says whether the person who confirmed the move accepted key.
+func (r *Runner) moveAccepted(ctx context.Context, move int64, key string) (bool, error) {
+	var raw string
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT choices_json FROM app_moves WHERE id = ?`, move).Scan(&raw); err != nil {
+		return false, err
+	}
+	var choices struct {
+		Accept []string `json:"accept"`
+	}
+	if err := json.Unmarshal([]byte(raw), &choices); err != nil {
+		return false, errors.New("the choices of the move could not be read")
+	}
+	return slices.Contains(choices.Accept, key), nil
 }
 
 // copyVolume sends one volume from one server into the empty volume on the other, through a
