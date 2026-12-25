@@ -18428,7 +18428,7 @@
                   "type": "string"
                 },
                 "reason_code": {
-                  "description": "restored: a restore of ServerDock ended the move",
+                  "description": "restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone",
                   "type": "string"
                 },
                 "state": {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -75,49 +76,83 @@ func (r *Runner) returnTransfer(ctx context.Context, m openMove) (release func()
 	if err := samePin(ctx, r.cfg.DB.R, m.fromServer, m.fromPin); err != nil {
 		return release, err
 	}
-	if m.away || m.to == 0 {
-		return release, nil // nothing is sent to that server
+	if m.to == 0 {
+		return release, nil
 	}
+	if m.away {
+		// The person said to go on without that server. That was when the job was queued: if
+		// the confirmed machine answers now, the app is stopped all the same, so that two
+		// copies do not run.
+		if m.toServer == "" {
+			return release, nil
+		}
+		bounded, cancel := context.WithTimeout(ctx, awayStopWait)
+		undo = append(undo, cancel)
+		if err := r.stopMoved(bounded, m, &undo); err != nil {
+			r.cfg.Log.Warn("going back without stopping the moved app", "service", m.to, "err", err.Error())
+		}
+		return release, ctx.Err()
+	}
+	err = r.stopMoved(ctx, m, &undo)
+	if err != nil && m.toServer != "" {
+		// The list then says that this server can be left alone on the next try.
+		if werr := r.cfg.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE app_moves SET reason_code = ? WHERE id = ? AND state = 'returning'`, CodeServerAway, m.id)
+			return err
+		}); werr != nil {
+			err = errors.Join(err, werr)
+		}
+		r.cfg.Log.Warn("the moved app could not be stopped for a way back", "service", m.to, "err", err.Error())
+		err = actions.Conflict("the moved app could not be stopped on %s: go back again and accept %s to leave that server alone", serverShown(m.toServer), tickServerAway)
+	}
+	return release, err
+}
+
+// awayStopWait bounds the try to stop the moved app on a server the person gave up on.
+const awayStopWait = time.Minute
+
+// stopMoved stops the moved app where it is. What it takes is given back by undo.
+func (r *Runner) stopMoved(ctx context.Context, m openMove, undo *[]func()) error {
 	if err := samePin(ctx, r.cfg.DB.R, m.toServer, m.toPin); err != nil {
-		return release, fmt.Errorf("%w (confirm going back again to leave that server alone)", err)
+		return err
 	}
 	dst, done := r.pick(ctx, OfProject(m.toServer, m.toServer != ""))
-	undo = append(undo, done)
+	*undo = append(*undo, done)
 	if dst.pickErr != nil {
-		return release, dst.pickErr
+		return dst.pickErr
 	}
 	unlock, err := r.cfg.Locks.Lock(ctx, m.to)
 	if err != nil {
-		return release, err
+		return err
 	}
-	undo = append(undo, unlock)
+	*undo = append(*undo, unlock)
 	if err := dst.waitCommands(ctx, m.to); err != nil {
-		return release, err
+		return err
 	}
 	if r.cfg.HoldTasks != nil {
-		undo = append(undo, r.cfg.HoldTasks(ctx, m.to))
+		*undo = append(*undo, r.cfg.HoldTasks(ctx, m.to))
 	}
 	var live sql.NullInt64
 	var grace int
 	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT active_deploy_id, stop_grace_s FROM services WHERE id = ?`, m.to).Scan(&live, &grace); err != nil {
-		return release, err
+		return err
 	}
 	if !live.Valid {
-		return release, nil
+		return nil
 	}
 	running, err := dst.liveVersion(dst.leaseCtx(ctx), m.to, live.Int64)
 	if err != nil {
-		return release, err
+		return err
 	}
 	for _, c := range running {
 		if !c.Running {
 			continue
 		}
 		if err := dst.cfg.Ops.ContainerStop(ctx, c.ID, grace); err != nil {
-			return release, fmt.Errorf("the moved app could not be stopped: %w", err)
+			return fmt.Errorf("the moved app could not be stopped: %w", err)
 		}
 	}
-	return release, nil
+	return nil
 }
 
 // backMove is the switched move that gets app back, as judged for a way back.
@@ -211,7 +246,9 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		if err == nil && d.Gate != nil {
 			err = d.Gate.Check(ctx, RemoteServer(m.toServer))
 		}
-		away = err != nil
+		// Sent by the person, it is honoured also for a server that is connected: one that
+		// is taken over answers and does not stop the app.
+		away = err != nil || len(in.Accept) > 0
 	}
 	if away && len(in.Accept) == 0 {
 		return out, actions.ConflictCode(CodeServerAway, "%s cannot be asked to stop the app. It may still run there until that server is back: accept that to go back", agent.CleanText(m.toServer, 64))

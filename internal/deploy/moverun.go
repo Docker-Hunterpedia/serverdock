@@ -576,7 +576,7 @@ type AppMove struct {
 	FromServer string `json:"from_server"`
 	ToServer   string `json:"to_server"`
 	State      string `json:"state" enum:"preparing,running,switched,returning,returned,done,failed"`
-	ReasonCode string `json:"reason_code,omitempty" doc:"restored: a restore of ServerDock ended the move"`
+	ReasonCode string `json:"reason_code,omitempty" doc:"restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone"`
 	Reason     string `json:"reason,omitempty"`
 	CreatedAt  string `json:"created_at"`
 	StoppedAt  string `json:"stopped_at,omitempty" doc:"when the old app was stopped for the copy"`
