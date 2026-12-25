@@ -739,6 +739,8 @@ jobs:
         run: |
           go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/uploads ./internal/siteops
       - name: go test -race -tags integration, internal/deploy
+        # Also TestRealDeployFromAConfigFile (plan 0044): a deploy from serverdock.toml on the real
+        # BuildKit, with the profile loaded above.
         if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
         run: .github/scripts/split-tests.sh ./internal/deploy 4 integration
       - name: app network isolation over IPv6, checked to have run (plan 0043)

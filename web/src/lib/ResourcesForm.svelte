@@ -78,7 +78,8 @@
 			ctx.service = out.service;
 			const parts = [m.value ? `memory ${m.value.toLocaleString('en-US')} MB` : 'no memory limit', c.milli ? `CPU ${cpusText(c.milli)}` : 'no CPU limit', `no new privileges ${nnp ? 'on' : 'off'}`];
 			status = overriddenNotice(out.notice) || `Saved. The limits apply at the next deploy: ${parts.join(', ')}.`;
-			offer = !overriddenNotice(out.notice);
+			// Deploy now has something to apply unless the file wins over all that changed.
+			offer = !overriddenNotice(out.notice) || overriddenNotice(out.notice).includes('The other changes apply at the next deploy.');
 			await ctx.load(false);
 			await tick();
 			alerts?.focusStatus();
