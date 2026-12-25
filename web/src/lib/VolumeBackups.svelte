@@ -7,6 +7,7 @@
 	import { isAdmin } from './me.svelte';
 	import type { ServiceCtx } from './servicectx.svelte';
 	import type { Targets } from './targets';
+	import { previewNumber } from './previews';
 	import { remoteSays, restoreNews } from './volumes';
 	import VolumeItem from './VolumeItem.svelte';
 	import type { Volumes } from './volumes';
@@ -16,6 +17,7 @@
 	const svc = $derived(ctx.service!);
 	const mounts = $derived(svc.volumes ?? []);
 	const binds = $derived(mounts.filter((m) => m.kind === 'bind'));
+	const preview = $derived(previewNumber(svc.environment) > 0);
 	/** The enrolled server the app runs on, '' for this server. */
 	const remote = $derived(svc.server && svc.server !== 'local' ? svc.server : '');
 
@@ -104,7 +106,7 @@
 			{#if list}
 				{#if !list.target}<p>No backup target is saved, so volumes cannot be backed up. <a href="/settings/backups/storage">Set one in Settings › Backups › Storage</a>.</p>{/if}
 				{#each list.volumes as v (v.name)}
-					<VolumeItem service={ctx.ref} server={remote} {v} {targets} hasTarget={list.target} busy={ctx.busy} {act} say={(s) => ctx.say(s)} fail={(e) => ctx.fail(e)} />
+					<VolumeItem service={ctx.ref} {preview} server={remote} {v} {targets} hasTarget={list.target} busy={ctx.busy} {act} say={(s) => ctx.say(s)} fail={(e) => ctx.fail(e)} />
 				{/each}
 			{/if}
 		{/if}

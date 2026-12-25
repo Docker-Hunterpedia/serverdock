@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { previewNumber } from '../../../../../../../lib/previews';
 	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	import { goto } from '$app/navigation';
 	import { onMount, tick } from 'svelte';
@@ -432,6 +433,8 @@
 		const items = [...vols.map((v) => `${v.name}, at ${v.target}`), ...detached.map((d) => `${d.name} (detached: removed from the service earlier, data still on this server)`)];
 		const hasBinds = (svc.volumes ?? []).some((m) => m.kind === 'bind');
 		const n = items.length;
+		// A preview's volumes always go with its services: there is nothing to choose.
+		const preview = previewNumber(svc.environment) > 0;
 		let dns: Awaited<ReturnType<typeof deletionRecords>>;
 		reading = true;
 		try {
@@ -450,7 +453,9 @@
 				'Queued and running deploys of this service are cancelled when the delete is queued. Your next step is a fresh authenticator code.'
 			],
 			option: dns.option,
-			...(n > 0
+			...(n > 0 && preview
+				? { list: { heading: 'This preview service has volumes, and they are deleted with it:', items, after: 'The data cannot be recovered.' } }
+				: n > 0
 				? {
 						list: { heading: 'This service has volumes:', items, after: 'Folders on this server that are mounted into the service (bind mounts) are never deleted.' },
 						check: {
@@ -466,7 +471,7 @@
 					: {}),
 			label: `Type ${ref} to confirm`,
 			value: '',
-			confirm: n > 0 ? `Delete ${ref}, keep volumes` : label,
+			confirm: n > 0 ? (preview ? `Delete ${ref} and its volumes` : `Delete ${ref}, keep volumes`) : label,
 			match: ref,
 			invalid: `Type ${ref} exactly as shown, then choose ${n > 0 ? 'the Delete button' : label}.`,
 			confirmHint: `${n > 0 ? 'The Delete button' : label} works once the name above matches exactly.`,
@@ -476,7 +481,7 @@
 			dStatus = 'Cancelled. Nothing was deleted.';
 			return;
 		}
-		const deleteVolumes = n > 0 && r.checked;
+		const deleteVolumes = n > 0 && (preview || r.checked);
 		const end = ctx.begin('');
 		if (!end) return;
 		dStatus = 'Delete request sent, waiting for the answer…';

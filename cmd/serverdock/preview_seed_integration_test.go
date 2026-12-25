@@ -4,12 +4,14 @@ package main
 
 import (
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,10 +38,11 @@ func inContainer(command string) func(*testing.T, string, string) string {
 // newest backup that was read back, its own password works and the original's does not, a
 // server killed during the copy copies again, and the originals are only read.
 func TestIntegrationPreviewDatabaseCopy(t *testing.T) {
-	previewCopy(t, "sd-pv-seed", "211", true, []seedDB{
+	previewCopy(t, "sd-pv-seed", "211", cutKill, []seedDB{
 		{name: "pg", engine: "postgres", passVar: "POSTGRES_PASSWORD",
 			run:  inContainer(`psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"`),
-			fill: `CREATE TABLE items(i int); INSERT INTO items SELECT generate_series(1, 1000);`, after: `INSERT INTO items VALUES (-1);`,
+			fill: `CREATE TABLE items(i int); INSERT INTO items SELECT generate_series(1, 1000);
+				CREATE ROLE reporting; GRANT SELECT ON items TO reporting;`, after: `INSERT INTO items VALUES (-1);`,
 			count: `SELECT COUNT(*), SUM(i) FROM items;`, want: "1000|500500", original: "1001|500499",
 			try: `PGPASSWORD="$TRY" psql -XAtq -h "$(hostname -i | cut -d' ' -f1)" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c 'SELECT 1'`},
 		{name: "my", engine: "mysql", passVar: "MYSQL_PASSWORD",
@@ -52,8 +55,10 @@ func TestIntegrationPreviewDatabaseCopy(t *testing.T) {
 	})
 }
 
+// Redis is stopped while its file is replaced: a load that fails, and then a server killed
+// in the middle of one, can both be run again.
 func TestIntegrationPreviewRedisCopy(t *testing.T) {
-	previewCopy(t, "sd-pv-redis", "212", false, []seedDB{
+	previewCopy(t, "sd-pv-redis", "212", cutDownload, []seedDB{
 		{name: "cache", engine: "redis", passVar: "REDIS_PASSWORD",
 			run:  inContainer(`REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --no-auth-warning`),
 			fill: "SET a one\nSET b two\n", after: "SET c three\n",
@@ -63,7 +68,7 @@ func TestIntegrationPreviewRedisCopy(t *testing.T) {
 }
 
 func TestIntegrationPreviewMongoCopy(t *testing.T) {
-	previewCopy(t, "sd-pv-mongo", "213", false, []seedDB{
+	previewCopy(t, "sd-pv-mongo", "213", noCut, []seedDB{
 		{name: "docs", engine: "mongodb", passVar: "MONGO_INITDB_ROOT_PASSWORD",
 			run: func(t *testing.T, c, script string) string {
 				return strings.TrimSpace(dockerIn(t, "", "exec", c, "mongosh", "--quiet", "--norc", "--eval",
@@ -75,9 +80,57 @@ func TestIntegrationPreviewMongoCopy(t *testing.T) {
 	})
 }
 
-// previewCopy runs one project with these databases through a preview with a copy. With cut,
-// the server is killed during the copy.
-func previewCopy(t *testing.T, project, subnet string, cut bool, dbs []seedDB) {
+// How a copy is cut before it succeeds.
+const (
+	noCut       = iota
+	cutKill     // the server is killed during the copy
+	cutDownload // the download breaks off once; then the server is killed while it hangs
+)
+
+// faultyS3 breaks or holds the next load's download. A load reads the object twice: its
+// key first, then the whole of it.
+type faultyS3 struct {
+	inner *s3test.Fake
+	mu    sync.Mutex
+	arm   string // "", "break" or "hang"
+	gets  int
+	hung  chan struct{}
+}
+
+func (f *faultyS3) set(arm string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.arm, f.gets = arm, 0
+}
+
+func (f *faultyS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	arm := ""
+	if f.arm != "" && r.Method == http.MethodGet && r.URL.RawQuery == "" {
+		if f.gets++; f.gets == 2 {
+			arm, f.arm = f.arm, ""
+		}
+	}
+	f.mu.Unlock()
+	if arm == "" {
+		f.inner.ServeHTTP(w, r)
+		return
+	}
+	rec := httptest.NewRecorder()
+	f.inner.ServeHTTP(rec, r)
+	body := rec.Body.Bytes()
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	_, _ = w.Write(body[:len(body)*3/4])
+	_ = http.NewResponseController(w).Flush()
+	if arm == "hang" {
+		f.hung <- struct{}{}
+		<-r.Context().Done()
+	}
+	panic(http.ErrAbortHandler)
+}
+
+// previewCopy runs one project with these databases through a preview with a copy.
+func previewCopy(t *testing.T, project, subnet string, cut int, dbs []seedDB) {
 	t.Helper()
 	image := os.Getenv("SD_TEST_APP_IMAGE")
 	if image == "" {
@@ -91,7 +144,8 @@ func previewCopy(t *testing.T, project, subnet string, cut bool, dbs []seedDB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s3 := httptest.NewUnstartedServer(s3test.New())
+	faults := &faultyS3{inner: s3test.New(), hung: make(chan struct{}, 1)}
+	s3 := httptest.NewUnstartedServer(faults)
 	_ = s3.Listener.Close()
 	s3.Listener = l
 	s3.Start()
@@ -200,8 +254,32 @@ func previewCopy(t *testing.T, project, subnet string, cut bool, dbs []seedDB) {
 	for _, d := range dbs {
 		d.run(t, container(project, d.name), d.after)
 	}
+	if cut == cutDownload {
+		faults.set("break")
+		r.must("previews.rebuild", "", map[string]any{"project": project, "number": 1})
+		if why := wait("failed"); !strings.Contains(why, "backup") {
+			t.Fatalf("a broken download: %q", why)
+		}
+		faults.set("hang")
+	}
 	r.must("previews.rebuild", "", map[string]any{"project": project, "number": 1})
-	if cut {
+	kill := func() {
+		if err := r.proc.Cmd.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		_ = r.proc.Cmd.Wait()
+	}
+	if cut == cutDownload {
+		select {
+		case <-faults.hung:
+		case <-time.After(5 * time.Minute):
+			t.Fatal("no download hung")
+		}
+		time.Sleep(time.Second) // the agent writes what it has
+		kill()
+		start()
+	}
+	if cut == cutKill {
 		// The server is killed while the data is copied, and started again.
 		killed := false
 		for deadline := time.Now().Add(5 * time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
@@ -209,10 +287,7 @@ func previewCopy(t *testing.T, project, subnet string, cut bool, dbs []seedDB) {
 			r.scan(`SELECT COUNT(*) FROM jobs WHERE kind = 'preview_seed' AND state = 'running'`, &running)
 			if running == 1 {
 				time.Sleep(time.Second) // into the copy
-				if err := r.proc.Cmd.Process.Kill(); err != nil {
-					t.Fatal(err)
-				}
-				_ = r.proc.Cmd.Wait()
+				kill()
 				killed = true
 				break
 			}
@@ -226,7 +301,7 @@ func previewCopy(t *testing.T, project, subnet string, cut bool, dbs []seedDB) {
 		start()
 	}
 	wait("active")
-	if cut {
+	if cut != noCut {
 		var cuts int
 		r.scan(`SELECT COUNT(*) FROM jobs WHERE kind = 'preview_seed' AND state = 'failed' AND error = 'interrupted by restart'`, &cuts)
 		if cuts != 1 {

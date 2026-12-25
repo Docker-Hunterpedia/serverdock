@@ -22,6 +22,7 @@
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
 	import { upgradeNews } from '../../../../../lib/upgrades';
+	import { previewNumber } from '../../../../../lib/previews';
 	import { PRESETS, backupState, engineLabel, kindWord, listDatabases, presetOf, scheduleWords, size, testWords, type Backup, type BackupList, type Database, type Queued, type ScheduleOutput } from '../../../../../lib/databases';
 	import { DATABASE_OPEN, DATABASE_UNCHECKED, listServices, loadErrorMessage } from '../../../../../lib/services';
 	import { absolute } from '../../../../../lib/time';
@@ -29,6 +30,7 @@
 
 	// A member reads the backups; the schedule and the buttons are an administrator's.
 	const may = isAdmin();
+	let preview = $state(false);
 	const ref = $derived(`${page.params.project ?? ''}/${page.params.name ?? ''}`);
 	let db: Database | undefined = $state();
 	let open = $state(false);
@@ -74,6 +76,7 @@
 			// only the services list says whether it lets a wrong password in; unread keeps what was said
 			const own = services?.find((s) => s.service === ref);
 			if (services) [open, unchecked] = [!!own?.database_open, !!own?.database_unchecked];
+			if (own) preview = previewNumber(own.environment) > 0;
 			const before = db?.upgrade;
 			db = all.find((d) => d.service === ref);
 			list = l;
@@ -359,6 +362,8 @@
 		{#if !may}
 			{#if list}<p>{list.schedule ? `${scheduleWords(list.schedule)} (${list.timezone || 'UTC'}), keeping ${list.keep}.` : 'No schedule.'}{list.next_run ? ` Next scheduled backup: ${absolute(list.next_run)}.` : ''}</p>{/if}
 			<p class="hint">Changing the schedule, backing up now, testing and restoring need an administrator.</p>
+		{:else if preview}
+			<p class="hint">A preview's database is not backed up.</p>
 		{:else}
 		<form onsubmit={saveSchedule} novalidate>
 			<fieldset class="when">
@@ -389,7 +394,7 @@
 		{#if list}
 			{@const t = list.restore_test}
 			<p class="tested"><StatusIcon name={t?.state === 'failed' ? 'error' : t?.state === 'passed' ? 'ok' : 'info'} /> <span>{testWords(t, loadedAt)}</span></p>
-			{#if may}
+			{#if may && !preview}
 				<div class="actions">
 					<button type="button" onclick={() => queue('backups.test_restore')} aria-disabled={busy || !list.target ? 'true' : undefined}>Test a restore now</button>
 				</div>

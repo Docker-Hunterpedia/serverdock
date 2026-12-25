@@ -80,6 +80,12 @@ func TestPreviewRefusals(t *testing.T) {
 		{"domains.set_redirect", m{"name": "a.example.net"}, false},
 		{"services.env_set", m{"service": "base-pr-7/web"}, false},
 		{"services.redeploy", m{"service": "base-pr-7/web"}, false},
+		{"backups.run", m{"service": "base-pr-7/web"}, true},
+		{"backups.schedule_set", m{"service": "base-pr-7/web"}, true},
+		{"backups.restore", m{"service": "base-pr-7/web"}, true},
+		{"volumes.backup", m{"service": "base-pr-7/web"}, true},
+		{"volumes.schedule_set", m{"service": "base-pr-7/web"}, true},
+		{"backups.run", m{"service": "other/web"}, false},
 		{"services.files_set", m{"service": "base-pr-7/web"}, false},
 		{"services.get", m{"service": "base-pr-7/web"}, false},
 	} {
