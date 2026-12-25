@@ -1,6 +1,6 @@
 // Alerts on this browser (plan 0047, 47-E). The service worker is registered only when somebody switches them on.
 import type { components } from './api-types';
-import { Cancelled, runAction, withStepUp } from './api';
+import { runAction, withStepUp } from './api';
 
 export type Devices = components['schemas']['PushDevicesOutput'];
 export type Device = NonNullable<Devices['devices']>[number];
@@ -82,7 +82,9 @@ export async function switchOn(publicKey: string, label: string, showNames: bool
 		asked = undefined;
 		return out.id;
 	} catch (e) {
-		if (fresh && e instanceof Cancelled) await subscription.unsubscribe();
+		// Whatever went wrong: a kept one would later read as "removed". One the server did
+		// store is answered 410 by the push service and goes.
+		if (fresh) await subscription.unsubscribe();
 		throw e;
 	}
 }

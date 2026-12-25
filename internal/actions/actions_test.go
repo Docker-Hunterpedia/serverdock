@@ -731,3 +731,39 @@ func TestAnUnchangedCallIsNotRecorded(t *testing.T) {
 		t.Fatal(res, err, ran, rows())
 	}
 }
+
+// Unchanged skips the audit row and the guards: nothing that needs either may have it, and a
+// panic in it is caught like one in Execute.
+func TestUnchangedIsOnlyForAPlainMutateAction(t *testing.T) {
+	def := func() Def[in, int] {
+		return Def[in, int]{
+			Name: "test.same", Summary: "s", Risk: RiskMutate, Scope: ScopeAdmin, Target: target,
+			Unchanged: func(context.Context, Call, in) (int, bool) { panic("boom") },
+			Execute:   func(context.Context, Call, in) (int, error) { return 0, nil },
+		}
+	}
+	for name, change := range map[string]func(*Def[in, int]){
+		"read":           func(d *Def[in, int]) { d.Risk, d.Scope = RiskRead, ScopeRead },
+		"destructive":    func(d *Def[in, int]) { d.Risk = RiskDestructive },
+		"sensitive":      func(d *Def[in, int]) { d.Sensitive = true },
+		"removes access": func(d *Def[in, int]) { d.RemovesAccess = true },
+	} {
+		e := newEnv(t)
+		d := def()
+		change(&d)
+		func() {
+			defer func() {
+				if p := recover(); p == nil || !strings.Contains(fmt.Sprint(p), "Unchanged") {
+					t.Errorf("%s: %v", name, p)
+				}
+			}()
+			Register(e.reg, d)
+		}()
+	}
+	e := newEnv(t)
+	Register(e.reg, def())
+	admin := UserSessionActor("1", "s", RoleAdmin, ScopeAdmin, time.Time{})
+	if _, err := e.reg.Invoke(ctx, admin, "test.same", json.RawMessage(`{"name":"a"}`), Options{}); err == nil || !strings.Contains(err.Error(), "panicked") {
+		t.Error(err)
+	}
+}

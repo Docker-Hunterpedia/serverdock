@@ -67,6 +67,11 @@ func TestLeavingAPanelNameEndsTheSessions(t *testing.T) {
 	} {
 		had := g.panelStatus().Domain
 		reset()
+		// A device of the name that goes, whose session is no longer there (plan 0047, S2):
+		// ending the sessions would not reach it.
+		mustExec(t, g.st, `DELETE FROM push_subscriptions`)
+		mustExec(t, g.st, `INSERT INTO push_subscriptions(public_id, user_id, session_ref, endpoint_hash, sub_enc, provider, origin, label, show_names, created_at)
+			VALUES (?, 1, 'gone', randomblob(32), x'00', 'google', ?, 'd', 0, 0)`, strings.Repeat("g", 24), "https://"+had)
 		out := change(c.host, c.name)
 		if had == "" {
 			if !valid("other-secret") {
@@ -76,6 +81,9 @@ func TestLeavingAPanelNameEndsTheSessions(t *testing.T) {
 		}
 		if valid("other-secret") || valid("mine-secret") != c.kept || pendings() != 0 {
 			t.Errorf("%+v: other %v, mine %v, pending %d", c, valid("other-secret"), valid("mine-secret"), pendings())
+		}
+		if n := g.rowsOf(`SELECT count(*) FROM push_subscriptions`); c.name != had && n != 0 {
+			t.Errorf("%+v: the device of %s is still there", c, had)
 		}
 		if want := map[bool]string{true: "Everyone else was signed out", false: "you too"}[c.kept]; !strings.Contains(out.Notice, want) {
 			t.Errorf("%+v: %q", c, out.Notice)

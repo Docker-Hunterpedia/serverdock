@@ -26,6 +26,7 @@
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let gone = false;
+	let unknown = $state(false);
 
 	const on = $derived(here?.state === 'on' && !!list?.devices?.some((d) => d.id === here?.id));
 	/** This browser's device first. */
@@ -40,10 +41,12 @@
 	async function load() {
 		loadFailed = false;
 		try {
-			here = await confirmThisBrowser().catch(() => undefined);
+			unknown = false;
+			const ask = (again = false) => confirmThisBrowser(again).catch(() => void (unknown = true));
+			here = (await ask()) || undefined;
 			list = await runAction<Devices>('push.devices');
 			// The page asks once; a device that is gone since then is asked about again.
-			if (here?.id && !list.devices?.some((d) => d.id === here?.id)) here = await confirmThisBrowser(true).catch(() => undefined);
+			if (here?.id && !list.devices?.some((d) => d.id === here?.id)) here = (await ask(true)) || undefined;
 		} catch (e) {
 			if (gone) return;
 			loadFailed = true;
@@ -143,7 +146,9 @@
 			{:else if on}
 				<p><StatusIcon name="ok" /> This device gets your alerts.</p>
 			{:else}
-				{#if here?.state === 'moved'}
+				{#if unknown}
+					<p class="warn"><span aria-hidden="true">◌</span> Status unknown: whether this browser already gets your alerts could not be checked. Reload the page to check again.</p>
+				{:else if here?.state === 'moved'}
 					<p class="warn"><StatusIcon name="warn" /> The address of the panel changed. Switch on again.</p>
 				{:else if here}
 					<p class="warn"><StatusIcon name="warn" /> ServerDock no longer sends to this browser: it was removed, after a sign-out, a reset or 60 days of errors. Switch it on again.</p>
