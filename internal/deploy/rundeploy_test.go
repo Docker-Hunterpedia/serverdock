@@ -109,6 +109,7 @@ type fakeOps struct {
 	volInUse     map[string]bool
 	volEnsureFn  func(name string) error
 	gone         map[string]bool // volumes that do not exist
+	newFails     map[string]bool // volumes whose name is taken
 	dbOpen       bool            // the database takes any password
 	dbChecked    []agentops.DBCheckArgs
 	dbErr        error
@@ -473,6 +474,9 @@ func (f *fakeOps) VolumeMustExist(ctx context.Context, name string, _ int64) err
 // VolumeCreateNew is volume_ensure with must_be_new (a move's volume).
 func (f *fakeOps) VolumeCreateNew(ctx context.Context, name string, _ int64) error {
 	f.rec(ctx, "volume_create_new", name)
+	if f.newFails[name] {
+		return &agent.OpError{Code: agent.CodeConflict, Msg: "the volume already exists"}
+	}
 	return dead(ctx)
 }
 
