@@ -54,7 +54,7 @@ type fakeBox struct {
 type fakeCtr struct {
 	id            string
 	svc, dep, att int64
-	state         string // running or exited
+	state         string                 // running or exited
 	vols          []agentops.StateVolume // said when asked
 }
 
