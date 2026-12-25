@@ -18479,6 +18479,10 @@
             },
             "type": "array"
           },
+          "keep_name": {
+            "description": "the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move",
+            "type": "boolean"
+          },
           "max_down_min": {
             "description": "give up and go on as before after this many minutes of outage (1 to 360, default 30)",
             "type": "integer"
@@ -18537,6 +18541,10 @@
             },
             "type": "array"
           },
+          "keep_name": {
+            "description": "the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move",
+            "type": "boolean"
+          },
           "max_down_min": {
             "description": "give up and go on as before after this many minutes of outage (1 to 360, default 30)",
             "type": "integer"
@@ -18568,6 +18576,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "can_keep_name": {
+            "description": "this takes the last app of the project with it, so keep_name is possible",
+            "type": "boolean"
           },
           "from": {
             "description": "the server it runs on",
@@ -18633,6 +18645,7 @@
           "from",
           "to",
           "project",
+          "can_keep_name",
           "ready",
           "blocks",
           "ticks",

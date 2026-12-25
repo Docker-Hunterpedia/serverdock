@@ -154,6 +154,9 @@ func queueCheck(ctx context.Context, tx *sql.Tx, h *DataHooks, service int64, sn
 	if found {
 		return actions.Conflict("%s", foundVolumeMessage)
 	}
+	if err := swapRefusal(ctx, tx, service); err != nil {
+		return err
+	}
 	if err := movingRefusal(ctx, tx, service); err != nil {
 		return err
 	}

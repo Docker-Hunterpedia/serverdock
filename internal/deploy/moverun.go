@@ -111,10 +111,10 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO app_moves(mode, from_service_id, from_ref, from_server, from_instance, from_cert_serial, from_deploy_id,
-			to_service_id, to_ref, to_server, to_instance, to_cert_serial, state, choices_json, max_hold_min, actor_kind, actor_id, created_at)
-		VALUES ('move', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?)`,
+			to_service_id, to_ref, to_server, to_instance, to_cert_serial, state, choices_json, max_hold_min, actor_kind, actor_id, created_at, swap_names)
+		VALUES ('move', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?)`,
 		s.app, s.project+"/"+s.name, nullStr(s.from), nullStr(s.fromPin.instance), nullStr(s.fromPin.serial), s.live,
-		id, ref, nullStr(s.to), nullStr(s.toPin.instance), nullStr(s.toPin.serial), string(choices), in.holdMin(), jobs.ActorOf(c.Actor).Kind, jobs.ActorOf(c.Actor).ID, now)
+		id, ref, nullStr(s.to), nullStr(s.toPin.instance), nullStr(s.toPin.serial), string(choices), in.holdMin(), jobs.ActorOf(c.Actor).Kind, jobs.ActorOf(c.Actor).ID, now, in.KeepName)
 	if err != nil {
 		return err
 	}
@@ -488,7 +488,19 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 			jobs.FormatTime(time.Now()), back.id); err != nil {
 			return err
 		}
-		return handOver(ctx, tx, back.to, back.from)
+		if err := handOver(ctx, tx, back.to, back.from); err != nil {
+			return err
+		}
+		var swapped bool
+		if err := tx.QueryRowContext(ctx, `SELECT swapped FROM app_moves WHERE id = ?`, back.id).Scan(&swapped); err != nil || !swapped {
+			return err
+		}
+		skipped, err := swapNames(ctx, tx, back.id, d.Job, false)
+		if err != nil || skipped == "" {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE app_moves SET reason = ? WHERE id = ?`, skipped, back.id)
+		return err
 	}
 	if !errors.Is(err, errNotThisMove) {
 		return err
@@ -507,7 +519,19 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 	if _, err := tx.ExecContext(ctx, `DELETE FROM spare_volumes WHERE service_id = ? AND reason = 'move'`, m.to); err != nil {
 		return err
 	}
-	return handOver(ctx, tx, m.from, m.to)
+	if err := handOver(ctx, tx, m.from, m.to); err != nil {
+		return err
+	}
+	var keep bool
+	if err := tx.QueryRowContext(ctx, `SELECT swap_names FROM app_moves WHERE id = ?`, m.id).Scan(&keep); err != nil || !keep {
+		return err
+	}
+	skipped, err := swapNames(ctx, tx, m.id, d.Job, true)
+	if err != nil || skipped == "" {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE app_moves SET reason = ? WHERE id = ?`, skipped, m.id)
+	return err
 }
 
 // handOver gives what one app of a move did by itself to the other one.

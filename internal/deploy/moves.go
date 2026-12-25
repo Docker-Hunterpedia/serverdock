@@ -88,6 +88,9 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 	if moveFree(name) {
 		return nil
 	}
+	if err := d.swapGuard(ctx, in); err != nil {
+		return err
+	}
 	services, err := d.actionServices(ctx, name, in)
 	if err != nil {
 		return err
