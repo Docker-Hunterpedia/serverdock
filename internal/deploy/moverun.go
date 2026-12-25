@@ -235,6 +235,7 @@ type openMove struct {
 	fromRef        string
 	maxMin         int
 	fromDeploy     sql.NullInt64
+	away           bool // a way back that leaves the new server alone
 }
 
 func (r *Runner) moveOfDeploy(ctx context.Context, q jobs.RowQuerier, d DataDeploy, state string) (openMove, error) {
@@ -251,19 +252,18 @@ func (r *Runner) moveOfDeploy(ctx context.Context, q jobs.RowQuerier, d DataDepl
 
 // samePins refuses a server that is not the machine the person confirmed.
 func samePins(ctx context.Context, q jobs.RowQuerier, m openMove) error {
-	for _, side := range []struct {
-		server string
-		pin    machine
-	}{{m.fromServer, m.fromPin}, {m.toServer, m.toPin}} {
-		now, err := pinOf(ctx, q, side.server)
-		if errors.Is(err, errNoMachine) || err == nil && now != side.pin {
-			return actions.Conflict("%s is not the machine that was confirmed: it was enrolled again, or removed", serverShown(side.server))
-		}
-		if err != nil {
-			return err
-		}
+	if err := samePin(ctx, q, m.fromServer, m.fromPin); err != nil {
+		return err
 	}
-	return nil
+	return samePin(ctx, q, m.toServer, m.toPin)
+}
+
+func samePin(ctx context.Context, q jobs.RowQuerier, server string, pin machine) error {
+	now, err := pinOf(ctx, q, server)
+	if errors.Is(err, errNoMachine) || err == nil && now != pin {
+		return actions.Conflict("%s is not the machine that was confirmed: it was enrolled again, or removed", serverShown(server))
+	}
+	return err
 }
 
 // moveTransfer is DataHooks.MoveTransfer: the new image is there and the new app not started.
@@ -274,6 +274,13 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 		for i := len(undo) - 1; i >= 0; i-- {
 			undo[i]()
 		}
+	}
+	back, err := r.moveOfReturn(ctx, r.cfg.DB.R, d)
+	if err == nil {
+		return r.returnTransfer(ctx, back)
+	}
+	if !errors.Is(err, errNotThisMove) {
+		return release, err
 	}
 	m, err := r.moveOfDeploy(ctx, r.cfg.DB.R, d, "preparing")
 	if err != nil {
@@ -465,11 +472,27 @@ func (r *Runner) moveVolumes(ctx context.Context, service int64) ([]movedVolume,
 	return out, rows.Err()
 }
 
-// moveCommit is DataHooks.MoveCommit: the switch, in the new app's commit transaction. What
-// starts by itself changes hands with it; the old app keeps its volumes, variables and files,
-// and its version stays in the row for the way back. Its container is removed by the resync,
-// because it has no live version any more.
+// moveCommit is DataHooks.MoveCommit: the switch, or on the way back its mirror, in the
+// deploy's commit transaction. What starts by itself changes hands with it; the app that loses
+// keeps its volumes, variables and files. Its container is removed by the resync, because it
+// has no live version any more.
 func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error {
+	back, err := r.moveOfReturn(ctx, tx, d)
+	if err == nil {
+		// Only the old server has to be the confirmed machine: a new one that was taken over
+		// must not be able to block the way back.
+		if err := samePin(ctx, tx, back.fromServer, back.fromPin); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'returned', step = '', reason_code = NULL, reason = NULL, finished_at = ? WHERE id = ?`,
+			jobs.FormatTime(time.Now()), back.id); err != nil {
+			return err
+		}
+		return handOver(ctx, tx, back.to, back.from)
+	}
+	if !errors.Is(err, errNotThisMove) {
+		return err
+	}
 	m, err := r.moveOfDeploy(ctx, tx, d, "running")
 	if err != nil {
 		return err
@@ -477,29 +500,38 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 	if err := samePins(ctx, tx, m); err != nil {
 		return err
 	}
-	now := jobs.FormatTime(time.Now())
+	// The old version stays in the row for the way back.
+	if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', step = '', up_at = ?1, finished_at = ?1 WHERE id = ?2`, jobs.FormatTime(time.Now()), m.id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM spare_volumes WHERE service_id = ? AND reason = 'move'`, m.to); err != nil {
+		return err
+	}
+	return handOver(ctx, tx, m.from, m.to)
+}
+
+// handOver gives what one app of a move did by itself to the other one.
+func handOver(ctx context.Context, tx *sql.Tx, from, to int64) error {
 	var public sql.NullInt64
-	if err := tx.QueryRowContext(ctx, `SELECT public_port FROM services WHERE id = ?`, m.from).Scan(&public); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT public_port FROM services WHERE id = ?`, from).Scan(&public); err != nil {
 		return err
 	}
 	for _, q := range []struct {
 		sql  string
 		args []any
 	}{
-		{`UPDATE app_moves SET state = 'switched', step = '', up_at = ?1, finished_at = ?1 WHERE id = ?2`, []any{now, m.id}},
-		{`UPDATE services SET active_deploy_id = NULL, public_port = NULL, updated_at = ? WHERE id = ?`, []any{now, m.from}},
-		{`UPDATE services SET public_port = ? WHERE id = ?`, []any{public, m.to}},
+		{`UPDATE services SET active_deploy_id = NULL, public_port = NULL, updated_at = ? WHERE id = ?`, []any{jobs.FormatTime(time.Now()), from}},
+		{`UPDATE services SET public_port = ? WHERE id = ?`, []any{public, to}},
 		// Scheduled jobs: on there as they were here, and off here.
 		{`UPDATE cron_jobs SET (enabled, next_at) = (SELECT o.enabled, o.next_at FROM cron_jobs o WHERE o.service_id = ?1 AND o.name = cron_jobs.name) WHERE service_id = ?2
-			AND EXISTS (SELECT 1 FROM cron_jobs o WHERE o.service_id = ?1 AND o.name = cron_jobs.name)`, []any{m.from, m.to}},
-		{`UPDATE cron_jobs SET enabled = 0, next_at = NULL WHERE service_id = ?`, []any{m.from}},
-		{`UPDATE git_sources SET auto_deploy = (SELECT o.auto_deploy FROM git_sources o WHERE o.service_id = ?1) WHERE service_id = ?2 AND EXISTS (SELECT 1 FROM git_sources o WHERE o.service_id = ?1)`, []any{m.from, m.to}},
-		{`UPDATE git_sources SET auto_deploy = 0 WHERE service_id = ?`, []any{m.from}},
+			AND EXISTS (SELECT 1 FROM cron_jobs o WHERE o.service_id = ?1 AND o.name = cron_jobs.name)`, []any{from, to}},
+		{`UPDATE cron_jobs SET enabled = 0, next_at = NULL WHERE service_id = ?`, []any{from}},
+		{`UPDATE git_sources SET auto_deploy = (SELECT o.auto_deploy FROM git_sources o WHERE o.service_id = ?1) WHERE service_id = ?2 AND EXISTS (SELECT 1 FROM git_sources o WHERE o.service_id = ?1)`, []any{from, to}},
+		{`UPDATE git_sources SET auto_deploy = 0 WHERE service_id = ?`, []any{from}},
 		// The addresses GitHub, GitLab and CI know: nothing has to change there.
-		{`UPDATE webhooks SET service_id = ? WHERE service_id = ?`, []any{m.to, m.from}},
-		{`UPDATE image_hooks SET service_id = ? WHERE service_id = ?`, []any{m.to, m.from}},
-		{`UPDATE OR IGNORE volume_schedules SET service_id = ? WHERE service_id = ? AND schedule_cron IS NOT NULL`, []any{m.to, m.from}},
-		{`DELETE FROM spare_volumes WHERE service_id = ? AND reason = 'move'`, []any{m.to}},
+		{`UPDATE webhooks SET service_id = ? WHERE service_id = ?`, []any{to, from}},
+		{`UPDATE image_hooks SET service_id = ? WHERE service_id = ?`, []any{to, from}},
+		{`UPDATE OR IGNORE volume_schedules SET service_id = ? WHERE service_id = ? AND schedule_cron IS NOT NULL`, []any{to, from}},
 	} {
 		if _, err := tx.ExecContext(ctx, q.sql, q.args...); err != nil {
 			return err

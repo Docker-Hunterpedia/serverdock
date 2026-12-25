@@ -115,9 +115,18 @@ func unlabelledVolumeHelp(short, docker string) string {
 // is a transient failure.
 func (rn *run) ensureVolume(ctx context.Context, short, part, docker string) *failure {
 	var err error
+	back := false
 	if rn.snap.Move != 0 {
-		// A move's new app (plan 0046): what is there under its volume's name already is not
-		// ours to fill.
+		if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves WHERE id = ? AND from_service_id = ? AND state = 'returning')`,
+			rn.snap.Move, rn.svc.id).Scan(&back); err != nil {
+			return rn.dbFailure(ctx, err)
+		}
+	}
+	if back {
+		// The way back (plan 0046): a volume that is gone is an error, never a new empty one.
+		err = rn.r.cfg.Ops.VolumeMustExist(ctx, docker, rn.svc.id)
+	} else if rn.snap.Move != 0 {
+		// A move's new app: what is there under its volume's name already is not ours to fill.
 		err = rn.r.cfg.Ops.VolumeCreateNew(ctx, docker, rn.svc.id)
 	} else if part == "" && rn.snap.Switch == nil {
 		_, err = rn.r.cfg.Ops.VolumeEnsure(ctx, docker, rn.svc.id)

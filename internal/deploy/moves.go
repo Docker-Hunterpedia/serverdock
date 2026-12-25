@@ -156,15 +156,16 @@ type MoveDeleter interface {
 // cut-off jobs were settled: never while a move is being queued, whose rows and job are made in
 // one transaction. job is the job that ended, 0 for all.
 func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int64, now time.Time) error {
-	if job == 0 {
-		// A start: going back was cut (K11). The new app is the live one again and the old one
-		// stays kept, so the row says which and why.
-		if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', step = '', reason = 'Going back was interrupted' WHERE state = 'returning'`)
-			return err
-		}); err != nil {
-			return err
-		}
+	// A way back that nothing works on any more and that did not commit: the new app is the
+	// live one again (K11). A queued one stays and simply runs.
+	if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', step = '',
+				reason = COALESCE((SELECT d.reason FROM deploys d WHERE d.job_id = app_moves.job_id AND d.reason IS NOT NULL), 'Going back was interrupted')
+			WHERE state = 'returning' AND (?1 = 0 OR job_id = ?1)
+			AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = app_moves.job_id AND j.state IN ('queued', 'running'))`, job)
+		return err
+	}); err != nil {
+		return err
 	}
 	rows, err := db.R.QueryContext(ctx, `SELECT m.id, m.to_service_id, m.to_ref, m.job_id FROM app_moves m
 		WHERE m.state IN ('preparing', 'running') AND (?1 = 0 OR m.job_id = ?1 OR EXISTS
@@ -230,8 +231,8 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 	return errs
 }
 
-// registerMoveActions adds moves.plan, list and move. Cancel is deploys.cancel on the new app
-// for now; copy and go back are not built yet.
+// registerMoveActions adds moves.plan, list, move and go_back. Cancel is deploys.cancel on the
+// app being deployed for now.
 func registerMoveActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[MoveIn, MovePlanOut]{
 		Name: "moves.plan", Summary: "What moving an app to another server would do and what blocks it. It changes nothing.",
@@ -247,5 +248,10 @@ func registerMoveActions(r *actions.Registry, d *svcDeps) {
 		Name: "moves.move", Summary: "Move an app to another server: a new app is made there, the old one is stopped, its volumes are copied, and the new one takes over. The old volumes are kept.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true, Target: func(in MoveIn) string { return in.Service },
 		Execute: d.startMove,
+	})
+	actions.Register(r, actions.Def[GoBackIn, GoBackOut]{
+		Name: "moves.go_back", Summary: "Give a moved app back to the server it came from: the old version is deployed there on its kept data. What was changed on the new server since the move stays there.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true, Target: func(in GoBackIn) string { return in.Service },
+		Execute: d.goBack,
 	})
 }
