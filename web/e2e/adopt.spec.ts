@@ -109,7 +109,12 @@ test('the dry run, its questions, the typed name, a fresh code and the progress'
 	await page.getByRole('checkbox', { name: /Leave old-db-1 alone/ }).check();
 	await expect(page.getByRole('status').filter({ hasText: 'Something changed since this check.' })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Adopt shop…' })).toHaveAccessibleDescription('Something changed since this check. Check again.');
-	await page.getByRole('checkbox', { name: /Leave old-db-1 alone/ }).uncheck();
+	// The answer of a new check is not wiped when the plan is fresh again.
+	for (const change of ['check', 'uncheck'] as const) {
+		if (change === 'uncheck') await page.getByRole('checkbox', { name: /Leave old-db-1 alone/ }).uncheck();
+		await page.getByRole('button', { name: 'Check again', exact: true }).click();
+		await expect(page.getByRole('status').filter({ hasText: 'It can be adopted. Read what would happen.' })).toBeVisible();
+	}
 
 	// The start: the name, then a fresh code.
 	let fresh = false;
