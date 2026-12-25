@@ -52,6 +52,10 @@ type PortLister interface {
 
 // ServiceDeps are what the service actions need.
 type ServiceDeps struct {
+	// TemplateResets says which variables a copy of a template's project starts over with,
+	// by service (plan 0044): what a claim of the first account had written. May be nil.
+	TemplateResets func(template string) map[string]map[string]string
+
 	DB     *store.Store
 	Routes *Routes
 	// Boot opens Routes' boot gate when it is still closed (network_ensure, then
@@ -90,6 +94,9 @@ type ServiceDeps struct {
 	// Containers lists this install's containers (*agentops.Client): the overlap rule
 	// counts every container's bind sources. Nil refuses a bind entry (no answer, no save).
 	Containers ContainerLister
+	// Images looks for a built image before it is deployed again. Nil: the deploy's own
+	// pull stage finds out.
+	Images ImageLooker
 	// Host gives the Docker host's totals (*Engine) for services.set_resources, which
 	// refuses a memory or CPU limit above them. Nil: a limit cannot be saved (503); a
 	// request that clears the limits needs nothing.
@@ -418,6 +425,8 @@ type ServiceCreateIn struct {
 	// deploying image_ref, which must then be empty. With deploy:true the first build
 	// is queued; it deploys when it succeeds.
 	Git *GitSourceIn `json:"git,omitempty" doc:"build the service from a Dockerfile in this git repository instead of deploying an image (image_ref must then be empty); with deploy:true the first build is queued"`
+	// Upload makes a service that has neither yet: "serverdock up" brings its first image.
+	Upload bool `json:"upload,omitempty" doc:"make a service without an image or a repository; its first image comes from serverdock up (image_ref, git, server and deploy must then be empty)"`
 	// StaticCreate is track 43-C's (static.go).
 	StaticCreate
 }
@@ -434,6 +443,9 @@ func (in ServiceCreateIn) Validate() error {
 	if err := policy.ValidateName(in.Name); err != nil {
 		return fmt.Errorf("name: %w", err)
 	}
+	if in.Upload && (in.ImageRef != "" || in.Git != nil || in.Server != "" || in.Deploy || in.staticSpec() != nil) {
+		return errors.New("upload: give no image_ref, git, server, static or deploy: serverdock up brings the first version")
+	}
 	if in.Git != nil {
 		if in.ImageRef != "" {
 			return errors.New("image_ref: leave it empty for a service that builds from git")
@@ -449,7 +461,7 @@ func (in ServiceCreateIn) Validate() error {
 		if in.Git.StatusCredential != "" || in.Git.statusProvider() != "" {
 			return errors.New("git: set up commit statuses with services.set_git_source (it needs fresh two-factor confirmation)")
 		}
-	} else if _, err := policy.ParseRef(in.ImageRef); err != nil {
+	} else if _, err := policy.ParseRef(in.ImageRef); err != nil && !in.Upload {
 		return fmt.Errorf("image_ref: %w", err)
 	}
 	if _, err := in.settings(); err != nil {
@@ -1416,6 +1428,8 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 		if inst, err = d.Builds.githubInstallation(ctx, *in.Git); err != nil {
 			return ServiceChangeOut{}, err
 		}
+	} else if in.Upload {
+		pull = placeholderImage
 	} else if pull, err = d.checkImage(in.ImageRef); err != nil {
 		return ServiceChangeOut{}, err
 	}
@@ -1502,7 +1516,7 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 				switch {
 				case in.staticSpec() != nil:
 					return actions.Conflict("%s cannot publish static sites: they run on this server", have.String)
-				case in.Git != nil:
+				case in.Git != nil || in.Upload:
 					return actions.Conflict("%s runs image services only: a service that builds from git can run on this server", have.String)
 				case in.PublicPort != nil:
 					return actions.Conflict("public ports are not available on %s: its apps are served on their own domains", have.String)
@@ -1538,6 +1552,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			}
 			if err := newAppGuard(ctx, tx, id, d.Now()); err != nil {
 				return err
+			}
+			if in.PublicPort != nil || in.Domain != "" {
+				if err := keptShut(ctx, tx, id); err != nil {
+					return err
+				}
 			}
 			if in.Git != nil {
 				if err := d.Builds.saveGit(ctx, tx, id, *in.Git, inst, now); err != nil {
@@ -1953,6 +1972,11 @@ func (d *svcDeps) setPublicPort(ctx context.Context, in PublicPortIn) (ServiceCh
 // route lock is taken) and takes no service or allocation lock.
 func (d *svcDeps) writePort(ctx context.Context, id int64, port sql.NullInt64) error {
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if port.Valid {
+			if err := keptShut(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE services SET public_port = ?, updated_at = ? WHERE id = ?`, port, d.stamp(), id)
 		return err
 	})

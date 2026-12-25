@@ -36,6 +36,7 @@ const (
 	OpNetworkEnsure    = "network_ensure"
 	OpNetworkInspect   = "network_inspect"
 	OpHealthCheck      = "health_check"
+	OpAppPassword      = "app_password"
 	OpProxyApply       = "proxy_apply"
 	// Plan 0005 step 3 (ADR 0012 addendum A): volumes and project networks.
 	OpVolumeEnsure         = "volume_ensure"
@@ -210,6 +211,9 @@ var opSpecs = []OpSpec{
 	{Name: OpTaskBegin, EnrolledOK: true, Timeout: 2 * shortOpTimeout},
 	{Name: OpEvents, MaxProgressLines: 1, Timeout: 0}, // one progress line: "the stream is open"
 	{Name: OpHealthCheck, EnrolledOK: true, Timeout: shortOpTimeout},
+	// Plan 0044 E. Local-only: it signs in to one app of a template and changes the password
+	// the app was published with. Its requests are bounded to 30 s in all.
+	{Name: OpAppPassword, Timeout: shortOpTimeout},
 	// The agent owns Caddy (ADR 0004). 20 s covers provisioning, start and the
 	// bind-failure retries (a reload does not wait for the old servers' grace).
 	{Name: OpProxyApply, MaxRequest: MaxProxyApplyRequest, EnrolledOK: true, Timeout: ProxyApplyTimeout},
@@ -261,8 +265,8 @@ var opSpecs = []OpSpec{
 	{Name: OpDockerRemove, Timeout: 6 * time.Minute},
 	// Plan 0042. A Stop copy runs at most 6 hours and a running one 6 hours; the dump and load
 	// of an upgrade are bounded like a backup.
-	{Name: OpVolumeOut, Timeout: volumeStreamOpTimeout, Data: true},
-	{Name: OpVolumeIn, Timeout: volumeStreamOpTimeout, Input: true},
+	{Name: OpVolumeOut, EnrolledOK: true, Timeout: volumeStreamOpTimeout, Data: true},
+	{Name: OpVolumeIn, EnrolledOK: true, Timeout: volumeStreamOpTimeout, Input: true},
 	{Name: OpDBReady, Timeout: shortOpTimeout},
 	{Name: OpDBSetPassword, Timeout: helperOpTimeout},
 	{Name: OpDBScramSecret, Timeout: shortOpTimeout},

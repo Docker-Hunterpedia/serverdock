@@ -1,0 +1,30 @@
+# ntfy, closed to anonymous visitors. MIT (templates/LICENSE). Works with `docker compose up` too.
+services:
+  ntfy:
+    image: binwiederhier/ntfy:v2.39.0
+    entrypoint: ["/bin/sh", "-c"]
+    # Serves, and makes the administrator once from the generated password: the user file is
+    # there only after the server has started.
+    command: ['(for i in 1 2 3 4 5 6; do for j in 1 2 3 4 5 6 7 8 9 10; do sleep 1; NTFY_PASSWORD="$$ADMIN_PASSWORD" ntfy user add --ignore-exists --role=admin admin && break 2; done; done) & exec ntfy serve']
+    ports:
+      # Only this machine: ServerDock opens no port for it, the domain serves it.
+      - "127.0.0.1:8081:80"
+    environment:
+      NTFY_BASE_URL: ${DOMAIN}
+      NTFY_BEHIND_PROXY: "true"
+      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db
+      NTFY_AUTH_FILE: /var/lib/ntfy/auth.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    volumes:
+      - cache:/var/cache/ntfy
+      - data:/var/lib/ntfy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:80/v1/health | grep -q '\"healthy\":true'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+volumes:
+  cache:
+  data:

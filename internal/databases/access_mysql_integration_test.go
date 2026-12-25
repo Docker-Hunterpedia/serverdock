@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,7 +132,7 @@ func TestIntegrationMySQL(t *testing.T) {
 			l.Close()
 			s := ports.New(ports.Options{})
 			defer s.Close()
-			status, err := s.Apply([]agentops.PortForward{{Proto: "tcp", Port: port, Target: addr, Allow: []string{subnet}, Mode: agentops.PortModeMySQL,
+			status, err := s.Apply([]agentops.PortForward{{Proto: "tcp", Port: port, Target: addr, Allow: []string{subnet, hostIsSeenAs(t, gateway)}, Mode: agentops.PortModeMySQL,
 				Names: []string{gateway}, Verify: func(context.Context) error { return nil }}}, nil, []netip.Prefix{netip.MustParsePrefix(subnet)}, false)
 			if err != nil || status[0].State != agentops.PortOpen {
 				t.Fatal(status, err)
@@ -158,6 +159,18 @@ func TestIntegrationMySQL(t *testing.T) {
 			}
 			if out, err := client("--ssl-mode=VERIFY_CA", "--ssl-ca=/sd/other.pem"); err == nil {
 				t.Error("a wrong authority was accepted:", out)
+			}
+
+			through := net.JoinHostPort(gateway, strconv.Itoa(port))
+			startOfMySQL(t, through)
+			// A signed-in connection is idle for longer than the limit of its start.
+			for _, v := range []string{"TLSv1.2", "TLSv1.3"} {
+				out, err := docker(t, "run", "--rm", "--name", "sd-43d3-client", "-e", "MYSQL_PWD="+pw, "--entrypoint", "sh", image, "-c",
+					`(echo "SELECT 'first';"; sleep 14; echo "SHOW STATUS LIKE 'Ssl_version';") | mysql --protocol=TCP -h `+gateway+
+						` -P `+strconv.Itoa(port)+` -u app --connect-timeout=10 -N -B -n --skip-reconnect --ssl-mode=REQUIRED --tls-version=`+v)
+				if err != nil || !strings.Contains(out, "Ssl_version\t"+v) {
+					t.Error("an idle signed-in connection,", v, out, err)
+				}
 			}
 
 			// 100 connections given up before and inside the handshake, from the address the

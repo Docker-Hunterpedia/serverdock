@@ -56,6 +56,10 @@ func (d *svcDeps) savedSettings(ctx context.Context, service int64) (savedSettin
 	upTo("app.cpus", f.cpusMilli)
 	upTo("app.replicas", max(f.replicas, 1))
 	argv("app.command", f.command)
+	if f.static != nil {
+		text("static.dir", f.static.Dir)
+		text("static.spa", strconv.FormatBool(f.static.SPA))
+	}
 	for _, p := range f.processes {
 		argv("processes."+p.Name+".command", p.Command)
 		upTo("processes."+p.Name+".replicas", p.Replicas)

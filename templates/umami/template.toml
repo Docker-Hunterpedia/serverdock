@@ -1,0 +1,45 @@
+name     = "Umami"
+version  = "1"
+summary  = "Website statistics without cookies"
+homepage = "https://umami.is"
+source   = "https://github.com/umami-software/umami"
+licence  = "MIT"
+docs = [
+  "https://github.com/umami-software/umami/blob/v3.5.1/README.md",
+  "https://github.com/umami-software/umami/blob/v3.5.1/docker-compose.yml",
+  "https://github.com/umami-software/umami/blob/v3.5.1/LICENSE",
+]
+web = { service = "umami", port = 3000 }
+
+[first_account]
+kind   = "default_password"
+recipe = "umami"
+note   = """
+Umami starts with the password admin / umami. After the first deploy ServerDock changes it, straight to the app, to the value of the variable SERVERDOCK_ADMIN_PASSWORD, and checks that the old one is refused. Only then can the app get a domain. Sign in as admin with that value."""
+
+[[database]]
+service = "db"
+engine  = "postgres"
+
+[[variable]]
+name     = "ADMIN_PASSWORD"
+generate = 24
+
+[[variable]]
+name     = "DB_PASSWORD"
+generate = 24
+
+[[variable]]
+name     = "APP_SECRET"
+generate = 32
+
+[[variable]]
+name     = "TWO_FACTOR_ENCRYPTION_KEY"
+generate = 32
+
+[check]
+path   = "/api/heartbeat"
+status = 200
+
+[test]
+from = { umami = "3.4.1" }

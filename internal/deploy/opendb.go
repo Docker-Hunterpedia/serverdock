@@ -3,9 +3,12 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"slices"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 // A switch of a database's data brings back that volume's own access rules: with
@@ -13,29 +16,23 @@ import (
 // own rules, and the real server then lets anyone in (plan 0042, D).
 
 // checkOpen signs in to the database with a wrong password, after the commit of a deploy that
-// switched its data, or of any deploy while services.database_open is set. It sets or clears
-// that column and fails nothing: the data is already in place.
+// switched its data, of the first one since it was recorded as a database, or of any deploy
+// while services.database_open is set. It sets or clears that column and fails nothing: the
+// data is already in place.
 func (rn *run) checkOpen(ctx context.Context) {
 	engine := rn.gate.engine // set for a database of this server only
-	password := map[string]string{"postgres": "POSTGRES_PASSWORD", "mysql": "MYSQL_PASSWORD", "redis": "REDIS_PASSWORD"}[engine]
-	if password == "" {
+	env := wrongPassword(engine, rn.input.Env)
+	if env == nil {
 		return
 	}
-	var flagged bool
-	if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT database_open FROM services WHERE id = ?`, rn.svc.id).Scan(&flagged); err != nil {
+	var flagged, first bool
+	if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT s.database_open, EXISTS(SELECT 1 FROM databases x WHERE x.service_id = s.id
+		AND NOT EXISTS(SELECT 1 FROM deploys d WHERE d.service_id = s.id AND d.id <> ?1 AND unixepoch(d.committed_at) >= unixepoch(x.created_at)))
+		FROM services s WHERE s.id = ?2`, rn.deploy, rn.svc.id).Scan(&flagged, &first); err != nil {
 		return
 	}
-	if rn.snap.Switch == nil && !flagged {
+	if rn.snap.Switch == nil && !flagged && !first {
 		return
-	}
-	var env []string
-	for _, v := range rn.input.Env {
-		switch v.Name {
-		case password:
-			env = append(env, v.Name+"=not-"+v.Value)
-		case "POSTGRES_USER", "POSTGRES_DB", "MYSQL_USER", "MYSQL_DATABASE", "MYSQL_ROOT_PASSWORD":
-			env = append(env, v.Name+"="+v.Value)
-		}
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -56,4 +53,72 @@ func (rn *run) checkOpen(ctx context.Context) {
 			routes.DatabasesChanged(cctx)
 		}
 	}
+}
+
+// wrongPassword is the environment of a sign-in that must fail: the database's own, with the
+// password changed. nil: not an engine this check knows, or no password.
+func wrongPassword(engine string, vars []policy.EnvVar) []string {
+	password := map[string]string{"postgres": "POSTGRES_PASSWORD", "mysql": "MYSQL_PASSWORD", "redis": "REDIS_PASSWORD"}[engine]
+	var env []string
+	found := false
+	for _, v := range vars {
+		switch v.Name {
+		case password:
+			env, found = append(env, v.Name+"=not-"+v.Value), true
+		case "POSTGRES_USER", "POSTGRES_DB", "MYSQL_USER", "MYSQL_DATABASE", "MYSQL_ROOT_PASSWORD":
+			env = append(env, v.Name+"="+v.Value)
+		}
+	}
+	if !found {
+		return nil
+	}
+	return env
+}
+
+// ErrDatabaseNotRunning: there is no live container to sign in to.
+var ErrDatabaseNotRunning = errors.New("the database is not running")
+
+// DatabaseOpen signs in to a running database with a wrong password, records the answer and
+// returns it (plan 0044: a database that is recorded while it runs is looked at then).
+func (r *Runner) DatabaseOpen(ctx context.Context, service int64) (bool, error) {
+	var deploy, env int64
+	var engine string
+	err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT d.id, ifnull(json_extract(d.snapshot_json, '$.env_version_id'), 0), x.engine
+		FROM services s JOIN deploys d ON d.id = s.active_deploy_id JOIN databases x ON x.service_id = s.id WHERE s.id = ?`, service).Scan(&deploy, &env, &engine)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && env == 0 {
+		return false, ErrDatabaseNotRunning
+	}
+	if err != nil {
+		return false, err
+	}
+	_, doc, err := openEnvVersion(ctx, r.cfg.DB.R, r.cfg.Box, service, env)
+	if err != nil {
+		return false, err
+	}
+	vars := make([]policy.EnvVar, len(doc.Vars))
+	for i, v := range doc.Vars {
+		vars[i] = policy.EnvVar{Name: v.Name, Value: v.Value, Secret: v.Secret}
+	}
+	wrong := wrongPassword(engine, vars)
+	if wrong == nil {
+		return false, errors.New("this database has no password to try")
+	}
+	containers, err := r.liveVersion(ctx, service, deploy)
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(containers, func(c liveContainer) bool { return c.Process == "" && c.Running })
+	if i < 0 {
+		return false, ErrDatabaseNotRunning
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	res, err := r.cfg.Ops.DBCheck(cctx, agentops.DBCheckArgs{Container: containers[i].ID, Service: service, Engine: engine, Env: agentops.Hide(wrong)})
+	if err != nil {
+		return false, err
+	}
+	return res.OK, r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE services SET database_open = ? WHERE id = ?`, res.OK, service)
+		return err
+	})
 }

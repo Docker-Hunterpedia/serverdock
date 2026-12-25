@@ -33,7 +33,12 @@ const (
 
 // Origin says where a stack's file came from. Template and Version are set for SourceTemplate
 // only.
-type Origin struct{ Source, Template, Version string }
+type Origin struct {
+	Source, Template, Version string
+	// Ready runs when every service is saved and before any deploy is queued: what a first
+	// deploy has to find in place (a database's record, a login).
+	Ready func(context.Context) error
+}
 
 func (o Origin) valid() error {
 	switch {
@@ -263,7 +268,8 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 		if err != nil {
 			return nil, err
 		}
-		sp.doc, sp.account, sp.existing = doc, account, found
+		// A row with nothing applied yet (an install writes it first) is not a stack.
+		sp.doc, sp.account, sp.existing = doc, account, found && len(doc.Services) > 0
 	}
 	sp.existing = sp.existing || len(have) > 0
 
@@ -557,6 +563,11 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 			return DeployOut{}, partial(err, out, ref, ds)
 		}
 		out.Services = append(out.Services, ds)
+	}
+	if from.Ready != nil {
+		if err := from.Ready(ctx); err != nil {
+			return DeployOut{}, err
+		}
 	}
 	if in.Deploy {
 		if err := queueDeploys(d, s, &out, sp, deploys); err != nil {

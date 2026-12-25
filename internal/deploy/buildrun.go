@@ -107,8 +107,11 @@ type buildRow struct {
 	project, name, imageHint string
 	source                   string // git | upload
 	uploadID, uploadSum      string
+	uploadSize               int64
 	// What serverdock.toml gave the build: the row it is kept in, 0 for none.
 	configID int64
+	// The folder of the repository a static site's build publishes: the source's, or the file's.
+	folder string
 }
 
 func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildIn) (RunBuildOut, error) {
@@ -119,9 +122,9 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	var commit, repo, provider sql.NullString
 	var inst sql.NullInt64
 	err := e.DB.R.QueryRowContext(ctx, `SELECT b.id, b.service_id, b.number, b.status, b.ref, b.commit_sha, b.status_repo, b.status_installation, b.status_provider, pr.name, s.name,
-		b.source, ifnull(b.upload_id, ''), ifnull(b.upload_sha256, '')
+		b.source, ifnull(b.upload_id, ''), ifnull(b.upload_sha256, ''), ifnull(b.upload_bytes, 0)
 		FROM builds b JOIN services s ON s.id = b.service_id JOIN projects pr ON pr.id = s.project_id WHERE b.job_id = ?`, in.Job).
-		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name, &b.source, &b.uploadID, &b.uploadSum)
+		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name, &b.source, &b.uploadID, &b.uploadSum, &b.uploadSize)
 	if err != nil {
 		return RunBuildOut{}, errors.New("the build could not be read")
 	}
@@ -189,7 +192,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		if e.Uploads == nil {
 			return fail(build.CodeSourceGone, "uploads are not available on this server")
 		}
-		src, err := e.Uploads.Source(ctx, b.service, b.uploadID, b.uploadSum)
+		src, err := e.Uploads.Source(ctx, b.service, b.uploadID, b.uploadSum, b.uploadSize)
 		if err != nil {
 			return fail(build.CodeSourceGone, "the uploaded files are gone; run serverdock up again")
 		}
@@ -203,6 +206,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 			return fail(build.CodeBuild, "the saved repository URL is not valid any more")
 		}
 		req = build.Request{Repo: repoURL, Ref: g.branch, Commit: b.commit, Dockerfile: g.dockerfile, ContextDir: g.contextDir, Folder: g.folder, Tag: build.ImageTag(b.service, b.number)}
+		b.folder = g.folder
 		switch {
 		case g.kind == "github":
 			if e.GitHub == nil {
@@ -294,7 +298,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		return fail(build.CodeBuild, "the built image could not be recorded")
 	}
 	log.Line("== queuing the deploy of " + res.Tag)
-	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload", preview: in.preview})
+	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload", folder: b.folder, preview: in.preview})
 	if err != nil {
 		msg := "the image was built but its deploy could not be queued"
 		var ue *actions.UserError
@@ -313,6 +317,19 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		e.report(b, commitstatus.Running, fmt.Sprintf("Built; deploying (#%d)", dep.Deploy))
 	}
 	return RunBuildOut{Build: b.number, Status: "succeeded", Deploy: dep.Deploy}, nil
+}
+
+// sweepUploads removes the files of uploads that no queued or running build names.
+func (e *BuildEngine) sweepUploads() {
+	s, ok := e.Uploads.(interface{ Sweep(context.Context) error })
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := s.Sweep(ctx); err != nil {
+		e.Log.Warn("the old uploads could not be swept", "err", err.Error())
+	}
 }
 
 func statusText(msg string) string {
@@ -493,6 +510,8 @@ func (e *BuildEngine) sendProviderStatus(buildID int64, state, desc string) {
 // the deploy came from a build that reports statuses, the final one is sent. It does
 // one indexed read and never blocks.
 func (e *BuildEngine) DeployDone(j jobs.Job) {
+	// Every job that ran ends here, however it ended: an upload whose build is over goes now.
+	e.sweepUploads()
 	if j.Kind != jobs.KindDeploy && j.Kind != jobs.KindDataDeploy {
 		return
 	}
@@ -596,18 +615,24 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 			}
 		}
 	}
+	// The file's folder of the repository takes the source's place, in the build and in its record.
+	folder := b.folder
+	if folder != "" && file.Static != nil {
+		folder = snap.Static.Dir
+	}
 	err = e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		id, err := storeConfig(ctx, tx, e.Box, b.service, data, e.stamp())
 		if err != nil {
 			return err
 		}
 		b.configID = id
-		_, err = tx.ExecContext(ctx, `UPDATE builds SET config_file_id = ? WHERE id = ?`, id, b.id)
+		_, err = tx.ExecContext(ctx, `UPDATE builds SET config_file_id = ?, source_dir = COALESCE(NULLIF(?, ''), source_dir) WHERE id = ?`, id, folder, b.id)
 		return err
 	})
 	if err != nil {
 		return failed
 	}
+	b.folder, req.Folder = folder, folder
 	req.BuildArgs = file.Build.Args
 	for _, name := range file.Build.Secrets {
 		i := slices.IndexFunc(vars, func(v envDocVar) bool { return v.Name == name })
@@ -635,6 +660,7 @@ func shownConfig(err, other error) error {
 type builtFrom struct {
 	config int64 // the row of serverdock.toml, 0 for none
 	upload bool
+	folder string // the folder of the repository the image holds, "" when it was not built from one
 	// preview is the step of a preview's build.
 	preview *jobs.PreviewStep
 }
@@ -668,6 +694,10 @@ func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64,
 		if err := d.applyFile(ctx, r.id, from.config, &snap, f, false); err != nil {
 			return DeployOut{}, 0, err
 		}
+	}
+	// The image holds the folder it was built from, whatever is saved or switched since.
+	if from.folder != "" && snap.Static != nil {
+		snap.Static = &StaticSpec{Dir: from.folder, SPA: snap.Static.SPA}
 	}
 	if err := snap.Validate(); err != nil {
 		return DeployOut{}, 0, actions.InvalidInput("%v", err)

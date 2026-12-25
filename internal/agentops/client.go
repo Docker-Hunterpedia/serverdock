@@ -228,7 +228,7 @@ func (c *Client) ContainerInspect(ctx context.Context, id string) (ContainerStat
 		return ContainerState{}, errors.New("agentops: id must be a full 64-character hex container id")
 	}
 	var r ContainerState
-	if err := c.call(ctx, agent.OpContainerInspect, IDArgs{ID: id}, &r, nil); err != nil {
+	if err := c.call(ctx, agent.OpContainerInspect, InspectArgs{ID: id, Volumes: c.ReportsVolumes()}, &r, nil); err != nil {
 		return ContainerState{}, err
 	}
 	if r.ID != id || !stateWord().MatchString(r.State) || !okAddr(r.IP) || !okAddr(r.ConfiguredIP) ||
@@ -249,6 +249,13 @@ func cleanLabels(in map[string]string) map[string]string {
 		out[agent.CleanText(k, 64)] = agent.CleanText(v, 256)
 	}
 	return out
+}
+
+// ReportsVolumes is true for an enrolled server whose agent says which volumes a container
+// mounts.
+func (c *Client) ReportsVolumes() bool {
+	w, ok := c.c.(interface{ WantsVolumes() bool })
+	return ok && w.WantsVolumes()
 }
 
 // ContainerList lists this install's containers in every state.
@@ -353,6 +360,19 @@ func (c *Client) HealthCheck(ctx context.Context, a HealthArgs) (HealthResult, e
 	}
 	if r.Status < 0 || r.Status > 999 || r.MS < 0 {
 		return HealthResult{}, bad(agent.OpHealthCheck, "result")
+	}
+	r.Err = agent.CleanText(r.Err, 128)
+	return r, nil
+}
+
+// AppPassword replaces the published password of one app (app_password).
+func (c *Client) AppPassword(ctx context.Context, a AppPasswordArgs) (AppPasswordResult, error) {
+	var r AppPasswordResult
+	if err := c.call(ctx, agent.OpAppPassword, a, &r, nil); err != nil {
+		return AppPasswordResult{}, err
+	}
+	if r.State != PasswordOurs && r.State != PasswordOther && r.State != PasswordUnclear {
+		return AppPasswordResult{}, bad(agent.OpAppPassword, "result")
 	}
 	r.Err = agent.CleanText(r.Err, 128)
 	return r, nil

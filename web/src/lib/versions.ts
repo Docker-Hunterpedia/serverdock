@@ -73,12 +73,14 @@ export const BUSY_FRAGMENT = 'queued or running';
 export const isBusyReason = (why: string | undefined) => !!why && why.includes(BUSY_FRAGMENT);
 
 /** The one-version dialog. */
-export function deleteOneSpec(ref: string, v: Version) {
+export function deleteOneSpec(ref: string, v: Version, git: boolean) {
 	const n = versionNumber(v);
 	const lines = [`Image ${v.image_id.replace(/^sha256:/, '').slice(0, 12)}…, ${upTo(v.size)}.`];
 	const warnings: string[] = [];
+	// An app without a Git source was made with `serverdock up`: the folder is where its code is.
+	const again = git ? ' To run this code again, build it again from git.' : ' To run this code again, run `serverdock up` again.';
 	if (v.if_deleted === 'pull_again') lines.push(`Rolling back to #${n} will pull it again from ${registryHost(versionRef(v))} by digest. That fails if the registry no longer has it.`);
-	else warnings.push(`#${n} ${builtHere(versionRef(v)) ? 'was built here' : 'has no recorded digest'}: it can no longer be rolled back to.${builtHere(versionRef(v)) ? ' To run this code again, build it again from git.' : ''}`);
+	else warnings.push(`#${n} ${builtHere(versionRef(v)) ? 'was built here' : 'has no recorded digest'}: it can no longer be rolled back to.${builtHere(versionRef(v)) ? again : ''}`);
 	lines.push('Recorded in the audit log. Next, you confirm with a fresh two-factor code.');
 	return { title: `Delete version #${n} of ${ref}?`, lines, warnings, confirm: `Delete version #${n}`, danger: true };
 }

@@ -37,7 +37,7 @@ const (
 	// proxy_apply. It needs proxy/1.
 	CapGuard = "guard/1"
 	// CapVolumeStream is the capability of volume_out and volume_in on an enrolled server
-	// (plan 0042 B7). No agent announces it yet.
+	// (plan 0042 B7). Such an agent also says, when asked, which volumes a container mounts.
 	CapVolumeStream = "volume_stream/1"
 	// CapInstances (plan 0043): several containers of one deploy (names that end in -i<k>)
 	// and pools in proxy_apply.

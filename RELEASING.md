@@ -69,6 +69,8 @@ There is no YubiKey (the maintainer's choice, 2026-12-11). `next` is a software 
 6. **If `internal/agentupgrade`, or the agent `upgrade` or `upgrade-guard` commands in `internal/agentcmd`, change after rc.1, cut a new rc before the final.** The upgrade legs run the previous release's guard and upgrader, so they cannot test the new ones; the next release's legs will.
 7. **The M10b kill matrix is green on the rc commit.** Dispatch `integration-m10b-full` (Actions, "Run workflow") on the rc **tag** ref (`v0.1.1-rc.N`); it must be green with `M10B MATRIX rows=23 passed=23` in its summary. Write its run URL in the release notes' checklist and in plan 0031's "Closed by plan 0036" line. The PR runs only 9 of the 23 rows.
 
+8. **The `templates` workflow is green for the commit you tag** (plan 0044, E): it runs nightly, on `release/**` branches and by "Run workflow", on amd64 and arm64. A red run means a template of the catalog does not install or update as it was tested.
+
 ## Releasing
 
 Work in your normal clone, with `main` up to date and clean. **Never** build the release from a fresh clone of GitHub: the rebuild must come from the commit you reviewed.

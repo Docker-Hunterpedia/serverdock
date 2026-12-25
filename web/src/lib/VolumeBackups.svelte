@@ -7,7 +7,7 @@
 	import { isAdmin } from './me.svelte';
 	import type { ServiceCtx } from './servicectx.svelte';
 	import type { Targets } from './targets';
-	import { restoreNews } from './volumes';
+	import { remoteSays, restoreNews } from './volumes';
 	import VolumeItem from './VolumeItem.svelte';
 	import type { Volumes } from './volumes';
 
@@ -16,8 +16,8 @@
 	const svc = $derived(ctx.service!);
 	const mounts = $derived(svc.volumes ?? []);
 	const binds = $derived(mounts.filter((m) => m.kind === 'bind'));
-	/** An app on an enrolled server: its volumes are not backed up yet. */
-	const remote = $derived(!!svc.server && svc.server !== 'local');
+	/** The enrolled server the app runs on, '' for this server. */
+	const remote = $derived(svc.server && svc.server !== 'local' ? svc.server : '');
 
 	let list: Volumes | undefined = $state();
 	let targets: Targets['targets'] = $state([]);
@@ -27,7 +27,7 @@
 	let ctrl: AbortController | undefined;
 
 	async function load(): Promise<boolean> {
-		if (remote || !isAdmin()) return true;
+		if (!isAdmin()) return true;
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		try {
@@ -93,10 +93,9 @@
 		<h2 id="h-volbackups">Volume backups</h2>
 		{#if !isAdmin()}
 			<p>Volume backups, restores, switches and kept volumes need a signed-in administrator.</p>
-		{:else if remote}
-			<p>Not backed up: volume backups work for apps on this server only so far.</p>
 		{:else}
 			<p>A copy is compressed, encrypted, sent to a backup target and read back. A restore fills a new volume beside the one in use: nothing is overwritten.</p>
+			{#if remote}<p data-testid="volume-remote">This app runs on {remote}. {remoteSays}</p>{/if}
 			{#if failed}
 				<p class="note">◌ {list ? 'The volumes could not be read again: what is shown may be out of date.' : 'Unknown: the volumes could not be read.'} Choose Refresh to try again.</p>
 			{:else if !list}
@@ -105,7 +104,7 @@
 			{#if list}
 				{#if !list.target}<p>No backup target is saved, so volumes cannot be backed up. <a href="/settings/backups/storage">Set one in Settings › Backups › Storage</a>.</p>{/if}
 				{#each list.volumes as v (v.name)}
-					<VolumeItem service={ctx.ref} {v} {targets} hasTarget={list.target} busy={ctx.busy} {act} say={(s) => ctx.say(s)} fail={(e) => ctx.fail(e)} />
+					<VolumeItem service={ctx.ref} server={remote} {v} {targets} hasTarget={list.target} busy={ctx.busy} {act} say={(s) => ctx.say(s)} fail={(e) => ctx.fail(e)} />
 				{/each}
 			{/if}
 		{/if}

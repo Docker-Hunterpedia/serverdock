@@ -244,7 +244,8 @@ func newPassword() (string, error) {
 
 // cloneSource is one service of the original.
 type cloneSource struct {
-	pooler          bool // a database's connection pooler
+	reset           map[string]string // variables a template's copy starts over with
+	pooler          bool              // a database's connection pooler
 	id              int64
 	name, engine    string
 	envID, fileID   sql.NullInt64
@@ -321,7 +322,20 @@ func (d *svcDeps) cloneProject(ctx context.Context, tx *sql.Tx, c actions.Call, 
 	if err != nil {
 		return out, err
 	}
+	// The copy's first account is nobody's yet, so what a claim closed is open again in it.
+	var resets map[string]map[string]string
+	if d.TemplateResets != nil {
+		var template string
+		err := tx.QueryRowContext(ctx, `SELECT ifnull(template, '') FROM compose_stacks WHERE project_id = ? AND account IS NOT NULL`, pid).Scan(&template)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return out, err
+		}
+		if template != "" {
+			resets = d.TemplateResets(template)
+		}
+	}
 	for _, s := range sources {
+		s.reset = resets[s.name]
 		ref := in.To + "/" + s.name
 		note := func(format string, args ...any) {
 			out.Notes = append(out.Notes, CloneNote{Service: ref, Text: fmt.Sprintf(format, args...)})
@@ -647,6 +661,10 @@ func cloneVars(in CloneIn, s cloneSource, swaps []swap, note func(string, ...any
 			continue
 		case len(held) > 0:
 			note("variable %s has the new password of %s", v.Name, strings.Join(held, " and "))
+		}
+		if first, ok := s.reset[v.Name]; ok && value != first {
+			value = first
+			note("variable %s is %q again: nobody has an account in the copy yet, so claim it", v.Name, first)
 		}
 		out = append(out, envDocVar{Name: v.Name, Value: value, Secret: v.Secret})
 		set = append(set, policy.EnvVar{Name: v.Name, Value: value})

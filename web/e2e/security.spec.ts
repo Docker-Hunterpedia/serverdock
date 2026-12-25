@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { request } from '@playwright/test';
 import { CUE, expect, expectKeyboardScrollableTable, expectNoAxeViolations, isPhone, tab, test, target } from './fixtures';
 import { PASSWORD, signInWithRecoveryCode, totp, type Admin, type TestServer } from './server';
+import { seedService } from './seed';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -217,6 +218,30 @@ test.describe('sessions', () => {
 });
 
 test.describe('API tokens', () => {
+	test('a token that only uploads to one app: a wrong app is refused in the dialog, the list names the app', async ({ page, server, admin }) => {
+		seedService(server, { project: 'shop', name: 'web', image: 'nginx:1.27', containerPort: 8080 });
+		await signIn(page, server, admin);
+		await openSecurity(page, server, 'tokens');
+		await page.getByRole('button', { name: 'Create a token…' }).click();
+		const d = dialog(page, 'Create a token');
+		const app = d.getByLabel('Only upload to one app (optional)');
+		await expect(app).toHaveCount(0); // read access has no such limit
+		await d.getByLabel('Name', { exact: true }).fill('laptop');
+		await d.getByRole('radio', { name: 'Write' }).check();
+		await app.fill('shop/nothing');
+		await d.getByRole('button', { name: 'Create token…' }).click();
+		await expect(d.getByRole('alert')).toBeFocused();
+		await expect(d.getByRole('alert').getByRole('link', { name: 'Only upload to one app' })).toBeVisible();
+		await expectNoAxeViolations(page, 'create token, unknown app');
+		await app.fill('shop/web');
+		await d.getByRole('button', { name: 'Create token…' }).click();
+		await expect(page.locator('#new-token')).toBeVisible();
+		const token = ((await page.locator('#new-token').textContent()) ?? '').trim();
+		await dialog(page, 'Your new token').getByRole('button', { name: 'I have copied it' }).click();
+		await expect(page.getByText('write, only uploads to shop/web').locator('visible=true').first()).toBeVisible();
+		expect(await tokenStatus(server, token)).toBe(403); // it can do nothing else
+	});
+
 	test('the token table box gets its scroll cue when the first row appears, and again after the rows went to zero and back', async ({ page, server, admin }, testInfo) => {
 		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
 		await signIn(page, server, admin);

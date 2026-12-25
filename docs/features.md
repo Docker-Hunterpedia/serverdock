@@ -33,7 +33,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Auto-cancel superseded deploys; per-app deploy lock | P1 | Coolify |
 | Pre/post-deploy commands (migrations) — **built, plan 0037** | P2 | Dokploy request |
 | PR preview deployments, **including Compose** | P2 | Coolify, Dokploy #2028 |
-| Compose change review: diff before apply | P2 | Openship |
+| Compose change review: diff before apply (**built, plan 0044**; [guide](guides/first-deploy.md#applying-a-file-again)) | P2 | Openship |
 | Environment variables & secrets, encrypted at rest, reveal is explicit and audited; shared variables | P1 | ours |
 | Environments (prod / staging) per project (**built, plan 0039**; [guide](guides/environments.md)) | P2 | Dokploy |
 | Scheduled jobs / cron per app — **built, plan 0037** | P2 | all |
@@ -67,9 +67,9 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Feature | Phase | From / note |
 |---|---|---|
 | One-click Postgres, MySQL/MariaDB, Redis/Valkey | P1 | all |
-| MongoDB, ClickHouse, others | P2 | |
+| MongoDB, ClickHouse (**built, plan 0042**; [guide](guides/databases.md)); others | P2 | |
 | Scheduled backups to S3-compatible storage (zstd, encrypted) | P1 | all |
-| Volume / directory backups (restic-style incremental) | P2 | Cosmos, Coolify |
+| Volume backups (**built, plan 0042**; [guide](guides/volume-backups.md)); incremental copies (open) | P2 | Cosmos, Coolify |
 | **Automated restore tests**: every 1 to 90 days a scheduled database backup is restored into a throwaway container and read back; also on demand — **built, plan 0038** | P2 | gap nobody fills |
 | Restore with approval and a pre-restore snapshot | P1 | ours |
 
@@ -123,10 +123,10 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 
 | Feature | Phase | From / note |
 |---|---|---|
-| Template catalog in Compose format with variables | P2 | all |
-| **CI-tested templates**: each template is installed, health-checked and upgraded in CI; pinned versions | P2 | gap: catalogs rot |
+| Template catalog in Compose format with variables (**built, plan 0044**; [guide](guides/templates.md)) | P2 | all |
+| **CI-tested templates**: each template is installed, health-checked and upgraded in CI; pinned versions (**built, plan 0044**) | P2 | gap: catalogs rot |
 | Import Coolify/Dokploy template formats | P3 | research/01 |
-| Easy community contribution format | P2 | Runtipi |
+| Easy community contribution format (**built, plan 0044**; [guide](guides/templates.md#contribute-a-template)) | P2 | Runtipi |
 
 ## 11. Teams, access, API
 
@@ -154,7 +154,7 @@ These are features competitors have that the first draft missed. They were found
 | Automatic disk cleanup: old images (per-service versions kept, 1–10), with a disk-use breakdown; never removes what ServerDock did not pull | P1 | common pain (disk full) |
 | Docker resources view: all containers, images, volumes, networks on a server (incl. ones ServerDock didn't create), prune with preview | P1 | Dokploy, Portainer. **Built (plan 0022, ADR 0025):** a read-only Docker page with four tabs; clean-up of foreign objects only by an admin after a preview, a typed confirmation and a fresh two-factor code; never unattended |
 | Multiple processes from one repo (web + worker), replicas on one server (**built, plan 0043**; [guide](guides/workers-and-copies.md)) | P2 | Dokku (Procfile), Coolify |
-| Deploy from a local folder / upload (`serverdock up`) | P2 | Dokploy, Openship |
+| Deploy from a local folder / upload (`serverdock up`) (**built, plan 0044**; [guide](guides/cli.md#send-a-folder-from-your-computer-serverdock-up)) | P2 | Dokploy, Openship |
 | `[skip ci]` commit markers — **built, plan 0038** | P2 | Coolify |
 | Cloudflare Tunnel support (expose apps with no public IP) (**built, plan 0041**; [guide](guides/cloudflare-tunnel.md)) | P2 | Coolify |
 | More DB engines: MongoDB, ClickHouse, KeyDB/Dragonfly, libSQL | P2 | Coolify, Dokploy |
@@ -209,13 +209,13 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | Telemetry: none by default (ADR 0007) | P1 | trust |
 | **Auto-update policies for apps/templates** (patch/minor, time window) through the health gate + rollback, backup first. **Built for registry-image services in [plan 0021](plans/0021-auto-update-policies.md) ([ADR 0024](decisions/0024-unattended-app-updates.md)):** an admin turns it on per service with a fresh code; patch or minor only, never a major version; a 24-hour settle period, pull by digest, backup first, the health gate and rollback; a failure pauses it. Templates and floating tags (`follow`) are later | P2 | Komodo #314, #979; Cloudron |
 | Minimal multi-user (admin + member) before full RBAC (**built, plan 0039**; [guide](guides/people.md)) | P2 | Dokploy #707 (58) |
-| Per-repo config as code (`serverdock.toml`) | P2 | Dokploy #4008 |
+| Per-repo config as code (`serverdock.toml`) (**built, plan 0044**; [guide](guides/config-file.md)) | P2 | Dokploy #4008 |
 | **Adopt existing Compose stacks/containers**; import `.env` files (**import built, plan 0037**) | P2 | Portainer #1857, Komodo #377 |
 | Config files edited in the panel and written into the container before it starts (**built, plan 0038**); Compose with repo-relative files (policy-checked) | P2 | Portainer #6390 |
 | **One-off run commands** (`serverdock app run shop/web -- cmd`) in a fresh container, audited — **built, plan 0038** | P2 | Heroku |
-| **Release phase**: migrations run once on the new image before handover; failure aborts; rollback warns if the schema is ahead (**built, plan 0043**; the panel's warning is open; [guide](guides/migrations.md)) | P2 | Heroku |
-| **Static sites served by Caddy** (no container), SPA fallback, atomic switch | P2 | CapRover #905; Netlify/Vercel |
-| **TCP/UDP exposure**; external DB access with TLS + IP allowlist (off by default) | P2 | Coolify #3976; Railway |
+| **Release phase**: migrations run once on the new image before handover; failure aborts; rollback warns if the schema is ahead (**built, plan 0043**; [guide](guides/migrations.md)) | P2 | Heroku |
+| **Static sites served by Caddy** (no container), SPA fallback, atomic switch (**built, plan 0043**; [guide](guides/static-sites.md)) | P2 | CapRover #905; Netlify/Vercel |
+| **TCP/UDP exposure**; external DB access with TLS + IP allowlist (off by default) (**built, plan 0043**; [guide](guides/public-ports.md)) | P2 | Coolify #3976; Railway |
 | Promote staging → prod (the same image), clone a project — **built, plan 0038** | P2 | Heroku pipelines |
 | Preview lifecycle: auto-delete on PR close/TTL, per-server cap, DB seed per preview, previews from CI images, fork PRs need approval | P2 | Dokploy #2462, #2386 |
 | DB major-version upgrade (guided, old volume kept; **built, plan 0042**; [guide](guides/database-upgrades.md)); optional PgBouncer (**built, plan 0042**; [guide](guides/databases.md#connection-pooler-for-postgres)) | P2 | pg_upgrade |
@@ -225,7 +225,7 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | Bring-your-own TLS certificate (uploaded chain + key, e.g. a Cloudflare Origin CA certificate for "Full (strict)"). **Stored certificates (plan 0027, [ADR 0026](decisions/0026-stored-certificates.md)):** upload once under Settings › Certificates, then any domain whose names (a wildcard covers one label) the certificate covers can choose it; Replace switches every domain at once, Delete is refused while in use, one expiry alert per certificate | **P1** | Dokploy; pulled forward into M4a by the maintainer 2026-12-01 ([plan 0006](plans/0006-m4a-domains-https.md)); stored certificates 2026-12-11 ([plan 0027](plans/0027-settings-home-and-certificates.md)) |
 | Internal CA for private names | P2 | companies |
 | Per-project alert routing (**built, plan 0038**); per service | P2 | Dokploy #572 |
-| Compose conformance test suite (behave like `docker compose`) | P2 | Coolify #7655, #5921 |
+| Compose conformance test suite (behave like `docker compose`) (**built, plan 0044**; [what a file may hold](compose-support.md)) | P2 | Coolify #7655, #5921 |
 | Postgres point-in-time recovery (WAL-G) | P3 | Coolify #7423 |
 | **Scale-to-zero**: sleep idle apps/previews, Caddy wakes them on request | P3 | Dokploy #2154; Fly autostop |
 | Usage & cost view per project (from existing metrics) | P3 | Railway/Vercel |

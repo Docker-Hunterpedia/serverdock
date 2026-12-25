@@ -47,12 +47,12 @@
 		const was = port?.state;
 		try {
 			const out = await runAction<{ ports: Port[] }>('ports.list', { service: ref });
-			// An entry that was removed and is not confirmed closed has no connection string: it must not read as "Off".
+			// An entry that was removed and is not confirmed closed is listed too: it must not read as "Off".
 			port = out.ports.find((p) => p.database) ?? out.ports[0] ?? null;
 			failed = false;
 			if (port?.state === 'checking') {
 				if (document.visibilityState !== 'hidden') timer = setTimeout(load, 3000);
-			} else if (was === 'checking') onstatus(port?.database?.url ? changeWords({ port, applied: true }) : 'Access from outside was not opened.');
+			} else if (was === 'checking') onstatus(port && !port.removed ? changeWords({ port, applied: true }) : 'Access from outside was not opened.');
 		} catch {
 			failed = true;
 			// The check was being waited for: its end must not go unsaid.
@@ -61,7 +61,7 @@
 	}
 	const seen = () => document.visibilityState !== 'hidden' && port?.state === 'checking' && void load();
 	/** Removed, and the server has not confirmed that the port is closed. */
-	const closing = $derived(!!port && !port.database?.url);
+	const closing = $derived(!!port?.removed);
 	const detail = $derived(closing ? undefined : port?.database);
 	onMount(async () => {
 		await load();
@@ -108,11 +108,13 @@
 		const errs: Record<string, string> = {};
 		if (!portNumber(outside, 1024)) errs['access-port'] = 'A number from 1024 to 65535.';
 		if (!linesOf(ranges).length) errs['access-ranges'] = 'Enter the addresses that may connect. A database is never opened to everyone.';
-		if (!linesOf(names).length) errs['access-names'] = 'Enter the name or address your program connects to.';
 		else if (isEveryone(linesOf(ranges))) errs['access-ranges'] = 'This is everyone. A database is never opened to everyone.';
+		if (!linesOf(names).length) errs['access-names'] = 'Enter the name or address your program connects to.';
 		errors = errs;
 		steps = undefined;
-		const links = Object.entries(errs).map(([id, text]) => ({ id, text }));
+		// The summary names the field: its text alone does not say which one is meant.
+		const field: Record<string, string> = { 'access-port': 'Port on this server', 'access-ranges': 'Addresses that may connect', 'access-names': 'Names your program connects to' };
+		const links = Object.entries(errs).map(([id, text]) => ({ id, text: `${field[id]}: ${text}` }));
 		if (links.length) return onalert('Nothing was changed. Check what is marked.', links);
 		busy = true;
 		onstatus('Checking what runs with the password…');
@@ -211,13 +213,17 @@
 			<p>Port {port.public_port}. <PortState state={port.state} reason={port.reason} /></p>
 			<p class="wrap">Who may connect: <bdi>{port.allow.join(', ')}</bdi></p>
 			{#if detail}
-				<p class="wrap">Connection string (the password is in the variable <code>{detail.password_variable}</code>, on the service’s Environment tab):<br /><code><bdi>{detail.url}</bdi></code></p>
+				{#if detail.url}
+					<p class="wrap">Connection string (the password is in the variable <code>{detail.password_variable}</code>, on the service’s Environment tab):<br /><code><bdi>{detail.url}</bdi></code></p>
+				{:else}
+					<p>The connection string cannot be shown: the database’s variables cannot be read. The port is still set up.</p>
+				{/if}
 				<p class="wrap">{detail.ca_usage}</p>
 				<p class="wrap">{own ? 'Names to connect to:' : 'The certificate is made for:'} <bdi>{detail.names.join(', ')}</bdi></p>
 			{/if}
 			<p class="hint">Give the certificate authority to your program only; do not install it system-wide.</p>
 			<div class="actions">
-				{#if detail}<button type="button" onclick={() => copy(detail.url)}>Copy<span class="sr"> connection string</span></button>{/if}
+				{#if detail?.url}<button type="button" onclick={() => copy(detail.url)}>Copy<span class="sr"> connection string</span></button>{/if}
 				<button type="button" onclick={ca}>Download certificate authority</button>
 				<button type="button" id="access-change" onclick={edit}>Change access</button>
 				<button type="button" onclick={close} aria-disabled={busy ? 'true' : undefined}>Close access</button>

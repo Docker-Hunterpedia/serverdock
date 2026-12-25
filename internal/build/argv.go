@@ -66,7 +66,7 @@ type Request struct {
 type BuildSecret struct{ Name, Value string }
 
 // The limits of build arguments and secrets. They keep the exec within Docker's limits here
-// (64 arguments of 4,096 bytes, 8 variables).
+// (dockerapi.MaxExecArgs arguments of 4,096 bytes, 8 variables).
 const (
 	MaxBuildArgs     = 16
 	MaxBuildSecrets  = 6
@@ -135,6 +135,12 @@ func (r Request) Validate() error {
 	return nil
 }
 
+// app is "s<service id>", taken from the tag that Validate has checked.
+func (r Request) app() string {
+	name, _, _ := strings.Cut(strings.TrimPrefix(r.Tag, ImageHost+"/"), ":")
+	return name
+}
+
 // gitContext is BuildKit's git context: URL#ref[:subdir], with the URL ending in .git. The ref is the commit when
 // known, so the exact pushed commit is built.
 func (r Request) gitContext() string {
@@ -175,9 +181,32 @@ func (r Request) Argv() ([]string, error) {
 		argv = append(argv, "--local", "dockerfile="+staticSrcDir, "--local", "context="+staticSrcDir, "--opt", "context:src="+r.gitContext())
 	case r.Source != nil:
 		dir := path.Join(uploadDir, r.ContextDir)
-		argv = append(argv, "--local", "context="+dir, "--local", "dockerfile="+dir, "--opt", "filename="+r.Dockerfile)
+		argv = append(argv, "--local", "context="+dir, "--local", "dockerfile="+dir)
 	default:
-		argv = append(argv, "--opt", "context="+r.gitContext(), "--opt", "filename="+r.Dockerfile)
+		argv = append(argv, "--opt", "context="+r.gitContext())
+	}
+	mounts := r.app()
+	if r.Source != nil {
+		// An upload's cache mounts are not the Git builds' of the same app: a RUN step that
+		// names a mount by id has no app in its cache key in a Git build, so what an upload
+		// wrote there would reach other apps through the Git build's layer.
+		mounts = "u" + strings.TrimPrefix(mounts, "s")
+	}
+	argv = append(argv, "--opt", "build-arg:BUILDKIT_CACHE_MOUNT_NS="+mounts)
+	// An upload may come from a one-app token, and the builder is every app's (plan 0044).
+	if r.Source != nil {
+		// cmdline: what BuildKit sets for a frontend it has already started, so no
+		// "# syntax=" line brings one of its own, which could name any cache mount.
+		// add-hosts: a mount's own id is not in the cache key of a RUN step, so a step
+		// filled from this app's cache would be handed to an app that runs the same
+		// line. A host name of the app is in the key.
+		argv = append(argv, "--opt", "cmdline=builtin", "--opt", "add-hosts=sd-cache-"+mounts+".invalid=127.0.0.1",
+			// ADD of a Git repository pinned to a commit is served from the cache without
+			// asking the repository, so it would hand over another app's private code.
+			"--source-policy-file", uploadPolicyPath)
+	}
+	if r.Folder == "" { // ServerDock's own Dockerfile of a folder has the usual name
+		argv = append(argv, "--opt", "filename="+r.Dockerfile)
 	}
 	argv = append(argv, "--output", "type=docker,name="+r.Tag)
 	if r.Token != "" {
@@ -233,6 +262,11 @@ func (r Request) buildSecretValues() []string {
 // pruneArgv keeps the cache under capMB.
 func pruneArgv(capMB int) []string {
 	return []string{"buildctl", "--addr", buildkitSocket, "prune", "--keep-storage", strconv.Itoa(capMB)}
+}
+
+// pruneSourcesArgv drops the copies of build folders that BuildKit keeps between builds.
+func pruneSourcesArgv() []string {
+	return []string{"buildctl", "--addr", buildkitSocket, "prune", "--filter", "type==source.local"}
 }
 
 // readyArgv answers once buildkitd is up.

@@ -44,7 +44,9 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
 	"github.com/Docker-Hunterpedia/serverdock/internal/volumes"
+	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -186,8 +188,10 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	if err != nil {
 		panic(err)
 	}
+	builds := &deploy.BuildEngine{DB: st, Box: box, Now: now}
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, stubApplier{}, nil), ReservedPorts: []int{8443},
-		Exposure: stubPorts{}, Now: now, Box: box, Builds: &deploy.BuildEngine{DB: st, Box: box, Now: now}})
+		Exposure: stubPorts{}, Now: now, Box: box, Builds: builds})
+	builds.RegisterUploads(reg, nil)
 	github.RegisterActions(reg, &github.App{DB: st, Box: box, Now: now})
 	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: os.TempDir(), Supervised: true, Now: now})
 	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: os.TempDir(), Now: now})
@@ -198,6 +202,8 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	housekeeping.RegisterActions(reg, housekeeping.StubDeps())
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box})
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg, Now: now})
+	databases.RegisterRegistration(reg, databases.Deps{DB: st, Registry: reg, Now: now})
+	templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box}, Files: catalogfiles.FS})
 	databases.RegisterPooler(reg, databases.PoolerDeps{DB: st, Box: box, Registry: reg, Now: now})
 	bq, err := jobs.NewScheduler(jobs.Config{Store: jobs.NewStore(st, nil), Run: func(context.Context, jobs.Job) error { return nil }})
 	if err != nil {
@@ -328,6 +334,12 @@ func validInput(name string) string {
 		return in
 	}
 	switch name {
+	case "builds.upload_info":
+		return `{"service":"p/x"}`
+	case "builds.upload_begin":
+		return `{"service":"p/x","bytes":1,"unpacked_bytes":1}`
+	case "builds.start_upload":
+		return `{"service":"p/x","upload":"` + strings.Repeat("0", 32) + `","sha256":"` + strings.Repeat("0", 64) + `"}`
 	case "volumes.list":
 		return `{"service":"p/x"}`
 	case "volumes.backups":
@@ -501,6 +513,17 @@ func validInput(name string) string {
 		return `{"project":"p","name":"db","engine":"postgres"}`
 	case "compose.check", "compose.deploy":
 		return `{"project":"p","file":"services:\n  x:\n    image: nginx:1\n"}`
+	// Templates and registering a database (plan 0044, E).
+	case "databases.register":
+		return `{"service":"p/x"}`
+	case "templates.get":
+		return `{"template":"wordpress"}`
+	case "templates.install":
+		return `{"template":"wordpress","project":"p"}`
+	case "templates.claimed", "templates.status", "templates.update_check":
+		return `{"project":"p"}`
+	case "templates.update":
+		return `{"project":"p","digest":"` + strings.Repeat("a", 64) + `"}`
 	case "system.docker_ack":
 		return `{"version":"29.9.3"}`
 	// Builds (plan 0007).
@@ -634,9 +657,16 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 404 // the fixture has no forwarded port
 					case "certificates.inspect":
 						want = 400 // the matrix has no certificate to read: the allowed call is refused as invalid input
+					case "templates.status", "templates.update_check":
+						want = 404 // the fixture has no project from a template
 					case "databases.upgrade_check":
 						want = 409 // the fixture's database has no known version
+					case "builds.upload_info":
+						want = 409 // the fixture's service is a database: it takes no upload
 					}
+				}
+				if info.Name == "builds.upload_info" && cred == "token write" {
+					want = 403 // as the other upload actions: an admin token or a one-app token
 				}
 				if want >= 200 && want < 300 && !runsForReal(info) {
 					// A real, state-changing action: assert the decision without running it,

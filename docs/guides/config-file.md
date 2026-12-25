@@ -34,6 +34,7 @@ env = ["DATABASE_URL"]
 - Memory, CPUs, copies and the time limits (`health.timeout`, `deploy.before`, `deploy.after`): the smaller of the two is used. Without a command in the panel, a command of the file has at most 600 seconds.
 - A variable saved in the panel wins over `[env]`.
 - A process must already be on the Processes card.
+- On a static site built from a folder of the repository, the build publishes the folder `static.dir` names.
 
 A later ServerDock never reads `version = 1` more strictly: the file is read again each time its version is started.
 
@@ -49,4 +50,5 @@ A new Git source reads the file, so whoever can push to the branch can change th
 
 - Do not write secrets into the file. ServerDock refuses values that look like one, but it cannot find every secret.
 - `[build] args` stay in the image: anyone with the image can read them. Use `secrets` for anything private.
+- BuildKit reuses a cached `RUN` step when only the value of a build secret changed. To run it again with the new value, change something the step depends on, or empty the build cache.
 - A build log hides the secrets it was given. A Dockerfile that prints one in a changed form is not caught.

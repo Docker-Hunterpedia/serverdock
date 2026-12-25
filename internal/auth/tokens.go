@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -49,6 +50,10 @@ type APIToken struct {
 	LastUsedAt time.Time // zero when never used
 	Revoked    bool
 	CanPropose bool
+	// UploadService is "project/service" of a one-app upload token, "" for another token
+	// and for one whose app is gone (UploadOnly stays).
+	UploadOnly    bool
+	UploadService string
 }
 
 // TokenCheck is what a verified token grants.
@@ -57,6 +62,9 @@ type TokenCheck struct {
 	UserID int64
 	Scope  string       // never more than write for a member's token
 	Role   actions.Role // the owner's, as it is now
+	// UploadOnly: the token may only upload to the app UploadService (0: the app is gone).
+	UploadOnly    bool
+	UploadService int64
 }
 
 func validTokenScope(s string) bool { return s == "read" || s == "write" || s == "admin" }
@@ -91,12 +99,13 @@ func ValidateTokenRequest(name, scope string, days int, canPropose bool) (int, e
 // CreateToken makes a token for the user and returns its secret ONCE. Only the
 // hash is stored.
 func (s *Store) CreateToken(ctx context.Context, userID int64, name, scope string, days int, canPropose bool) (string, APIToken, error) {
-	return s.createToken(ctx, userID, "", name, scope, days, canPropose)
+	return s.createToken(ctx, userID, "", name, scope, days, canPropose, "")
 }
 
 // createToken with a publicID writes only while that session still exists: a role change or a
 // sign-out that lands while a request runs must not leave a token behind.
-func (s *Store) createToken(ctx context.Context, userID int64, publicID, name, scope string, days int, canPropose bool) (string, APIToken, error) {
+// uploadService, "project/service", makes a token that may only upload to that app.
+func (s *Store) createToken(ctx context.Context, userID int64, publicID, name, scope string, days int, canPropose bool, uploadService string) (string, APIToken, error) {
 	days, err := ValidateTokenRequest(name, scope, days, canPropose)
 	if err != nil {
 		return "", APIToken{}, err
@@ -126,8 +135,16 @@ func (s *Store) createToken(ctx context.Context, userID int64, publicID, name, s
 		if _, err := tx.ExecContext(ctx, `DELETE FROM api_tokens WHERE id IN (SELECT id FROM api_tokens WHERE ((revoked_at IS NOT NULL AND revoked_at < ?) OR expires_at < ?) AND id < (SELECT MAX(id) FROM api_tokens) LIMIT 100)`, cutoff, cutoff); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO api_tokens (user_id, name, prefix, hash, scope, created_at, expires_at, can_propose) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			userID, name, t.Prefix, hashSecret(secret), scope, now.Unix(), t.ExpiresAt.Unix(), canPropose)
+		var app any
+		if uploadService != "" {
+			id, err := uploadApp(ctx, tx, uploadService, scope)
+			if err != nil {
+				return err
+			}
+			app, t.UploadOnly, t.UploadService = id, true, uploadService
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO api_tokens (user_id, name, prefix, hash, scope, created_at, expires_at, can_propose, upload_only, upload_service_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			userID, name, t.Prefix, hashSecret(secret), scope, now.Unix(), t.ExpiresAt.Unix(), canPropose, t.UploadOnly, app)
 		if err != nil {
 			return err
 		}
@@ -138,6 +155,31 @@ func (s *Store) createToken(ctx context.Context, userID int64, publicID, name, s
 		return "", APIToken{}, err
 	}
 	return secret, t, nil
+}
+
+// uploadApp is the id of the app a one-app token is for: it exists, runs on this server and
+// is no database.
+func uploadApp(ctx context.Context, tx *sql.Tx, ref, scope string) (int64, error) {
+	if scope != "write" {
+		return 0, errors.Join(ErrInvalidToken, errors.New("a token that only uploads has write scope"))
+	}
+	project, name, _ := strings.Cut(ref, "/")
+	var id int64
+	var remote, database bool
+	err := tx.QueryRowContext(ctx, `SELECT s.id, p.server_name IS NOT NULL,
+		EXISTS (SELECT 1 FROM databases WHERE service_id = s.id) OR EXISTS (SELECT 1 FROM db_poolers WHERE service_id = s.id)
+		FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&id, &remote, &database)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return 0, actions.NotFound("no service %s/%s", project, name)
+	case err != nil:
+		return 0, err
+	case remote:
+		return 0, actions.Conflict("uploads work on this server only, and this service runs on another one")
+	case database:
+		return 0, actions.Conflict("this service is a database: it takes no upload")
+	}
+	return id, nil
 }
 
 // VerifyToken checks a bearer token: well-formed, known, not revoked, not expired,
@@ -154,10 +196,11 @@ func (s *Store) VerifyToken(ctx context.Context, token string) (TokenCheck, erro
 		lastUsed, revoked sql.NullInt64
 		userScope         string
 	)
-	err := s.st.R.QueryRowContext(ctx, `SELECT t.id, t.user_id, t.scope, t.expires_at, t.last_used_at, t.revoked_at,
+	var uploadService sql.NullInt64
+	err := s.st.R.QueryRowContext(ctx, `SELECT t.id, t.user_id, t.scope, t.expires_at, t.last_used_at, t.revoked_at, t.upload_only, t.upload_service_id,
 		(SELECT scope FROM users WHERE id = t.user_id) FROM api_tokens t
-		WHERE t.hash = ? AND t.upload_only = 0 AND t.user_id IN (SELECT id FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, h).
-		Scan(&c.ID, &c.UserID, &c.Scope, &expires, &lastUsed, &revoked, &userScope)
+		WHERE t.hash = ? AND t.user_id IN (SELECT id FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, h).
+		Scan(&c.ID, &c.UserID, &c.Scope, &expires, &lastUsed, &revoked, &c.UploadOnly, &uploadService, &userScope)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TokenCheck{}, ErrBadAPIToken
 	}
@@ -167,7 +210,7 @@ func (s *Store) VerifyToken(ctx context.Context, token string) (TokenCheck, erro
 	if revoked.Valid {
 		return TokenCheck{}, ErrBadAPIToken
 	}
-	c.Role = RoleOf(userScope)
+	c.Role, c.UploadService = RoleOf(userScope), uploadService.Int64
 	c.Scope = tokenScope(c.Scope, c.Role)
 	now := s.now()
 	if now.Unix() >= expires {
@@ -188,7 +231,9 @@ func (s *Store) VerifyToken(ctx context.Context, token string) (TokenCheck, erro
 
 // ListTokens returns the user's tokens, newest first. Never a hash.
 func (s *Store) ListTokens(ctx context.Context, userID int64) ([]APIToken, error) {
-	rows, err := s.st.R.QueryContext(ctx, `SELECT id, name, prefix, scope, created_at, expires_at, last_used_at, revoked_at, can_propose FROM api_tokens WHERE user_id = ? ORDER BY id DESC`, userID)
+	rows, err := s.st.R.QueryContext(ctx, `SELECT t.id, t.name, t.prefix, t.scope, t.created_at, t.expires_at, t.last_used_at, t.revoked_at, t.can_propose, t.upload_only,
+		ifnull((SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = t.upload_service_id), '')
+		FROM api_tokens t WHERE t.user_id = ? ORDER BY t.id DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +243,7 @@ func (s *Store) ListTokens(ctx context.Context, userID int64) ([]APIToken, error
 		var t APIToken
 		var created, expires int64
 		var last, rev sql.NullInt64
-		if err := rows.Scan(&t.ID, &t.Name, &t.Prefix, &t.Scope, &created, &expires, &last, &rev, &t.CanPropose); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Prefix, &t.Scope, &created, &expires, &last, &rev, &t.CanPropose, &t.UploadOnly, &t.UploadService); err != nil {
 			return nil, err
 		}
 		t.CreatedAt, t.ExpiresAt, t.Revoked = time.Unix(created, 0), time.Unix(expires, 0), rev.Valid

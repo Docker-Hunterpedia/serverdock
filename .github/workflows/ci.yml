@@ -774,7 +774,14 @@ jobs:
         # Only packages that have integration-tagged tests; add new ones here.
         # internal/deploy: its Docker tests run first, alone and in order; the others in parts after them.
         run: |
-          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/siteops
+          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/uploads ./internal/siteops
+      - name: go test -race -tags integration, uploads share nothing in the builder
+        # Plan 0044: by name, so that a test that was skipped or renamed fails the run.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 15m -v -run '^TestReal(BuildsOfTwoAppsShareNothing|UploadsNeverShareTheirFiles|UploadsShareNoCacheWithGitBuilds)$' ./internal/build 2>&1 | grep -v '^{' | tee uploads-share.log
+          .github/scripts/pass-check.sh uploads-share.log TestRealBuildsOfTwoAppsShareNothing TestRealUploadsNeverShareTheirFiles TestRealUploadsShareNoCacheWithGitBuilds
       - name: go test -race -tags integration, internal/deploy
         # Also TestRealDeployFromAConfigFile (plan 0044): a deploy from serverdock.toml on the real
         # BuildKit, with the profile loaded above.
@@ -879,12 +886,12 @@ jobs:
           PEBBLE_WFE_NONCEREJECT: "0"
         run: |
           go test -race -tags integration -count=1 -timeout 25m -v \
-            -run '^TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp)$' \
+            -run '^TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp|RemoteVolumes)$' \
             ./cmd/serverdock 2>&1 | grep -v '^{' | tee m10b.log
           exit "${PIPESTATUS[0]}"
       - name: the M10b tests passed (not skipped)
         if: always()
-        run: .github/scripts/m10b-check.sh m10b.log 9 TestIntegrationRemoteDeployAndDomain TestIntegrationAgentKillNineMatrix TestIntegrationRemoteServesWithoutHub TestIntegrationTwoInstancesOnOneHost TestIntegrationRevokeStopsTheNextOp
+        run: .github/scripts/m10b-check.sh m10b.log 9 TestIntegrationRemoteDeployAndDomain TestIntegrationAgentKillNineMatrix TestIntegrationRemoteServesWithoutHub TestIntegrationTwoInstancesOnOneHost TestIntegrationRevokeStopsTheNextOp TestIntegrationRemoteVolumes
       - name: upload the M10b log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -934,7 +941,9 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Its steps' own -timeout add up to 65 minutes: the job must outlast them, so that
+    # a test that hangs is named by go test and not lost when the job is cut.
+    timeout-minutes: 75
     permissions:
       contents: read
     env:
@@ -1175,7 +1184,14 @@ jobs:
         # integration_m3b_test.go and its record tests are in these packages: the first RC run
         # records what the newest engine does (plan 0005 Revision 3).
         run: |
-          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/build/... ./internal/siteops
+          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/build/... ./internal/uploads ./internal/siteops
+      - name: go test -race -tags integration, uploads share nothing in the builder
+        # Plan 0044: by name, so that a test that was skipped or renamed fails the run.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 15m -v -run '^TestReal(BuildsOfTwoAppsShareNothing|UploadsNeverShareTheirFiles|UploadsShareNoCacheWithGitBuilds)$' ./internal/build 2>&1 | grep -v '^{' | tee uploads-share.log
+          .github/scripts/pass-check.sh uploads-share.log TestRealBuildsOfTwoAppsShareNothing TestRealUploadsNeverShareTheirFiles TestRealUploadsShareNoCacheWithGitBuilds
       - name: go test -race -tags integration, internal/deploy
         if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
         run: .github/scripts/split-tests.sh ./internal/deploy 4 integration
@@ -1246,12 +1262,12 @@ jobs:
           PEBBLE_WFE_NONCEREJECT: "0"
         run: |
           go test -race -tags integration -count=1 -timeout 25m -v \
-            -run '^TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp)$' \
+            -run '^TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp|RemoteVolumes)$' \
             ./cmd/serverdock 2>&1 | grep -v '^{' | tee m10b.log
           exit "${PIPESTATUS[0]}"
       - name: the M10b tests passed (not skipped)
         if: always()
-        run: .github/scripts/m10b-check.sh m10b.log 9 TestIntegrationRemoteDeployAndDomain TestIntegrationAgentKillNineMatrix TestIntegrationRemoteServesWithoutHub TestIntegrationTwoInstancesOnOneHost TestIntegrationRevokeStopsTheNextOp
+        run: .github/scripts/m10b-check.sh m10b.log 9 TestIntegrationRemoteDeployAndDomain TestIntegrationAgentKillNineMatrix TestIntegrationRemoteServesWithoutHub TestIntegrationTwoInstancesOnOneHost TestIntegrationRevokeStopsTheNextOp TestIntegrationRemoteVolumes
       - name: upload the M10b log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

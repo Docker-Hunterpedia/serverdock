@@ -305,6 +305,9 @@ func (d *svcDeps) removeLogin(ctx context.Context, in RemoveLoginIn) (SiteChange
 		if n, _ := res.RowsAffected(); n == 0 {
 			return actions.NotFound("no such login")
 		}
+		if err := keptShut(ctx, tx, r.id); err != nil {
+			return err
+		}
 		if in.OpenSite {
 			return nil
 		}

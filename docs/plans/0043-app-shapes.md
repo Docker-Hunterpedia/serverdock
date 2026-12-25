@@ -313,6 +313,7 @@ Off by default. The database is not restarted and its configuration is not chang
 - **The form and the guide say:** visitors behind one shared address (a proxy, an office, a mobile carrier) share its cap: 32 connections on one app port and 64 over all ports (10 on a database port).
 - **A large buffer** is taken back from a connection that has moved less than 64 KiB in 10 s and has nothing queued, when another needs it.
 - In all: 300 TCP connections of apps, 1,024 UDP clients, and **100 database connections counted on their own**, so busy app ports can't block them. **One deadline of 10 s** covers the time until TLS is done; dialing and every write have their own.
+- **MySQL's TLS is between client and server**, so the forwarder follows the 5-byte record headers (nothing else is read or kept). The connection keeps its place among the unfinished handshakes and its 10 s until the client has sent a whole record of type 23, after the server answered its last handshake record, **and** the server has sent one after that. The client's record alone is not enough: in TLS 1.3 its certificate is one, and a server throws away early data it did not offer. The other engines' TLS ends in the agent, under the same 10 s.
 - A database connection whose client sends nothing for 10 s after TLS is closed. One that talks but never signs in is held only by the limits above: seeing a sign-in would need a parser for each engine.
 - A UDP client is forgotten after 5 s if it never answered back, otherwise after 60 s of silence. Datagrams up to 4 KiB; larger ones are dropped and counted. An answer goes only to an address that sent something.
 - **Every goroutine of the forwarder recovers from a panic**, closes its connection and counts it. A bug there must not stop all sites.
@@ -785,6 +786,6 @@ Read on 2026-12-23 through `raw.githubusercontent.com` by a model that quoted th
 | ARP poisoning works today and stops with the drop; `ping` in the common images | S3 |
 | Docker's DNS returns all replicas for one name | A2 |
 | Clients of Redis, MongoDB and ClickHouse work when TLS ends in front of the server | D3 |
-| MySQL's image makes its own `ca.pem` and has TLS on; whether MySQL blocks the gateway after broken handshakes | D5: confirmed with MySQL 8.4.6 and 9.7.4. The image runs with `skip_name_resolve`, so nothing is blocked. After the TLS request, MySQL's own `connect_timeout` bounds the handshake |
+| MySQL's image makes its own `ca.pem` and has TLS on; whether MySQL blocks the gateway after broken handshakes | D5: confirmed with MySQL 8.4.6 and 9.7.4. The image runs with `skip_name_resolve`, so nothing is blocked. MySQL's `connect_timeout` does **not** bound the TLS handshake inside its protocol (both versions: a client that stopped there was still connected after 200 s), so the forwarder does, see below |
 | Isolation between apps over IPv6 in practice | E1 |
 | All sizes and memory figures | M2 |

@@ -291,6 +291,15 @@ Measured on 4 cores (loaded), real Docker 29.10, the whole ServerDock process (t
 | 200,000 files of 2 bytes | copy | 46 s | 62 to 102 MB | 10 s | 23 s | 32 s |
 | | restore | 52 s | 62 to 85 MB | 17 s | 38 s | none |
 
+### As built, B7 (enrolled servers)
+
+- The ops are `EnrolledOK`; `hub.go` and `session.go` needed no change.
+- A container's mounted volumes are said by an enrolled agent only when the request asks (`InspectArgs.Volumes`), which the hub does only for an agent with `volume_stream/1`.
+- The attach sync is the only full look at an enrolled server, so found volumes are recorded and failed restores are cleaned up there, with at most 32 found rows per service. A found volume's engine version is not read.
+- A stop copy of an app of several containers also needs `instances/1`; every agent with `volume_stream/1` has it.
+- The second look after a cut-off stop copy follows any stop copy of that server that failed in the last 10 minutes, whatever the reason.
+- The slow-transfer limit counts from the first byte of the stream, over windows of 10 minutes.
+
 ## C. MongoDB and ClickHouse
 
 ### Images, licences, needs

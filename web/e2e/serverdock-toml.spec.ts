@@ -71,7 +71,7 @@ test('the marks on the health check, a worker, the commands around a deploy, the
 	await expectNoAxeViolations(page, 'settings with every mark');
 
 	await page.goto(`${server.baseURL}/services/shop/web/jobs`);
-	await expect(page.getByLabel('Before the new version goes live', { exact: true })).toHaveAccessibleDescription(/takes this from serverdock\.toml in 3f2a91c\. To change it, edit ops\/app\.toml in the repository and build again\./);
+	await expect(page.getByLabel('Before the new version starts (migrations)', { exact: true })).toHaveAccessibleDescription(/takes this from serverdock\.toml in 3f2a91c\. To change it, edit ops\/app\.toml in the repository and build again\./);
 	await expect(page.getByLabel('After the new version is live', { exact: true })).toHaveAccessibleDescription(/in 3f2a91c names this, and the live version does not use it: a rollback runs no command around a deploy\./);
 
 	await page.goto(`${server.baseURL}/services/shop/web/builds`);
@@ -83,7 +83,7 @@ test('the marks on the health check, a worker, the commands around a deploy, the
 	// Switched off, a mark says that the next build uses the value here.
 	await mockAction(page, 'services.config_file', { ...file, enabled: false });
 	await page.goto(`${server.baseURL}/services/shop/web/jobs`);
-	await expect(page.getByLabel('Before the new version goes live', { exact: true })).toHaveAccessibleDescription(/The switch is off: the next build uses the value here\./);
+	await expect(page.getByLabel('Before the new version starts (migrations)', { exact: true })).toHaveAccessibleDescription(/The switch is off: the next build uses the value here\./);
 });
 
 test('a long key in a build reason does not widen the page, at 320 px and twice the text', async ({ page, server, admin }) => {
@@ -101,4 +101,15 @@ test('a long key in a build reason does not widen the page, at 320 px and twice 
 	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
 	const wide = () => page.evaluate(() => [...document.querySelectorAll('main *')].filter((e) => { if (e.getBoundingClientRect().right <= document.documentElement.clientWidth + 0.5) return false; for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible') return false; return true; }).map((e) => `${e.tagName}.${e.className} ${Math.round(e.getBoundingClientRect().right)} ${(e.textContent ?? '').slice(0, 30)}`).slice(0, 12));
 	expect(await over(), `the page at twice the text: ${JSON.stringify(await wide())}`).toBeLessThanOrEqual(0);
+});
+
+test('a static site marks the folder and the single-page choice that the file sets', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await callAction(page, server, 'services.create', { project: 'shop', name: 'docs', image_ref: '', git: { repo_url: 'https://github.com/example/docs', branch: 'main' }, static: { dir: 'dist' }, deploy: false });
+	await mockAction(page, 'services.config_file', { service: 'shop/docs', git: true, enabled: true, path: '', read_at: 'serverdock.toml', live: { commit: live.commit, keys: ['static.dir', 'static.spa'] }, live_values: { 'static.dir': 'public', 'static.spa': 'index.html for an unknown address' }, text: '' });
+	await page.goto(`${server.baseURL}/services/shop/docs/settings`);
+	await expect(page.getByLabel('Folder with the files')).toHaveAccessibleDescription(/The live version uses public, from serverdock\.toml in 3f2a91c\. To change it, edit serverdock\.toml/);
+	await expect(page.getByRole('checkbox', { name: /Single-page app/ })).toHaveAccessibleDescription(/uses index\.html for an unknown address, from serverdock\.toml/);
+	await expectNoAxeViolations(page, 'static site with serverdock.toml');
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });

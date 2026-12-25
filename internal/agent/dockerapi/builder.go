@@ -176,7 +176,7 @@ func (c *Client) BuildNetworkEnsure(ctx context.Context, name string, labels map
 
 // MaxExecArgs and MaxExecArg bound an exec's argv; MaxExecEnv bounds its environment.
 const (
-	MaxExecArgs = 64
+	MaxExecArgs = 72 // an upload with every build argument and secret takes 66 (plan 0044)
 	MaxExecArg  = 4096
 	MaxExecEnv  = 8
 )

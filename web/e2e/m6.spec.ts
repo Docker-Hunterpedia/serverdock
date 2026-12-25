@@ -108,6 +108,34 @@ test.describe('Backup schedule presets, plan 0020 D5', () => {
 		await expect(page.getByLabel('Custom schedule (cron)')).toHaveValue('@daily');
 	});
 
+	test('what is changed while a save finishes stays: the reload after it does not put the old value back', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await callAction(page, server, 'databases.create', { project: 'shop', name: 'db', engine: 'postgres' });
+		await mock(page, null);
+		await page.route('**/api/v1/actions/backups.schedule_set', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { schedule: '', next_run: null } }) }));
+		await page.goto(`${server.baseURL}/databases/shop/db`);
+		await expect(page.getByRole('radio', { name: 'Off' })).toBeChecked();
+		// the lists after the save wait until something else was chosen
+		let go = () => {};
+		const held = new Promise<void>((r) => (go = r));
+		let asked = 0;
+		await page.route('**/api/v1/actions/databases.list', async (route) => {
+			asked++;
+			await held;
+			await route.fallback();
+		});
+		await page.getByRole('button', { name: 'Save schedule' }).click();
+		await expect.poll(() => asked).toBe(1);
+		await page.getByRole('radio', { name: 'Custom (cron)' }).check();
+		await page.getByLabel('Custom schedule (cron)').fill('30 3 * * *');
+		const lists = page.waitForResponse('**/api/v1/actions/databases.list');
+		go();
+		await lists;
+		await expect(page.getByText('Saved. Scheduled backups are off.')).toBeVisible();
+		await page.waitForTimeout(300);
+		await expect(page.getByLabel('Custom schedule (cron)')).toHaveValue('30 3 * * *');
+	});
+
 	test('each preset saves its exact cron; a bad Custom shows a linked error', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await callAction(page, server, 'databases.create', { project: 'shop', name: 'db', engine: 'postgres' });

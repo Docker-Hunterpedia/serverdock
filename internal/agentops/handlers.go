@@ -265,6 +265,7 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpNetworkInspect:   h.networkInspect,
 		agent.OpEvents:           h.events,
 		agent.OpHealthCheck:      h.health,
+		agent.OpAppPassword:      h.appPassword,
 		agent.OpProxyApply:       h.proxyApply,
 		agent.OpServerInfo:       h.serverInfo,
 
@@ -913,7 +914,7 @@ func (h *handlers) remove(ctx context.Context, raw json.RawMessage, _ *agent.Out
 }
 
 func (h *handlers) inspect(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
-	var a IDArgs
+	var a InspectArgs
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
@@ -945,7 +946,8 @@ func (h *handlers) inspect(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 	if !info.State.StartedAt.IsZero() {
 		r.StartedAt = info.State.StartedAt.UTC().Format(time.RFC3339Nano)
 	}
-	if !h.Remote && r.Owned {
+	// An enrolled server's agent says it only when asked: an older hub reads nothing new.
+	if (!h.Remote || a.Volumes) && r.Owned {
 		for _, m := range info.Mounts {
 			if m.Name != "" && !m.Anonymous && len(m.Name) <= 128 && len(m.Target) <= 1024 && len(r.Volumes) < 32 {
 				r.Volumes = append(r.Volumes, StateVolume{Name: m.Name, Target: m.Target})
@@ -956,9 +958,7 @@ func (h *handlers) inspect(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 }
 
 func (h *handlers) list(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
-	if !h.Remote { // an enrolled server copies no volume yet (B7)
-		h.recoverCopies(ctx, false)
-	}
+	h.recoverCopies(ctx, false)
 	if err := decode(raw, &Empty{}); err != nil {
 		return nil, err
 	}

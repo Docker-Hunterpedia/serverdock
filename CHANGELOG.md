@@ -5,6 +5,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ## Unreleased
 
 ### Security
+- **Each app's build has its own cache mounts.** All apps are built by one builder, and `RUN --mount=type=cache` folders were shared between them, so one app's build could put files into another's. The first build of an app after the update starts with empty cache mounts and takes as long as it did without them; the other cached steps are still used.
 - **An app that uses folders of the server (bind mounts):** changing its start command, or adding or changing the command of a worker, needs a signed-in admin with a fresh two-factor code, like changing its image. Until now an admin API token could change the start command. Copies, limits and removing a worker need no code.
 - **Images from a build are checked more strictly.** A build that broke out into the builder could hand over an archive that got past the check on image names, and so replace another image on the server. Only the exact form the builder writes is accepted now.
 - **More kinds of secrets are removed from build logs, MCP answers, the support bundle and change requests:** cookie headers, passwords given on a command line, `pass`, `pwd` and similar names, the bodies of private keys, JSON Web Tokens, and the usual keys of AWS, GitHub, GitLab, Slack, Stripe, OpenAI, Anthropic, Google, npm, PyPI, Docker Hub, Hugging Face and SendGrid. It stays a safety net: a secret in an unusual form can still show.
@@ -36,6 +37,17 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Workers and several copies of an app** on one server, from one image. A restart takes one container at a time. [Guide](docs/guides/workers-and-copies.md).
 - **Migrations are safer.** Once the command before a deploy has started, a failed deploy is not tried again by itself, two such commands of one app never run at the same time, and `serverdock app rollback` prints a warning when a later version may have changed the database. [Guide](docs/guides/migrations.md).
 - **IPv6 for apps that call out,** off until you start ServerDock or an agent with `--app-ipv6=on`. Needs Docker 27 or later. [Guide](docs/guides/ipv6-for-apps.md).
+
+- **Public TCP and UDP ports** for what cannot use a domain, such as a game server, open to a list of addresses or to everyone. [Guide](docs/guides/public-ports.md).
+- **Database access from outside** over TLS, for a list of addresses, opened by an administrator with a fresh two-factor code. ServerDock first checks that a wrong password is refused. [Guide](docs/guides/public-ports.md#database-access-from-outside).
+- **Static sites** without a container: files from an image or a repository, served by the proxy and switched in one step. [Guide](docs/guides/static-sites.md).
+
+### Files, folders and templates (plan 0044)
+- **`serverdock.toml`** in your repository sets the port, command, health check, limits, deploy commands and variables of that version. Secrets go in by name only. [Guide](docs/guides/config-file.md).
+- **Applying a changed Compose file again** first compares it with the app, setting by setting, and asks when both changed. [Guide](docs/guides/first-deploy.md#applying-a-file-again).
+- **More Compose files work:** pasted `env_file`s, project folders as new volumes, commands written as one string, and more. What a file may hold is tested in CI and listed on [the support page](docs/compose-support.md).
+- **`serverdock up`** sends a folder from your computer, builds it on the server and deploys it. A new kind of token may upload to one app and nothing else. [Guide](docs/guides/cli.md#send-a-folder-from-your-computer-serverdock-up).
+- **App templates:** Actual, Gitea, listmonk, ntfy, Umami, Uptime Kuma, Vaultwarden and WordPress, with pinned images. ServerDock helps you to make the first account before anyone else can. [Guide](docs/guides/templates.md).
 
 ### Cloudflare DNS, wildcards and tunnel (plan 0041)
 Not yet tried against a real Cloudflare account.

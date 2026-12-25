@@ -76,6 +76,8 @@ type SyncConfig struct {
 	Slot func(ctx context.Context) (release func(), err error)
 	// RetryDelays are the waits between the attempts of a failed sync on connect (nil: 30 s,
 	// 2 min, 10 min, then stop).
+	// CutStopWait replaces the wait before the second look after a cut-off copy (tests).
+	CutStopWait time.Duration
 	RetryDelays []time.Duration
 	// Raise and Resolve are the alert engine's (*alerts.Engine); nil sends none.
 	Raise   func(alerts.Alert)
@@ -323,6 +325,9 @@ func (ss *ServerSync) OnAttach(ctx context.Context, s *hub.Session) {
 	}
 	for i := 0; ; i++ {
 		err := ss.Run(ctx, s)
+		if err == nil {
+			ss.syncAfterCutStop(ctx, s)
+		}
 		if err == nil || errors.Is(err, ErrSyncRunning) || ctx.Err() != nil {
 			return
 		}
@@ -469,7 +474,7 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 	s.SetFacts(hub.Facts{HasInfo: true, Instance: info.Instance, Caps: info.Caps, InstanceChanged: changed})
 	st.Changed = changed
 	bundle := ss.Bundle(name)
-	rc := ss.reconciler(name, ops, bundle, info.HasCap(agent.CapProxy))
+	rc := ss.reconciler(name, info.Instance, ops, bundle, info.HasCap(agent.CapProxy))
 	if changed {
 		// A new machine under an old name: read, change nothing, send nothing (not the routes,
 		// the upstream addresses or the domains of the recorded one) until re-enrollment.
@@ -541,11 +546,12 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 	return nil
 }
 
-func (ss *ServerSync) reconciler(name string, ops *agentops.Client, b *serverBundle, proxy bool) *Reconciler {
+func (ss *ServerSync) reconciler(name, instance string, ops *agentops.Client, b *serverBundle, proxy bool) *Reconciler {
 	acts := &serverActs{server: name, audit: ss.cfg.Audit, log: ss.cfg.Log}
 	rcc := ReconcilerConfig{Server: name, DB: ss.cfg.DB, Ops: ops, Routes: b.routes, Locks: ss.cfg.Locks, Act: acts,
 		Proxy: proxy, ServiceSecrets: ss.cfg.ServiceSecrets, Log: ss.cfg.Log, MaxQueued: 1,
-		Instance: ss.cfg.Instance, Hooks: ss.cfg.Hooks}
+		// The server's own install id: its volumes are named with it.
+		Instance: instance, Hooks: ss.cfg.Hooks}
 	if ss.cfg.Logs != nil {
 		rcc.KeepLog = ss.cfg.Logs.Keep // the sync's context carries its lease: the tail is read from that server
 	}

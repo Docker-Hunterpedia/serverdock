@@ -30,6 +30,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentupgrade"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/api"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
@@ -68,6 +69,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
 	"github.com/Docker-Hunterpedia/serverdock/internal/update"
+	"github.com/Docker-Hunterpedia/serverdock/internal/uploads"
+	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
 	"github.com/Docker-Hunterpedia/serverdock/web"
 )
 
@@ -983,17 +986,25 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Runner:      func() *deploy.Runner { return runner }, Locks: func() *deploy.ServiceLocks { return trackLocks },
 		VolumeAlert: alertEngine.VolumeCopyFinished})
 	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
-	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
-		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
+		Exposure: opsClient, Binds: binds, Containers: opsClient, Images: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
+	// "serverdock up" (plan 0044): the archives wait in DATA/uploads for their builds.
+	ups := uploads.New(uploads.Config{Dir: filepath.Join(cfg.Data, "uploads"), Free: uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot), InUse: deploy.UploadsInUse(st), Log: log})
+	builds.engine.Uploads = ups
+	builds.engine.RegisterUploads(reg, ups)
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved})
 	// Templates and adoption (plan 0044): their actions.
-	templates.Register(reg, templates.Deps{})
+	templateDeployed := templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS,
+		Password: opsClient.AppPassword})
 	adopt.Register(reg, adopt.Deps{})
 	// One-click databases (plan 0008): services made from pinned templates, through the same actions.
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
+	databases.RegisterRegistration(reg, databases.Deps{DB: st, Registry: reg, Open: func(ctx context.Context, service int64) (bool, error) {
+		return runner.DatabaseOpen(ctx, service)
+	}})
 	// Database backups (plan 0008): the actions, and the runner of the backup jobs. Locks is
 	// the deploy runner's, set below once it exists.
 	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Dirs: dirs, Refresh: authStore, Log: log, OnFinished: alertEngine.BackupFinished,
@@ -1120,7 +1131,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		DeleteSignal: sched.DeleteSignal, CancelWork: sched.CancelServiceWork, LogRoot: logs.Root, KeepLog: logs.Keep, KeepLogNote: logs.KeepWithNote, PruneLogs: logs.Prune,
 		Instance: installID, Policy: cfg.policyOptions(),
 		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box,
-		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: alertEngine.DeployFinished,
+		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: func(service int64, number int, status, stage, code string, final bool) {
+			alertEngine.DeployFinished(service, number, status, stage, code, final)
+			templateDeployed(service, status)
+		},
 		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold, Hooks: tr.Hooks,
 		Preview: deploy.PreviewHooks{Build: builds.engine.PreviewBuild}})
 	cronJobs.SetRunner(runner)
@@ -1252,6 +1266,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	routes.PrepareDatabaseCA = func() error { _, err := ca(); return err }
 	forwarder := publicPorts(alertEngine, ports.Options{Log: log, CA: ca})
 	defer forwarder.Close()
+	// Nothing is open yet, so no database's port is still closing.
+	if err := deploy.ForgetClosingMarks(ctx, st); err != nil {
+		log.Warn("the database ports that were closing could not be forgotten", "err", err.Error())
+	}
 	ops, err := localOps(docker, installID, cfg.Data, cfg.AppIPv6, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, dirs, guard, forwarder, projectRange(pool), caCert, func(ctx context.Context) (bool, error) { return deploy.DatabaseAccessOpen(ctx, st.R) }, maint.noteIPv6, log)
 	if err != nil {
 		return err
@@ -1267,7 +1285,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Access:     shieldDeps.Access,
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log, WritesClosed: gate.Closed, Hooks: builds.hooks,
 		MCP:      mcp.New(mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log, Changes: asked}),
-		LiveLogs: liveLogs,
+		LiveLogs: liveLogs, Uploads: ups,
 	})
 	started = true
 	cpErr := make(chan error, 3)
@@ -1321,6 +1339,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		cfg.hooks.trial("scheduler-start")
 		cfg.hooks.trial("buildkit-sweep")
 		builds.sweep(schedCtx, &bg)
+		bg.Go(func() {
+			if err := ups.Sweep(schedCtx); err != nil && schedCtx.Err() == nil {
+				log.Warn("the old uploads could not be swept", "err", err.Error())
+			}
+		})
 		// The backups the boot pass ended: alerts, and their incomplete uploads aborted
 		// (bounded, best effort; S3, so not during a trial).
 		bg.Go(func() {

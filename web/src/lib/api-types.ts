@@ -769,6 +769,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/builds.start_upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Build what was uploaded and, when the build succeeds, deploy it. An administrator, an admin token, or a token that may only upload to that app. */
+        post: operations["builds.start_upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/builds.upload_begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask to send a folder to a service (serverdock up). Gives an id for ten minutes. An administrator, an admin token, or a token that may only upload to that app. */
+        post: operations["builds.upload_begin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/builds.upload_info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Where serverdock up finds an app's Dockerfile, context folder and serverdock.toml. An administrator, an admin token, or a token that may only upload to that app. */
+        post: operations["builds.upload_info"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/certificates.add": {
         parameters: {
             query?: never;
@@ -1307,6 +1358,23 @@ export interface paths {
         put?: never;
         /** Add a PgBouncer connection pooler to a Postgres database, change its settings, or update it (after a new password, an upgrade or a ServerDock release). It signs in to the database with the current password first. Needs fresh two-factor confirmation; API tokens are always denied. */
         post: operations["databases.pooler_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/databases.register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record a service that already runs Postgres, MySQL or Redis as a database, so that it gets backups, restore tests and upgrades. It needs an official image with a version tag, one named volume at the image's data folder, its password variable and no open port, extra copy or own entrypoint. Nothing of the service changes. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["databases.register"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4101,6 +4169,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/templates.claimed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm that the first account of an installed template is yours. Until then the project gets no open port, and no domain without a site login. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["templates.claimed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/templates.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** One template of the catalog. */
+        post: operations["templates.get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/templates.install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a new project from a template: its services, generated passwords and, with a domain, the address (behind a site login while the app's first account is nobody's). Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["templates.install"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/templates.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** List the apps ServerDock can install from its own catalog, with their licences, images and who can sign in first. */
+        post: operations["templates.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/templates.status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Which template a project was installed from, in which version, and which one this ServerDock has. */
+        post: operations["templates.status"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/templates.update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Update a project to the template of this ServerDock, with the images that were tested for it. Settings changed by hand stay unless you choose the template's. A database never moves to a new major version this way: use databases.upgrade. Needs the digest of templates.update_check and fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["templates.update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/templates.update_check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compare a project that came from a template with the template of this ServerDock: what an update would change, keep and ask. Nothing is changed. */
+        post: operations["templates.update_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/tokens.create": {
         parameters: {
             query?: never;
@@ -5542,6 +5729,8 @@ export interface components {
                 reason?: string;
                 reason_code?: string;
                 ref: string;
+                /** @description git, or upload for a folder sent with serverdock up */
+                source: string;
                 /** @description builder, precheck, build, load or deploy */
                 stage?: string;
                 started_at?: string;
@@ -5570,6 +5759,8 @@ export interface components {
                 reason?: string;
                 reason_code?: string;
                 ref: string;
+                /** @description git, or upload for a folder sent with serverdock up */
+                source: string;
                 /** @description builder, precheck, build, load or deploy */
                 stage?: string;
                 started_at?: string;
@@ -5659,6 +5850,50 @@ export interface components {
             /** @description queued; or duplicate when that commit was already built or queued */
             status: string;
             superseded?: number;
+        };
+        BuildsStartUploadInput: {
+            /** @description <project>/<service> */
+            service: string;
+            /** @description the SHA-256 of the gzip tar that was sent, in lowercase hex */
+            sha256: string;
+            /** @description the id of builds.upload_begin, after its archive arrived */
+            upload: string;
+        };
+        BuildsStartUploadOutput: {
+            /** @description the build's number within the service */
+            build: number;
+            job?: number;
+            service: string;
+            /** @description queued; or duplicate when that commit was already built or queued */
+            status: string;
+            superseded?: number;
+        };
+        BuildsUploadBeginInput: {
+            /** @description the size of the gzip tar that will be sent, at most 100 MB */
+            bytes: number;
+            /** @description <project>/<service> */
+            service: string;
+            /** @description the size of the files in it, at most 512 MB */
+            unpacked_bytes: number;
+        };
+        BuildsUploadBeginOutput: {
+            expires_at: string;
+            no_port?: boolean;
+            replaced_by_push?: boolean;
+            /** @description send the gzip tar to PUT /api/v1/uploads/{id} with the same credential */
+            upload: string;
+        };
+        BuildsUploadInfoInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        BuildsUploadInfoOutput: {
+            /** @description where in the upload serverdock.toml is read; empty when it is not read */
+            config_path: string;
+            /** @description the folder of the upload that is built; empty for all of it */
+            context_dir: string;
+            /** @description the Dockerfile, relative to the context folder; serverdock.toml may name another */
+            dockerfile: string;
         };
         CertificatesAddInput: {
             /**
@@ -6794,6 +7029,8 @@ export interface components {
                 public_port: number;
                 /** @description why it is not open */
                 reason?: string;
+                /** @description removed, and the server has not confirmed that it is closed: it can still be reachable */
+                removed?: boolean;
                 service: string;
                 /** @description open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked) */
                 state: string;
@@ -6876,6 +7113,21 @@ export interface components {
                 /** @description the pooler's image or files differ from what Update pooler would write */
                 update_available: boolean;
             };
+        };
+        DatabasesRegisterInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        DatabasesRegisterOutput: {
+            /** @description it accepted a wrong password over the network */
+            database_open?: boolean;
+            db_name?: string;
+            engine: string;
+            notice: string;
+            service: string;
+            user?: string;
+            /** @description the major version of the data */
+            version: string;
         };
         DatabasesUpgradeCheckInput: {
             /** @description <project>/<service> of a database */
@@ -10544,6 +10796,8 @@ export interface components {
                 public_port: number;
                 /** @description why it is not open */
                 reason?: string;
+                /** @description removed, and the server has not confirmed that it is closed: it can still be reachable */
+                removed?: boolean;
                 service: string;
                 /** @description open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked) */
                 state: string;
@@ -10582,6 +10836,8 @@ export interface components {
                 public_port: number;
                 /** @description why it is not open */
                 reason?: string;
+                /** @description removed, and the server has not confirmed that it is closed: it can still be reachable */
+                removed?: boolean;
                 service: string;
                 /** @description open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked) */
                 state: string;
@@ -10615,6 +10871,8 @@ export interface components {
                 public_port: number;
                 /** @description why it is not open */
                 reason?: string;
+                /** @description removed, and the server has not confirmed that it is closed: it can still be reachable */
+                removed?: boolean;
                 service: string;
                 /** @description open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked) */
                 state: string;
@@ -10659,6 +10917,8 @@ export interface components {
                 public_port: number;
                 /** @description why it is not open */
                 reason?: string;
+                /** @description removed, and the server has not confirmed that it is closed: it can still be reachable */
+                removed?: boolean;
                 service: string;
                 /** @description open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked) */
                 state: string;
@@ -11516,6 +11776,8 @@ export interface components {
             stop_grace_s?: number | null;
             /** @description blue_green (default) or stop_first */
             strategy?: string;
+            /** @description make a service without an image or a repository; its first image comes from serverdock up (image_ref, git, server and deploy must then be empty) */
+            upload?: boolean;
         };
         ServicesCreateOutput: {
             /** @description the proxy's routes reflect this change (nothing route-related is waiting) */
@@ -18535,6 +18797,342 @@ export interface components {
         SystemUpdateOutput: {
             job_id: number;
         };
+        TemplatesClaimedInput: {
+            project: string;
+        };
+        TemplatesClaimedOutput: {
+            /** @description claimed, or closing: sign-up closes when the queued deploy has succeeded, and the project stays unclaimed until then */
+            account: string;
+            changed: string[];
+            notice: string;
+            project: string;
+        };
+        TemplatesGetInput: {
+            /** @description the template's id, as templates.list gives it */
+            template: string;
+        };
+        TemplatesGetOutput: {
+            databases?: {
+                engine: string;
+                service: string;
+            }[];
+            /** @description the project's own pages the template was written from */
+            docs: string[];
+            first_account: {
+                /** @description generated, setup or default_password */
+                kind: string;
+                note: string;
+                recipe?: string;
+            };
+            generated: string[];
+            homepage: string;
+            id: string;
+            images: {
+                digest: string;
+                image: string;
+                service: string;
+            }[];
+            /** @description of the program that is installed */
+            licence: string;
+            name: string;
+            needs: {
+                https: boolean;
+                memory_mb?: number;
+            };
+            source: string;
+            summary: string;
+            /** @description of the template */
+            version: string;
+            volumes: string[];
+            web: {
+                port: number;
+                service: string;
+            };
+        };
+        TemplatesInstallInput: {
+            /** @description queue the deploys, with the images that were tested for this template */
+            deploy?: boolean;
+            /** @description the app's address; needed when the app needs HTTPS */
+            domain?: string;
+            /**
+             * Format: password
+             * @description its password, 8 to 256 characters
+             */
+            login_password?: string;
+            /** @description with a domain, for a template whose first account is setup or default: the name of the login in front of the app */
+            login_user?: string;
+            /** @description the name of a new project: the template's services are made in it */
+            project: string;
+            template: string;
+        };
+        TemplatesInstallOutput: {
+            /** @description generated, or unclaimed: confirm with templates.claimed once the first account is yours */
+            account: string;
+            notice: string;
+            project: string;
+            /** @description with the job of each queued deploy, or why there is none */
+            services: {
+                /** @description the actions that were run for it */
+                changes: string[];
+                created: boolean;
+                /** @description the queued deploy's job (with deploy: true) */
+                job?: number;
+                /** @description why it was left alone, or not deployed */
+                note?: string;
+                service: string;
+            }[];
+        };
+        TemplatesListInput: Record<string, never>;
+        TemplatesListOutput: {
+            installed: {
+                /** @description unclaimed, claimed, or empty for a generated password */
+                account: string;
+                project: string;
+                template: string;
+                /** @description of the template, as applied last */
+                version: string;
+            }[];
+            templates: ({
+                databases?: {
+                    engine: string;
+                    service: string;
+                }[];
+                /** @description the project's own pages the template was written from */
+                docs: string[];
+                first_account: {
+                    /** @description generated, setup or default_password */
+                    kind: string;
+                    note: string;
+                    recipe?: string;
+                };
+                generated: string[];
+                homepage: string;
+                id: string;
+                images: {
+                    digest: string;
+                    image: string;
+                    service: string;
+                }[];
+                /** @description of the program that is installed */
+                licence: string;
+                name: string;
+                needs: {
+                    https: boolean;
+                    memory_mb?: number;
+                };
+                source: string;
+                summary: string;
+                /** @description of the template */
+                version: string;
+                volumes: string[];
+                web: {
+                    port: number;
+                    service: string;
+                };
+            } | null)[];
+        };
+        TemplatesStatusInput: {
+            project: string;
+        };
+        TemplatesStatusOutput: {
+            /** @description unclaimed, closing (claimed, and the deploy that closes sign-up is not live yet), claimed, or empty for a generated password */
+            account: string;
+            /** @description the version in this ServerDock */
+            available?: string;
+            /** @description the claim also closes sign-up, for everyone */
+            closes_signup?: boolean;
+            databases: string[];
+            /** @description the version of the template that was applied last */
+            installed: string;
+            missing: string[];
+            /** @description left out when the template left the catalog: no more updates come */
+            name?: string;
+            /** @description about the first account */
+            note?: string;
+            /** @description why the last try did not finish */
+            password_note?: string;
+            /** @description for an app with a published password that ServerDock changes: waiting (not running yet), changing or todo */
+            password_step?: string;
+            project: string;
+            states: {
+                /** @description the newest deploy: none, queued, running, failed or live */
+                deploy: string;
+                domain?: string;
+                /** @description a version of the service is live */
+                live: boolean;
+                /** @description the name of a site login in front of the service */
+                login?: string;
+                /** @description <project>/<service> */
+                service: string;
+            }[];
+            template: string;
+            /** @description <project>/<service> of the service a domain serves */
+            web?: string;
+        };
+        TemplatesUpdateCheckInput: {
+            /** @description one for each conflict the check listed */
+            choices?: {
+                /** @description the service's name in the file */
+                service: string;
+                /** @description the setting compose.check named */
+                setting: string;
+                /** @description keep or file; empty, only for a mounted folder of the project: it holds only data */
+                use: string;
+            }[];
+            /** @description queue the deploys of what changed */
+            deploy?: boolean;
+            /** @description what templates.update_check returned; templates.update needs it */
+            digest?: string;
+            project: string;
+        };
+        TemplatesUpdateCheckOutput: {
+            /** @description unclaimed, closing (claimed, and the deploy that closes sign-up is not live yet), claimed, or empty for a generated password */
+            account: string;
+            /** @description the version in this ServerDock */
+            available?: string;
+            /** @description the claim also closes sign-up, for everyone */
+            closes_signup?: boolean;
+            databases: string[];
+            /** @description of what was seen: give it to compose.deploy */
+            digest?: string;
+            /** @description the files the stack names; paste their lines as env_files */
+            env_files: {
+                /** @description as the file names it */
+                path: string;
+                /** @description a new service needs it; an app that exists keeps its own variables without it */
+                required: boolean;
+                services: string[];
+            }[];
+            /** @description the version of the template that was applied last */
+            installed: string;
+            /** @description services of the project that the file does not list: compose.deploy leaves them as they are */
+            kept?: string[];
+            missing: string[];
+            /** @description left out when the template left the catalog: no more updates come */
+            name?: string;
+            new_images: string[];
+            /** @description about the first account */
+            note?: string;
+            /** @description keys that are accepted and have no effect, or not quite the one they say */
+            notes: {
+                path: string;
+                text: string;
+            }[];
+            ok: boolean;
+            /** @description why the last try did not finish */
+            password_note?: string;
+            /** @description for an app with a published password that ServerDock changes: waiting (not running yet), changing or todo */
+            password_step?: string;
+            /** @description published ports that are not opened by themselves */
+            ports: {
+                container_port: number;
+                /** @description a port to try instead, when the file's cannot be had; other programs on the server are not checked */
+                free?: number;
+                /** @description the single address the file binds it to */
+                host_ip?: string;
+                /** @description tcp or udp */
+                protocol: string;
+                /** @description the port the file asks for on the server */
+                published?: number;
+                service: string;
+                why: string;
+            }[];
+            /** @description every refused key with its reason (empty when ok) */
+            problems: {
+                path: string;
+                reason: string;
+            }[];
+            project: string;
+            refused?: string;
+            /** @description in deploy order */
+            services: {
+                /** @description every setting where the app and the file differ, and what becomes of it */
+                changes: {
+                    /** @description the value the app has now; empty: not set */
+                    app: string;
+                    /** @description the file's value; empty: not set */
+                    file: string;
+                    /** @description change: the file's value is taken; keep: the app's stays; conflict: choose */
+                    kind: string;
+                    note?: string;
+                    /** @description keep, file: a conflict needs one of them; a kept setting that has them keeps the app's unless file is chosen (of "service": keep leaves it out, file creates it again, empty) */
+                    options?: string[];
+                    /** @description the values differ and are not shown */
+                    secret?: boolean;
+                    /** @description image, command, env.NAME, volume:/path, ...; "service" for a service that was deleted */
+                    setting: string;
+                }[];
+                command?: string[];
+                container_port?: number;
+                cpus_milli?: number;
+                depends_on?: string[];
+                entrypoint?: string[];
+                /** @description variable names; secret ones end in " (secret)" */
+                env?: string[];
+                /** @description a service of this name already exists and will be updated */
+                exists: boolean;
+                /** @description Docker's own check, which the deploy waits for */
+                healthcheck?: string;
+                image: string;
+                init?: boolean;
+                memory_mb?: number;
+                public_port?: number;
+                /** @description the container ports of the published TCP ports, any of which can be the web port */
+                published?: number[];
+                replicas?: number;
+                /** @description <project>/<service> */
+                service: string;
+                shm_mb?: number;
+                user?: string;
+                /** @description name:target[:ro] */
+                volumes?: string[];
+                working_dir?: string;
+            }[];
+            states: {
+                /** @description the newest deploy: none, queued, running, failed or live */
+                deploy: string;
+                domain?: string;
+                /** @description a version of the service is live */
+                live: boolean;
+                /** @description the name of a site login in front of the service */
+                login?: string;
+                /** @description <project>/<service> */
+                service: string;
+            }[];
+            template: string;
+            /** @description <project>/<service> of the service a domain serves */
+            web?: string;
+        };
+        TemplatesUpdateInput: {
+            /** @description one for each conflict the check listed */
+            choices?: {
+                /** @description the service's name in the file */
+                service: string;
+                /** @description the setting compose.check named */
+                setting: string;
+                /** @description keep or file; empty, only for a mounted folder of the project: it holds only data */
+                use: string;
+            }[];
+            /** @description queue the deploys of what changed */
+            deploy?: boolean;
+            /** @description what templates.update_check returned; templates.update needs it */
+            digest?: string;
+            project: string;
+        };
+        TemplatesUpdateOutput: {
+            notice: string;
+            project: string;
+            services: {
+                /** @description the actions that were run for it */
+                changes: string[];
+                created: boolean;
+                /** @description the queued deploy's job (with deploy: true) */
+                job?: number;
+                /** @description why it was left alone, or not deployed */
+                note?: string;
+                service: string;
+            }[];
+        };
         TokensCreateInput: {
             /** @description read scope only: an AI client with this token may ask for changes over MCP. Nothing is done before an admin approves it in the panel */
             can_propose?: boolean;
@@ -18544,6 +19142,8 @@ export interface components {
             name: string;
             /** @description read, write or admin */
             scope: string;
+            /** @description <project>/<service>, with write scope: the token may only upload to this app (serverdock up) and read its builds and deploys */
+            upload_service?: string;
         };
         TokensCreateOutput: {
             /** Format: date-time */
@@ -18570,6 +19170,10 @@ export interface components {
                 prefix: string;
                 revoked: boolean;
                 scope: string;
+                /** @description it may only upload to one app */
+                upload_only?: boolean;
+                /** @description the app it may upload to */
+                upload_service?: string;
             }[];
         };
         TokensRevokeInput: {
@@ -24502,6 +25106,357 @@ export interface operations {
             };
         };
     };
+    "builds.start_upload": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuildsStartUploadInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["BuildsStartUploadOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "builds.upload_begin": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuildsUploadBeginInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["BuildsUploadBeginOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "builds.upload_info": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuildsUploadInfoInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["BuildsUploadInfoOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "certificates.add": {
         parameters: {
             query?: never;
@@ -28161,6 +29116,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["DatabasesPoolerSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "databases.register": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabasesRegisterInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DatabasesRegisterOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -47367,6 +48439,825 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["SystemUpdateCheckOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "templates.claimed": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplatesClaimedInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["TemplatesClaimedOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "templates.get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplatesGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["TemplatesGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "templates.install": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplatesInstallInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["TemplatesInstallOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "templates.list": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplatesListInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["TemplatesListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "templates.status": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplatesStatusInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["TemplatesStatusOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "templates.update": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplatesUpdateInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["TemplatesUpdateOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "templates.update_check": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplatesUpdateCheckInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["TemplatesUpdateCheckOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

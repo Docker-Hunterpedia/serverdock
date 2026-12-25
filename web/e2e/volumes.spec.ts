@@ -237,6 +237,22 @@ test('against the real server: a schedule is saved and read back, and a copy wit
 	await expect(section(page)).toContainText('No copy yet.');
 });
 
+test('an app on an enrolled server is backed up too, and the page says what that costs', async ({ page, server, admin }) => {
+	await page.route('**/api/v1/actions/services.get', async (route) => {
+		const res = await route.fetch();
+		const body = await res.json();
+		await route.fulfill({ response: res, json: { ...body, data: { ...body.data, server: 'web1' } } });
+	});
+	await open(page, server, admin);
+	await expect(section(page).getByTestId('volume-remote')).toContainText('This app runs on web1.');
+	await expect(section(page).getByTestId('volume-remote')).toContainText('much slower');
+	await page.getByRole('button', { name: 'Back up now, stopping the app (data)' }).click();
+	const ask = page.getByRole('dialog', { name: 'Stop shop/web and copy data?' });
+	await expect(ask).toContainText('passes through ServerDock: that can be long');
+	await ask.getByRole('button', { name: 'Cancel' }).click();
+	await sound(page, 'a volume of an app on an enrolled server');
+});
+
 test('a member is told that this needs an administrator, and is offered no button', async ({ page, server, admin }) => {
 	seedService(server, { project: 'shop', name: 'web', containerPort: 80 });
 	await signIn(page, server, admin);

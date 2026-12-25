@@ -58,6 +58,11 @@
 	let loadedAt = $state(0);
 	let schedErrors: Record<string, string> = $state({});
 	let busy = $state(false);
+	// What the two forms held when they were last filled or saved: a reload fills them again only
+	// while nobody has changed them since.
+	const scheduleForm = () => JSON.stringify([cron, choice, tz, keep, testDays]);
+	let scheduleFilled: string | undefined;
+	let targetFilled: string | undefined;
 
 	async function load(announce = false) {
 		ctrl?.abort();
@@ -74,12 +79,15 @@
 			loadError = null;
 			loadedAt = Date.now();
 			if (!busy) {
-				targetChoice = String(l.target_chosen ? l.target_id : 0);
-				cron = l.schedule ?? '';
-				choice = presetOf(cron);
-				tz = l.timezone || 'UTC';
-				keep = String(l.keep);
-				testDays = String(l.restore_test_days ?? 0);
+				if (targetFilled === undefined || targetChoice === targetFilled) targetFilled = targetChoice = String(l.target_chosen ? l.target_id : 0);
+				if (scheduleFilled === undefined || scheduleForm() === scheduleFilled) {
+					cron = l.schedule ?? '';
+					choice = presetOf(cron);
+					tz = l.timezone || 'UTC';
+					keep = String(l.keep);
+					testDays = String(l.restore_test_days ?? 0);
+					scheduleFilled = scheduleForm();
+				}
 			}
 			// only an administrator may read them; without them the choice is simply not offered
 			if (may) targets = await runAction<Targets>('backups.targets', {}, c.signal).then((t) => t.targets, () => []);
@@ -134,10 +142,12 @@
 		alert = null;
 		links = [];
 		status = 'Saving…';
+		const sent = scheduleForm();
 		try {
 			const out = await runAction<ScheduleOutput>('backups.schedule_set', { service: ref, schedule: want, timezone: tz.trim() || 'UTC', keep: k, restore_test_days: days });
 			status = out.schedule ? `Saved. The next backup runs at ${absolute(out.next_run)}.` : 'Saved. Scheduled backups are off.';
 			busy = false;
+			scheduleFilled = sent;
 			await load();
 		} catch (err) {
 			status = '';
@@ -157,9 +167,11 @@
 		stepWhy = `to choose where ${ref} is backed up`;
 		stepVerb = 'Save';
 		status = 'Saving the target…';
+		const sent = targetChoice;
 		try {
 			const out = await withStepUp(() => runAction<TargetUse>('backups.target_use', { service: ref, id: Number(targetChoice) }, giveUpAfter(30_000)));
 			busy = false;
+			targetFilled = sent;
 			targetStale = !(await load());
 			status = `Saved.${targetStale ? ' Reload the page to confirm where new backups go.' : ` New backups go to ${list?.target_name ?? 'the chosen target'}.`}${leftWords(out.left)}`;
 			await focusStatus();

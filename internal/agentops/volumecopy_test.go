@@ -350,13 +350,18 @@ func TestVolumeOutFailuresStartTheAppAgain(t *testing.T) {
 	args := agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, Hold: vcApp, MaxS: 60}
 	wantStarted := func(f *volDocker, name string) {
 		t.Helper()
-		for range 500 {
-			if got := f.seen(); slices.Contains(got, "start") && slices.Contains(got, "remove") {
-				return
+		// The app starts at once. The helper goes after the abort mark, which has WriteTimeout
+		// to reach a caller that reads no more.
+		for _, w := range []struct {
+			call  string
+			bound time.Duration
+		}{{"start", 5 * time.Second}, {"remove", agent.WriteTimeout + 5*time.Second}} {
+			for end := time.Now().Add(w.bound); !slices.Contains(f.seen(), w.call); time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("%s: no %s within %s: %v", name, w.call, w.bound, f.seen())
+				}
 			}
-			time.Sleep(10 * time.Millisecond)
 		}
-		t.Fatal(name, "the app was not started again:", f.seen())
 	}
 
 	// A stream that Docker cut off: a file changed, or could not be read.

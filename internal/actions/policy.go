@@ -45,6 +45,10 @@ type Actor struct {
 	host          string     // the normalised Host the request named ("" when unknown); never in a job blob
 	peer          netip.Addr // the request's direct TCP peer as the proxy saw it (invalid when unknown); never in a job blob
 	requestHost   string     // the Host header as sent, port included (passkey origins, plan 0013); never in a job blob
+	// uploadOnly and uploadService hold a one-app upload token (plan 0044). Never in a job
+	// blob: the job runner reads them from the token again.
+	uploadOnly    bool
+	uploadService int64
 }
 
 // UserActor is a signed-in user session; mfaFreshUntil is when its fresh-2FA
@@ -147,6 +151,21 @@ func (a Actor) ID() string      { return a.id }
 // SessionID is the public id of the session a user actor runs in ("" otherwise).
 func (a Actor) SessionID() string { return a.session }
 
+// WithUploadOnly returns a token actor that may only upload to the service with this id
+// (plan 0044); 0, the app being gone, allows nothing. It only ever takes rights away.
+func (a Actor) WithUploadOnly(service int64) Actor {
+	if a.kind != "" {
+		a.uploadOnly, a.uploadService = true, service
+	}
+	return a
+}
+
+// UploadOnly reports a one-app upload token and its service.
+func (a Actor) UploadOnly() (service int64, ok bool) { return a.uploadService, a.uploadOnly }
+
+// uploadActions bring new code to an app from somebody's computer.
+var uploadActions = map[string]bool{"builds.upload_info": true, "builds.upload_begin": true, "builds.start_upload": true}
+
 // authorize applies the risk policy:
 //
 //	actor    | read     | sensitive          | mutate                            | destructive
@@ -176,6 +195,15 @@ func (r *Registry) authorize(a Actor, executor string, act *action, target strin
 	}
 	if act.sessionOnly && a.kind != KindUser {
 		return denied("%s is only available to a signed-in user session", act.name)
+	}
+	// The list of a one-app token; which app is checked with the input (upload.go).
+	if a.uploadOnly && !uploadOnlyActions[act.name] {
+		return denied("this token may only upload to one app")
+	}
+	// Sending a folder to be built (plan 0044, C): an administrator's session or admin token.
+	// A write token deploys what is already configured; it brings no code of its own.
+	if uploadActions[act.name] && (a.role != RoleAdmin || (a.kind == KindToken && a.scope < ScopeAdmin && !a.uploadOnly)) {
+		return denied("needs an administrator: a signed-in session or an admin token")
 	}
 	scope := a.scope
 	ownAccount := false

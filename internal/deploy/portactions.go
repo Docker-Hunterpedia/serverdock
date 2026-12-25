@@ -108,11 +108,23 @@ func portRanges(list []string) ([]string, error) {
 		}
 		out = append(out, p.Masked().String())
 	}
-	if coversAll(out, netip.IPv4Unspecified()) || coversAll(out, netip.IPv6Unspecified()) {
+	// What cannot send from the internet is not somebody left out.
+	rest := append(slices.Clone(out), neverPublic...)
+	if coversAll(rest, netip.IPv4Unspecified()) || coversAll(rest, netip.IPv6Unspecified()) {
 		return nil, errEveryone
 	}
 	slices.Sort(out)
 	return slices.Compact(out), nil
+}
+
+// neverPublic are the ranges no sender on the internet has: the special-purpose ones of
+// RFC 6890 and multicast and above for IPv4, and all of IPv6 outside global unicast,
+// 2000::/3.
+var neverPublic = []string{
+	"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+	"192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24",
+	"203.0.113.0/24", "224.0.0.0/3",
+	"::/3", "4000::/2", "8000::/1",
 }
 
 // coversAll reports that the masked ranges of the family of zero leave no address out.
@@ -160,6 +172,8 @@ type PortOut struct {
 	Public        bool     `json:"public"`
 	State         string   `json:"state" doc:"open (the listener accepts), closed, held (closed since a state restore), checking (a database, before it opens) or unknown (the server could not be asked)"`
 	Reason        string   `json:"reason,omitempty" doc:"why it is not open"`
+	// Removed is set for a port that is no longer saved and is not confirmed closed.
+	Removed bool `json:"removed,omitempty" doc:"removed, and the server has not confirmed that it is closed: it can still be reachable"`
 	// Database is set for access to a database from outside.
 	Database *PortDatabaseOut `json:"database,omitempty"`
 }
@@ -342,7 +356,7 @@ func (d *svcDeps) ports(ctx context.Context, service string) (list []PortOut, an
 		if saved[name] || s.State != agentops.PortOpen {
 			continue
 		}
-		x := PortOut{Proto: name.proto, PublicPort: name.port, Public: s.Public, Allow: append([]string{}, s.Allow...), State: "open",
+		x := PortOut{Proto: name.proto, PublicPort: name.port, Public: s.Public, Allow: append([]string{}, s.Allow...), State: "open", Removed: true,
 			Reason: "being closed: removed, but the server has not confirmed it; open to " + whoMay(s.Public, s.Allow)}
 		err := d.DB.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, s.Service).Scan(&x.Service)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -373,10 +387,16 @@ func (d *svcDeps) closingDatabases(ctx context.Context, service string, list []P
 	var ids []int64
 	var marks []PortOut
 	for rows.Next() {
-		x := PortOut{Proto: "tcp", Allow: []string{}, State: "unknown", Reason: "being closed: removed, but the server has not confirmed it"}
+		x := PortOut{Proto: "tcp", Allow: []string{}, State: "unknown", Removed: true, Reason: "being closed: removed, but the server has not confirmed it"}
 		var id int64
 		if err := rows.Scan(&id, &x.Service, &x.PublicPort); err != nil {
 			return nil, err
+		}
+		// Another app may have the number already: its entry says so, in every list.
+		for i := range list {
+			if p := &list[i]; p.Proto == x.Proto && p.PublicPort == x.PublicPort && p.Service != x.Service {
+				p.Reason = strings.TrimPrefix(p.Reason+"; the last owner's close is not confirmed", "; ")
+			}
 		}
 		if service == "" || x.Service == service {
 			ids, marks = append(ids, id), append(marks, x)

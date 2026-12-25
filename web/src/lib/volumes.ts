@@ -11,6 +11,8 @@ export type Copy = components['schemas']['VolumesBackupsOutput']['backups'][numb
 
 export const MODE_WORDS: Record<string, string> = { stop: 'stopping the app', live: 'keeping it running' };
 export const STOP_SAYS = 'The only choice that is always consistent. The app is down until the copy has been uploaded.';
+/** Said for an app on an enrolled server (plan 0042, B7). */
+export const remoteSays = 'Copies and restores pass through ServerDock and are much slower. One under 64 KB/s for 10 minutes is ended.';
 export const LIVE_SAYS = 'No downtime. Files that change during the copy may be missing or damaged in it. Fine for uploads and pictures, not for a database.';
 
 /** 95000 ms is "1 min 35 s". */

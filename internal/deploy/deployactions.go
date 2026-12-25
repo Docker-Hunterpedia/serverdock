@@ -167,6 +167,9 @@ func (d *svcDeps) queueDeploy(ctx context.Context, c actions.Call, r svcRow, ima
 		return DeployOut{}, err
 	}
 	snap := d.snapshotOf(r, image, f)
+	if err := d.pinFrom(ctx, r.id, r.project+"/"+r.name, r.imageRef, &snap); err != nil {
+		return DeployOut{}, err
+	}
 	if err := snap.Validate(); err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
@@ -255,6 +258,13 @@ func (d *svcDeps) deploy(ctx context.Context, c actions.Call, in ServiceDeployIn
 		return DeployOut{}, actions.InvalidInput("%s", gitServiceMessage)
 	}
 	image := cur.imageRef
+	// An uploaded app, before its first build too: the placeholder is a name of ours.
+	if builtHere(image) {
+		if in.ImageRef != nil && *in.ImageRef != image {
+			return DeployOut{}, actions.InvalidInput("this app was built here from an uploaded folder, so it has no other tag to deploy: %s, or use Redeploy", uploadAgain)
+		}
+		return d.deployUpload(ctx, c, cur)
+	}
 	if in.ImageRef != nil {
 		pull, err := d.checkImage(*in.ImageRef)
 		if err != nil {
@@ -547,14 +557,21 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		if err := q.QueryRowContext(ctx, `SELECT d.snapshot_json FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, r.id).Scan(&liveRaw); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		published, asLive := now.static, false
 		if live, err := ParseSnapshot(liveRaw.String); err == nil && (live.ConfigFileID != 0 || snap.ConfigFileID != 0) {
+			// The folder that is public is the live version's, as the port is.
+			published, asLive = live.Static, true
 			containerPort = sql.NullInt64{Int64: int64(live.ContainerPort), Valid: live.ContainerPort != 0}
 		}
 		// A static site has no container port; its folder says what is public, and only an
-		// administrator sets it (services.set_static).
+		// administrator changes it (services.set_static, or the file of a version that is live).
 		if snap.Static != nil {
-			if now.static == nil || now.static.Dir != snap.Static.Dir {
-				return &actions.DeniedError{Reason: "that version publishes another folder than the one set now: rolling back to it needs an administrator"}
+			if published == nil || published.Dir != snap.Static.Dir {
+				than := "the one set now"
+				if asLive {
+					than = "the live version"
+				}
+				return &actions.DeniedError{Reason: "that version publishes another folder than " + than + ": rolling back to it needs an administrator"}
 			}
 		} else if !containerPort.Valid || containerPort.Int64 != int64(snap.ContainerPort) {
 			// A domain's route follows the container port of the live version, as a public port does.

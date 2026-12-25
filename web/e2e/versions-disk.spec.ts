@@ -40,8 +40,9 @@ const history = () => [
 	deployFixture({ number: 7, was_live: true, image_ref: 'ghcr.io/acme/api:2.2.0', image_removed: true, rollback: 'pull_again' }),
 	deployFixture({ number: 5, was_live: true, image_ref: 'serverdock.invalid/s7:b22', image_removed: true, rollback: 'unavailable' })
 ];
-async function openService(page: Page, baseURL: string) {
-	await mockServiceDetail(page, detail(), history());
+const GIT = { url: 'https://github.com/acme/api.git', branch: 'main' };
+async function openService(page: Page, baseURL: string, git = GIT) {
+	await mockServiceDetail(page, { ...detail(), git }, history());
 	await page.goto(`${baseURL}/services/shop/api/deploys`);
 	await expect(page.getByRole('heading', { level: 2, name: 'Kept versions' })).toBeVisible();
 }
@@ -175,7 +176,7 @@ test.describe('Kept versions card', () => {
 		const d = dialog(page, 'Delete version #10 of shop/api?');
 		await expectDialogStart(d);
 		await expect(d).toContainText('Image 333333333333…, up to 296 MiB.');
-		await expect(d).toContainText('#10 was built here: it can no longer be rolled back to.');
+		await expect(d).toContainText('#10 was built here: it can no longer be rolled back to. To run this code again, build it again from git.');
 		await expect(d).toContainText('Recorded in the audit log.');
 		await expectNoAxeViolations(page, 'delete one version, dialog');
 		await d.getByRole('button', { name: 'Delete version #10' }).click();
@@ -195,6 +196,18 @@ test.describe('Kept versions card', () => {
 		expect(calls[1].body).toEqual({ service: 'shop/api', image_ids: [V10.image_id] });
 		await expect(card(page).getByRole('button', { name: 'Refresh kept versions' })).toBeFocused();
 		await expectNoAxeViolations(page, 'delete one version, done');
+	});
+
+	test('an app without a Git source: a built version names `serverdock up`, not git', async ({ page, server, admin }) => {
+		await mockAction(page, 'services.versions', ALL);
+		await signIn(page, server, admin);
+		await mockServiceDetail(page, detail(), history());
+		await page.goto(`${server.baseURL}/services/shop/api/deploys`);
+		await expect(row(page, V10.image_id)).toContainText('built here from an upload');
+		await row(page, V10.image_id).getByRole('button', { name: 'Delete version #10' }).click();
+		const d = dialog(page, 'Delete version #10 of shop/api?');
+		await expect(d).toContainText('To run this code again, run `serverdock up` again.');
+		await expect(d).not.toContainText('from git');
 	});
 
 	test('Delete one of a registry image says it is pulled again; Cancel deletes nothing and returns focus', async ({ page, server, admin }) => {

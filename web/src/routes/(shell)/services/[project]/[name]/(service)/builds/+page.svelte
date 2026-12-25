@@ -36,6 +36,7 @@
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { FOLDER_REASON, can, isAdmin, usesServerFolder } from '../../../../../../../lib/me.svelte';
 	import { deployPath, loadErrorMessage, mutationMessage, notDone } from '../../../../../../../lib/services';
+	import { builtHere } from '../../../../../../../lib/versions';
 	import { absolute } from '../../../../../../../lib/time';
 
 	const ctx = useService();
@@ -44,6 +45,8 @@
 	const folder = $derived(!isAdmin() && usesServerFolder(svc));
 
 	let builds: BuildItem[] | undefined = $state();
+	// No git source, and the code comes from a folder sent with `serverdock up`.
+	const uploaded = $derived(!git && (builtHere(svc.image_ref) || !!builds?.some((b) => b.source === 'upload')));
 	let buildsError: string | null = $state(null);
 	let selected: number | undefined = $state();
 	let detail: BuildGet | undefined = $state();
@@ -180,7 +183,7 @@
 		const end = ctx.begin('Build request sent, waiting for the answer…');
 		if (!end) return;
 		try {
-			const out = await runAction<StartedBuild>('builds.start', { service: ref });
+			const out = await withStepUp(() => runAction<StartedBuild>('builds.start', { service: ref }), `to build and deploy ${ref}`, 'Build and deploy');
 			if (ctx.ref !== ref) return;
 			await loadBuilds();
 			ctx.say(out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}.` : `Build #${out.build} queued. It runs in the background: its log is below.`);
@@ -244,7 +247,7 @@
 					}
 					return undefined;
 				} catch (e) {
-					if (e instanceof Cancelled) return 'No code was entered, so nothing was switched.';
+					if (e instanceof Cancelled) return { note: 'No code was entered, so nothing was switched.' };
 					if (!(e instanceof ApiError) || e.status === 401) {
 						if (ctx.ref === ref) await ctx.fail(e);
 						return undefined;
@@ -304,7 +307,11 @@
 		{/if}
 	{:else}
 		<div data-testid="source-empty">
-			<p>This service deploys the image <code>{svc.image_ref}</code>.</p>
+			{#if uploaded}
+				<p>This app is built here from a folder sent with <code>serverdock up</code>. To deploy new code, run <code>serverdock up</code> again in that folder.</p>
+			{:else}
+				<p>This service deploys the image <code>{svc.image_ref}</code>.</p>
+			{/if}
 			{#if isAdmin()}
 				<p class="hint">To build from a Dockerfile in a git repository instead, add a git source. A push or a webhook call can then build and deploy it.</p>
 				<div class="actions">
@@ -318,10 +325,10 @@
 	{/if}
 </Card></div>
 
-{#if git}
+{#if git || uploaded}
 	<div class="stack"><Card landmark={false} id="c-builds" title="Builds" testid="card-builds">
 		{#snippet actions()}
-			{#if !folder}<button type="button" class="primary" onclick={startBuild} aria-disabled={ctx.busy ? 'true' : undefined}>Build now</button>{/if}
+			{#if git && !folder}<button type="button" class="primary" onclick={startBuild} aria-disabled={ctx.busy ? 'true' : undefined}>Build now</button>{/if}
 		{/snippet}
 		{#if folder}<p class="hint">{FOLDER_REASON}</p>{/if}
 		{#if buildsError}
@@ -332,7 +339,7 @@
 		{:else if builds.length === 0}
 			<div data-testid="builds-empty">
 				<p>No build has run yet.</p>
-				{#if !folder}<p class="hint">Build now builds the newest commit of <code>{git.branch}</code> and deploys it when it succeeds.</p>{/if}
+				{#if !git}<p class="hint">Run <code>serverdock up</code> in the app's folder to build and deploy it.</p>{:else if !folder}<p class="hint">Build now builds the newest commit of <code>{git.branch}</code> and deploys it when it succeeds.</p>{/if}
 				<p><a href={BUILDS_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about git builds (opens GitHub)</a></p>
 			</div>
 		{:else}
@@ -343,6 +350,8 @@
 					{:else if key === 'state'}
 						{@const s = buildState(b.status)}
 						<Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={tone(b.status)} class="build-state" />
+					{:else if key === 'commit' && b.source === 'upload'}
+						Uploaded folder
 					{:else if key === 'commit'}
 						{@const href = commitURL(git?.repo_url, b.commit)}
 						{#if href}<a {href} target="_blank" rel="noopener noreferrer"><code>{shortCommit(b.commit)}</code><span class="sr"> (opens GitHub)</span></a>{:else if shortCommit(b.commit)}<code>{shortCommit(b.commit)}</code>{:else}<span class="muted"><span aria-hidden="true">◌</span> Not fetched</span>{/if}
@@ -369,10 +378,15 @@
 					<dl class="kv wide">
 						<dt>State</dt>
 						<dd><Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={tone(b.status)} class="build-state" />{#if buildUnfinished(b.status) && stageWord(b.stage)}{' '}<span class="muted">· {stageWord(b.stage)}</span>{/if}</dd>
-						<dt>Branch</dt>
-						<dd><code>{b.ref}</code></dd>
-						<dt>Commit</dt>
-						<dd>{#if b.commit}<code>{b.commit}</code>{:else}<span aria-hidden="true">◌</span> Not fetched{/if}</dd>
+						{#if b.source === 'upload'}
+							<dt>Source</dt>
+							<dd>Uploaded folder</dd>
+						{:else}
+							<dt>Branch</dt>
+							<dd><code>{b.ref}</code></dd>
+							<dt>Commit</dt>
+							<dd>{#if b.commit}<code>{b.commit}</code>{:else}<span aria-hidden="true">◌</span> Not fetched{/if}</dd>
+						{/if}
 						<dt>Started</dt>
 						<dd>{b.started_at ? absolute(b.started_at) : 'Not started'}</dd>
 						<dt>Finished</dt>
@@ -380,6 +394,7 @@
 					</dl>
 					{#if b.status === 'failed' || b.status === 'cancelled' || b.status === 'superseded'}
 						<p class="warn" data-testid="build-reason"><StatusIcon name="error" /> {b.reason || (b.status === 'failed' ? 'The build failed. The log below may say why.' : `The build was ${s.word.toLowerCase()}.`)}</p>
+						{#if b.source === 'upload'}<p>The uploaded files are not kept. Run <code>serverdock up</code> again to try once more.</p>{/if}
 					{/if}
 					{#if b.deploy}<p>It queued <a href={deployPath(ctx.project, ctx.name, b.deploy)}>deploy #{b.deploy}</a>.</p>{/if}
 					{#if detail.cancellable}
@@ -391,7 +406,7 @@
 		{/if}
 	</Card></div>
 
-	{#if isAdmin()}<div class="stack"><WebhookCard {ctx} step={(why, verb) => { stepWhy = why; stepVerb = verb; }} /></div>{/if}
+	{#if git && isAdmin()}<div class="stack"><WebhookCard {ctx} step={(why, verb) => { stepWhy = why; stepVerb = verb; }} /></div>{/if}
 {/if}
 
 <style>

@@ -2,7 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount, tick } from 'svelte';
-	import { logout, signedOutReason } from '../../lib/api';
+	import { logout, setStepUpFallback, signedOutReason } from '../../lib/api';
 	import ConfirmDialog from '../../lib/ConfirmDialog.svelte';
 	import { guard } from '../../lib/flow.svelte';
 	import Icon, { type NavIcon } from '../../lib/Icon.svelte';
@@ -12,11 +12,28 @@
 	import NeedsAdmin from '../../lib/NeedsAdmin.svelte';
 	import SelfStatus from '../../lib/SelfStatus.svelte';
 	import StateBadge from '../../lib/StateBadge.svelte';
+	import StepUpDialog from '../../lib/StepUpDialog.svelte';
 	import ThemeSwitch from '../../lib/ThemeSwitch.svelte';
 
 	let { children } = $props();
 
 	let confirmDialog: ConfirmDialog | undefined = $state();
+	// The code dialog of every page that has none of its own. It is there only while it asks: two on one page would share
+	// their ids.
+	let stepUp: StepUpDialog | undefined = $state();
+	let asking = $state(false);
+	onMount(() => {
+		setStepUpFallback(async (why, verb) => {
+			asking = true;
+			await tick();
+			try {
+				return await stepUp!.ask(why, verb);
+			} finally {
+				asking = false;
+			}
+		});
+		return () => setStepUpFallback(undefined);
+	});
 	let menuOpen = $state(false);
 	let menuButton: HTMLButtonElement | undefined = $state();
 	let navEl: HTMLElement | undefined = $state();
@@ -79,6 +96,7 @@
 		{ id: 'g-apps', title: 'Apps', items: [
 			{ href: '/services', label: 'Services', icon: 'services', also: ['/compose'] },
 			{ href: '/databases', label: 'Databases', icon: 'databases' },
+			{ href: '/templates', label: 'Templates', icon: 'pkg' },
 			{ href: '/changes', label: 'Change requests', icon: 'key' }
 		] },
 		{ id: 'g-infra', title: 'Infrastructure', items: [
@@ -214,6 +232,7 @@
 <a class="skip" href="#main" onclick={skip}>Skip to main content</a>
 
 <ConfirmDialog bind:this={confirmDialog} />
+{#if asking}<StepUpDialog bind:this={stepUp} />{/if}
 
 <div class="shell" class:rail>
 	<header class="bar" bind:this={barEl}>

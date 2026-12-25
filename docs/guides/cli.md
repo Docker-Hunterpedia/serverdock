@@ -61,3 +61,35 @@ printf '%s\n' "$SERVERDOCK_TOKEN" | serverdock app login https://203.0.113.7 --f
 - The audit log keeps the program's name and the number of arguments, not the arguments.
 
 The other commands end with 0 only when the work is done: `deploy` when the new version is live.
+
+## Send a folder from your computer (`serverdock up`)
+
+`serverdock up` sends a folder to an app, builds it on the server and deploys it. It needs no git repository and no registry. The folder needs a Dockerfile. It is built with the builder's own Dockerfile frontend: a `# syntax=` line in it is not followed, and `up` says so. Its `ADD` cannot take a Git repository (`git@…`, or a URL ending in `.git`): put those files in the folder, or build the app from Git.
+
+```sh
+serverdock up --service shop/web
+```
+
+It first shows what goes and what stays, and asks before it sends. The app is remembered for the folder on your computer, never in the folder.
+
+| Flag | What it does |
+|---|---|
+| `--service shop/web` | The app. Asked for the first time if you leave it out |
+| `--create`, `--port 3000` | Makes the app first. Needs an admin token |
+| `--yes` | Does not ask; needs `--service` |
+| `--dry-run` | Lists what would be sent and left out, and sends nothing. Signed in and with a known app, it uses that app's settings; otherwise it says that it assumed `./Dockerfile` |
+| `--include-env`, `--include PATH` | Sends a file that was left out because it may hold a secret |
+
+**Which folder to give:** for an app with no git repository, the folder that holds the Dockerfile. For an app that is built from git, the **root of the repository**, as a git build sees it: the app's Dockerfile and context folder settings apply. With a context folder set, only that folder is sent (and `serverdock.toml`, where it is read), and its own `.dockerignore` counts.
+
+**Left behind:** what `.dockerignore` names (or `<Dockerfile>.dockerignore`), `.git`, `.env` files, private keys and password files. **`.gitignore` is not read:** without a `.dockerignore`, everything git ignores is sent too, except names that look secret. A link that leads out of the folder stops the command. The limits are 100 MB to send, 512 MB of files and 50,000 entries.
+
+**Who may:** an administrator's admin token, or a token that may only upload to one app. Make the latter in **Settings › Security › API tokens**: choose **Write** and fill in **Only upload to one app**. It can send to that app and read its builds and deploys, and nothing else in the panel, so it is the one to give a CI job. But what it sends **runs as the app**: whoever holds the token can read the app's variables and secrets, its volumes and the databases it uses.
+
+It does not work for databases, static sites, Compose projects, or apps on another server. On an app that builds from git, the next push replaces what you sent.
+
+**`serverdock.toml`** in the folder is read by the build and changes the app's settings, as it does for a git build. An app that is built from git reads it only when that is switched on for it.
+
+**Deploying again:** an app made with `--create` has no image to pull. **Deploy** and `serverdock app deploy` run the image of the newest upload that built, and **Redeploy** and rollback work as for any app. When that image has been removed, run `serverdock up` again. The same after [restoring ServerDock on another machine](restore-from-s3.md): the backup holds no images, so send each such app again from its folder.
+
+**Stopping and exit codes:** Ctrl-C while the folder is being sent stops it, and nothing is built. After that the build and the deploy are queued on the server and **Ctrl-C does not stop them**; it only stops the waiting. To stop a build, use **Cancel build** on the app's Builds tab. The command ends with 0 when the new version is live, 1 when it is not or when that is not known (the last line says which), 2 when it was called wrongly, and 130 after Ctrl-C.

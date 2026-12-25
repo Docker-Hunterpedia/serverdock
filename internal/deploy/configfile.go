@@ -320,7 +320,12 @@ func (d *svcDeps) applyFile(ctx context.Context, service, id int64, s *Snapshot,
 }
 
 func (d *svcDeps) layFile(ctx context.Context, service int64, file appconfig.File, id int64, s *Snapshot, f frozen, rollback bool) error {
-	if err := overlayFile(s, file, rollback, f.staticFolder); err != nil {
+	// A rollback's site is built as its target was, which the folder says.
+	folder := f.staticFolder
+	if rollback && s.Static != nil {
+		folder = folderSite(*s.Static)
+	}
+	if err := overlayFile(s, file, rollback, folder); err != nil {
 		return err
 	}
 	vars, err := panelVars(ctx, d.DB.R, d.Box, service, s.EnvVersionID)

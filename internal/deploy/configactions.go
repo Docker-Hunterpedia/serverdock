@@ -134,6 +134,10 @@ func liveValues(f appconfig.File, s Snapshot) map[string]string {
 		"app.replicas": strconv.Itoa(max(s.Replicas, 1)),
 		"health.path":  s.Health.Path, "health.timeout": strconv.Itoa(s.Health.TimeoutS) + " s", "health.passes": strconv.Itoa(s.Health.Passes),
 	}
+	if s.Static != nil {
+		all["static.dir"] = s.Static.Dir
+		all["static.spa"] = map[bool]string{true: "index.html for an unknown address", false: "no index.html for an unknown address"}[s.Static.SPA]
+	}
 	for _, p := range s.Processes {
 		all["processes."+p.Name+".replicas"] = strconv.Itoa(p.Replicas)
 	}

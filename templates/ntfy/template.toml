@@ -1,0 +1,33 @@
+name     = "ntfy"
+version  = "1"
+summary  = "Sends notifications to your phone and desktop"
+homepage = "https://ntfy.sh"
+source   = "https://github.com/binwiederhier/ntfy"
+licence  = "Apache-2.0 OR GPL-2.0"
+docs = [
+  "https://github.com/binwiederhier/ntfy/blob/v2.39.0/docs/config.md",
+  "https://github.com/binwiederhier/ntfy/blob/v2.39.0/cmd/user.go",
+  "https://github.com/binwiederhier/ntfy/blob/v2.39.0/Dockerfile",
+  "https://github.com/binwiederhier/ntfy/blob/v2.39.0/LICENSE",
+]
+web = { service = "ntfy", port = 80 }
+needs = { https = true }
+
+[first_account]
+kind = "generated"
+note = "Sign in as admin. The password is the secret variable ADMIN_PASSWORD of the ntfy service. Nobody can read or publish without signing in."
+
+[[variable]]
+name = "DOMAIN"
+from = "domain"
+
+[[variable]]
+name     = "ADMIN_PASSWORD"
+generate = 16
+
+[check]
+path   = "/v1/health"
+status = 200
+
+[test]
+from = { ntfy = "v2.38.0" }

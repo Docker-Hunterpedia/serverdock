@@ -34,6 +34,9 @@ type TokenInfo struct {
 	UserID int64
 	Scope  string
 	Role   actions.Role // the owner's (plan 0039)
+	// A one-app upload token and its app (plan 0044).
+	UploadOnly    bool
+	UploadService int64
 }
 
 // TokenVerifier checks a bearer token. It returns ErrTokenExpired for an expired
@@ -58,7 +61,7 @@ func (v storeTokens) VerifyToken(ctx context.Context, token string) (TokenInfo, 
 	if err != nil {
 		return TokenInfo{}, err
 	}
-	return TokenInfo{ID: c.ID, UserID: c.UserID, Scope: c.Scope, Role: c.Role}, nil
+	return TokenInfo{ID: c.ID, UserID: c.UserID, Scope: c.Scope, Role: c.Role, UploadOnly: c.UploadOnly, UploadService: c.UploadService}, nil
 }
 
 // PrincipalKind says how a request authenticated.

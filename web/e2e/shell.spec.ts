@@ -43,7 +43,7 @@ test.describe('shell states', () => {
 		await openOverview(page);
 		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
 		const nav = page.getByRole('navigation', { name: 'Main' });
-		await expect(nav.getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'Change requests', 'Docker', 'ShieldDock', 'Servers', 'All settings', 'People', 'Panel address', 'Security', 'HTTPS', 'DNS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping']);
+		await expect(nav.getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'Templates', 'Change requests', 'Docker', 'ShieldDock', 'Servers', 'All settings', 'People', 'Panel address', 'Security', 'HTTPS', 'DNS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping']);
 		await expect(nav.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
 		await expect(nav.getByRole('link', { name: 'All settings' })).not.toHaveAttribute('aria-current', /.+/);
 		await nav.getByRole('link', { name: 'All settings' }).click();
@@ -79,7 +79,7 @@ test.describe('shell states', () => {
 		await openOverview(page);
 		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
 		const nav = page.getByRole('navigation', { name: 'Main' });
-		await expect(nav.getByRole('list', { name: 'Apps' }).getByRole('link')).toHaveText(['Services', 'Databases', 'Change requests']);
+		await expect(nav.getByRole('list', { name: 'Apps' }).getByRole('link')).toHaveText(['Services', 'Databases', 'Templates', 'Change requests']);
 		await expect(nav.getByRole('list', { name: 'Infrastructure' }).getByRole('link')).toHaveText(['Docker', 'ShieldDock', 'Servers']);
 		await expect(nav.getByRole('list', { name: 'Settings' }).getByRole('link').first()).toHaveText('All settings');
 	});
@@ -298,6 +298,8 @@ test.describe('keyboard, focus and targets', () => {
 		await expect(page.getByRole('link', { name: 'Services' })).toBeFocused();
 		await tab(page);
 		await expect(page.getByRole('link', { name: 'Databases', exact: true })).toBeFocused();
+		await tab(page);
+		await expect(page.getByRole('link', { name: 'Templates', exact: true })).toBeFocused();
 		await tab(page);
 		await expect(page.getByRole('link', { name: 'Change requests', exact: true })).toBeFocused();
 		await tab(page);
@@ -603,7 +605,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		const svgs = page.locator('nav svg, header svg');
 		expect(await svgs.count()).toBeGreaterThan(4);
 		expect(await svgs.evaluateAll((els) => els.every((e) => e.getAttribute('aria-hidden') === 'true' && e.getAttribute('focusable') === 'false'))).toBe(true);
-		await expect(mainNav(page).getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'Change requests', 'Docker', 'ShieldDock', 'Servers', 'All settings', 'People', 'Panel address', 'Security', 'HTTPS', 'DNS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping']);
+		await expect(mainNav(page).getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'Templates', 'Change requests', 'Docker', 'ShieldDock', 'Servers', 'All settings', 'People', 'Panel address', 'Security', 'HTTPS', 'DNS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping']);
 		await expect(mainNav(page).getByRole('button', { name: 'Sign out' })).toBeVisible();
 	});
 
@@ -661,7 +663,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		test.skip(isPhone(page), 'the sidebar layout');
 		await page.setViewportSize({ width: 1000, height: 400 });
 		await openOverview(page);
-		for (const name of ['Overview', 'Services', 'Databases', 'Change requests', 'Docker', 'ShieldDock', 'Servers', 'All settings', 'People', 'Panel address', 'Security', 'HTTPS', 'DNS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping']) {
+		for (const name of ['Overview', 'Services', 'Databases', 'Templates', 'Change requests', 'Docker', 'ShieldDock', 'Servers', 'All settings', 'People', 'Panel address', 'Security', 'HTTPS', 'DNS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping']) {
 			await mainNav(page).getByRole('link', { name, exact: true }).focus();
 			await expect(mainNav(page).getByRole('link', { name, exact: true })).toBeInViewport();
 		}
@@ -677,7 +679,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
 		await tab(page);
 		await expect(page.getByRole('button', { name: 'Sidebar', exact: true })).toBeFocused();
-		for (const name of ['Overview', 'Services', 'Databases', 'Change requests', 'Docker', 'ShieldDock', 'Servers', 'All settings', 'People', 'Panel address', 'Security', 'HTTPS', 'DNS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping']) {
+		for (const name of ['Overview', 'Services', 'Databases', 'Templates', 'Change requests', 'Docker', 'ShieldDock', 'Servers', 'All settings', 'People', 'Panel address', 'Security', 'HTTPS', 'DNS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping']) {
 			await tab(page);
 			await expect(page.getByRole('link', { name, exact: true })).toBeFocused();
 		}
@@ -703,7 +705,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await expect(button).toBeFocused(); // opening keeps focus on Menu
 		await tab(page);
 		await expect(page.getByRole('button', { name: 'Close navigation' })).toBeFocused();
-		for (const name of ['Overview', 'Services', 'Databases', 'Change requests', 'Docker', 'ShieldDock', 'Servers', 'All settings', 'People', 'Panel address', 'Security', 'HTTPS', 'DNS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping']) {
+		for (const name of ['Overview', 'Services', 'Databases', 'Templates', 'Change requests', 'Docker', 'ShieldDock', 'Servers', 'All settings', 'People', 'Panel address', 'Security', 'HTTPS', 'DNS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping']) {
 			await tab(page);
 			await expect(page.getByRole('link', { name, exact: true })).toBeFocused();
 		}

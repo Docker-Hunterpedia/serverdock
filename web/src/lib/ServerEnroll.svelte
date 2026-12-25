@@ -8,7 +8,7 @@
 	import Dialog from './Dialog.svelte';
 	import Field from './Field.svelte';
 	import StatusIcon from './StatusIcon.svelte';
-	import { ApiError, runAction, signedOutReason, withStepUp } from './api';
+	import { ApiError, Cancelled, runAction, signedOutReason, withStepUp } from './api';
 	import { copyText } from './copy';
 	import { sshCommand } from './servers';
 	import type { Registry } from './services';
@@ -110,12 +110,13 @@
 		busy = true;
 		dlgStatus = 'Making the enrollment token…';
 		try {
-			added = await withStepUp(() => runAction<Added>('servers.add', { name: n, expires_minutes: m, reenroll }));
+			added = await withStepUp(() => runAction<Added>('servers.add', { name: n, expires_minutes: m, reenroll }), `to make an enrollment token for ${n}`, 'Make the token');
 			dlgStatus = 'Token made. It is shown once.';
 			onadded?.({ name: added.name, reenroll: added.reenroll });
 			await tick();
 			document.getElementById('enroll-heading')?.focus();
 		} catch (err) {
+			if (err instanceof Cancelled) return void (dlgStatus = 'Cancelled. No token was made.');
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
 				await goto(`/signed-out?reason=${signedOutReason(err.code)}`);

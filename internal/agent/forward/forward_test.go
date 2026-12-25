@@ -482,6 +482,19 @@ func TestDatabasePort(t *testing.T) {
 			g := newTarget(t, echo)
 			m := rig(t, Options{})
 			m.t.handshake, m.t.firstByte = time.Second, 300*time.Millisecond
+			// After Greet the TLS is between the two ends. The echo sends each record
+			// back, so two of them make the start look finished.
+			finish := func(c net.Conn) {
+				if greet == nil {
+					return
+				}
+				for _, r := range [][]byte{record(recordHandshake, 4), record(recordData, 4)} {
+					_, _ = c.Write(r)
+					if _, err := io.ReadFull(c, make([]byte, len(r))); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			port := freePort(t)
 			apply(t, m, Config{Forwards: []Forward{{Proto: TCP, Port: port, Target: g.addr, Database: true, Handshake: hs, Greet: greet, Allow: []netip.Prefix{one32}}}})
 			if !closed(open(t, port)) { // says nothing
@@ -499,6 +512,7 @@ func TestDatabasePort(t *testing.T) {
 			}
 			good := open(t, port)
 			_, _ = good.Write([]byte("y"))
+			finish(good)
 			if !works(good) {
 				t.Fatal("not forwarded")
 			}
@@ -510,6 +524,7 @@ func TestDatabasePort(t *testing.T) {
 			for range 3 {
 				c := open(t, port)
 				_, _ = c.Write([]byte("y"))
+				finish(c)
 				if !works(c) {
 					t.Fatal("a place among the unfinished handshakes was kept")
 				}

@@ -73,6 +73,7 @@ var m10bMatrix = []m10bRow{
 // "the same state as X" holds because no op runs between the two points (checked against the code when
 // the list was made); if one stops holding, add a row instead.
 var m10bExcluded = []struct{ Strategy, Point, Reason string }{
+	{"both", "upload_claim:before", "not a stage of a deploy: a request on the control plane, plan 0044; TestKillNineDuringAnUpload kills there"},
 	{"both", "pull:after", "the same state as check:before (rundeploy.go, adjacent)"},
 	{"both", "check:after", "the same state as the next point (maintenance:before for stop-first, start:before for blue-green); no op between them"},
 	{"stop_first", "maintenance:after", "the same state as stop_old_first:before (adjacent)"},
@@ -186,7 +187,7 @@ func TestM10bMatrixCoversEveryPausePoint(t *testing.T) {
 
 var m10bTests = []string{
 	"TestIntegrationRemoteDeployAndDomain", "TestIntegrationAgentKillNineMatrix", "TestIntegrationRemoteServesWithoutHub",
-	"TestIntegrationTwoInstancesOnOneHost", "TestIntegrationRevokeStopsTheNextOp",
+	"TestIntegrationTwoInstancesOnOneHost", "TestIntegrationRevokeStopsTheNextOp", "TestIntegrationRemoteVolumes",
 }
 
 // ciJob returns the text of one job of ci.yml: from its header to the next job's.
@@ -203,7 +204,7 @@ func ciJob(t *testing.T, ci, name string) string {
 	return rest
 }
 
-// TestM10bSuiteIsListedInCI: the CI jobs run the five tests by name with -v, require their prerequisites, check
+// TestM10bSuiteIsListedInCI: the CI jobs run the six tests by name with -v, require their prerequisites, check
 // the PASS lines (no skip, no fail, the exact row count), keep the images digest-pinned, and set no test hook.
 func TestM10bSuiteIsListedInCI(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "ci.yml"))
@@ -236,7 +237,7 @@ func TestM10bSuiteIsListedInCI(t *testing.T) {
 			t.Errorf("%s lacks the check %q", job, want)
 		}
 	}
-	runRE := "TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp)"
+	runRE := "TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp|RemoteVolumes)"
 	for _, job := range []string{"integration", "integration-rc"} {
 		block := ciJob(t, ci, job)
 		for _, want := range []string{"-run '^" + runRE + "$'", "go test -race -tags integration", " -v", `SD_M10B_REQUIRED: "1"`, `SD_PEBBLE_REQUIRED: "1"`, "tee m10b.log", "SD_TEST_REMOTE_APP_IMAGE"} {

@@ -28,6 +28,9 @@ var heldRules = map[string]heldRef{
 	"compose.deploy":      heldProject,
 	"databases.create":    heldProject,
 	"services.create":     heldProject,
+	"templates.claimed":   heldProject,
+	"templates.install":   heldProject,
+	"templates.update":    heldProject,
 	"environments.create": heldProject, // and the environment it copies
 	"environments.delete": heldProject,
 	"environments.set":    heldProject,
@@ -55,7 +58,7 @@ var heldRules = map[string]heldRef{
 	"auth.totp_reenrol_dismiss": heldNone, "auth.totp_reenroll_begin": heldNone, "auth.totp_reenroll_confirm": heldNone,
 	"backups.target_default": heldNone, "backups.target_probe_host": heldNone, "backups.target_remove": heldNone,
 	"backups.target_set": heldNone, "backups.target_test": heldNone,
-	"builds.clear_cache": heldNone, "builds.settings_set": heldNone,
+	"builds.upload_info": heldNone, "builds.clear_cache": heldNone, "builds.settings_set": heldNone,
 	"certificates.add": heldNone, "certificates.delete": heldNone, "certificates.replace": heldNone,
 	"cf_analytics.zone_remove": heldNone, "cf_analytics.zone_set": heldNone,
 	"changes.approve": heldNone, "changes.reject": heldNone, // what is approved is asked here again
