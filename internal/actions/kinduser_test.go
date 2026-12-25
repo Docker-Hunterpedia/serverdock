@@ -48,6 +48,7 @@ func TestEveryKindUserComparisonIsKnown(t *testing.T) {
 		"internal/deploy/services.go":          1, // KeepVersions: asks for admin scope too
 		"internal/deploy/tunnelvia.go":         1, // viaGate: domains.add and set_via are not in the member list
 		"internal/deploy/volumes.go":           2, // bindPerson and bindBuild: both ask Admin too
+		"internal/terminal/host.go":            1, // openHost: asks Admin and a session too (registration pins the same)
 		"internal/terminal/sessions.go":        1, // open: asks Admin and a session too (registration pins the same)
 		"internal/volumes/views.go":            1, // hideNames: asks Admin too (a token is never enough here)
 	}

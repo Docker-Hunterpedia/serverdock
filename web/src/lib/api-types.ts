@@ -4339,6 +4339,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/terminal.open_host": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open a shell on the server ServerDock runs on, as the account root chose when turning it on at the server's console. Takes the server's name as the confirmation and a one-time code, each time. The answer's id is attached once, within 30 seconds, by the WebSocket GET /api/v1/terminals/{id}/attach. That a shell was opened is recorded; what is typed or shown is not. */
+        post: operations["terminal.open_host"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/tokens.create": {
         parameters: {
             query?: never;
@@ -19222,6 +19239,15 @@ export interface components {
         };
         TerminalListInput: Record<string, never>;
         TerminalListOutput: {
+            /** @description the shell on the server */
+            shell: {
+                account?: string;
+                /** @description the account could become root without a password when the shell was turned on */
+                can_root?: boolean;
+                enabled: boolean;
+                /** @description what to type to open it */
+                server_name?: string;
+            };
             terminals: {
                 /** Format: date-time */
                 created_at: string;
@@ -19240,6 +19266,20 @@ export interface components {
                 target: string;
                 user: string;
             }[];
+        };
+        TerminalOpenHostInput: {
+            /**
+             * Format: password
+             * @description a one-time code from the authenticator, used up by this shell
+             */
+            code: string;
+        };
+        TerminalOpenHostOutput: {
+            id: string;
+            /** @description how long without typing ends it */
+            idle_seconds: number;
+            /** @description the longest the terminal lasts */
+            max_seconds: number;
         };
         TerminalOpenInput: {
             /** @description the container of an app that has several, like web.2 or worker.1; default: web.1 */
@@ -49730,6 +49770,125 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["TerminalOpenOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "terminal.open_host": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TerminalOpenHostInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["TerminalOpenHostOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

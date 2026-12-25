@@ -95,6 +95,11 @@ type Def[In Validator, Out any] struct {
 	// SessionOnly actions refuse every actor except a user session (token, auth
 	// and user management).
 	SessionOnly bool
+	// OwnCode marks a destructive action that takes a one-time code in its input and
+	// checks and uses it up itself (plan 0047): the session's 5-minute window is not
+	// asked for, so that one who shares the session cannot use the owner's. Only
+	// pinned.go may name such an action; Execute must refuse without a good code.
+	OwnCode bool
 	// System, when non-empty, lets the SystemInvoker run a mutate or destructive
 	// action unattended; the text is the written reason. A destructive action
 	// with a System reason must be listed in docs/security-unattended.md "Unattended
@@ -211,6 +216,7 @@ type action struct {
 	sensitive     bool
 	auditRead     bool
 	sessionOnly   bool
+	ownCode       bool
 	consoleOnly   bool
 	jobOnly       bool
 	removesAccess bool
@@ -328,7 +334,7 @@ func eraseDef(v reflect.Value, inType, outType reflect.Type) *erased {
 	f := func(name string) reflect.Value { return v.FieldByName(name) }
 	e := &erased{
 		name: f("Name").String(), summary: f("Summary").String(), risk: Risk(f("Risk").Int()), scope: Scope(f("Scope").Int()),
-		sensitive: f("Sensitive").Bool(), auditRead: f("AuditRead").Bool(), sessionOnly: f("SessionOnly").Bool(),
+		sensitive: f("Sensitive").Bool(), auditRead: f("AuditRead").Bool(), sessionOnly: f("SessionOnly").Bool(), ownCode: f("OwnCode").Bool(),
 		system: f("System").String(), removesAccess: f("RemovesAccess").Bool(), consoleOnly: f("ConsoleOnly").Bool(),
 		jobOnly: f("JobOnly").Bool(), webhookOK: f("WebhookAllowed").Bool(), webhookOnly: f("WebhookOnly").Bool(), inType: inType, outType: outType,
 	}
@@ -377,6 +383,7 @@ type erased struct {
 	sensitive     bool
 	auditRead     bool
 	sessionOnly   bool
+	ownCode       bool
 	system        string
 	removesAccess bool
 	consoleOnly   bool
@@ -419,8 +426,12 @@ func register(r *Registry, d *erased) {
 	case d.webhookOnly && (!d.webhookOK || d.consoleOnly || d.jobOnly || d.system != ""):
 		mustf("WebhookOnly needs WebhookAllowed and excludes ConsoleOnly, JobOnly and a System reason")
 	}
-	if want, ok := pinnedOf(d.name); ok && (pinned{risk: d.risk, scope: d.scope, sensitive: d.sensitive, sessionOnly: d.sessionOnly, auditRead: d.auditRead}) != want {
-		mustf("its risk, scope, sensitivity, session-only and audit are pinned (pinned.go)")
+	want, isPinned := pinnedOf(d.name)
+	if isPinned && (pinned{risk: d.risk, scope: d.scope, sensitive: d.sensitive, sessionOnly: d.sessionOnly, auditRead: d.auditRead, ownCode: d.ownCode}) != want {
+		mustf("its risk, scope, sensitivity, session-only, audit and own code are pinned (pinned.go)")
+	}
+	if d.ownCode && !want.ownCode {
+		mustf("only an action that pinned.go names may take a code of its own")
 	}
 	switch d.risk {
 	case RiskRead:
@@ -455,7 +466,7 @@ func register(r *Registry, d *erased) {
 	}
 
 	a := &action{name: d.name, summary: d.summary, risk: d.risk, scope: d.scope, sensitive: d.sensitive, auditRead: d.auditRead,
-		sessionOnly: d.sessionOnly, consoleOnly: d.consoleOnly, jobOnly: d.jobOnly, removesAccess: d.removesAccess, system: d.system, webhookOK: d.webhookOK, webhookOnly: d.webhookOnly, inType: inType, outType: d.outType, auditActor: d.auditActor}
+		sessionOnly: d.sessionOnly, ownCode: d.ownCode, consoleOnly: d.consoleOnly, jobOnly: d.jobOnly, removesAccess: d.removesAccess, system: d.system, webhookOK: d.webhookOK, webhookOnly: d.webhookOnly, inType: inType, outType: d.outType, auditActor: d.auditActor}
 	a.prepare = func(raw []byte) (*prepared, error) {
 		in, err := d.decode(raw)
 		if err != nil {

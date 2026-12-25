@@ -629,7 +629,8 @@ func runHostShellCmd(ctx context.Context, e *installEnv, action string, o hostSh
 		}
 	}
 	cfg := hostShellConfig{User: acct.Name, AllowRoot: o.AllowRoot, CanRoot: len(why) > 0}
-	if err := os.MkdirAll(e.p(instEtc), 0o755); err != nil {
+	// 0755 whatever the umask: the panel's account has to read the file in it.
+	if err := e.mkdirRoot(instEtc, 0o755); err != nil {
 		return undo("%v", err)
 	}
 	// 0644: the panel reads it for the server's page. It holds no secret.

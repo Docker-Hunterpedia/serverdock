@@ -23,7 +23,7 @@ var pinnedReads = map[string]pinned{
 var pinnedChanges = map[string]pinned{
 	"terminal.open": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	// Not Sensitive: it takes a code of its own as a secret input and uses it up (track B).
-	"terminal.open_host": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true},
+	"terminal.open_host": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true, ownCode: true},
 	"terminal.end":       {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
 	"explorer.enable":    {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	"explorer.disable":   {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
@@ -35,6 +35,7 @@ type pinned struct {
 	sensitive   bool
 	sessionOnly bool
 	auditRead   bool
+	ownCode     bool
 }
 
 // pinnedOf is what name is pinned to; a read's risk is Read.

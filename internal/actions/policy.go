@@ -237,7 +237,7 @@ func (r *Registry) authorize(a Actor, executor string, act *action, target strin
 		if !ownAccount && scope < act.scope {
 			return denied("needs a higher scope")
 		}
-		if act.sensitive || act.risk == RiskDestructive {
+		if act.sensitive || (act.risk == RiskDestructive && !act.ownCode) {
 			if !a.mfaFreshUntil.After(r.now()) {
 				return &DeniedError{Reason: "fresh two-factor confirmation required", Code: "mfa_required"}
 			}

@@ -182,11 +182,19 @@ func TestHostShellEnableStatusDisableTwiceEach(t *testing.T) {
 	if code, out := h.cmd("status", hostShellOpts{}); code != 0 || !strings.Contains(out, "is off") {
 		t.Fatal(code, out)
 	}
+	// The panel's account reads the permission file, so its directory is opened to it
+	// whatever it was.
+	if err := os.Chmod(h.p(instEtc), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		code, out := h.cmd("enable", hostShellOpts{User: "ops"})
 		if code != 0 || !h.on() || !strings.Contains(out, "does not protect") {
 			t.Fatal(code, out)
 		}
+	}
+	if st, err := os.Stat(h.p(instEtc)); err != nil || st.Mode().Perm() != 0o755 {
+		t.Fatal(st, err)
 	}
 	for range 2 {
 		code, out := h.cmd("status", hostShellOpts{})

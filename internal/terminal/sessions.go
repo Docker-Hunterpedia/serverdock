@@ -68,9 +68,13 @@ type Config struct {
 	Agent    Agent
 	Sessions Peeker
 	Ender    Ender
-	Log      *slog.Logger
-	Now      func() time.Time
-	Limits   Limits
+	// Host is the shell on the server (nil: none), Codes what its code is checked with.
+	Host       *Host
+	Codes      Coder
+	HostLimits Limits
+	Log        *slog.Logger
+	Now        func() time.Time
+	Limits     Limits
 }
 
 // Terminals opens, runs and ends the web terminals.
@@ -83,6 +87,9 @@ func New(c Config) *Terminals {
 	}
 	if c.Limits == (Limits{}) {
 		c.Limits = DefaultLimits()
+	}
+	if c.HostLimits == (Limits{}) {
+		c.HostLimits = DefaultHostLimits()
 	}
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
@@ -144,6 +151,7 @@ type Pending struct {
 	t         *Terminals
 	info      Info
 	container string
+	host      bool // the shell on the server
 	opened    time.Time
 }
 
@@ -157,8 +165,8 @@ func (t *Terminals) Claim(ctx context.Context, id string, s *auth.Session) (*Pen
 	err := t.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		var service sql.NullInt64
 		err := tx.QueryRowContext(ctx, `UPDATE terminal_sessions SET state = 'open', opened_at = ?
-			WHERE public_id = ? AND kind = 'container' AND state = 'waiting' AND session_ref = ? AND user_id = ? AND created_at >= ?
-			RETURNING service_id, container_id`, now.Unix(), id, s.PublicID, s.UserID, now.Add(-t.c.Limits.AttachWithin).Unix()).Scan(&service, &p.container)
+			WHERE public_id = ? AND state = 'waiting' AND session_ref = ? AND user_id = ? AND created_at >= ?
+			RETURNING service_id, container_id, kind = 'host'`, now.Unix(), id, s.PublicID, s.UserID, now.Add(-t.c.Limits.AttachWithin).Unix()).Scan(&service, &p.container, &p.host)
 		p.info.Service = service.Int64
 		return err
 	})
@@ -178,7 +186,8 @@ func (p *Pending) Abandon(ctx context.Context) { p.t.finish(ctx, p.info.ID, Conn
 func (t *Terminals) finish(ctx context.Context, id string, why Reason, mayStillRun bool) {
 	ctx = context.WithoutCancel(ctx) // a client that hung up must not leave the row open
 	err := t.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE terminal_sessions SET state = 'ended', ended_at = ?, end_reason = ?, may_still_run = ? WHERE public_id = ? AND state <> 'ended'`,
+		// Only a shell in a container can be said to outlive its end: the server's is systemd's to end.
+		_, err := tx.ExecContext(ctx, `UPDATE terminal_sessions SET state = 'ended', ended_at = ?, end_reason = ?, may_still_run = (? AND kind = 'container') WHERE public_id = ? AND state <> 'ended'`,
 			t.c.Now().Unix(), why, mayStillRun, id)
 		return err
 	})

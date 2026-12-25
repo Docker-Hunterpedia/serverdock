@@ -308,7 +308,7 @@ type noLogs struct{}
 
 func (noLogs) Logs(context.Context, string, int, io.Writer) error { return nil }
 
-func newRig(t *testing.T, change ...func(*terminal.Limits)) *rig {
+func newRig(t *testing.T, change ...any) *rig {
 	t.Helper()
 	dir := t.TempDir()
 	r := &rig{t: t, dir: dir, st: storetest.OpenIn(t, dir), docker: &docker{}, sessions: &sessions{role: actions.RoleAdmin},
@@ -345,12 +345,22 @@ func newRig(t *testing.T, change ...func(*terminal.Limits)) *rig {
 		}
 	}
 	l := terminal.DefaultLimits()
+	var config []func(*terminal.Config)
 	for _, c := range change {
-		c(&l)
+		switch c := c.(type) {
+		case func(*terminal.Limits):
+			c(&l)
+		case func(*terminal.Config):
+			config = append(config, c)
+		}
 	}
-	r.terms = terminal.New(terminal.Config{DB: r.st, Registry: r.reg, Agent: duplex{h}, Sessions: r.sessions, Ender: ender{r}, Log: quiet, Limits: l,
+	c := terminal.Config{DB: r.st, Registry: r.reg, Agent: duplex{h}, Sessions: r.sessions, Ender: ender{r}, Log: quiet, Limits: l,
 		Now:    func() time.Time { return r.now() },
-		Target: func(context.Context, string, string) (int64, string, error) { return 1, container, nil }})
+		Target: func(context.Context, string, string) (int64, string, error) { return 1, container, nil }}
+	for _, change := range config {
+		change(&c)
+	}
+	r.terms = terminal.New(c)
 	sink, err := audit.New(r.st, quiet)
 	if err != nil {
 		t.Fatal(err)
@@ -532,7 +542,7 @@ func TestEndReasons(t *testing.T) {
 		"the longest it is": {limits: func(l *terminal.Limits) { l.Max = 300 * time.Millisecond }, do: func(*rig, *live) {}, why: terminal.TimeLimit},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var change []func(*terminal.Limits)
+			var change []any
 			if c.limits != nil {
 				change = append(change, c.limits)
 			}

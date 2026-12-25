@@ -78,7 +78,7 @@ func TestPinnedReadScopes(t *testing.T) {
 }
 
 func pinnedDef(risk Risk, p pinned) Def[in, string] {
-	d := Def[in, string]{Risk: risk, Scope: p.scope, Sensitive: p.sensitive, SessionOnly: p.sessionOnly, AuditRead: p.auditRead}
+	d := Def[in, string]{Risk: risk, Scope: p.scope, Sensitive: p.sensitive, SessionOnly: p.sessionOnly, AuditRead: p.auditRead, OwnCode: p.ownCode}
 	if p.sensitive || risk != RiskRead { // such an action names what it is about
 		d.Target = func(i in) string { return i.Name }
 	}
@@ -119,10 +119,20 @@ func TestPinnedChanges(t *testing.T) {
 				t.Errorf("%s, %s: %v", name, who, err)
 			}
 		}
+		// The window is asked for unless the action takes a code of its own.
+		_, err := e.reg.Invoke(ctx, UserActor("u", RoleAdmin, ScopeAdmin, time.Time{}), name, raw("web"), Options{Confirm: "web"})
+		if want := p.ownCode || (!p.sensitive && p.risk != RiskDestructive); (err == nil) != want {
+			t.Errorf("%s with no fresh code: %v", name, err)
+		}
+		if other := pinnedDef(p.risk, p); p.risk == RiskDestructive {
+			other.OwnCode, other.Target = true, func(i in) string { return i.Name }
+			mustNotRegister(t, "a code of its own for an action that is not pinned to one", "thing.destroy", other)
+		}
 		for what, change := range map[string]func(*Def[in, string]){
-			"session only":  func(d *Def[in, string]) { d.SessionOnly = false },
-			"sensitivity":   func(d *Def[in, string]) { d.Sensitive = !d.Sensitive },
-			"a lower scope": func(d *Def[in, string]) { d.Scope = ScopeWrite },
+			"a code of its own": func(d *Def[in, string]) { d.OwnCode = !d.OwnCode },
+			"session only":      func(d *Def[in, string]) { d.SessionOnly = false },
+			"sensitivity":       func(d *Def[in, string]) { d.Sensitive = !d.Sensitive },
+			"a lower scope":     func(d *Def[in, string]) { d.Scope = ScopeWrite },
 			"another risk": func(d *Def[in, string]) {
 				if d.Risk == RiskMutate {
 					d.Risk = RiskDestructive

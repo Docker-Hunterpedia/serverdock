@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -34,6 +35,20 @@ type OpenOut struct {
 	IdleSeconds int    `json:"idle_seconds" doc:"how long without typing ends it"`
 }
 
+// OpenHostIn is the input of terminal.open_host. The server's name, typed, is the
+// confirmation every destructive action takes; there is no field for a command or an account.
+type OpenHostIn struct {
+	Code string `json:"code" sd:"secret" doc:"a one-time code from the authenticator, used up by this shell"`
+}
+
+// Validate implements actions.Validator.
+func (in OpenHostIn) Validate() error {
+	if len(in.Code) != 6 || strings.Trim(in.Code, "0123456789") != "" {
+		return errors.New("code is the 6 digits of the authenticator")
+	}
+	return nil
+}
+
 // ListIn is the input of terminal.list.
 type ListIn struct{}
 
@@ -56,7 +71,8 @@ type Row struct {
 
 // ListOut is the terminals: every one that is not over, and the newest of the others.
 type ListOut struct {
-	Terminals []Row `json:"terminals"`
+	Terminals []Row      `json:"terminals"`
+	Shell     ShellState `json:"shell" doc:"the shell on the server"`
 }
 
 // EndIn is the input of terminal.end.
@@ -80,7 +96,7 @@ type EndOut struct {
 // listed is how many ended terminals the list shows.
 const listed = 50
 
-// RegisterActions adds terminal.open, terminal.list and terminal.end.
+// RegisterActions adds terminal.open, terminal.open_host, terminal.list and terminal.end.
 func RegisterActions(r *actions.Registry, t *Terminals) {
 	actions.Register(r, actions.Def[OpenIn, OpenOut]{
 		Name: "terminal.open", Summary: "Open a shell in the running container of an app on this server. The answer's id is attached once, within 30 seconds, by the WebSocket GET /api/v1/terminals/{id}/attach. That a terminal was opened is recorded; what is typed or shown is not.",
@@ -92,6 +108,19 @@ func RegisterActions(r *actions.Registry, t *Terminals) {
 				return OpenOut{}, err
 			}
 			l := t.c.Limits
+			return OpenOut{ID: id, MaxSeconds: int(l.Max / time.Second), IdleSeconds: int(l.Idle / time.Second)}, nil
+		},
+	})
+	actions.Register(r, actions.Def[OpenHostIn, OpenOut]{
+		Name: "terminal.open_host", Summary: "Open a shell on the server ServerDock runs on, as the account root chose when turning it on at the server's console. Takes the server's name as the confirmation and a one-time code, each time. The answer's id is attached once, within 30 seconds, by the WebSocket GET /api/v1/terminals/{id}/attach. That a shell was opened is recorded; what is typed or shown is not.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true, OwnCode: true,
+		Target: func(OpenHostIn) string { return t.hostName() },
+		Execute: func(ctx context.Context, c actions.Call, in OpenHostIn) (OpenOut, error) {
+			id, err := t.openHost(ctx, c.Actor, in.Code)
+			if err != nil {
+				return OpenOut{}, err
+			}
+			l := t.c.HostLimits
 			return OpenOut{ID: id, MaxSeconds: int(l.Max / time.Second), IdleSeconds: int(l.Idle / time.Second)}, nil
 		},
 	})
@@ -111,7 +140,7 @@ func RegisterActions(r *actions.Registry, t *Terminals) {
 }
 
 func (t *Terminals) list(ctx context.Context) (ListOut, error) {
-	out := ListOut{Terminals: []Row{}}
+	out := ListOut{Terminals: []Row{}, Shell: t.shellState()}
 	rows, err := t.c.DB.R.QueryContext(ctx, `SELECT s.public_id, s.kind, u.username, s.target, s.instance, s.state, s.created_at, s.ended_at, ifnull(s.end_reason, ''), s.may_still_run
 		FROM terminal_sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.state <> 'ended' OR s.id IN (SELECT id FROM terminal_sessions WHERE state = 'ended' ORDER BY id DESC LIMIT ?)

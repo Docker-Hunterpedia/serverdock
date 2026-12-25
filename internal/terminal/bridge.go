@@ -115,6 +115,8 @@ type bridge struct {
 	heard   atomic.Int64  // messages of the browser
 	// closing is closed when ServerDock stops.
 	closing <-chan struct{}
+	limits  Limits
+	onHost  bool
 	started atomic.Bool
 	execID  atomic.Value // string
 }
@@ -136,7 +138,10 @@ func (p *Pending) Run(ctx context.Context, b Browser) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	br := &bridge{t: t, id: p.info.ID, b: b, acked: make(chan struct{}, 1), input: make(chan inFrame, inputFrames),
-		output: make(chan []byte), notes: make(chan []byte, 4), ending: make(chan struct{}), why: make(chan Reason, 1), closing: closing}
+		output: make(chan []byte), notes: make(chan []byte, 4), ending: make(chan struct{}), why: make(chan Reason, 1), closing: closing, onHost: p.host, limits: t.c.Limits}
+	if p.host {
+		br.limits = t.c.HostLimits
+	}
 	br.typed.Store(t.c.Now().UnixNano())
 	remove := t.c.Registry.Add(p.info, br.say)
 	defer remove()
@@ -170,6 +175,22 @@ func (p *Pending) Run(ctx context.Context, b Browser) {
 	actx, acancel := context.WithCancel(context.WithoutCancel(ctx))
 	br.stop = acancel
 	defer acancel()
+	var end End
+	if p.host {
+		end = br.host(ctx, actx, p)
+	} else {
+		end = br.container(ctx, actx, p)
+	}
+	close(over)
+	br.tell(ctx, p.info.ID, end)
+	b.Close()
+	<-reading
+	<-written
+}
+
+// container runs a shell in an app's container through the agent, and returns how it ended.
+func (br *bridge) container(ctx, actx context.Context, p *Pending) End {
+	t := br.t
 	var (
 		why     Reason
 		res     agentops.ExecTTYResult
@@ -228,18 +249,15 @@ func (p *Pending) Run(ctx context.Context, b Browser) {
 			end.MayStillRun = !t.endLeft(ctx, p.info.ID, p.container, execID, p.info.Service, p.opened)
 		}
 	}
-	close(over)
-	br.tell(ctx, p.info.ID, end)
-	b.Close()
-	<-reading
-	<-written
+	return end
 }
 
 // sayRestarting tells the browser at once that ServerDock stops: its socket goes through
 // Caddy, which stops before the shell is confirmed gone, so this end can only say that
 // something may still run. The row is written when the end is known.
 func (br *bridge) sayRestarting(ctx context.Context) {
-	payload, _ := json.Marshal(End{Reason: PanelRestarted, MayStillRun: true})
+	// The server's shell is systemd's to end, which it does when this process goes.
+	payload, _ := json.Marshal(End{Reason: PanelRestarted, MayStillRun: !br.onHost})
 	wctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	_ = br.b.Write(wctx, append([]byte{agentops.TTYEnd}, payload...))
@@ -433,7 +451,7 @@ func (br *bridge) serve(ctx, actx context.Context, session string, w io.Writer, 
 // watch waits for the first reason to end. When the agent's frames ended first, the reason
 // is Exited and err is what ended them; otherwise output is still to be read by the caller.
 func (br *bridge) watch(ctx context.Context, session string, output <-chan error) (Reason, error) {
-	l, now := br.t.c.Limits, br.t.c.Now
+	l, now := br.limits, br.t.c.Now
 	start := now()
 	end := start.Add(l.Max)
 	nextCheck := start.Add(l.Check)
@@ -539,8 +557,10 @@ func (br *bridge) fromAgent(actx context.Context, r *bufio.Reader) error {
 		switch typ {
 		case agentops.TTYStarted:
 			br.started.Store(true)
-			br.execID.Store(string(p))
-			br.t.setExec(actx, br.id, string(p))
+			if !br.onHost {
+				br.execID.Store(string(p))
+				br.t.setExec(actx, br.id, string(p))
+			}
 		case agentops.TTYData:
 			for br.unacked.Load()+int64(len(p)) > window && !br.isEnding() {
 				select {

@@ -286,12 +286,18 @@ func (s *Server) actionError(w http.ResponseWriter, reqID string, err error) {
 		send(http.StatusBadRequest, "invalid_input", parts[len(parts)-1], nil)
 	case errors.Is(err, auth.ErrBadCode):
 		extra := map[string]any{}
+		var ce *auth.ReauthError // a code given to an action itself, as for the server's shell
+		if errors.As(err, &ce) {
+			extra["failures_left"] = ce.FailuresLeft
+		}
 		if errors.As(err, &re) {
 			extra["tries_left"] = re.TriesLeft
 		} else if errors.As(err, &le) {
 			extra["tries_left"] = le.TriesLeft
 		}
 		send(http.StatusForbidden, "invalid_code", "That code is wrong.", extra)
+	case errors.Is(err, auth.ErrSessionRevoked):
+		send(http.StatusUnauthorized, "revoked", "Too many wrong codes: this session was signed out.", nil)
 	case errors.Is(err, auth.ErrCodeReused):
 		send(http.StatusForbidden, "code_reused", "That code was already used. Wait for the next one.", nil)
 	case errors.Is(err, auth.ErrEnrollmentReplaced):
