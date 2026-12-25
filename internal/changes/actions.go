@@ -25,6 +25,7 @@ type RequestOut struct {
 	Token     string `json:"token" doc:"the name of the API token that asked, chosen by its owner"`
 	Owner     string `json:"owner,omitempty" doc:"the person whose token asked; absent once the token is gone"`
 	OwnerRole string `json:"owner_role,omitempty" doc:"admin or member"`
+	ReadsLogs bool   `json:"reads_logs,omitempty" doc:"the token that asked may also read logs, which strangers can write to"`
 	Action    string `json:"action"`
 	Target    string `json:"target"`
 	Risk      string `json:"risk" doc:"mutate or destructive"`
@@ -114,7 +115,7 @@ func (s *Service) list(ctx context.Context, actor actions.Actor, brief bool) (Li
 	rows.Close()
 	for _, r := range append(rs, old...) {
 		o := RequestOut{ID: r.id, Token: r.tokenName, Action: r.action, Target: r.target, Risk: r.risk, Input: r.input, Reason: r.note, State: r.state,
-			CreatedAt: unixText(r.created), ExpiresAt: unixText(r.expires), Job: r.job.Int64, Result: r.result}
+			CreatedAt: unixText(r.created), ExpiresAt: unixText(r.expires), Job: r.job.Int64, Result: r.result, ReadsLogs: r.readsLogs}
 		if r.token.Valid {
 			if o.Owner, o.OwnerRole, err = s.owner(ctx, r.token.Int64); err != nil {
 				return out, err

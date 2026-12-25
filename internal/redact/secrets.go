@@ -124,7 +124,10 @@ func (r *Redactor) maxForm() int {
 // Writer returns a writer that redacts what is written through it before
 // passing it to w. It holds back the last (longest form - 1) bytes between
 // writes, so a secret split across two writes is still found; Close flushes
-// them and does not close w. A nil or empty Redactor passes bytes through.
+// them and does not close w. A nil or empty Redactor passes bytes through, and
+// so does one whose values are all 1 byte long: nothing has to be held back for
+// them, and the writer takes "nothing held back" as "nothing to do". No caller
+// hides a value that short (policy.MinSecretLen is 8); String hides it.
 func (r *Redactor) Writer(w io.Writer) Truncator {
 	return &redactWriter{r: r, w: w, hold: max(r.maxForm()-1, 0)}
 }

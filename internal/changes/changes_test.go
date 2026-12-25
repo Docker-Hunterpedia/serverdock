@@ -593,3 +593,44 @@ func TestTheConfigFileSwitchMakesARequestStale(t *testing.T) {
 		}
 	}
 }
+
+// A token that reads logs may ask, but for no delete and for no image of its own, and the
+// person who decides is told what it reads.
+func TestATokenThatReadsLogsMayNotNameAnImageOrDelete(t *testing.T) {
+	r := newRig(t)
+	plain := r.shown(r.ask("services.restart", m{"service": "shop/web"}))
+	if plain.ReadsLogs {
+		t.Errorf("a token without the switch: %+v", plain)
+	}
+	r.exec(`UPDATE api_tokens SET can_read_logs = 1 WHERE id = ?`, asker)
+	for name, c := range map[string]struct {
+		action string
+		in     m
+	}{
+		"a delete":                 {"services.delete", m{"service": "shop/web"}},
+		"an image":                 {"services.deploy", m{"service": "shop/web", "image_ref": "nginx:2"}},
+		"an image in another case": {"services.deploy", m{"service": "shop/web", "IMAGE_REF": "nginx:2"}},
+		"the same image":           {"services.deploy", m{"service": "shop/web", "image_ref": "nginx:1"}},
+		"a commit":                 {"builds.start", m{"service": "shop/web", "commit": strings.Repeat("a", 40)}},
+	} {
+		if out, err := r.propose(asker, c.action, c.in); err == nil || out.Request != 0 {
+			t.Errorf("%s: %+v %v", name, out, err)
+		}
+	}
+	if n := r.count(`SELECT COUNT(*) FROM change_requests`); n != 1 {
+		t.Errorf("%d requests are stored", n)
+	}
+	// The newest commit of the branch may be asked for (this app has no branch to build).
+	if _, err := r.propose(asker, "builds.start", m{"service": "shop/web"}); err != nil && strings.Contains(err.Error(), "reads logs") {
+		t.Errorf("the newest commit: %v", err)
+	}
+	id := r.ask("services.deploy", m{"service": "shop/web"})
+	if q := r.shown(id); !q.ReadsLogs {
+		t.Errorf("the mark is missing: %+v", q)
+	}
+	// The history keeps the mark when the token's row is gone.
+	r.exec(`DELETE FROM api_tokens WHERE id = ?`, asker)
+	if q := r.shown(id); !q.ReadsLogs {
+		t.Errorf("the mark went with the token: %+v", q)
+	}
+}

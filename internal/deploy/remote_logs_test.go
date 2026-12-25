@@ -49,7 +49,7 @@ func TestRemoteLogsUseThatServersSessionAndState(t *testing.T) {
 	remote.Track(Container{ID: cid, Service: svc, Deploy: d, State: StateRunning, IP: "10.250.0.2"})
 	local := &recLogSrc{}
 	fs := &fakeLogServers{routes: remote, src: &recLogSrc{}}
-	l := &LiveLogs{DB: st, Routes: NewRoutes(st, &fakeProxy{}, nil), Src: local, Servers: fs}
+	l := &LiveLogs{DB: st, Routes: NewRoutes(st, &fakeProxy{}, nil), Src: local, Servers: fs, Secrets: noSecrets}
 
 	rc, _, err := l.Open(context.Background(), "p/api", "", 10)
 	if err != nil {

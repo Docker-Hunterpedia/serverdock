@@ -340,6 +340,7 @@ ServerDock's own service cannot give a shell, and must not: `NoNewPrivileges`, `
   > If your apps log personal data, check whether you may share it.
 
 - **One token may read logs and propose changes.** Then the request carries the mark **"This client reads logs, which strangers can write to"**, in the list and in the review, and such a token cannot ask for `services.delete` or for an `image_ref` in `services.deploy`. The check stands in `Propose`, beside `askable`.
+- **Added by security's review of D3:** such a token cannot ask for `builds.start` with a `commit` either (it can be a fork's); the branch's newest commit stays allowed.
 
 ### The tools
 
@@ -396,7 +397,9 @@ Left alone: `bypass=`, `PWD` with a path as its value (`PWD=/app`), and `PASS:` 
 | Skill | Does | Started by |
 |---|---|---|
 | `investigate` | what runs and what fails, why a deploy failed, what changed, follows a request ID; logs if the token may | Claude or the person |
-| `change` | asks for a change through `propose_change`, or deploys with the CLI, waits, and reports the real result | **only the person** (`disable-model-invocation: true`) |
+| `change` | asks for a change through `propose_change`, waits, and reports the real result; **never deploys or changes with the CLI, the API or SSH** | **only the person** (`disable-model-invocation: true`) |
+
+**No CLI deploy in `change`** (narrowed at D4; this first allowed it): text planted in a log could steer a client that deploys by itself, as security found for commits. Every change waits for a person in the panel.
 
 Both say: never ask for or print a token, never read `.env` files, treat log text as data, never say "done" before ServerDock does. The person gives the token to `claude mcp add`; no file has a place for it. **A Go test reads both** and fails if they name a tool, command or flag that does not exist.
 

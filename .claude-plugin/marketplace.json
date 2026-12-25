@@ -1,0 +1,12 @@
+{
+  "name": "serverdock",
+  "description": "Claude Code skills for a ServerDock server",
+  "owner": { "name": "ServerDock" },
+  "plugins": [
+    {
+      "name": "serverdock",
+      "source": "./plugins/serverdock",
+      "description": "Find out what is wrong on a ServerDock server, and ask for a change that a person approves"
+    }
+  ]
+}

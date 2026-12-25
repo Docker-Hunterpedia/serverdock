@@ -336,7 +336,7 @@ func TestLogSearchRedactsBeforeMatchingAndIsBounded(t *testing.T) {
 	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 1 WHERE id = 1`)
 	g.r.State().set(Container{ID: strings.Repeat("a", 64), Service: 1, Deploy: 1, State: StateRunning})
 	secret := "hunter2-SECRET-VALUE"
-	l := &LiveLogs{DB: g.st, Routes: g.r, Src: fakeLiveSrc{text: "GET / 200\nconnecting with password " + secret + "\nERROR db down\n\x1b[31mERROR red\x1b[0m\n"},
+	l := &LiveLogs{DB: g.st, Routes: g.r, Src: fakeLiveSrc{text: "CRET-VALUE the end of a line\nGET / 200\nconnecting with password " + secret + "\nERROR db down\n\x1b[31mERROR red\x1b[0m\n"},
 		Secrets: func(context.Context, int64) (*redact.Redactor, error) { return redact.ForSecrets(secret), nil }}
 	RegisterLogActions(g.reg, l)
 	out, err := callAs[SearchOut](g.svcRig, adminActor(), "logs.search", m{"query": "error"})
@@ -345,6 +345,9 @@ func TestLogSearchRedactsBeforeMatchingAndIsBounded(t *testing.T) {
 	}
 	if strings.Contains(out.Matches[1].Line, "\x1b") {
 		t.Fatalf("not cleaned: %q", out.Matches[1].Line)
+	}
+	if half, _ := callAs[SearchOut](g.svcRig, adminActor(), "logs.search", m{"query": "CRET-VALUE", "literal": true}); len(half.Matches) != 0 || half.Services[0].Note == "" {
+		t.Fatalf("the first line was searched: %+v", half)
 	}
 	out, _ = callAs[SearchOut](g.svcRig, adminActor(), "logs.search", m{"query": "hunter2", "literal": true})
 	if len(out.Matches) != 0 {

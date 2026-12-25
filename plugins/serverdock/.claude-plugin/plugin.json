@@ -1,0 +1,5 @@
+{
+  "name": "serverdock",
+  "description": "Find out what is wrong on a ServerDock server, and ask for a change that a person approves",
+  "author": { "name": "ServerDock" }
+}

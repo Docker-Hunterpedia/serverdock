@@ -6655,6 +6655,8 @@ export interface components {
                     state?: string;
                     title: string;
                 } | null;
+                /** @description the token that asked may also read logs, which strangers can write to */
+                reads_logs?: boolean;
                 /** @description text from the AI client, not checked by anyone */
                 reason: string;
                 result?: string;
@@ -19600,8 +19602,12 @@ export interface components {
         TokensCreateInput: {
             /** @description read scope only: an AI client with this token may ask for changes over MCP. Nothing is done before an admin approves it in the panel */
             can_propose?: boolean;
+            /** @description read scope only, administrators only: an AI client with this token may read logs of the projects in log_projects over MCP. The lines leave this server */
+            can_read_logs?: boolean;
             /** @description 1 to 365; default 90 */
             expires_in_days?: number;
+            /** @description with can_read_logs: 1 to 20 project names; there is no way to name all */
+            log_projects?: string[];
             /** @description what the token is for */
             name: string;
             /** @description read, write or admin */
@@ -19630,6 +19636,8 @@ export interface components {
                 id: number;
                 /** Format: date-time */
                 last_used_at?: string | null;
+                /** @description the projects whose logs an AI client with this token may read */
+                log_projects?: string[];
                 name: string;
                 prefix: string;
                 revoked: boolean;

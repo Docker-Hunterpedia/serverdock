@@ -4,6 +4,10 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Added
+- **AI clients can read logs, only if you allow it.** An administrator can let one token search the output of chosen projects, read a deploy log and follow a request ID. Off by default; secrets that ServerDock knows are removed. [Guide](docs/guides/mcp.md).
+- **Skills for Claude Code.** A plugin with two skills: `/serverdock:investigate` finds out what is wrong, `/serverdock:change` asks for a change that you approve in the panel. [Guide](docs/guides/mcp.md#skills-for-claude-code).
+
 ### Terminal (plan 0047)
 - **A web terminal in an app's container,** for administrators who are signed in, with a fresh two-factor code. It ends the shell and what was started in it when you leave, sign out or lose your role, after 15 minutes without typing or 1 hour, and when ServerDock restarts. What you type is not recorded. [Guide](docs/guides/terminal.md).
 - **A shell on the server in the panel,** off until root turns it on at the server itself (`sudo serverdock host-shell enable --user NAME`). Each shell needs a signed-in administrator, the server's name and a one-time code of its own, and ends after 10 minutes without typing or 30 minutes. `doctor` says whether it is on. [Guide](docs/guides/server-shell.md).
@@ -14,6 +18,8 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Before you go back to an older ServerDock:** go back first on open adoptions; for finished ones back up the volumes first.
 
 ### Security
+- **A kept deploy log could show the second half of a secret.** When an app had written more than the kept tail, the log could begin in the middle of a very long line, where a cut secret was no longer recognised. The first line of such a tail is now left out. Logs kept before this update are not changed.
+- **Log search could show the second half of a secret** in the same way. It no longer searches the first line of what it reads from a container.
 - **A refused webhook delivery can be sent again only 20 times an hour.** A signed push from GitLab, Gitea or Bitbucket whose build was refused could be sent again without end, and every try added to the audit log. After 20 in an hour for one hook, sending the same push again is answered "already received" for up to 72 hours; a build by hand still works. Refused deliveries take nothing from the limit of new pushes.
 - **Signing out, removing a person or revoking a token now also stops requests that were already open.** The session or token was checked when a request began, and the client decided how long the rest took to arrive: a request opened before and finished after still ran its action once. It is now checked again when the whole request is there, and a request must arrive within 30 seconds.
 - **Clients that are not signed in can no longer fill the panel's memory** or its connections by opening many requests and never finishing them. One address may send 16 at once, and 4 large webhook deliveries; the rest of a request that is refused is waited for one second. Also: a sign-in that was being checked while the password was changed starts no second step, and one opened just before an update waits for the update.

@@ -206,6 +206,14 @@ Site rules travel with the route list and are answered from the port and host ta
 
 None of these adds a timer, a poller or a goroutine at idle.
 
+## Logs for AI clients (plan 0047)
+
+`search_logs`, `deploy_log` and `trace_request` of the MCP server (`internal/deploy/ailogs.go`) work only while a call is being answered: **no background work**, no cache, and nothing kept between calls. Permission is read from the database on each call.
+
+- **Limits:** one call at a time on the server; 10 a minute for a token and 20 a minute for all tokens together; at most 4 MiB read, 1,000 lines a container and 20 containers; 5 s to read and 10 s to clean; an answer of at most 200 lines and 64 KiB.
+- **Memory:** one container is read, cleaned and reduced to the lines that can still be given before the next one is read. Lines are cleaned in blocks of about 128 KiB of whole lines, each together with the lines around it, so that a secret or a form over several lines is found where blocks meet; the garbage of each block is collected at once.
+- **Measured** (`BenchmarkAISearch`: peak resident memory above what the process held before the call, one call reading all it may): 10 to 13 MB with 4 KB lines and 30 or 500 secrets, 18 to 19 MB with 60 KB lines, the worst case. A call of 4 KB lines takes about 1.1 processor seconds on the build machine.
+
 ## Environments and members (plan 0039)
 
 [ADR 0037](decisions/0037-environments-and-members.md). Guides: [environments](guides/environments.md), [people](guides/people.md).

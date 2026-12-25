@@ -1292,7 +1292,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	dockerview.RegisterReads(reg, dockerView)
 	dockerview.RegisterPrune(reg, dockerView)
 	maint.daily = dailyHK
-	liveLogs = &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService, Servers: ss}
+	liveLogs = &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService, Servers: ss, Deploys: logs}
 	deploy.RegisterLogActions(reg, liveLogs)
 	// Plan 0040: each registers nothing until its track fills it.
 	guardDeps := &deploy.GuardDeps{DB: st, Box: box, Data: cfg.Data, Log: log, Routes: routes, Servers: ss, Ops: opsClient,

@@ -12,7 +12,7 @@
 	import { copyText } from '../../../../../lib/copy';
 	import type { Mark as MarkInfo } from '../../../../../lib/mark';
 	import { focusAfterRemoval, type SecView } from '../../../../../lib/secview.svelte';
-	import { MCP_DOCS_URL } from '../../../../../lib/services';
+	import { listProjects, MCP_DOCS_URL } from '../../../../../lib/services';
 	import { absolute } from '../../../../../lib/time';
 
 	const view = getContext<SecView>('sec');
@@ -33,6 +33,13 @@
 	let tokenScope = $state('read');
 	let canAsk = $state(false);
 	let uploadApp = $state('');
+	// Logs for AI clients (plan 0047): off, no project chosen, and the box that says it was read.
+	let readLogs = $state(false);
+	let projects: string[] | undefined = $state();
+	let projectsError = $state('');
+	let logProjects: string[] = $state([]);
+	let understood = $state(false);
+	const sendsLogs = $derived(readLogs && tokenScope === 'read' && isAdmin());
 	let preset = $state('90');
 	let customDays = $state('');
 	let tokenErrors: Record<string, string> = $state({});
@@ -49,12 +56,26 @@
 		view.begin();
 		dlg?.open();
 	}
+	async function loadProjects() {
+		if (projects) return;
+		projectsError = '';
+		try {
+			projects = await listProjects();
+		} catch {
+			projectsError = 'The projects could not be read. Untick and tick the box to try again.';
+		}
+	}
 	function wipe() {
 		created = undefined; // the token is gone from memory with the dialog
 		tokenName = '';
 		tokenScope = 'read';
 		canAsk = false;
 		uploadApp = '';
+		readLogs = false;
+		projects = undefined;
+		projectsError = '';
+		logProjects = [];
+		understood = false;
 		preset = '90';
 		customDays = '';
 		tokenErrors = {};
@@ -76,12 +97,20 @@
 		const days = Number(preset === 'custom' ? customDays : preset);
 		if (!tokenName.trim()) tokenErrors.name = 'Say what the token is for.';
 		if (!Number.isInteger(days) || days < 1 || days > 365) tokenErrors.days = 'Enter a whole number of days from 1 to 365.';
-		if (Object.keys(tokenErrors).length) return dlgFail('Fix the highlighted fields.', [...(tokenErrors.name ? [{ id: 'token-name', text: 'Name' }] : []), ...(tokenErrors.days ? [{ id: 'token-days', text: 'Expires in (days)' }] : [])]);
+		if (sendsLogs && (logProjects.length < 1 || logProjects.length > 20)) tokenErrors.projects = 'Choose 1 to 20 projects.';
+		if (sendsLogs && !understood) tokenErrors.understood = 'Tick “I understand what is sent”.';
+		if (Object.keys(tokenErrors).length)
+			return dlgFail('Fix the highlighted fields.', [
+				...(tokenErrors.name ? [{ id: 'token-name', text: 'Name' }] : []),
+				...(tokenErrors.projects ? [{ id: 'token-log-projects', text: 'Projects whose logs it may read' }] : []),
+				...(tokenErrors.understood ? [{ id: 'token-logs-understood', text: 'I understand what is sent' }] : []),
+				...(tokenErrors.days ? [{ id: 'token-days', text: 'Expires in (days)' }] : [])
+			]);
 		const upload_service = tokenScope === 'write' && isAdmin() ? uploadApp.trim() : '';
 		busyToken = true;
 		dlgStatus = 'Creating the token…';
 		try {
-			created = await withStepUp(() => runAction<TokenCreated>('tokens.create', { name: tokenName.trim(), scope: tokenScope, expires_in_days: days, ...(canAsk && tokenScope === 'read' ? { can_propose: true } : {}), ...(upload_service ? { upload_service } : {}) }));
+			created = await withStepUp(() => runAction<TokenCreated>('tokens.create', { name: tokenName.trim(), scope: tokenScope, expires_in_days: days, ...(canAsk && tokenScope === 'read' ? { can_propose: true } : {}), ...(sendsLogs ? { can_read_logs: true, log_projects: logProjects } : {}), ...(upload_service ? { upload_service } : {}) }));
 			dlgStatus = 'Token created. It is shown once.';
 			view.tokens = (await runAction<{ tokens: TokenRow[] }>('tokens.list')).tokens;
 			await tick();
@@ -146,7 +175,7 @@
 		{#snippet cell(t, key)}
 			{#if key === 'name'}{t.name}
 			{:else if key === 'prefix'}<code>sd_{t.prefix}…</code>
-			{:else if key === 'scope'}{t.scope}{t.can_propose ? ', may ask for changes' : ''}{t.upload_only ? `, only uploads to ${t.upload_service ?? 'a deleted app'}` : ''}
+			{:else if key === 'scope'}{t.scope}{t.can_propose ? ', may ask for changes' : ''}{t.log_projects?.length ? `, may read logs of ${t.log_projects.join(', ')}` : ''}{t.upload_only ? `, only uploads to ${t.upload_service ?? 'a deleted app'}` : ''}
 			{:else if key === 'expires'}{absolute(t.expires_at)}
 			{:else if key === 'used'}{absolute(t.last_used_at)}
 			{:else if key === 'state'}<Mark symbol={tokenState(t).symbol} icon={tokenState(t).icon} /> {tokenState(t).word}
@@ -182,6 +211,36 @@
 			{#if tokenScope === 'read'}
 				<label class="radio"><input type="checkbox" bind:checked={canAsk} aria-describedby="can-ask-h" /> May ask for changes</label>
 				<p id="can-ask-h" class="hint">An AI client can then request a deploy, a restart or the deletion of a service. Nothing happens before you approve it on Change requests.</p>
+			{/if}
+			{#if tokenScope === 'read' && isAdmin()}
+				<div>
+					<label class="radio"><input type="checkbox" bind:checked={readLogs} onchange={loadProjects} aria-describedby="read-logs-h" /> Let this client read logs</label>
+					<p id="read-logs-h" class="hint">An AI client can then read the output, deploy logs and request logs of the apps in the projects you choose.</p>
+				</div>
+				{#if readLogs}
+					<fieldset id="token-log-projects" tabindex="-1" aria-describedby={tokenErrors.projects ? 'token-log-projects-error' : undefined}>
+						<legend>Projects whose logs it may read (1 to 20)</legend>
+						{#if projectsError}<p>{projectsError}</p>
+						{:else if !projects}<p>Loading…</p>
+						{:else if !projects.length}<p>There are no projects yet.</p>
+						{:else}
+							{#each projects as p (p)}
+								<label class="project"><input type="checkbox" value={p} bind:group={logProjects} /> {p}</label>
+							{/each}
+						{/if}
+						{#if tokenErrors.projects}<p id="token-log-projects-error" class="error">{tokenErrors.projects}</p>{/if}
+					</fieldset>
+					<div id="logs-sent" class="sent">
+						<p><strong>What leaves this server.</strong> The AI client gets lines from the output of the apps in the projects you choose, their deploy logs and their request logs. It usually sends them to its AI provider, such as Anthropic or OpenAI. ServerDock cannot take them back or see what happens to them there.</p>
+						<p><strong>Removed first:</strong> the values you marked as secret in these projects and their usual encodings, common forms of passwords, keys, tokens and cookies, e-mail addresses and IP addresses.</p>
+						<p><strong>Not removed:</strong> names, orders, messages and anything else your apps write. An app can also print a secret in a way ServerDock cannot recognise.</p>
+						<p>Switch this on only for projects whose logs the AI company may read. If your apps log personal data, check whether you may share it. Do not give the same client a second token that may ask for changes: its requests would not be marked.</p>
+					</div>
+					<div>
+						<label class="radio"><input type="checkbox" id="token-logs-understood" bind:checked={understood} aria-invalid={tokenErrors.understood ? 'true' : undefined} aria-describedby={tokenErrors.understood ? 'logs-sent token-logs-understood-error' : 'logs-sent'} /> I understand what is sent</label>
+						{#if tokenErrors.understood}<p id="token-logs-understood-error" class="error">{tokenErrors.understood}</p>{/if}
+					</div>
+				{/if}
 			{/if}
 			{#if tokenScope === 'write' && isAdmin()}
 				<Field id="token-app" label="Only upload to one app (optional)" bind:value={uploadApp} error={tokenErrors.app} autocomplete="off" hint="As project/service. The token can then only send a folder to that app (serverdock up) and read its builds and deploys. What it sends runs as the app, so its holder can read the app’s variables, volumes and databases." />
@@ -248,5 +307,21 @@
 	}
 	.radio + .hint {
 		margin-top: 0;
+	}
+	.project {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: var(--target);
+		overflow-wrap: anywhere;
+	}
+	.project input {
+		flex: none;
+		width: 1.25rem;
+		height: 1.25rem;
+		margin: 0;
+	}
+	.sent {
+		margin-bottom: 0.5rem;
 	}
 </style>

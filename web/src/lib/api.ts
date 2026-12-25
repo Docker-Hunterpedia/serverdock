@@ -289,6 +289,6 @@ export type SessionInfo = {
 	admin_created_from: string;
 };
 export type SessionRow = { public_id: string; created_at: string; last_seen_at: string; ip_key: string; user_agent: string; current: boolean };
-export type TokenRow = { id: number; name: string; prefix: string; scope: string; created_at: string; expires_at: string; last_used_at: string | null; revoked: boolean; can_propose?: boolean; upload_only?: boolean; upload_service?: string };
+export type TokenRow = { id: number; name: string; prefix: string; scope: string; created_at: string; expires_at: string; last_used_at: string | null; revoked: boolean; can_propose?: boolean; log_projects?: string[]; upload_only?: boolean; upload_service?: string };
 export type PanelCert = { fingerprint: string; created: string; not_after: string; renew_soon: boolean };
 export type TokenCreated = { id: number; token: string; prefix: string; scope: string; expires_at: string };

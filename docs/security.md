@@ -241,6 +241,8 @@ Planned:
 
 Log text reaching MCP clients is covered by G13.
 
+**An AI client reads logs only through a token made for it** ([ADR 0046](decisions/0046-logs-for-ai-clients.md), plan 0047): off by default; switched on by an administrator with a fresh two-factor code for 1 to 20 named projects; the permission, the projects and the owner's admin role are read on every call. Three tools give plain text, marked as data from strangers. Before a line leaves, the known secrets of all apps of the project (every kept version) and the database reader passwords, with their parts and usual encodings, common forms of keys, e-mail and IP addresses, PEM blocks and key-like lines are removed; unreadable secrets mean no lines. This is not a promise that no secret leaves: an app can print something ServerDock cannot recognise, so switch it on only for projects whose logs the AI company may read. A search is plain text and looks only at what is left after the removal. A token that reads logs and asks for changes has its requests marked, and cannot ask for a delete, name an image or name a commit to build. Every read and every refused call is in the audit, without the lines or the search text. Built: `internal/deploy/ailogs.go`, `internal/mcp/logs.go`; `TestAISearchCannotFindWhatWasRemoved`, `TestNoSealedValueLeavesThroughAnyMCPTool`, `TestTokenThatMayReadLogs`, `TestLogToolsOnlyForATokenWithTheSwitch`.
+
 ### A10 — Supply chain and CI
 
 | Threat | Mitigation | Where | Status |
