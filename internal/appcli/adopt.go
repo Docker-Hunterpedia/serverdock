@@ -11,7 +11,7 @@ import (
 // Plan 0044, D6: the adoptions, from the command line. An API token may read them; checking,
 // adopting, going back and finishing need a signed-in session, so they are done in the panel.
 
-const adoptInPanel = "that needs a signed-in session, which an API token is not: open Docker > Adopt in the panel. Nothing was changed"
+const adoptInPanel = "that needs a signed-in session, which an API token is not: open Docker, then Adopt running containers, in the panel. Nothing was changed"
 
 // adopt is `serverdock app adopt list | status PROJECT`.
 func (c *cli) adopt(ctx context.Context, args []string) error {
@@ -50,8 +50,8 @@ func (c *cli) adoptList(ctx context.Context, args []string) error {
 	return nil
 }
 
-// adoptStatus is the newest adoption of a project. It exits 0 when the app was adopted, 1
-// when it was not, and 125 while ServerDock is still at it.
+// adoptStatus is the newest adoption of a project. It exits 0 when the app was adopted or a
+// person closed the case, 1 when it was not adopted, and 125 while ServerDock is still at it.
 func (c *cli) adoptStatus(ctx context.Context, args []string) error {
 	pos, err := c.parse("adopt status", args, 1, nil)
 	if err != nil {
@@ -67,6 +67,9 @@ func (c *cli) adoptStatus(ctx context.Context, args []string) error {
 	}
 	a := out.Adoptions[0]
 	c.say("%s (from %s): %s", a.Project, a.Source, a.Stage)
+	if a.State == jobs.AdoptionClosed {
+		c.say("Closed by a person; look at the apps to see what runs.")
+	}
 	if a.Reason != "" {
 		c.say("Reason: %s", a.Reason)
 	}

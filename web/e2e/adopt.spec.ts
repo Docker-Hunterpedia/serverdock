@@ -192,3 +192,97 @@ test('attention: go back, also when a container is gone; then the case is closed
 	await dialog.getByRole('button', { name: 'I have dealt with it' }).click();
 	await expect(page.getByRole('button', { name: 'I have dealt with it…' })).toHaveCount(0);
 });
+
+test('a tick belongs to its statement: a new one is not ticked by its place', async ({ page, server, admin }) => {
+	await mockServices(page, []);
+	await mockAction(page, 'docker.inventory', inventory);
+	await mockAction(page, 'adopt.list', { adoptions: [] });
+	const root = { key: 'read_only', text: 'The new container will not have this protection: a read-only root' };
+	const readBy = { key: 'read_by', target: '/data', names: ['backup'], text: 'These read this folder and will only see the old data' };
+	await mockAction(page, 'adopt.plan', plan({ services: [service({ confirm: [root] })] }));
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/adopt`);
+	await page.getByRole('checkbox', { name: /Compose project old/ }).check();
+	await page.getByRole('button', { name: 'Check what would happen' }).click();
+	await page.getByRole('checkbox', { name: /a read-only root/ }).check();
+
+	await page.unroute('**/api/v1/actions/adopt.plan');
+	await mockAction(page, 'adopt.plan', plan({ services: [service({ confirm: [readBy, root] })] }));
+	await page.getByRole('button', { name: 'Check what would happen' }).click();
+	await expect(page.getByRole('checkbox', { name: /These read this folder/ })).not.toBeChecked();
+	await expect(page.getByRole('checkbox', { name: /a read-only root/ })).toBeChecked();
+
+	// The same question about another reader is asked again.
+	await page.getByRole('checkbox', { name: /These read this folder/ }).check();
+	await page.unroute('**/api/v1/actions/adopt.plan');
+	await mockAction(page, 'adopt.plan', plan({ services: [service({ confirm: [{ ...readBy, names: ['backup', 'sync'] }, root] })] }));
+	await page.getByRole('button', { name: 'Check what would happen' }).click();
+	await expect(page.getByRole('checkbox', { name: /backup, sync/ })).not.toBeChecked();
+
+	// A time that is no number of minutes is refused at the field, not replaced.
+	await page.getByLabel('Longest time the app may be down').fill('60 min');
+	await page.getByRole('button', { name: 'Check what would happen' }).click();
+	await expect(page.getByRole('alert')).toContainText('from 1 to 360');
+});
+
+test('the containers named: those that run, or all of a stack where none does', async ({ page, server, admin }) => {
+	await mockServices(page, []);
+	await mockAction(page, 'adopt.list', { adoptions: [] });
+	const stack = (c: string, name: string, state: string, of: string) => container(c, name, { state, compose_project: of, compose_service: name });
+	await mockAction(page, 'docker.inventory', { ...inventory, containers: [stack('c', 'migrate', 'exited', 'one'), stack('a', 'web', 'running', 'one'), stack('b', 'db', 'exited', 'two'), stack('d', 'worker', 'created', 'two')], containers_info: info(4) });
+	const asked: string[][] = [];
+	await page.route('**/api/v1/actions/adopt.plan', (r) => {
+		asked.push((r.request().postDataJSON() as { containers: string[] }).containers);
+		return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: plan({ services: [service({ changed_files: -1 })] }) }) });
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/adopt`);
+	await page.getByRole('checkbox', { name: /Compose project one/ }).check();
+	await page.getByRole('button', { name: 'Check what would happen' }).click();
+	await expect(page.getByText('Whether files changed inside the container is not known')).toBeVisible();
+	await page.getByRole('checkbox', { name: /Compose project one/ }).uncheck();
+	await page.getByRole('checkbox', { name: /Compose project two/ }).check();
+	await page.getByRole('button', { name: 'Check what would happen' }).click();
+	await expect.poll(() => asked).toEqual([[id('a')], [id('b'), id('d')]]);
+});
+
+test('Docker cannot be read: the adoptions keep their links, and nothing is called empty', async ({ page, server, admin }) => {
+	await mockServices(page, []);
+	await mockAction(page, 'adopt.list', { adoptions: [adoption('attention', 'Waits for you: the old app may be stopped')] });
+	await mockAction(page, 'docker.inventory', { ...inventory, containers: [], containers_info: { total: 0, failed: true } });
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/adopt`);
+	await expect(page.getByRole('link', { name: 'shop' })).toBeVisible();
+	await expect(page.getByText('The list of containers could not be read.')).toBeVisible();
+	await expect(page.getByText('There is no container')).toHaveCount(0);
+});
+
+test('a lost connection is tried again; a lost answer stays said while the page follows; closed', async ({ page, server, admin, problems }) => {
+	await mockServices(page, []);
+	await signIn(page, server, admin);
+	let reads = 0;
+	let now = adoption('adopted', 'The new app runs; the old containers are stopped and kept');
+	await page.route('**/api/v1/actions/adopt.list', (r) => (++reads === 1 ? r.abort() : r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { adoptions: [now] } }) })));
+	await page.goto(`${server.baseURL}/adopt/shop`);
+	await expect(page.getByTestId('stage')).toHaveText('The new app runs; the old containers are stopped and kept');
+
+	// The answer to "go back" is lost, though the server took it.
+	await page.route('**/api/v1/actions/adopt.go_back', (r) => ((now = adoption('returning', 'Bringing the old app back')), r.abort()));
+	await page.getByRole('button', { name: 'Go back to the old app…' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Go back to the old app of shop?' });
+	await dialog.getByLabel('Type shop to confirm').fill('shop');
+	await dialog.getByRole('button', { name: 'Go back' }).click();
+	await expect(page.getByTestId('stage')).toHaveText('Bringing the old app back');
+	await expect(page.getByRole('button', { name: 'Go back to the old app…' })).toHaveCount(0);
+	const before = reads;
+	await expect.poll(() => reads).toBeGreaterThan(before + 1);
+	await expect(page.getByRole('alert')).toContainText('may or may not have gone through');
+	await expectNoAxeViolations(page, 'adopt, returning');
+	await noHorizontalScroll(page);
+
+	now = adoption('closed', 'Finished', { working: false, actions: [] });
+	await expect(page.getByTestId('stage')).toHaveText('Finished');
+	await expect(page.getByRole('button', { name: 'Finish…' })).toHaveCount(0);
+	// The two requests that were cut on purpose are the only console errors.
+	for (let i = problems.length - 1; i >= 0; i--) if (/ERR_FAILED|Failed to load resource/.test(problems[i])) problems.splice(i, 1);
+});

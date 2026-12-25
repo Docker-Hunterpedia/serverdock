@@ -55,7 +55,8 @@ const usageText = `usage: serverdock app <command>
   run APP [--timeout 1h] -- COMMAND [ARG...]       run a command once in its live version
   jobs APP                                         its scheduled jobs
   adopt list                                       apps taken over from containers that already ran (admin token)
-  adopt status PROJECT                             one of them; exit 0 adopted, 1 not, 125 still working
+  adopt status PROJECT                             one of them (admin token); exit 0 adopted or closed by a
+                                                   person, 1 not, 125 still working
   call ACTION [JSON | -]                           any action of the API
 
 Adopting, going back and finishing are done in the panel: they need a signed-in session.

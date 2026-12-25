@@ -25,6 +25,7 @@
 
 	let adoptions: Adoption[] = $state([]);
 	let containers: Container[] | undefined = $state();
+	let unread = $state(false);
 
 	let chosen: Record<string, boolean> = $state({});
 	let project = $state('');
@@ -42,15 +43,21 @@
 	let web: Record<string, string> = $state({});
 	let ticked: Record<string, boolean> = $state({});
 
-	onMount(async () => {
+	async function failed(e: unknown) {
+		const msg = await loadErrorMessage(e);
+		if (msg !== undefined) alert = msg;
+	}
+	// Two reads of their own: when Docker cannot be read, the adoptions still have their links.
+	onMount(() => {
 		setStepUpHandler(() => stepUp!.ask(`to adopt ${project.trim()}`, 'Adopt'));
-		try {
-			const [list, inv] = await Promise.all([runAction<{ adoptions: Adoption[] }>('adopt.list', {}), readInventory(true)]);
-			adoptions = list.adoptions;
-			containers = inv.containers.filter((c) => c.managed.class === 'foreign' || c.managed.class === 'other_install');
-		} catch (e) {
-			alert = (await loadErrorMessage(e)) ?? null;
-		}
+		runAction<{ adoptions: Adoption[] }>('adopt.list', {}).then((list) => (adoptions = list.adoptions), failed);
+		readInventory(true).then(
+			(inv) => {
+				if (inv.containers_info.failed) unread = true;
+				else containers = inv.containers.filter((c) => c.managed.class === 'foreign' || c.managed.class === 'other_install');
+			},
+			(e) => ((unread = true), failed(e))
+		);
 	});
 	onDestroy(() => setStepUpHandler(undefined));
 
@@ -64,8 +71,13 @@
 		return [...by].map(([label, list]) => ({ label, list }));
 	});
 
+	// A container named by its id counts as asked for: name those that run, and all of a stack where none does.
+	const asked = (list: Container[]) => {
+		const up = list.filter((c) => ['running', 'restarting', 'paused'].includes(c.state));
+		return (up.length ? up : list).map((c) => c.id);
+	};
 	const planInput = () => ({
-		containers: groups.filter((g) => chosen[g.label]).map((g) => g.list[0].id),
+		containers: groups.filter((g) => chosen[g.label]).flatMap((g) => asked(g.list)),
 		leave: Object.keys(leave).filter((id) => leave[id]),
 		project: project.trim(),
 		names: Object.entries(names).filter(([, n]) => n.trim()).map(([container, name]) => ({ container, name: name.trim() })),
@@ -88,6 +100,7 @@
 		links = [];
 		const input = planInput();
 		if (!input.containers.length) return refuse('Choose what to adopt first.', groups.length ? [{ id: 'pick-0', text: 'Go to the list' }] : []);
+		if (!/^\d+$/.test(limit.trim()) || Number(limit) < 1 || Number(limit) > 360) return refuse('The longest time down is a number of minutes from 1 to 360. Nothing was checked.', [{ id: 'a-limit', text: 'Go to the field' }]);
 		busy = true;
 		status = 'Checking. Nothing is changed…';
 		try {
@@ -106,6 +119,8 @@
 
 	const at = (...parts: (string | number)[]) => parts.join('-');
 	const adopted = (s: PlanService) => s.adopted && !leave[s.container_id];
+	/** A tick belongs to what it says, not to its place: a statement that changed is asked again. */
+	const statement = (id: string, d: NonNullable<PlanService['confirm']>[number]) => JSON.stringify([id, d.key, d.target ?? '', d.names ?? []]);
 
 	/** The answers for the plan on screen, and what is still open. */
 	function answers() {
@@ -115,9 +130,8 @@
 			if (!adopted(s)) continue;
 			const id = s.container_id;
 			for (const [i, d] of (s.confirm ?? []).entries()) {
-				const k = at(id, 't', i);
-				if (ticked[k]) out.confirm!.push({ container: id, key: d.key, target: d.target ?? '' });
-				else open.push({ id: k, text: `${s.container}: tick "${d.text}"` });
+				if (ticked[statement(id, d)]) out.confirm!.push({ container: id, key: d.key, target: d.target ?? '' });
+				else open.push({ id: at(id, 't', i), text: `${s.container}: tick "${d.text}"` });
 			}
 			for (const c of s.commands ?? []) {
 				const k = at(id, c.field);
@@ -209,7 +223,7 @@
 
 	<Card id="find" title="What runs here">
 		{#if containers === undefined}
-			<p>{alert ? 'The list could not be read.' : 'Reading Docker…'}</p>
+			<p>{unread ? 'The list of containers could not be read.' : 'Reading Docker…'}</p>
 		{:else if !groups.length}
 			<p>There is no container that ServerDock does not manage already.</p>
 		{:else}
@@ -244,7 +258,7 @@
 					{@const id = s.container_id}
 					<section class="svc" aria-labelledby="{id}-h">
 						<h3 id="{id}-h">{s.container}{s.name && s.name !== s.container ? ` becomes ${plan.project}/${s.name}` : ''}</h3>
-						<p>{s.running ? 'Running' : 'Stopped'}. Image <code>{s.image ?? 'not read'}</code>{s.changed_files > 0 ? `. ${s.changed_files}${s.changed_files_more ? ' or more' : ''} files changed inside the container are not copied` : ''}.</p>
+						<p>{s.running ? 'Running' : 'Stopped'}. Image <code>{s.image ?? 'not read'}</code>{s.changed_files < 0 ? '. Whether files changed inside the container is not known; such files are not copied' : s.changed_files > 0 ? `. ${s.changed_files}${s.changed_files_more ? ' or more' : ''} files changed inside the container are not copied` : ''}.</p>
 						{#if s.refused?.length}
 							<h4>What blocks it</h4>
 							<ul>{#each s.refused as f, i (i)}<li><code>{f.field}</code>: {f.reason}</li>{/each}</ul>
@@ -298,7 +312,7 @@
 								{/if}
 							{/if}
 							{#each s.confirm ?? [] as d, i (i)}
-								<label class="chk"><input type="checkbox" id={at(id, 't', i)} bind:checked={ticked[at(id, 't', i)]} /> <span>{d.text}{d.target ? `: ${d.target}` : ''}{d.names?.length ? ` (${d.names.join(', ')})` : ''}</span></label>
+								<label class="chk"><input type="checkbox" id={at(id, 't', i)} bind:checked={ticked[statement(id, d)]} /> <span>{d.text}{d.target ? `: ${d.target}` : ''}{d.names?.length ? ` (${d.names.join(', ')})` : ''}</span></label>
 							{/each}
 						{/if}
 						{#if s.notes?.length}<ul>{#each s.notes as f, i (i)}<li><code>{f.field}</code>: {f.reason}</li>{/each}</ul>{/if}

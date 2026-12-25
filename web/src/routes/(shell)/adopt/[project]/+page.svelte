@@ -16,7 +16,8 @@
 	const project = page.params.project!;
 	let a: Adoption | undefined = $state();
 	let none = $state(false);
-	let alert: string | null = $state(null);
+	let readError = $state('');
+	let actionError = $state('');
 	let status = $state('');
 	let busy = $state(false);
 	let dialog: FormDialog | undefined = $state();
@@ -33,7 +34,7 @@
 			if (gone) return;
 			a = out.adoptions[0];
 			none = !a;
-			alert = null;
+			readError = '';
 			// Once for each state, not for each count of a step.
 			if (a && a.state !== said) {
 				if (said) status = a.stage;
@@ -43,10 +44,13 @@
 			if (gone) return;
 			const msg = await loadErrorMessage(e);
 			if (msg === undefined) return;
-			alert = msg;
+			readError = msg;
 		}
-		if (a?.working && !gone) timer = setTimeout(load, 2000);
+		// Again while ServerDock works, and while nothing was read yet; not in a tab nobody sees.
+		clearTimeout(timer);
+		if (!gone && !document.hidden && (a ? a.working : !none)) timer = setTimeout(load, 2000);
 	}
+	const seen = () => (document.hidden ? clearTimeout(timer) : void load());
 	onMount(() => {
 		setStepUpHandler(() => stepUp!.ask(why, 'Confirm'));
 		void load();
@@ -65,19 +69,25 @@
 			return;
 		}
 		busy = true;
-		alert = null;
+		actionError = '';
 		why = `to confirm this for ${project}`;
 		try {
 			await withStepUp(() => runAction(action, { project, ...extra }, undefined, project));
 			status = done;
-			await load();
 		} catch (err) {
-			if (err instanceof Cancelled) status = 'Cancelled. Nothing was changed.';
-			else if (err instanceof ApiError) return err;
-			else alert = 'That did not work.';
+			if (err instanceof Cancelled) {
+				status = 'Cancelled. Nothing was changed.';
+				return;
+			}
+			// Whatever became of it, the page reads the state again before it says why.
+			await load();
+			if (err instanceof ApiError) return err;
+			actionError = 'That did not work.';
+			return;
 		} finally {
 			busy = false;
 		}
+		await load();
 	}
 
 	async function goBack() {
@@ -88,9 +98,9 @@
 		];
 		const refused = await act({ title: `Go back to the old app of ${project}?`, lines, confirm: 'Go back' }, 'adopt.go_back', {}, 'Going back.');
 		if (!refused) return;
-		if (!refused.message.includes('accept_gone')) return void (alert = refused.message);
+		if (!refused.message.includes('accept_gone')) return void (actionError = refused.message);
 		const again = await act({ title: 'Go back although containers are gone?', lines: [refused.message.replace(/\. Send accept_gone.*$/, '.'), ...lines], confirm: 'Go back all the same' }, 'adopt.go_back', { accept_gone: true }, 'Going back.');
-		if (again) alert = again.message;
+		if (again) actionError = again.message;
 	}
 	async function finish() {
 		if (busy || !a) return;
@@ -101,7 +111,7 @@
 					? { title: `Keep the new apps of ${project}?`, lines: ['The new apps become ordinary apps, and one may then start beside the old one. Delete what should not run.'], confirm: 'Keep the new apps' }
 					: { title: `Finish the adoption of ${project}?`, lines: ['The record ends and nothing is deleted. You cannot go back from here afterwards. The old containers stay stopped and are yours to remove.'], confirm: 'Finish' };
 		const refused = await act(spec, 'adopt.close', {}, 'Done.');
-		if (refused) alert = refused.message;
+		if (refused) actionError = refused.message;
 	}
 	const can = (x: string) => a?.actions.includes(x);
 </script>
@@ -118,13 +128,15 @@
 	</div>
 </div>
 
-<Alerts error={alert} {status} />
+<svelte:document onvisibilitychange={seen} />
+
+<Alerts error={[actionError, readError].filter(Boolean).join(' ')} {status} />
 
 <div class="stack narrow">
 	{#if none}
 		<p>There is no adoption of this name.</p>
 	{:else if !a}
-		<p>{alert ? 'It could not be read.' : 'Loading…'}</p>
+		<p>{readError ? 'It could not be read. Trying again.' : 'Loading…'}</p>
 	{:else}
 		<Card id="state" title="State">
 			<p data-testid="stage"><strong>{a.stage}</strong></p>

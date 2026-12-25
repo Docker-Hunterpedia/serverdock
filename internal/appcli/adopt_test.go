@@ -24,6 +24,8 @@ func TestAdoptListAndStatus(t *testing.T) {
 	}
 	p.on("adopt.list", of("copying", "Copying the data: 0 of 1 done", true, "go_back"))
 	r.does(t, exitNotRun, "Copying the data", "", "adopt", "status", "shop")
+	p.on("adopt.list", of("closed", "Finished", false))
+	r.does(t, exitOK, "Closed by a person; look at the apps to see what runs.", "", "adopt", "status", "shop")
 	p.on("adopt.list", of("returned", "The old app is not fully back", false, "close"))
 	r.does(t, exitFailed, "gone", "", "adopt", "status", "shop")
 	if s := r.stdout.String(); strings.ContainsRune(s, 0x1b) {
@@ -33,7 +35,7 @@ func TestAdoptListAndStatus(t *testing.T) {
 	// What needs a session is not tried with a token.
 	before := len(p.got)
 	for _, sub := range []string{"plan", "start", "go-back", "close"} {
-		r.does(t, exitFailed, "", "open Docker > Adopt in the panel. Nothing was changed", "adopt", sub, "shop")
+		r.does(t, exitFailed, "", "open Docker, then Adopt running containers, in the panel. Nothing was changed", "adopt", sub, "shop")
 	}
 	if len(p.got) != before {
 		t.Error("the panel was asked")
