@@ -1,5 +1,5 @@
 import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
-import { mockAction } from './seed';
+import { mockAction, serviceFixture } from './seed';
 
 // Plan 0038 C: the five new channel kinds and channels for chosen projects, on Settings > Notifications. What is
 // sent and refused is tested in Go; here the actions are faked and the form is what is under test.
@@ -63,8 +63,42 @@ test('alert channels: add a Slack and an ntfy channel for a project; axe', async
 	await page.getByTestId('channels').getByRole('button', { name: 'Edit ops' }).filter({ visible: true }).first().click();
 	const edit = page.getByRole('dialog', { name: 'Edit ops' });
 	await expect(edit.getByRole('checkbox', { name: 'shop' })).toBeChecked();
-	await expect(edit.getByText("gets every alert, other projects' included")).toBeVisible();
+	await expect(edit.getByText('gets only the alerts about the server')).toBeVisible();
 	await edit.getByRole('button', { name: 'Save changes' }).click();
 	await expect(edit).toBeHidden();
 	expect(sets[2]).toEqual({ name: 'ops', kind: 'discord', disabled: false, projects: ['shop'], keep_secret: true });
+});
+
+test('alert channels: apps beside projects, and a channel whose list is all deleted says so', async ({ page, server, admin }) => {
+	const sets: Record<string, unknown>[] = [];
+	const gone = { ...CH, name: 'old', projects: undefined, limited: true };
+	await mockAction(page, 'notify.list', { channels: [gone, { ...CH, name: 'api', projects: undefined, apps: ['shop/api'], limited: true }] });
+	await mockAction(page, 'alerts.recent', { alerts: [] });
+	await mockAction(page, 'projects.list', { projects: [{ name: 'shop' }] });
+	await mockAction(page, 'services.list', { services: [serviceFixture({ project: 'shop', name: 'api' }), serviceFixture({ project: 'shop', name: 'web' })] });
+	await page.route('**/api/v1/actions/notify.set', (r) => {
+		sets.push(r.request().postDataJSON());
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { channel: gone } }) });
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/settings/notifications`);
+	const list = page.getByTestId('channels');
+	await expect(list.getByText('Only alerts about the server: its projects and apps are all deleted.').filter({ visible: true }).first()).toBeVisible();
+	await expect(list.getByText('Only apps: shop/api').filter({ visible: true }).first()).toBeVisible();
+
+	await list.getByRole('button', { name: 'Edit old' }).filter({ visible: true }).first().click();
+	const dlg = page.getByRole('dialog', { name: 'Edit old' });
+	await expect(dlg.getByText('Saved with nothing ticked, it gets every alert again.')).toBeVisible();
+	await dlg.getByRole('checkbox', { name: 'shop/web' }).check();
+	// Each app of shop is named by some channel now.
+	await expect(dlg.getByText('No channel gets the alerts of')).toHaveCount(0);
+	await dlg.getByRole('checkbox', { name: 'shop/web' }).uncheck();
+	await dlg.getByRole('checkbox', { name: 'shop/api' }).check();
+	await expect(dlg.getByText('No channel gets the alerts of')).toHaveText('No channel gets the alerts of: shop/web.');
+	await dlg.evaluate((d) => d.scrollTo(0, d.scrollHeight));
+	await expectNoAxeViolations(page, 'alert channels, apps');
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+	await dlg.getByRole('button', { name: 'Save changes' }).click();
+	await expect(dlg).toBeHidden();
+	expect(sets[0]).toEqual({ name: 'old', kind: 'discord', disabled: false, projects: [], apps: ['shop/api'], keep_secret: true });
 });
