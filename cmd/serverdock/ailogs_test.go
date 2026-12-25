@@ -208,6 +208,12 @@ func TestNoSealedValueLeavesThroughAnyMCPTool(t *testing.T) {
 	}
 	cid := strings.Repeat("c", 64)
 	said := []string{"values: " + printed[0] + " and " + printed[2] + " and " + printed[3] + " end", printed[1], "a plain line"}
+	// And every value an app can hold in its encoded forms, alone and as "user:secret".
+	for _, v := range []string{printed[0], "file-value-sentinel", printed[2], printed[3]} {
+		for _, f := range append(forms(v)[1:], url.QueryEscape("p w:"+v), base64.StdEncoding.EncodeToString([]byte("user:"+v))) {
+			said = append(said, "encoded "+f+" end")
+		}
+	}
 	exec(`INSERT INTO deploys(id, service_id, number, kind, snapshot_json, ip, status, actor_kind, actor_id, created_at) VALUES (1, 1, 1, 'deploy', '{"env_version_id":1,"file_version_id":1}', '10.250.0.2', 'succeeded', 'user', '1', '2026-12-01T00:00:00.000Z')`)
 	exec(`UPDATE services SET active_deploy_id = 1 WHERE id = 1`)
 	exec(`INSERT INTO app_guard(service_id, log_mode, log_days, created_at, updated_at) VALUES (1, 'all', 7, 1, 1)`)
