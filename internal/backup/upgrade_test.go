@@ -12,6 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
@@ -227,5 +228,29 @@ func TestUpgradeFactsNameRemovedFunctions(t *testing.T) {
 	}
 	if got := deploy.UpgradeFacts("redis", "7.4"); len(got) != 3 {
 		t.Error(got)
+	}
+}
+
+// The check's probe of the target is a name a folder and an SFTP server accept too: they
+// refuse every name that is not one of ServerDock's own.
+func TestUpgradeCheckWithAFolderOrSFTPTarget(t *testing.T) {
+	g, _, _ := upgradeRig(t)
+	g.deps.Dirs = targets.Dirs{Data: t.TempDir()}
+	g.deps.S3Dial = dialLoopback
+	srv := startSFTP(t)
+	for _, in := range []obj{
+		{"kind": "local", "name": "disk"},
+		{"kind": "sftp", "name": "nas", "host": "sftp.test", "port": srv.Port, "user": "backup", "auth": "password", "password": sftpPassword, "host_key": srv.HostKey},
+	} {
+		id := g.must(in).ID
+		if _, err := g.st.W.Exec(`UPDATE backup_targets SET is_default = 0`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.st.W.Exec(`UPDATE backup_targets SET is_default = 1 WHERE id = ?`, id); err != nil {
+			t.Fatal(err)
+		}
+		if out := g.upgradeCheck(); len(out.Problems) != 0 {
+			t.Errorf("%s: %q", in["name"], out.Problems)
+		}
 	}
 }

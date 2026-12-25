@@ -259,9 +259,9 @@ func (c *cli) up(ctx context.Context, args []string) error {
 			c.note("The app could not be remembered for this folder: %s", plain(err))
 		}
 	}
-	// The file's port serves the deploy, but a domain asks for the app's own.
+	// A domain can be added once the version with the file's port is live.
 	if port != 0 && begun.NoPort {
-		c.note("Note: serverdock.toml names port %d, but the app has no port of its own. A domain needs one: set it in the app's Settings, or with --port when you --create.", port)
+		c.note("Note: serverdock.toml names port %d, but the app has no port of its own. A domain or a public port can be added once this version is live.", port)
 	}
 	if begun.ReplacedByPush {
 		c.note("Note: %s is built from git too: the next push replaces this.", service)

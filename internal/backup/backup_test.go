@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 const secretSentinel = "S3-SECRET-sentinel-123456"
@@ -128,11 +130,7 @@ var admin = func() actions.Actor {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	al, err := audit.New(st, log)
 	if err != nil {
@@ -448,6 +446,9 @@ func TestRestoreNeedsConfirmationAndTakesAPreRestoreBackup(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 	r := g.ops.restores[0]
+	if !slices.Contains(r.Dump.Env, "PGOPTIONS=-c statement_timeout=0") {
+		t.Error("a time limit of the role can cut the restore's first statement")
+	}
 	if strings.Join(r.Dump.Cmd, " ") != "pg_restore --clean --if-exists --no-owner --single-transaction --exit-on-error -U app -d app" || r.RawBytes != 400 || len(r.DataKey) == 0 {
 		t.Fatalf("%v", r.Dump.Cmd)
 	}

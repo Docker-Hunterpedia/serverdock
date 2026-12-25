@@ -412,6 +412,10 @@ func (s *SFTP) mounted(c *sftp.Client) error {
 	return err
 }
 
+// marking lets one folder be set up at a time: an empty marker may be another call's, half
+// made.
+var marking sync.Mutex
+
 // MarkSFTP sets the folder of a new target up and returns the marker in it: the one already
 // there (a removed target's folder used again), else a new one. It is called while the
 // target has no marker, so while no copy of it exists.
@@ -426,6 +430,8 @@ func MarkSFTP(ctx context.Context, cfg agentops.SFTPTarget, dial stream.DialFunc
 		return "", err
 	}
 	marker := hex.EncodeToString(b[:])
+	marking.Lock()
+	defer marking.Unlock()
 	err = s.do(ctx, "set the folder up", func(c *sftp.Client) error {
 		if !isDir(c, s.folder()) {
 			return ownError("the folder is not on the server: create it there first")
@@ -438,9 +444,19 @@ func MarkSFTP(ctx context.Context, cfg agentops.SFTPTarget, dial stream.DialFunc
 		if !errors.Is(err, ErrNoMarker) {
 			return err
 		}
-		f, err := c.OpenFile(s.path(markerName), os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+		// An empty file is a marker that was never written (a full disk, a cut connection):
+		// it is written now. Anything else there is not ours to change.
+		p := s.path(markerName)
+		flags, made := os.O_WRONLY|os.O_CREATE|os.O_EXCL, true
+		if st, lerr := c.Lstat(p); lerr == nil {
+			if !st.Mode().IsRegular() || st.Size() != 0 {
+				return ownError("there is already a " + markerName + " in the folder that ServerDock did not write: remove it, or use another folder")
+			}
+			flags, made = os.O_WRONLY, false
+		}
+		f, err := c.OpenFile(p, flags)
 		if err != nil {
-			// Another job may just have written it.
+			// Another process may just have written it.
 			if m, rerr := s.readRemoteMarker(c); rerr == nil {
 				marker = m
 				return nil
@@ -449,7 +465,11 @@ func MarkSFTP(ctx context.Context, cfg agentops.SFTPTarget, dial stream.DialFunc
 		}
 		_ = f.Chmod(0o600) // not every server allows it
 		_, werr := f.Write([]byte(marker + "\n"))
-		return errors.Join(werr, f.Close())
+		err = errors.Join(werr, f.Close())
+		if err != nil && made {
+			_ = c.Remove(p)
+		}
+		return err
 	})
 	if err != nil {
 		return "", err

@@ -998,7 +998,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		log.Warn("the Cloudflare hold could not be checked", "err", err.Error())
 	}
 	var trackLocks *deploy.ServiceLocks // set below, with the runner's
-	tr.wire(trackDeps{DB: st, Box: box, Ops: opsClient, Jobs: sched, Reg: reg, Instance: installID, Log: log, S3Dial: s3Dial, Refresh: authStore,
+	tr.wire(trackDeps{DB: st, Box: box, Ops: opsClient, Jobs: sched, Reg: reg, Instance: installID, Log: log, S3Dial: s3Dial, Dirs: dirs, Refresh: authStore,
 		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) },
 		Runner:      func() *deploy.Runner { return runner }, Locks: func() *deploy.ServiceLocks { return trackLocks },
 		VolumeAlert: alertEngine.VolumeCopyFinished})

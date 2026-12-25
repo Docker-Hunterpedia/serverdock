@@ -489,6 +489,8 @@ export function appSafetyText(d: DeployGet['deploy'], previous?: number, started
 			: plain('…', 'the current version keeps serving until the new one is healthy, then traffic switches.');
 	}
 	if (d.status === 'succeeded') return d.active ? plain('●', 'the new version is live.') : plain('○', 'this version was live and has since been replaced.');
+	// previous 0: the history holds no version that was ever live before this one.
+	if (d.status === 'failed' && previous === 0 && d.app_safe === 'unknown' && d.reason_code !== 'interrupted') return plain('○', 'nothing was taken down: no version of this app was live before this deploy.');
 	const kept = previous ? `#${previous} kept serving.` : 'the previous version kept serving.';
 	switch (d.app_safe) {
 		case 'yes':

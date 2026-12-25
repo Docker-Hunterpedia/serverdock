@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 var testActor = Actor{Kind: "user", ID: "1", Session: "sess1", Blob: `{"k":"user"}`}
@@ -24,11 +25,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	e := &env{st: st, js: NewStore(st, nil)}
 	e.exec(t, `INSERT INTO users(id, username, created_at) VALUES (1, 'admin', 1)`)
 	for _, pub := range []string{"sess1", "s1", "s2", "s3", "pub-7"} {

@@ -143,7 +143,7 @@
 		return () => c.abort();
 	});
 
-	const consequence = (s: Service) => (s.static ? 'The old files keep being served until the new ones are ready.' : strategyConsequence(s.strategy));
+	const consequence = (s: Service) => (s.static ? 'The old files keep being served until the new ones are ready.' : strategyConsequence(s.effective_strategy ?? s.strategy));
 
 	/** Runs one action: the label is spoken while it runs; the result is said only if this service is still the page. */
 	async function act<T>(ref: string, label: string, fn: () => Promise<T>, done: (out: T) => string) {
@@ -197,7 +197,7 @@
 		const ref = ctx.ref;
 		const ok = await confirmDialog?.ask({
 			title: `Deploy ${ref}?`,
-			lines: [`Runs the image of the newest upload that built. Nothing is pulled. To deploy new code, run serverdock up again in the app's folder.`, strategyConsequence(svc.strategy)],
+			lines: [`Runs the image of the newest upload that built. Nothing is pulled. To deploy new code, run serverdock up again in the app's folder.`, strategyConsequence(svc.effective_strategy ?? svc.strategy)],
 			confirm: 'Deploy'
 		});
 		if (!ok || ctx.ref !== ref) return;
@@ -339,7 +339,7 @@
 	<div class="head">
 		<div>
 			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} instances={svc.instances} />{/if}</PageHeading>
-			{#if svc}<p class="sub">{svc.git ? 'Git build' : builtHere(svc.image_ref) ? 'Built from an upload' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
+			{#if svc}<p class="sub">{svc.git ? 'Git build' : builtHere(svc.image_ref) ? 'Built from an upload' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.effective_strategy ?? svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
 		</div>
 		<div class="actions">
 			<button type="button" onclick={() => {

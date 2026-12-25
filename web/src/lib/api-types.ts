@@ -1407,7 +1407,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Check whether a database can be upgraded to the next major version ServerDock offers: it signs in to the live database with the stored password and lists what would not come along, and looks at the backup target and the free disk space. Changes nothing. */
+        /** Check whether a database can be upgraded to the next major version ServerDock offers: it signs in to the live database with the stored password and lists what would not come along, and looks at the backup target and the free disk space. Changes nothing in the database; an SFTP folder that was never used is set up with a small marker file. */
         post: operations["databases.upgrade_check"];
         delete?: never;
         options?: never;
@@ -13197,7 +13197,7 @@ export interface components {
             versions: {
                 deploys: number[];
                 image_id: string;
-                /** @description removed, gone (it was already missing), removed_unrecorded (removed, but the record could not be written: its rollback may show Ready until the next cleanup) or refused (Docker kept it: a container uses it, or it has more than one tag) */
+                /** @description removed, gone (it was already missing), removed_unrecorded (removed, but the record could not be written: its rollback may show Ready until the next cleanup) or refused (Docker kept it: a container uses it, or it also has a name ServerDock did not give it) */
                 outcome: string;
                 size?: number | null;
             }[];

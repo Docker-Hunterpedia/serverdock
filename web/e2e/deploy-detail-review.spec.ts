@@ -53,6 +53,23 @@ test.describe('app safety of cancelled and superseded deploys is the server\'s v
 		await expect(line).not.toContainText('not changed');
 	});
 
+	test('a failed first deploy says nothing was taken down, on the page and aloud', async ({ page, server, admin }) => {
+		seed(server);
+		await record(page);
+		await freeze(page);
+		const failed = deployGetFixture({ deploy: { status: 'failed', stage: 'start', reason_code: 'network', reason: 'no free address range', app_safe: 'unknown', finished_at: '2026-11-20T14:02:00.000Z' } });
+		const { calls } = await mockDeployGet(page, (n) => (n === 0 ? deployStates.pulling() : failed));
+		await mockDeployLog(page, { message: 'No log' });
+		await signIn(page, server, admin);
+		await page.goto(url(server.baseURL));
+		await expect(page.getByTestId('deploy-status')).toContainText('Running');
+		await pollOnce(page, calls);
+		await expect(page.getByTestId('app-safety')).toHaveText('○ nothing was taken down: no version of this app was live before this deploy.');
+		await expect(page.getByTestId('deploy-result')).toHaveText(/^\S*\s*Failed$/);
+		await expect.poll(async () => (await said(page)).alert.join(' | ')).toContain('nothing was taken down');
+		expect((await said(page)).alert.join(' | ')).not.toContain('previous version');
+	});
+
 	test('a deploy that was running when it was superseded says "Stopped and replaced", and one replaced in the queue says so', async ({ page, server, admin }) => {
 		seed(server);
 		await mockAction(page, 'deploys.get', deployStates.supersededStarted());

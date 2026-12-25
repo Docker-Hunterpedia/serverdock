@@ -333,7 +333,7 @@
 			check: {
 				label: 'Also delete their volumes and data',
 				hint: 'Unchecked: the volumes stay on the server with their data, those removed from a service earlier too.',
-				warning: 'The data in the volumes of these services is deleted and cannot be recovered. ServerDock does not back up volumes yet. Volumes removed from a service earlier are deleted too; they are not listed here.',
+				warning: 'The data in the volumes of these services is deleted and cannot be recovered. Volumes removed from a service earlier are deleted too; they are not listed here.',
 				confirmChecked: `Delete ${name} and its volumes`,
 				titleChecked: `Delete the ${env.environment} environment and its data?`
 			},

@@ -503,14 +503,16 @@ func (d *svcDeps) commandGate(ctx context.Context, q queryer, c actions.Call, se
 	return d.bindGate(ctx, q, c, service)
 }
 
-func (d *svcDeps) bindPerson(c actions.Call) error {
+func (d *svcDeps) bindPerson(c actions.Call) error { return bindPersonAt(c, d.Now()) }
+
+func bindPersonAt(c actions.Call, now time.Time) error {
 	if c.Actor.Role() == actions.RoleMember {
 		return &actions.DeniedError{Reason: MemberBindMessage}
 	}
 	if c.Actor.Kind() != actions.KindUser || !c.Actor.Admin() {
 		return &actions.DeniedError{Reason: BindGateMessage}
 	}
-	if !c.Actor.MFAFreshUntil().After(d.Now()) {
+	if !c.Actor.MFAFreshUntil().After(now) {
 		return &actions.DeniedError{Reason: "fresh two-factor confirmation required: " + BindGateMessage, Code: "mfa_required"}
 	}
 	return nil

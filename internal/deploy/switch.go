@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -127,7 +128,7 @@ func (rn *run) enterSwitch(ctx context.Context) *failure {
 	wctx, cancel := context.WithTimeout(ctx, recordBound)
 	defer cancel()
 	var flagged bool
-	var reason string
+	var reason, noPort string
 	err := rn.r.cfg.DB.WriteTx(wctx, func(tx *sql.Tx) error {
 		var cancelled int
 		var why sql.NullString
@@ -137,6 +138,15 @@ func (rn *run) enterSwitch(ctx context.Context) *failure {
 		if cancelled != 0 {
 			flagged, reason = true, why.String
 			return nil
+		}
+		// A domain or a public port may have been added while the new version was checked.
+		if err := portNeeded(wctx, tx, rn.svc.id, rn.snap); err != nil {
+			var ue *actions.UserError
+			if errors.As(err, &ue) {
+				noPort = ue.Msg
+				return nil
+			}
+			return err
 		}
 		if _, err := tx.ExecContext(wctx, `UPDATE deploys SET stage = ? WHERE id = ?`, StageSwitch, rn.deploy); err != nil {
 			return err
@@ -149,6 +159,9 @@ func (rn *run) enterSwitch(ctx context.Context) *failure {
 	}
 	if flagged {
 		return rn.refusedSwitch(rn.cancelFailureFor(reason))
+	}
+	if noPort != "" {
+		return rn.refusedSwitch(&failure{code: CodePolicy, msg: noPort})
 	}
 	rn.stage = StageSwitch
 	return nil

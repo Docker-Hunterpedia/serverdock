@@ -5,6 +5,8 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ## Unreleased
 
 ### Security
+- **An app that uses folders of the server (bind mounts): variables that can run code ask who is there.** Adding or changing `PATH`, `LD_PRELOAD`, `NODE_OPTIONS` and the like, or a variable a command uses as `$(NAME)`, needs a signed-in administrator with a fresh two-factor code, also when a rollback would bring another value. Until now an admin API token could do it, and so choose what runs beside the folder.
+- **The port behind a domain needs an administrator to change.** An API token with write scope could change the container port of an app that had a domain and no public port, and so point that domain at another port of the app, for example an internal admin page. It is now refused, as it already was for a public port.
 - **A build can no longer reach into another app's image through the image it hands over.** A build that broke out into the builder could name a layer, or claim the contents of a layer, without carrying it, and Docker filled it in from the images already on the server. Every part of the image is now checked against what the archive itself holds. A load that Docker could not unpack is also reported as a failed build; it was reported as a success. A base image with a layer compressed with a zstd window over 8 MiB (`zstd --long` or `--ultra`) is now refused. So are a layer that is not a plain, gzip or zstd one, an image for another processor than the server's (`FROM --platform`), and one that unpacks to more than the disk has room for.
 - **A refused webhook delivery can be sent again only 20 times an hour.** A signed push from GitLab, Gitea or Bitbucket whose build was refused could be sent again without end, and every try added to the audit log. After 20 in an hour for one hook, sending the same push again is answered "already received" for up to 72 hours; a build by hand still works. Refused deliveries take nothing from the limit of new pushes.
 - **Each app's build has its own cache mounts.** All apps are built by one builder, and `RUN --mount=type=cache` folders were shared between them, so one app's build could put files into another's. The first build of an app after the update starts with empty cache mounts and takes as long as it did without them; the other cached steps are still used.
@@ -13,6 +15,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **More kinds of secrets are removed from build logs, MCP answers, the support bundle and change requests:** cookie headers, passwords given on a command line, `pass`, `pwd` and similar names, the bodies of private keys, JSON Web Tokens, and the usual keys of AWS, GitHub, GitLab, Slack, Stripe, OpenAI, Anthropic, Google, npm, PyPI, Docker Hub, Hugging Face and SendGrid. It stays a safety net: a secret in an unusual form can still show.
 
 ### Fixed
+- **Deleting a version of one app** could remove the image another app had just been sent with `serverdock up` but never run, so that its Deploy found nothing. Such a version is now kept, and the reason names the other app.
+- **An old app image that two builds named** (two builds with the same content give one image with two names) was reported as in use at every cleanup and never removed. Its build names are now removed one after the other, never forced, when no container uses the image and it has no other name. A server with an older agent keeps the old behaviour until the agent is updated.
+- **An SFTP backup target whose folder could not be set up** (a full disk, a request that was cut off) left an empty marker file behind and failed from then on. The file is now removed or written at the next try.
 - **HTTPS of an app on a connected server** stopped after several restarts of ServerDock (each of them also waited a minute for that server), and "Try again now" said it had worked when it had not. Both are repaired; names paused this way are resumed by the upgrade.
 - **A build that is cancelled, times out or loses its stream now stops.** It could go on running in the builder, with its Git token and build secrets, until the builder was next restarted.
 - When the connection is lost during a change, the panel now says that the change may have gone through.
@@ -58,7 +63,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Applying a changed Compose file again** first compares it with the app, setting by setting, and asks when both changed. [Guide](docs/guides/first-deploy.md#applying-a-file-again).
 - **More Compose files work:** pasted `env_file`s, project folders as new volumes, commands written as one string, and more. What a file may hold is tested in CI and listed on [the support page](docs/compose-support.md).
 - **`serverdock up`** sends a folder from your computer, builds it on the server and deploys it. A new kind of token may only upload to one app; what it sends runs as that app. [Guide](docs/guides/cli.md#send-a-folder-from-your-computer-serverdock-up).
-- **App templates:** Actual, listmonk, Umami, Uptime Kuma, Vaultwarden and WordPress, with pinned images. Gitea and ntfy are prepared and not included yet. ServerDock helps you to make the first account before anyone else can. [Guide](docs/guides/templates.md).
+- **App templates:** Actual, Gitea, listmonk, ntfy, Umami, Uptime Kuma, Vaultwarden and WordPress, with pinned images. ServerDock helps you to make the first account before anyone else can. [Guide](docs/guides/templates.md).
 
 ### Cloudflare DNS, wildcards and tunnel (plan 0041)
 Not yet tried against a real Cloudflare account.
@@ -87,6 +92,7 @@ Not yet tried against a real Cloudflare account.
 - **Containers of apps no longer have the right to send raw network packets (`NET_RAW`).** It takes effect at each app's next deploy. `ping` then stops working in some images, for example Ubuntu's.
 - **Databases:** variables of the image that can open a database or replace its password (such as `POSTGRES_HOST_AUTH_METHOD=trust` or a `*_FILE` variable) are refused, and the command of a database cannot be changed. A database that has one keeps running; its next deploy says which to remove. [Managed databases](docs/guides/databases.md) has the list.
 - **API tokens with write scope can no longer build a service that uses a folder of the server (bind mount).** A signed-in administrator or the service's webhook still can.
+- **API tokens can no longer set a variable that can run code on an app with a bind mount,** or roll such an app back to a version with another value of one. A CI job that did this is refused now: a person has to do it in the panel.
 - **A write token, like a member, cannot roll back to another container port when the service has a domain.** Until now only a public port counted. It can now promote a build between environments of one project.
 - **`serverdock admin reset` removes everyone,** members included, and names them before it asks.
 - **Sign-in slows down each unknown user name on its own,** as it does a real one.
@@ -124,7 +130,7 @@ Not yet tried against a real Cloudflare account.
 ### Install
 - **An install that was interrupted after its host-units step finishes** when `install.sh` runs again.
 
-**Breaking changes.** See Upgrade notes above: bind-mount builds and one rollback rule for write tokens, and the Cloudflare visitor headers.
+**Breaking changes.** See Upgrade notes above: bind-mount builds and one rollback rule for write tokens, variables that can run code on apps with a bind mount, and the Cloudflare visitor headers.
 
 ## v0.1.1 — 2026-12-22
 

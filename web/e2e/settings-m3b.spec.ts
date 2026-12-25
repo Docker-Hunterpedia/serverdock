@@ -122,7 +122,7 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await signIn(page, server, admin);
 		await openSettings(page, server);
 		await expect(page.getByTestId('storage-empty')).toContainText('No mounts');
-		await expect(page.getByTestId('storage-notices')).toContainText('ServerDock does not back up volumes yet');
+		await expect(page.getByTestId('storage-notices')).toContainText('A volume is copied only when you back it up, by hand or on a schedule, under Volume backups on this page');
 		await expectNoAxeViolations(page, 'settings, storage empty');
 		// Enter in an Add field adds the volume only: nothing is saved and no code is asked for.
 		const reqs = countApiRequests(page);
@@ -155,6 +155,7 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await step.getByRole('button', { name: 'Confirm' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Saved. The new mounts apply at the next deploy.' })).toContainText('Because data is writable, the next deploy runs stop-first: the app is briefly down.');
 		await expect(r).toContainText('◆ Saved, applies at next deploy');
+		await expect(page.getByTestId('storage-forces')).toHaveText('◆ data is writable, so deploys run stop-first.');
 		await expect(page.getByRole('button', { name: 'Deploy now' })).toBeVisible();
 		await expect(page.getByTestId('storage-unsaved')).toHaveCount(0);
 		// Strategy: blue-green is aria-disabled with its reason; a click or an arrow key that checks it is undone.
@@ -268,7 +269,7 @@ test.describe('Delete service with volumes', () => {
 		await expect(d.getByRole('button', { name: 'Delete shop/api, keep volumes' })).toBeVisible();
 		await expectNoAxeViolations(page, 'delete dialog with volumes');
 		await box.check();
-		await expect(box).toHaveAccessibleDescription(/The data in this volume is deleted and cannot be recovered\. ServerDock does not back up volumes yet\./);
+		await expect(box).toHaveAccessibleDescription(/The data in this volume is deleted and cannot be recovered\./);
 		await expect(dialog(page, 'Delete shop/api and its data?')).toBeVisible();
 		await expect(page.getByRole('dialog').getByRole('button', { name: 'Delete shop/api and its volumes' })).toBeVisible();
 		await expectNoAxeViolations(page, 'delete dialog, also delete checked');
