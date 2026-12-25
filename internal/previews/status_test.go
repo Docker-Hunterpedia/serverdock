@@ -136,14 +136,14 @@ func TestStatusOfEachState(t *testing.T) {
 	s.exec(`UPDATE previews SET fork = 1, approved_sha = ?, approved_by = 1, approved_at = 'x', head_sha = ?, status_sent = NULL`, shaA, shaB)
 	for state, want := range map[string]string{
 		"waiting":  "pending b Waiting for approval in ServerDock",
-		"limit":    "failure b The limit of 3 open previews is reached",
+		"limit":    "failure b The server holds the most previews it can",
 		"creating": "pending a The preview is being made",
-		"failed":   "failure a web: the build failed",
+		"failed":   "failure a The preview could not be made: see ServerDock",
 		"removing": "",
 	} {
 		reason := ""
 		if state == "failed" {
-			reason = "web: the build failed"
+			reason = "previews cannot run on edge: it shares panel.corp.example"
 		}
 		s.exec(`UPDATE previews SET state = ?, reason = NULLIF(?, '')`, state, reason)
 		s.p.report(context.Background(), 1)
@@ -151,5 +151,24 @@ func TestStatusOfEachState(t *testing.T) {
 		if want == "" && len(got) != 0 || want != "" && (len(got) != 1 || got[0] != want) {
 			t.Errorf("%s: %q, want %q", state, got, want)
 		}
+	}
+}
+
+// A step that failed is named; a reason with another address or a server's name never
+// leaves (security S1).
+func TestStatusSaysOnlyFixedTexts(t *testing.T) {
+	s, box := statusRig(t, m{"max_open": 1})
+	s.open()
+	s.told(box)
+	s.end("deploy", failed)
+	s.settle()
+	if got := s.told(box); fmt.Sprint(got) != "[failure a db: the deploy failed]" {
+		t.Fatal(got)
+	}
+	s.exec(`UPDATE preview_settings SET enabled = 0`)
+	s.exec(`UPDATE previews SET state = 'creating', applied_sha = NULL, applied_at = NULL, status_sent = NULL`)
+	s.settle()
+	if got := s.told(box); fmt.Sprint(got) != "[failure a The preview could not be made: see ServerDock]" || s.text(`SELECT ifnull(reason_code, '-') FROM previews`) != "-" {
+		t.Fatal(got)
 	}
 }

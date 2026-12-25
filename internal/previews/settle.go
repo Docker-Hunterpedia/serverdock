@@ -216,8 +216,19 @@ func (s *settling) load() (bool, error) {
 // set writes the row's state and the sentence that goes with it, only when they change.
 // updated_at does not move: it says since when a failed delete counts.
 func (s *settling) set(state, reason string) error {
+	return s.setCode(state, reason, "")
+}
+
+// codeStepFailed marks a reason that names only a service and the step of it that failed:
+// the one reason that may leave this server, in a commit status (status.go).
+const codeStepFailed = "step_failed"
+
+// setCode is set with the reason's code. A removal's code says why it was asked for, and
+// stays.
+func (s *settling) setCode(state, reason, code string) error {
 	reason = agent.CleanText(reason, 500)
-	_, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET state = ?1, reason = NULLIF(?2, '') WHERE id = ?3 AND (state <> ?1 OR ifnull(reason, '') <> ?2)`, state, reason, s.id)
+	_, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET state = ?1, reason = NULLIF(?2, ''), reason_code = CASE WHEN ?1 = 'removing' THEN reason_code ELSE NULLIF(?4, '') END
+		WHERE id = ?3 AND (state <> ?1 OR ifnull(reason, '') <> ?2 OR (?1 <> 'removing' AND ifnull(reason_code, '') <> ?4))`, state, reason, s.id, code)
 	s.state, s.reason = state, reason
 	return err
 }
@@ -708,11 +719,11 @@ func (s *settling) deploy(want string) error {
 	if err != nil {
 		return err
 	}
-	var failed string
+	var failed, code string
 	waiting := false
-	fail := func(text string) {
+	fail := func(text, textCode string) {
 		if failed == "" {
-			failed = text
+			failed, code = text, textCode
 		}
 	}
 	databasesLive := true
@@ -757,7 +768,7 @@ func (s *settling) deploy(want string) error {
 		}
 		switch last {
 		case stepFailed, stepCut:
-			fail(x.name + ": the " + step + " failed")
+			fail(x.name+": the "+step+" failed", codeStepFailed)
 			continue
 		}
 		reason, err := s.attempt(func() error { return s.queue(x, want) })
@@ -765,14 +776,14 @@ func (s *settling) deploy(want string) error {
 			return err
 		}
 		if reason != "" {
-			fail(x.name + ": " + reason)
+			fail(x.name+": "+reason, "")
 			continue
 		}
 		waiting = true
 	}
 	switch {
 	case failed != "":
-		return s.set("failed", failed)
+		return s.setCode("failed", failed, code)
 	case waiting:
 		return s.show("creating", "")
 	}

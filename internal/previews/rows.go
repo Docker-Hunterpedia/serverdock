@@ -38,7 +38,7 @@ type PreviewOut struct {
 	Project string `json:"project" doc:"the project that is copied"`
 	Number  int    `json:"number" doc:"the pull or merge request"`
 	State   string `json:"state" doc:"waiting, limit, creating, active, failed, removing or closed"`
-	// ReasonCode says how a removing or closed preview ended.
+	// ReasonCode says how a removing or closed preview ended, or step_failed.
 	ReasonCode string `json:"reason_code,omitempty"`
 	Reason     string `json:"reason,omitempty"`
 	// StatusError: why the provider does not know where the preview stands.
