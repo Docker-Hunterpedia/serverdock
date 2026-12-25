@@ -242,6 +242,11 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 			},
 		}
 	}
+	if p := e.Preview; p != nil && p.BeforeBuild != nil {
+		if err := p.BeforeBuild(ctx, b.service, &req); err != nil {
+			return fail(build.CodeBuild, err.Error())
+		}
+	}
 	log = build.NewLogBuffer(req.Secrets())
 	e.live.Store(b.id, log)
 	defer e.live.Delete(b.id)

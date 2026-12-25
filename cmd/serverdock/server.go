@@ -766,6 +766,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	gate := &writeGate{}
 	// Builds (plan 0007): the builder, the GitHub App and the webhook verifier.
 	builds := newBuildWiring(st, box, docker, installID, log)
+	// Previews (plan 0045): one set of hooks for the runner and the builds, filled by 45-B.
+	previewHooks := &deploy.PreviewHooks{Build: builds.engine.PreviewBuild}
+	builds.engine.Preview = previewHooks
 	var backupRunner *backup.Runner // set below, before the scheduler runs (plan 0008)
 	tr := newTracks()               // plan 0042; wired below, before the scheduler runs
 	// The S3 dialer of the backups (plan 0008): the outbound-URL rule on every dial.
@@ -810,6 +813,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	},
 		OnDone: func(j jobs.Job) {
 			builds.engine.DeployDone(j) // a build's final commit status (non-blocking)
+			if previewHooks.JobDone != nil {
+				previewHooks.JobDone(j)
+			}
 			svc := deploy.ServiceOfJob(j)
 			if runner == nil {
 				rec.ResyncService(svc)
@@ -996,6 +1002,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	builds.engine.RegisterUploads(reg, ups)
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved})
+	deploy.RegisterPreviewGuard(reg, st) // plan 0045: previews and the servers of forks
 	// Templates and adoption (plan 0044): their actions.
 	templateDeployed := templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS,
 		Password: opsClient.AppPassword})
@@ -1134,9 +1141,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: func(service int64, number int, status, stage, code string, final bool) {
 			alertEngine.DeployFinished(service, number, status, stage, code, final)
 			templateDeployed(service, status)
+			if previewHooks.Deployed != nil {
+				previewHooks.Deployed(service, status)
+			}
 		},
 		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold, Hooks: tr.Hooks,
-		Preview: deploy.PreviewHooks{Build: builds.engine.PreviewBuild}})
+		Preview: previewHooks})
 	cronJobs.SetRunner(runner)
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs, Box: box})

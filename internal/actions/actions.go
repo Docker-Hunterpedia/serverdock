@@ -123,7 +123,11 @@ type Def[In Validator, Out any] struct {
 	JobOnly bool
 	// WebhookAllowed lets a webhook actor run a mutate action on its bound target.
 	WebhookAllowed bool
-	Target         func(In) string
+	// WebhookOnly actions are for a webhook actor bound to the target and nobody else
+	// (plan 0045). They are no HTTP action: REST answers 404 and OpenAPI omits them.
+	// Register panics unless WebhookAllowed is set too.
+	WebhookOnly bool
+	Target      func(In) string
 	// AuditTarget, if set, is what the audit rows name instead of Target, where Target is only
 	// what the person types to confirm.
 	AuditTarget func(In) string
@@ -212,6 +216,7 @@ type action struct {
 	removesAccess bool
 	system        string
 	webhookOK     bool
+	webhookOnly   bool
 	inType        reflect.Type
 	outType       reflect.Type
 	auditActor    func(Actor) map[string]any
@@ -325,7 +330,7 @@ func eraseDef(v reflect.Value, inType, outType reflect.Type) *erased {
 		name: f("Name").String(), summary: f("Summary").String(), risk: Risk(f("Risk").Int()), scope: Scope(f("Scope").Int()),
 		sensitive: f("Sensitive").Bool(), auditRead: f("AuditRead").Bool(), sessionOnly: f("SessionOnly").Bool(),
 		system: f("System").String(), removesAccess: f("RemovesAccess").Bool(), consoleOnly: f("ConsoleOnly").Bool(),
-		jobOnly: f("JobOnly").Bool(), webhookOK: f("WebhookAllowed").Bool(), inType: inType, outType: outType,
+		jobOnly: f("JobOnly").Bool(), webhookOK: f("WebhookAllowed").Bool(), webhookOnly: f("WebhookOnly").Bool(), inType: inType, outType: outType,
 	}
 	e.auditActor, _ = f("AuditActor").Interface().(func(Actor) map[string]any)
 	e.decode = func(raw []byte) (Validator, error) {
@@ -377,6 +382,7 @@ type erased struct {
 	consoleOnly   bool
 	jobOnly       bool
 	webhookOK     bool
+	webhookOnly   bool
 	auditActor    func(Actor) map[string]any
 	inType        reflect.Type
 	outType       reflect.Type
@@ -410,6 +416,8 @@ func register(r *Registry, d *erased) {
 		mustf("a JobOnly action cannot have a System reason (a job runs as the actor that queued it, never as the system)")
 	case d.jobOnly && d.consoleOnly:
 		mustf("JobOnly and ConsoleOnly exclude each other")
+	case d.webhookOnly && (!d.webhookOK || d.consoleOnly || d.jobOnly || d.system != ""):
+		mustf("WebhookOnly needs WebhookAllowed and excludes ConsoleOnly, JobOnly and a System reason")
 	}
 	if want, ok := pinnedReads[d.name]; ok && (d.risk != RiskRead || d.scope != want || d.sensitive) {
 		mustf("its risk and scope are pinned (pinned.go)")
@@ -447,7 +455,7 @@ func register(r *Registry, d *erased) {
 	}
 
 	a := &action{name: d.name, summary: d.summary, risk: d.risk, scope: d.scope, sensitive: d.sensitive, auditRead: d.auditRead,
-		sessionOnly: d.sessionOnly, consoleOnly: d.consoleOnly, jobOnly: d.jobOnly, removesAccess: d.removesAccess, system: d.system, webhookOK: d.webhookOK, inType: inType, outType: d.outType, auditActor: d.auditActor}
+		sessionOnly: d.sessionOnly, consoleOnly: d.consoleOnly, jobOnly: d.jobOnly, removesAccess: d.removesAccess, system: d.system, webhookOK: d.webhookOK, webhookOnly: d.webhookOnly, inType: inType, outType: d.outType, auditActor: d.auditActor}
 	a.prepare = func(raw []byte) (*prepared, error) {
 		in, err := d.decode(raw)
 		if err != nil {
@@ -627,6 +635,7 @@ type Info struct {
 	RemovesAccess bool
 	System        string
 	WebhookOK     bool
+	WebhookOnly   bool
 	InputType     reflect.Type
 	OutputType    reflect.Type
 }
@@ -638,7 +647,7 @@ func (r *Registry) List() []Info {
 	out := make([]Info, 0, len(r.actions))
 	for _, a := range r.actions {
 		out = append(out, Info{Name: a.name, Summary: a.summary, Risk: a.risk, Scope: a.scope, Sensitive: a.sensitive, AuditRead: a.auditRead,
-			SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, InputType: a.inType, OutputType: a.outType})
+			SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, WebhookOnly: a.webhookOnly, InputType: a.inType, OutputType: a.outType})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -651,7 +660,7 @@ func (r *Registry) Lookup(name string) (Info, bool) {
 		return Info{}, false
 	}
 	return Info{Name: a.name, Summary: a.summary, Risk: a.risk, Scope: a.scope, Sensitive: a.sensitive, AuditRead: a.auditRead,
-		SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, InputType: a.inType, OutputType: a.outType}, true
+		SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, WebhookOnly: a.webhookOnly, InputType: a.inType, OutputType: a.outType}, true
 }
 
 func (r *Registry) lookup(name string) (*action, error) {

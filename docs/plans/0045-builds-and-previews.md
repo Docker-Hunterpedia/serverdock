@@ -229,6 +229,12 @@ Compared on 2026-12-25 with 0039 to 0043, 0044's shared part, A and B, and the o
 
 **Open point, for the coordinator.** A project made from a template whose first account is nobody's (0044-E) is held shut by a guard on *actions*. `settle` makes a preview's domains itself, so a preview of such a project could be claimed by the first visitor. This needs a rule before 45-B: refuse the preview by name, or require a login for it.
 
+**Built in step S3, where it differs from the text below.**
+- `docker_id` is asked for and announced with a new capability `docker_id/1`: an agent without it refuses the argument, and a hub without it refuses the field.
+- `build_run`, `image_in` and `built_images_remove` are in the protocol with their request types and no handler; `build/1` and `image/1` are defined and not announced (45-C).
+- The refusals are a guard of their own (`deploy/previewguard.go`) over every changing action that names a service or a project; a test fails for one without a decision. Allowed on a preview's services: delete, restart, environment variables, files, commands, cron, logins (but the last one with a database copy), redirects, resources and the like.
+- The registry credential is withheld where the deploy asks for it (`rundeploy.go`), not in `registries.go`.
+
 ## 45-A. Settings and events
 
 ### Turning previews on

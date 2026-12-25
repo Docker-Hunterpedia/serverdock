@@ -984,6 +984,12 @@ func (rn *run) pullAuth(ctx context.Context, ref string) (auth string, allowPriv
 		return "", false, nil
 	}
 	auth, allowPrivate, err := rn.r.cfg.Registries.ForPull(ctx, ref)
+	if p := rn.r.cfg.Preview; err == nil && p != nil && p.NoCredential != nil {
+		var none bool
+		if none, err = p.NoCredential(ctx, rn.svc.id, ref); none {
+			auth, allowPrivate = "", false
+		}
+	}
 	if err == nil {
 		return auth, allowPrivate, nil
 	}

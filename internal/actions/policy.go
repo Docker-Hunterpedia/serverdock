@@ -178,7 +178,8 @@ var uploadActions = map[string]bool{"builds.upload_info": true, "builds.upload_b
 // SessionOnly actions refuse every actor except a user. ConsoleOnly actions
 // refuse every actor except the system (the console recovery command). JobOnly
 // actions refuse every call except SystemInvoker.InvokeAs for a non-system actor
-// (then the table above applies to that actor).
+// (then the table above applies to that actor). WebhookOnly actions refuse every actor
+// except a webhook.
 //
 // The role (plan 0039) is checked before the table: a user, token or MCP actor without
 // one is refused everything, and a member may run only what member.go lists.
@@ -188,6 +189,9 @@ func (r *Registry) authorize(a Actor, executor string, act *action, target strin
 	}
 	if act.consoleOnly && a.kind != KindSystem {
 		return denied("%s can only be run from the console", act.name)
+	}
+	if act.webhookOnly && a.kind != KindWebhook {
+		return denied("%s can only be run by its webhook", act.name)
 	}
 	if act.jobOnly && (executor != "system" || a.kind == KindSystem) {
 		// Only the job runner (SystemInvoker.InvokeAs, for the queuing actor) may run it.

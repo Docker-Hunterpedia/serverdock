@@ -75,6 +75,11 @@ func TestEveryLocalOpHasAHandlerAndNoRemoteOpDoes(t *testing.T) {
 			if has {
 				t.Errorf("%s has a handler before its track", sp.Name)
 			}
+		case sp.Name == agent.OpBuildRun || sp.Name == agent.OpImageIn || sp.Name == agent.OpBuiltImagesRemove:
+			// In the protocol for plan 0045; track 45-C serves them.
+			if has {
+				t.Errorf("%s has a handler before its track", sp.Name)
+			}
 		case slices.Contains([]string{agent.OpSitePut, agent.OpSiteRemove, agent.OpSiteList}, sp.Name):
 			// Served by internal/siteops, which only the server links (plan 0043).
 			if has {

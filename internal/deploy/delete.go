@@ -426,6 +426,12 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		return fail("the deploy logs could not be removed: " + agent.CleanText(err.Error(), 160))
 	}
 
+	if h := r.cfg.Preview; exists && h != nil && h.BeforeRemove != nil {
+		if err := h.BeforeRemove(ctx, p.Service); err != nil {
+			return fail("the service's built images could not be removed: " + agent.CleanText(err.Error(), 160))
+		}
+	}
+
 	// 3. The rows, as the mutate of ApplyRoutes: the route entry goes with them. Not a
 	// retry of other services' failed ports (a failed port is not this delete's).
 	if exists {
@@ -559,6 +565,11 @@ func (r *Runner) removeFirst(ctx context.Context, held, service int64) error {
 	}
 	if err := removeLogs(r.cfg.LogRoot, service); err != nil {
 		return errors.New("its deploy logs could not be removed")
+	}
+	if h := r.cfg.Preview; h != nil && h.BeforeRemove != nil {
+		if err := h.BeforeRemove(ctx, service); err != nil {
+			return errors.New("its built images could not be removed")
+		}
 	}
 	dctx, dcancel := step(SwitchBound + ApplyBound)
 	defer dcancel()

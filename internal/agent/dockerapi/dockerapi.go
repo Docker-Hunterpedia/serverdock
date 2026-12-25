@@ -333,6 +333,7 @@ type versionFacts struct{ Version, APIVersion string }
 
 // infoFacts is what /info gives that ServerDock keeps.
 type infoFacts struct {
+	ID                string
 	MemTotal          int64
 	NCPU              int
 	Containers        int // all containers, running or not
@@ -561,6 +562,8 @@ type HostFacts struct {
 	MemTotal         int64 // bytes
 	NCPU             int
 	DockerRootDir    string
+	// ID is Docker's own id of this daemon ("" when it reports none).
+	ID string
 }
 
 // Facts reads /version and /info. Info and DataRoot are each one half of it.
@@ -578,7 +581,7 @@ func (c *Client) Facts(ctx context.Context) (HostFacts, error) {
 	if i.MemTotal <= 0 || i.NCPU <= 0 {
 		return HostFacts{}, errors.New("dockerapi: info: the daemon reported no memory or no CPUs")
 	}
-	return HostFacts{Version: v.Version, DaemonAPIVersion: v.APIVersion, MemTotal: i.MemTotal, NCPU: i.NCPU, DockerRootDir: i.DockerRootDir, FirewallBackend: agent.CleanText(i.FirewallBackend.Driver, 32)}, nil
+	return HostFacts{Version: v.Version, DaemonAPIVersion: v.APIVersion, MemTotal: i.MemTotal, NCPU: i.NCPU, DockerRootDir: i.DockerRootDir, FirewallBackend: agent.CleanText(i.FirewallBackend.Driver, 32), ID: agent.CleanText(i.ID, 64)}, nil
 }
 
 // ParseEngineVersion reads the major and minor number from the start of an

@@ -8,15 +8,30 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
 // The system's runs of preview work (plan 0045): jobs.run_preview_step and
 // previews.remove_closed. Each asks jobs.CheckPreviewStep again before anything is done.
 
-// PreviewHooks are the preview steps that live outside the runner.
+// PreviewHooks are what previews add to the code that runs jobs; track 45-B fills them.
+// A nil function does nothing, except the three job runs, which then fail: a job is never
+// reported done that nothing ran.
 type PreviewHooks struct {
+	// The runs of a preview's build, Compose read and data copy.
 	Build, Read, Seed func(ctx context.Context, c actions.Call, j jobs.Job) error
+	// BeforeBuild is asked before any build runs. It refuses one that may not run, and sets
+	// which cache and secrets the request has.
+	BeforeBuild func(ctx context.Context, service int64, req *build.Request) error
+	// NoCredential says that this service pulls ref without the stored registry credential.
+	NoCredential func(ctx context.Context, service int64, ref string) (bool, error)
+	// Deployed is told how a deploy of any service ended.
+	Deployed func(service int64, status string)
+	// BeforeRemove runs before a service's rows are deleted; an error keeps them.
+	BeforeRemove func(ctx context.Context, service int64) error
+	// JobDone is told of every job that ran, however it ended.
+	JobDone func(j jobs.Job)
 }
 
 // PreviewRunReason is why the two actions may run unattended (docs/security-unattended.md,
@@ -107,17 +122,21 @@ func (r *Runner) runPreviewStep(ctx context.Context, c actions.Call, id int64) (
 	if err != nil {
 		return RunPreviewOut{}, err
 	}
+	var hooks PreviewHooks
+	if r.cfg.Preview != nil {
+		hooks = *r.cfg.Preview
+	}
 	var hook func(context.Context, actions.Call, jobs.Job) error
 	switch j.Kind {
 	case jobs.KindDeploy:
 		_, err := r.exec(ctx, c, id)
 		return RunPreviewOut{Kind: j.Kind}, err
 	case jobs.KindBuild:
-		hook = r.cfg.Preview.Build
+		hook = hooks.Build
 	case jobs.KindPreviewRead:
-		hook = r.cfg.Preview.Read
+		hook = hooks.Read
 	case jobs.KindPreviewSeed:
-		hook = r.cfg.Preview.Seed
+		hook = hooks.Seed
 	default:
 		return RunPreviewOut{}, errNotPreviewJob
 	}

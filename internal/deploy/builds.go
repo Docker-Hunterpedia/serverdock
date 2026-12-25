@@ -58,6 +58,8 @@ type CommitStatuses interface {
 
 // BuildEngine is the build feature's state: set it on ServiceDeps.Builds.
 type BuildEngine struct {
+	// Preview is asked before a build runs (plan 0045).
+	Preview *PreviewHooks
 	DB      *store.Store
 	Box     *secretbox.Box
 	Jobs    BuildQueue

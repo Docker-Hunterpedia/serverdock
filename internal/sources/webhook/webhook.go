@@ -218,7 +218,15 @@ type Resolver struct {
 	Box   *secretbox.Box
 	Cache Replay
 	Now   func() time.Time
+	// Pulls and ImageHook answer the hooks of plan 0045: pull requests of a project with
+	// previews (track 45-A) and a CI job's image (track 45-E). Nil: no such hook exists.
+	Pulls     Lookup
+	ImageHook Lookup
 }
+
+// Lookup verifies a delivery to an id that is no service's push webhook. found is false
+// for an id that is not one of its hooks; calls and err then say nothing.
+type Lookup func(ctx context.Context, publicID string, h http.Header, body []byte) (calls []Call, found bool, err error)
 
 // SecretAAD is the AAD of a webhook's sealed secret.
 func SecretAAD(publicID string) string { return "webhooks/" + publicID + "/secret" }
@@ -251,6 +259,15 @@ func (r *Resolver) Generic(ctx context.Context, publicID string, h http.Header, 
 			}
 		case !errors.Is(err, sql.ErrNoRows):
 			return nil, err
+		default:
+			for _, look := range []Lookup{r.Pulls, r.ImageHook} {
+				if look == nil {
+					continue
+				}
+				if calls, found, err := look(ctx, publicID, h, body); found {
+					return calls, err
+				}
+			}
 		}
 	}
 	if provider != ProviderGeneric {

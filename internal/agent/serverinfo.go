@@ -50,6 +50,12 @@ const (
 	// CapRun (plan 0044): a create request may carry the run options (entrypoint, user,
 	// working directory, init, shared memory, health check), and an inspect tells the health.
 	CapRun = "run/1"
+	// CapBuild (plan 0045) is the capability of build_run, CapImage that of image_in and
+	// built_images_remove. No agent lists them yet (track 45-C).
+	CapBuild = "build/1"
+	CapImage = "image/1"
+	// CapDockerID (plan 0045): the agent answers the field docker_id when a hub asks for it.
+	CapDockerID = "docker_id/1"
 	// MaxCaps and MaxCapLen bound the capability list. A hub refuses the whole answer of an
 	// agent that lists more, so the limit has to be raised a release before it is needed.
 	MaxCaps   = 32
@@ -88,12 +94,16 @@ type ServerInfoResult struct {
 	// IPv6 is sent only when asked for (ServerInfoArgs): a hub from before plan 0043
 	// refuses the whole answer for a field it does not know, and it never asks.
 	IPv6 *IPv6Status `json:"app_ipv6,omitempty"`
+	// DockerID is Docker's own id, sent only when asked for. Two agents that report the same
+	// one stand on one machine (plan 0045).
+	DockerID string `json:"docker_id,omitempty"`
 }
 
 // ServerInfoArgs is the server_info request: a hub asks for app_ipv6 once the agent has
-// listed CapIPv6.
+// listed CapIPv6, and for docker_id once it has listed CapDockerID.
 type ServerInfoArgs struct {
-	IPv6 bool `json:"app_ipv6,omitempty"`
+	IPv6     bool `json:"app_ipv6,omitempty"`
+	DockerID bool `json:"docker_id,omitempty"`
 }
 
 // IPv6Status says whether the app network has IPv6, and if not why.
@@ -184,6 +194,7 @@ func DecodeServerInfo(raw json.RawMessage) (ServerInfoResult, error) {
 	r.Agent = CleanText(r.Agent, MaxAgentVersion)
 	r.Docker.Engine = CleanText(r.Docker.Engine, 64)
 	r.Docker.API = CleanText(r.Docker.API, 16)
+	r.DockerID = CleanText(r.DockerID, 64)
 	r.OS = CleanText(r.OS, 16)
 	r.Arch = CleanText(r.Arch, 16)
 	r.Proxy.HTTP = CleanText(r.Proxy.HTTP, 64)

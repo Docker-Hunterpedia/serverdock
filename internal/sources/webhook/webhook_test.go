@@ -224,3 +224,38 @@ func TestResolverGeneric(t *testing.T) {
 		t.Fatal("last_used_at not set")
 	}
 }
+
+// An id that is no push webhook goes to the hooks of plan 0045, and is unauthorized as
+// before when none of them knows it.
+func TestResolverAsksTheOtherHooksForAnUnknownID(t *testing.T) {
+	st, err := store.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var asked []string
+	look := func(name string, found bool) Lookup {
+		return func(context.Context, string, http.Header, []byte) ([]Call, bool, error) {
+			asked = append(asked, name)
+			if !found {
+				return nil, false, nil
+			}
+			return []Call{{Action: name}}, true, nil
+		}
+	}
+	const id = "0123456789abcdef01234567"
+	box, _ := secretbox.New(bytes.Repeat([]byte{3}, 32))
+	r := &Resolver{DB: st, Box: box, Cache: DBReplay{DB: st}}
+	if _, err := r.Generic(context.Background(), id, http.Header{}, nil); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("no other hooks: %v", err)
+	}
+	r.Pulls, r.ImageHook = look("pulls", false), look("image", true)
+	calls, err := r.Generic(context.Background(), id, http.Header{}, nil)
+	if err != nil || len(calls) != 1 || calls[0].Action != "image" || strings.Join(asked, " ") != "pulls image" {
+		t.Fatalf("%+v %v %v", calls, err, asked)
+	}
+	r.ImageHook = look("image", false)
+	if _, err := r.Generic(context.Background(), id, http.Header{}, nil); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("nobody knows it: %v", err)
+	}
+}

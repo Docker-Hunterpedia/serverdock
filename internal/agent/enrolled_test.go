@@ -31,7 +31,10 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 		// Plan 0042 B7: volume copies and restores of apps on enrolled servers. Both move tar
 		// data and nothing else; the keys and the targets stay on the control plane, and the
 		// agent refuses any volume that is not ServerDock's own.
-		OpVolumeOut, OpVolumeIn} {
+		OpVolumeOut, OpVolumeIn,
+		// Plan 0045: a build on a builder server and an image sent to the server that runs it.
+		// The design of the last two goes to security before track 45-C serves them.
+		OpBuildRun, OpImageIn, OpBuiltImagesRemove} {
 		want[n] = true
 	}
 	got := map[string]bool{}
@@ -372,5 +375,21 @@ func TestEnrolledAgentRefusesLocalOnlyFrames(t *testing.T) {
 	got := roundTrip(t, ys, []byte(`{"v":1,"op":"container_list"}`+"\n"))
 	if !strings.Contains(got, `"ok":true`) || counts[OpContainerList].Load() != 1 {
 		t.Errorf("container_list was not served: %q (count %d)", got, counts[OpContainerList].Load())
+	}
+}
+
+// Every capability of plans 0039 to 0046 fits the hub's strict decoder at once.
+func TestServerInfoTakesEveryCapability(t *testing.T) {
+	caps := []string{CapDeploy, CapProxy, CapTasks, CapFiles, CapRules, CapUpgrade, CapEnvironments, CapDNS01, CapTunnel,
+		CapGuard, CapVolumeStream, CapInstances, CapNoRaw, CapIPv6, CapRun, CapIdentity, CapBuild, CapImage, CapDockerID, "server_ops/1", "site_certs/1", "logs/1"}
+	r := ServerInfoResult{Instance: "0123456789abcdef0123456789abcdef", Caps: caps, DockerID: "abc"}
+	r.Proxy.On = true
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeServerInfo(raw)
+	if err != nil || len(got.Caps) != len(caps) || got.DockerID != "abc" {
+		t.Fatalf("%v %v (%d bytes)", got.Caps, err, len(raw))
 	}
 }

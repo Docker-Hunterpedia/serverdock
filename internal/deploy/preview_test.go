@@ -145,7 +145,7 @@ func TestPreviewBuildQueuesAPreviewDeploy(t *testing.T) {
 	mustExec(t, g.st, `DELETE FROM jobs; DELETE FROM builds`)
 	makePreview(t, g.st, "p", "creating")
 	sched := g.e.Jobs.(*jobs.Scheduler)
-	r := NewRunner(RunnerConfig{DB: g.st, Jobs: jobs.NewStore(g.st, nil), Inv: g.inv, Refresh: &fakeRefresh{}, Locks: &ServiceLocks{}, Preview: PreviewHooks{Build: g.e.PreviewBuild}})
+	r := NewRunner(RunnerConfig{DB: g.st, Jobs: jobs.NewStore(g.st, nil), Inv: g.inv, Refresh: &fakeRefresh{}, Locks: &ServiceLocks{}, Preview: &PreviewHooks{Build: g.e.PreviewBuild}})
 	RegisterJobActions(g.reg, r)
 	var service int64
 	if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&service); err != nil {

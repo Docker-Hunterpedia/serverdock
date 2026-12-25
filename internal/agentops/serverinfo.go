@@ -63,6 +63,12 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 		r.Caps = append(r.Caps, agent.CapUpgrade)
 		r.LastUpgrade = h.Upgrade.Last()
 	}
+	if facts.ID != "" {
+		r.Caps = append(r.Caps, agent.CapDockerID)
+		if args.DockerID {
+			r.DockerID = facts.ID
+		}
+	}
 	if h.Identity != nil {
 		r.Caps = append(r.Caps, agent.CapIdentity)
 	}

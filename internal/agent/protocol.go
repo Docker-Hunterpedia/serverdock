@@ -92,17 +92,22 @@ const (
 	// Plan 0042, all local-only. volume_out and volume_in carry one volume's tar over the op's
 	// own stream in frames (internal/agentops); B7 makes these two EnrolledOK (capability
 	// volume_stream/1). The other seven are the server's own (internal/localops).
-	OpVolumeOut     = "volume_out"
-	OpVolumeIn      = "volume_in"
-	OpDBReady       = "db_ready"
-	OpDBSetPassword = "db_set_password"
-	OpDBScramSecret = "db_scram_secret"
-	OpConvertStart  = "convert_start"
-	OpConvertDump   = "convert_dump"
-	OpConvertLoad   = "convert_load"
-	OpConvertEnd    = "convert_end"
-	OpDBCheck       = "db_check"       // signs in to a live database (plan 0042)
-	OpVolumeVersion = "volume_version" // reads which database version a volume holds
+	OpVolumeOut = "volume_out"
+	OpVolumeIn  = "volume_in"
+	// Plan 0045: building on another server, and an image sent to one. No agent serves them
+	// yet (track 45-C).
+	OpBuildRun          = "build_run"
+	OpImageIn           = "image_in"
+	OpBuiltImagesRemove = "built_images_remove"
+	OpDBReady           = "db_ready"
+	OpDBSetPassword     = "db_set_password"
+	OpDBScramSecret     = "db_scram_secret"
+	OpConvertStart      = "convert_start"
+	OpConvertDump       = "convert_dump"
+	OpConvertLoad       = "convert_load"
+	OpConvertEnd        = "convert_end"
+	OpDBCheck           = "db_check"       // signs in to a live database (plan 0042)
+	OpVolumeVersion     = "volume_version" // reads which database version a volume holds
 	// Plan 0043, all local-only: static sites, public ports and the database CA.
 	OpSitePut    = "site_put"
 	OpSiteRemove = "site_remove"
@@ -285,6 +290,11 @@ var opSpecs = []OpSpec{
 	{Name: OpPortsApply, MaxResult: 64 << 10, Timeout: ProxyApplyTimeout},
 	{Name: OpPortsRead, MaxResult: 512 << 10, Timeout: shortOpTimeout},
 	{Name: OpDBCaRead, MaxResult: 16 << 10, Timeout: shortOpTimeout},
+	// Plan 0045. build_run streams the image's archive to the hub and image_in takes it; a
+	// build runs at most four hours and a load one hour of sending and one of unpacking.
+	{Name: OpBuildRun, EnrolledOK: true, Timeout: buildRunOpTimeout, Data: true},
+	{Name: OpImageIn, EnrolledOK: true, Timeout: imageInOpTimeout, Input: true},
+	{Name: OpBuiltImagesRemove, EnrolledOK: true, Timeout: helperOpTimeout},
 }
 
 const (
@@ -292,6 +302,8 @@ const (
 	// database over a slow link, with a margin. The job's own timeout is longer.
 	BackupOpTimeout      = 6 * time.Hour
 	restoreTestOpTimeout = 35 * time.Minute
+	buildRunOpTimeout    = 4 * time.Hour
+	imageInOpTimeout     = 2*time.Hour + 10*time.Minute
 	// volumeStreamOpTimeout is above the longest copy (6 h) with the app's stop and start.
 	volumeStreamOpTimeout = 7 * time.Hour
 	// helperOpTimeout covers starting a database helper and waiting for it (plan 0042).

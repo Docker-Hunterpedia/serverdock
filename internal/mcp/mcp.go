@@ -112,7 +112,7 @@ func New(cfg Config) *Server {
 
 // Exposed reports whether an action is an MCP tool (plan 0012 scope).
 func Exposed(a actions.Info) bool {
-	return a.Risk == actions.RiskRead && a.Scope == actions.ScopeRead && !a.Sensitive && !a.SessionOnly && !a.AuditRead && !a.ConsoleOnly && !a.JobOnly
+	return a.Risk == actions.RiskRead && a.Scope == actions.ScopeRead && !a.Sensitive && !a.SessionOnly && !a.AuditRead && !a.ConsoleOnly && !a.JobOnly && !a.WebhookOnly
 }
 
 // offered reports whether a token of this role is shown an exposed action: a member's only what

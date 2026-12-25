@@ -130,7 +130,7 @@ type RunnerConfig struct {
 	AutoUpdate      *autoupdate.Hub
 	AfterAutoUpdate func(ctx context.Context)
 	// Preview are the steps of preview work that the runner does not do itself (plan 0045).
-	Preview PreviewHooks
+	Preview *PreviewHooks
 	// Servers gives a job on an enrolled server its bundle (plan 0031 D6 item 2): its ops
 	// bound to one session, routes, allocator, networks and credential gate. Nil: every job
 	// runs on this server.
