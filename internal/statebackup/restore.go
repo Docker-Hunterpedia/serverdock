@@ -409,6 +409,8 @@ type Ended struct {
 	// CloudflareHold: the archive has a Cloudflare zone or a tunnel, and ServerDock changes
 	// nothing at Cloudflare until an administrator confirms this machine (plan 0041).
 	CloudflareHold bool `json:"cloudflare_hold,omitempty"`
+	// Maintenance is how many apps from templates were put into maintenance.
+	Maintenance int64 `json:"template_apps_in_maintenance,omitempty"`
 }
 
 // RaiseNewIDs raises the counters of the tables that the migrations after the
@@ -599,6 +601,9 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 	if err := holdRestoredPorts(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("holding the public ports: %w", err)
 	}
+	if ended.Maintenance, err = holdTemplateApps(ctx, tx); err != nil {
+		return ended, nil, fmt.Errorf("closing the apps from templates: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return ended, nil, err
 	}
@@ -614,6 +619,25 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 func hasTable(ctx context.Context, tx *sql.Tx, table string) (there bool, err error) {
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`, table).Scan(&there)
 	return there, err
+}
+
+// holdTemplateApps puts into maintenance the apps from templates that have a domain, no
+// site login and a first account that was claimed (plan 0044, E). The archive has no
+// volumes: on a new machine such an app starts empty, and its first account is open to
+// whoever comes first. An administrator ends the maintenance.
+func holdTemplateApps(ctx context.Context, tx *sql.Tx) (int64, error) {
+	if ok, err := hasTable(ctx, tx, "compose_stacks"); err != nil || !ok {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE services SET maintenance = 1, maintenance_message = 'Closed after a restore of the server, until its administrator has checked it.'
+		WHERE maintenance = 0
+		AND project_id IN (SELECT project_id FROM compose_stacks WHERE source = 'template' AND account = 'claimed')
+		AND EXISTS (SELECT 1 FROM domains d WHERE d.service_id = services.id)
+		AND NOT EXISTS (SELECT 1 FROM site_logins l WHERE l.service_id = services.id)`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // VolumesRestoredKey is the meta row that says when a state archive was last put back.

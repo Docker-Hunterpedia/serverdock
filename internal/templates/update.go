@@ -75,7 +75,7 @@ type UpdateCheckOut struct {
 	compose.CheckOut
 	// Refused is why the update cannot be made as things are.
 	Refused string `json:"refused,omitempty"`
-	// NewImages are live services whose tag has another tested image than any they ran.
+	// NewImages are live services whose tag has another tested build than any they ran.
 	NewImages []string `json:"new_images"`
 }
 
@@ -509,9 +509,9 @@ func (d Deps) update(ctx context.Context, c actions.Call, in UpdateIn) (UpdateOu
 		}
 		one := compose.DeployedService{Service: ref}
 		if !in.Deploy {
-			one.Note = "has a new tested image, which is deployed when you update with \"Deploy what changed\""
+			one.Note = "has another tested build of its image, which is deployed when you update with \"Deploy what changed\""
 		} else if res, err := d.call(deploy.WithPins(ctx, p.t.pins(in.Project)...), c, "services.deploy", map[string]any{"service": ref}); err != nil {
-			one.Note = "has a new tested image, and its deploy was not queued: " + userText(err)
+			one.Note = "has another tested build of its image, and its deploy was not queued: " + userText(err)
 		} else if q, ok := res.(deploy.DeployOut); ok {
 			one.Job = q.Job
 		}

@@ -902,7 +902,7 @@ func TestRegisterJudgesWhatIsThere(t *testing.T) {
 		g.exec(`DROP TRIGGER deploys_snapshot_immutable`)
 		g.must("services.deploy", m{"service": db})
 		g.exec(`UPDATE deploys SET snapshot_json = json_set(snapshot_json, '$.image_ref', 'postgres:18.1-alpine')`)
-		g.refused("databases.register", m{"service": db}, "being deployed with another version")
+		g.refused("databases.register", m{"service": db}, "is being deployed")
 	})
 	for name, change := range map[string]string{
 		"the image":  `UPDATE services SET image_ref = 'postgres:17.5-alpine'`,

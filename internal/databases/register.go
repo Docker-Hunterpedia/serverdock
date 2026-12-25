@@ -244,14 +244,14 @@ func (d Deps) register(ctx context.Context, c actions.Call, in RegisterIn) (Regi
 			// could open the database to anyone.
 			return refuse("%s has its own config files, saved or running, which could open the database: remove them and deploy first", in.Service)
 		}
-		// A deploy that waits or runs goes live after the record: it must be this version.
-		if err := queuedImages(ctx, tx, id, func(ref string) error {
-			if e, v, ok := engineOf(ref); !ok || e != out.Engine || v.Version != out.Version {
-				return refuse("%s is being deployed with another version than its settings say: try again when that has finished", in.Service)
-			}
-			return nil
-		}); err != nil {
+		// A deploy that waits or runs goes live after the record, with settings and files
+		// that were not judged (security second look).
+		var pending bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploys WHERE service_id = ? AND status IN ('queued', 'running'))`, id).Scan(&pending); err != nil {
 			return err
+		}
+		if pending {
+			return refuse("%s is being deployed: try again when that has finished", in.Service)
 		}
 		// What runs is what holds the data: its version must be the one that is recorded.
 		var live sql.NullString
@@ -313,23 +313,4 @@ func judged(ctx context.Context, q interface {
 		FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).
 		Scan(&f.image, &f.command, &f.run, &f.processes, &f.mounts, &f.publicPort, &f.replicas, &f.env, &f.file, &f.files)
 	return f, err
-}
-
-// queuedImages calls f with the image of every deploy of a service that waits or runs.
-func queuedImages(ctx context.Context, tx *sql.Tx, service int64, f func(ref string) error) error {
-	rows, err := tx.QueryContext(ctx, `SELECT ifnull(json_extract(snapshot_json, '$.image_ref'), '') FROM deploys WHERE service_id = ? AND status IN ('queued', 'running')`, service)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var ref string
-		if err := rows.Scan(&ref); err != nil {
-			return err
-		}
-		if err := f(ref); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
 }
