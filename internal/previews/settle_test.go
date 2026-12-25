@@ -670,3 +670,93 @@ func TestSettleHeldProject(t *testing.T) {
 		t.Fatal(got, s.pending())
 	}
 }
+
+// Every state a row can be in against every way a job ends. A row that is being made says
+// what the jobs say, whatever it said before; "limit" and "closed" queue nothing; a removal
+// deletes whatever a job said.
+func TestSettleEveryRowState(t *testing.T) {
+	const build = "build shop-pr-1/web"
+	made := map[string]string{
+		"queued": "creating|" + build, "running": "creating|" + build,
+		ok: "creating|deploy shop-pr-1/web", superseded: "creating|" + build,
+		failed: "failed: web: the build failed|", cancelled: "failed: web: the build failed|", interrupted: "failed: web: the build failed|",
+	}
+	for how, want := range made {
+		for _, state := range []string{"creating", "active", "failed", "waiting", "limit", "removing", "closed"} {
+			t.Run(state+" "+how, func(t *testing.T) {
+				s := newSettleRig(t, nil)
+				s.open()
+				s.end("deploy", ok)
+				s.settle()
+				switch how {
+				case "queued":
+				case "running":
+					s.exec(`UPDATE jobs SET state = 'running' WHERE state = 'queued'`)
+				case ok:
+					s.end("build", ok)
+					s.queueDeploy(s.id("web"), shaA)
+				default:
+					s.end("build", how)
+				}
+				closed := "NULL"
+				if state == "closed" {
+					closed = "'2026-03-01T12:00:00.000Z'"
+				}
+				s.exec(`UPDATE previews SET state = ?, reason_code = NULL, reason = NULL, closed_at = `+closed, state)
+				before := s.count("jobs")
+				s.settle()
+				switch state {
+				case "limit", "closed":
+					if got := s.state() + " " + s.count("jobs"); got != state+" "+before {
+						t.Error(got)
+					}
+				case "removing":
+					if got := s.pending(); !strings.Contains(got, "service_delete shop-pr-1/web") || strings.Contains(got, "service_delete shop-pr-1/db") {
+						t.Error(got)
+					}
+					if got := s.state(); got != "removing" {
+						t.Error(got)
+					}
+				default:
+					if got := s.state() + "|" + s.pending(); got != want {
+						t.Errorf("%q, want %q", got, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Crash point 7: between two deploys only what is missing is deployed.
+func TestSettleQueuesWhatIsMissing(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.open()
+	s.end("deploy", ok)
+	s.boot()
+	if got := s.pending() + "|" + s.count("jobs WHERE kind = 'deploy'"); got != "build shop-pr-1/web|1" {
+		t.Fatal(got)
+	}
+}
+
+// A preview has the logins and the protection of what it copies, without the request log;
+// a service with an address and no login of its own gets the preview login.
+func TestSettleProtection(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.exec(`UPDATE preview_settings SET login_user = 'rev', login_hash = 'preview-hash'`)
+	s.exec(`INSERT INTO app_guard(service_id, log_mode, created_at, updated_at) VALUES (1, 'all', 1, 1)`)
+	s.exec(`INSERT INTO guard_rules(service_id, name, action, state, match_json, created_at, updated_at) VALUES (1, 'no-admin', 'block', 'on', '{}', 1, 1)`)
+	s.open()
+	web := s.id("web")
+	q := `SELECT (SELECT group_concat(username || ' ' || password_hash) FROM site_logins WHERE service_id = ?1) || '|' || (SELECT log_mode FROM app_guard WHERE service_id = ?1)
+		|| '|' || (SELECT group_concat(name) FROM guard_rules WHERE service_id = ?1)`
+	if got := s.text(q, web); got != "rev preview-hash|off|no-admin" {
+		t.Fatal(got)
+	}
+	// The original's own login wins at the next commit.
+	s.exec(`INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (1, 'own', 'own-hash', 1, 1)`)
+	s.event(ev{"updated", shaB, 2, false})
+	s.settle()
+	if got := s.text(q, web); got != "own own-hash|off|no-admin" {
+		t.Fatal(got)
+	}
+}
