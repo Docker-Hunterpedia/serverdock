@@ -3,11 +3,14 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
@@ -115,5 +118,67 @@ func TestGoBackThatFails(t *testing.T) {
 	// And it can be tried again.
 	if _, err := m.back(adminActor(), `{"service":"p-2/web","accept":["server_away"]}`); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The tick is honoured for a server that answers, and the job still stops the app there if it
+// can. Without the tick an app that cannot be stopped ends the way back, and the list then says
+// that the server can be left alone.
+func TestGoBackAsksTheNewServerAgain(t *testing.T) {
+	for _, c := range []struct {
+		name, accept string
+		refuses      bool
+		job          string
+	}{
+		{"ticked, it stops", `,"accept":["server_away"]`, false, jobs.StateSucceeded},
+		{"ticked, it does not", `,"accept":["server_away"]`, true, jobs.StateSucceeded},
+		{"not ticked, it does not", ``, true, jobs.StateFailed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newMoveRig(t)
+			newID := m.switched(t)
+			var dep string
+			if err := m.st.R.QueryRow(`SELECT active_deploy_id FROM services WHERE id = ?`, newID).Scan(&dep); err != nil {
+				t.Fatal(err)
+			}
+			id := strings.Repeat("b", 64)
+			m.ops.mu.Lock()
+			m.ops.cs[id] = &fcont{id: id, name: "sd-moved", ip: "10.0.0.9", image: testImageID, running: true, labels: map[string]string{
+				agentops.LabelProject: "2", agentops.LabelService: strconv.FormatInt(newID, 10), agentops.LabelDeploy: dep, agentops.LabelAttempt: "1"}}
+			m.ops.mu.Unlock()
+			if c.refuses {
+				m.ops.stopErrFn = func(got string) error {
+					if got == id {
+						return errors.New("no")
+					}
+					return nil
+				}
+			}
+			out, err := m.back(adminActor(), `{"service":"p-2/web"`+c.accept+`}`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.sched.OpenGate()
+			if state := m.wait(out.Job); state != c.job {
+				t.Fatal(state)
+			}
+			if indexOf(m.ops.names(), "stop:"+id[:8]) < 0 {
+				t.Fatal(m.ops.names())
+			}
+			if c.job == jobs.StateSucceeded {
+				return
+			}
+			if err := SettleMoves(context.Background(), m.st, m.sched, out.Job, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			res, err := m.invoke(adminActor(), "moves.list", struct{}{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			list := res.(AppMovesOut).Moves[0]
+			if list.State != "switched" || list.ReasonCode != CodeServerAway || !strings.Contains(list.Reason, "accept server_away") {
+				t.Fatalf("%+v", list)
+			}
+		})
 	}
 }

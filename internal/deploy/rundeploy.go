@@ -604,7 +604,12 @@ func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
 			if pctx.Err() != nil {
 				return rn.ctxFailure(pctx)
 			}
-			return &failure{code: CodeDocker, msg: "the app could not be moved: " + rn.opText(err, "no answer")}
+			why := rn.opText(err, "no answer")
+			var said *actions.UserError // written for the person, and holds no secret
+			if errors.As(err, &said) {
+				why = said.Msg
+			}
+			return &failure{code: CodeDocker, msg: "the app could not be moved: " + why}
 		}
 		sctx, cancelS = context.WithTimeoutCause(pctx, bound, errPreSwitch)
 		defer cancelS()
@@ -1010,10 +1015,16 @@ func (rn *run) pull(ctx context.Context) *failure {
 	}
 	// The server says which digest it pulled, and later deploys and moves pull by what is
 	// recorded here: one of another repository would run another image with this app's secrets.
-	if res.RepoDigest != "" && !policy.SameRepository(pullRef, res.RepoDigest) {
-		return &failure{code: CodePolicy, msg: "the server reported a digest of another repository than the one it was asked to pull; nothing was changed"}
+	// A digest that is no reference (a long name takes it past what one may be) is not
+	// recorded; only one that reads as another repository's refuses the deploy.
+	digest := ""
+	if ref, err := policy.ParseRef(res.RepoDigest); err == nil && ref.Digest != "" {
+		if !policy.SameRepository(pullRef, res.RepoDigest) {
+			return &failure{code: CodePolicy, msg: "the server reported a digest of another repository than the one it was asked to pull; nothing was changed"}
+		}
+		digest = res.RepoDigest
 	}
-	rn.imageID, rn.digest = res.ImageID, res.RepoDigest
+	rn.imageID, rn.digest = res.ImageID, digest
 	if rn.snap.PinDigest != "" && !strings.HasSuffix(res.RepoDigest, "@"+rn.snap.PinDigest) {
 		return &failure{code: CodeImageMismatch, msg: "the pulled image is not the one that was checked; nothing was changed"}
 	}
