@@ -24,7 +24,7 @@ import (
 
 // Git sources and builds (plan 0007): services.set_git_source, builds.start,
 // builds.list, builds.get, builds.log, builds.cancel, builds.settings_get and
-// builds.settings_set, and the JobOnly jobs.run_build the build job invokes. A
+// builds.settings_set, builds.set_builders, and the JobOnly jobs.run_build the build job invokes. A
 // successful build queues a normal deploy pinned to the built image id, so the M3a
 // engine runs it unchanged (plan 0007 D1).
 
@@ -354,7 +354,7 @@ type BuildCancelOut struct {
 	Status  string `json:"status" doc:"cancelled (it was queued) or cancelling (it stops at once)"`
 }
 
-// BuildSettingsOut is the output of builds.settings_get and builds.settings_set.
+// BuildSettingsOut is the output of builds.settings_get, builds.settings_set and builds.set_builders.
 type BuildSettingsOut struct {
 	Settings    build.Settings `json:"settings"`
 	Image       string         `json:"image" doc:"the pinned BuildKit image"`
@@ -365,12 +365,19 @@ type BuildSettingsOut struct {
 // BuildSettingsIn is the input of builds.settings_set (the complete set).
 type BuildSettingsIn struct {
 	build.Settings
-	ServerAMD64 *string `json:"server_amd64,omitempty" doc:"the builder server that builds for amd64; empty: none. Left out: unchanged"`
-	ServerARM64 *string `json:"server_arm64,omitempty" doc:"the builder server that builds for arm64; empty: none. Left out: unchanged"`
 }
 
 // Validate implements actions.Validator.
 func (in BuildSettingsIn) Validate() error { return in.Settings.Validate() }
+
+// SetBuildersIn is the input of builds.set_builders.
+type SetBuildersIn struct {
+	ServerAMD64 *string `json:"server_amd64,omitempty" doc:"the builder server that builds for amd64; empty: none. Left out: unchanged"`
+	ServerARM64 *string `json:"server_arm64,omitempty" doc:"the builder server that builds for arm64; empty: none. Left out: unchanged"`
+}
+
+// Validate implements actions.Validator: the names are judged against the registry when saved.
+func (SetBuildersIn) Validate() error { return nil }
 
 // ---- the engine ----
 
@@ -817,6 +824,15 @@ func (e *BuildEngine) cancel(ctx context.Context, d *svcDeps, in BuildRefIn) (Bu
 }
 
 func (e *BuildEngine) settingsSet(ctx context.Context, in BuildSettingsIn) (BuildSettingsOut, error) {
+	if err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error { return build.SaveSettings(ctx, tx, in.Settings) }); err != nil {
+		return BuildSettingsOut{}, err
+	}
+	return e.settingsOut(ctx)
+}
+
+// setBuilders chooses where apps are built. A builder is given their source, Git token and
+// build variables and makes the images that run, so this is its own action.
+func (e *BuildEngine) setBuilders(ctx context.Context, in SetBuildersIn) (BuildSettingsOut, error) {
 	chosen := map[string]string{}
 	for arch, name := range map[string]*string{"amd64": in.ServerAMD64, "arm64": in.ServerARM64} {
 		if name == nil {
@@ -842,7 +858,7 @@ func (e *BuildEngine) settingsSet(ctx context.Context, in BuildSettingsIn) (Buil
 				return err
 			}
 		}
-		return build.SaveSettings(ctx, tx, in.Settings)
+		return nil
 	}); err != nil {
 		return BuildSettingsOut{}, err
 	}
@@ -952,10 +968,17 @@ func registerBuildActions(r *actions.Registry, d *svcDeps, e *BuildEngine) {
 		},
 	})
 	actions.Register(r, actions.Def[BuildSettingsIn, BuildSettingsOut]{
-		Name: "builds.settings_set", Summary: "Set the build limits (the complete set). Memory and CPU apply from the next build (the build container is recreated); the cache cap is enforced after each build. Optionally chooses the builder server for each processor: root on that server can read the source, the tokens and variables of what is built there, and controls every image it builds.",
+		Name: "builds.settings_set", Summary: "Set the build limits (the complete set). Memory and CPU apply from the next build (the build container is recreated); the cache cap is enforced after each build.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(BuildSettingsIn) string { return "builds" },
 		Execute: func(ctx context.Context, _ actions.Call, in BuildSettingsIn) (BuildSettingsOut, error) {
 			return e.settingsSet(ctx, in)
+		},
+	})
+	actions.Register(r, actions.Def[SetBuildersIn, BuildSettingsOut]{
+		Name: "builds.set_builders", Summary: "Choose the builder server for each processor. From the next build on, apps for that processor are fetched and built there: root on that server can read their source, Git tokens and variables, and controls every image it builds. Needs fresh two-factor confirmation; API tokens cannot run it.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: func(SetBuildersIn) string { return "builds" },
+		Execute: func(ctx context.Context, _ actions.Call, in SetBuildersIn) (BuildSettingsOut, error) {
+			return e.setBuilders(ctx, in)
 		},
 	})
 	actions.Register(r, actions.Def[actions.None, ClearCacheOut]{

@@ -939,19 +939,28 @@ func (gone) For(_ context.Context, srv Server, _ ...string) (*Lease, error) {
 	return nil, errors.New(srv.Name + " is not connected")
 }
 
-// The default builders are set with the build settings: only a connected builder of that
-// processor that is not kept for forks; left out is unchanged, empty is none.
+// The default builders have their own action, which only a signed-in administrator with a
+// fresh code can run: only a connected builder of that processor that is not kept for forks;
+// left out is unchanged, empty is none.
 func TestChoosingTheDefaultBuilder(t *testing.T) {
 	b := newBuildRig(t)
 	mustExec(t, b.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('Box', 'pending', '2026-01-01', '2026-01-01')`)
 	mustExec(t, b.st, `UPDATE servers SET state = 'enrolled', cert_serial = '1', cert_sha256 = 'x' WHERE name = 'Box'`)
 	b.e.Servers = newSendTarget(t, t.TempDir())
-	set := func(extra m) (BuildSettingsOut, error) {
-		in := m{"memory_mb": 1024, "cpus_milli": 1000, "cache_mb": 5120, "concurrency": 1, "timeout_s": 1800}
-		for k, v := range extra {
-			in[k] = v
+	set := func(in m) (BuildSettingsOut, error) {
+		if in == nil {
+			in = m{}
 		}
-		return callAs[BuildSettingsOut](b.svcRig, adminActor(), "builds.settings_set", in)
+		return callAs[BuildSettingsOut](b.svcRig, adminActor(), "builds.set_builders", in)
+	}
+	stale := actions.UserSessionActor("1", "old", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))
+	for name, actor := range map[string]actions.Actor{"an admin token": adminTok, "a session without a fresh code": stale} {
+		if _, err := callAs[BuildSettingsOut](b.svcRig, actor, "builds.set_builders", m{"server_" + runtime.GOARCH: "box"}); !errors.Is(err, actions.ErrDenied) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := callAs[BuildSettingsOut](b.svcRig, adminActor(), "builds.settings_set", m{"memory_mb": 1024, "cpus_milli": 1000, "cache_mb": 5120, "concurrency": 1, "timeout_s": 1800, "server_amd64": "box"}); err == nil {
+		t.Error("the limits' action still takes a builder")
 	}
 	here, other := "server_"+runtime.GOARCH, "server_"+otherArch()
 	for name, bad := range map[string]m{"unknown": {here: "nowhere"}, "another processor": {other: "box"}} {

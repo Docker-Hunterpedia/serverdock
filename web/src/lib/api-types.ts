@@ -718,6 +718,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/builds.set_builders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Choose the builder server for each processor. From the next build on, apps for that processor are fetched and built there: root on that server can read their source, Git tokens and variables, and controls every image it builds. Needs fresh two-factor confirmation; API tokens cannot run it. */
+        post: operations["builds.set_builders"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/builds.settings_get": {
         parameters: {
             query?: never;
@@ -744,7 +761,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Set the build limits (the complete set). Memory and CPU apply from the next build (the build container is recreated); the cache cap is enforced after each build. Optionally chooses the builder server for each processor: root on that server can read the source, the tokens and variables of what is built there, and controls every image it builds. */
+        /** Set the build limits (the complete set). Memory and CPU apply from the next build (the build container is recreated); the cache cap is enforced after each build. */
         post: operations["builds.settings_set"];
         delete?: never;
         options?: never;
@@ -5995,6 +6012,32 @@ export interface components {
             /** @description earlier output was dropped (only the newest 256 KiB are kept) */
             truncated: boolean;
         };
+        BuildsSetBuildersInput: {
+            /** @description the builder server that builds for amd64; empty: none. Left out: unchanged */
+            server_amd64?: string | null;
+            /** @description the builder server that builds for arm64; empty: none. Left out: unchanged */
+            server_arm64?: string | null;
+        };
+        BuildsSetBuildersOutput: {
+            /** @description the pinned BuildKit image */
+            image: string;
+            /** @description the builder server for amd64; empty: none chosen */
+            server_amd64: string;
+            /** @description the builder server for arm64; empty: none chosen */
+            server_arm64: string;
+            settings: {
+                /** @description size cap of the build cache (512 to 102400, default 5120) */
+                cache_mb: number;
+                /** @description builds that may run at once: always 1 (builds share one slot with backups and restores, so a deploy or restart is never held up behind them) */
+                concurrency: number;
+                /** @description CPU of the BuildKit container in thousandths (250 to 16000, default 1000) */
+                cpus_milli: number;
+                /** @description memory of the BuildKit container, no swap (256 to 16384, default 1024) */
+                memory_mb: number;
+                /** @description the longest a build may take (300 to 7200, default 1800) */
+                timeout_s: number;
+            };
+        };
         BuildsSettingsGetInput: Record<string, never>;
         BuildsSettingsGetOutput: {
             /** @description the pinned BuildKit image */
@@ -6025,10 +6068,6 @@ export interface components {
             cpus_milli: number;
             /** @description memory of the BuildKit container, no swap (256 to 16384, default 1024) */
             memory_mb: number;
-            /** @description the builder server that builds for amd64; empty: none. Left out: unchanged */
-            server_amd64?: string | null;
-            /** @description the builder server that builds for arm64; empty: none. Left out: unchanged */
-            server_arm64?: string | null;
             /** @description the longest a build may take (300 to 7200, default 1800) */
             timeout_s: number;
         };
@@ -25537,6 +25576,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["BuildsLogOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "builds.set_builders": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuildsSetBuildersInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["BuildsSetBuildersOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

@@ -174,12 +174,11 @@
 	}
 	async function saveBuilders(e: SubmitEvent) {
 		e.preventDefault();
-		if (bbusy || !limits) return;
+		if (bbusy) return;
 		bbusy = true;
 		await say('Saving…');
 		try {
-			// The limits go along as they are saved, not as they are typed.
-			const out = await runAction<BuildsOut>('builds.settings_set', { ...limits, server_amd64: chosen.amd64, server_arm64: chosen.arm64 });
+			const out = await runAction<BuildsOut>('builds.set_builders', { server_amd64: chosen.amd64, server_arm64: chosen.arm64 });
 			fillBuilders(out);
 			await say('Saved. The choice applies from the next build.');
 		} catch (err) {
