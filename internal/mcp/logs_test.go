@@ -126,10 +126,19 @@ func TestLogReadsAreAuditedWithoutTheirText(t *testing.T) {
 		!strings.Contains(got, `logs.ai_search shop outcome {"app":"web","lines":2,"project":"shop"}`) {
 		t.Errorf("%s", got)
 	}
+	// A refused call is recorded, without what was asked.
+	r.call(2, toolSearchLogs, `{"project":"other-project","text":"SECRETNEEDLE"}`)
+	var refused int
+	if err := r.st.R.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'logs.ai_search' AND args_json = '{"refused":true}' AND target = ''`).Scan(&refused); err != nil || refused == 0 {
+		t.Errorf("a refused call: %d rows, %v", refused, err)
+	}
 	r.down = true
 	asked := len(f.asked)
 	if res := r.call(2, toolSearchLogs, `{"project":"shop"}`); res.Status != 503 || len(f.asked) != asked {
 		t.Errorf("without the audit: %d %s", res.Status, res.Raw)
+	}
+	if res := r.call(3, toolSearchLogs, `{"project":"other-project"}`); res.Status != 503 {
+		t.Errorf("a refusal without the audit: %d %s", res.Status, res.Raw)
 	}
 }
 

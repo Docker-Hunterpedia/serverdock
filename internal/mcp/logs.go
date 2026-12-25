@@ -200,6 +200,14 @@ func (s *Server) callLogs(w http.ResponseWriter, r *http.Request, id json.RawMes
 	reqID := newID()
 	c, err := s.logCall(name, raw, projects)
 	if err != nil {
+		// A refused call is recorded too: a client that tries names leaves a trace.
+		refused := audit.Entry{ActorKind: string(actions.KindMCP), ActorID: key, Action: logActions[name], Risk: "read", ArgsJSON: `{"refused":true}`, RequestID: reqID}
+		_, aerr := audit.Execute(r.Context(), s.cfg.Audit, s.cfg.Log, redact.New(), refused, func(context.Context) (struct{}, error) { return struct{}{}, err })
+		if errors.Is(aerr, audit.ErrAuditUnavailable) {
+			w.Header().Set("Retry-After", "2")
+			rpcFail(w, http.StatusServiceUnavailable, id, codeAudit, "the audit log is not writable, so nothing was read; try again")
+			return
+		}
 		writeRPC(w, http.StatusOK, response{JSONRPC: "2.0", ID: id, Result: toolError(s.errText(err, reqID))})
 		return
 	}

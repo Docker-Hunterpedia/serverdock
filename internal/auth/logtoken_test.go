@@ -26,6 +26,7 @@ func TestTokenThatMayReadLogs(t *testing.T) {
 	}
 	before := a.count(`SELECT count(*) FROM api_tokens`)
 	for name, in := range map[string]string{
+		"logs and changes":   `{"name":"ai","scope":"read","can_propose":true,"can_read_logs":true,"log_projects":["shop"]}`,
 		"no project chosen":  `{"name":"ai","scope":"read","can_read_logs":true}`,
 		"projects alone":     `{"name":"ai","scope":"read","log_projects":["shop"]}`,
 		"write scope":        `{"name":"ai","scope":"write","can_read_logs":true,"log_projects":["shop"]}`,

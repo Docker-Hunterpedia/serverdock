@@ -97,6 +97,11 @@ type TokenCreateIn struct {
 // Validate implements actions.Validator.
 func (i TokenCreateIn) Validate() error {
 	_, err := ValidateTokenRequest(i.Name, i.Scope, i.ExpiresInDays, i.CanPropose)
+	// Until a change asked for by such a token is marked for the admin and limited (plan
+	// 0047, step D3), one token does not do both: a stranger's log line could steer it.
+	if err == nil && i.CanReadLogs && i.CanPropose {
+		err = errors.Join(ErrInvalidToken, errors.New("a token cannot yet both read logs and ask for changes"))
+	}
 	if err == nil && i.CanReadLogs != (len(i.LogProjects) > 0) {
 		err = errors.Join(ErrInvalidToken, errors.New("can_read_logs needs log_projects, 1 to 20 project names, and log_projects needs can_read_logs"))
 	}
