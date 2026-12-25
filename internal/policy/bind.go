@@ -254,6 +254,30 @@ func (r *BindRules) ResolveMany(srcs []string) ([]string, error) {
 	return out, nil
 }
 
+// Outside judges a host path that is only read, never mounted (plan 0044, D: a folder or file
+// an adoption copies): its real path, refused when it cannot be resolved or is equal to, above
+// or below a denied path, Docker's data root included. No bind root is needed.
+func (r *BindRules) Outside(src string) (string, error) {
+	if err := ValidateBindSourceShape(src); err != nil {
+		return "", err
+	}
+	real, err := r.fs.EvalSymlinks(src)
+	if err != nil {
+		return "", errors.New("the path cannot be resolved as ServerDock's user (a private home folder, or /tmp, which ServerDock does not see)")
+	}
+	if err := ValidateBindSourceShape(real); err != nil {
+		return "", err
+	}
+	dr := r.dockerRoot()
+	if dr == "" {
+		return "", errors.New("no path can be judged until Docker's data directory is known")
+	}
+	if err := r.againstDenied(real, appendUnique(slices.Clone(r.denied), r.resolveLoose(dr))); err != nil {
+		return "", err
+	}
+	return real, nil
+}
+
 // Normalise is the freshly resolved form of a bind source that was recorded
 // earlier: its real path when it still exists, otherwise the cleaned path. It
 // never fails and never judges, so the overlap rule can still compare a source
