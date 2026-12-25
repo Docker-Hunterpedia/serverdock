@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/yamux"
+
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
@@ -376,6 +378,26 @@ func TestCopyOfADisconnectedServerSaysWhy(t *testing.T) {
 		t.Fatal("the copy did not fail")
 	}
 	if e := g.copies()[0].Error; !strings.Contains(e, "the server disconnected") {
+		t.Errorf("the reason: %q", e)
+	}
+}
+
+type reset struct{ *fakeAgent }
+
+func (reset) VolumeOut(context.Context, agentops.VolumeOutArgs, func(io.Reader) error) (agentops.VolumeStreamResult, error) {
+	return agentops.VolumeStreamResult{}, fmt.Errorf("reading the data: %w", yamux.ErrConnectionReset)
+}
+
+// A copy whose stream was reset says that the connection was cut, not that the target failed.
+func TestCopyOverAResetStreamSaysWhy(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	far, _ := g.onServer(true, nil)
+	g.d.Server = func(context.Context, int64) (Ops, bool, func(), error) { return reset{far}, true, func() {}, nil }
+	if err := g.copyNow(ModeLive); err == nil {
+		t.Fatal("the copy did not fail")
+	}
+	if e := g.copies()[0].Error; !strings.Contains(e, "the connection to the server was cut") {
 		t.Errorf("the reason: %q", e)
 	}
 }
