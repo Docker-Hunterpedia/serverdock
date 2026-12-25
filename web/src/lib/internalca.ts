@@ -14,6 +14,9 @@ export const TRUST_WARNING = 'Installing the root means trusting this panel as i
 /** "31 December 2031": the day, in words. */
 export const longDate = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
+/** "31 December 2031, 10:05 UTC": when an enrollment was made, to tell two apart. */
+export const longDateTime = (iso: string) => `${longDate(iso)}, ${new Date(iso).toISOString().slice(11, 16)} UTC`;
+
 /** The third sentence, around the part the plan prints in bold. */
 export const REVOKE_BEFORE = 'These certificates cannot be revoked. If this server was taken over, ';
 export const REVOKE_BOLD = 'remove the root from every device';

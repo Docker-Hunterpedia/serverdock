@@ -10,7 +10,7 @@
 	import Field from './Field.svelte';
 	import { ApiError, Cancelled, runAction, withStepUp } from './api';
 	import { stepCtx } from './certs';
-	import { DEVICES_ONLY, REVOKE_BEFORE, REVOKE_BOLD, TRUST_WARNING, fingerprintPairs, headerBytes, longDate, parseZones, rootFile, validUntil, type CA, type CAConfirmed, type CAs } from './internalca';
+	import { DEVICES_ONLY, REVOKE_BEFORE, REVOKE_BOLD, TRUST_WARNING, fingerprintPairs, headerBytes, longDate, longDateTime, parseZones, rootFile, validUntil, type CA, type CAConfirmed, type CAs } from './internalca';
 	import { loadErrorMessage, mutationMessage, notDone } from './services';
 
 	type Props = {
@@ -212,25 +212,23 @@
 		}
 	}
 
-	// ---- a server that was enrolled again ----
-	async function confirmServer(server: string) {
+	// ---- the confirmations: a server enrolled again, and the CA after a restore ----
+	type Held = NonNullable<CAs['unconfirmed_servers']>[number];
+
+	/** Asks, confirms and says what was signed at once. */
+	async function confirmFor(what: string, ask: { title: string; lines: string[]; confirm: string }, why: string, run: () => Promise<CAConfirmed>) {
 		if (busy) return;
-		const ok = await confirm?.ask({
-			title: `Confirm ${server} for the internal CA?`,
-			lines: [`Confirm only if the machine that enrolled as ${server} is yours: it gets certificates that your devices accept.`, 'Its certificates are renewed again, and those that are due or missing are signed now.'],
-			confirm: `Confirm ${server}`
-		});
-		if (!ok) return;
+		if (!(await confirm?.ask(ask))) return;
 		busy = true;
-		stepCtx.why = `to confirm ${server} for the internal CA`;
+		stepCtx.why = why;
 		stepCtx.verb = 'Confirm';
 		try {
-			await say(`Confirming ${server}…`);
-			const out = await withStepUp(() => runAction<CAConfirmed>('internal_ca.confirm_server', { server }));
+			await say(`Confirming ${what}…`);
+			const out = await withStepUp(run);
 			await load();
 			const signed = out.signed.length ? ` Signed now: ${out.signed.join(', ')}.` : '';
-			if (out.failed?.length) await fail(`${server} is confirmed.${signed} Not signed: ${out.failed.join(', ')}. ServerDock tries again each day.`);
-			else await say(`${server} is confirmed.${signed}`);
+			if (out.failed?.length) await fail(`Confirmed: ${what}.${signed} Not signed: ${out.failed.join(', ')}. ${out.note}`);
+			else await say(`Confirmed: ${what}.${signed} ${out.note}`);
 		} catch (err) {
 			if (err instanceof Cancelled) return void (await say('Cancelled. Nothing was changed.'));
 			if (!(err instanceof ApiError)) throw err;
@@ -241,6 +239,32 @@
 			busy = false;
 		}
 	}
+
+	const enrolled = (h: Held) => `It was enrolled again on ${longDateTime(h.enrolled_at)}${h.enrolled_from ? ` from ${h.enrolled_from}` : ', from an address that was not recorded'}.`;
+
+	const confirmServer = (h: Held) =>
+		confirmFor(
+			h.server,
+			{
+				title: `Confirm ${h.server} for the internal CA?`,
+				lines: [enrolled(h), `Confirm only if the machine that enrolled as ${h.server} is yours: it gets certificates that your devices accept.`, 'Its certificates are renewed again, and those that are due or missing are signed now.'],
+				confirm: `Confirm ${h.server}`
+			},
+			`to confirm ${h.server} for the internal CA`,
+			() => runAction<CAConfirmed>('internal_ca.confirm_server', { server: h.server, enrolled_at: h.enrolled_at })
+		);
+
+	const confirmCA = (ca: CA) =>
+		confirmFor(
+			ca.name,
+			{
+				title: `Is ${ca.name} still the CA your devices trust?`,
+				lines: [`SHA-256 of its root: ${fingerprintPairs(ca.fingerprint)}`, 'Compare it with the root installed on a device. If it differs, cancel and replace the CA.'],
+				confirm: `Confirm ${ca.name}`
+			},
+			`to confirm the internal CA ${ca.name}`,
+			() => runAction<CAConfirmed>('internal_ca.confirm', { name: ca.name, fingerprint: ca.fingerprint })
+		);
 </script>
 
 <ConfirmDialog bind:this={confirm} />
@@ -254,10 +278,20 @@
 		<p>The internal CA could not be read: {loadError}</p>
 		<p><button type="button" onclick={load}>Try again<span class="sr"> to read the internal CA</span></button></p>
 	{:else if data}
-		{#each data.unconfirmed_servers ?? [] as server (server)}
+		{#if active?.unconfirmed}
+			<div class="held" data-testid="restored">
+				<p><strong>ServerDock was restored from a backup. Is {active.name} still the CA your devices trust?</strong> Nothing is signed until you confirm it. The backup may be from before the CA was replaced.</p>
+				<p>Fingerprint (SHA-256) of its root: <span class="mono">{fingerprintPairs(active.fingerprint)}</span></p>
+				<p><button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => confirmCA(active)}>Confirm {active.name}…</button></p>
+				<p class="hint">If your devices trust another root, replace this CA with a new one and install its root{old.length ? ' (remove the old root from the list first)' : ''}.</p>
+			</div>
+		{/if}
+
+		{#each data.unconfirmed_servers ?? [] as h (h.server)}
 			<div class="held" data-testid="unconfirmed">
-				<p><strong>{server} was enrolled again.</strong> Nothing is signed for it by itself until you confirm it.</p>
-				<p><button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => confirmServer(server)}>Confirm {server}…</button></p>
+				<p><strong>{h.server} was enrolled again.</strong> Nothing is signed for it until you confirm it.</p>
+				<p>{enrolled(h)}</p>
+				<p><button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => confirmServer(h)}>Confirm {h.server}…</button></p>
 			</div>
 		{/each}
 
@@ -342,7 +376,7 @@
 		<div class="field">
 			<label for="ica-zones">Zones</label>
 			<textarea id="ica-zones" rows="3" bind:value={zones} autocomplete="off" autocapitalize="off" spellcheck="false" aria-invalid={zonesError ? 'true' : undefined} aria-describedby={zonesError ? 'ica-zones-hint ica-zones-error' : 'ica-zones-hint'}></textarea>
-			<p class="hint" id="ica-zones-hint">One per line, such as corp.internal. Only names inside them can be signed. Wildcards are not supported.</p>
+			<p class="hint" id="ica-zones-hint">One per line, such as corp.internal. Only names inside them can be signed. A bare ending such as lan covers every such name on any network your devices join, so one of your own, such as corp.internal, is safer. Wildcards are not supported.</p>
 			{#if zonesError}<p class="error" id="ica-zones-error">{zonesError}</p>{/if}
 		</div>
 		{#if replacing}

@@ -13,6 +13,7 @@ const TRUST = 'Installing the root means trusting this panel as it was when the 
 const REVOKE = 'These certificates cannot be revoked. If this server was taken over, remove the root from every device. It is valid until 23 December 2031.';
 const ROOT = '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n';
 const ca = (over: Record<string, unknown> = {}) => ({ name: 'home', zones: ['corp.internal'], state: 'active', root_pem: ROOT, fingerprint: 'ab'.repeat(32), not_after: '2031-12-23T10:00:00Z', created_at: '2026-12-23T10:00:00Z', ...over });
+const NOTE = 'A certificate that could not be signed now is signed at the next daily run.';
 const retired = ca({ name: 'old', state: 'retired', fingerprint: 'cd'.repeat(32), names: [NAME, 'nas.corp.internal'] });
 
 const alert = (page: Page) => page.getByRole('alert').filter({ hasText: /\S/ });
@@ -142,8 +143,8 @@ test('an old root: switch the names with one button, and remove it only with the
 });
 
 test('a lost key and a server that was enrolled again', async ({ page, server, admin }) => {
-	const confirmed = await answer(page, 'internal_ca.confirm_server', ok({ signed: [NAME], failed: ['nas.corp.internal'] }));
-	await settings(page, server, admin, { cas: [ca({ state: 'lost' })], unconfirmed_servers: ['web-2'] });
+	const confirmed = await answer(page, 'internal_ca.confirm_server', ok({ signed: [NAME], failed: ['nas.corp.internal'], note: NOTE }));
+	await settings(page, server, admin, { cas: [ca({ state: 'lost' })], unconfirmed_servers: [{ server: 'web-2', enrolled_at: '2026-12-24T09:30:00Z', enrolled_from: '192.0.2.7' }] });
 	await expect(page.getByRole('button', { name: 'Make an internal CA…' })).toBeVisible();
 	const card = page.getByTestId('ca-lost');
 	await expect(card).toContainText('Its key cannot be opened any more.');
@@ -151,6 +152,7 @@ test('a lost key and a server that was enrolled again', async ({ page, server, a
 	await expect(card.getByRole('button', { name: 'Remove the old root…' })).toBeVisible();
 	const held = page.getByTestId('unconfirmed');
 	await expect(held).toContainText('web-2 was enrolled again.');
+	await expect(held).toContainText('on 24 December 2026, 09:30 UTC from 192.0.2.7.');
 	const opener = held.getByRole('button', { name: 'Confirm web-2…' });
 	await opener.click();
 	const dialog = page.getByRole('dialog', { name: 'Confirm web-2 for the internal CA?' });
@@ -162,9 +164,34 @@ test('a lost key and a server that was enrolled again', async ({ page, server, a
 	await opener.click();
 	await mockAction(page, 'internal_ca.get', { cas: [ca({ state: 'lost' })] });
 	await dialog.getByRole('button', { name: 'Confirm web-2' }).click();
-	await expect(alert(page)).toContainText(`web-2 is confirmed. Signed now: ${NAME}. Not signed: nas.corp.internal.`);
+	await expect(alert(page)).toContainText(`Confirmed: web-2. Signed now: ${NAME}. Not signed: nas.corp.internal. ${NOTE}`);
 	await expect(held).toHaveCount(0);
-	expect(confirmed.map((s) => s.body)).toEqual([{ server: 'web-2' }]);
+	expect(confirmed.map((s) => s.body)).toEqual([{ server: 'web-2', enrolled_at: '2026-12-24T09:30:00Z' }]);
+});
+
+test('after a restore the CA is confirmed by its fingerprint before it signs', async ({ page, server, admin }) => {
+	const sent = await answer(page, 'internal_ca.confirm', ok({ signed: [], note: NOTE }));
+	await settings(page, server, admin, { cas: [ca({ unconfirmed: true })] });
+	const held = page.getByTestId('restored');
+	await expect(held).toContainText('Is home still the CA your devices trust?');
+	await expect(held).toContainText(Array(32).fill('AB').join(' '));
+	await expectNoSidewaysScroll(page);
+	await expectNoAxeViolations(page, 'restored CA');
+	const opener = held.getByRole('button', { name: 'Confirm home…' });
+	await opener.click();
+	const dialog = page.getByRole('dialog', { name: 'Is home still the CA your devices trust?' });
+	await expect.poll(() => dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+	await expectNoAxeViolations(page, 'confirm the CA');
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(opener).toBeFocused();
+	expect(sent).toEqual([]);
+	await opener.click();
+	await mockAction(page, 'internal_ca.get', { cas: [ca()] });
+	await dialog.getByRole('button', { name: 'Confirm home' }).click();
+	await expect(status(page)).toContainText(`Confirmed: home. ${NOTE}`);
+	await expect(status(page)).toBeFocused();
+	await expect(held).toHaveCount(0);
+	expect(sent.map((s) => s.body)).toEqual([{ name: 'home', fingerprint: 'ab'.repeat(32) }]);
 });
 
 const domain = (over: Record<string, unknown> = {}) => ({ name: NAME, service: 'shop/web', source: 'upload', state: 'needs_action', ...over });
