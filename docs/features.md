@@ -32,7 +32,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | One-click rollback to any previous deploy using a **per-deploy config snapshot** (image + env + compose + routes); a deleted version's image is pulled again by digest, or rollback says it is unavailable | P1 | Openship |
 | Auto-cancel superseded deploys; per-app deploy lock | P1 | Coolify |
 | Pre/post-deploy commands (migrations) — **built, plan 0037** | P2 | Dokploy request |
-| PR preview deployments, **including Compose** | P2 | Coolify, Dokploy #2028 |
+| PR preview deployments, **including Compose** (**built, plan 0045**; [guide](guides/previews.md); Bitbucket and a pull request comment are open) | P2 | Coolify, Dokploy #2028 |
 | Compose change review: diff before apply (**built, plan 0044**; [guide](guides/first-deploy.md#applying-a-file-again)) | P2 | Openship |
 | Environment variables & secrets, encrypted at rest, reveal is explicit and audited; shared variables | P1 | ours |
 | Environments (prod / staging) per project (**built, plan 0039**; [guide](guides/environments.md)) | P2 | Dokploy |
@@ -46,8 +46,8 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Feature | Phase | From / note |
 |---|---|---|
 | Local build with cgroup memory/CPU caps so builds can't OOM your apps | P1 | ours |
-| Dedicated **builder server** (agent role `builder`, BuildKit started on demand) | P2 | Komodo, Coolify, Dokploy |
-| Build in CI (generated GitHub Actions workflow → registry → deploy) | P2 | ours |
+| Dedicated **builder server** (agent role `builder`, BuildKit started on demand) (**built, plan 0045**; [guide](guides/builds-elsewhere.md)) | P2 | Komodo, Coolify, Dokploy |
+| Build in CI (generated GitHub Actions workflow → registry → deploy) (**built, plan 0045**; [guide](guides/builds-elsewhere.md#github-actions)) | P2 | ours |
 | Registry cache; optional built-in registry (Zot) | P3+ | |
 
 ## 4. Domains, proxy, TLS
@@ -217,7 +217,7 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | **Static sites served by Caddy** (no container), SPA fallback, atomic switch (**built, plan 0043**; [guide](guides/static-sites.md)) | P2 | CapRover #905; Netlify/Vercel |
 | **TCP/UDP exposure**; external DB access with TLS + IP allowlist (off by default) (**built, plan 0043**; [guide](guides/public-ports.md)) | P2 | Coolify #3976; Railway |
 | Promote staging → prod (the same image), clone a project — **built, plan 0038** | P2 | Heroku pipelines |
-| Preview lifecycle: auto-delete on PR close/TTL, per-server cap, DB seed per preview, previews from CI images, fork PRs need approval | P2 | Dokploy #2462, #2386 |
+| Preview lifecycle: auto-delete on PR close/TTL, per-server cap, DB seed per preview, previews from CI images, fork PRs need approval (**built, plan 0045, without previews from CI images**) | P2 | Dokploy #2462, #2386 |
 | DB major-version upgrade (guided, old volume kept; **built, plan 0042**; [guide](guides/database-upgrades.md)); optional PgBouncer (**built, plan 0042**; [guide](guides/databases.md#connection-pooler-for-postgres)) | P2 | pg_upgrade |
 | Backup targets: local disk, SFTP (**built, plan 0042**; [guide](guides/volume-backups.md)) | P2 | Dokploy #416 |
 | Build for the target server's CPU architecture; templates tested on arm64 | P2 | Hetzner CAX, Oracle free tier |

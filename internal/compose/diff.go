@@ -36,6 +36,9 @@ const (
 	DiffUnknown = "not_compared"
 )
 
+const neverCompared = "Never compared: labels, restart, tty, container_name, ports that are not published, an empty command, " +
+	"a disabled health check, and other keys that ServerDock accepts and does nothing with."
+
 // Bounds of one answer.
 const (
 	maxDiffServices = 200
@@ -48,6 +51,8 @@ type DiffView struct {
 	Services  []DiffService `json:"services" doc:"those that differ or could not be compared: the file's in its order, then the removed ones"`
 	Unchanged []string      `json:"unchanged" doc:"services without a difference"`
 	Truncated bool          `json:"truncated,omitempty" doc:"there is more than is listed: variables (see env_cut) or removed services"`
+	// NeverCompared is to be shown with the view: "unchanged" says nothing of these.
+	NeverCompared string `json:"never_compared" doc:"what of a file is never compared, a sentence to show with the view"`
 }
 
 // DiffService is one service that differs, or of which something could not be compared.
@@ -63,7 +68,7 @@ type DiffService struct {
 // DiffField is one setting that differs. Every text in it was written by whoever wrote the
 // file or set up the app.
 type DiffField struct {
-	Field  string `json:"field" doc:"source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env"`
+	Field  string `json:"field" doc:"source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env"`
 	Name   string `json:"name,omitempty" doc:"of env the variable's name as the file or the app writes it, of volume the path in the container"`
 	Change string `json:"change" doc:"added, removed, changed or not_compared"`
 	Old    string `json:"old,omitempty"`
@@ -159,9 +164,14 @@ var passwords = sync.OnceValue(func() *regexp.Regexp {
 		`|` + word + `[a-z0-9_-]*["']?\s*[=:]\s*\S|(?:authorization|bearer)\s+\S`)
 })
 
+// The text is looked at as it is and with what stands between the words of a list or a
+// mapping as written taken away.
 func looksSecret(text string) bool {
-	return appconfig.SecretShape(text) || passwords().MatchString(text)
+	words := between.Replace(text)
+	return appconfig.SecretShape(text) || passwords().MatchString(text) || appconfig.SecretShape(words) || passwords().MatchString(words)
 }
+
+var between = strings.NewReplacer("[", " ", "]", " ", "{", " ", "}", " ", ",", " ", `"`, " ", "'", " ")
 
 // shaped are the settings a password can stand in. Nothing else is ever withheld: an image, a
 // port, a limit, the copies, the user and a mount are what a reviewer has to see.
@@ -220,14 +230,28 @@ func (d *DiffField) new(key, plainText, said string) {
 	d.New, d.NewCut = shownText(said)
 }
 
+// written puts into d the new text as the file writes it. It is withheld by its shape for
+// every setting but the image, whose name a reviewer has to see: a mapping can hold more
+// than the setting it is read for.
+func (d *DiffField) written(key, text string) {
+	if key != sImage && text != "" && looksSecret(text) {
+		d.NewHidden = true
+		return
+	}
+	if text != "" {
+		d.New, d.NewCut = shownText(text)
+	}
+}
+
 // sameText reports whether the setting stands in the file as it did when it was applied. It
 // counts only where a variable is not there: with its value, the values are compared.
 func (s diffSide) sameText(key string) bool {
 	if s.last == nil || s.last.File == nil {
 		return false
 	}
-	text, ok := s.svc.AsWritten[key]
-	return ok && s.last.File.Written[key] == writtenHash(text)
+	// A text that could not be read to its end has no hash, and is never the same.
+	hash, ok := s.svc.WrittenHash[key]
+	return ok && s.last.File.Written[key] == hash
 }
 
 func (s diffSide) lacking(key string) bool {
@@ -244,7 +268,13 @@ func (s diffSide) dependent(field, key, old string, held bool, hide *stored) []D
 	d := DiffField{Field: field, Change: DiffUnknown}
 	d.Variable = len(s.svc.Unset[key]) > 0
 	d.old(key, old, held, hide)
-	d.new(key, s.svc.AsWritten[key], s.svc.AsWritten[key])
+	text := s.svc.AsWritten[key]
+	if key == sSource && s.svc.Build != nil {
+		text = s.svc.Build.Written
+	}
+	d.written(key, text)
+	// What it would be is not known, so it may be a port or a mount of the server.
+	d.Host = field == "volume" || field == sPorts
 	return []DiffField{d}
 }
 
@@ -281,26 +311,38 @@ func (s diffSide) sourceField(base state, hide *stored) (out []DiffField, handle
 		if s.lacking(sImage) {
 			return s.dependent("source", sImage, old, false, hide), true
 		}
-		d := DiffField{Field: "source", Change: changeOf(true, old, s.f[sImage]), Old: clean(old), New: clean("image " + s.f[sImage])}
+		d := DiffField{Field: "source", Change: changeOf(true, old, s.f[sImage])}
+		d.Old, d.OldCut = shownText(old)
+		d.New, d.NewCut = shownText("image " + s.f[sImage])
 		return []DiffField{d}, true
 	}
+	// The image beside a build is only the name the built one gets: named, not compared.
+	var beside []DiffField
+	if image := s.svc.Image; image != "" {
+		if s.lacking(sImage) {
+			image = s.svc.AsWritten[sImage]
+		}
+		d := DiffField{Field: sImage, Change: DiffUnknown}
+		d.written(sImage, image)
+		beside = []DiffField{d}
+	}
 	if s.lacking(sSource) {
-		return s.dependent("source", sSource, old, false, hide), true
+		return append(s.dependent("source", sSource, old, false, hide), beside...), true
 	}
 	is := buildText(b.Context, b.Dockerfile)
 	if old == is && len(b.Other) == 0 {
-		return nil, true
+		return beside, true
 	}
 	d := DiffField{Field: "source", Change: changeOf(s.exists, old, is)}
 	if len(b.Other) > 0 {
 		if old == is {
 			d.Change = DiffUnknown
 		}
-		is += ", also sets (not compared): " + strings.Join(b.Other, ", ")
+		is += ", also sets (not compared): " + named(b.Other)
 	}
 	d.Old, d.OldCut = shownText(old)
 	d.New, d.NewCut = shownText(is)
-	return []DiffField{d}, true
+	return append([]DiffField{d}, beside...), true
 }
 
 // portsField compares the published ports besides the web one.
@@ -353,10 +395,36 @@ func (s diffSide) envFileField(hide *stored) []DiffField {
 	return []DiffField{d}
 }
 
+// dependsField compares the order of the deploys.
+func (s diffSide) dependsField(hide *stored) []DiffField {
+	if s.lacking(sDepends) {
+		return s.dependent(sDepends, sDepends, "", false, hide)
+	}
+	is := strings.Join(slices.Sorted(slices.Values(s.svc.DependsOn)), ", ")
+	d := DiffField{Field: sDepends}
+	switch {
+	case s.last != nil && s.last.File != nil:
+		old := strings.Join(s.last.File.DependsOn, ", ")
+		if old == is {
+			return nil
+		}
+		d.Change = changeOf(s.exists, old, is)
+		d.Old, d.OldCut = shownText(old)
+	case is == "":
+		return nil
+	case s.exists:
+		d.Change = DiffUnknown // the app does not say what it was deployed after
+	default:
+		d.Change = DiffAdded
+	}
+	d.New, d.NewCut = shownText(is)
+	return []DiffField{d}
+}
+
 // fieldRank orders a service's differences: what runs and what it can reach first, the
 // variables last.
 func fieldRank(field string) int {
-	order := []string{"source", sImage, sCommand, sEntrypoint, sPorts, sPublic, sPort, "volume", sMemory, sCPUs}
+	order := []string{"source", sImage, sCommand, sEntrypoint, sDepends, sPorts, sPublic, sPort, "volume", sMemory, sCPUs}
 	if i := slices.Index(order, field); i >= 0 {
 		return i
 	}
@@ -380,7 +448,7 @@ func (s diffSide) fields(base state, hide *stored) []DiffField {
 	}
 	// An env_file that was not pasted may hold any variable not written under environment.
 	unpasted := map[string]bool{}
-	if len(s.svc.NotPasted) > 0 {
+	if len(s.svc.NotPasted) > 0 || s.svc.OpenNames {
 		for k := range keys {
 			if name, ok := strings.CutPrefix(k, sEnv); ok && !slices.Contains(s.svc.Written, name) {
 				unpasted[k] = true
@@ -394,6 +462,7 @@ func (s diffSide) fields(base state, hide *stored) []DiffField {
 	}
 	out = append(out, s.portsField(hide)...)
 	out = append(out, s.envFileField(hide)...)
+	out = append(out, s.dependsField(hide)...)
 	for _, k := range slices.Sorted(maps.Keys(keys)) {
 		old, is := base[k], s.f[k]
 		unknown := s.lacking(k) || unpasted[k]
@@ -416,7 +485,7 @@ func (s diffSide) fields(base state, hide *stored) []DiffField {
 			d.Field, d.Name = "volume", clean(target)
 		}
 		switch {
-		case k == sHealth, k == sSource, k == sPorts, k == sEnvFile: // said elsewhere
+		case k == sHealth, k == sSource, k == sPorts, k == sEnvFile, k == sDepends: // said elsewhere
 			continue
 		case k == sImage && sourceSaid:
 			continue
@@ -441,7 +510,7 @@ func (s diffSide) fields(base state, hide *stored) []DiffField {
 			// write guesses there: only an older one is held against stored values.
 			d.old(k, old, old != s.p[k], hide)
 			if d.Change == DiffUnknown {
-				d.new(k, s.svc.AsWritten[k], s.svc.AsWritten[k])
+				d.written(k, s.svc.AsWritten[k])
 			} else if is != "" {
 				d.new(k, plain(k, is), words(k, is))
 				d.Unshown = d.Old != "" && d.Old == d.New
@@ -479,7 +548,7 @@ func diffView(ctx context.Context, sides []diffSide, removed []string, others ..
 	for _, st := range others {
 		hide.add(st)
 	}
-	out := &DiffView{Services: []DiffService{}, Unchanged: []string{}}
+	out := &DiffView{Services: []DiffService{}, Unchanged: []string{}, NeverCompared: neverCompared}
 	variables := 0
 	for _, s := range sides {
 		if err := ctx.Err(); err != nil {

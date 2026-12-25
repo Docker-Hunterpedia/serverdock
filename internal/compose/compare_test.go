@@ -61,7 +61,7 @@ func TestEveryServiceFieldIsCompared(t *testing.T) {
 	// themselves are in Env.
 	// AsWritten, Build and EnvFiles are of the view of what a file changes (diff.go): no apply
 	// takes a setting from them.
-	skip := map[string]bool{"AsWritten": true, "Build": true, "EnvFiles": true, "NotPasted": true, "Needed": true, "Written": true, "Unset": true, "Name": true, "DependsOn": true, "Ports": true}
+	skip := map[string]bool{"AsWritten": true, "WrittenHash": true, "OpenNames": true, "Build": true, "EnvFiles": true, "NotPasted": true, "Needed": true, "Written": true, "Unset": true, "Name": true, "DependsOn": true, "Ports": true}
 	base := Service{StopGraceS: -1}
 	typ := reflect.TypeOf(base)
 	for i := range typ.NumField() {

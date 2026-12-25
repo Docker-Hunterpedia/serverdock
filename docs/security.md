@@ -229,7 +229,7 @@ The shared token is gone since M10b: this section now covers a compromised remot
 - **Review points (M5):** rootless BuildKit runs with `seccomp=unconfined` and `apparmor=unconfined` (G16); the rule 10 pre-check runs inside BuildKit's network namespace, but BuildKit resolves the name again (G17); a Dockerfile can read the git token used to fetch it (G18).
 - **Accepted (plan 0044):** a build from Git still follows a `# syntax=` line, so a repository can choose the program that reads its Dockerfile. Whoever can push to a connected repository can already run code in the builder that all apps share.
 - **Accepted (plan 0044):** `ADD --checksum=sha256:... https://...` takes a file from the shared build cache without asking the server, so an app that knows the SHA-256 of a private file that another app fetched can get it.
-- Planned: PR previews are Phase 2 and off by default; Compose path confinement, no remote `include`, interpolation never reads the process environment, and the full deny-list (M6).
+- PR previews (built, plan 0045) are off by default: see A14. Planned: Compose path confinement, no remote `include`, interpolation never reads the process environment, and the full deny-list (M6).
 - A Compose stack's record of its last file (`compose_stacks.applied`, sealed) holds the values that file gave its secret variables. A rotated value, or a deleted service's, stays in it until the next apply of that stack. A copy of a project without its secrets does not get the record.
 
 ### A9 — Prompt injection (M9 and later)
@@ -295,6 +295,24 @@ An enrolled server builds only after `serverdock-agent builder on` on its own co
 
 The image passes through the panel and is not stored there. A deleted app's images on another server are asked for daily until that server answered; after 90 days a **revoked** server is given up, and a machine that is enrolled again under the same name is not asked at all: images of deleted apps stay on such a machine (`docker images 'serverdock.invalid/*'`) until they are removed there by hand.
 
+Choosing the builder for a processor needs a signed-in administrator with a fresh two-factor code; no API token can. A server enrolled again under an old name is not the builder until it is chosen again.
+
+### A14 — Pull request previews (plan 0045, ADR 0048)
+
+A preview runs code that nobody has deployed on purpose. Off by default, per project, switched on with a fresh two-factor code.
+
+| Threat | What limits it |
+|---|---|
+| A forged or replayed webhook | Proof before the body is read, delivery ids kept, a quota of its own for pull requests and for forks, older events ignored |
+| A fork or bot runs its code on your server | Off by default. Only on a connected server kept for that; every commit approved by an administrator with a fresh code, checked again when built and deployed |
+| The same code reads secrets | No secret variable, git or registry credential, database copy or kept cache for a fork; an own branch gets only the variables listed for previews |
+| Code of a preview reaches beyond it | Its own project network and capped memory and processor. It **can** reach the internet, the server's local network and its metadata address |
+| Cookies of the panel or an app | A base domain under the same registrable domain is refused with forks, and needs an explicit tick otherwise |
+| Production data leaks through a copy | A copy only when asked for, only for own branches, before the preview first runs and only behind a login; no backups of a preview; volumes deleted with it; open previews removed when a ServerDock backup is restored |
+| A preview becomes a way into the project | Creating services, databases, stacks or clones in it, a source, webhooks, ports, promotion and removing the last login of a copy are refused, for administrators too |
+
+Accepted: everyone who can push a branch can read whatever a preview is given, a copy included, and a preview without a login is open to whoever knows its address.
+
 ## M2 surface (as built, with the tests that pin it)
 
 Moved to the evidence page: [M2 surface (as built, with the tests that pin it)](security-evidence.md#m2-surface-as-built-with-the-tests-that-pin-it). The model page keeps the threats, rules, gaps and accepted risks; the tests that pin each control are on the evidence page.
@@ -335,7 +353,7 @@ UX polish and off-site state archives (plan 0020, ADR 0023): [evidence](security
 5. **Secrets** are encrypted at rest with a key outside the DB. They never appear in logs, errors, URLs, audit rows or AI/MCP output. Revealing one requires fresh 2FA and is audited intent-first. *(As built, plan 0033 / ADR 0033: the master key is a ring. The current key seals every secret and is named by a 4-byte id in each ciphertext; `admin rekey-master` re-seals the whole database under a new key in one transaction and keeps the old key in `DATA/keys/retired/`, so an older state archive still opens. A key is never deleted by ServerDock. Only registered column shapes can be sealed, so a new secret column cannot be added without being listed for re-keying.)* **Limit, agent certificates (plan 0033):** a replacement connection with the same certificate from the same IP address as the live one is never pinged, because it looks like the same server reconnecting; only a second connection from another address that answers a ping raises a takeover alert and pauses renewal.
 6. **Auth is equal everywhere.** REST, WebSocket, terminal and MCP share one authz layer (the action registry). CI runs an RBAC matrix over every route, including the debug socket's. Sessions are revoked on password or 2FA change. CSRF tokens, a strict CSP, SameSite cookies and rate limits apply.
 7. **Dangerous actions** (host terminal, delete, restore, secret reveal, destructive AI tools) need fresh 2FA and name the exact target.
-8. **PR previews from forks** are off by default and never get secrets.
+8. **PR previews from forks** are off by default, run on a server of their own after an approval per commit, and never get secrets.
 9. **AI and MCP** act with the caller's permissions or less. Writes need approval enforced on the server. Tool output is untrusted data. Secrets are redacted before anything is sent. There is no raw shell tool by default.
 10. **Releases** are signed: a signed manifest per artifact binding version, OS/arch, file name and SHA-256, verified with an embedded key set (ADR 0017, M7a). Self-update verifies the signature before any swap and refuses downgrades. Dependencies are pinned and scanned (govulncheck; dependency update bot, G14). SBOM and provenance: decided in ADR 0017 (G14).
 11. **No unauthenticated windows.** Setup needs the console token. Restore is console-only, from an authentic archive.

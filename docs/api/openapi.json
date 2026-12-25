@@ -4809,6 +4809,10 @@
             "additionalProperties": false,
             "description": "what the file changes in the applied state (absent when the file is refused); of a variable only its name",
             "properties": {
+              "never_compared": {
+                "description": "what of a file is never compared, a sentence to show with the view",
+                "type": "string"
+              },
               "services": {
                 "description": "those that differ or could not be compared: the file's in its order, then the removed ones",
                 "items": {
@@ -4835,7 +4839,7 @@
                             "type": "boolean"
                           },
                           "field": {
-                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env",
+                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env",
                             "type": "string"
                           },
                           "hidden": {
@@ -4917,7 +4921,8 @@
             },
             "required": [
               "services",
-              "unchanged"
+              "unchanged",
+              "never_compared"
             ],
             "type": [
               "object",
@@ -19667,6 +19672,10 @@
           "diff": {
             "additionalProperties": false,
             "properties": {
+              "never_compared": {
+                "description": "what of a file is never compared, a sentence to show with the view",
+                "type": "string"
+              },
               "services": {
                 "description": "those that differ or could not be compared: the file's in its order, then the removed ones",
                 "items": {
@@ -19693,7 +19702,7 @@
                             "type": "boolean"
                           },
                           "field": {
-                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env",
+                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env",
                             "type": "string"
                           },
                           "hidden": {
@@ -19775,7 +19784,8 @@
             },
             "required": [
               "services",
-              "unchanged"
+              "unchanged",
+              "never_compared"
             ],
             "type": [
               "object",
@@ -45174,6 +45184,10 @@
             "additionalProperties": false,
             "description": "what the file changes in the applied state (absent when the file is refused); of a variable only its name",
             "properties": {
+              "never_compared": {
+                "description": "what of a file is never compared, a sentence to show with the view",
+                "type": "string"
+              },
               "services": {
                 "description": "those that differ or could not be compared: the file's in its order, then the removed ones",
                 "items": {
@@ -45200,7 +45214,7 @@
                             "type": "boolean"
                           },
                           "field": {
-                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env",
+                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env",
                             "type": "string"
                           },
                           "hidden": {
@@ -45282,7 +45296,8 @@
             },
             "required": [
               "services",
-              "unchanged"
+              "unchanged",
+              "never_compared"
             ],
             "type": [
               "object",
