@@ -575,6 +575,19 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 	if err := snap.Validate(); err != nil {
 		return fmt.Errorf("%s: %v", appconfig.FileName, err)
 	}
+	// The web port rules of an exposed app, asked here so that a clash ends the build before
+	// it builds. The enqueue asks again (checkFileRow).
+	if file.App.Port != nil {
+		var exposed bool
+		if err := e.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM services WHERE id = ?1 AND public_port IS NOT NULL) OR EXISTS(SELECT 1 FROM domains WHERE service_id = ?1)`, b.service).Scan(&exposed); err != nil {
+			return failed
+		}
+		if exposed {
+			if err := checkWebPort(ctx, e.DB.R, b.service, snap.ContainerPort); err != nil {
+				return shownConfig(err, failed)
+			}
+		}
+	}
 	err = e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		id, err := storeConfig(ctx, tx, e.Box, b.service, data, e.stamp())
 		if err != nil {

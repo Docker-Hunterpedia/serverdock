@@ -4,7 +4,7 @@
 	import { ApiError, runAction, withStepUp, Cancelled } from './api';
 	import Alerts from './Alerts.svelte';
 	import Field from './Field.svelte';
-	import { fromWords, keyLabel, loweredLines, type ConfigFile } from './configfile';
+	import { fromWords, keyLabel, loweredLines, notUsedLines, type ConfigFile } from './configfile';
 	import type { ServiceCtx } from './servicectx.svelte';
 	import { mutationMessage } from './services';
 
@@ -80,7 +80,7 @@
 				{:else}
 					<p>The live version was built with {fromWords(info.live)}, which sets{info.live.keys?.length ? ':' : ' nothing.'}</p>
 					<ul>{#each info.live.keys ?? [] as key (key)}<li>{keyLabel(key)} (<code>{key}</code>){info.live_values?.[key] ? `: ${info.live_values[key]}` : ''}</li>{/each}</ul>
-					{#each loweredLines(info.live) as line (line)}<p class="hint">{line}</p>{/each}
+					{#each [...loweredLines(info.live), ...notUsedLines(info.live)] as line (line)}<p class="hint">{line}</p>{/each}
 					<details>
 						<summary>Show the file</summary>
 						<!-- svelte-ignore a11y_no_noninteractive_tabindex (a wide file scrolls: the keyboard must reach it) -->

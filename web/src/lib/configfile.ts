@@ -14,6 +14,8 @@ export const fromWords = (f: FromFile) => `serverdock.toml${f.commit ? ` in ${f.
  *  now (never a command or a variable's value) and where to change it. */
 export function mark(info: ConfigFile | undefined, key: string): string {
 	const live = info?.live;
+	const unused = live?.not_used?.find((n) => n.key === key);
+	if (live && unused) return ` ${fromWords(live)} names this, and the live version does not use it: ${unused.reason}.`;
 	if (!live?.keys?.includes(key)) return '';
 	const from = fromWords(live);
 	const value = info?.live_values?.[key];
@@ -51,6 +53,9 @@ export const loweredLines = (f: FromFile) =>
 		const n = (v: number) => (l.key.endsWith('cpus') ? `${v / 1000} CPU` : `${v} ${unit}`);
 		return `${l.key}: the file asks for ${n(l.file)}, lowered to ${n(l.used)}.`;
 	});
+
+/** What the file names and the version does not run with, one sentence each. */
+export const notUsedLines = (f: FromFile) => (f.not_used ?? []).map((n) => `${keyLabel(n.key)} (${n.key}): not used, ${n.reason}.`);
 
 /** For the promotion's confirmation: the settings of the source's file that the target will run without. */
 export async function promotionLines(from: string, to: string, number: number): Promise<string[]> {

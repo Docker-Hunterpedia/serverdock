@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/appconfig"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 )
 
 // SetConfigFileIn is the input of services.set_config_file.
@@ -53,11 +54,18 @@ type LoweredOut struct {
 	Used int    `json:"used" doc:"what the version runs with"`
 }
 
+// NotUsedOut is a setting the file names that the version does not run with, and why.
+type NotUsedOut struct {
+	Key    string `json:"key"`
+	Reason string `json:"reason"`
+}
+
 // FromFileOut is what a version took from its serverdock.toml: names and numbers, never
 // text of the file.
 type FromFileOut struct {
 	Commit  string       `json:"commit,omitempty"`
-	Keys    []string     `json:"keys" doc:"the settings the file names, such as app.port or env.LOG_LEVEL"`
+	Keys    []string     `json:"keys" doc:"the settings of the file the version runs with, such as app.port or env.LOG_LEVEL"`
+	NotUsed []NotUsedOut `json:"not_used,omitempty" doc:"the settings the file names that the version does not run with"`
 	Lowered []LoweredOut `json:"lowered,omitempty"`
 	Lost    bool         `json:"lost,omitempty" doc:"the file can no longer be read; build again"`
 }
@@ -84,6 +92,36 @@ func configReadAt(g gitRow) string {
 		return g.configPath.String
 	}
 	return path.Join(g.contextDir, appconfig.FileName)
+}
+
+// fromFileOf is what the version of s took from its file, and what of it it does not run:
+// the one answer to that question, which the panel only shows.
+func fromFileOf(ctx context.Context, q rowQuerier, box *secretbox.Box, service int64, f appconfig.File, s Snapshot) (*FromFileOut, error) {
+	vars, err := panelVars(ctx, q, box, service, s.EnvVersionID)
+	if err != nil {
+		return nil, err
+	}
+	out := &FromFileOut{Commit: s.Commit, Keys: []string{}, Lowered: lowered(f, s)}
+	for _, key := range fileKeys(f) {
+		reason := ""
+		part := strings.Split(key, ".")
+		switch {
+		case part[0] == "env" && slices.ContainsFunc(vars, func(v envDocVar) bool { return v.Name == part[1] }):
+			reason = "the variable saved in the panel wins"
+		case key == "deploy.before" && s.Before == nil, key == "deploy.after" && s.After == nil:
+			reason = "a rollback runs no command around a deploy"
+		case part[0] == "processes" && !slices.ContainsFunc(s.Processes, func(p Process) bool { return p.Name == part[1] }):
+			reason = "that worker is not on the Processes card"
+		case key == "app.strategy" && s.Strategy != *f.App.Strategy:
+			reason = "a volume the app writes to forces stop-first"
+		}
+		if reason == "" {
+			out.Keys = append(out.Keys, key)
+		} else {
+			out.NotUsed = append(out.NotUsed, NotUsedOut{Key: key, Reason: reason})
+		}
+	}
+	return out, nil
 }
 
 // liveValues are what the live version runs with for the settings its file names, where the
@@ -205,13 +243,15 @@ func (d *svcDeps) configFile(ctx context.Context, ref string) (ConfigFileOut, er
 		out.Live.Lost = true
 		return out, nil
 	}
-	file, err := appconfig.Read(data, appconfig.Options{})
+	file, err := appconfig.Read(data, appconfig.Options{Stored: true})
 	if err != nil {
 		out.Live.Lost = true
 		return out, nil
 	}
 	out.Text = string(data)
-	out.Live.Keys, out.Live.Lowered = fileKeys(file), lowered(file, live)
+	if out.Live, err = fromFileOf(ctx, d.DB.R, d.Box, r.id, file, live); err != nil {
+		return ConfigFileOut{}, err
+	}
 	out.Values = liveValues(file, live)
 	return out, nil
 }

@@ -124,6 +124,9 @@ type Static struct {
 type Options struct {
 	// SecretNames are the names of the service's secret variables in the panel.
 	SecretNames []string
+	// Stored: the file was accepted when its build read it. What looks like a secret is
+	// judged only for a new file, so that a version that runs can always be started again.
+	Stored bool
 	// CheckSecrets refuses a name in build.secrets that is not in SecretNames: at a build.
 	CheckSecrets bool
 	// MinHealthTimeoutS is the shortest health timeout that can pass when the service waits
@@ -220,7 +223,7 @@ func Read(data []byte, opts Options) (File, error) {
 	if err != nil {
 		return none, parseError(err)
 	}
-	c := &checker{text: text, keys: md.Keys(), secrets: opts.SecretNames, checkSecrets: opts.CheckSecrets, minHealth: opts.MinHealthTimeoutS}
+	c := &checker{text: text, keys: md.Keys(), secrets: opts.SecretNames, checkSecrets: opts.CheckSecrets, stored: opts.Stored, minHealth: opts.MinHealthTimeoutS}
 	// The decoder matches keys without their case; we do not.
 	for _, key := range md.Keys() {
 		if !knownKey(key) {
@@ -368,6 +371,7 @@ type checker struct {
 
 	minHealth    int
 	checkSecrets bool
+	stored       bool
 }
 
 // lineAt makes the decoder say on which line a key stands: its errors carry the position, and
@@ -458,7 +462,7 @@ func (c *checker) command(cmd []string, valid func([]string) error, key ...strin
 		}
 		c.check(err, key...)
 	}
-	if slices.ContainsFunc(cmd, secretValue) {
+	if !c.stored && slices.ContainsFunc(cmd, secretValue) {
 		c.fail(key, "the command holds what looks like a secret; pass it as a secret variable and write $(NAME)")
 	}
 }
@@ -701,6 +705,7 @@ func (c *checker) variables(vars map[string]string, table ...string) {
 		switch {
 		case slices.Contains(c.secrets, name):
 			c.fail(key, "this is a secret variable of the app; its value stays in the panel")
+		case c.stored:
 		case secretName(name):
 			c.fail(key, "the name says this is a secret; set it as a secret variable in the panel, not in the repository")
 		case secretValue(value):

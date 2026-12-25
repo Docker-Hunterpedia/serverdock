@@ -20,7 +20,7 @@
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
 	import { ApiError, Cancelled, runAction, signedOutReason } from '../../../../../../../lib/api';
 	import { DeployWatch } from '../../../../../../../lib/deploywatch.svelte';
-	import { fromWords, loweredLines } from '../../../../../../../lib/configfile';
+	import { fromWords, loweredLines, notUsedLines } from '../../../../../../../lib/configfile';
 	import { takeCreated, type Created } from '../../../../../../../lib/flow.svelte';
 	import {
 		KIND_WORDS,
@@ -358,9 +358,9 @@
 				{#if file}
 					<dt class="from-file">From {fromWords(file)}</dt>
 					<dd class="from-file" data-testid="deploy-config-file">
-						{#if file.lost}The file can no longer be read. Build again.{:else if !file.keys?.length}No setting{:else}
+						{#if file.lost}The file can no longer be read. Build again.{:else if !file.keys?.length && !file.not_used?.length}No setting{:else}
 							<ul>{#each file.keys as key (key)}<li><code>{key}</code></li>{/each}</ul>
-							{#each loweredLines(file) as line (line)}<p>{line}</p>{/each}
+							{#each [...loweredLines(file), ...notUsedLines(file)] as line (line)}<p>{line}</p>{/each}
 						{/if}
 					</dd>
 				{/if}

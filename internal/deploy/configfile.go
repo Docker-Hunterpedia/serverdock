@@ -301,7 +301,9 @@ func readStored(ctx context.Context, q rowQuerier, box *secretbox.Box, service, 
 	if err != nil {
 		return appconfig.File{}, err
 	}
-	file, err := appconfig.Read(data, appconfig.Options{})
+	// Only a new file is judged for what looks like a secret: a later ServerDock that knows
+	// more shapes must still start the versions that run today.
+	file, err := appconfig.Read(data, appconfig.Options{Stored: true})
 	if err != nil {
 		return file, actions.Conflict("%v", err)
 	}

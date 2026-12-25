@@ -319,13 +319,15 @@ func (d *deployReads) one(ctx context.Context, ref string, number int, extra ...
 
 // fromFile is what the deploy of s took from its file.
 func (d *deployReads) fromFile(ctx context.Context, service int64, s Snapshot) *FromFileOut {
-	out := &FromFileOut{Commit: s.Commit, Keys: []string{}}
+	lost := &FromFileOut{Commit: s.Commit, Keys: []string{}, Lost: true}
 	file, err := readStored(ctx, d.DB.R, d.Box, service, s.ConfigFileID)
 	if err != nil {
-		out.Lost = true
-		return out
+		return lost
 	}
-	out.Keys, out.Lowered = fileKeys(file), lowered(file, s)
+	out, err := fromFileOf(ctx, d.DB.R, d.Box, service, file, s)
+	if err != nil {
+		return lost
+	}
 	return out
 }
 

@@ -389,6 +389,11 @@ func TestAPortFromTheFileCannotBeAForwardedOne(t *testing.T) {
 	if g.deploys() != 0 {
 		t.Fatal("queued")
 	}
+	// At the config stage, before anything is built.
+	var code string
+	if err := g.st.R.QueryRow(`SELECT reason_code FROM builds`).Scan(&code); err != nil || code != build.CodeConfig {
+		t.Fatal(err, code)
+	}
 }
 
 type fakeUploads struct{ err error }

@@ -94,7 +94,7 @@
 
 	// serverdock.toml gives some variables a default: removing one here brings the file's value back.
 	let config: ConfigFile | undefined = $state();
-	const fileVars = $derived((config?.live?.keys ?? []).filter((k) => k.startsWith('env.')).map((k) => k.slice(4)));
+	const fileVars = $derived([...(config?.live?.keys ?? []), ...(config?.live?.not_used ?? []).map((n) => n.key)].filter((k) => k.startsWith('env.')).map((k) => k.slice(4)));
 	onMount(() => {
 		if (isAdmin())
 			void getConfigFile(ctx.ref).then(
