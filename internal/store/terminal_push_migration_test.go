@@ -104,9 +104,11 @@ func TestMigration0031EmptyAndFilled(t *testing.T) {
 		{"push_subscriptions", "an empty label", with(sub, "label", "")},
 		{"push_subscriptions", "a long label", with(sub, "label", strings.Repeat("x", 61))},
 		{"push_subscriptions", "show_names 2", with(sub, "show_names", 2)},
-		{"push_subscriptions", "an unknown error", with(sub, "last_error", "x", "last_error_at", 1)},
+		{"push_subscriptions", "an unknown error", with(sub, "last_error", "x", "last_error_at", 1, "failing_since", 1)},
 		{"push_subscriptions", "an error without a time", with(sub, "last_error", "busy")},
 		{"push_subscriptions", "a time without an error", with(sub, "last_error_at", 1)},
+		{"push_subscriptions", "an error without its start", with(sub, "last_error", "busy", "last_error_at", 1)},
+		{"push_subscriptions", "a start without an error", with(sub, "failing_since", 1)},
 	} {
 		if err := insert(c.table, c.row); err == nil {
 			t.Errorf("%s: %s was accepted", c.table, c.what)

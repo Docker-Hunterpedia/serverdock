@@ -24,7 +24,7 @@ func (m *maintenance) pruneAccess(ctx context.Context) {
 		}{
 			{`DELETE FROM terminal_sessions WHERE state = 'ended' AND ended_at < ?`, now.Add(-terminalKeep).Unix()},
 			{`DELETE FROM terminal_sessions WHERE state = 'ended' AND id NOT IN (SELECT id FROM terminal_sessions ORDER BY id DESC LIMIT ?)`, terminalRows},
-			{`DELETE FROM push_subscriptions WHERE last_error IS NOT NULL AND coalesce(last_ok_at, created_at) < ?`, now.Add(-deviceErrored).Unix()},
+			{`DELETE FROM push_subscriptions WHERE failing_since < ?`, now.Add(-deviceErrored).Unix()},
 		} {
 			if _, err := tx.ExecContext(ctx, q.query, q.arg); err != nil {
 				return err

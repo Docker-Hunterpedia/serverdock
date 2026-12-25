@@ -34,20 +34,20 @@ func TestPruneAccess(t *testing.T) {
 	term("old", 91)
 	term("kept", 89)
 	exec(`INSERT INTO terminal_sessions(public_id, kind, user_id, session_ref, target, created_at) VALUES ('wwwwwwwwwwwwwwwwwwwwwwww', 'container', 1, 's', 'shop/web', 1)`)
-	sub := func(i int, created int, ok any, lastError any) {
+	sub := func(i int, created int, ok any, lastError any, failingDays int) {
 		t.Helper()
-		var at any
+		var at, since any
 		if lastError != nil {
-			at = day(1)
+			at, since = day(1), day(failingDays)
 		}
-		exec(`INSERT INTO push_subscriptions(public_id, user_id, session_ref, endpoint_hash, sub_enc, provider, origin, label, created_at, last_ok_at, last_error, last_error_at)
-			VALUES (?, 1, 's', CAST(printf('%-32d', ?) AS BLOB), x'00', 'google', 'o', ?, ?, ?, ?, ?)`, fmt.Sprintf("%024d", i), i, fmt.Sprint(i), day(created), ok, lastError, at)
+		exec(`INSERT INTO push_subscriptions(public_id, user_id, session_ref, endpoint_hash, sub_enc, provider, origin, label, created_at, last_ok_at, last_error, last_error_at, failing_since)
+			VALUES (?, 1, 's', CAST(printf('%-32d', ?) AS BLOB), x'00', 'google', 'o', ?, ?, ?, ?, ?, ?)`, fmt.Sprintf("%024d", i), i, fmt.Sprint(i), day(created), ok, lastError, at, since)
 	}
-	sub(1, 100, nil, "refused")    // never worked, errors for long
-	sub(2, 100, day(61), "busy")   // worked, long ago
-	sub(3, 100, day(59), "busy")   // worked lately
-	sub(4, 100, nil, nil)          // nothing was ever sent
-	sub(5, 59, nil, "unreachable") // new
+	sub(1, 100, nil, "refused", 61)     // never worked, errors for long
+	sub(2, 100, day(61), "busy", 1)     // quiet for two months, then one busy provider: stays
+	sub(3, 100, day(90), "busy", 59)    // errors for not yet 60 days
+	sub(4, 100, nil, nil, 0)            // nothing was ever sent
+	sub(5, 100, day(80), "refused", 61) // worked, errors for long since
 	m.pruneAccess(context.Background())
 	got := func(q string) (v string) {
 		t.Helper()
@@ -59,7 +59,7 @@ func TestPruneAccess(t *testing.T) {
 	if v := got(`SELECT group_concat(trim(public_id, ' '), ',') FROM (SELECT public_id FROM terminal_sessions ORDER BY id)`); v != fmt.Sprintf("%024s", "kept")+",wwwwwwwwwwwwwwwwwwwwwwww" {
 		t.Errorf("terminals: %s", v)
 	}
-	if v := got(`SELECT group_concat(label, ',') FROM (SELECT label FROM push_subscriptions ORDER BY id)`); v != "3,4,5" {
+	if v := got(`SELECT group_concat(label, ',') FROM (SELECT label FROM push_subscriptions ORDER BY id)`); v != "2,3,4" {
 		t.Errorf("subscriptions: %s", v)
 	}
 	// At most 1,000 rows of what has ended.

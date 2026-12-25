@@ -77,7 +77,11 @@ CREATE TABLE push_subscriptions (
 	last_ok_at    INTEGER,
 	last_error    TEXT CHECK (last_error IN ('unreachable', 'refused', 'busy', 'rejected_key')),
 	last_error_at INTEGER,
-	CHECK ((last_error IS NULL) = (last_error_at IS NULL))
+	-- Since when nothing but errors: set by the first error after a success, cleared by a
+	-- success. The daily run deletes by it.
+	failing_since INTEGER,
+	CHECK ((last_error IS NULL) = (last_error_at IS NULL)),
+	CHECK ((last_error IS NULL) = (failing_since IS NULL))
 ) STRICT;
 CREATE INDEX push_subscriptions_user ON push_subscriptions(user_id);
 
