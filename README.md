@@ -90,7 +90,7 @@ Limits: no browser terminal yet, and a fresh install that is interrupted near it
 
 ## What's next
 
-Phase 2, multi-server and builds, has started: remote servers are in v0.1.1. Built and coming with the next release: scheduled jobs, one-off commands and a command line (`serverdock app`), config files, promoting a version and cloning a project, push to deploy from GitLab, Gitea and Bitbucket, more alert channels, restore tests, and changes that an AI client asks for and you approve in the panel. Still planned, not built: a web terminal, templates, PR previews, Cloudflare Tunnel and DNS integration, ShieldDock app protection, volume backups, and a minimal second user. After that: light built-in AI (Phase 3), teams (Phase 4), and company scale (Phase 5).
+Phase 2, multi-server and builds, has started: remote servers are in v0.1.1. Built and coming with the next release: scheduled jobs, one-off commands and a command line (`serverdock app`), config files, promoting a version and cloning a project, push to deploy from GitLab, Gitea and Bitbucket, more alert channels, restore tests, volume backups with restore (also for apps on remote servers), and changes that an AI client asks for and you approve in the panel. Still planned, not built: a web terminal, templates, PR previews, Cloudflare Tunnel and DNS integration, ShieldDock app protection, and a minimal second user. After that: light built-in AI (Phase 3), teams (Phase 4), and company scale (Phase 5).
 
 ```mermaid
 flowchart LR
