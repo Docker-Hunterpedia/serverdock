@@ -295,6 +295,17 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 		if !slices.ContainsFunc(services[e.Service].Env, func(have compose.EnvVar) bool { return have.Name == e.Variable && have.Value == v.before }) {
 			return nil, fmt.Errorf("template.toml: first_account.then: %s: %s needs the variable %s to be %q until then", e.Effect, e.Service, e.Variable, v.before)
 		}
+		// An update finds the variable by the file's own name for it, so that a claimed
+		// project keeps what the claim wrote.
+		uses, err := t.uses()
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(t.Variables, func(x Variable) bool {
+			return x.Default != nil && *x.Default == v.before && slices.Contains(uses[x.Name], use{e.Service, e.Variable})
+		}) {
+			return nil, fmt.Errorf("template.toml: first_account.then: %s: %s must come from a [[variable]] with the default %q", e.Effect, e.Variable, v.before)
+		}
 	}
 	for name, tag := range t.Test.From {
 		s, ok := services[name]

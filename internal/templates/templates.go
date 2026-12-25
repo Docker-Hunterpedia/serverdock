@@ -126,7 +126,8 @@ func (in ProjectIn) Validate() error {
 // ClaimedOut is the output of templates.claimed.
 type ClaimedOut struct {
 	Project string `json:"project"`
-	// Changed are the services whose settings changed and whose deploy was queued.
+	Account string `json:"account" doc:"claimed, or closing: sign-up closes when the queued deploy has succeeded, and the project stays unclaimed until then"`
+	// Changed are the services whose settings changed or whose deploy was queued.
 	Changed []string `json:"changed"`
 	Notice  string   `json:"notice"`
 }
@@ -160,10 +161,17 @@ func Register(r *actions.Registry, d Deps) {
 				if err := rows.Scan(&one.Project, &one.Template, &one.Version, &one.Account); err != nil {
 					return out, err
 				}
-				one.Account = d.accountOf(one.Template, one.Account)
 				out.Installed = append(out.Installed, one)
 			}
-			return out, rows.Err()
+			if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+				return out, err
+			}
+			for i, one := range out.Installed {
+				if out.Installed[i].Account, err = d.settle(ctx, one.Project, one.Template, one.Account); err != nil {
+					return out, err
+				}
+			}
+			return out, nil
 		},
 	})
 	actions.Register(r, actions.Def[GetIn, Template]{
@@ -264,7 +272,7 @@ func (d Deps) install(ctx context.Context, c actions.Call, in InstallIn) (Instal
 	}
 	web := in.Project + "/" + t.Web.Service
 	unfinished := func(err error) error {
-		return actions.Conflict("the services of %s are saved, but the install did not finish: %s. Open the project to see what is missing; pressing Install again will not finish it", in.Project, userText(err))
+		return actions.Conflict("the services of %s are saved, but the install did not finish: %s. Open the project to see what is missing. Pressing Install again will not finish it: delete the project and install again", in.Project, userText(err))
 	}
 	ready := func(ctx context.Context) error {
 		for _, db := range t.Databases {
@@ -407,84 +415,20 @@ func (d Deps) setAccount(ctx context.Context, project, from, to string) error {
 	})
 }
 
-func (d Deps) claimed(ctx context.Context, c actions.Call, in ProjectIn) (ClaimedOut, error) {
-	out := ClaimedOut{Project: in.Project, Changed: []string{}}
-	id, account, err := d.installed(ctx, in.Project)
-	if err != nil {
-		return out, err
-	}
-	if account != "unclaimed" {
-		return out, actions.Conflict("%s has no first account to claim", in.Project)
-	}
-	t, err := d.find(id)
-	if err != nil {
-		return out, err
-	}
-	// A deploy that is under way froze the old settings: it would go live with them after
-	// the account is marked as claimed.
-	for _, s := range t.FirstAccount.Then {
-		var busy bool
-		if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploys d JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id
-			WHERE p.name = ? AND s.name = ? AND d.status IN ('queued', 'running'))`, in.Project, s.Service).Scan(&busy); err != nil {
-			return out, err
-		}
-		if busy {
-			return out, actions.Conflict("%s/%s is being deployed: try again when that has finished", in.Project, s.Service)
-		}
-	}
-	// The settings first: the mark stays when they cannot be saved, and pressing again
-	// finishes.
-	for _, s := range t.FirstAccount.Then {
-		ref := in.Project + "/" + s.Service
-		res, err := d.call(ctx, c, "services.env_get", map[string]any{"service": ref})
-		if err != nil {
-			return out, err
-		}
-		env, ok := res.(deploy.EnvGetOut)
-		if !ok {
-			return out, errors.New("templates: unexpected answer of services.env_get")
-		}
-		vars := []deploy.EnvVarIn{}
-		for _, v := range env.Vars {
-			one := deploy.EnvVarIn{Name: v.Name, Secret: v.Secret, Keep: v.Secret}
-			if v.Value != nil {
-				one.Value = *v.Value
-			}
-			if v.Name == s.Variable {
-				one = deploy.EnvVarIn{Name: v.Name, Value: effectValues[s.Effect].after}
-			}
-			vars = append(vars, one)
-		}
-		if _, err := d.call(ctx, c, "services.env_set", deploy.EnvSetIn{Service: ref, BaseVersion: env.Version, Vars: vars}); err != nil {
-			return out, err
-		}
-		var live bool
-		if err := d.DB.R.QueryRowContext(ctx, `SELECT s.active_deploy_id IS NOT NULL FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, in.Project, s.Service).Scan(&live); err != nil {
-			return out, err
-		}
-		if live {
-			if _, err := d.call(ctx, c, "services.redeploy", map[string]any{"service": ref}); err != nil {
-				return out, err
-			}
-			out.Changed = append(out.Changed, ref)
-		}
-	}
-	if err := d.setAccount(ctx, in.Project, "unclaimed", "claimed"); err != nil {
-		return out, err
-	}
-	out.Notice = "The project is an ordinary one now. The site login stays until you remove it."
-	if len(out.Changed) > 0 {
-		out.Notice += " The changed settings apply once the queued deploys have succeeded: wait for that before you remove it."
-	}
-	return out, nil
-}
-
-// installed says which template a project came from and whether its account is claimed.
+// installed says which template a project came from and whether its account is claimed:
+// "unclaimed" holds until the claim is live.
 func (d Deps) installed(ctx context.Context, project string) (template, account string, err error) {
 	var acc sql.NullString
 	err = d.DB.R.QueryRowContext(ctx, `SELECT c.template, c.account FROM compose_stacks c JOIN projects p ON p.id = c.project_id WHERE p.name = ? AND c.source = 'template'`, project).Scan(&template, &acc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", actions.NotFound("%s was not installed from a template", project)
 	}
-	return template, d.accountOf(template, acc.String), err
+	if err != nil {
+		return "", "", err
+	}
+	state, err := d.settle(ctx, project, template, acc.String)
+	if state == accountClosing {
+		state = "unclaimed"
+	}
+	return template, state, err
 }

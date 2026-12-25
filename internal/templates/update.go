@@ -134,7 +134,9 @@ func (d Deps) status(ctx context.Context, project string) (StatusOut, *Template,
 	if i < 0 {
 		return out, nil, nil
 	}
-	out.Account = d.accountOf(out.Template, out.Account)
+	if out.Account, err = d.settle(ctx, project, out.Template, out.Account); err != nil {
+		return out, nil, err
+	}
 	out.Name, out.Available, out.Note = all[i].Name, all[i].Version, all[i].FirstAccount.Note
 	out.Web = project + "/" + all[i].Web.Service
 	return out, all[i], nil
@@ -159,7 +161,7 @@ func (d Deps) plan(ctx context.Context, c actions.Call, in UpdateIn) (updatePlan
 	if t == nil {
 		return p, actions.Conflict("the template %s left the catalog: no more updates come", status.Template)
 	}
-	if status.Account == "unclaimed" {
+	if status.Account == "unclaimed" || status.Account == accountClosing {
 		return p, actions.Conflict("%s: claim it before updating", unclaimedMessage)
 	}
 	vars, err := d.current(ctx, t, in.Project)
@@ -192,6 +194,9 @@ func (d Deps) databaseRefusal(ctx context.Context, t *Template, in UpdateIn, che
 		}
 		if err != nil {
 			return "", err
+		}
+		if compose.Newer(image, img.Image) && takesFileImage(check, in.Choices, ref, img.Service) {
+			return ref + " runs a later version than this ServerDock's template has, and an update never goes back", nil
 		}
 		if !engine.Valid {
 			i := slices.IndexFunc(t.Databases, func(x Database) bool { return x.Service == img.Service })
@@ -297,7 +302,15 @@ func (d Deps) current(ctx context.Context, t *Template, project string) ([]compo
 	if err != nil {
 		return nil, err
 	}
+	var mark string
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT ifnull(c.account, '') FROM compose_stacks c JOIN projects p ON p.id = c.project_id WHERE p.name = ?`, project).Scan(&mark); err != nil {
+		return nil, err
+	}
 	for i, v := range t.Variables {
+		if after, ok := t.closes(uses[v.Name]); ok && mark == "claimed" {
+			vars[i].Value = after
+			continue
+		}
 		found := false
 		for _, u := range uses[v.Name] {
 			if value, ok := envs[u.service][u.env]; ok {
@@ -316,6 +329,16 @@ func (d Deps) current(ctx context.Context, t *Template, project string) ([]compo
 }
 
 type use struct{ service, env string }
+
+// closes is the value a claim writes, when one of these places is what it changes.
+func (t *Template) closes(places []use) (string, bool) {
+	for _, e := range t.FirstAccount.Then {
+		if slices.Contains(places, use{e.Service, e.Variable}) {
+			return effectValues[e.Effect].after, true
+		}
+	}
+	return "", false
+}
 
 // uses is where the file puts each variable as a whole value.
 func (t *Template) uses() (map[string][]use, error) {

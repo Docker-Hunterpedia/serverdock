@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -95,8 +96,8 @@ func newRig(t *testing.T) *rig {
 func (g *rig) session() {
 	g.t.Helper()
 	for _, q := range []string{
-		`INSERT INTO users(id, username, scope, created_at) VALUES (1, 'admin', 'admin', 1)`,
-		`INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
+		`INSERT OR IGNORE INTO users(id, username, scope, created_at) VALUES (1, 'admin', 'admin', 1)`,
+		`INSERT OR IGNORE INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
 			VALUES (x'01', 'sess', 1, 1, 1, 9999999999, 9999999999, 9999999999, 'ip', 'ua')`,
 	} {
 		if err := g.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
@@ -222,6 +223,7 @@ func TestAnUnclaimedProjectStaysShut(t *testing.T) {
 	if got := g.account("up"); got != "unclaimed" {
 		t.Fatal(got)
 	}
+	g.ran("up")
 	g.must("templates.claimed", m{"project": "up"})
 	if got := g.account("up"); got != "claimed" {
 		t.Fatal(got)
@@ -233,6 +235,7 @@ func TestAnUnclaimedProjectStaysShut(t *testing.T) {
 func TestClaimedClosesSignUp(t *testing.T) {
 	g := newRig(t)
 	g.must("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com", "login_user": "owner", "login_password": login})
+	g.ran("vw")
 	g.must("templates.claimed", m{"project": "vw"})
 	env := g.must("services.env_get", m{"service": "vw/vaultwarden"}).(deploy.EnvGetOut)
 	got := map[string]string{}
@@ -284,18 +287,6 @@ func TestInstallDeploysTheTestedImages(t *testing.T) {
 	}
 }
 
-// The deploy an install queued froze the settings from before the claim, so the account is
-// claimed only once it is over.
-func TestClaimedWaitsForTheDeploy(t *testing.T) {
-	g := newRig(t)
-	g.session()
-	g.must("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com", "login_user": "owner", "login_password": login, "deploy": true})
-	g.refused("templates.claimed", m{"project": "vw"}, "is being deployed")
-	if got := g.account("vw"); got != "unclaimed" {
-		t.Fatal(got)
-	}
-}
-
 // edited is the catalog with some of its files changed.
 func edited(t *testing.T, changes ...[3]string) fstest.MapFS {
 	t.Helper()
@@ -334,7 +325,7 @@ func TestUpdateKeepsThePasswordsAndTakesTheTestedImage(t *testing.T) {
 	before := g.secrets("stats/umami")
 	g.files.FS = folders(t)
 	g.refused("templates.update_check", m{"project": "stats"}, "claim it")
-	g.must("templates.claimed", m{"project": "stats"})
+	g.claim("stats", "umami")
 
 	status := g.must("templates.status", m{"project": "stats"}).(StatusOut)
 	if status.Installed != "0" || status.Available != "1" || strings.Join(status.Databases, " ") != "stats/db" {
@@ -389,7 +380,7 @@ func TestUpdateRefusesANewDatabaseMajorVersion(t *testing.T) {
 	g := newRig(t)
 	g.session()
 	g.must("templates.install", m{"template": "umami", "project": "stats"})
-	g.must("templates.claimed", m{"project": "stats"})
+	g.claim("stats", "umami")
 	g.files.FS = edited(t, [3]string{"umami/compose.yaml", "postgres:17.6-alpine", "postgres:18.7-alpine"},
 		[3]string{"images.lock", "[images]", "[images]\n\"postgres:18.7-alpine\" = \"sha256:" + strings.Repeat("0", 64) + "\""})
 	check := g.must("templates.update_check", m{"project": "stats"}).(UpdateCheckOut)
@@ -571,5 +562,256 @@ func TestAnInstallKilledAtEveryStepStaysShut(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// ran plays the deploys of a project that are waiting (and queues one for a service that
+// never had any) as far as "live".
+func (g *rig) ran(project string) {
+	g.t.Helper()
+	g.session()
+	rows, err := g.st.R.Query(`SELECT s.name, EXISTS(SELECT 1 FROM deploys d WHERE d.service_id = s.id) FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ?`, project)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	var never []string
+	for rows.Next() {
+		var name string
+		var has bool
+		if err := rows.Scan(&name, &has); err != nil {
+			g.t.Fatal(err)
+		}
+		if !has {
+			never = append(never, name)
+		}
+	}
+	rows.Close()
+	for _, name := range never {
+		g.must("services.deploy", m{"service": project + "/" + name})
+	}
+	g.exec(`UPDATE deploys SET status = 'succeeded', committed_at = 1, image_id = 'sha256:` + strings.Repeat("a", 64) + `' WHERE status IN ('queued', 'running')`)
+	g.exec(`UPDATE services SET active_deploy_id = (SELECT max(id) FROM deploys d WHERE d.service_id = services.id AND d.status = 'succeeded')`)
+}
+
+func (g *rig) exec(q string, args ...any) {
+	g.t.Helper()
+	if err := g.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(q, args...)
+		return err
+	}); err != nil {
+		g.t.Fatal(err)
+	}
+}
+
+// ready gives the app what a claim needs: a login, an address and a live deploy.
+func (g *rig) ready(project, web string) {
+	g.t.Helper()
+	g.must("services.set_login", m{"service": project + "/" + web, "username": "owner", "password": login})
+	g.must("domains.add", m{"service": project + "/" + web, "name": project + ".example.com"})
+	g.ran(project)
+}
+
+// claim is the whole claim: the press, and the deploy it queues succeeding.
+func (g *rig) claim(project, web string) {
+	g.t.Helper()
+	g.ready(project, web)
+	g.must("templates.claimed", m{"project": project})
+	g.ran(project)
+	g.must("templates.status", m{"project": project})
+	if got := g.account(project); got != "claimed" {
+		g.t.Fatalf("%s: %s", project, got)
+	}
+}
+
+// Security S2, systems S2: nothing is claimed before the app ran and had an address, and a
+// claim holds nothing open until its deploy is live.
+func TestAClaimHoldsUntilItIsLive(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	const web = "vw/vaultwarden"
+	g.must("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com", "login_user": "owner", "login_password": login})
+	g.refused("templates.claimed", m{"project": "vw"}, "has never run")
+	g.ran("vw")
+	g.must("templates.install", m{"template": "uptime-kuma", "project": "up"})
+	g.ran("up")
+	g.refused("templates.claimed", m{"project": "up"}, "add a domain first")
+	open := m{"service": web, "username": "owner", "open_site": true}
+
+	if out := g.must("templates.claimed", m{"project": "vw"}).(ClaimedOut); out.Account != accountClosing || len(out.Changed) != 1 {
+		t.Fatalf("%+v", out)
+	}
+	g.refused("services.remove_login", open, "last site login stays")
+	g.refused("templates.claimed", m{"project": "vw"}, "is being deployed")
+	// The deploy fails: still closing, still shut, and pressing again queues it again.
+	g.exec(`UPDATE deploys SET status = 'failed' WHERE status = 'queued'`)
+	if got := g.must("templates.status", m{"project": "vw"}).(StatusOut); got.Account != accountClosing {
+		t.Fatalf("%+v", got)
+	}
+	g.refused("services.remove_login", open, "last site login stays")
+	if out := g.must("templates.claimed", m{"project": "vw"}).(ClaimedOut); out.Account != accountClosing || len(out.Changed) != 1 {
+		t.Fatalf("%+v", out)
+	}
+	g.ran("vw")
+	g.must("services.remove_login", open)
+	if got := g.account("vw"); got != "claimed" {
+		t.Fatal(got)
+	}
+	// Security S3: the first deploy ran with sign-up open.
+	g.refused("services.rollback", m{"service": web, "to": 1}, "sign-up open")
+	g.must("services.set_login", m{"service": web, "username": "owner", "password": login})
+	g.must("services.rollback", m{"service": web, "to": 1})
+}
+
+// Systems M2: without the variable there is nothing to close, and nothing is marked.
+func TestAClaimRefusesAMissingVariable(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com", "login_user": "owner", "login_password": login})
+	g.ran("vw")
+	env := g.must("services.env_get", m{"service": "vw/vaultwarden"}).(deploy.EnvGetOut)
+	g.must("services.env_set", deploy.EnvSetIn{Service: "vw/vaultwarden", BaseVersion: env.Version, Vars: []deploy.EnvVarIn{{Name: "DOMAIN", Value: "https://vw.example.com"}}})
+	g.refused("templates.claimed", m{"project": "vw"}, "has no variable SIGNUPS_ALLOWED")
+	if got := g.account("vw"); got != "unclaimed" {
+		t.Fatal(got)
+	}
+}
+
+// Systems S5: a template that left the catalog can still be claimed, and says what it cannot do.
+func TestAClaimOfATemplateThatLeftTheCatalog(t *testing.T) {
+	g := newRig(t)
+	g.must("templates.install", m{"template": "uptime-kuma", "project": "up"})
+	g.files.FS = edited(t, [3]string{"uptime-kuma/template.toml", `name`, `name`})
+	g.exec(`UPDATE compose_stacks SET template = 'gone'`)
+	out := g.must("templates.claimed", m{"project": "up"}).(ClaimedOut)
+	if !strings.Contains(out.Notice, "no longer has the template") || g.account("up") != "claimed" {
+		t.Errorf("%+v", out)
+	}
+}
+
+// Security S4: whatever the new version calls the variable, a claimed project gets the
+// value the claim writes.
+func TestAnUpdateDoesNotReopenSignUp(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com", "login_user": "owner", "login_password": login})
+	g.ran("vw")
+	g.must("templates.claimed", m{"project": "vw"})
+	g.ran("vw")
+	g.must("templates.status", m{"project": "vw"}) // the claim is complete: the deploy is live
+	g.files.FS = edited(t, [3]string{"vaultwarden/compose.yaml", "SIGNUPS_ALLOWED: ${", "SIGNUPS: ${"},
+		[3]string{"vaultwarden/template.toml", `variable = "SIGNUPS_ALLOWED"`, `variable = "SIGNUPS"`},
+		[3]string{"vaultwarden/template.toml", `version  = "1"`, `version  = "2"`})
+	check := g.must("templates.update_check", m{"project": "vw"}).(UpdateCheckOut)
+	if !check.OK {
+		t.Fatalf("%+v", check)
+	}
+	g.must("templates.update", m{"project": "vw", "digest": check.Digest, "choices": []compose.Choice{{Service: "vaultwarden", Setting: "env.SIGNUPS_ALLOWED", Use: compose.UseKeep}}})
+	if got := g.secrets("vw/vaultwarden")["SIGNUPS"]; got != "false" {
+		t.Errorf("SIGNUPS = %q", got)
+	}
+}
+
+// A then variable the file does not take from a [[variable]] cannot be followed.
+func TestAThenVariableComesFromAVariable(t *testing.T) {
+	files := edited(t, [3]string{"vaultwarden/compose.yaml", "${SIGNUPS_ALLOWED}", `"true"`},
+		[3]string{"vaultwarden/template.toml", "name    = \"SIGNUPS_ALLOWED\"\ndefault = \"true\"", "name    = \"UNUSED\"\ndefault = \"true\""})
+	if _, err := Catalog(files); err == nil {
+		t.Error("accepted")
+	}
+}
+
+// Systems S3: an update never goes back to an older image.
+func TestAnUpdateNeverGoesBack(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "umami", "project": "stats"})
+	g.claim("stats", "umami")
+	g.files.FS = edited(t, [3]string{"umami/compose.yaml", "umami:3.5.1", "umami:3.4.1"}, [3]string{"umami/template.toml", `umami = "3.4.1"`, `umami = "3.5.1"`})
+	check := g.must("templates.update_check", m{"project": "stats"}).(UpdateCheckOut)
+	if !strings.Contains(check.Refused, "never goes back") {
+		t.Errorf("%q", check.Refused)
+	}
+}
+
+// Security S1: every action whose input can publish an app is judged by the guard, or is
+// listed here with the reason it need not be.
+func TestEveryPublishingInputIsGuarded(t *testing.T) {
+	exempt := map[string]string{
+		"guard.unban":       "the domain says where an address is banned",
+		"panel.set_domain":  "the panel's own domain",
+		"ports.activity":    "reads",
+		"ports.close":       "closes",
+		"ports.confirm":     "keeps a port ports.set opened, which is refused",
+		"templates.install": "only into a new project, behind its own login",
+	}
+	raw, err := os.ReadFile("../../docs/api/openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Paths map[string]struct {
+			Post struct {
+				RequestBody struct {
+					Content map[string]struct {
+						Schema struct {
+							Ref        string         `json:"$ref"`
+							Properties map[string]any `json:"properties"`
+						} `json:"schema"`
+					} `json:"content"`
+				} `json:"requestBody"`
+			} `json:"post"`
+		} `json:"paths"`
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]any `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for path, p := range doc.Paths {
+		name := path[strings.LastIndex(path, "/")+1:]
+		s := p.Post.RequestBody.Content["application/json"].Schema
+		props := s.Properties
+		if s.Ref != "" {
+			props = doc.Components.Schemas[s.Ref[strings.LastIndex(s.Ref, "/")+1:]].Properties
+		}
+		for _, field := range []string{"domain", "public_port", "public"} {
+			if _, ok := props[field]; !ok {
+				continue
+			}
+			seen++
+			if !guarded[name] && exempt[name] == "" {
+				t.Errorf("%s takes %q and the guard does not judge it", name, field)
+			}
+		}
+	}
+	// domains.add and domains.move take a name: the guard lists them itself.
+	if seen < 5 {
+		t.Fatalf("only %d publishing fields found: is the schema read right?", seen)
+	}
+}
+
+// Systems S4: an update that stops half way still shows the old version, and can be repeated.
+func TestAHalfAppliedUpdateKeepsTheOldVersion(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.files.FS = edited(t, [3]string{"umami/compose.yaml", "umami:3.5.1", "umami:3.4.1"}, [3]string{"umami/template.toml", `version  = "1"`, `version  = "0"`},
+		[3]string{"umami/template.toml", `umami = "3.4.1"`, `umami = "3.5.1"`})
+	g.must("templates.install", m{"template": "umami", "project": "stats"})
+	g.claim("stats", "umami")
+	g.files.FS = folders(t)
+	check := g.must("templates.update_check", m{"project": "stats"}).(UpdateCheckOut)
+	g.reg.SetGuard(func(_ context.Context, name string, _ any) error {
+		if name == "services.update" {
+			return actions.Conflict("no")
+		}
+		return nil
+	})
+	g.refused("templates.update", m{"project": "stats", "digest": check.Digest}, "no")
+	if got := g.must("templates.status", m{"project": "stats"}).(StatusOut); got.Installed != "0" {
+		t.Errorf("%+v", got)
 	}
 }
