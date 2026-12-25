@@ -242,7 +242,11 @@ func TestBuiltSPAIsServedAndMeetsTheCSP(t *testing.T) {
 		}
 		rel, _ := filepath.Rel(dir, p)
 		r := serve(t, h, "/"+filepath.ToSlash(rel), map[string]string{"Accept-Encoding": "gzip"})
-		if r.Header().Get("Content-Encoding") != "gzip" || r.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		cache := "public, max-age=31536000, immutable"
+		if !strings.HasPrefix(filepath.ToSlash(rel), "_app/immutable/") { // the service worker and the offline page's style
+			cache = "no-cache"
+		}
+		if r.Header().Get("Content-Encoding") != "gzip" || r.Header().Get("Cache-Control") != cache {
 			t.Errorf("%s: %v", rel, r.Header())
 		}
 		return nil
