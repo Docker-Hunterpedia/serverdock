@@ -52,7 +52,10 @@ func (d Deps) now() time.Time {
 	return time.Now()
 }
 
-func (d Deps) stamp() string { return d.now().UTC().Format(webhook.PullTimeLayout) }
+// timeLayout is the fixed width of times in the store (0004).
+const timeLayout = webhook.PullTimeLayout
+
+func (d Deps) stamp() string { return d.now().UTC().Format(timeLayout) }
 
 // Limits of the settings, as the table's CHECKs have them, and their defaults.
 const (
@@ -909,8 +912,7 @@ func (d Deps) serverMemory(ctx context.Context, server string, out *SettingsOut)
 	return nil
 }
 
-// Register adds previews.settings_get, previews.settings_set, previews.hook_reset and
-// previews.event. It panics on a missing database.
+// Register adds the previews.* actions that a person or a webhook runs. It panics on a missing database.
 func Register(r *actions.Registry, d Deps) {
 	if d.DB == nil {
 		panic("previews: Register needs a database")
@@ -945,5 +947,30 @@ func Register(r *actions.Registry, d Deps) {
 		Execute: func(ctx context.Context, _ actions.Call, in webhook.PullInput) (EventOut, error) {
 			return d.event(ctx, in)
 		},
+	})
+	actions.Register(r, actions.Def[ListIn, ListOut]{
+		Name: "previews.list", Summary: "The previews of pull requests: number, state, fork, commit and address.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead,
+		Execute: func(ctx context.Context, _ actions.Call, in ListIn) (ListOut, error) { return d.list(ctx, in) },
+	})
+	actions.Register(r, actions.Def[ApproveIn, PreviewOut]{
+		Name: "previews.approve", Summary: "Allow one commit of a fork's or bot's pull request to be built and run. Needs fresh two-factor confirmation.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Target: func(in ApproveIn) string { return NumberIn{in.Project, in.Number}.name() },
+		Execute: func(ctx context.Context, c actions.Call, in ApproveIn) (PreviewOut, error) {
+			return d.approve(ctx, c.Actor, in)
+		},
+	})
+	actions.Register(r, actions.Def[NumberIn, PreviewOut]{
+		Name: "previews.rebuild", Summary: "Build and deploy a preview's commit again.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite,
+		Target:  func(in NumberIn) string { return in.name() },
+		Execute: func(ctx context.Context, _ actions.Call, in NumberIn) (PreviewOut, error) { return d.rebuild(ctx, in) },
+	})
+	actions.Register(r, actions.Def[NumberIn, PreviewOut]{
+		Name: "previews.remove", Summary: "Remove a preview with its services and volumes.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin,
+		Target:  func(in NumberIn) string { return in.name() },
+		Execute: func(ctx context.Context, _ actions.Call, in NumberIn) (PreviewOut, error) { return d.remove(ctx, in) },
 	})
 }

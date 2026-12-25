@@ -531,6 +531,12 @@ func validInput(name string) string {
 	// Previews (plan 0045).
 	case "previews.settings_get", "previews.hook_reset":
 		return `{"project":"p"}`
+	case "previews.list":
+		return `{}`
+	case "previews.rebuild", "previews.remove":
+		return `{"project":"p","number":1}`
+	case "previews.approve":
+		return `{"project":"p","number":1,"sha":"` + strings.Repeat("a", 40) + `"}`
 	case "previews.settings_set":
 		return `{"project":"p","enabled":false}`
 	case "previews.event":
