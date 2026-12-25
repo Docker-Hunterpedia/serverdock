@@ -278,10 +278,6 @@ type Enqueued struct {
 	CancelRunning []int64
 }
 
-// EnqueueDeploy queues a deploy in one transaction: the deploy row, the job, and
-// the supersede of the service's other deploys. Every queued deploy job of the
-// service becomes cancelled and its deploy superseded (superseded_by set); a
-// running one gets cancel_requested = 1 with reason "superseded".
 // check refuses a request that cannot be queued, before any transaction.
 func (n NewDeploy) check() error {
 	switch n.Kind {
@@ -309,6 +305,10 @@ func (n NewDeploy) check() error {
 	return nil
 }
 
+// EnqueueDeploy queues a deploy in one transaction: the deploy row, the job, and
+// the supersede of the service's other deploys. Every queued deploy job of the
+// service becomes cancelled and its deploy superseded (superseded_by set); a
+// running one gets cancel_requested = 1 with reason "superseded".
 func (s *Store) EnqueueDeploy(ctx context.Context, n NewDeploy) (Enqueued, error) {
 	if err := n.check(); err != nil {
 		return Enqueued{}, err
@@ -414,10 +414,6 @@ type Deleted struct {
 	CancelRunning []int64
 }
 
-// EnqueueDelete queues a service delete in one transaction: every queued deploy or
-// restart job of the service is cancelled, a running one is flagged
-// (cancel_requested, reason ReasonDeleted), and the delete job is inserted. The
-// delete job's Confirm is the target: the policy checked it before this ran.
 // check refuses a request that cannot be queued, before any transaction.
 func (n NewDelete) check() error {
 	if n.ServiceID <= 0 || n.Target == "" || len(n.Target) > 256 {
@@ -434,6 +430,10 @@ func (n NewDelete) check() error {
 	return nil
 }
 
+// EnqueueDelete queues a service delete in one transaction: every queued deploy or
+// restart job of the service is cancelled, a running one is flagged
+// (cancel_requested, reason ReasonDeleted), and the delete job is inserted. The
+// delete job's Confirm is the target: the policy checked it before this ran.
 func (s *Store) EnqueueDelete(ctx context.Context, n NewDelete) (Deleted, error) {
 	if err := n.check(); err != nil {
 		return Deleted{}, err

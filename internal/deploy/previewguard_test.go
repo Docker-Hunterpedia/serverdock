@@ -66,7 +66,12 @@ func TestPreviewRefusals(t *testing.T) {
 		{"services.deploy", m{"service": "other/web"}, false},
 		{"services.set_source", m{"service": "base-pr-7/web"}, true},
 		{"services.update", m{"service": "base-pr-7/web", "image_ref": "nginx:2"}, true},
-		{"services.update", m{"service": "base-pr-7/web", "health": "tcp"}, false},
+		{"services.update", m{"service": "base-pr-7/web", "container_port": 9999}, true},
+		{"services.update", m{"service": "base-pr-7/web", "health": m{"kind": "tcp"}}, true},
+		{"services.update", m{"service": "base-pr-7/web", "drain_s": 0}, true},
+		{"services.update", m{"service": "base-pr-7/web", "stop_grace_s": 77}, true},
+		{"services.update", m{"service": "base-pr-7/web", "strategy": "stop_first", "keep_versions": 2}, false},
+		{"services.update", m{"service": "other/web", "container_port": 9999}, false},
 		{"services.restart", m{"service": "base-pr-7/web"}, false},
 		{"services.delete", m{"service": "base-pr-7/web"}, false},
 		{"services.remove_login", m{"service": "base-pr-7/web", "username": "a"}, false},
@@ -413,6 +418,13 @@ func TestCancelOfAQueuedBuildIsTold(t *testing.T) {
 	if len(told) != 1 || told[0].ID != q.Job || told[0].State != jobs.StateCancelled {
 		t.Errorf("%+v", told)
 	}
+	// Also told when the person who cancelled has left by then.
+	left, cancel := context.WithCancel(context.Background())
+	cancel()
+	g.e.cancelled(left, q.Job)
+	if len(told) != 2 {
+		t.Errorf("a request that ended: %+v", told)
+	}
 }
 
 func TestCancelOfAQueuedDeployIsTold(t *testing.T) {
@@ -451,11 +463,12 @@ func TestBuildWithANextQueuesNoDeploy(t *testing.T) {
 	}
 }
 
-// A redeploy brings nothing back to a preview that is ending.
+// A redeploy brings nothing back to a preview that is ending, and cannot throw away the deploy
+// of one that is being made.
 func TestPreviewRedeployByState(t *testing.T) {
 	st := guardFixture(t)
 	for state, refused := range map[string]bool{
-		"waiting": false, "creating": false, "active": false, "failed": false, "limit": true, "removing": true,
+		"waiting": false, "creating": true, "active": false, "failed": false, "limit": true, "removing": true,
 	} {
 		mustExec(t, st, `UPDATE previews SET state = '`+state+`'`)
 		err := guardErr(t, st, "services.redeploy", map[string]any{"service": "base-pr-7/web"})

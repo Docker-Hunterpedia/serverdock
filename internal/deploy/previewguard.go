@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/publicsuffix"
@@ -58,7 +59,7 @@ var previewRules = map[string]previewRule{
 	"services.update": previewSomeRefused, "services.remove_login": previewSomeRefused,
 	"services.env_set": previewSomeRefused, "services.files_set": previewSomeRefused,
 	// The same image again, which also brings back a container that is gone; not for a
-	// preview that is ending.
+	// preview that is being made or is ending.
 	"services.redeploy": previewSomeRefused,
 
 	"image_hooks.delete": previewAllowed, "image_hooks.get": previewAllowed,
@@ -198,7 +199,7 @@ func previewGuard(ctx context.Context, q queryer, name string, in any) error {
 		case previewRefused:
 			return actions.Conflict("%s", previewMessage)
 		case previewSomeRefused:
-			return previewSometimes(ctx, q, name, word("service"), word("image_ref"))
+			return previewSometimes(ctx, q, name, word("service"), f)
 		}
 		return nil
 	}
@@ -227,24 +228,28 @@ func previewGuard(ctx context.Context, q queryer, name string, in any) error {
 	return nil
 }
 
-// previewSometimes: a new image is a new source; a fork's preview gets no variable and no
+// fixedByDeploy are the settings of services.update a redeploy takes from the live version,
+// and a new image, which is a new source: a preview has no deploy that would use them.
+var fixedByDeploy = []string{"image_ref", "container_port", "health", "drain_s", "stop_grace_s"}
+
+// previewSometimes: none of fixedByDeploy is saved; a fork's preview gets no variable and no
 // file from anybody, marked secret or not (a secret can be pasted unmarked); and the last
 // login stays while the preview holds a copy of a database.
-func previewSometimes(ctx context.Context, q queryer, name, ref, image string) error {
+func previewSometimes(ctx context.Context, q queryer, name, ref string, in map[string]any) error {
 	project, service, _ := strings.Cut(ref, "/")
 	switch name {
 	case "services.update":
-		if image != "" {
+		if slices.ContainsFunc(fixedByDeploy, func(key string) bool { return in[key] != nil && in[key] != "" }) {
 			return actions.Conflict("%s", previewMessage)
 		}
 		return nil
 	case "services.redeploy":
 		var ending bool
-		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews v JOIN projects p ON p.id = v.project_id WHERE p.name = ? AND v.state IN ('removing', 'limit'))`, project).Scan(&ending); err != nil {
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews v JOIN projects p ON p.id = v.project_id WHERE p.name = ? AND v.state IN ('creating', 'removing', 'limit'))`, project).Scan(&ending); err != nil {
 			return err
 		}
 		if ending {
-			return actions.Conflict("this preview is being removed or is over the limit, so nothing is deployed to it")
+			return actions.Conflict("this preview is being made or removed, or is over the limit, so it cannot be redeployed now")
 		}
 		return nil
 	case "services.env_set", "services.files_set":
