@@ -3,22 +3,805 @@ package previews
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
+	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // Previews moves previews. cmd/serverdock makes the one.
 type Previews struct {
 	DB   *store.Store
-	Jobs *jobs.Scheduler // the Enqueue…Tx methods of the preview path
-	// CreateEnvironment copies the base project in settle's transaction.
-	CreateEnvironment deploy.CreateEnvironment
-	Log               *slog.Logger
+	Jobs *jobs.Scheduler    // the Enqueue…Tx methods of the preview path
+	Kit  *deploy.PreviewKit // the services' code, in settle's transaction
+	Box  *secretbox.Box
+	Log  *slog.Logger
+	Now  func() time.Time
+	// PanelDockerID is the id of the panel's own Docker, for the server of forks.
+	PanelDockerID func(ctx context.Context) (string, error)
+	// Alert and Resolve tell of a removal that fails, the only alert previews raise.
+	Alert   func(key, title, detail string)
+	Resolve func(key string)
+	// run starts what a job's end asks for, which must not block; nil is a goroutine.
+	run func(func())
+	// Caches removes the build cache of a project's previews; nil until the builder has one.
+	Caches interface {
+		RemoveCache(ctx context.Context, project int64) (bool, error)
+	}
 }
 
-// Settle brings the preview with this id in step with its row. It does nothing until track
-// 45-B fills it in.
-func (p *Previews) Settle(context.Context, int64) error { return nil }
+const (
+	maxPerServer = 10
+	// The reason a step is queued again only after a start of ServerDock, at most this often
+	// for one commit.
+	maxRetries = 2
+	// interruptedText is the boot pass's word for a job a restart cut.
+	interruptedText = "interrupted by restart"
+)
+
+func (p *Previews) now() time.Time {
+	if p.Now != nil {
+		return p.Now()
+	}
+	return time.Now()
+}
+
+func (p *Previews) log() *slog.Logger {
+	if p.Log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return p.Log
+}
+
+// actor is who the copied settings are recorded as.
+func (p *Previews) actor(base string) actions.Actor { return actions.WebhookActor("previews", base) }
+
+// settling is one run of settle: the row, its settings and what follows the commit.
+type settling struct {
+	p                  *Previews
+	ctx                context.Context
+	tx                 *sql.Tx
+	boot, retried      bool
+	panelID            string
+	after              []func()
+	id, project        int64
+	base, state        string
+	reasonCode, reason string
+	headRef, head      string
+	approved, applied  string
+	appliedAt, updated string
+	readSHA, seededAt  string
+	fork               bool
+	number, retries    int
+	// The base project and its settings; hasSettings false when they are gone.
+	hasSettings, enabled, forks bool
+	baseID                      int64
+	repo, server, domain        string
+	compose                     string
+	wildcard                    int64
+	maxOpen, memory, cpus       int
+	seed                        []string
+	loginUser, loginHash        string
+	enabler, approver           bool
+}
+
+// Settle brings the preview with this id in step with its row: it compares the row, the
+// services and the jobs in one write transaction, queues what is missing and sets the state.
+// It can run at any time and any number of times.
+func (p *Previews) Settle(ctx context.Context, id int64) error { return p.settle(ctx, id, false) }
+
+func (p *Previews) settle(ctx context.Context, id int64, boot bool) error {
+	var panelID string
+	if p.PanelDockerID != nil {
+		panelID, _ = p.PanelDockerID(ctx) // empty refuses a server for forks
+	}
+	var after []func()
+	err := p.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		s := &settling{p: p, ctx: ctx, tx: tx, id: id, boot: boot, panelID: panelID}
+		after = nil
+		found, err := s.load()
+		if err != nil || !found {
+			return err
+		}
+		if err := s.run(); err != nil {
+			return err
+		}
+		if s.retried {
+			if _, err := tx.ExecContext(ctx, `UPDATE previews SET retries = MIN(retries + 1, ?) WHERE id = ?`, maxRetries, id); err != nil {
+				return err
+			}
+		}
+		after = s.after
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, f := range after {
+		f()
+	}
+	return nil
+}
+
+func (s *settling) load() (bool, error) {
+	var project sql.NullInt64
+	err := s.tx.QueryRowContext(s.ctx, `SELECT base_project, number, project_id, state, ifnull(reason_code, ''), ifnull(reason, ''), fork, head_ref, head_sha,
+		ifnull(approved_sha, ''), ifnull(applied_sha, ''), ifnull(applied_at, ''), updated_at, ifnull(read_sha, ''), ifnull(seeded_at, ''), retries,
+		EXISTS (SELECT 1 FROM users u WHERE u.id = approved_by AND u.scope = 'admin' AND u.removed_at IS NULL)
+		FROM previews WHERE id = ?`, s.id).
+		Scan(&s.base, &s.number, &project, &s.state, &s.reasonCode, &s.reason, &s.fork, &s.headRef, &s.head,
+			&s.approved, &s.applied, &s.appliedAt, &s.updated, &s.readSHA, &s.seededAt, &s.retries, &s.approver)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	s.project = project.Int64
+	var seed string
+	var wildcard sql.NullInt64
+	err = s.tx.QueryRowContext(s.ctx, `SELECT b.id, x.enabled, x.forks, x.repo_url, ifnull(x.server_name, ''), x.base_domain, ifnull(x.compose_path, ''), x.wildcard_id,
+		x.max_open, x.memory_mb, x.cpus_milli, x.seed_json, ifnull(x.login_user, ''), ifnull(x.login_hash, ''),
+		EXISTS (SELECT 1 FROM users u WHERE u.id = x.enabled_by AND u.scope = 'admin' AND u.removed_at IS NULL)
+		FROM preview_settings x JOIN projects b ON b.id = x.project_id WHERE b.name = ?`, s.base).
+		Scan(&s.baseID, &s.enabled, &s.forks, &s.repo, &s.server, &s.domain, &s.compose, &wildcard,
+			&s.maxOpen, &s.memory, &s.cpus, &seed, &s.loginUser, &s.loginHash, &s.enabler)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	s.hasSettings, s.wildcard = true, wildcard.Int64
+	return true, json.Unmarshal([]byte(seed), &s.seed)
+}
+
+// set writes the row's state and the sentence that goes with it, only when they change.
+// updated_at does not move: it says since when a failed delete counts.
+func (s *settling) set(state, reason string) error {
+	reason = agent.CleanText(reason, 500)
+	_, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET state = ?1, reason = NULLIF(?2, '') WHERE id = ?3 AND (state <> ?1 OR ifnull(reason, '') <> ?2)`, state, reason, s.id)
+	s.state, s.reason = state, reason
+	return err
+}
+
+func (s *settling) run() error {
+	switch {
+	case s.state == "closed":
+		return nil
+	case !s.hasSettings && s.state != "removing":
+		if err := endRow(s.ctx, s.tx, s.asRow(), reasonBaseGone, s.stamp()); err != nil {
+			return err
+		}
+		found, err := s.load()
+		if err != nil || !found || s.state != "removing" {
+			return err
+		}
+		return s.remove()
+	case s.state == "removing":
+		return s.remove()
+	case s.state == "limit":
+		return nil
+	}
+	return s.make()
+}
+
+func (s *settling) stamp() string { return s.p.now().UTC().Format(timeLayout) }
+
+func (s *settling) asRow() row {
+	return row{id: s.id, base: s.base, state: s.state, reason: s.reasonCode, head: s.head, approved: s.approved,
+		fork: s.fork, hasProject: s.project != 0, hasRead: s.readSHA != ""}
+}
+
+// want is the commit the preview should run: a fork's approved one, otherwise the newest.
+func (s *settling) want() string {
+	if s.fork {
+		return s.approved
+	}
+	return s.head
+}
+
+// show is a state as the person sees it: a newer commit of a fork that waits shows as
+// waiting and does not stop the approved one.
+func (s *settling) show(state, reason string) error {
+	if s.fork && s.approved != s.head && state != "failed" {
+		state, reason = "waiting", ""
+	}
+	return s.set(state, reason)
+}
+
+// make is everything but removing: the project at the wanted commit, its databases, the
+// data, then the other services.
+func (s *settling) make() error {
+	want := s.want()
+	if want == "" {
+		return s.set("waiting", "")
+	}
+	// What may not be done is said before anything is made or queued. Open previews of a
+	// switched-off setting run on; nothing more is queued for them.
+	switch {
+	case !s.enabled:
+		return nil
+	case s.fork && !s.forks:
+		if s.state == "creating" {
+			return s.set("failed", "previews of forks are switched off")
+		}
+		return nil
+	case !s.enabler:
+		return s.set("failed", "the person who switched previews on is no longer an administrator: save the settings again")
+	case s.fork && !s.approver:
+		return s.set("waiting", "the person who approved this commit is no longer an administrator: approve it again")
+	}
+	if s.applied != want || s.project == 0 {
+		if done, err := s.apply(want); err != nil || !done {
+			return err
+		}
+	}
+	return s.deploy(want)
+}
+
+// refusal is an error a person can do something about: it becomes the preview's reason.
+func refusal(err error) (string, bool) {
+	var ue *actions.UserError
+	var de *actions.DeniedError
+	switch {
+	case errors.As(err, &ue):
+		return ue.Msg, true
+	case errors.As(err, &de):
+		return de.Reason, true
+	}
+	return "", false
+}
+
+// attempt runs fn and undoes what it wrote when it fails. A failure a person can act on is
+// answered as reason.
+func (s *settling) attempt(fn func() error) (reason string, err error) {
+	if _, err := s.tx.ExecContext(s.ctx, `SAVEPOINT preview_step`); err != nil {
+		return "", err
+	}
+	after := len(s.after)
+	err = fn()
+	if err != nil {
+		if _, rerr := s.tx.ExecContext(s.ctx, `ROLLBACK TO preview_step`); rerr != nil {
+			return "", rerr
+		}
+		s.after = s.after[:after]
+	}
+	if _, rerr := s.tx.ExecContext(s.ctx, `RELEASE preview_step`); rerr != nil {
+		return "", rerr
+	}
+	if msg, ok := refusal(err); ok {
+		return msg, nil
+	}
+	return "", err
+}
+
+// limit says why one more preview may not be made now, "" when it may. It is counted in the
+// transaction that makes the project.
+func (s *settling) limit() (string, error) {
+	rows, err := s.tx.QueryContext(s.ctx, `SELECT number FROM previews WHERE base_project = ? AND project_id IS NOT NULL AND id <> ? ORDER BY number`, s.base, s.id)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var open []string
+	for rows.Next() {
+		var n int
+		if err := rows.Scan(&n); err != nil {
+			return "", err
+		}
+		open = append(open, fmt.Sprintf("#%d", n))
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if len(open) >= s.maxOpen {
+		return fmt.Sprintf("%d of %d previews are open: %s", len(open), s.maxOpen, strings.Join(open, ", ")), nil
+	}
+	var there int
+	if err := s.tx.QueryRowContext(s.ctx, `SELECT COUNT(*) FROM previews v JOIN projects pr ON pr.id = v.project_id
+		WHERE v.id <> ? AND ifnull(pr.server_name, '') = ? COLLATE NOCASE`, s.id, s.server).Scan(&there); err != nil {
+		return "", err
+	}
+	if there >= maxPerServer {
+		return fmt.Sprintf("%d previews are on this server, the most there can be", maxPerServer), nil
+	}
+	return "", nil
+}
+
+// apply makes or changes the preview's project for the commit want. done false: the row says
+// what it waits for, and nothing more happens now.
+func (s *settling) apply(want string) (bool, error) {
+	if s.project == 0 {
+		reason, err := s.limit()
+		if err != nil {
+			return false, err
+		}
+		if reason != "" {
+			return false, s.set("limit", reason)
+		}
+	}
+	if s.compose != "" && s.readSHA != want {
+		return false, s.step(jobs.KindPreviewRead, want, "reading the Compose file")
+	}
+	reason, err := s.attempt(func() error { return s.writeProject(want) })
+	if err != nil {
+		return false, err
+	}
+	if reason != "" {
+		return false, s.set("failed", reason)
+	}
+	return true, nil
+}
+
+// writeProject makes or changes the project inside apply's savepoint.
+func (s *settling) writeProject(want string) error {
+	if yes, err := FromTemplate(s.ctx, s.tx, s.base); err != nil {
+		return err
+	} else if yes {
+		return actions.Conflict("%s was made from a template, so it has no previews", s.base)
+	}
+	if s.fork {
+		if _, err := checkServer(s.ctx, s.tx, s.server, s.panelID, true); err != nil {
+			return err
+		}
+	}
+	if !s.p.Kit.Ready() {
+		return actions.Unavailable("previews are not available on this server")
+	}
+	base, err := servicesOf(s.ctx, s.tx, s.baseID)
+	if err != nil {
+		return err
+	}
+	created := s.project == 0
+	name := projectName(s.base, s.baseID, s.number)
+	if created {
+		if err := s.p.Kit.Copy(s.ctx, s.tx, s.p.actor(s.base), s.base, name, fmt.Sprintf("pr-%d", s.number)); err != nil {
+			return err
+		}
+		if err := s.tx.QueryRowContext(s.ctx, `SELECT id FROM projects WHERE name = ?`, name).Scan(&s.project); err != nil {
+			return err
+		}
+		var server any
+		if s.server != "" {
+			server = s.server
+		}
+		if _, err := s.tx.ExecContext(s.ctx, `UPDATE projects SET server_name = ? WHERE id = ?`, server, s.project); err != nil {
+			return err
+		}
+		if _, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET project_id = ? WHERE id = ?`, s.project, s.id); err != nil {
+			return err
+		}
+	}
+	listed, err := (Deps{Box: s.p.Box}).openEnv(s.ctx, s.tx, s.baseID)
+	if err != nil {
+		return err
+	}
+	ids, err := s.services()
+	if err != nil {
+		return err
+	}
+	databases := map[string][]deploy.PreviewVar{}
+	// Databases first: the others' variables are filled from theirs.
+	slices.SortStableFunc(base, func(a, b baseService) int { return strings.Compare(b.engine, "") - strings.Compare(a.engine, "") })
+	for _, b := range base {
+		i := slices.IndexFunc(ids, func(x service) bool { return x.name == b.name })
+		if i < 0 {
+			continue // added to the project after the preview was made
+		}
+		id := ids[i].id
+		var baseService int64
+		if err := s.tx.QueryRowContext(s.ctx, `SELECT id FROM services WHERE project_id = ? AND name = ?`, s.baseID, b.name).Scan(&baseService); err != nil {
+			return err
+		}
+		if err := s.p.Kit.Confine(s.ctx, s.tx, id, baseService, s.memory, s.cpus); err != nil {
+			return err
+		}
+		var vars []deploy.PreviewVar
+		if b.engine != "" {
+			own, err := s.p.Kit.Env(s.ctx, s.tx, id)
+			if err != nil {
+				return err
+			}
+			vars = databaseVars(own, b.engine, listed[b.name], s.fork)
+			databases[b.name] = vars
+		} else {
+			vars = serviceVars(listed[b.name], databases, s.fork)
+		}
+		if err := s.p.Kit.SetEnv(s.ctx, s.tx, s.p.actor(s.base), id, vars); err != nil {
+			return err
+		}
+		if err := s.source(b, id); err != nil {
+			return err
+		}
+		if err := s.protect(b, id, baseService); err != nil {
+			return err
+		}
+		if b.address {
+			if err := s.address(b.name, id); err != nil {
+				return err
+			}
+		}
+	}
+	at := s.stamp()
+	_, err = s.tx.ExecContext(s.ctx, `UPDATE previews SET applied_sha = ?, applied_at = ? WHERE id = ?`, want, at, s.id)
+	s.applied, s.appliedAt = want, at
+	return err
+}
+
+// sameRepo: the service builds from the pull request's repository.
+func (s *settling) sameRepo(b baseService) bool {
+	return b.repo != "" && webhook.RepoKey(b.repo) == webhook.RepoKey(s.repo)
+}
+
+// source points a service that is built at the pull request's branch; any other one from Git
+// or an upload runs the image the project runs now.
+func (s *settling) source(b baseService, id int64) error {
+	if s.sameRepo(b) {
+		branch := s.headRef
+		if s.fork {
+			branch = "pull-request" // a fork's branch name is a stranger's: its ref is by number
+		} else if build.ValidBranch(branch) != nil {
+			return actions.Conflict("the branch's name cannot be used")
+		}
+		var ref any
+		if s.fork {
+			ref = fmt.Sprintf("refs/pull/%d/head", s.number)
+			if strings.HasPrefix(s.provider(), "gitlab") {
+				ref = fmt.Sprintf("refs/merge-requests/%d/head", s.number)
+			}
+		}
+		_, err := s.tx.ExecContext(s.ctx, `UPDATE git_sources SET branch = ?, pinned_ref = ?, auto_deploy = 0, status_provider = NULL, status_credential_id = NULL,
+			credential_id = CASE WHEN ?3 = 1 THEN NULL WHEN kind = 'git' THEN COALESCE((SELECT credential_id FROM preview_settings WHERE project_id = ?4), credential_id) END
+			WHERE service_id = ?5`, branch, ref, s.fork, s.baseID, id)
+		return err
+	}
+	if b.repo == "" && !b.built() {
+		return nil // an image: the deploy takes the digest the project runs
+	}
+	if s.server != "" {
+		return actions.Conflict("service %s runs an image that only the panel's server has", b.name)
+	}
+	_, err := s.tx.ExecContext(s.ctx, `DELETE FROM git_sources WHERE service_id = ?`, id)
+	return err
+}
+
+func (s *settling) provider() (p string) {
+	_ = s.tx.QueryRowContext(s.ctx, `SELECT provider FROM previews WHERE id = ?`, s.id).Scan(&p)
+	return p
+}
+
+// protect copies the logins; where the original has none, the preview login.
+func (s *settling) protect(b baseService, id, base int64) error {
+	now := s.p.now().Unix()
+	if _, err := s.tx.ExecContext(s.ctx, `DELETE FROM site_logins WHERE service_id = ?`, id); err != nil {
+		return err
+	}
+	if b.login {
+		_, err := s.tx.ExecContext(s.ctx, `INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at)
+			SELECT ?, username, password_hash, ?, ? FROM site_logins WHERE service_id = ?`, id, now, now, base)
+		return err
+	}
+	if b.address && s.loginUser != "" {
+		_, err := s.tx.ExecContext(s.ctx, `INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+			id, s.loginUser, s.loginHash, now, now)
+		return err
+	}
+	return nil
+}
+
+// address gives the service its name, once.
+func (s *settling) address(name string, id int64) error {
+	var has bool
+	if err := s.tx.QueryRowContext(s.ctx, `SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?)`, id).Scan(&has); err != nil || has {
+		return err
+	}
+	// Asked again in the transaction that adds a fork's name.
+	if s.fork {
+		if shared, err := SharedSite(s.ctx, s.tx, s.domain); err != nil {
+			return err
+		} else if shared != "" {
+			return actions.Conflict("previews of forks need a domain of their own: %s now shares it with %s", s.domain, shared)
+		}
+	}
+	return s.p.Kit.Address(s.ctx, s.tx, id, addressName(s.number, name, s.base, s.domain), s.wildcard)
+}
+
+// service is one service of the preview's project.
+type service struct {
+	id                 int64
+	name, engine       string
+	built              bool
+	active             bool
+	liveAt, liveCommit string
+}
+
+func (s *settling) services() ([]service, error) {
+	rows, err := s.tx.QueryContext(s.ctx, `SELECT sv.id, sv.name, ifnull(db.engine, ''), EXISTS (SELECT 1 FROM git_sources g WHERE g.service_id = sv.id),
+		a.id IS NOT NULL, ifnull(a.created_at, ''), ifnull(CASE WHEN json_valid(a.snapshot_json) THEN json_extract(a.snapshot_json, '$.commit') END, '')
+		FROM services sv LEFT JOIN databases db ON db.service_id = sv.id LEFT JOIN deploys a ON a.id = sv.active_deploy_id
+		WHERE sv.project_id = ? ORDER BY db.engine IS NULL, sv.name`, s.project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []service
+	for rows.Next() {
+		var x service
+		if err := rows.Scan(&x.id, &x.name, &x.engine, &x.built, &x.active, &x.liveAt, &x.liveCommit); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+func (s *settling) exists(query string, args ...any) (yes bool, err error) {
+	err = s.tx.QueryRowContext(s.ctx, "SELECT EXISTS ("+query+")", args...).Scan(&yes)
+	return yes, err
+}
+
+// outcome is what the newest try of a step came to.
+type outcome int
+
+const (
+	stepNone   outcome = iota // nothing counts: queue it
+	stepGood                  // it succeeded
+	stepFailed                // it failed or was cancelled: not repeated
+	stepCut                   // a restart cut it
+)
+
+func outcomeOf(status, code string) outcome {
+	switch {
+	case status == "" || status == "superseded":
+		return stepNone
+	case status == "succeeded":
+		return stepGood
+	case status == "failed" && code == "interrupted":
+		return stepCut
+	case status == "failed" || status == "cancelled":
+		return stepFailed
+	}
+	return stepNone
+}
+
+// newest is the outcome of the newest row of table (deploys or builds) of the service since
+// the commit was applied.
+func (s *settling) newest(query string, args ...any) (outcome, error) {
+	var status, code string
+	err := s.tx.QueryRowContext(s.ctx, query, args...).Scan(&status, &code)
+	if errors.Is(err, sql.ErrNoRows) {
+		return stepNone, nil
+	}
+	return outcomeOf(status, code), err
+}
+
+// again reports whether a cut step is queued again: only at a start, at most twice a commit.
+func (s *settling) again() bool {
+	if s.boot && s.retries < maxRetries {
+		s.retried = true
+		return true
+	}
+	return false
+}
+
+// deploy queues what the applied project still misses at commit want and says where it
+// stands.
+func (s *settling) deploy(want string) error {
+	services, err := s.services()
+	if err != nil {
+		return err
+	}
+	var failed string
+	waiting := false
+	fail := func(text string) {
+		if failed == "" {
+			failed = text
+		}
+	}
+	databasesLive := true
+	for _, x := range services {
+		if x.engine == "" && !databasesLive {
+			waiting = true
+			continue
+		}
+		if x.engine == "" && len(s.seed) > 0 && s.seededAt == "" {
+			// The data comes before the programs that read it.
+			ok, err := s.seeded(want)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return nil // seeded has set the state
+			}
+		}
+		// A database that runs is left alone; anything else must run this commit, or at least
+		// a deploy made since the commit was applied.
+		live := x.active && (x.engine != "" || x.liveAt >= s.appliedAt && (!x.built || x.liveCommit == want))
+		busy, err := s.exists(`SELECT 1 FROM jobs WHERE lock_key = ? AND state IN ('queued', 'running')`, jobs.LockKey(x.id))
+		if err != nil {
+			return err
+		}
+		if live && !busy {
+			continue
+		}
+		if x.engine != "" {
+			databasesLive = false
+		}
+		if busy {
+			waiting = true
+			continue
+		}
+		last, step, err := s.lastStep(x, want)
+		if err != nil {
+			return err
+		}
+		if last == stepCut && s.again() {
+			last = stepNone
+		}
+		switch last {
+		case stepFailed, stepCut:
+			fail(x.name + ": the " + step + " failed")
+			continue
+		}
+		reason, err := s.attempt(func() error { return s.queue(x, want) })
+		if err != nil {
+			return err
+		}
+		if reason != "" {
+			fail(x.name + ": " + reason)
+			continue
+		}
+		waiting = true
+	}
+	switch {
+	case failed != "":
+		return s.set("failed", failed)
+	case waiting:
+		return s.show("creating", "")
+	}
+	return s.show("active", "")
+}
+
+// lastStep is what the newest build or deploy of want came to for x, which is not live.
+func (s *settling) lastStep(x service, want string) (outcome, string, error) {
+	const deployOf = `SELECT status, ifnull(reason_code, '') FROM deploys WHERE service_id = ?1 AND created_at >= ?2 AND (?3 = '' OR json_extract(snapshot_json, '$.commit') = ?3) ORDER BY id DESC LIMIT 1`
+	commit := ""
+	if x.built {
+		commit = want
+	}
+	d, err := s.newest(deployOf, x.id, s.appliedAt, commit)
+	if err != nil {
+		return 0, "", err
+	}
+	// A deploy that succeeded and is not live was replaced by hand: it is made again.
+	if d == stepGood {
+		return stepNone, "", nil
+	}
+	if d != stepNone || !x.built {
+		return d, "deploy", nil
+	}
+	b, err := s.newest(`SELECT status, ifnull(reason_code, '') FROM builds WHERE service_id = ? AND commit_sha = ? AND created_at >= ? ORDER BY id DESC LIMIT 1`, x.id, want, s.appliedAt)
+	if err != nil {
+		return 0, "", err
+	}
+	if b == stepGood { // built, and its deploy was never queued
+		superseded, err := s.exists(`SELECT 1 FROM deploys WHERE service_id = ? AND created_at >= ? AND status = 'superseded'`, x.id, s.appliedAt)
+		if err != nil || superseded {
+			return stepNone, "", err
+		}
+		return stepFailed, "deploy", nil
+	}
+	return b, "build", nil
+}
+
+// queue queues the build of a service that is built, or the deploy of any other.
+func (s *settling) queue(x service, want string) error {
+	step := jobs.PreviewStep{Preview: s.id, Commit: want}
+	if x.built {
+		set, err := build.LoadSettings(s.ctx, s.tx)
+		if err != nil {
+			return err
+		}
+		ref := s.headRef
+		if s.fork {
+			ref = "pull-request"
+		}
+		_, after, err := s.p.Jobs.EnqueuePreviewBuildTx(s.ctx, s.tx, step, jobs.NewBuild{ServiceID: x.id, Ref: ref, Trigger: jobs.TriggerWebhook,
+			TimeoutS: set.TimeoutS + int(build.LoadMargin/time.Second) + 120})
+		if err != nil {
+			return err
+		}
+		s.after = append(s.after, after)
+		return nil
+	}
+	// A database keeps the image it has; anything else takes the one the project runs.
+	var from int64
+	err := s.tx.QueryRowContext(s.ctx, `SELECT id FROM services WHERE project_id = ? AND name = ?`, s.baseID, x.name).Scan(&from)
+	if errors.Is(err, sql.ErrNoRows) {
+		return actions.Conflict("the project no longer has this service")
+	}
+	if err != nil {
+		return err
+	}
+	n, err := s.p.Kit.Deploy(s.ctx, s.tx, x.id, from)
+	if err != nil {
+		return err
+	}
+	_, after, err := s.p.Jobs.EnqueuePreviewDeployTx(s.ctx, s.tx, step, n)
+	if err != nil {
+		return err
+	}
+	s.after = append(s.after, after)
+	return nil
+}
+
+// seeded reports whether the chosen databases hold their data; when not, it queues the copy
+// or records that it failed.
+func (s *settling) seeded(want string) (bool, error) {
+	open, err := s.exists(`SELECT 1 FROM services sv WHERE sv.project_id = ?1 AND EXISTS (SELECT 1 FROM domains d WHERE d.service_id = sv.id)
+		AND NOT EXISTS (SELECT 1 FROM site_logins l WHERE l.service_id = sv.id)`, s.project)
+	if err != nil {
+		return false, err
+	}
+	if open {
+		return false, s.set("failed", "a copy of a database needs a password: a service has an address and no login")
+	}
+	return false, s.step(jobs.KindPreviewSeed, want, "copying the data")
+}
+
+// step queues a preview_read or a preview_seed, once per commit: the newest try counts.
+func (s *settling) step(kind, want, what string) error {
+	var state, text string
+	since := s.appliedAt
+	if kind == jobs.KindPreviewRead {
+		since = ""
+	}
+	err := s.tx.QueryRowContext(s.ctx, `SELECT state, ifnull(error, '') FROM jobs WHERE lock_key = ? AND kind = ? AND json_extract(payload_json, '$.commit') = ? AND created_at >= ?
+		ORDER BY id DESC LIMIT 1`, jobs.PreviewLockKey(s.id), kind, want, since).Scan(&state, &text)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return err
+	case state == jobs.StateQueued || state == jobs.StateRunning:
+		return s.show("creating", "")
+	case state == jobs.StateSucceeded && kind == jobs.KindPreviewSeed:
+		if _, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET seeded_at = ? WHERE id = ?`, s.stamp(), s.id); err != nil {
+			return err
+		}
+		s.seededAt = s.stamp()
+		return s.deploy(want)
+	case state == jobs.StateFailed && text == interruptedText && s.again():
+	default:
+		return s.set("failed", what+" failed")
+	}
+	var after func()
+	reason, err := s.attempt(func() (err error) {
+		_, after, err = s.p.Jobs.EnqueuePreviewJobTx(s.ctx, s.tx, kind, jobs.PreviewStep{Preview: s.id, Commit: want}, 3600)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		return s.set("failed", reason)
+	}
+	s.after = append(s.after, after)
+	return s.show("creating", "")
+}
+
+// remove is the removal of a preview (B5, the next step).
+func (s *settling) remove() error { return nil }

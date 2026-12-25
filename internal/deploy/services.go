@@ -52,6 +52,8 @@ type PortLister interface {
 
 // ServiceDeps are what the service actions need.
 type ServiceDeps struct {
+	// PreviewKit, when set, is filled for previews (plan 0045).
+	PreviewKit *PreviewKit
 	// TemplateResets says which variables a copy of a template's project starts over with,
 	// by service (plan 0044): what a claim of the first account had written. May be nil.
 	TemplateResets func(template string) map[string]map[string]string
@@ -749,6 +751,9 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) CreateEnviron
 		deps.Log = slog.New(slog.DiscardHandler)
 	}
 	d := &svcDeps{ServiceDeps: deps, exp: exposureCache{sem: make(chan struct{}, 1)}}
+	if deps.PreviewKit != nil {
+		deps.PreviewKit.d = d
+	}
 	r.SetGuard(d.heldGuard) // an adoption's services (plan 0044)
 	refTarget := func(in ServiceRefIn) string { return in.Service }
 
