@@ -31,7 +31,10 @@ import (
 // are required: there is no default policy, and a nil CheckCreate is refused at
 // construction rather than treated as "allow".
 type Deps struct {
-	Docker *dockerapi.Client
+	// DiskFree reads the free space and size of the disks image_in fills (nil: the real one).
+	// Tests set it, so that they do not depend on how full the machine's disk is.
+	DiskFree build.DiskFree
+	Docker   *dockerapi.Client
 	// Instance is this install's id (lowercase hex). The agent sets
 	// serverdock.instance to it itself and derives the app network's name from
 	// it; the caller never names either.
@@ -136,10 +139,10 @@ type Deps struct {
 	Guard Guard
 
 	// Test hooks (zero in production).
-	freeBytes     func(path string) (uint64, error)
-	freeInodes    func(path string) (uint64, bool)
-	diskFree      build.DiskFree // the free space image_in watches (nil: the real one)
-	diskEvery     time.Duration  // how often a restore test's load looks at the free space (0: restoreTestDiskEvery)
+	freeBytes  func(path string) (uint64, error)
+	freeInodes func(path string) (uint64, bool)
+
+	diskEvery     time.Duration // how often a restore test's load looks at the free space (0: restoreTestDiskEvery)
 	progressEvery time.Duration
 	lookup        func(ctx context.Context, host string) ([]netip.Addr, error)
 	dial          func(ctx context.Context, network, addr string) (net.Conn, error)

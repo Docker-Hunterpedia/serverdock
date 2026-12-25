@@ -85,7 +85,7 @@ func (h *handlers) imageIn(ctx context.Context, raw json.RawMessage, out *agent.
 	}
 	defer release()
 	id, err := build.Load(ctx, h.Docker, &doneAtEnd{r: NewFrameReader(in), done: done}, build.LoadOptions{
-		Ref: a.Ref, Arch: runtime.GOARCH, Free: h.diskFree, Interrupt: interrupt, FromStart: true,
+		Ref: a.Ref, Arch: runtime.GOARCH, Free: h.DiskFree, Interrupt: interrupt, FromStart: true,
 	})
 	if err != nil {
 		if build.NameLeft(err) {

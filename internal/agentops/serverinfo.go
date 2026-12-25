@@ -44,7 +44,7 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 			r.DockerRootFreeBytes = int64(free)
 		}
 		if args.DiskSize {
-			space := h.diskFree
+			space := h.DiskFree
 			if space == nil {
 				space = build.DiskSpace
 			}

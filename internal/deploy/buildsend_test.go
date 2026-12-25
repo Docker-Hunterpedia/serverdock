@@ -163,6 +163,8 @@ func pipeAgent(t *testing.T, ops map[string]agent.Handler) (s *hub.Session, cut 
 	return nil, nil
 }
 
+func roomyDisk(string) (free, total uint64, err error) { return 100 << 30, 200 << 30, nil }
+
 // sendTarget is an enrolled server with the real agent handlers over a fake Docker.
 type sendTarget struct {
 	d      *sendDaemon
@@ -181,9 +183,19 @@ func newSendTarget(t *testing.T, root string, set ...func(map[string]agent.Handl
 	t.Helper()
 	d, docker := newSendDaemon(t, root)
 	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: sendInstance, CheckCreate: policy.CheckCreateAgent,
-		Log: slog.New(slog.DiscardHandler), Remote: true, PulledFile: filepath.Join(t.TempDir(), "pulled.json")})
+		Log: slog.New(slog.DiscardHandler), Remote: true, PulledFile: filepath.Join(t.TempDir(), "pulled.json"), DiskFree: roomyDisk})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// server_info answers with the same roomy disk, when the daemon's root is there at all.
+	info := ops[agent.OpServerInfo]
+	ops[agent.OpServerInfo] = func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+		v, err := info(ctx, raw, out)
+		if r, ok := v.(agent.ServerInfoResult); ok && r.DockerRootFreeBytes != agent.FreeUnknown {
+			r.DockerRootFreeBytes, r.DockerRootTotalBytes = 100<<30, 200<<30
+			return r, err
+		}
+		return v, err
 	}
 	for _, f := range set {
 		f(ops)
@@ -324,7 +336,7 @@ func TestHostileBuilderLeavesNothing(t *testing.T) {
 					var docker *dockerapi.Client
 					d, docker = newSendDaemon(t, t.TempDir())
 					sink = build.New(build.Config{Docker: docker, Instance: sendInstance, Unpack: build.UnpackLayer,
-						Free: func(string) (uint64, uint64, error) { return 100 << 30, 200 << 30, nil }}).LoadSink(sendRef, log)
+						Free: roomyDisk}).LoadSink(sendRef, log)
 				}
 				res, err := hostileBuilder(t, c.archive, c.fail).RunBuild(context.Background(), sendRequest(sink), log, nil)
 				if c.ok {

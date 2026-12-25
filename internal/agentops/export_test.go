@@ -24,7 +24,7 @@ func PortsOnly(t *testing.T, fw Forwarder) (client *Client, db PortForward) {
 }
 
 // SetDiskFree replaces the free space image_in watches.
-func SetDiskFree(d *Deps, f build.DiskFree) { d.diskFree = f }
+func SetDiskFree(d *Deps, f build.DiskFree) { d.DiskFree = f }
 
 // BuiltNames is the built images the agent with this pulled file knows, with their ids.
 func BuiltNames(pulledFile string) map[string]string {
