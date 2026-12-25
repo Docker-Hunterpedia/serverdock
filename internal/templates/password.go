@@ -89,7 +89,7 @@ func (d Deps) securing(ctx context.Context, project string, t *Template) error {
 		project, t.Web.Service).Scan(&service, &live, &ip, &port, &busy, &writing)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return actions.Conflict("%s is not there: delete the project and install again", web)
+		return actions.Conflict("%s is not there: delete the project's services and install again", web)
 	case err != nil:
 		return err
 	case busy:

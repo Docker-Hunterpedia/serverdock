@@ -192,6 +192,18 @@ func missing(t *Template, project string, out StatusOut) []string {
 			gaps = append(gaps, project+"/"+db.Service+" is not recorded as a database, so it has no database backups.")
 		}
 	}
+	// The address and the login an install sets last. An install without a domain sets no
+	// login either, so only what cannot have been meant is named.
+	if i := slices.IndexFunc(out.States, func(s ServiceState) bool { return s.Service == out.Web }); i >= 0 {
+		web := out.States[i]
+		shut := out.Account == "unclaimed" && t.FirstAccount.Recipe == ""
+		switch {
+		case web.Domain == "" && (t.Needs.HTTPS || shut && web.Login != ""):
+			gaps = append(gaps, out.Web+" has no domain: add it on its Domains page.")
+		case web.Domain != "" && web.Login == "" && shut:
+			gaps = append(gaps, out.Web+" has no site login in front of an app whose first account is not claimed: set one on its Domains page.")
+		}
+	}
 	return gaps
 }
 
@@ -259,7 +271,7 @@ func (d Deps) plan(ctx context.Context, c actions.Call, in UpdateIn) (updatePlan
 				return p, err
 			}
 			if !there {
-				return p, actions.Conflict("the database %s/%s is gone: updating would make an empty one, on which the app starts over with its first account open. Delete the project and install again", in.Project, db.Service)
+				return p, actions.Conflict("the database %s/%s is gone: updating would make an empty one, on which the app starts over with its first account open. Delete the project's services and install again", in.Project, db.Service)
 			}
 		}
 	}

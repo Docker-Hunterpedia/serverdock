@@ -226,7 +226,7 @@
 									<legend>{c.ref}, {settingWords(c.setting)}: choose</legend>
 									<p id="v-{c.key}">{@render values()}</p>
 									{#each c.options as use (use)}
-										<label class="chk"><input type="radio" id="u-{c.key}-{use}" name="u-{c.key}" value={use} bind:group={choices[c.key]} /> {choiceWords(c.setting, use, c.note)}</label>
+										<label class="chk"><input type="radio" id="u-{c.key}-{use}" name="u-{c.key}" value={use} bind:group={choices[c.key]} /> {choiceWords(c.setting, use, c.note, true)}</label>
 									{/each}
 								</fieldset>
 							{:else}

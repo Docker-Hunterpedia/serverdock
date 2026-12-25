@@ -282,12 +282,12 @@ func (d Deps) install(ctx context.Context, c actions.Call, in InstallIn) (Instal
 	}
 	web := in.Project + "/" + t.Web.Service
 	unfinished := func(err error) error {
-		return actions.ConflictCode("install_unfinished", "the services of %s are saved, but the install did not finish: %s. Open the project to see what is missing. Pressing Install again will not finish it: delete the project and install again", in.Project, userText(err))
+		return actions.ConflictCode("install_unfinished", "the services of %s are saved, but the install did not finish: %s. Open the project to see what is missing. Pressing Install again will not finish it: delete the project's services and install again", in.Project, userText(err))
 	}
 	ready := func(ctx context.Context) error {
 		for _, db := range t.Databases {
 			if _, err := d.call(ctx, c, "databases.register", map[string]any{"service": in.Project + "/" + db.Service}); err != nil {
-				return actions.Conflict("%s could not be recorded as a database: %s. Delete the project and install again", db.Service, userText(err))
+				return actions.Conflict("%s could not be recorded as a database: %s. Delete the project's services and install again", db.Service, userText(err))
 			}
 		}
 		if closed && in.Domain != "" {

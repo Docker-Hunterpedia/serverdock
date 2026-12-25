@@ -1509,17 +1509,20 @@ func TestARestoreSeesAnOpenPort(t *testing.T) {
 func TestEveryHealthyDeployOfAClaimedAppIsLookedAt(t *testing.T) {
 	g := newRig(t)
 	web := g.umami()
-	before := len(g.asked)
-	g.password = agentops.AppPasswordResult{State: agentops.PasswordOther}
-	g.deployed(web, "succeeded")
-	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, busy := changing.Load(installKey{g.st, "stats"}); len(g.asked) > before && !busy {
-			break
-		}
+	asked := atomic.Int32{}
+	work := NewBackground()
+	d := Deps{Deps: compose.Deps{DB: g.st, Box: g.box}, Files: g.files, Background: work,
+		Password: func(context.Context, agentops.AppPasswordArgs) (agentops.AppPasswordResult, error) {
+			asked.Add(1)
+			return agentops.AppPasswordResult{State: agentops.PasswordOther}, nil
+		}}
+	d.deployed(web, "succeeded")
+	for end := time.Now().Add(30 * time.Second); asked.Load() == 0; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("not asked")
 		}
 	}
+	work.Stop()
 	if got := g.account("stats"); got != "claimed" {
 		t.Error(got)
 	}
@@ -1632,5 +1635,35 @@ func TestAnOlderTemplateIsNotOffered(t *testing.T) {
 		if _, err := Catalog(edited(t, [3]string{"uptime-kuma/template.toml", `version  = "1"`, bad})); err == nil || !strings.Contains(err.Error(), "whole number") {
 			t.Error(bad, err)
 		}
+	}
+}
+
+// Accessibility: a domain or a site login that an install did not get is said.
+func TestTheStatusSaysWhenTheAddressOrItsLoginIsMissing(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	status := func(p string) string {
+		return strings.Join(g.must("templates.status", m{"project": p}).(StatusOut).Missing, " ")
+	}
+	g.must("templates.install", m{"template": "uptime-kuma", "project": "up"})
+	if got := status("up"); got != "" {
+		t.Errorf("installed without a domain: %q", got)
+	}
+	g.must("services.set_login", m{"service": "up/uptime-kuma", "username": "owner", "password": login})
+	if got := status("up"); !strings.Contains(got, "has no domain") {
+		t.Errorf("a login and no domain: %q", got)
+	}
+	g.must("templates.install", m{"template": "uptime-kuma", "project": "two", "domain": "two.example.com", "login_user": "owner", "login_password": login})
+	if got := status("two"); got != "" {
+		t.Errorf("whole: %q", got)
+	}
+	g.exec(`DELETE FROM site_logins`)
+	if got := status("two"); !strings.Contains(got, "no site login") {
+		t.Errorf("no login: %q", got)
+	}
+	g.must("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com", "login_user": "owner", "login_password": login})
+	g.exec(`DELETE FROM domains WHERE name = 'vault.example.com'`)
+	if got := status("vw"); !strings.Contains(got, "has no domain") {
+		t.Errorf("needs HTTPS: %q", got)
 	}
 }

@@ -171,6 +171,18 @@ test('the memory an app needs, another build of an image, and what a template pr
 	await expectNoAxeViolations(page, 'templates, another build');
 	await noHorizontalScroll(page);
 
+	// A conflict's answers name the template, not a file.
+	await page.route('**/api/v1/actions/templates.update_check', async (route) => {
+		const res = await route.fetch({ url: route.request().url().replace('update_check', 'status'), postData: JSON.stringify({ project: 'site' }) });
+		const body = (await res.json()) as { data: Record<string, unknown> };
+		const changes = [{ setting: 'image', kind: 'conflict', app: 'wordpress:1', file: 'wordpress:2', note: '', options: ['keep', 'file'] }];
+		await route.fulfill({ status: 200, json: { ...body, data: { ...body.data, account: 'claimed', ok: true, services: [{ service: 'site/wordpress', changes }], volumes: [], errors: [], digest: 'd', new_images: [] } } });
+	});
+	await page.getByRole('button', { name: 'Check for changes' }).click();
+	await expect(page.getByRole('radio', { name: "Use the template's" })).toBeVisible();
+	await expectNoAxeViolations(page, 'templates, a conflict');
+	await noHorizontalScroll(page);
+
 	await page.goto(`${server.baseURL}/compose`);
 	await expect(page.getByLabel('Stack name (project)')).toHaveAccessibleDescription(/template updates stop/);
 });
