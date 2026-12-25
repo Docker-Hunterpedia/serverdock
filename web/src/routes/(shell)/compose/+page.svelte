@@ -204,7 +204,7 @@
 <div class="stack narrow">
 	<Card id="stack" title="The stack">
 		<form onsubmit={runCheck} novalidate>
-			<Field id="c-project" label="Stack name (project)" bind:value={project} error={projectError} autocomplete="off" />
+			<Field id="c-project" label="Stack name (project)" bind:value={project} error={projectError} autocomplete="off" hint="A project that was installed from a template becomes an ordinary stack: template updates stop." />
 			<div class="field">
 				<label for="c-file">Compose file</label>
 				<p id="c-file-hint" class="hint">YAML, at most 64 KiB. Never put secret values in it: use a secret variable and write ${'{'}NAME{'}'}.</p>

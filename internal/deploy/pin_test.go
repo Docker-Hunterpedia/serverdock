@@ -75,6 +75,11 @@ func TestAPinIsForOneServiceAndOneImage(t *testing.T) {
 	if s, _ := p.queued(p.pin(nil), web); s.PinDigest != "" || s.ImageRef != "nginx:9" {
 		t.Fatalf("another image: %+v", s)
 	}
+	// A service that runs another repository keeps what it has.
+	other := Snapshot{ImageRef: p.image}
+	if err := (&svcDeps{ServiceDeps: ServiceDeps{DB: p.st}}).pinFrom(p.pin(nil), p.svc, "p/web", "ghcr.io/acme/other:1", &other); err != nil || other.PinDigest != "" {
+		t.Fatalf("another repository: %v %+v", err, other)
+	}
 	// No action input can say it.
 	for _, field := range []string{"pin_digest", "pins", "major_ok"} {
 		raw, _ := json.Marshal(m{"service": "p/web", field: testDigest})

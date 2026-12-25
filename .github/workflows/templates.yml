@@ -10,6 +10,9 @@ on:
       - "internal/templates/**"
       - "internal/compose/**"
       - "internal/databases/register.go"
+      - "internal/deploy/pin.go"
+      - "internal/agentops/apppassword.go"
+      - "cmd/serverdock/server.go"
       - ".github/scripts/templates-*.py"
       - ".github/workflows/templates.yml"
   schedule:

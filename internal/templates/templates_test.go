@@ -1156,3 +1156,170 @@ func TestAnUpdateKilledAtEveryStepCanBeRepeated(t *testing.T) {
 		}
 	}
 }
+
+// Breaks the earlier tests did not notice (code review): a claim.
+func TestClaimDetails(t *testing.T) {
+	vw := func(t *testing.T) *rig {
+		g := newRig(t)
+		g.session()
+		g.must("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com", "login_user": "owner", "login_password": login})
+		g.ran("vw")
+		return g
+	}
+	t.Run("a redeploy that is refused is said", func(t *testing.T) {
+		g := vw(t)
+		g.reg.SetGuard(func(_ context.Context, name string, _ any) error {
+			if name == "services.redeploy" {
+				return actions.Conflict("no redeploy")
+			}
+			return nil
+		})
+		g.refused("templates.claimed", m{"project": "vw"}, "no redeploy")
+	})
+	t.Run("a running deploy is waited for", func(t *testing.T) {
+		g := vw(t)
+		g.must("services.deploy", m{"service": "vw/vaultwarden"})
+		g.exec(`UPDATE deploys SET status = 'running' WHERE status = 'queued'`)
+		g.refused("templates.claimed", m{"project": "vw"}, "is being deployed")
+	})
+	t.Run("the other variables stay as they are", func(t *testing.T) {
+		g := vw(t)
+		env := g.must("services.env_get", m{"service": "vw/vaultwarden"}).(deploy.EnvGetOut)
+		g.must("services.env_set", deploy.EnvSetIn{Service: "vw/vaultwarden", BaseVersion: env.Version, Vars: []deploy.EnvVarIn{
+			{Name: "DOMAIN", Value: "https://vault.example.com"}, {Name: "SIGNUPS_ALLOWED", Value: "true"}, {Name: "SMTP_PASSWORD", Value: "kept-as-it-was", Secret: true}}})
+		g.ran("vw")
+		g.must("templates.claimed", m{"project": "vw"})
+		if got := g.secrets("vw/vaultwarden"); got["SMTP_PASSWORD"] != "kept-as-it-was" || got["DOMAIN"] != "https://vault.example.com" || got["SIGNUPS_ALLOWED"] != "false" {
+			t.Errorf("%d variables", len(got))
+		}
+	})
+}
+
+// The guard: a moved domain is judged, and a login of another service does not count.
+func TestGuardOfOtherServices(t *testing.T) {
+	g := newRig(t)
+	g.must("templates.install", m{"template": "uptime-kuma", "project": "up"})
+	g.must("services.create", m{"project": "up", "name": "extra", "image_ref": "ghcr.io/acme/x:1", "container_port": 80})
+	g.must("services.create", m{"project": "other", "name": "web", "image_ref": "ghcr.io/acme/x:1", "container_port": 80})
+	g.must("domains.add", m{"service": "other/web", "name": "x.example.com"})
+	g.must("services.set_login", m{"service": "up/extra", "username": "owner", "password": login})
+	g.refused("domains.add", m{"service": "up/uptime-kuma", "name": "up.example.com"}, "add a site login")
+	g.refused("domains.move", m{"service": "up/uptime-kuma", "name": "x.example.com"}, "add a site login")
+}
+
+// Breaks the earlier tests did not notice: an update.
+func TestUpdateDetails(t *testing.T) {
+	old := func(t *testing.T) *rig {
+		g := newRig(t)
+		g.session()
+		g.files.FS = edited(t, [3]string{"umami/compose.yaml", "umami:3.5.1", "umami:3.4.1"}, [3]string{"umami/template.toml", `version  = "1"`, `version  = "0"`},
+			[3]string{"umami/template.toml", `umami = "3.4.1"`, `umami = "3.5.1"`})
+		g.must("templates.install", m{"template": "umami", "project": "stats"})
+		g.claim("stats", "umami")
+		g.files.FS = folders(t)
+		return g
+	}
+	newer := func(t *testing.T) fstest.MapFS {
+		return edited(t, [3]string{"umami/compose.yaml", "postgres:17.6-alpine", "postgres:18.7-alpine"},
+			[3]string{"images.lock", "[images]", "[images]\n\"postgres:18.7-alpine\" = \"sha256:" + strings.Repeat("0", 64) + "\""})
+	}
+	check := func(g *rig) UpdateCheckOut {
+		return g.must("templates.update_check", m{"project": "stats"}).(UpdateCheckOut)
+	}
+	t.Run("the recorded version counts, not the image's", func(t *testing.T) {
+		g := old(t)
+		g.files.FS = newer(t)
+		g.exec(`UPDATE databases SET engine_version = '18'`)
+		if got := check(g); got.Refused != "" {
+			t.Errorf("%q", got.Refused)
+		}
+	})
+	t.Run("a database nobody recorded is judged", func(t *testing.T) {
+		g := old(t)
+		g.files.FS = newer(t)
+		g.exec(`DELETE FROM databases`)
+		if got := check(g); !strings.Contains(got.Refused, "major version") {
+			t.Errorf("%q", got.Refused)
+		}
+	})
+	t.Run("an image the person keeps", func(t *testing.T) {
+		g := old(t)
+		g.exec(`UPDATE services SET image_ref = 'ghcr.io/umami-software/umami:3.3.0' WHERE name = 'umami'`)
+		got := check(g)
+		keep := []compose.Choice{{Service: "umami", Setting: "image", Use: compose.UseKeep}}
+		g.must("templates.update", m{"project": "stats", "digest": got.Digest, "choices": keep})
+		var image string
+		if err := g.st.R.QueryRow(`SELECT image_ref FROM services WHERE name = 'umami'`).Scan(&image); err != nil || !strings.HasSuffix(image, ":3.3.0") {
+			t.Errorf("%s %v", image, err)
+		}
+	})
+	t.Run("a variable that is gone gets a new long value", func(t *testing.T) {
+		g := old(t)
+		g.exec(`UPDATE services SET env_version_id = NULL WHERE name = 'db'`)
+		g.exec(`UPDATE services SET env_version_id = NULL WHERE name = 'umami'`)
+		d := Deps{Deps: compose.Deps{DB: g.st, Box: g.box}, Files: g.files}
+		tmpl, err := d.find("umami")
+		if err != nil {
+			t.Fatal(err)
+		}
+		vars, err := d.current(context.Background(), tmpl, "stats")
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, err := d.current(context.Background(), tmpl, "stats")
+		if err != nil || len(vars) != 4 {
+			t.Fatal(len(vars), err)
+		}
+		seen := map[string]bool{}
+		for i, v := range vars {
+			if len(v.Value) < 24 || seen[v.Value] || v.Value != again[i].Value {
+				t.Errorf("%s: %d characters", v.Name, len(v.Value))
+			}
+			seen[v.Value] = true
+		}
+		if derive("other", "DB_PASSWORD", 24) == derive("stats", "DB_PASSWORD", 24) {
+			t.Error("two projects got one password")
+		}
+	})
+	t.Run("a new database is recorded", func(t *testing.T) {
+		g := old(t)
+		g.exec(`DELETE FROM databases`)
+		g.must("templates.update", m{"project": "stats", "digest": check(g).Digest})
+		if got := g.must("templates.status", m{"project": "stats"}).(StatusOut); len(got.Databases) != 1 {
+			t.Errorf("%+v", got.Databases)
+		}
+	})
+	t.Run("the template left the catalog", func(t *testing.T) {
+		g := old(t)
+		g.exec(`UPDATE compose_stacks SET template = 'gone'`)
+		g.refused("templates.update_check", m{"project": "stats"}, "left the catalog")
+		if got := g.must("templates.status", m{"project": "stats"}).(StatusOut); got.Available != "" {
+			t.Errorf("%+v", got)
+		}
+	})
+	t.Run("an app that needs its address has none", func(t *testing.T) {
+		g := newRig(t)
+		g.session()
+		g.must("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com", "login_user": "owner", "login_password": login})
+		g.ran("vw")
+		g.must("templates.claimed", m{"project": "vw"})
+		g.ran("vw")
+		g.must("templates.status", m{"project": "vw"})
+		g.exec(`DELETE FROM domains`)
+		g.exec(`UPDATE services SET env_version_id = NULL`)
+		g.refused("templates.update_check", m{"project": "vw"}, "has no domain")
+	})
+}
+
+// Breaks the earlier tests did not notice: what a catalog and a pin refuse.
+func TestCatalogRefusals(t *testing.T) {
+	for name, change := range map[string][3]string{
+		"an effect for a generated password": {"listmonk/template.toml", "[[database]]", "[[first_account.then]]\neffect = \"close_signup\"\nservice = \"listmonk\"\nvariable = \"X\"\n\n[[database]]"},
+		"an unknown engine":                  {"listmonk/template.toml", `engine  = "postgres"`, `engine  = "oracle"`},
+		"a value that cannot be read back":   {"vaultwarden/compose.yaml", "DOMAIN: ${DOMAIN}", "DOMAIN: at-${DOMAIN}"},
+	} {
+		if _, err := Catalog(edited(t, change)); err == nil {
+			t.Error(name + " was taken")
+		}
+	}
+}

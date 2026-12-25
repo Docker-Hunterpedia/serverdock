@@ -4,26 +4,37 @@ A template installs an app from a catalog that is inside ServerDock. Nothing is 
 
 ## Install
 
-Open **Templates**, choose one, name a new project and, if you like, give a domain. Some apps need HTTPS and so need the domain. The images are deployed by the digests that were tested.
+Open **Templates**, choose one, name a new project and, if you like, give a domain. Some apps need HTTPS and so need the domain.
+
+Install and update deploy the images by the digests that were tested. A later **Deploy** pulls the tag, as for every app, and so does the first deploy when you install with "Deploy now" off or try again after a failed one. An update also deploys a tag that was built again since your app ran it.
+
+Plan the memory before you choose: WordPress with its MySQL used about 520 MB in our test, half of a 1 GB server.
+
+If an install stops half way, the project's page says what is missing. Pressing Install again does not finish it: delete the project and install again.
 
 ### The first account
 
 The page says which of these applies.
 
 - **ServerDock makes the password.** Reveal it under the variables of the service the page names.
-- **The first visitor makes the account.** With a domain, ServerDock puts a site login in front, so that nobody else gets there first. Make your account, then press **The account is claimed**. Until then the project gets no open port and no domain without a login.
+- **The first visitor makes the account.** With a domain, ServerDock puts a site login in front, so that nobody else gets there first. Make your account, then press **The account is claimed**. The button is there once the app runs and has a domain. Until then the project gets no open port and no domain without a login.
+- **The app starts with a published password** (Umami). Install it without a domain. After its first healthy deploy ServerDock changes the password, straight to the app, to the value of `SERVERDOCK_ADMIN_PASSWORD`, and checks that the published one is refused. Only then does the project take a domain or a port. If it did not work, the project's page says why and offers **Try again**.
 
 For **Vaultwarden** the order matters:
 
 1. Make your account while the site login is in front. You cannot get into the vault yet: the site login and Vaultwarden use the same request header.
-2. Press **The account is claimed**. This closes sign-up. Wait until the deploy it queues has succeeded.
+2. Press **The account is claimed**. This closes sign-up. The project stays as it was until the deploy it queues has succeeded; if it fails, press again.
 3. Only then remove the site login, and sign in.
+
+A copy of a project starts over: sign-up is open in it again and nothing is claimed.
+
+**Restores.** An older copy of a volume or a database can bring back an app that has no account yet. After a restore, check that sign-up is closed and your account is there. For Umami, a restore is refused while the project has a domain or a port, and ServerDock changes the password again afterwards.
 
 ## Update
 
 The project's page compares it with the template in your ServerDock. Settings you changed stay unless you choose otherwise. Back up databases first. A template never moves a database to a new major version: use [database upgrades](database-upgrades.md).
 
-A template that leaves the catalog gets no more updates. The installed app goes on running.
+A template that leaves the catalog gets no more updates. The installed app goes on running; you can still claim its first account, and you check yourself that sign-up is closed.
 
 ## Contribute a template
 
