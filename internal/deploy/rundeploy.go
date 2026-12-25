@@ -342,6 +342,9 @@ func (r *Runner) runDeploy(ctx context.Context, c actions.Call, jobID int64) (ou
 func (rn *run) load(ctx context.Context) error {
 	var payload struct {
 		Deploy int64 `json:"deploy"`
+		// The step of a preview's job (jobs.PreviewStep; the strict decoder reads no embedded struct).
+		Preview int64  `json:"preview,omitempty"`
+		Commit  string `json:"commit,omitempty"`
 	}
 	if err := agent.DecodeArgs(rn.job.Payload, &payload); err != nil || payload.Deploy < 1 {
 		return errors.New("the job has no deploy")

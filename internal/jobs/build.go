@@ -21,9 +21,9 @@ const (
 	TriggerGitHub  = "github"
 )
 
-// MaxBuildTimeoutS bounds a build job's time budget (the build setting, plus the
-// image load and the clean-up).
-const MaxBuildTimeoutS = 3 * 3600
+// MaxBuildTimeoutS bounds a build job's time budget: the build setting, the image load
+// and the clean-up, and up to an hour of sending the image to another server (plan 0045).
+const MaxBuildTimeoutS = 4 * 3600
 
 var commitRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{40}$`) })
 
@@ -51,6 +51,8 @@ type NewBuild struct {
 	Upload *BuildUpload
 	// InTx, if set, runs inside the write transaction before anything is inserted.
 	InTx func(ctx context.Context, tx *sql.Tx) error
+	// preview marks a build of the preview path (preview.go).
+	preview *PreviewStep
 }
 
 // BuildUpload names the upload a build is made from.
@@ -102,6 +104,9 @@ func (n NewBuild) validate() error {
 	default:
 		return invalid("unknown status provider")
 	}
+	if n.preview != nil {
+		return nil
+	}
 	return n.Actor.validate()
 }
 
@@ -121,6 +126,11 @@ func (s *Store) EnqueueBuild(ctx context.Context, n NewBuild) (BuildEnqueued, er
 		out = BuildEnqueued{}
 		if err := refusePending(ctx, tx, KindBuild, lock); err != nil {
 			return err
+		}
+		if n.preview != nil {
+			if err := CheckPreviewStep(ctx, tx, KindBuild, n.ServiceID, *n.preview); err != nil {
+				return err
+			}
 		}
 		if n.InTx != nil {
 			if err := n.InTx(ctx, tx); err != nil {
@@ -201,8 +211,9 @@ func (s *Store) EnqueueBuild(ctx context.Context, n NewBuild) (BuildEnqueued, er
 		}
 		payload, _ := json.Marshal(struct {
 			Build int64 `json:"build"`
-		}{out.BuildID})
-		out.JobID, err = insertJob(ctx, tx, NewJob{Kind: KindBuild, LockKey: lock, Actor: n.Actor, Payload: payload, TimeoutS: n.TimeoutS}, now)
+			*PreviewStep
+		}{out.BuildID, n.preview})
+		out.JobID, err = insertJob(ctx, tx, NewJob{Kind: KindBuild, LockKey: lock, Actor: n.Actor, Payload: payload, TimeoutS: n.TimeoutS, low: n.preview != nil}, now)
 		if err != nil {
 			return err
 		}

@@ -50,6 +50,8 @@ type NewJob struct {
 	RunAfter    time.Time // zero means now
 	// adoption is the adoption this job is a step of: it may be queued for a held service.
 	adoption int64
+	// low puts a preview's job after everything else (Pick).
+	low bool
 }
 
 func (n NewJob) validate() error {
@@ -173,10 +175,10 @@ func insertJob(ctx context.Context, tx *sql.Tx, n NewJob, now time.Time) (int64,
 		confirm = n.Confirm
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_session, actor_blob, confirm,
-		enqueued_at, payload_json, attempt, max_attempts, run_after, timeout_s, created_at)
-		VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+		enqueued_at, payload_json, attempt, max_attempts, run_after, timeout_s, created_at, low_priority)
+		VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
 		n.Kind, n.LockKey, n.Actor.Kind, n.Actor.ID, session, n.Actor.Blob, confirm,
-		FormatTime(now), string(n.Payload), attempts, FormatTime(runAfter), n.TimeoutS, FormatTime(now))
+		FormatTime(now), string(n.Payload), attempts, FormatTime(runAfter), n.TimeoutS, FormatTime(now), n.low)
 	if err != nil {
 		return 0, err
 	}
@@ -259,6 +261,8 @@ type NewDeploy struct {
 	// After are the jobs this one starts after (depends_on of a Compose file). It is passed
 	// in process only and is in the input of no action.
 	After []int64
+	// preview marks a deploy of the preview path (preview.go).
+	preview *PreviewStep
 }
 
 // Enqueued is the result of EnqueueDeploy.
@@ -297,8 +301,10 @@ func (s *Store) EnqueueDeploy(ctx context.Context, n NewDeploy) (Enqueued, error
 	if err != nil {
 		return Enqueued{}, err
 	}
-	if err := n.Actor.validate(); err != nil {
-		return Enqueued{}, err
+	if n.preview == nil {
+		if err := n.Actor.validate(); err != nil {
+			return Enqueued{}, err
+		}
 	}
 	lock := LockKey(n.ServiceID)
 	now := s.now()
@@ -307,6 +313,11 @@ func (s *Store) EnqueueDeploy(ctx context.Context, n NewDeploy) (Enqueued, error
 		out = Enqueued{}
 		if err := refusePending(ctx, tx, KindDeploy, lock); err != nil {
 			return err
+		}
+		if n.preview != nil {
+			if err := CheckPreviewStep(ctx, tx, KindDeploy, n.ServiceID, *n.preview); err != nil {
+				return err
+			}
 		}
 		if n.InTx != nil {
 			if err := n.InTx(ctx, tx); err != nil {
@@ -335,10 +346,11 @@ func (s *Store) EnqueueDeploy(ctx context.Context, n NewDeploy) (Enqueued, error
 		}
 		payload, _ := json.Marshal(struct {
 			Deploy int64 `json:"deploy"`
-		}{out.DeployID})
+			*PreviewStep
+		}{out.DeployID, n.preview})
 		out.JobID, err = insertJob(ctx, tx, NewJob{
 			Kind: KindDeploy, LockKey: lock, Actor: n.Actor, Confirm: n.Confirm, Payload: payload, adoption: n.Adoption,
-			MaxAttempts: DeployAttempts, TimeoutS: timeoutS,
+			MaxAttempts: DeployAttempts, TimeoutS: timeoutS, low: n.preview != nil,
 		}, now)
 		if err != nil {
 			return err
@@ -371,6 +383,8 @@ type NewDelete struct {
 	// InTx, if set, runs inside the enqueue's write transaction before anything is
 	// changed, as in NewDeploy; an error from it rolls everything back.
 	InTx func(ctx context.Context, tx *sql.Tx) error
+	// preview marks a delete of the preview path (preview.go).
+	preview *PreviewStep
 }
 
 // Deleted is the result of EnqueueDelete.
@@ -394,8 +408,10 @@ func (s *Store) EnqueueDelete(ctx context.Context, n NewDelete) (Deleted, error)
 	if n.StopGraceS < 0 || n.StopGraceS > 300 {
 		return Deleted{}, invalid("stop_grace_s must be 0..300")
 	}
-	if err := n.Actor.validate(); err != nil {
-		return Deleted{}, err
+	if n.preview == nil {
+		if err := n.Actor.validate(); err != nil {
+			return Deleted{}, err
+		}
 	}
 	lock := LockKey(n.ServiceID)
 	now := s.now()
@@ -406,6 +422,11 @@ func (s *Store) EnqueueDelete(ctx context.Context, n NewDelete) (Deleted, error)
 			return err
 		} else if pending {
 			return ErrServiceDeleting
+		}
+		if n.preview != nil {
+			if err := CheckPreviewStep(ctx, tx, KindServiceDelete, n.ServiceID, *n.preview); err != nil {
+				return err
+			}
 		}
 		if n.InTx != nil {
 			if err := n.InTx(ctx, tx); err != nil {
@@ -427,9 +448,10 @@ func (s *Store) EnqueueDelete(ctx context.Context, n NewDelete) (Deleted, error)
 			Service       int64  `json:"service"`
 			Target        string `json:"target"`
 			DeleteVolumes bool   `json:"delete_volumes,omitempty"`
-		}{n.ServiceID, n.Target, n.DeleteVolumes})
+			*PreviewStep
+		}{n.ServiceID, n.Target, n.DeleteVolumes, n.preview})
 		out.JobID, err = insertJob(ctx, tx, NewJob{Kind: KindServiceDelete, LockKey: lock, Actor: n.Actor, Confirm: n.Target, Payload: payload,
-			MaxAttempts: 1, TimeoutS: DeleteTimeoutSeconds(n.StopGraceS, containers)}, now)
+			MaxAttempts: 1, TimeoutS: DeleteTimeoutSeconds(n.StopGraceS, containers), low: n.preview != nil}, now)
 		return err
 	})
 	if err != nil {
@@ -572,7 +594,7 @@ func (s *Store) Pick(ctx context.Context, bootID string) (Job, bool, error) {
 				AND lock_key NOT IN (SELECT lock_key FROM jobs WHERE state = 'running')
 				AND (kind NOT IN `+longKindsSQL()+` OR NOT EXISTS (SELECT 1 FROM jobs WHERE state = 'running' AND kind IN `+longKindsSQL()+`))
 `+notBlockedSQL+notHeldSQL+`
-				ORDER BY `+returnFirstSQL+`kind IN `+restoreTestKindsSQL+`, run_after, id LIMIT 1)
+				ORDER BY `+returnFirstSQL+`low_priority, kind IN `+restoreTestKindsSQL+`, run_after, id LIMIT 1)
 			RETURNING `+jobCols, bootID, FormatTime(now), FormatTime(now))
 		var err error
 		j, err = scanJob(row)

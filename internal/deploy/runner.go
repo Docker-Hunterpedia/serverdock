@@ -129,6 +129,8 @@ type RunnerConfig struct {
 	// update is reported to, and a hook that queues the next one when an update ends.
 	AutoUpdate      *autoupdate.Hub
 	AfterAutoUpdate func(ctx context.Context)
+	// Preview are the steps of preview work that the runner does not do itself (plan 0045).
+	Preview PreviewHooks
 	// Servers gives a job on an enrolled server its bundle (plan 0031 D6 item 2): its ops
 	// bound to one session, routes, allocator, networks and credential gate. Nil: every job
 	// runs on this server.
@@ -380,6 +382,12 @@ type RunDeployOut struct {
 // Run is the jobs.RunFunc. The action it invokes is registered by
 // RegisterJobActions; its policy is the queuing actor's, now.
 func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
+	if j.Actor.Kind == string(actions.KindSystem) {
+		if isPreviewJob(j) {
+			return r.runSystemPreview(ctx, j)
+		}
+		return r.runSystemDeploy(ctx, j)
+	}
 	var action string
 	switch j.Kind {
 	case jobs.KindDeploy:
@@ -392,9 +400,6 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 		action = "jobs.run_service_delete"
 	default:
 		return fmt.Errorf("deploy: jobs of kind %q are not supported", j.Kind)
-	}
-	if j.Actor.Kind == string(actions.KindSystem) {
-		return r.runSystemDeploy(ctx, j)
 	}
 	in, _ := json.Marshal(RunDeployIn{Job: j.ID})
 	var deleteService int64
@@ -474,6 +479,22 @@ func RegisterJobActions(reg *actions.Registry, r *Runner) {
 		Target: func(in RunDeployIn) string { return fmt.Sprintf("job:%d", in.Job) },
 		Execute: func(ctx context.Context, c actions.Call, in RunDeployIn) (RunDeployOut, error) {
 			return r.runAutoUpdate(ctx, c, in.Job)
+		},
+	})
+	actions.Register(reg, actions.Def[RunPreviewIn, RunPreviewOut]{
+		Name: "jobs.run_preview_step", Summary: "Run a queued step of a preview (only the job runner can invoke this, as the system). The preview, the commit and the person who switched previews on are checked again first.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true, System: PreviewRunReason,
+		Target: func(in RunPreviewIn) string { return fmt.Sprintf("job:%d", in.Job) },
+		Execute: func(ctx context.Context, c actions.Call, in RunPreviewIn) (RunPreviewOut, error) {
+			return r.runPreviewStep(ctx, c, in.Job)
+		},
+	})
+	actions.Register(reg, actions.Def[RunDeleteIn, RunDeleteOut]{
+		Name: "previews.remove_closed", Summary: "Delete a service of a preview that is being removed, with its volumes (only the job runner can invoke this, as the system). Only a project made for that pull request is touched.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, ConsoleOnly: true, System: PreviewRunReason,
+		Target: func(in RunDeleteIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in RunDeleteIn) (RunDeleteOut, error) {
+			return r.removeClosed(ctx, c, in.Job)
 		},
 	})
 	// The data deploy of plan 0042 has an action of its own: it is not one a member or a

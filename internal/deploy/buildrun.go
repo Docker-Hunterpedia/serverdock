@@ -31,6 +31,8 @@ import (
 type RunBuildIn struct {
 	Job     int64  `json:"job"`
 	Service string `json:"service"`
+	// preview is set by the preview path only: the deploy that follows is queued on it.
+	preview *jobs.PreviewStep
 }
 
 // Validate implements actions.Validator.
@@ -57,6 +59,9 @@ func (e *BuildEngine) Run(ctx context.Context, j jobs.Job) error {
 	}
 	var p struct {
 		Build int64 `json:"build"`
+		// The step of a preview's job (jobs.PreviewStep; the strict decoder reads no embedded struct).
+		Preview int64  `json:"preview,omitempty"`
+		Commit  string `json:"commit,omitempty"`
 	}
 	if err := agent.DecodeArgs(j.Payload, &p); err != nil || p.Build < 1 {
 		return errors.New("the build job has no build")
@@ -289,7 +294,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		return fail(build.CodeBuild, "the built image could not be recorded")
 	}
 	log.Line("== queuing the deploy of " + res.Tag)
-	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload"})
+	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload", preview: in.preview})
 	if err != nil {
 		msg := "the image was built but its deploy could not be queued"
 		var ue *actions.UserError
@@ -630,6 +635,13 @@ func shownConfig(err, other error) error {
 type builtFrom struct {
 	config int64 // the row of serverdock.toml, 0 for none
 	upload bool
+	// preview is the step of a preview's build.
+	preview *jobs.PreviewStep
+}
+
+// previewQueue is the scheduler's preview deploy: *jobs.Scheduler.
+type previewQueue interface {
+	EnqueuePreviewDeploy(ctx context.Context, step jobs.PreviewStep, n jobs.NewDeploy) (jobs.Enqueued, error)
 }
 
 // queueBuilt queues a deploy of a built image: the service's settings now, pinned to
@@ -690,7 +702,15 @@ func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64,
 		_, err := tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ?`, tag, d.stamp(), r.id)
 		return err
 	}
-	out, err := d.Jobs.EnqueueDeploy(ctx, jobs.NewDeploy{ServiceID: r.id, Kind: "deploy", Snapshot: raw, Settings: snap.Settings(), Actor: jobs.ActorOf(c.Actor), InTx: inTx})
+	next := jobs.NewDeploy{ServiceID: r.id, Kind: "deploy", Snapshot: raw, Settings: snap.Settings(), Actor: jobs.ActorOf(c.Actor), InTx: inTx}
+	var out jobs.Enqueued
+	if from.preview == nil {
+		out, err = d.Jobs.EnqueueDeploy(ctx, next)
+	} else if q, ok := d.Jobs.(previewQueue); ok {
+		out, err = q.EnqueuePreviewDeploy(ctx, *from.preview, next)
+	} else {
+		err = actions.Unavailable("previews are not available on this server")
+	}
 	switch {
 	case errors.Is(err, jobs.ErrDataSwitching):
 		return DeployOut{}, 0, actions.Conflict("%s", dataSwitchingMessage)

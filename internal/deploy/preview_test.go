@@ -1,0 +1,205 @@
+package deploy
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+var previewSHA = strings.Repeat("a", 40)
+
+var previewStep1 = jobs.PreviewStep{Preview: 1, Commit: previewSHA}
+
+// makePreview turns the named project into the preview of pull request 7 of the project
+// "base", which has previews switched on by the administrator.
+func makePreview(t *testing.T, st *store.Store, project, state string) {
+	t.Helper()
+	mustExec(t, st, `INSERT OR IGNORE INTO users(id, username, scope, created_at) VALUES (1, 'admin', 'admin', 1)`)
+	mustExec(t, st, `INSERT INTO projects(id, name, created_at) VALUES (900, 'base', 'x')`)
+	mustExec(t, st, `INSERT INTO preview_settings(project_id, enabled, enabled_by, provider, repo_url, base_domain, created_at, updated_at)
+		VALUES (900, 1, 1, 'gitea', 'https://git.example/a/b', 'preview.example.com', 'x', 'x')`)
+	mustExec(t, st, `UPDATE projects SET environment = 'pr-7', environment_of = 'base' WHERE name = ?`, project)
+	mustExec(t, st, `INSERT INTO previews(id, base_project, number, project_id, state, fork, head_ref, head_sha, event_at, provider, status_host, status_repo, expires_at, created_at, updated_at)
+		SELECT 1, 'base', 7, id, ?, 0, 'topic', ?, 'x', 'gitea', 'git.example', 'a/b', 'x', 'x', 'x' FROM projects WHERE name = ?`, state, previewSHA, project)
+}
+
+func (g *rrig) previewDeploy() (jobs.Enqueued, error) {
+	s := baseSnap()
+	raw, err := s.Marshal()
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return g.sched.EnqueuePreviewDeploy(context.Background(), previewStep1, jobs.NewDeploy{ServiceID: g.svc, Snapshot: raw, Settings: s.Settings()})
+}
+
+// A preview's deploy runs the ordinary deploy as the system, and its delete removes it with
+// its project.
+func TestSystemRunsOnlyPreviewWork(t *testing.T) {
+	g := newRRig(t)
+	makePreview(t, g.st, "p", "creating")
+	g.start(false)
+	g.services()
+
+	out, err := g.previewDeploy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := g.wait(out.JobID); s != jobs.StateSucceeded {
+		t.Fatalf("deploy %s: %s", s, g.jobError(out.JobID))
+	}
+	if g.auditRows(`action = 'jobs.run_preview_step' AND actor_kind = 'system'`) < 2 {
+		t.Error("no audit rows of the run")
+	}
+
+	mustExec(t, g.st, `UPDATE previews SET state = 'removing'`)
+	del, err := g.sched.EnqueuePreviewDelete(context.Background(), previewStep1, jobs.NewDelete{ServiceID: g.svc, Target: "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := g.wait(del.JobID); s != jobs.StateSucceeded {
+		t.Fatalf("delete %s: %s", s, g.jobError(del.JobID))
+	}
+	if g.rows(`SELECT COUNT(*) FROM services`) != 0 || g.auditRows(`action = 'previews.remove_closed' AND actor_kind = 'system'`) < 2 {
+		t.Error("the service is still there, or the run was not audited")
+	}
+}
+
+// What stopped being true while a job waited stops the job.
+func TestSystemPreviewJobIsCheckedAgainWhenItRuns(t *testing.T) {
+	for name, q := range map[string]string{
+		"previews switched off":   `UPDATE preview_settings SET enabled = 0`,
+		"the enabler was demoted": `UPDATE users SET scope = 'write'`,
+		"a newer commit":          `UPDATE previews SET head_sha = '` + strings.Repeat("b", 40) + `'`,
+		"the preview was closed":  `UPDATE previews SET state = 'closed', closed_at = 'x'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newRRig(t)
+			makePreview(t, g.st, "p", "creating")
+			g.start(true)
+			g.services()
+			out, err := g.previewDeploy()
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustExec(t, g.st, q)
+			g.sched.OpenGate()
+			if s := g.wait(out.JobID); s != jobs.StateFailed {
+				t.Fatalf("job %s", s)
+			}
+			if len(g.ops.names()) != 0 || g.rows(`SELECT COUNT(*) FROM deploys WHERE status IN ('queued', 'running')`) != 0 {
+				t.Errorf("something ran, or the deploy is still open: %v", g.ops.names())
+			}
+		})
+	}
+}
+
+// A system job that says it is preview work but is not one the system queued does not run.
+func TestSystemJobThatIsNotPreviewWorkIsDenied(t *testing.T) {
+	h := newHookRig(t)
+	st := h.r.cfg.DB
+	mustExec(t, st, `INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`)
+	sys := jobs.Actor{Kind: "system", ID: "system", Blob: jobs.SystemActorBlob}
+	mustExec(t, st, `INSERT INTO jobs(id, kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
+		VALUES (5, 'deploy', 'service:1', 'queued', 'system', 'system', 'system', ?1, '{"deploy":1,"preview":1}', ?1, 60, ?1)`, jobs.FormatTime(time.Now()))
+	err := h.r.Run(context.Background(), jobs.Job{ID: 5, Kind: jobs.KindDeploy, Attempt: 1, Actor: sys, Payload: []byte(`{"deploy":1,"preview":1}`)})
+	if !errors.Is(err, actions.ErrDenied) || h.n() != 0 {
+		t.Fatalf("%v, ran %d", err, h.n())
+	}
+}
+
+func TestPreviewDeleteChecksInItsTransaction(t *testing.T) {
+	g := newRRig(t)
+	makePreview(t, g.st, "p", "removing")
+	ctx := context.WithValue(context.Background(), previewDeleteKey{}, previewStep1)
+	for _, q := range []string{
+		`UPDATE projects SET environment = 'staging' WHERE name = 'p'`,
+		`UPDATE projects SET environment = 'pr-7', environment_of = 'other' WHERE name = 'p'`,
+		`UPDATE projects SET environment_of = 'base' WHERE name = 'p'; UPDATE previews SET project_id = NULL`,
+	} {
+		mustExec(t, g.st, q)
+		if _, err := g.runner.deleteRows(ctx, g.svc); !errors.Is(err, actions.ErrDenied) {
+			t.Errorf("%s: %v", q, err)
+		}
+	}
+	if g.rows(`SELECT COUNT(*) FROM services`) != 1 {
+		t.Fatal("the service was deleted")
+	}
+	mustExec(t, g.st, `UPDATE previews SET project_id = (SELECT id FROM projects WHERE name = 'p')`)
+	if _, err := g.runner.deleteRows(ctx, g.svc); err != nil || g.rows(`SELECT COUNT(*) FROM services`) != 0 {
+		t.Fatalf("%v", err)
+	}
+}
+
+// A preview's build runs as the system, and the deploy that follows is on the preview path.
+func TestPreviewBuildQueuesAPreviewDeploy(t *testing.T) {
+	g := newBuildRig(t)
+	g.createGit("web", nil)
+	mustExec(t, g.st, `DELETE FROM jobs; DELETE FROM builds`)
+	makePreview(t, g.st, "p", "creating")
+	sched := g.e.Jobs.(*jobs.Scheduler)
+	r := NewRunner(RunnerConfig{DB: g.st, Jobs: jobs.NewStore(g.st, nil), Inv: g.inv, Refresh: &fakeRefresh{}, Locks: &ServiceLocks{}, Preview: PreviewHooks{Build: g.e.PreviewBuild}})
+	RegisterJobActions(g.reg, r)
+	var service int64
+	if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&service); err != nil {
+		t.Fatal(err)
+	}
+	b, err := sched.EnqueuePreviewBuild(context.Background(), previewStep1, jobs.NewBuild{ServiceID: service, Ref: "topic", Trigger: jobs.TriggerWebhook, TimeoutS: 1800})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := jobs.NewStore(g.st, nil).Get(context.Background(), b.JobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	var actor, payload string
+	var low int
+	if err := g.st.R.QueryRow(`SELECT actor_kind, payload_json, low_priority FROM jobs WHERE kind = 'deploy'`).Scan(&actor, &payload, &low); err != nil {
+		t.Fatal(err)
+	}
+	if actor != "system" || low != 1 || !strings.Contains(payload, `"preview":1`) || !strings.Contains(payload, previewSHA) {
+		t.Fatalf("%s low=%d %s", actor, low, payload)
+	}
+}
+
+// A preview job cut off by a restart ends failed, and its audit intent gets its outcome.
+func TestInterruptedPreviewJobsEndFailedAtBoot(t *testing.T) {
+	st := openStore(t)
+	al, err := audit.New(st, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := jobs.FormatTime(time.Now())
+	for i, c := range []struct{ kind, action string }{
+		{jobs.KindPreviewRead, "jobs.run_preview_step"},
+		{jobs.KindPreviewSeed, "jobs.run_preview_step"},
+		{jobs.KindServiceDelete, "previews.remove_closed"},
+	} {
+		id := i + 1
+		mustExec(t, st, `INSERT INTO jobs(id, kind, lock_key, state, boot_id, request_id, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
+			VALUES (?1, ?2, 'preview:' || ?1, 'running', 'old', 'job-' || ?1 || '-a1', 'system', 'system', 'system', ?3, '{}', ?3, 60, ?3)`, id, c.kind, now)
+		if _, err := al.Append(context.Background(), audit.Entry{Phase: audit.PhaseIntent, RequestID: jobs.RequestID(int64(id), 1), ActorKind: "system", ActorID: "system",
+			Action: c.action, Target: "x", Risk: "mutate", ArgsJSON: "{}", Result: audit.ResultPending}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := ResolveInterrupted(context.Background(), st, "new", time.Now(), al); err != nil || n != 3 {
+		t.Fatalf("%d %v", n, err)
+	}
+	var failed, outcomes int
+	st.R.QueryRow(`SELECT COUNT(*) FROM jobs WHERE state = 'failed'`).Scan(&failed)
+	st.R.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE phase = ? AND result = ?`, audit.PhaseOutcome, audit.ResultError).Scan(&outcomes)
+	if failed != 3 || outcomes != 3 {
+		t.Fatalf("failed %d, outcomes %d", failed, outcomes)
+	}
+}

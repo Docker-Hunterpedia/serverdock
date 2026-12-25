@@ -56,7 +56,7 @@ func jobDenied(reason string) error { return &actions.DeniedError{Reason: reason
 //     (auth.sessions_revoke). The fresh-2FA window is the one the job was queued
 //     with, so a destructive job that waited past it is refused by the registry.
 //   - Webhook (plan 0007): a generic webhook ("hook:<public id>") must still exist and
-//     belong to the service it is bound to; GitHub ("github:<app id>") needs that app
+//     belong to the service it is bound to, as must a CI deploy hook ("imagehook:<public id>"); GitHub ("github:<app id>") needs that app
 //     to still be connected and the bound service to still build from GitHub. A
 //     webhook that was deleted or replaced stops the work it queued.
 //   - Any other kind (system, MCP) cannot own a job.
@@ -149,6 +149,9 @@ func (s *Store) refreshWebhook(ctx context.Context, a actions.Actor) (actions.Ac
 	case strings.HasPrefix(a.ID(), "hook:"):
 		err = s.st.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM webhooks w JOIN services sv ON sv.id = w.service_id JOIN projects p ON p.id = sv.project_id
 			WHERE w.public_id = ? AND p.name = ? AND sv.name = ?)`, strings.TrimPrefix(a.ID(), "hook:"), project, service).Scan(&live)
+	case strings.HasPrefix(a.ID(), "imagehook:"): // services.deploy_image (plan 0045)
+		err = s.st.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM image_hooks h JOIN services sv ON sv.id = h.service_id JOIN projects p ON p.id = sv.project_id
+			WHERE h.public_id = ? AND p.name = ? AND sv.name = ?)`, strings.TrimPrefix(a.ID(), "imagehook:"), project, service).Scan(&live)
 	case strings.HasPrefix(a.ID(), "github:"):
 		app, perr := strconv.ParseInt(strings.TrimPrefix(a.ID(), "github:"), 10, 64)
 		if perr != nil || app <= 0 {

@@ -1,0 +1,157 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+)
+
+// The system's runs of preview work (plan 0045): jobs.run_preview_step and
+// previews.remove_closed. Each asks jobs.CheckPreviewStep again before anything is done.
+
+// PreviewHooks are the preview steps that live outside the runner.
+type PreviewHooks struct {
+	Build, Read, Seed func(ctx context.Context, c actions.Call, j jobs.Job) error
+}
+
+// PreviewRunReason is why the two actions may run unattended (docs/security-unattended.md,
+// "Unattended destructive actions").
+const PreviewRunReason = "previews: an admin switched previews on; the job touches only a project that ServerDock made for one pull request"
+
+var errNotPreviewJob = &actions.DeniedError{Reason: "the system may run only automatic updates and the work of previews"}
+
+// previewStepOf reads the step of a job's payload; the zero step for any other payload.
+func previewStepOf(j jobs.Job) (s jobs.PreviewStep) {
+	_ = json.Unmarshal(j.Payload, &s)
+	return s
+}
+
+func isPreviewJob(j jobs.Job) bool {
+	return j.Kind == jobs.KindPreviewRead || j.Kind == jobs.KindPreviewSeed || previewStepOf(j).Preview != 0
+}
+
+func (r *Runner) runSystemPreview(ctx context.Context, j jobs.Job) error {
+	opts := actions.Options{RequestID: jobs.RequestID(j.ID, j.Attempt)}
+	action, in := "jobs.run_preview_step", any(RunPreviewIn{Job: j.ID})
+	if j.Kind == jobs.KindServiceDelete {
+		var p deletePayload
+		if err := agent.DecodeArgs(j.Payload, &p); err != nil {
+			return errors.New("the delete job has no target")
+		}
+		action, in = "previews.remove_closed", RunDeleteIn{Job: j.ID, Service: p.Target}
+	}
+	raw, _ := json.Marshal(in)
+	_, err := r.cfg.Inv.Invoke(ctx, action, raw, opts)
+	return err
+}
+
+// previewJob reads the job again and refuses it unless it is still preview work the
+// system may do.
+func (r *Runner) previewJob(ctx context.Context, id int64) (jobs.Job, error) {
+	j, err := r.cfg.Jobs.Get(ctx, id)
+	if err != nil {
+		return j, errors.New("the job could not be read")
+	}
+	step := previewStepOf(j)
+	if j.Actor.Kind != string(actions.KindSystem) || j.Actor.ID != "system" || j.Actor.Blob != jobs.SystemActorBlob || step.Preview == 0 {
+		return j, errNotPreviewJob
+	}
+	var service int64
+	switch j.Kind {
+	case jobs.KindDeploy:
+		err = r.cfg.DB.R.QueryRowContext(ctx, `SELECT service_id FROM deploys WHERE job_id = ? AND kind = 'deploy' AND actor_kind = 'system'`, id).Scan(&service)
+	case jobs.KindBuild:
+		err = r.cfg.DB.R.QueryRowContext(ctx, `SELECT service_id FROM builds WHERE job_id = ? AND actor_kind = 'system'`, id).Scan(&service)
+	case jobs.KindServiceDelete:
+		var p deletePayload
+		err = agent.DecodeArgs(j.Payload, &p)
+		service = p.Service
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return j, errNotPreviewJob
+	}
+	if err != nil {
+		return j, errors.New("the job could not be read")
+	}
+	if err := jobs.CheckPreviewStep(ctx, r.cfg.DB.R, j.Kind, service, step); err != nil {
+		return j, err
+	}
+	return j, nil
+}
+
+// RunPreviewIn is the input of jobs.run_preview_step.
+type RunPreviewIn struct {
+	Job int64 `json:"job"`
+}
+
+// Validate implements actions.Validator.
+func (in RunPreviewIn) Validate() error {
+	if in.Job < 1 {
+		return errors.New("job must be a job id")
+	}
+	return nil
+}
+
+// RunPreviewOut is what jobs.run_preview_step returns.
+type RunPreviewOut struct {
+	Kind string `json:"kind"`
+}
+
+func (r *Runner) runPreviewStep(ctx context.Context, c actions.Call, id int64) (RunPreviewOut, error) {
+	j, err := r.previewJob(ctx, id)
+	if err != nil {
+		return RunPreviewOut{}, err
+	}
+	var hook func(context.Context, actions.Call, jobs.Job) error
+	switch j.Kind {
+	case jobs.KindDeploy:
+		_, err := r.exec(ctx, c, id)
+		return RunPreviewOut{Kind: j.Kind}, err
+	case jobs.KindBuild:
+		hook = r.cfg.Preview.Build
+	case jobs.KindPreviewRead:
+		hook = r.cfg.Preview.Read
+	case jobs.KindPreviewSeed:
+		hook = r.cfg.Preview.Seed
+	default:
+		return RunPreviewOut{}, errNotPreviewJob
+	}
+	if hook == nil {
+		return RunPreviewOut{}, errors.New("previews are not wired on this server")
+	}
+	return RunPreviewOut{Kind: j.Kind}, hook(ctx, c, j)
+}
+
+// previewDeleteKey marks a delete job of a preview: deleteRows checks the step again in
+// its own transaction, for the service and for one that goes with it.
+type previewDeleteKey struct{}
+
+func (r *Runner) removeClosed(ctx context.Context, c actions.Call, id int64) (RunDeleteOut, error) {
+	j, err := r.previewJob(ctx, id)
+	if err != nil {
+		return RunDeleteOut{}, err
+	}
+	if j.Kind != jobs.KindServiceDelete {
+		return RunDeleteOut{}, errNotPreviewJob
+	}
+	return r.runDelete(context.WithValue(ctx, previewDeleteKey{}, previewStepOf(j)), c, id)
+}
+
+// PreviewBuild is the Build hook: the ordinary run of a build, whose deploy is queued on
+// the preview path.
+func (e *BuildEngine) PreviewBuild(ctx context.Context, c actions.Call, j jobs.Job) error {
+	var project, name string
+	err := e.DB.R.QueryRowContext(ctx, `SELECT pr.name, s.name FROM builds b JOIN services s ON s.id = b.service_id JOIN projects pr ON pr.id = s.project_id
+		WHERE b.job_id = ?`, j.ID).Scan(&project, &name)
+	if err != nil {
+		return errors.New("the build no longer exists")
+	}
+	step := previewStepOf(j)
+	_, err = e.runBuild(ctx, c, RunBuildIn{Job: j.ID, Service: project + "/" + name, preview: &step})
+	return err
+}

@@ -82,7 +82,7 @@ var heldRules = map[string]heldRef{
 	// Only the scheduler runs these, for a job that was judged when it was queued and picked.
 	"backups.run_scheduled": heldNone, "backups.run_scheduled_test": heldNone, "volumes.run_scheduled": heldNone, "autoupdate.run": heldNone,
 	"jobs.run_backup": heldNone, "jobs.run_restart": heldNone, "jobs.run_restore_test": heldNone,
-	"jobs.run_volume_backup": heldNone, "jobs.run_volume_restore": heldNone,
+	"jobs.run_volume_backup": heldNone, "jobs.run_volume_restore": heldNone, "jobs.run_preview_step": heldNone,
 	"reconciler.remove_network": heldNone, "reconciler.finish_deploy": heldNone, "reconciler.remove_container": heldNone, // the resync leaves a held app alone
 }
 

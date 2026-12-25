@@ -51,6 +51,9 @@ type deletePayload struct {
 	Service       int64  `json:"service"`
 	Target        string `json:"target"`
 	DeleteVolumes bool   `json:"delete_volumes,omitempty"`
+	// The step of a preview's job (jobs.PreviewStep; the strict decoder reads no embedded struct).
+	Preview int64  `json:"preview,omitempty"`
+	Commit  string `json:"commit,omitempty"`
 }
 
 // ConfirmAgainMessage is why a delete job fails when its fresh-2FA window passed
@@ -588,6 +591,11 @@ func (r *Runner) deleteRows(ctx context.Context, service int64) (projectGone boo
 				return nil
 			}
 			return err
+		}
+		if step, ok := ctx.Value(previewDeleteKey{}).(jobs.PreviewStep); ok {
+			if err := jobs.CheckPreviewStep(ctx, tx, jobs.KindServiceDelete, service, step); err != nil {
+				return err
+			}
 		}
 		if err := dropKeptRecords(ctx, tx, service); err != nil {
 			return err
