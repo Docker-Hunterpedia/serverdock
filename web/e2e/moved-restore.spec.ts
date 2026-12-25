@@ -113,18 +113,52 @@ test('a held app: a member is told that an administrator has to confirm it, and 
 	await expect(page.getByRole('button', { name: starts })).toHaveCount(0);
 });
 
-test('on the other tabs a moved app offers nothing that would run it, and says why', async ({ page, server, admin }) => {
-	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'old', state: 'moved', active_deploy: null, git: { url: 'https://example.com/r.git', branch: 'main' } }), []);
-	await mockAction(page, 'cron.list', { jobs: [{ name: 'nightly', command: ['true'], schedule: '0 3 * * *', timezone: 'UTC' }], runs: [] });
+const tabs = (page: import('@playwright/test').Page) => page.getByRole('navigation', { name: 'Service sections' }).getByRole('link');
+
+test('a moved app has its history and Delete; the address of another page leads to General, which says why', async ({ page, server, admin }) => {
+	const svc = serviceFixture({ project: 'shop', name: 'old', state: 'moved', active_deploy: null, server: 'web-1', volumes: [{ kind: 'volume', name: 'data', target: '/data' }], detached_volumes: [{ name: 'my-data', target: '/srv' }] });
+	await mockServiceDetail(page, svc, []);
+	await mockAction(page, 'moves.list', { moves: [{ id: 7, from: 'shop/old', to: 'shop-2/api', from_server: 'web-1', to_server: 'local', state: 'switched' }] });
+	await mockAction(page, 'docker.inventory', { volumes: [{ name: 'sd-ab12-s3-data', managed: { class: 'serverdock', links: [{ project: 'shop', service: 'old' }] } }, { name: 'sd-ab12-s9-data', managed: { class: 'serverdock', links: [{ project: 'shop-2', service: 'api' }] } }] });
+	await mockAction(page, 'docker.volume_sizes', { sampled_at: '2026-01-01T00:00:00Z', volumes: [{ name: 'sd-ab12-s3-data', size: 5_000_000, size_known: true }, { name: 'sd-ab12-s9-data', size: 9_000_000_000, size_known: true }] });
 	await signIn(page, server, admin);
-	const reason = page.getByTestId('moved-reason').first();
-	const gone = /^(Add job|Run now.*|Save commands|Run command|Save copies and workers|Open port|Expose on this port|Build now)$/;
-	for (const path of ['jobs', 'builds', 'settings']) {
+	await page.goto(`${server.baseURL}/services/shop/old`);
+	const card = page.getByTestId('card-kept');
+	await expect(tabs(page)).toHaveText(['General', 'Deploys', 'Settings']);
+	await expect(page.getByTestId('kept-where')).toContainText('Move #7 moved it to this server, where it was called shop-2/api then.');
+	await expect(card).toContainText('web-1 still holds its variables, files and data.');
+	await expect(card.getByRole('listitem')).toHaveCount(2);
+	await expect(page.getByTestId('kept-gone')).toHaveCount(0);
+	await card.getByRole('button', { name: 'Show sizes' }).click();
+	await expect(card.getByRole('status')).toHaveText('Sizes read.');
+	await expect(card.getByRole('listitem').first()).toContainText('MB');
+	await expect(card.getByRole('listitem').nth(1)).toContainText('Size not known');
+	await noSideways(page);
+	await expectNoAxeViolations(page, 'kept app, General');
+
+	for (const [path, name] of [['logs', 'Logs'], ['environment', 'Environment'], ['domains', 'Domains'], ['jobs', 'Jobs'], ['builds', 'Builds'], ['domains/new', 'Domains'], ['move', 'Move']]) {
 		await page.goto(`${server.baseURL}/services/shop/old/${path}`);
-		await expect(reason).toHaveText('This app was moved to another server, so it cannot be changed to run here.');
-		await expect(page.getByRole('button', { name: gone })).toHaveCount(0);
-		await noSideways(page);
+		const why = page.getByTestId('kept-gone');
+		await expect(why).toHaveText(`The ${name} page is not there for this app: it was moved to another server, so only its deploy history and Delete are left.`);
+		await expect(why).toBeFocused();
+		await expect(page).toHaveURL(`${server.baseURL}/services/shop/old`);
 	}
+	await noSideways(page);
+
+	await tabs(page).filter({ hasText: 'Settings' }).click();
+	await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Danger zone']);
+	await expect(page.getByRole('button', { name: 'Delete service' })).toBeVisible();
+	await noSideways(page);
+});
+
+test('a member sees a moved app without Settings and without sizes', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	server.sql("UPDATE users SET scope = 'write'");
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'old', state: 'moved', active_deploy: null, volumes: [{ kind: 'volume', name: 'data', target: '/data' }] }), []);
+	await page.goto(`${server.baseURL}/services/shop/old`);
+	await expect(tabs(page)).toHaveText(['General', 'Deploys']);
+	await expect(page.getByTestId('kept-where')).toHaveText('An administrator can see where the move went.');
+	await expect(page.getByRole('button', { name: 'Show sizes' })).toHaveCount(0);
 });
 
 test('the list of held apps fits a narrow screen with large text', async ({ page, server, admin }) => {

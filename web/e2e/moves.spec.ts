@@ -162,6 +162,13 @@ test('an app a failed move left behind says so and offers no deploy', async ({ p
 	await page.goto(`${server.baseURL}/services/shop-2/api`);
 	await expect(page.getByTestId('move-left')).toContainText('This app is from a move that failed, will be removed when web-1 is back.');
 	await expect(page.getByRole('button', { name: /^(Deploy|Redeploy|Restart)$/ })).toHaveCount(0);
+	await expect(page.getByRole('navigation', { name: 'Service sections' }).getByRole('link')).toHaveText(['General', 'Deploys', 'Settings']);
+	await expect(page.getByTestId('card-kept')).toContainText('It has no volumes.');
 	await noSideways(page);
 	await expectNoAxeViolations(page, 'left by a failed move');
+	await page.goto(`${server.baseURL}/services/shop-2/api/environment`);
+	await expect(page.getByTestId('kept-gone')).toContainText('a move that failed left it behind');
+	await expect(page.getByTestId('kept-gone')).toBeFocused();
+	await page.goto(`${server.baseURL}/services/shop-2/api/settings`);
+	await expect(page.getByRole('button', { name: 'Delete service' })).toBeVisible();
 });

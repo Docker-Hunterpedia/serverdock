@@ -1,0 +1,138 @@
+<script lang="ts">
+	// General of an app that is only kept (plan 0046): moved away, or left by a move that failed.
+	// What it is, where the app lives, what its server still holds, and its volumes, so that one
+	// knows what a delete is about.
+	import { onDestroy, onMount } from 'svelte';
+	import { ApiError } from './api';
+	import Card from './Card.svelte';
+	import { bytes, readInventory, readVolumeSizes } from './docker';
+	import { isAdmin } from './me.svelte';
+	import { listMoves, movePath, serverWord } from './moves';
+	import type { Service } from './services';
+
+	let { svc }: { svc: Service } = $props();
+
+	const moved = $derived(!svc.move_left);
+	const server = $derived(svc.server && svc.server !== 'local' ? svc.server : '');
+	const where = $derived(server || 'this server');
+	const Where = $derived(server || 'This server');
+	const volumes = $derived.by(() => {
+		const used = (svc.volumes ?? []).flatMap((v) => (v.kind === 'volume' && v.name ? [{ name: v.name, at: v.target, detached: false }] : []));
+		return [...used, ...(svc.detached_volumes ?? []).filter((d) => !used.some((v) => v.name === d.name)).map((d) => ({ name: d.name, at: d.target, detached: true }))];
+	});
+
+	type Found = Awaited<ReturnType<typeof listMoves>>['moves'][number];
+	/** The move that made this app what it is: undefined while read, null when none is listed. */
+	let move: Found | null | undefined = $state();
+	let moveFailed = $state(false);
+
+	let sizes: Record<string, number> | undefined = $state();
+	let reading = $state(false);
+	let note = $state('');
+	const ctrl = new AbortController();
+	onDestroy(() => ctrl.abort());
+
+	onMount(() => {
+		if (!isAdmin()) return;
+		const ref = svc.service;
+		listMoves(ctrl.signal).then(
+			(out) => (move = out.moves.find((m) => (svc.move_left ? m.to === ref && m.state === 'failed' : m.from === ref && (m.state === 'switched' || m.state === 'done'))) ?? null),
+			() => (moveFailed = true)
+		);
+	});
+
+	/** Asked for by a press: Docker measures every volume of that server, which can take minutes. */
+	async function showSizes() {
+		if (reading) return;
+		reading = true;
+		note = `Reading the sizes from Docker on ${where}. This can take a while.`;
+		try {
+			const [inv, out] = await Promise.all([readInventory(false, server, ctrl.signal), readVolumeSizes(server, ctrl.signal)]);
+			const size = new Map(out.volumes.filter((v) => v.size_known).map((v) => [v.name, v.size ?? 0]));
+			sizes = {};
+			for (const v of inv.volumes) {
+				if (!v.managed.links?.some((l) => l.project === svc.project && l.service === svc.name)) continue;
+				// Docker's name is sd-<install>-s<service>-<name>.
+				const short = /-s\d+-(.+)$/.exec(v.name)?.[1];
+				const n = size.get(v.name);
+				if (short && n !== undefined) sizes[short] = n;
+			}
+			note = 'Sizes read.';
+		} catch (e) {
+			note = e instanceof ApiError ? `The sizes could not be read: ${e.message}` : 'The sizes could not be read.';
+		} finally {
+			reading = false;
+		}
+	}
+</script>
+
+<Card landmark={false} subpage id="c-kept" title={moved ? 'This app was moved' : 'Left by a move that failed'} testid="card-kept">
+	<div class="cardtext">
+		<p data-testid="moved-card">{moved ? 'Nothing of it runs here: the app was moved to another server.' : 'The move that made this app did not finish, so it starts nothing.'}</p>
+		<h3>Where the app lives now</h3>
+		<p data-testid="kept-where">
+			{#if !isAdmin()}An administrator can see where the move went.
+			{:else if move}
+				{#if moved}
+					Move #{move.id} moved it to {serverWord(move.to_server)}, where it was called <code>{move.to}</code> then.
+				{:else}
+					Move #{move.id} did not switch: the app stayed <code>{move.from}</code> on {serverWord(move.from_server)}, its name then.
+				{/if}
+				<a class="line" href={movePath(move.id)}>See move #{move.id}</a>
+			{:else if move === null}The move of it is not listed, so that is not known here.
+			{:else if moveFailed}The moves could not be read just now. Use Refresh to try again.
+			{:else}Reading the moves…{/if}
+		</p>
+		<h3>What {where} still holds</h3>
+		{#if moved}
+			<p>{Where} still holds its variables, files and data. Copies can survive a delete: change the secrets if you do not trust that server. No container uses the data now, so <code>docker volume prune -a</code> there would delete it.</p>
+		{:else}
+			<p>{Where} may still hold what was copied for this app. ServerDock removes it when {server || 'that server'} is connected, or delete it under Settings.</p>
+		{/if}
+		{#if volumes.length}
+			<ul role="list" class="vols" aria-label="Volumes">
+				{#each volumes as v (v.name)}
+					<li>
+						<code>{v.name}</code> at <code>{v.at}</code>{v.detached ? ' (detached earlier)' : ''}
+						{#if sizes}<span class="size">{sizes[v.name] === undefined ? 'Size not known' : bytes(sizes[v.name])}</span>{/if}
+					</li>
+				{/each}
+			</ul>
+			{#if isAdmin()}
+				<button type="button" onclick={showSizes} aria-disabled={reading ? 'true' : undefined}>{sizes ? 'Read sizes again' : 'Show sizes'}</button>
+				<p class="hint" role="status">{note}</p>
+			{/if}
+		{:else}
+			<p>It has no volumes.</p>
+		{/if}
+	</div>
+</Card>
+
+<style>
+	h3 {
+		font-size: 1rem;
+		margin: 1rem 0 0.25rem;
+	}
+	p {
+		overflow-wrap: anywhere;
+	}
+	.line {
+		display: flex;
+		align-items: center;
+		min-height: var(--target);
+	}
+	.vols {
+		list-style: none;
+		padding: 0;
+		overflow-wrap: anywhere;
+	}
+	.vols li {
+		padding: 0.375rem 0;
+		border-top: 1px solid var(--line);
+	}
+	.size {
+		display: block;
+		color: var(--muted);
+		font-size: 0.875rem;
+	}
+</style>

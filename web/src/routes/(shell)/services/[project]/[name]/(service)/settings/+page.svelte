@@ -24,6 +24,7 @@
 	import MoveSection from '../../../../../../../lib/MoveSection.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import {
+		isKept,
 		getDocker,
 		getService,
 		stopFirstReason,
@@ -55,13 +56,15 @@
 	let config: ConfigFile | undefined = $state();
 	let configFailed = $state(false);
 	const from = (key: string) => mark(config, key);
+	/** Only kept: Delete is all there is to set. */
+	const kept = $derived(isKept(ctx.service));
 	onMount(() => {
-		if (!first.database)
+		if (!first.database && !isKept(first))
 			void getConfigFile(ctx.ref).then(
 				(c) => (config = c),
 				() => (configFailed = true)
 			);
-		void getDocker().then(
+		if (!isKept(first)) void getDocker().then(
 			(d) => (docker = d),
 			() => undefined
 		);
@@ -524,6 +527,7 @@
 <StepUpDialog bind:this={stepUp} />
 
 <div class="settings">
+	{#if !kept}
 	{#if svc.static}
 		<StaticSiteForm {ctx} {config} />
 	{:else}
@@ -649,6 +653,8 @@
 
 	{#if !ctx.service?.database}
 		<MoveSection project={ctx.project} name={ctx.name} server={svc.server ?? ''} />
+	{/if}
+
 	{/if}
 
 	<section aria-labelledby="h-danger" class="danger">

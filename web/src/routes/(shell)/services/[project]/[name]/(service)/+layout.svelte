@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { builtHere, NO_BUILD } from '../../../../../../lib/versions';
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
-	import { afterNavigate, beforeNavigate } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { bar } from '../../../../../../lib/bar.svelte';
@@ -22,6 +22,7 @@
 		DATABASE_UNCHECKED,
 		SEC6_DOCS_URL,
 		breakable,
+		isKept,
 		appAddress,
 		healthText,
 		mutationMessage,
@@ -138,13 +139,26 @@
 		['builds', 'Builds'],
 		['settings', 'Settings']
 	];
+	// An app that is only kept has its history and Delete; the other tabs are not there.
+	const KEPT_TABS = ['', 'deploys', 'settings'];
 	// Settings holds nothing a member may use.
 	// A static site has no output to follow; only one built from an image can have commands around a deploy.
-	const sections = $derived(SECTIONS.filter(([key]) => (key !== 'settings' || isAdmin()) && !(svc?.static && (key === 'logs' || (key === 'jobs' && !svc.static.dir.startsWith('/'))))));
+	const sections = $derived(SECTIONS.filter(([key]) => (!kept || KEPT_TABS.includes(key)) && (key !== 'settings' || isAdmin()) && !(svc?.static && (key === 'logs' || (key === 'jobs' && !svc.static.dir.startsWith('/'))))));
 	/** A member beside a folder of the server: only Redeploy and Restart (plan 0039). */
 	const folder = $derived(!isAdmin() && usesServerFolder(svc));
 	const section = $derived(page.route.id?.split('/(service)')[1]?.slice(1) ?? '');
 	const sectionTitle = $derived(SECTIONS.find(([k]) => k === section)?.[1] ?? 'General');
+	const kept = $derived(isKept(svc));
+	const goneHere = $derived(kept && !KEPT_TABS.includes(section));
+	$effect(() => {
+		if (goneHere && svc) void goto(servicePath(svc), { replace: true, state: { gone: sectionTitle } });
+	});
+	/** The name of the page that was asked for and is not there. */
+	const gone = $derived(!section && kept ? (page.state as { gone?: string }).gone : undefined);
+	let goneNote: HTMLElement | undefined = $state();
+	$effect(() => {
+		if (gone) void tick().then(() => goneNote?.focus());
+	});
 	const noLive = 'The service has no live version yet. Deploy it first.';
 	// A service on another server: while its server is not connected, deploys and changes are refused. The reason is visible text.
 	const remote = $derived(!!svc && !!svc.server && svc.server !== 'local');
@@ -435,11 +449,13 @@
 			</ul>
 		</nav>
 
-		{#if svc.maintenance}<p class="banner" data-testid="maintenance-on"><StatusIcon name="warn" /> The maintenance page is on: visitors see it instead of the app. <a href="{servicePath(svc)}/domains#maint-title">Change it</a></p>{/if}
+		{#if gone}<p class="banner" tabindex="-1" bind:this={goneNote} data-subpage data-testid="kept-gone"><StatusIcon name="info" /> The {gone} page is not there for this app: {moved ? 'it was moved to another server' : 'a move that failed left it behind'}, so only its deploy history{isAdmin() ? ' and Delete are' : ' is'} left.</p>{/if}
+
+		{#if svc.maintenance && !kept}<p class="banner" data-testid="maintenance-on"><StatusIcon name="warn" /> The maintenance page is on: visitors see it instead of the app. <a href="{servicePath(svc)}/domains#maint-title">Change it</a></p>{/if}
 
 		<!-- On every tab: Environment and Settings are where a change is saved. -->
-		{#if pending}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
+		{#if pending && !kept}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
 
-		{@render children()}
+		{#if !goneHere}{@render children()}{/if}
 	{/if}
 {/if}
