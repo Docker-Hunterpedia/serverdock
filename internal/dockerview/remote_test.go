@@ -64,7 +64,7 @@ func farRig(t *testing.T) (*rig, *farServers) {
 	f := &farServers{mode: map[string]string{"web1": agentops.DockerPageClean, "web2": agentops.DockerPageView}}
 	g.v.Servers = f
 	g.onServer("shop", "web", "web1")
-	g.st.W.Exec(`INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, image_id, server_name)
+	g.exec(`INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, image_id, server_name)
 		VALUES ((SELECT id FROM services WHERE name = 'web'), 1, 'deploy', '{}', 'succeeded', 'user', 'u', '2026-01-01T00:00:00.000Z', ?, 'web1')`, "sha256:"+strings.Repeat("2", 64))
 	return g, f
 }
