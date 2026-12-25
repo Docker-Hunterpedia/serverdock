@@ -366,7 +366,6 @@ func (e *BuildEngine) stamp() string { return jobs.FormatTime(e.now()) }
 // gitRow is a git_sources row.
 type gitRow struct {
 	kind, repoURL, branch, dockerfile, contextDir string
-	pinnedRef                                     string // on a preview's service only (plan 0045)
 	credentialID                                  sql.NullInt64
 	credentialName                                sql.NullString
 	tokenLost                                     bool
@@ -383,10 +382,10 @@ func loadGit(ctx context.Context, q rowQuerier, service int64) (gitRow, bool, er
 	var g gitRow
 	err := q.QueryRowContext(ctx, `SELECT g.kind, g.repo_url, g.branch, g.dockerfile, g.context_dir, g.credential_id, c.name, c.id IS NOT NULL AND c.token IS NULL,
 		g.github_installation, g.github_repo, g.auto_deploy, g.status_provider, sc.name, sc.host, sc.id IS NOT NULL AND sc.token IS NULL,
-		CASE WHEN g.static_folder THEN COALESCE((SELECT json_extract(static_json, '$.dir') FROM services WHERE id = g.service_id), '') ELSE '' END, g.config_path, COALESCE(g.pinned_ref, '')
+		CASE WHEN g.static_folder THEN COALESCE((SELECT json_extract(static_json, '$.dir') FROM services WHERE id = g.service_id), '') ELSE '' END, g.config_path
 		FROM git_sources g LEFT JOIN git_credentials c ON c.id = g.credential_id LEFT JOIN git_credentials sc ON sc.id = g.status_credential_id WHERE g.service_id = ?`, service).
 		Scan(&g.kind, &g.repoURL, &g.branch, &g.dockerfile, &g.contextDir, &g.credentialID, &g.credentialName, &g.tokenLost, &g.installation, &g.githubRepo, &g.autoDeploy,
-			&g.statusProvider, &g.statusName, &g.statusHost, &g.statusLost, &g.folder, &g.configPath, &g.pinnedRef)
+			&g.statusProvider, &g.statusName, &g.statusHost, &g.statusLost, &g.folder, &g.configPath)
 	if errors.Is(err, sql.ErrNoRows) {
 		return gitRow{}, false, nil
 	}

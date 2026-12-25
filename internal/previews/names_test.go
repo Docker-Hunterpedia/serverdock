@@ -59,13 +59,19 @@ func TestPreviewBuildHook(t *testing.T) {
 	var h deploy.PreviewHooks
 	s.p.Hooks(&h)
 	web := s.id("web")
-	for name, wants := range map[string]string{"TICKED": "", "UNTICKED": "not ticked", "OTHER": "not ticked"} {
-		req := &build.Request{Config: &build.ConfigStep{Use: func(_ []byte, _ bool, q *build.Request) error {
-			q.BuildSecrets = []build.BuildSecret{{Name: name}}
+	request := func(commit, secret string) *build.Request {
+		return &build.Request{Commit: commit, Ref: "feature", Token: "secret-token", Username: "u", Config: &build.ConfigStep{Use: func(_ []byte, _ bool, q *build.Request) error {
+			q.BuildSecrets = []build.BuildSecret{{Name: secret}}
 			return nil
 		}}}
+	}
+	for name, wants := range map[string]string{"TICKED": "", "UNTICKED": "not ticked", "OTHER": "not ticked"} {
+		req := request(shaA, name)
 		if err := h.BeforeBuild(context.Background(), web, req); err != nil {
 			t.Fatal(err)
+		}
+		if p := req.Preview; p == nil || *p != (build.Preview{Project: 1, Ref: "refs/heads/feature"}) || req.Commit != shaA {
+			t.Fatalf("not a preview's build of the commit: %+v", p)
 		}
 		err := req.Config.Use(nil, true, req)
 		if (err == nil) != (wants == "") || err != nil && !strings.Contains(err.Error(), wants) {
@@ -74,13 +80,32 @@ func TestPreviewBuildHook(t *testing.T) {
 	}
 	// The original's build is left alone.
 	req := &build.Request{Token: "kept"}
-	if err := h.BeforeBuild(context.Background(), 1, req); err != nil || req.Token != "kept" {
+	if err := h.BeforeBuild(context.Background(), 1, req); err != nil || req.Token != "kept" || req.Preview != nil {
 		t.Error(err)
 	}
-	s.exec(`UPDATE previews SET fork = 1, approved_sha = head_sha, approved_by = 1, approved_at = 'x'`)
-	req = &build.Request{Token: "secret-token", Username: "u"}
-	if err := h.BeforeBuild(context.Background(), web, req); err == nil || req.Token != "" || req.Username != "" {
-		t.Error("a fork was built: ", err)
+	refused := func(what, commit, wants string) *build.Request {
+		t.Helper()
+		req := request(commit, "TICKED")
+		if err := h.BeforeBuild(context.Background(), web, req); err == nil || !strings.Contains(err.Error(), wants) {
+			t.Errorf("%s: %v", what, err)
+		}
+		return req
+	}
+	// Never the branch's head, and never another commit than the wanted one.
+	refused("no commit", "", "another commit")
+	refused("an older commit", shaB, "another commit")
+	s.exec(`UPDATE git_sources SET pinned_ref = NULL WHERE service_id = ?`, web)
+	refused("no ref", shaA, "has none")
+	// A fork: the approved commit, no credential, no secret; and not built before B3.
+	s.exec(`UPDATE git_sources SET pinned_ref = 'refs/pull/1/head' WHERE service_id = ?`, web)
+	s.exec(`UPDATE previews SET fork = 1, approved_sha = ?, approved_by = 1, approved_at = 'x', head_sha = ?`, shaA, shaB)
+	refused("the newest commit of a fork", shaB, "another commit")
+	req = refused("a fork", shaA, "not available yet")
+	if req.Token != "" || req.Username != "" || req.Preview == nil || !req.Preview.Fork || req.Preview.Ref != "refs/pull/1/head" {
+		t.Errorf("a fork's request: %+v", req.Preview)
+	}
+	if err := req.Config.Use(nil, true, req); err == nil || !strings.Contains(err.Error(), "never gets") {
+		t.Error("a fork's serverdock.toml names a secret: ", err)
 	}
 	if got, err := h.NoCredential(context.Background(), web, "postgres:17"); !got || err != nil {
 		t.Error("a fork gets a stored credential")

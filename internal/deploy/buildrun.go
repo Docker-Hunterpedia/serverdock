@@ -211,7 +211,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		if err != nil {
 			return fail(build.CodeBuild, "the saved repository URL is not valid any more")
 		}
-		req = build.Request{Repo: repoURL, Ref: g.branch, Commit: b.commit, PinnedRef: g.pinnedRef, Dockerfile: g.dockerfile, ContextDir: g.contextDir, Folder: g.folder, Tag: build.ImageTag(b.service, b.number)}
+		req = build.Request{Repo: repoURL, Ref: g.branch, Commit: b.commit, Dockerfile: g.dockerfile, ContextDir: g.contextDir, Folder: g.folder, Tag: build.ImageTag(b.service, b.number)}
 		b.folder = g.folder
 		switch {
 		case g.kind == "github":

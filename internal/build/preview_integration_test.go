@@ -14,7 +14,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -76,6 +78,7 @@ func TestRealPreviewCachesAndSource(t *testing.T) {
 	cached := func(cmd string) []byte {
 		return []byte(head + `RUN --mount=type=cache,id=shared,target=/c ["/tool",` + cmd + "]\n")
 	}
+	var head1 string // main's commit, which the pull request's ref has too
 	t.Setenv("SERVERDOCK_TESTHOOK_GIT_URL", serveRepo(t, strings.TrimSpace(string(gw)), map[string][]byte{
 		"app/tool":        r.tool,
 		"app/put":         cached(`"put","left by a preview"`),
@@ -85,6 +88,9 @@ func TestRealPreviewCachesAndSource(t *testing.T) {
 		"app/link":        []byte("-> use"),
 		"app/outside":     []byte("-> /etc/passwd"),
 		"site/index.html": []byte("hello"),
+	}, func(bare string) {
+		head1 = gitIn(t, bare, "rev-parse", "refs/heads/main")
+		gitIn(t, bare, "update-ref", "refs/pull/1/head", head1)
 	}))
 	repo, err := ParseRepoURL("https://github.com/acme/app.git")
 	if err != nil {
@@ -104,6 +110,14 @@ func TestRealPreviewCachesAndSource(t *testing.T) {
 			BuildArgs: map[string]string{"N": strconv.Itoa(n)}}
 		if p == nil || !p.Fork {
 			req.Username, req.Token = "x-access-token", token
+		}
+		if p != nil {
+			own := *p
+			own.Ref = "refs/heads/main"
+			if p.Fork {
+				own.Ref = "refs/pull/1/head"
+			}
+			req.Commit, req.Preview = head1, &own
 		}
 		if edit != nil {
 			edit(&req)
@@ -217,3 +231,114 @@ func TestRealPreviewCachesAndSource(t *testing.T) {
 		t.Errorf("Clear build cache left %v", left)
 	}
 }
+
+// gitIn runs git in a repository of a test and returns its output.
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// The commit a preview is built from has to be the head of the ref it names: a stranger's
+// commit, which the repository holds under a pull request's ref, is not built as the
+// repository's own, and neither is its serverdock.toml read.
+func TestRealPreviewBuildsOnlyItsRefsCommit(t *testing.T) {
+	r := newShareRig(t, "itestref")
+	inst := r.b.cfg.Instance
+	t.Cleanup(func() {
+		_ = exec.Command("docker", "rm", "-f", "-v", r.name).Run()
+		out, _ := exec.Command("docker", "volume", "ls", "-q", "--filter", "label="+LabelBuilder+"="+inst).Output()
+		for _, v := range strings.Fields(string(out)) {
+			_ = exec.Command("docker", "volume", "rm", v).Run()
+		}
+	})
+	set, _ := r.b.cfg.Settings(r.ctx)
+	_, release, err := r.b.acquire(r.ctx, set, NewLogBuffer(nil), false) // makes the network
+	if err != nil {
+		t.Fatal(err)
+	}
+	release(false)
+	gw, err := exec.Command("docker", "network", "inspect", r.b.network(), "-f", "{{(index .IPAM.Config 0).Gateway}}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var own, stranger string
+	t.Setenv("SERVERDOCK_TESTHOOK_GIT_URL", serveRepo(t, strings.TrimSpace(string(gw)), map[string][]byte{
+		"app/Dockerfile":  []byte("FROM scratch\nCOPY who /out\n"),
+		"app/who":         []byte("ours"),
+		"serverdock.toml": []byte("# ours\n"),
+	}, func(bare string) {
+		own = gitIn(t, bare, "rev-parse", "refs/heads/main")
+		gitIn(t, bare, "update-ref", "refs/heads/feature/x-1", own)
+		work := t.TempDir()
+		gitIn(t, work, "clone", "-q", bare, ".")
+		if err := os.WriteFile(filepath.Join(work, "app", "who"), []byte("a stranger's"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(work, "serverdock.toml"), []byte("# a stranger's\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, work, "commit", "-q", "-a", "-m", "two")
+		gitIn(t, work, "push", "-q", "origin", "HEAD:refs/pull/7/head")
+		stranger = gitIn(t, work, "rev-parse", "HEAD")
+	}))
+	repo, err := ParseRepoURL("https://github.com/acme/app.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	run := func(commit, ref string, fork, config bool) (string, string, string, error) {
+		t.Helper()
+		n++
+		tag := ImageTag(999995, n)
+		r.tags = append(r.tags, tag)
+		req := Request{Repo: repo, Ref: "main", Commit: commit, Dockerfile: "Dockerfile", ContextDir: "app", Tag: tag,
+			Preview: &Preview{Project: 7, Fork: fork, Ref: ref}}
+		read := ""
+		if config {
+			req.Config = &ConfigStep{Path: "serverdock.toml", Use: func(data []byte, _ bool, _ *Request) error {
+				read = string(data)
+				return nil
+			}}
+		}
+		log := NewLogBuffer(nil)
+		_, err := r.b.Run(r.ctx, req, log, nil)
+		text, _ := log.Text()
+		return tag, read, text, err
+	}
+	for _, c := range []struct {
+		commit, ref string
+		fork        bool
+		want, toml  string
+	}{
+		{own, "refs/heads/main", false, "ours", "# ours\n"},
+		{own, "refs/heads/feature/x-1", false, "ours", "# ours\n"},
+		{stranger, "refs/pull/7/head", true, "a stranger's", "# a stranger's\n"},
+	} {
+		tag, read, text, err := run(c.commit, c.ref, c.fork, true)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", c.ref, err, text)
+		}
+		if got := imageFile(t, tag, "/out"); got != c.want || read != c.toml {
+			t.Errorf("%s: built %q, read %q", c.ref, got, read)
+		}
+	}
+	for name, commit := range map[string]string{"a stranger's commit": stranger, "a missing commit": testMissing} {
+		for _, config := range []bool{false, true} {
+			_, read, text, err := run(commit, "refs/heads/main", false, config)
+			if err == nil || read != "" {
+				t.Errorf("%s (serverdock.toml %v): built or read %q\n%s", name, config, read, text)
+			}
+			if !strings.Contains(text, "checksum") {
+				t.Errorf("%s (serverdock.toml %v): refused for another reason: %v\n%s", name, config, err, text)
+			}
+		}
+	}
+}
+
+const testMissing = "0123456789abcdef0123456789abcdef01234567"

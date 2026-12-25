@@ -22,7 +22,8 @@ import (
 )
 
 // serveRepo serves a repository holding files on addr's host and returns its URL.
-func serveRepo(t *testing.T, host string, files map[string][]byte) string {
+// after, if given, is called with the bare repository that is served.
+func serveRepo(t *testing.T, host string, files map[string][]byte, after ...func(bare string)) string {
 	t.Helper()
 	var err error
 	root := t.TempDir()
@@ -50,6 +51,9 @@ func serveRepo(t *testing.T, host string, files map[string][]byte) string {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
+	}
+	for _, f := range after {
+		f(filepath.Join(root, "repo.git"))
 	}
 	execPath, err := exec.Command("git", "--exec-path").Output()
 	if err != nil {

@@ -21,6 +21,8 @@ func previewRig(t *testing.T) (*Builder, *fakeDocker) {
 	f := &fakeDocker{getent: "140.82.112.3    STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3"), export: "the repository"}
 	b := newTestBuilder(f, netpolicy.Policy{})
 	b.cfg.idleStop = time.Hour
+	b.cfg.freeDisk = func(string) (uint64, uint64, error) { return 50 << 30, 100 << 30, nil }
+	b.cfg.freeInodes = func(string) (uint64, bool) { return 1 << 20, true }
 	return b, f
 }
 
@@ -48,7 +50,7 @@ func TestPreviewFetchesApartAndBuildsWithoutTheToken(t *testing.T) {
 	b, f := previewRig(t)
 	r := req(t)
 	r.Username, r.Token, r.ContextDir = "x-access-token", testToken, "web"
-	r.Preview = &Preview{Project: 7}
+	asPreview(&r, 7, false)
 	if err := runReq(t, b, r); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +59,7 @@ func TestPreviewFetchesApartAndBuildsWithoutTheToken(t *testing.T) {
 		t.Fatalf("fetches %v, builds %v", fetches, images)
 	}
 	fetch, image := strings.Join(f.execs[fetches[0]], " "), strings.Join(f.execs[images[0]], " ")
-	if !strings.Contains(fetch, "context:src=https://github.com/acme/app.git#main:web") || !strings.Contains(fetch, "GIT_AUTH_HEADER.") || len(f.envs[fetches[0]]) != 1 {
+	if !strings.Contains(fetch, "context:src=https://github.com/acme/app.git?ref=refs%2Fheads%2Fmain&checksum="+testCommit+"&subdir=web") || !strings.Contains(fetch, "GIT_AUTH_HEADER.") || len(f.envs[fetches[0]]) != 1 {
 		t.Fatalf("the fetch: %s %v", fetch, f.envs[fetches[0]])
 	}
 	if strings.Contains(image, "GIT_AUTH") || strings.Contains(image, "github.com") || len(f.envs[images[0]]) != 0 {
@@ -99,7 +101,7 @@ func TestForkCacheIsFreshAndRemoved(t *testing.T) {
 		var seen []string
 		for range 2 {
 			r := req(t)
-			r.Preview = &Preview{Project: 7, Fork: true}
+			asPreview(&r, 7, true)
 			if err := runReq(t, b, r); (err == nil) != (code == 0) {
 				t.Fatal(err)
 			}
@@ -119,7 +121,7 @@ func TestForkCacheIsFreshAndRemoved(t *testing.T) {
 		"an upload":  func(r *Request) { r.Source = TarFile("x") },
 	} {
 		r := req(t)
-		r.Preview = &Preview{Project: 7, Fork: true}
+		asPreview(&r, 7, true)
 		edit(&r)
 		if _, err := r.Argv(); err == nil {
 			t.Fatalf("%s was accepted", name)
@@ -142,7 +144,7 @@ func TestFetchThatFailsOrIsTooLargeBuildsNothing(t *testing.T) {
 		b, f := previewRig(t)
 		tc.set(f)
 		r := req(t)
-		r.Preview = &Preview{Project: 7}
+		asPreview(&r, 7, false)
 		err := runReq(t, b, r)
 		var fail *Failure
 		if !errors.As(err, &fail) || !strings.Contains(fail.Msg, tc.want) {
@@ -240,7 +242,7 @@ func TestCacheVolumeNames(t *testing.T) {
 func preview(t *testing.T, project int64, fork bool) Request {
 	t.Helper()
 	r := req(t)
-	r.Preview = &Preview{Project: project, Fork: fork}
+	asPreview(&r, project, fork)
 	return r
 }
 

@@ -53,8 +53,10 @@ func (p *Previews) previewOf(ctx context.Context, service int64) (*ofService, er
 	return &o, err
 }
 
-// beforeBuild refuses a build of a fork and lets a preview's serverdock.toml ask only for
-// the variables that are ticked for builds. Any other build is left alone.
+// beforeBuild makes a build of a preview's service a preview's: one commit, fetched from its
+// ref (git_sources.pinned_ref), with a cache of the previews' own. A fork's build gets no
+// credential and no secret. Any other build is left alone. A branch name alone is never
+// built: without the ref and the commit the build is refused.
 func (p *Previews) beforeBuild(ctx context.Context, service int64, req *build.Request) error {
 	o, err := p.previewOf(ctx, service)
 	if err != nil {
@@ -65,29 +67,47 @@ func (p *Previews) beforeBuild(ctx context.Context, service int64, req *build.Re
 	}
 	if o.fork {
 		req.Username, req.Token = "", ""
-		return errors.New("builds of forks are not available yet")
 	}
+	var ref, want string
+	err = p.DB.R.QueryRowContext(ctx, `SELECT ifnull(g.pinned_ref, ''), ifnull(CASE WHEN v.fork THEN v.approved_sha ELSE v.head_sha END, '')
+		FROM git_sources g, previews v WHERE g.service_id = ? AND v.id = ?`, service, o.id).Scan(&ref, &want)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return errors.New("the preview of this build could not be read")
+	}
+	if ref == "" || build.ValidCommit(want) != nil {
+		return errors.New("a preview is built from one commit of its ref, and this one has none")
+	}
+	if req.Commit != want {
+		return errors.New("the preview wants another commit now")
+	}
+	req.Preview = &build.Preview{Project: o.base, Fork: o.fork, Ref: ref}
 	listed, err := (Deps{Box: p.Box}).openEnv(ctx, p.DB.R, o.base)
 	if err != nil {
 		return errors.New("the preview variables could not be read")
 	}
-	if req.Config == nil {
-		return nil
-	}
-	step := *req.Config
-	use := step.Use
-	step.Use = func(data []byte, found bool, q *build.Request) error {
-		if err := use(data, found, q); err != nil {
-			return err
-		}
-		for _, secret := range q.BuildSecrets {
-			if !slices.ContainsFunc(listed[o.name], func(v envVar) bool { return v.Name == secret.Name && v.Build }) {
-				return fmt.Errorf("serverdock.toml asks for %s in the build, which is not ticked for builds in the preview variables", agent.CleanText(secret.Name, 64))
+	if req.Config != nil {
+		step := *req.Config
+		use := step.Use
+		step.Use = func(data []byte, found bool, q *build.Request) error {
+			if err := use(data, found, q); err != nil {
+				return err
 			}
+			if o.fork && len(q.BuildSecrets) > 0 {
+				return errors.New("serverdock.toml asks for a secret in the build, which a fork's preview never gets")
+			}
+			for _, secret := range q.BuildSecrets {
+				if !slices.ContainsFunc(listed[o.name], func(v envVar) bool { return v.Name == secret.Name && v.Build }) {
+					return fmt.Errorf("serverdock.toml asks for %s in the build, which is not ticked for builds in the preview variables", agent.CleanText(secret.Name, 64))
+				}
+			}
+			return nil
 		}
-		return nil
+		req.Config = &step
 	}
-	req.Config = &step
+	if o.fork {
+		// B3 builds a fork on the server for forks; until then it is not built anywhere.
+		return errors.New("builds of forks are not available yet")
+	}
 	return nil
 }
 
