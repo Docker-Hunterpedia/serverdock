@@ -181,11 +181,14 @@ func TestCachesAreRemovedByLabel(t *testing.T) {
 		t.Fatalf("Sweep: production %v, others %v", f.volExists, f.others)
 	}
 
-	if removed, err := b.RemoveCache(context.Background(), 7); err != nil || !removed || !f.volExists || !has(f, base+"-p8") {
-		t.Fatalf("RemoveCache: %v %v, others %v", removed, err, f.others)
+	f.exists = true
+	if err := b.RemoveUnused(context.Background(), []int64{8, 9}); err != nil || !f.volExists || !has(f, base+"-p8") {
+		t.Fatalf("RemoveUnused: %v, others %v", err, f.others)
 	}
-	if removed, err := b.RemoveCache(context.Background(), 7); err != nil || removed {
-		t.Fatalf("RemoveCache again: %v %v", removed, err)
+	// With none to remove the builder is left alone.
+	f.exists, f.volCalls = true, 0
+	if err := b.RemoveUnused(context.Background(), []int64{8}); err != nil || f.volCalls != 0 || !f.exists {
+		t.Fatalf("RemoveUnused with nothing unused: %v, %d calls, builder %v", err, f.volCalls, f.exists)
 	}
 
 	leave(f)
@@ -205,14 +208,15 @@ func TestCachesAreRemovedByLabel(t *testing.T) {
 	}
 }
 
-func TestRemoveCacheRefusedWhileABuildRuns(t *testing.T) {
+func TestRemoveUnusedRefusedWhileABuildRuns(t *testing.T) {
 	b, f := previewRig(t)
 	_, release, err := b.acquire(context.Background(), Defaults(), NewLogBuffer(nil), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release(false)
-	if _, err := b.RemoveCache(context.Background(), 7); !errors.Is(err, ErrBuildActive) || f.volCalls != 0 {
+	f.others = map[string]bool{CacheVolumeName(b.cfg.Instance) + "-p7": true}
+	if err := b.RemoveUnused(context.Background(), nil); !errors.Is(err, ErrBuildActive) || f.volCalls != 0 {
 		t.Fatalf("%v, %d calls", err, f.volCalls)
 	}
 }

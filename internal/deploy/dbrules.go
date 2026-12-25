@@ -239,3 +239,9 @@ func (rn *run) databaseAnswers(ctx context.Context, cid string, lastErr *string)
 	}
 	return rn.gate.answered
 }
+
+// DatabaseImageVars are the variables the image of engine reads, its passwords included: what
+// a preview's database starts from (plan 0045).
+func DatabaseImageVars(engine string) []string {
+	return append(slices.Clone(databaseVars[engine].allowed), DatabasePasswords(engine)...)
+}

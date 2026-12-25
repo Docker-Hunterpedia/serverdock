@@ -3,6 +3,7 @@ package previews
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -238,31 +239,28 @@ func TestRemovalEndsTheApproval(t *testing.T) {
 }
 
 type caches struct {
-	removed []int64
-	err     error
+	kept [][]int64
+	err  error
 }
 
-func (c *caches) RemoveCache(_ context.Context, project int64) (bool, error) {
-	c.removed = append(c.removed, project)
-	return c.err == nil, c.err
+func (c *caches) RemoveUnused(_ context.Context, keep []int64) error {
+	c.kept = append(c.kept, keep)
+	return c.err
 }
 
-// The daily run removes old closed rows and the build cache of a project with no open
-// preview.
+// The daily run removes old closed rows, and the builder is told which projects have an open
+// preview: every other cache goes, also that of a deleted project.
 func TestDaily(t *testing.T) {
 	s := newSettleRig(t, nil)
 	c := &caches{err: errors.New("busy")}
 	s.p.Caches = c
 	s.open()
 	s.p.Daily(context.Background())
-	if len(c.removed) != 0 {
-		t.Fatal("the cache of an open preview: ", c.removed)
-	}
 	s.close(2)
 	s.gone()
 	s.p.Daily(context.Background())
-	if len(c.removed) != 1 || c.removed[0] != 1 || s.count("previews") != "1" {
-		t.Fatal(c.removed, s.state())
+	if got := fmt.Sprint(c.kept); got != "[[1] []]" || s.count("previews") != "1" {
+		t.Fatal(got, s.state())
 	}
 	s.now = s.now.Add(31 * 24 * time.Hour)
 	s.p.Daily(context.Background())

@@ -449,6 +449,7 @@ func TestSettleQueuesWithProject(t *testing.T) {
 	if err := s.p.Settle(context.Background(), 1); err == nil {
 		t.Fatal("settle answered no error")
 	}
+	// Nothing is half made.
 	if got := s.count("projects") + " " + s.text(`SELECT ifnull(applied_sha, '-') FROM previews`); got != "1 -" {
 		t.Fatal(got)
 	}
@@ -757,6 +758,159 @@ func TestSettleProtection(t *testing.T) {
 	s.event(ev{"updated", shaB, 2, false})
 	s.settle()
 	if got := s.text(q, web); got != "own own-hash|off|no-admin" {
+		t.Fatal(got)
+	}
+}
+
+// imagesOnly makes the project one of images, which alone can be previewed on an enrolled
+// server, and makes that server the previews'.
+func (s *settleRig) imagesOnly() {
+	s.t.Helper()
+	s.exec(`DELETE FROM git_sources`)
+	s.exec(`DELETE FROM databases`)
+	s.exec(`DELETE FROM services WHERE id = 2`)
+	s.exec(`UPDATE services SET image_ref = 'nginx:1' WHERE id = 1`)
+	s.live(1, `{"v":2,"image_ref":"nginx:1","health":{"kind":"running","timeout_s":60,"passes":3},"strategy":"blue_green","drain_s":10,"stop_grace_s":10}`)
+	s.server("edge", "D1")
+	s.exec(`UPDATE preview_settings SET server_name = 'edge'`)
+}
+
+// The project is made on its server: a project never changes it afterwards.
+func TestSettleOnAnEnrolledServer(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.imagesOnly()
+	s.open()
+	if got := s.text(`SELECT server_name FROM projects WHERE name = 'shop-pr-1'`); got != "edge" || s.pending() != "deploy shop-pr-1/web" {
+		t.Fatal(got, s.pending(), s.state())
+	}
+	// And a project that is previewed on an enrolled server cannot have gained a database.
+	s = newSettleRig(t, nil)
+	s.imagesOnly()
+	s.service(9, 1, "added", "postgres:17")
+	s.exec(`INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (9, 'postgres', 'app', 'app', 'x')`)
+	s.open()
+	if got := s.state(); !strings.Contains(got, "the database added cannot be on an enrolled server") || s.count("projects") != "1" {
+		t.Fatal(got)
+	}
+}
+
+// No limit (0 or none) is the preview's limit, for the main process and every other.
+func TestSettleLimitsWhatHasNoLimit(t *testing.T) {
+	s := newSettleRig(t, m{"memory_mb": 256, "cpus": nil})
+	s.exec(`UPDATE services SET processes_json = '[{"name":"worker","command":["x"],"replicas":2,"health":{"kind":"running","timeout_s":60,"passes":3}},{"name":"small","command":["y"],"replicas":1,"memory_mb":64,"health":{"kind":"running","timeout_s":60,"passes":3}}]' WHERE id = 1`)
+	s.open()
+	got := s.text(`SELECT memory_mb || ' ' || (cpus_milli > 0) || ' ' || json_extract(processes_json, '$[0].memory_mb') || ' ' || (json_extract(processes_json, '$[0].cpus_milli') > 0)
+		|| ' ' || json_extract(processes_json, '$[1].memory_mb') FROM services WHERE id = ?`, s.id("web"))
+	if got != "256 1 256 1 64" {
+		t.Fatal(got)
+	}
+}
+
+// A preview that holds copied data never loses its login.
+func TestSettleSeededKeepsItsLogin(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'rev', login_hash = 'h'`)
+	s.open()
+	s.end("deploy", ok)
+	s.settle()
+	s.end("preview_seed", ok)
+	s.settle()
+	s.exec(`UPDATE preview_settings SET seed_json = '[]', login_user = NULL, login_hash = NULL`)
+	s.event(ev{"updated", shaB, 2, false})
+	s.settle()
+	if got := s.state(); got != "failed: "+seedNeedsLogin {
+		t.Fatal(got)
+	}
+	if got := s.count("site_logins WHERE service_id = ?", s.id("web")); got != "1" {
+		t.Fatal("the login is gone: ", got)
+	}
+}
+
+// The panel's Docker is asked only for a fork's commit, and once per run over all previews.
+func TestSettleAsksDockerOnlyForForks(t *testing.T) {
+	s := newSettleRig(t, m{"max_open": 10})
+	calls := 0
+	s.p.PanelDockerID = func(ctx context.Context) (string, error) {
+		calls++
+		if _, bounded := ctx.Deadline(); !bounded {
+			t.Error("asked without a bound")
+		}
+		return "PANEL", nil
+	}
+	s.event(ev{"opened", shaA, 1, false})
+	add := `INSERT INTO previews(id, base_project, number, state, fork, head_ref, head_sha, event_at, provider, status_host, status_repo, expires_at, created_at, updated_at)
+		SELECT ?, base_project, ?, 'creating', 0, head_ref, head_sha, event_at, provider, status_host, status_repo, expires_at, created_at, updated_at FROM previews WHERE id = 1`
+	for n := 2; n <= 10; n++ {
+		s.exec(add, n, n)
+	}
+	s.boot()
+	s.p.Daily(context.Background())
+	if calls != 0 {
+		t.Fatalf("%d calls for own branches", calls)
+	}
+	s.server("fork", "D1")
+	s.exec(`UPDATE preview_settings SET forks = 1, server_name = 'fork'`)
+	s.exec(`UPDATE previews SET fork = 1, approved_sha = ?, approved_by = 1, approved_at = 'x', head_sha = ?, applied_sha = NULL, applied_at = NULL, project_id = NULL WHERE id IN (2, 3)`, shaB, shaB)
+	s.boot()
+	if calls != 1 {
+		t.Fatalf("%d calls for two forks", calls)
+	}
+}
+
+// A clock set back does not make each deploy older than the apply, one after another.
+func TestSettleClockSetBack(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.open()
+	s.now = s.now.Add(-time.Hour)
+	s.end("deploy", ok)
+	s.settle()
+	s.built(shaA)
+	s.settle()
+	s.settle()
+	if got := s.state() + "|" + s.pending(); got != "active|" {
+		t.Fatal(got)
+	}
+}
+
+// A push while the data is copied waits for the copy's end.
+func TestSettlePushDuringACopy(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'u', login_hash = 'h'`)
+	s.open()
+	s.end("deploy", ok)
+	s.settle()
+	s.event(ev{"updated", shaB, 2, false})
+	s.settle()
+	if got := s.pending() + "|" + s.state() + "|" + s.text(`SELECT substr(applied_sha, 1, 1) FROM previews`); got != "preview_seed|creating|b" {
+		t.Fatal(got)
+	}
+}
+
+// An error that is no refusal does not leave "creating" with nothing said.
+func TestSettleErrorIsSaid(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.event(ev{"opened", shaA, 1, false})
+	s.exec(`CREATE TRIGGER no_jobs BEFORE INSERT ON jobs BEGIN SELECT RAISE(ABORT, 'no'); END`)
+	if err := s.p.Settle(context.Background(), 1); err == nil {
+		t.Fatal("no error")
+	}
+	if got := s.state(); got != "failed: it could not be made: see the log of ServerDock, then press Rebuild" {
+		t.Fatal(got)
+	}
+	s.exec(`DROP TRIGGER no_jobs`)
+	s.boot()
+	if got := s.pending() + "|" + s.state(); got != "deploy shop-pr-1/db|creating" {
+		t.Fatal(got)
+	}
+}
+
+// What runs stays "active" when the person who switched previews on is demoted.
+func TestSettleActiveStaysWithoutAnEnabler(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.activate()
+	s.exec(`UPDATE users SET scope = 'read' WHERE id = 1`)
+	s.settle()
+	if got := s.state(); got != "active" {
 		t.Fatal(got)
 	}
 }

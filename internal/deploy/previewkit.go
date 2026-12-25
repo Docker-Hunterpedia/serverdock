@@ -24,16 +24,16 @@ var errNoKit = actions.Unavailable("previews are not available on this server")
 func (k *PreviewKit) Ready() bool { return k != nil && k.d != nil && k.d.Box != nil }
 
 // Copy makes project as a copy of base that is environment name of it, as
-// environments.create with names only does: no secret, no data, nothing deployed. It does
-// not add the project to any alert channel. A project of that name is never taken over.
-func (k *PreviewKit) Copy(ctx context.Context, tx *sql.Tx, actor actions.Actor, base, project, environment string) error {
+// environments.create with names only does: no secret, no data, nothing deployed. It is
+// made on server ("" this one). It does not add the project to any alert channel. A project of that name is never taken over.
+func (k *PreviewKit) Copy(ctx context.Context, tx *sql.Tx, actor actions.Actor, base, project, environment, server string) error {
 	if !k.Ready() {
 		return errNoKit
 	}
 	if err := checkParent(ctx, tx, base, environment, project); err != nil {
 		return err
 	}
-	if _, err := k.d.cloneProject(ctx, tx, actions.Call{Actor: actor}, CloneIn{From: base, To: project, Secrets: CloneSecretNames}); err != nil {
+	if _, err := k.d.cloneProject(ctx, tx, actions.Call{Actor: actor}, CloneIn{From: base, To: project, Secrets: CloneSecretNames, server: &server}); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE projects SET environment = ?, environment_of = (SELECT name FROM projects WHERE name = ?) WHERE name = ?`, environment, base, project)
@@ -107,7 +107,7 @@ func (k *PreviewKit) SetEnv(ctx context.Context, tx *sql.Tx, actor actions.Actor
 func (k *PreviewKit) Confine(ctx context.Context, tx *sql.Tx, service, base int64, memoryMB, cpusMilli int) error {
 	cpus := max(cpusMilli/50*50, 50)
 	if _, err := tx.ExecContext(ctx, `UPDATE services SET file_version_id = NULL, replicas = 1,
-		memory_mb = MIN(COALESCE(memory_mb, ?2), ?2), cpus_milli = MIN(COALESCE(cpus_milli, ?3), ?3) WHERE id = ?1`, service, max(memoryMB, 32), cpus); err != nil {
+		memory_mb = MIN(COALESCE(NULLIF(memory_mb, 0), ?2), ?2), cpus_milli = MIN(COALESCE(NULLIF(cpus_milli, 0), ?3), ?3) WHERE id = ?1`, service, max(memoryMB, 32), cpus); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM cron_jobs WHERE service_id = ?`, service); err != nil {
@@ -124,8 +124,9 @@ func (k *PreviewKit) Confine(ctx context.Context, tx *sql.Tx, service, base int6
 		}
 		for i := range list {
 			list[i].Replicas = 1
-			list[i].MemoryMB = min(list[i].MemoryMB, memoryMB)
-			list[i].CPUsMilli = min(list[i].CPUsMilli, cpus)
+			// 0 is "no limit", so it takes the preview's.
+			list[i].MemoryMB = smallerLimit(max(memoryMB, 32), &list[i].MemoryMB)
+			list[i].CPUsMilli = smallerLimit(cpus, &list[i].CPUsMilli)
 		}
 		raw, err := json.Marshal(list)
 		if err != nil {

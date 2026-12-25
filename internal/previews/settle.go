@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -37,9 +38,9 @@ type Previews struct {
 	Resolve func(key string)
 	// run starts what a job's end asks for, which must not block; nil is a goroutine.
 	run func(func())
-	// Caches removes the build cache of a project's previews; nil until the builder has one.
+	// Caches removes the build caches of the previews of every project but those in keep.
 	Caches interface {
-		RemoveCache(ctx context.Context, project int64) (bool, error)
+		RemoveUnused(ctx context.Context, keep []int64) error
 	}
 }
 
@@ -50,6 +51,8 @@ const (
 	maxRetries = 2
 	// interruptedText is the boot pass's word for a job a restart cut.
 	interruptedText = "interrupted by restart"
+	// How long the panel's Docker may take to answer with its id.
+	panelBound = 5 * time.Second
 )
 
 func (p *Previews) now() time.Time {
@@ -101,12 +104,34 @@ type settling struct {
 // Settle brings the preview with this id in step with its row: it compares the row, the
 // services and the jobs in one write transaction, queues what is missing and sets the state.
 // It can run at any time and any number of times.
-func (p *Previews) Settle(ctx context.Context, id int64) error { return p.settle(ctx, id, false) }
+func (p *Previews) Settle(ctx context.Context, id int64) error {
+	return p.settle(ctx, id, false, p.panelOnce(ctx))
+}
 
-func (p *Previews) settle(ctx context.Context, id int64, boot bool) error {
+// panelOnce asks for the id of the panel's Docker when it is first needed, for 5 s at most,
+// and once: a Docker that hangs does not hold a start or a daily run for each preview.
+func (p *Previews) panelOnce(ctx context.Context) func() string {
+	return sync.OnceValue(func() string {
+		if p.PanelDockerID == nil {
+			return ""
+		}
+		ctx, cancel := context.WithTimeout(ctx, panelBound)
+		defer cancel()
+		id, _ := p.PanelDockerID(ctx) // empty refuses a server for forks
+		return id
+	})
+}
+
+func (p *Previews) settle(ctx context.Context, id int64, boot bool, panel func() string) error {
+	// Asked before the transaction, and only for a fork's commit that is about to be applied.
+	var ask bool
+	if err := p.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews WHERE id = ? AND fork = 1 AND state NOT IN ('closed', 'removing', 'limit')
+		AND approved_sha IS NOT NULL AND ifnull(applied_sha, '') <> approved_sha)`, id).Scan(&ask); err != nil {
+		return err
+	}
 	var panelID string
-	if p.PanelDockerID != nil {
-		panelID, _ = p.PanelDockerID(ctx) // empty refuses a server for forks
+	if ask {
+		panelID = panel()
 	}
 	var after []func()
 	err := p.DB.WriteTx(ctx, func(tx *sql.Tx) error {
@@ -128,6 +153,16 @@ func (p *Previews) settle(ctx context.Context, id int64, boot bool) error {
 		return nil
 	})
 	if err != nil {
+		if ctx.Err() == nil {
+			// Everything was rolled back. The row says so; the daily run tries again.
+			if werr := p.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE previews SET state = 'failed', reason = ? WHERE id = ? AND state = 'creating'`,
+					"it could not be made: see the log of ServerDock, then press Rebuild", id)
+				return err
+			}); werr != nil {
+				p.log().Warn("a preview's failure could not be recorded", "preview", id, "err", agent.CleanText(werr.Error(), 200))
+			}
+		}
 		return err
 	}
 	for _, f := range after {
@@ -244,7 +279,10 @@ func (s *settling) make() error {
 		}
 		return nil
 	case !s.enabler:
-		return s.set("failed", "the person who switched previews on is no longer an administrator: save the settings again")
+		if s.state == "active" {
+			return nil // what runs stays; nothing more is queued for it
+		}
+		return s.set("failed", "the person who switched previews on is no longer an administrator: save the settings again, then press Rebuild")
 	case s.fork && !s.approver:
 		return s.set("waiting", "the person who approved this commit is no longer an administrator: approve it again")
 	}
@@ -252,6 +290,14 @@ func (s *settling) make() error {
 		if done, err := s.apply(want); err != nil || !done {
 			return err
 		}
+	}
+	// A clock set back would leave every later deploy older than the apply, so that each one
+	// queued the next for as long as the clock had to catch up.
+	if now := s.stamp(); s.appliedAt > now {
+		if _, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET applied_at = ? WHERE id = ?`, now, s.id); err != nil {
+			return err
+		}
+		s.appliedAt = now
 	}
 	return s.deploy(want)
 }
@@ -406,20 +452,19 @@ func (s *settling) writeProject(want string) error {
 	if err != nil {
 		return err
 	}
+	// Asked again: the project may have changed since the settings were saved.
+	if s.server != "" {
+		if err := onEnrolled(s.ctx, s.tx, s.server, webhook.RepoKey(s.repo), s.fork, base); err != nil {
+			return err
+		}
+	}
 	created := s.project == 0
 	name := projectName(s.base, s.baseID, s.number)
 	if created {
-		if err := s.p.Kit.Copy(s.ctx, s.tx, s.p.actor(s.base), s.base, name, fmt.Sprintf("pr-%d", s.number)); err != nil {
+		if err := s.p.Kit.Copy(s.ctx, s.tx, s.p.actor(s.base), s.base, name, fmt.Sprintf("pr-%d", s.number), s.server); err != nil {
 			return err
 		}
 		if err := s.tx.QueryRowContext(s.ctx, `SELECT id FROM projects WHERE name = ?`, name).Scan(&s.project); err != nil {
-			return err
-		}
-		var server any
-		if s.server != "" {
-			server = s.server
-		}
-		if _, err := s.tx.ExecContext(s.ctx, `UPDATE projects SET server_name = ? WHERE id = ?`, server, s.project); err != nil {
 			return err
 		}
 		if _, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET project_id = ? WHERE id = ?`, s.project, s.id); err != nil {
@@ -474,6 +519,14 @@ func (s *settling) writeProject(want string) error {
 			if err := s.address(b.name, id); err != nil {
 				return err
 			}
+		}
+	}
+	// Copied data is never left without a password: the savepoint keeps the old login.
+	if s.seededAt != "" {
+		if open, err := s.openAddress(); err != nil {
+			return err
+		} else if open {
+			return actions.Conflict("%s", seedNeedsLogin)
 		}
 	}
 	at := s.stamp()
@@ -790,16 +843,23 @@ func (s *settling) queue(x service, want string) error {
 	return nil
 }
 
+const seedNeedsLogin = "a copy of a database needs a password: a service has an address and no login"
+
+// openAddress reports whether a service of the preview has an address and no login.
+func (s *settling) openAddress() (bool, error) {
+	return s.exists(`SELECT 1 FROM services sv WHERE sv.project_id = ?1 AND EXISTS (SELECT 1 FROM domains d WHERE d.service_id = sv.id)
+		AND NOT EXISTS (SELECT 1 FROM site_logins l WHERE l.service_id = sv.id)`, s.project)
+}
+
 // seeded reports whether the chosen databases hold their data; when not, it queues the copy
 // or records that it failed.
 func (s *settling) seeded(want string) (bool, error) {
-	open, err := s.exists(`SELECT 1 FROM services sv WHERE sv.project_id = ?1 AND EXISTS (SELECT 1 FROM domains d WHERE d.service_id = sv.id)
-		AND NOT EXISTS (SELECT 1 FROM site_logins l WHERE l.service_id = sv.id)`, s.project)
+	open, err := s.openAddress()
 	if err != nil {
 		return false, err
 	}
 	if open {
-		return false, s.set("failed", "a copy of a database needs a password: a service has an address and no login")
+		return false, s.set("failed", seedNeedsLogin)
 	}
 	if reason, err := s.held(); err != nil || reason != "" {
 		if err != nil {
@@ -812,6 +872,12 @@ func (s *settling) seeded(want string) (bool, error) {
 
 // step queues a preview_read or a preview_seed, once per commit: the newest try counts.
 func (s *settling) step(kind, want, what string) error {
+	// One such job at a time: a push during it waits for its end.
+	if busy, err := s.exists(`SELECT 1 FROM jobs WHERE lock_key = ? AND state IN ('queued', 'running')`, jobs.PreviewLockKey(s.id)); err != nil {
+		return err
+	} else if busy {
+		return s.show("creating", "")
+	}
 	var state, text string
 	since := s.appliedAt
 	if kind == jobs.KindPreviewRead {
@@ -823,8 +889,6 @@ func (s *settling) step(kind, want, what string) error {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
 		return err
-	case state == jobs.StateQueued || state == jobs.StateRunning:
-		return s.show("creating", "")
 	case state == jobs.StateSucceeded && kind == jobs.KindPreviewSeed:
 		if _, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET seeded_at = ? WHERE id = ?`, s.stamp(), s.id); err != nil {
 			return err

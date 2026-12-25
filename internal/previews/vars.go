@@ -42,10 +42,12 @@ func serviceVars(listed []envVar, databases map[string][]deploy.PreviewVar, fork
 	return out
 }
 
-// databaseVars are the copy's variables of a database with the listed ones on top. Its
-// passwords are the copy's own and stay.
+// databaseVars are, of the copy's variables of a database, those its image reads, with the
+// listed ones on top. Its passwords are the copy's own and stay. Anything else the original
+// has, and what was listed once and is not any more, is left out.
 func databaseVars(own []deploy.PreviewVar, engine string, listed []envVar, fork bool) []deploy.PreviewVar {
-	out := slices.Clone(own)
+	read := deploy.DatabaseImageVars(engine)
+	out := slices.DeleteFunc(slices.Clone(own), func(v deploy.PreviewVar) bool { return !slices.Contains(read, v.Name) })
 	for _, v := range listed {
 		if fork && v.Secret || slices.Contains(deploy.DatabasePasswords(engine), v.Name) || strings.Contains(v.Value, "{{") {
 			continue

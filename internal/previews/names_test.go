@@ -42,9 +42,10 @@ func TestPreviewVariables(t *testing.T) {
 	if got := serviceVars(listed, dbs, true); len(got) != 2 || got[0].Name != "MODE" || got[1].Name != "URL" {
 		t.Errorf("a fork: %+v", got)
 	}
-	own := []deploy.PreviewVar{{Name: "POSTGRES_PASSWORD", Value: "own", Secret: true}, {Name: "TZ", Value: "UTC"}}
+	// What the database image does not read is not copied, listed once or never.
+	own := []deploy.PreviewVar{{Name: "POSTGRES_PASSWORD", Value: "own", Secret: true}, {Name: "TZ", Value: "UTC"}, {Name: "PLAIN_OF_PRODUCTION", Value: "v"}, {Name: "OLD_SECRET", Value: "o", Secret: true}, {Name: "POSTGRES_DB", Value: "app"}}
 	got := databaseVars(own, "postgres", []envVar{{Name: "POSTGRES_PASSWORD", Value: "listed", Secret: true}, {Name: "TZ", Value: "Europe/Amsterdam"}, {Name: "TOKEN", Value: "t0ken-t0ken", Secret: true}}, true)
-	if want := []deploy.PreviewVar{own[0], {Name: "TZ", Value: "Europe/Amsterdam"}}; !reflect.DeepEqual(got, want) {
+	if want := []deploy.PreviewVar{own[0], own[4], {Name: "TZ", Value: "Europe/Amsterdam"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v", got)
 	}
 }

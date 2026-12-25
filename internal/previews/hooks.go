@@ -147,13 +147,13 @@ func (p *Previews) jobDone(j jobs.Job) {
 			}
 			id = o.id
 		}
-		p.try(ctx, id, false)
+		p.try(ctx, id, false, p.panelOnce(ctx))
 	})
 }
 
 // try is Settle where nothing takes the error: the row stays and is looked at again.
-func (p *Previews) try(ctx context.Context, id int64, boot bool) {
-	if err := p.settle(ctx, id, boot); err != nil {
+func (p *Previews) try(ctx context.Context, id int64, boot bool, panel func() string) {
+	if err := p.settle(ctx, id, boot, panel); err != nil {
 		p.log().Warn("a preview could not be moved on", "preview", id, "err", agent.CleanText(err.Error(), 200))
 	}
 }
@@ -214,39 +214,47 @@ func (p *Previews) retryDeletes(ctx context.Context) {
 	}
 }
 
-func (p *Previews) ids(ctx context.Context, query string) []int64 {
+func (p *Previews) ids(ctx context.Context, query string) ([]int64, error) {
 	rows, err := p.DB.R.QueryContext(ctx, query)
 	if err != nil {
 		p.log().Warn("the previews could not be listed", "err", agent.CleanText(err.Error(), 200))
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
 	var out []int64
 	for rows.Next() {
 		var id int64
-		if rows.Scan(&id) == nil {
-			out = append(out, id)
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
 		}
+		out = append(out, id)
 	}
-	return out
+	return out, rows.Err()
 }
 
 func (p *Previews) all(ctx context.Context, boot bool) {
-	for _, id := range p.ids(ctx, `SELECT id FROM previews WHERE state <> 'closed' ORDER BY id`) {
-		p.try(ctx, id, boot)
+	ids, err := p.ids(ctx, `SELECT id FROM previews WHERE state <> 'closed' ORDER BY id`)
+	if err != nil {
+		return
+	}
+	panel := p.panelOnce(ctx) // once for the whole run
+	for _, id := range ids {
+		p.try(ctx, id, boot, panel)
 	}
 }
 
-// removeCaches removes the build cache of each project that has no open preview. It is
-// never called inside a transaction or from a job's end: it waits for the builder.
+// removeCaches removes the build caches of projects with no open preview, also of a project
+// that was deleted. It is never called inside a transaction or from a job's end: it waits for
+// the builder.
 func (p *Previews) removeCaches(ctx context.Context) {
 	if p.Caches == nil {
 		return
 	}
-	for _, project := range p.ids(ctx, `SELECT x.project_id FROM preview_settings x JOIN projects b ON b.id = x.project_id
-		WHERE NOT EXISTS (SELECT 1 FROM previews v WHERE v.base_project = b.name AND v.state <> 'closed')`) {
-		if _, err := p.Caches.RemoveCache(ctx, project); err != nil {
-			p.log().Warn("a build cache of previews was not removed; it is tried again tomorrow", "project", project, "err", agent.CleanText(err.Error(), 200))
-		}
+	keep, err := p.ids(ctx, `SELECT DISTINCT b.id FROM previews v JOIN projects b ON b.name = v.base_project WHERE v.state <> 'closed'`)
+	if err != nil {
+		return // with no list of what to keep, nothing is removed
+	}
+	if err := p.Caches.RemoveUnused(ctx, keep); err != nil {
+		p.log().Warn("unused build caches of previews were not removed; it is tried again tomorrow", "err", agent.CleanText(err.Error(), 200))
 	}
 }
