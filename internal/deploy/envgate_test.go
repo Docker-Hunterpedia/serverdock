@@ -46,7 +46,9 @@ func refusedVar(t *testing.T, what string, err error, name, why string) {
 func TestCodeVariablesBesideABindMountNeedAPerson(t *testing.T) {
 	gated := []string{"PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "GCONV_PATH", "BASH_ENV", "SHELLOPTS", "PS4", "NODE_OPTIONS", "NODE_PATH",
 		"PYTHONPATH", "PYTHONHOME", "PERL5OPT", "PERL5LIB", "RUBYOPT", "RUBYLIB", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
-		"PHPRC", "PHP_INI_SCAN_DIR", "DOTNET_STARTUP_HOOKS", "CORECLR_PROFILER_PATH"}
+		"PHPRC", "PHP_INI_SCAN_DIR", "DOTNET_STARTUP_HOOKS", "CORECLR_PROFILER_PATH",
+		"LUA_INIT", "ERL_FLAGS", "ERL_AFLAGS", "ERL_ZFLAGS", "ELIXIR_ERL_OPTIONS", "OPENSSL_CONF",
+		"NPM_CONFIG_NODE_OPTIONS", "npm_config_node_options", "npm_config_script_shell", "Npm_Config_Script_Shell"}
 	c := newCfgRig(t)
 	// Without a bind mount every name is free, for a token too.
 	if err := c.setVars(adminTok, "NODE_OPTIONS", "a", "LD_PRELOAD", "b"); err != nil {
@@ -64,7 +66,7 @@ func TestCodeVariablesBesideABindMountNeedAPerson(t *testing.T) {
 		t.Errorf("an administrator without a fresh code: %v", err)
 	}
 	// Every other name, as Linux compares them, stays free.
-	free := []string{"ENV", "Path", "node_options", "XLD_PRELOAD", "LDFLAGS", "CORECLR", "NODE_ENV", "FOO"}
+	free := []string{"ENV", "Path", "node_options", "XLD_PRELOAD", "LDFLAGS", "CORECLR", "NODE_ENV", "FOO", "npm_config_registry", "lua_init", "openssl_conf"}
 	for _, name := range free {
 		if err := c.setVars(adminTok, name, "1"); err != nil {
 			t.Errorf("%s by a token: %v", name, err)
@@ -210,5 +212,88 @@ func TestAnOldLiveSnapshotDoesNotBlockTheVariables(t *testing.T) {
 	c.addBind("/srv/bind/x", "/x", false)
 	if err := c.setVars(adminTok, "FOO", "1"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An older version whose command takes $(X) can come back and then be redeployed with the X of
+// today: X is a person's to set while that version can run, in either order.
+func TestAVariableAnOlderVersionsCommandUsesNeedsAPerson(t *testing.T) {
+	older := func(s *Snapshot) { s.Command = []string{"/bin/app", "$(X)"} }
+	// Saved first, to roll back to the old command afterwards.
+	r := newProgRig(t)
+	first := r.run("p", "nginx:1", older)
+	r.run("p", "nginx:1")
+	r.addBind("/srv/bind/x", "/x", false)
+	refusedVar(t, "save, then roll back", r.setVars(adminTok, "X", codeValue), "X", "as $(X)")
+	if _, err := r.back(adminTok, "p", first); err != nil {
+		t.Fatal(err)
+	}
+	// The rollback queued first, the save after it.
+	r = newProgRig(t)
+	r.run("p", "nginx:1")
+	number := r.run("p", "nginx:1")
+	r.addBind("/srv/bind/x", "/x", false)
+	raw, err := snapWith(older).Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"queued", "running"} {
+		number++
+		d := addDeployWithSnap(t, r.st, r.svc, number, status, "", string(raw))
+		refusedVar(t, status+", then save", r.setVars(adminTok, "X", codeValue), "X", "as $(X)")
+		mustExec(t, r.st, `UPDATE deploys SET status = 'failed' WHERE id = ?`, d)
+	}
+	// A version that never ran and never will does not count.
+	if err := r.setVars(adminTok, "X", codeValue); err != nil {
+		t.Errorf("only a failed version uses it: %v", err)
+	}
+}
+
+// A job holds shell text, and an old row can hold anything: neither blocks a save or a
+// rollback, for names that no command uses.
+func TestShellJobsAndUnreadableVersionsDoNotBlock(t *testing.T) {
+	for what, argv := range map[string]string{
+		"a substitution": `["sh","-c","tar czf /x/$(date +%F).tgz /data"]`,
+		"a line break":   `["sh","-c","a\\nb $(date)"]`,
+		"not a list":     `{"$(":1}`,
+	} {
+		r := newProgRig(t)
+		other := r.envVersion(1, envDocVar{Name: "FOO", Value: "old"})
+		first := r.run("p", "nginx:1", func(s *Snapshot) { s.EnvVersion, s.EnvVersionID = 1, other })
+		r.run("p", "nginx:1")
+		addDeployWithSnap(t, r.st, r.svc, 9, "queued", "", `{"command":"$(FOO)"}`)
+		mustExec(t, r.st, `INSERT INTO cron_jobs(service_id, name, schedule, timezone, command_json, timeout_s, enabled, created_at, updated_at) VALUES (?, 'j', '* * * * *', 'UTC', ?, 60, 0, 1, 1)`, r.svc, argv)
+		r.addBind("/srv/bind/x", "/x", false)
+		if err := r.setVars(adminTok, "BAR", "1"); err != nil {
+			t.Errorf("%s: a save: %v", what, err)
+		}
+		if _, err := r.back(adminTok, "p", first); err != nil {
+			t.Errorf("%s: a rollback: %v", what, err)
+		}
+	}
+}
+
+// The live version's serverdock.toml is gone (the secrets were forgotten): going back to
+// another version is still possible, with what it brings counted as added.
+func TestRollbackAwayFromAVersionWhoseFileIsGone(t *testing.T) {
+	r := newProgRig(t)
+	var file int64
+	if err := r.st.WriteTx(context.Background(), func(tx *sql.Tx) (err error) {
+		file, err = storeConfig(context.Background(), tx, r.box, r.svc, []byte("version = 1\n[env]\nFOO = \"1\"\n"), "x")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code := r.envVersion(1, envDocVar{Name: "NODE_OPTIONS", Value: codeValue})
+	plain := r.run("p", "nginx:1")
+	with := r.run("p", "nginx:1", func(s *Snapshot) { s.EnvVersion, s.EnvVersionID = 1, code })
+	mustExec(t, r.st, `UPDATE git_sources SET config_path = 'serverdock.toml' WHERE service_id = ?`, r.svc)
+	r.run("p", "nginx:1", func(s *Snapshot) { s.ConfigFileID = file })
+	mustExec(t, r.st, `UPDATE service_config_files SET body = NULL`)
+	r.addBind("/srv/bind/x", "/x", false)
+	_, err := r.back(adminTok, "p", with)
+	refusedVar(t, "to a code variable", err, "NODE_OPTIONS", "run other code")
+	if _, err := r.back(adminTok, "p", plain); err != nil {
+		t.Errorf("to a plain version: %v", err)
 	}
 }

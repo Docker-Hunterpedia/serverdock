@@ -421,7 +421,7 @@ func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvS
 		}
 		// Beside a bind mount, a variable that can run code is a person's to set.
 		person := func(c actions.Call) error { return bindPersonAt(c, e.Now()) }
-		if err := envGate(ctx, tx, c, st.id, cur.Vars, next, nil, person); err != nil {
+		if err := envGate(ctx, tx, c, st.id, cur.Vars, next, person); err != nil {
 			return err
 		}
 		if err := accessGate(ctx, tx, c, st.id, e.Now()); err != nil {
