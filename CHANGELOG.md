@@ -5,6 +5,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ## Unreleased
 
 ### Added
+- **After a restore, and after a move:** the panel names the apps a state restore holds, says why and what confirming starts, and shows an app that was moved as **Moved** with no Deploy or Restart.
 - **What a Compose file changes.** `compose.check` now answers, and `previews.compose_diff` answers for the Compose file of a pull request's preview: services added, removed and changed, with old and new image, command, ports, volumes, limits and health check. Of variables only the names are shown, and a command that looks as if it held a password is left out (this recognises common forms, not every one). Previews cannot be made from this file yet: with a path here, only the comparison works and new commits are not deployed.
 
 ### Security

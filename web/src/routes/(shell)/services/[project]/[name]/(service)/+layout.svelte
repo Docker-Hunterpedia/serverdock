@@ -13,6 +13,7 @@
 	import { previewNumber } from '../../../../../../lib/previews';
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
+	import RestoreHold from '../../../../../../lib/RestoreHold.svelte';
 	import { partlyBack, summary } from '../../../../../../lib/processes';
 	import { ApiError, Cancelled, runAction, withStepUp } from '../../../../../../lib/api';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
@@ -47,6 +48,7 @@
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let formDialog: FormDialog | undefined = $state();
+	let restoreHold: RestoreHold | undefined = $state();
 	ctx.focusAlert = () => alerts?.focus();
 	ctx.redeploy = () => void redeploy();
 	// Loaded when another service is opened and by Refresh; no polling. Moving between
@@ -77,6 +79,7 @@
 	beforeNavigate(() => {
 		confirmDialog?.close();
 		formDialog?.close();
+		restoreHold?.close();
 	});
 	// Moving between the sub-pages puts focus on the new section's heading (and #port on the port section).
 	afterNavigate(async (nav) => {
@@ -113,6 +116,14 @@
 		};
 	});
 	const live = $derived(ctx.live);
+	// Moved to another server (plan 0046): nothing is deployed or restarted here.
+	const moved = $derived(svc?.state === 'moved');
+	async function heldDone(message: string) {
+		await ctx.load(false);
+		ctx.say(message);
+		await tick();
+		alerts?.focusStatus();
+	}
 	const pending = $derived(pendingText(svc?.pending_changes));
 	// One list for the tabs, the title and the current mark: the last part of the route id names the section.
 	const SECTIONS = [
@@ -352,11 +363,13 @@
 				void ctx.load(true);
 				ctx.extraRefresh?.();
 			}} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>
-			{#if !svc?.static}
+			{#if !svc?.static && !moved}
 				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Restart</button>
 			{/if}
-			<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Redeploy</button>
-			{#if !folder}
+			{#if !moved}
+				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Redeploy</button>
+			{/if}
+			{#if !folder && !moved}
 				<button type="button" class="primary" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={!svc || ctx.busy || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : undefined}>Deploy</button>
 			{/if}
 		</div>
@@ -370,7 +383,8 @@
 		</div>
 	{/if}
 	{#if folder}<p class="hint" data-testid="folder-reason">{FOLDER_REASON}</p>{/if}
-	{#if svc && !live}<p id="no-live" class="hint">{svc.static ? 'Redeploy needs' : 'Redeploy and Restart need'} a live version. {noLive}</p>{/if}
+	{#if moved}<p class="banner" data-testid="moved"><StatusIcon name="info" /> This app was moved to another server. It does not run here, so it cannot be deployed or restarted here. Its data is still kept on this server.</p>{/if}
+	{#if svc && !live && !moved}<p id="no-live" class="hint">{svc.static ? 'Redeploy needs' : 'Redeploy and Restart need'} a live version. {noLive}</p>{/if}
 
 	<Alerts error={ctx.error} links={ctx.links} status={ctx.status} bind:this={alerts} />
 
@@ -386,6 +400,7 @@
 			<p class="note" data-testid="status-unknown"><span aria-hidden="true">◌</span> Status unknown: could not load this service again. What is shown below may be out of date. Use Refresh to try again.</p>
 		{/if}
 		{#if !ctx.loadError}
+		{#if svc.restore_held}<RestoreHold bind:this={restoreHold} refs={[svc.service]} done={heldDone} failed={(e) => ctx.fail(e)} />{/if}
 		{#if svc.database_open}
 			<div class="banner" data-testid="database-open"><p><StatusIcon name="error" /> <strong>Urgent:</strong> {DATABASE_OPEN}</p></div>
 		{:else if svc.database_unchecked}
