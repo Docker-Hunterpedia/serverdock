@@ -111,7 +111,7 @@ Plan 0007 and [ADR 0021](decisions/0021-builds.md). A **build job** (`jobs` kind
    | 150 MB of programs, zstd | 0.4 s | 11 MiB |
 
    It runs while `buildctl` writes, so this time counts against the build's time limit. The memory is what the test process grew by; the server holds nothing else for the check.
-5. The image is tagged `serverdock.invalid/s<service>:b<build>` (a name that can never be pulled) and a deploy is queued with `image_id` pinned; the deploy's pull stage finds it present. GitHub builds send commit statuses: pending at queue and build, success or failure when the deploy ends.
+5. The image is tagged `serverdock.invalid/s<service>:b<build>` (a name that can never be pulled; it carries no install id, so two ServerDocks must not share one Docker) and a deploy is queued with `image_id` pinned; the deploy's pull stage finds it present. GitHub builds send commit statuses: pending at queue and build, success or failure when the deploy ends.
 
 ## Deploy flow for image sources (as built, M3a)
 

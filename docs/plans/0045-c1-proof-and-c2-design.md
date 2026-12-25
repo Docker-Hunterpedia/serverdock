@@ -42,7 +42,7 @@ The transfer: 29 s from the start of the build to the answer, 13 s of them sendi
 
 ### On the wire
 
-`image_in`, request `{"ref":"serverdock.invalid/s<n>:b<n>"}`, then frames as `volume_in` has them (4-byte length, at most 64 KiB; zero ends; `abortFrame` gives up). The bytes are the docker archive. The result is `{"id":"sha256:…"}`. A refusal may come at any time; the panel then stops sending.
+`image_in`, request `{"ref":"serverdock.invalid/s<n>:b<n>"}`, then frames as `volume_in` has them (4-byte length, at most 64 KiB; zero ends; `abortFrame` gives up). The bytes are the docker archive. A built name carries no install id, so two ServerDocks on one Docker would take each other's names; that setup is not supported. The result is `{"id":"sha256:…"}`. A refusal may come at any time; the panel then stops sending.
 
 `build_run` (C3, only what C2 depends on): one data stream. Log lines and the archive must both cross it while the build runs and after, so each frame's first byte says which it is. `aliveFrame` every 15 s, `abortFrame` and a result line with a code on failure, the zero frame and `{}` on success. No wait of its own at the end (D5).
 

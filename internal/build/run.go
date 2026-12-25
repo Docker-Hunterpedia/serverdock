@@ -175,11 +175,15 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	go func() {
 		if req.Sink != nil {
 			// A sink that waits for more is woken by the end of the load's context.
-			unhook := context.AfterFunc(lctx, func() { rawR.CloseWithError(context.Cause(lctx)) })
+			unhook := context.AfterFunc(lctx, func() {
+				rawR.CloseWithError(context.Cause(lctx))
+				cancel(context.Cause(lctx)) // the build's own clock has stopped
+			})
 			defer unhook()
 			id, err := req.Sink(lctx, rawR)
 			if err != nil {
 				rawR.CloseWithError(err)
+				cancel(err) // a build that writes nothing more does not see the closed pipe
 			} else {
 				_, _ = io.Copy(io.Discard, rawR)
 			}

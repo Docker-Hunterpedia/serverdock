@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hash"
 	"io"
 	"strings"
@@ -141,7 +142,7 @@ func relay(ctx context.Context, dst io.Writer, src io.Reader, o relayOptions) (d
 	if o.MaxUnpacked == nil {
 		return digests{}, errors.New("build: a relay needs a limit on the unpacked bytes")
 	}
-	got := carried{o: o, left: -1, unpacked: map[string]string{}, sizes: map[string]int64{}, docs: map[string][]byte{}}
+	got := carried{o: o, left: -1, unpacked: map[string]string{}, sizes: map[string]int64{}, docs: map[string][]byte{}, cost: map[string]int64{}}
 	var meta []metaFile
 	var none digests
 	for {
@@ -228,6 +229,8 @@ type carried struct {
 	sizes    map[string]int64  // a blob's digest: its length
 	docs     map[string][]byte // the JSON blobs
 	docBytes int
+	cost     map[string]int64 // a blob's digest: what unpacking it took of the limit
+	room     int64            // the limit as it was first asked
 }
 
 // blob copies one blob to w and records it.
@@ -236,6 +239,8 @@ func (c *carried) blob(ctx context.Context, w *tar.Writer, r io.Reader, digest s
 	if err := c.take(size); err != nil {
 		return err
 	}
+	before := c.left
+	defer func() { c.cost[digest] = before - c.left }()
 	sum := sha256.New()
 	in := bufio.NewReaderSize(io.TeeReader(r, io.MultiWriter(w, sum)), copyBuffer)
 	first, _ := in.Peek(4) // a short blob gives fewer; a read error comes again below
@@ -301,9 +306,10 @@ func (c *carried) blob(ctx context.Context, w *tar.Writer, r io.Reader, digest s
 func (c *carried) take(n int64) error {
 	if c.left < 0 {
 		c.left = max(c.o.MaxUnpacked(), 0)
+		c.room = c.left
 	}
 	if n > c.left {
-		return errTooLarge
+		return fmt.Errorf("%w: %.1f GB were free for it above the margin a load keeps", errTooLarge, float64(c.room)/(1<<30))
 	}
 	c.left -= n
 	return nil
@@ -509,7 +515,15 @@ func (c *carried) check(meta []metaFile) (checked, error) {
 	if list[0].Config != blobPath(man.Config.Digest) || len(list[0].Layers) != len(man.Layers) || len(image.RootFS.DiffIDs) != len(man.Layers) {
 		return none, errManifest
 	}
+	named := map[string]bool{}
 	for i, l := range man.Layers {
+		// Docker unpacks a layer each time it is named.
+		if named[l.Digest] {
+			if err := c.take(c.cost[strings.TrimPrefix(l.Digest, "sha256:")]); err != nil {
+				return none, err
+			}
+		}
+		named[l.Digest] = true
 		if !layerType(l.MediaType) {
 			return none, errManifest
 		}
