@@ -146,6 +146,7 @@ type MovePlanOut struct {
 	Project string `json:"project" doc:"the project the app will be in"`
 	// CanKeepName: the form offers the tick.
 	CanKeepName bool             `json:"can_keep_name" doc:"this takes the last app of the project with it, so keep_name is possible"`
+	Goes        []string         `json:"goes,omitempty" doc:"for a copy: the names of the secrets and what else holds some that go to the other server"`
 	CanCopy     bool             `json:"can_copy" doc:"whether this ServerDock can copy an app (moves.copy), in either mode"`
 	Ready       bool             `json:"ready" doc:"nothing blocks it"`
 	Blocks      []string         `json:"blocks"`
@@ -415,7 +416,11 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		if s.volumes > 0 {
 			out.Ticks = append(out.Ticks, MoveTick{tickLive, "Its volumes are copied while it runs: files that change while they are copied may not fit together."})
 		}
-		out.Ticks = append(out.Ticks, MoveTick{tickTwice, fmt.Sprintf("The copy runs beside %s with the same variables and data. From its first start, its processes and workers can work the same queues and send the same mail and webhooks a second time.", in.Service)})
+		with := "with the same variables and data"
+		if s.secrets == CloneSecretNames {
+			with = "with its settings and volumes, without its secret variables and files (what the volumes hold goes along, secrets included)"
+		}
+		out.Ticks = append(out.Ticks, MoveTick{tickTwice, fmt.Sprintf("The copy runs beside %s %s. From its first start, its processes and workers can work the same queues and send the same mail and webhooks a second time.", in.Service, with)})
 		if err := copyStays(ctx, q, &out, s.app); err != nil {
 			return out, s, err
 		}
@@ -455,6 +460,72 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	}
 	out.Ready = len(out.Blocks) == 0
 	return out, s, nil
+}
+
+// copyContents names, never with a value, the secrets of the app that go to the other server
+// and those that stay. It reads as the copy will, and writes nothing.
+func (d *svcDeps) copyContents(ctx context.Context, out *MovePlanOut, s moveSubject) error {
+	tx, err := d.DB.R.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	sources, swaps, err := d.cloneSources(ctx, tx, s.projectID, s.project)
+	if err != nil {
+		var ue *actions.UserError
+		if !errors.As(err, &ue) {
+			return err
+		}
+		out.Blocks = append(out.Blocks, ue.Msg)
+		return nil
+	}
+	i := slices.IndexFunc(sources, func(c cloneSource) bool { return c.id == s.app })
+	if i < 0 {
+		return nil
+	}
+	note := func(format string, a ...any) {
+		// A copy gets no new database, so there is no new password to set.
+		out.Stays = append(out.Stays, strings.Replace(fmt.Sprintf(format, a...), " with the new one", "", 1))
+	}
+	if s.secrets != CloneSecretNames {
+		swaps = nil
+	} else if err := dropPasswords(ctx, tx, s.app, swaps, note, false); err != nil {
+		return err
+	}
+	in := CloneIn{Secrets: s.secrets}
+	vars, err := cloneVars(in, sources[i], swaps, note)
+	if err != nil {
+		return err
+	}
+	files, err := cloneFiles(in, sources[i], swaps, note)
+	if err != nil {
+		return err
+	}
+	for _, v := range vars {
+		if v.Secret {
+			out.Goes = append(out.Goes, "the secret variable "+v.Name)
+		}
+	}
+	for _, f := range files {
+		if f.Secret {
+			out.Goes = append(out.Goes, "the secret file "+f.Path)
+		}
+	}
+	var logins, git bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM site_logins WHERE service_id = ?1),
+		EXISTS (SELECT 1 FROM git_sources WHERE service_id = ?1 AND (credential_id IS NOT NULL OR github_installation IS NOT NULL))`, s.app).Scan(&logins, &git); err != nil {
+		return err
+	}
+	if len(out.Volumes) > 0 {
+		out.Goes = append(out.Goes, "the volumes, in full, with whatever secrets they hold")
+	}
+	if logins {
+		out.Goes = append(out.Goes, "the site logins, with their password hashes")
+	}
+	if git {
+		out.Goes = append(out.Goes, "the same saved Git access")
+	}
+	return nil
 }
 
 // copyStays names what the original keeps and the copy does not get.
@@ -565,9 +636,12 @@ func (d *svcDeps) moveTarget(ctx context.Context, q moveQuerier, in MoveIn, out 
 	var earlier sql.NullString
 	// Apps that went the same way share a project, so that they find each other: moved ones
 	// with moved ones, copies with copies.
+	// Only while the app that went there is still an app of this project: the text of a ref
+	// also matches a later project of the same name.
 	err := q.QueryRowContext(ctx, `SELECT p.name FROM app_moves m JOIN services t ON t.id = m.to_service_id JOIN projects p ON p.id = t.project_id
+		JOIN services o ON o.id = m.from_service_id AND o.project_id = ?4
 		WHERE m.mode = ?3 AND m.state = CASE ?3 WHEN 'copy' THEN 'done' ELSE 'switched' END
-			AND substr(m.from_ref, 1, instr(m.from_ref, '/') - 1) = ?1 AND ifnull(m.to_server, '') = ?2 COLLATE NOCASE ORDER BY m.id DESC LIMIT 1`, s.project, s.to, s.mode).Scan(&earlier)
+			AND substr(m.from_ref, 1, instr(m.from_ref, '/') - 1) = ?1 AND ifnull(m.to_server, '') = ?2 COLLATE NOCASE ORDER BY m.id DESC LIMIT 1`, s.project, s.to, s.mode, s.projectID).Scan(&earlier)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -731,6 +805,11 @@ func (d *svcDeps) planMove(ctx context.Context, _ actions.Call, in MoveIn) (Move
 	out, s, err := d.judgeMove(ctx, d.DB.R, in, 0)
 	if err != nil {
 		return out, err
+	}
+	if s.mode == modeCopy {
+		if err := d.copyContents(ctx, &out, s); err != nil {
+			return out, err
+		}
 	}
 	d.judgeServers(ctx, &out, s)
 	return out, nil

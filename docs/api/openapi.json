@@ -18487,7 +18487,7 @@
             "type": "string"
           },
           "reason_code": {
-            "description": "restored: a restore of ServerDock ended the move",
+            "description": "restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone",
             "type": "string"
           },
           "state": {
@@ -18791,6 +18791,13 @@
           "from": {
             "description": "the server it runs on",
             "type": "string"
+          },
+          "goes": {
+            "description": "for a copy: the names of the secrets and what else holds some that go to the other server",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "image": {
             "description": "how the new server gets the image",

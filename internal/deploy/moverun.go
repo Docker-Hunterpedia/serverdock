@@ -15,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 // Plan 0046 A: moves.move makes the new app and queues its first deploy; that deploy's
@@ -120,6 +121,18 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 		if project, err = res.LastInsertId(); err != nil {
 			return err
 		}
+	}
+	// A move ends with one app less, so it may stand one over the limit while it runs; a
+	// copy adds one for good.
+	var apps int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM services`).Scan(&apps); err != nil {
+		return err
+	}
+	if s.mode == modeMove {
+		apps--
+	}
+	if err := policy.CheckServiceCount(apps); err != nil {
+		return actions.Conflict("%v", err)
 	}
 	id, err := d.copyApp(ctx, tx, c, s, project, now)
 	if err != nil {
@@ -350,7 +363,7 @@ func (d *svcDeps) settleCancelled(ctx context.Context, job int64) {
 // copyApp makes the new app: the settings, variables, files, volumes (empty), redirects,
 // logins, protection and scheduled jobs (off until the switch) of the old one.
 func (d *svcDeps) copyApp(ctx context.Context, tx *sql.Tx, c actions.Call, s moveSubject, project int64, now string) (int64, error) {
-	sources, _, err := d.cloneSources(ctx, tx, s.projectID, s.project)
+	sources, swaps, err := d.cloneSources(ctx, tx, s.projectID, s.project)
 	if err != nil {
 		return 0, err
 	}
@@ -358,8 +371,12 @@ func (d *svcDeps) copyApp(ctx context.Context, tx *sql.Tx, c actions.Call, s mov
 		if src.id != s.app {
 			continue
 		}
-		// No password is swapped: this is the same app, not a copy beside it.
-		if err := d.cloneService(ctx, tx, c, CloneIn{Secrets: s.secrets}, project, src, nil, now, func(string, ...any) {}); err != nil {
+		// No password is swapped: this is the same app, not a copy beside it. With names only,
+		// the swaps say what holds a managed database's password, which is left out as well.
+		if s.secrets != CloneSecretNames {
+			swaps = nil
+		}
+		if err := d.cloneService(ctx, tx, c, CloneIn{Secrets: s.secrets}, project, src, swaps, now, func(string, ...any) {}); err != nil {
 			return 0, err
 		}
 		var id int64

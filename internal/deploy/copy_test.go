@@ -319,3 +319,125 @@ func TestCopyIsNotJudgedAsAMove(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// With names only, what holds a managed database's password stays too, marked secret or not,
+// and the plan names what goes and what does not, never with a value.
+func TestCopyNamesOnlyKeepsDatabasePasswords(t *testing.T) {
+	ctx := context.Background()
+	m := newMoveRig(t)
+	m.runner.cfg.Hooks.Copies = true
+	const pw = "s3cretPassw0rdOfTheDatabase"
+	mustExec(t, m.st, `INSERT INTO services(id, project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at)
+		SELECT 50, 1, 'db', image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at FROM services WHERE id = 1`)
+	mustExec(t, m.st, `INSERT INTO databases(service_id, engine, db_name, db_user, keep, created_at) VALUES (50, 'postgres', 'app', 'app', 7, 'x')`)
+	setEnv := func(service int64, vars ...envDocVar) {
+		c := &cfgRig{rrig: &rrig{t: t, st: m.st}, box: m.runner.cfg.Box}
+		if c.box == nil {
+			c.box = testBox(t, 1)
+		}
+		c.svc = service
+		c.pointAt(c.envVersion(1, vars...))
+	}
+	setEnv(50, envDocVar{Name: "POSTGRES_PASSWORD", Value: pw, Secret: true})
+	setEnv(m.old, envDocVar{Name: "DATABASE_URL", Value: "postgres://app:" + pw + "@db/app"}, envDocVar{Name: "KEY", Value: "k-value", Secret: true})
+	mustExec(t, m.st, `UPDATE services SET command_json = '["run","--db=`+pw+`"]' WHERE id = ?`, m.old)
+	if _, err := m.invoke(adminActor(), "services.files_set", map[string]any{"service": "p/web", "base_version": 0,
+		"files": []map[string]any{{"path": "/etc/app.conf", "content": "db=" + pw}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, secrets := range []string{"names", "copy"} {
+		res, err := m.reg.Invoke(ctx, adminActor(), "moves.plan", []byte(`{"service":"p/web","server":"web2","mode":"copy","secrets":"`+secrets+`"}`), actions.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := res.Out.(MovePlanOut)
+		said := strings.Join(p.Stays, "; ") + " | " + strings.Join(p.Goes, "; ")
+		if strings.Contains(said, pw) || strings.Contains(said, "k-value") {
+			t.Fatal(secrets, "a value is shown", said)
+		}
+		for _, want := range map[string][]string{
+			"names": {"variable DATABASE_URL is left out", "secret variable KEY is left out", "file /etc/app.conf is left out", "the command is left out", "the volumes, in full"},
+			"copy":  {"the secret variable KEY", "the volumes, in full"},
+		}[secrets] {
+			if !strings.Contains(said, want) {
+				t.Error(secrets, "not said:", want, "in", said)
+			}
+		}
+		tick := p.Ticks[slices.IndexFunc(p.Ticks, func(k MoveTick) bool { return k.Key == tickTwice })].Text
+		if strings.Contains(tick, "same variables") != (secrets == "copy") {
+			t.Error(secrets, tick)
+		}
+	}
+	in := theCopy
+	in.Secrets, in.Accept = "names", append([]string{tickSiblings}, theCopy.Accept...)
+	out, err := m.copyIt(adminActor(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newID int64
+	var command, files sql.NullString
+	if err := m.st.R.QueryRow(`SELECT to_service_id, (SELECT command_json FROM services WHERE id = to_service_id),
+		(SELECT file_version_id FROM services WHERE id = to_service_id) FROM app_moves WHERE id = ?`, out.Move).Scan(&newID, &command, &files); err != nil {
+		t.Fatal(err)
+	}
+	if command.Valid || files.Valid {
+		t.Error("the command or the file went along", command, files)
+	}
+	var env sql.NullInt64
+	if err := m.st.R.QueryRow(`SELECT env_version_id FROM services WHERE id = ?`, newID).Scan(&env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Valid {
+		tx, err := m.st.R.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		_, doc, err := openEnvVersion(ctx, tx, testBox(t, 1), newID, env.Int64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Vars) != 0 {
+			t.Error("variables went along:", len(doc.Vars))
+		}
+	}
+}
+
+// An earlier copy's project takes another only from the same project, and the limit of apps
+// holds for a copy, while a move may stand one over it.
+func TestCopyTargetAndLimit(t *testing.T) {
+	m := newMoveRig(t)
+	m.runner.cfg.Hooks.Copies = true
+	if _, err := m.copyIt(adminActor(), theCopy); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, m.st, `UPDATE app_moves SET state = 'done'`)
+	mustExec(t, m.st, `UPDATE jobs SET state = 'succeeded'`)
+	planned := func(service string) string {
+		res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.plan", []byte(`{"service":"`+service+`","server":"web2","mode":"copy"}`), actions.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Out.(MovePlanOut).Project
+	}
+	if got := planned("p/web"); got != "p-2" {
+		t.Fatal(got)
+	}
+	// Another project that has the name "p" by now.
+	mustExec(t, m.st, `UPDATE projects SET name = 'old' WHERE name = 'p'`)
+	mustExec(t, m.st, `INSERT INTO projects(id, name, created_at) VALUES (60, 'p', 'x')`)
+	mustExec(t, m.st, `INSERT INTO services(id, project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at)
+		SELECT 61, 60, 'api', image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at FROM services WHERE id = 1`)
+	if got := planned("p/api"); got == "p-2" {
+		t.Fatal("offered the other project's copy")
+	}
+	mustExec(t, m.st, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100 - (SELECT count(*) FROM services))
+		INSERT INTO services(project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at)
+		SELECT 60, 'x' || i, image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at FROM n, services WHERE services.id = 61`)
+	if _, err := m.copyIt(adminActor(), CopyIn{Service: "old/web", Server: "web2", Project: "q", Accept: theCopy.Accept}); err == nil || !strings.Contains(err.Error(), "100") {
+		t.Fatal("copied past the limit", err)
+	}
+	if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"old/web","server":"web2","project":"q"}`), actions.Options{Confirm: "old/web"}); err != nil {
+		t.Fatal("a move stands one over the limit", err)
+	}
+}

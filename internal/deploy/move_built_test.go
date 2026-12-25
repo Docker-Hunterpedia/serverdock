@@ -439,3 +439,37 @@ func TestBuiltMoveIsNotRefusedWhenItRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// demotes refreshes as the other does, until from calls on: then the person is a member.
+type demotes struct {
+	*fakeRefresh
+	on *bool
+}
+
+func (d demotes) RefreshJobActor(ctx context.Context, a actions.Actor, enq time.Time) (actions.Actor, error) {
+	a, err := d.fakeRefresh.RefreshJobActor(ctx, a, enq)
+	if err != nil || !*d.on {
+		return a, err
+	}
+	return actions.UserSessionActor(a.ID(), a.SessionID(), actions.RoleMember, a.Scope(), a.MFAFreshUntil()), nil
+}
+
+// Someone who is not an administrator any more when the build ends queues no deploy, and the
+// build says why.
+func TestMoveBuildStopsForADemotedPerson(t *testing.T) {
+	m := newBuiltRig(t)
+	out, _ := m.move(t)
+	on := false
+	m.e.Refresh = demotes{m.e.Refresh.(*fakeRefresh), &on}
+	m.fb.during = func() { on = true }
+	mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+	_ = m.runJob(out.Job)
+	var data int
+	var reason string
+	if err := m.st.R.QueryRow(`SELECT (SELECT count(*) FROM jobs WHERE kind = ?), ifnull(reason, '') FROM builds WHERE job_id = ?`, jobs.KindDataDeploy, out.Job).Scan(&data, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if data != 0 || !strings.Contains(reason, "not an administrator") {
+		t.Fatal(data, reason)
+	}
+}
