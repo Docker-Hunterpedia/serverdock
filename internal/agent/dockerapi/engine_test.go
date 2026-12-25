@@ -1260,3 +1260,23 @@ func TestImageInspectSaysWhenVolumesAreAltered(t *testing.T) {
 		}
 	}
 }
+
+// An image whose entrypoint a command must replace: Railpack's shell, told by its own
+// variable beside it.
+func TestImageInspectTellsARailpackImage(t *testing.T) {
+	for name, c := range map[string]struct {
+		config string
+		want   bool
+	}{
+		"Railpack's":           {`"Entrypoint":["/bin/bash","-c"],"Env":["PATH=/bin","RAILPACK_PACKAGES=node"]`, true},
+		"without the variable": {`"Entrypoint":["/bin/bash","-c"],"Env":["PATH=/bin"]`, false},
+		"another entrypoint":   {`"Entrypoint":["/entry.sh"],"Env":["RAILPACK_PACKAGES=node"]`, false},
+		"neither of the two":   {`"Env":[]`, false},
+	} {
+		e, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{`+c.config+`}}`))
+		info, err := e.ImageInspect(context.Background(), "x:1")
+		if err != nil || info.Railpack != c.want {
+			t.Errorf("%s: %v %v", name, info.Railpack, err)
+		}
+	}
+}

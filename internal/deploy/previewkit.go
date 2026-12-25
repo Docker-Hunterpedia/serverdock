@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/appconfig"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 // PreviewKit is what previews (plan 0045) use of the services' code: every method works in

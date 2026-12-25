@@ -141,3 +141,29 @@ func TestRailpackSaysWhenPORTIsNotTheAppsPort(t *testing.T) {
 		t.Errorf("the log: %q", said)
 	}
 }
+
+// A secret PORT is never repeated, and the port serverdock.toml gives is the deploy's.
+func TestThePORTNoteKeepsASecretAndReadsTheFilesPort(t *testing.T) {
+	g := newBuildRig(t)
+	git := m{"repo_url": "https://github.com/acme/app.git", "branch": "main", "method": "railpack"}
+	g.createGit("shy", m{"env": []m{{"name": "PORT", "value": "00000080", "secret": true}}, "git": git})
+	if out := must[ServiceChangeOut](g.svcRig, "services.update", m{"service": "p/shy", "container_port": 3000}); strings.Contains(out.Notice, "PORT is") {
+		t.Errorf("a secret PORT is said: %q", out.Notice)
+	}
+	g.createGit("web", m{"env": []m{{"name": "PORT", "value": "80"}}, "git": git})
+	g.fb.file = []byte("version = 1\n[app]\nport = 4000\n")
+	var said string
+	g.fb.during = func() {
+		g.e.live.Range(func(_, log any) bool { said, _ = log.(*build.LogBuffer).Text(); return true })
+	}
+	q, err := callAs[BuildStartOut](g.svcRig, adminTok, "builds.start", m{"service": "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.runJob(q.Job); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(said, "PORT is 80, but the app's port is 4000") {
+		t.Errorf("the log: %q", said)
+	}
+}

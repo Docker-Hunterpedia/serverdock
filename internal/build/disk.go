@@ -74,8 +74,14 @@ func (b *Builder) watchDisk(ctx context.Context, cancel context.CancelCauseFunc,
 		refused, stopped = "so the preview was not built", "the preview's build was stopped: "
 	}
 	unread := &Failure{Code: CodeBuild, Msg: "the free space of Docker's disk cannot be read, " + refused}
+	// A preview's full cache is dropped by itself; an app's is kept, and the build before may
+	// have filled the disk with it, so the way out is named.
+	way := ". Clear build cache frees what earlier builds kept"
+	if preview {
+		way = ""
+	}
 	full := func(why string) *Failure {
-		return &Failure{Code: CodeBuild, Msg: stopped + why}
+		return &Failure{Code: CodeBuild, Msg: stopped + why + way}
 	}
 	var dirs []string
 	store, err := b.cfg.Docker.ImageStore(ctx)

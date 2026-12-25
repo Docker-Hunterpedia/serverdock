@@ -218,7 +218,7 @@ func TestRailpackPinsWhatTheFrontendNamesByTag(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, at := runsOf(f)
-	written := slices.IndexFunc(f.execs, func(a []string) bool { return a[len(a)-1] == railpackPolicy })
+	written := slices.IndexFunc(f.execs, func(a []string) bool { return a[len(a)-1] == railpackPolicy && strings.Contains(a[2], "> "+policyFile) })
 	if written < 0 || written > at["build"] {
 		t.Errorf("the policy was written at %d, the build runs at %d", written, at["build"])
 	}
@@ -240,7 +240,8 @@ func TestRailpackIsNotStartedOnAFullDisk(t *testing.T) {
 			}
 			continue
 		}
-		if got := failureOf(t, err); !strings.HasPrefix(got.Msg, "the build was stopped: ") || strings.Contains(got.Msg, "preview") {
+		if got := failureOf(t, err); !strings.HasPrefix(got.Msg, "the build was stopped: ") || strings.Contains(got.Msg, "preview") ||
+			!strings.HasSuffix(got.Msg, "Clear build cache frees what earlier builds kept") {
 			t.Error(got.Msg)
 		}
 	}

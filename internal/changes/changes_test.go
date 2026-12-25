@@ -575,6 +575,16 @@ func TestThePlanSaysThatTheAppUsesAFolderOfTheServer(t *testing.T) {
 	}
 }
 
+// The one who approves a build sees that Railpack builds it, and no Dockerfile is named.
+func TestAnApproverSeesThatRailpackBuilds(t *testing.T) {
+	r := newRig(t)
+	r.exec(`INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, auto_deploy, method, created_at, updated_at) VALUES (1, 'git', 'https://github.com/a/b', 'main', 'Dockerfile', '', 1, 'railpack', 'x', 'x')`)
+	got := fmt.Sprint(*r.shown(r.ask("builds.start", m{"service": "shop/web"})).Plan)
+	if !strings.Contains(got, "Build with") || !strings.Contains(got, "Railpack") || strings.Contains(got, "{Dockerfile ") {
+		t.Error(got)
+	}
+}
+
 // The switch of serverdock.toml and a static site's folder decide what runs: a request
 // approved before they changed is another request (plan 0044, systems S2).
 func TestTheConfigFileSwitchMakesARequestStale(t *testing.T) {
