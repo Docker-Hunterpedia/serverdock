@@ -6,7 +6,9 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
 )
 
@@ -87,10 +89,18 @@ func (p *pulledSet) add(id string) error {
 // the versions kept of the services of one server.
 const maxBuilt = 512
 
-// builtImage is one name image_in gave here, and the id once the load was done.
+// builtImage is one name image_in gave here, when, and the id once the load was done.
 type builtImage struct {
-	Ref string `json:"ref"`
-	ID  string `json:"id,omitempty"`
+	Ref   string `json:"ref"`
+	ID    string `json:"id,omitempty"`
+	Added int64  `json:"added,omitempty"` // Unix seconds
+}
+
+// unsure reports a name Docker may still be about to give: its load did not end well, and
+// Docker's older image store goes on with a load it has in full. Such a name stays on the
+// list although Docker does not have it.
+func (e builtImage) unsure() bool {
+	return e.ID == "" && time.Since(time.Unix(e.Added, 0)) < build.LoadMaxTime
 }
 
 // builtSet is the images this agent loaded itself, kept apart from the pulled ids so that
@@ -146,7 +156,7 @@ func (b *builtSet) all() []builtImage {
 }
 
 // add saves ref's name before its image is loaded. When the set is full, the names gone
-// reports are dropped first; with none, the load is refused. A failed save is returned and
+// reports (and that are not unsure) are dropped first; with none, the load is refused. A failed save is returned and
 // the name is not kept.
 func (b *builtSet) add(ref string, gone func(ref string) bool) error {
 	if b.hasRef(ref) {
@@ -154,7 +164,7 @@ func (b *builtSet) add(ref string, gone func(ref string) bool) error {
 	}
 	if list := b.all(); len(list) >= maxBuilt {
 		for _, e := range list {
-			if gone(e.Ref) {
+			if !e.unsure() && gone(e.Ref) {
 				if err := b.drop(e.Ref); err != nil {
 					return err
 				}
@@ -167,7 +177,7 @@ func (b *builtSet) add(ref string, gone func(ref string) bool) error {
 		return errBuiltFull
 	}
 	old := b.list
-	b.list = append(slices.Clone(old), builtImage{Ref: ref})
+	b.list = append(slices.Clone(old), builtImage{Ref: ref, Added: time.Now().Unix()})
 	if err := b.save(); err != nil {
 		b.list = old
 		return err

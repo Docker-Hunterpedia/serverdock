@@ -166,6 +166,9 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	go func() {
 		id, err := Load(lctx, b.cfg.Docker, rawR, LoadOptions{Ref: req.Tag, Arch: runtime.GOARCH, Unpack: unpackLayer, Free: b.cfg.Free,
 			Unwatched: unwatched(log), Interrupt: func(cause error) { rawR.CloseWithError(cause) }})
+		if NameMayAppear(err) {
+			log.Line("== note: Docker may still finish loading; if " + req.Tag + " appears, remove it with docker image rm")
+		}
 		if NameLeft(err) {
 			b.cfg.Log.Warn("the image of a failed load could not be removed", "image", req.Tag)
 			log.Line("== note: what the failed load left could not be removed; remove it with docker image rm " + req.Tag)
@@ -181,7 +184,10 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	log.Flush()
 	if err != nil || code != 0 {
 		rawW.CloseWithError(errors.New("build failed"))
+		// A Docker that does not answer the broken load is given up after a moment.
+		grace := time.AfterFunc(failedLoadGrace, lcancel)
 		lr := <-loaded
+		grace.Stop()
 		// What the load itself refused is the reason, not buildctl's broken pipe.
 		if f := loadFailure(lr.err, log); f != nil && !errors.Is(lr.err, ErrLoadDocker) {
 			return Result{}, f
@@ -230,6 +236,9 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	}
 	return Result{Tag: req.Tag, ImageID: lr.id, Commit: commit}, nil
 }
+
+// failedLoadGrace is how long Docker has to answer the load of a build that failed.
+const failedLoadGrace = 10 * time.Second
 
 // loadFailure words what Load refused or stopped; nil when err is only the broken stream
 // of a build that failed.

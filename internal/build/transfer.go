@@ -258,7 +258,8 @@ func (g *guard) end() {
 
 // Load checks the archive from src and loads it into Docker under o.Ref, and returns the
 // image's id as Docker reports it. After a failure the name is removed again, by name and
-// unforced, if it was not there before. ctx ends the load; so does every limit.
+// unforced, if it was not there before. ctx ends the load; so does every limit (but see
+// NameMayAppear).
 func Load(ctx context.Context, d LoadDocker, src io.Reader, o LoadOptions) (id string, err error) {
 	if o.Free == nil {
 		o.Free = diskFree
@@ -319,6 +320,9 @@ func Load(ctx context.Context, d LoadDocker, src io.Reader, o LoadOptions) (id s
 	lr := <-loaded
 
 	switch cause := context.Cause(lctx); {
+	case cause != nil && rerr == nil:
+		// Docker had the whole archive: its older image store loads it all the same.
+		return "", &lateError{cause}
 	case cause != nil:
 		return "", cause
 	case rerr != nil && g.err != nil: // what the source said is the reason
@@ -351,6 +355,19 @@ type leftError struct{ err error }
 
 func (e *leftError) Error() string { return e.err.Error() }
 func (e *leftError) Unwrap() error { return e.err }
+
+// lateError is a load ended after Docker had the whole archive.
+type lateError struct{ err error }
+
+func (e *lateError) Error() string { return e.err.Error() }
+func (e *lateError) Unwrap() error { return e.err }
+
+// NameMayAppear reports that a failed Load can still leave an image under its name, after
+// Load has returned: Docker's older image store does not stop a load that it has in full.
+func NameMayAppear(err error) bool {
+	var l *lateError
+	return errors.As(err, &l)
+}
 
 // NameLeft reports that a failed Load could not remove what it left under its name.
 func NameLeft(err error) bool {

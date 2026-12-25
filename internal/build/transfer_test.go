@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -177,13 +178,13 @@ func TestLoadStopsWhenTheDiskRunsLow(t *testing.T) {
 	pr, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()
 	go func() { _, _ = io.WriteString(pw, loadArchive()[:600]) }()
-	var asked int
+	var asked atomic.Int32
 	f := &loadFake{}
 	_, err := load(f, pr, func(o *LoadOptions) {
 		o.diskAt = 10 * time.Millisecond
 		o.Interrupt = func(cause error) { pr.CloseWithError(cause) }
 		o.Free = func(string) (uint64, uint64, error) {
-			if asked++; asked > 3 {
+			if asked.Add(1) > 3 {
 				return 1 << 29, 0, nil
 			}
 			return 100 << 30, 0, nil
@@ -191,6 +192,16 @@ func TestLoadStopsWhenTheDiskRunsLow(t *testing.T) {
 	})
 	if !errors.Is(err, ErrLoadDiskFull) || f.loaded || !slices.Equal(f.untagged, []string{loadTag}) {
 		t.Fatalf("%v, untagged %q", err, f.untagged)
+	}
+}
+
+// A load ended after Docker had the whole archive says that the name may still appear;
+// one ended before cannot leave it.
+func TestLoadSaysWhenTheNameMayStillAppear(t *testing.T) {
+	_, late := load(&loadFake{after: time.Hour}, strings.NewReader(loadArchive()), func(o *LoadOptions) { o.maxTime = 200 * time.Millisecond })
+	_, early := load(&loadFake{}, strings.NewReader(loadArchive()), func(o *LoadOptions) { o.maxBytes = 1000 })
+	if !errors.Is(late, ErrLoadTooLong) || !NameMayAppear(late) || NameMayAppear(early) {
+		t.Fatalf("late %v %v, early %v %v", late, NameMayAppear(late), early, NameMayAppear(early))
 	}
 }
 

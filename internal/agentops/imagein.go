@@ -92,7 +92,7 @@ func (h *handlers) imageIn(ctx context.Context, raw json.RawMessage, out *agent.
 		}
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		if h.gone(cctx, a.Ref) {
+		if !build.NameMayAppear(err) && h.gone(cctx, a.Ref) {
 			if derr := h.built.drop(a.Ref); derr != nil {
 				h.Log.Warn("the list of built images could not be saved", "err", agent.CleanText(derr.Error(), 128))
 			}
@@ -183,6 +183,8 @@ func (h *handlers) builtImagesRemove(ctx context.Context, raw json.RawMessage, _
 		}
 		info, err := h.Docker.ImageInspect(ctx, e.Ref)
 		switch {
+		case errors.Is(err, dockerapi.ErrNotFound) && e.unsure():
+			continue
 		case errors.Is(err, dockerapi.ErrNotFound):
 		case err != nil:
 			failed = err
@@ -235,8 +237,10 @@ func (c *Client) ImageIn(ctx context.Context, ref string, produce func(w io.Writ
 		return fw.Close()
 	})
 	var oe *agent.OpError
-	if perr != nil && !(sw.err != nil && errors.Is(perr, sw.err) && errors.As(err, &oe)) {
-		return "", perr // the data's own failure; a write the agent's refusal ended is not one
+	// A write that the agent's refusal ended is not the data's own failure.
+	refused := sw.err != nil && errors.Is(perr, sw.err) && errors.As(err, &oe)
+	if perr != nil && !refused {
+		return "", perr
 	}
 	if err != nil {
 		return "", err

@@ -92,6 +92,7 @@ One function in `internal/build` does the load, for `image_in` and for a build l
 - 60 s **of waiting for bytes**, until the data's end (D3): the timer runs only while a read is pending, so a slow disk, where Docker stops reading and so does ServerDock, is not blamed on the link; the 60 minutes cover the rest. The protocol's `InputIdle` is 6 minutes, so this is a timer of its own, and `aliveFrame` does not reset it.
 - **The disk (11, M3)** is watched from the first byte until Docker has answered: the load is cancelled when less than 5 % or 1 GB, whichever is more, is free on Docker's data root or on containerd's directory. containerd's directory: Docker says whether it uses the containerd store and where containerd's socket is. A containerd that Docker runs itself (socket under `/run/docker` or `/var/run/docker`) keeps its data under the data root. Otherwise it is the `root` of `/etc/containerd/config.toml`, or `/var/lib/containerd`. A root set only by a flag or an imported file is not seen.
 - **When the figures cannot be read, the load is refused.** The one exception is the panel's own server when ServerDock runs in a container, which cannot see the host's directories: the load goes on and the build log says the disk was not watched.
+- **On Docker's older image store the watch and the limits cannot stop an unpacking that has begun** (25.0.5; the containerd store does stop). What keeps the disk then is the unpacked limit, which only the panel can apply: its relay to another server (C3) takes it from that server's free space, not from its own.
 - The unpacked limit of the panel (R1): what is free on those disks less that margin, at the first byte.
 - The load's context is the op's: any end above cancels the request to Docker.
 - The after-load checks above apply on the panel's own server too.
@@ -105,6 +106,7 @@ One function in `internal/build` does the load, for `image_in` and for a build l
 | A check fails | pipe closed with the error before any metadata; `image_load`, with the reason |
 | Too slow, too big, too long, disk low | `stalled`, `invalid`, `timeout`, `disk_full` |
 | Agent killed during the load | the name is in the list; the next clean-up removes it if it exists (crash point 11) |
+| Cancelled, timed out or out of disk **after the last byte, on Docker's older image store** | **Docker goes on and gives the name later** (seen on 25.0.5: the whole image a minute after the cancel). The agent keeps the name on the list; a name without an id is dropped only when Docker does not have it an hour later. On the panel's own server the build log says so |
 | Panel killed before the target has everything | both streams end; as a cut |
 | Panel killed after the target's OK, before the id is stored | the build is failed and the image stays on the target until a clean-up: the daily job's at the latest (crash point 11, with a test) |
 

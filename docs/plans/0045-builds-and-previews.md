@@ -459,7 +459,7 @@ An enrolled server becomes a builder **on its own console**: `serverdock-agent b
 | 8 | The panel records the id this agent reports, never the builder's |
 | 9 | A reserved label or a wrong processor in the archive's config refuses it before Docker sees a manifest. After the load the image is inspected: a reserved label, a wrong processor or an id that is not this archive's fails it; `ref` is removed by name, never by id and never forced, and stays in the list if that fails. Another name on the same image is no reason to fail. Startable only after these checks |
 | 10 | The agent enforces 10 GB, 60 minutes in all and 60 s without a byte until the last byte; the protocol's 2 h 10 min is only the outer bound |
-| 11 | The disk is watched until Docker answers, at the larger of 5 % and 1 GB, for Docker's data root **and** containerd's directory; a test shows that cancelling stops unpacking and frees space |
+| 11 | The disk is watched until Docker answers, at the larger of 5 % and 1 GB, for Docker's data root **and** containerd's directory; a test shows that cancelling stops unpacking and frees space (containerd store; the older store goes on, so the panel's unpacked limit, from the target's free space, is what protects its disk) |
 | 12 | The same limits and checks when the target is the panel's own server |
 | 13 | A cut link or a cancel never ends as a valid archive: no closing blocks after an error |
 | 14 | `built_images_remove` matches the parsed name exactly (`s1` is not `s12`), only names in the agent's list, never forced, never one a container uses; an image with a foreign name loses only our tag |

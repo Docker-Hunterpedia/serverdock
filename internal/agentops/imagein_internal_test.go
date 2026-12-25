@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 )
 
 // A panel that is not itself sends any name: nothing but the exact form gets as far as
@@ -24,6 +27,26 @@ func TestImageInRefusesEveryOtherName(t *testing.T) {
 		if !errors.As(err, &oe) || oe.Code != agent.CodeInvalid {
 			t.Errorf("%q: %v", ref, err)
 		}
+	}
+}
+
+// A name whose load did not end well stays on the list for an hour although Docker does not
+// have it: the older image store may still give it.
+func TestUnsureNames(t *testing.T) {
+	fresh := builtImage{Added: time.Now().Unix()}
+	old := builtImage{Added: time.Now().Add(-2 * build.LoadMaxTime).Unix()}
+	loaded := builtImage{ID: "sha256:x", Added: fresh.Added}
+	if !fresh.unsure() || old.unsure() || loaded.unsure() || (builtImage{}).unsure() {
+		t.Fatal("which names are unsure")
+	}
+	b := loadBuilt("")
+	for i := range maxBuilt {
+		if err := b.add(fmt.Sprintf("serverdock.invalid/s1:b%d", i+1), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.add("serverdock.invalid/s2:b1", func(string) bool { return true }); !errors.Is(err, errBuiltFull) {
+		t.Fatalf("unsure names made room: %v", err)
 	}
 }
 

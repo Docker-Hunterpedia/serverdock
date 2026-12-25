@@ -8,6 +8,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -27,7 +28,11 @@ func TestRealImageIn(t *testing.T) {
 	if out, err := exec.Command("docker", "info").CombinedOutput(); err != nil {
 		t.Skipf("docker is not available: %v: %s", err, out)
 	}
-	docker := dockerapi.New(dockerapi.DefaultSocket)
+	sock := os.Getenv("DOCKER_SOCK") // another daemon, such as one with the older image store
+	if sock == "" {
+		sock = dockerapi.DefaultSocket
+	}
+	docker := dockerapi.New(sock)
 	t.Cleanup(docker.Close)
 	deps := agentops.Deps{Docker: docker, Instance: vcInstance, CheckCreate: policy.CheckCreateAgent, Log: slog.New(slog.DiscardHandler),
 		Remote: true, PulledFile: filepath.Join(t.TempDir(), "pulled.json")}

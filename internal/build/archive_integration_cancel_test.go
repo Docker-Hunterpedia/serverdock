@@ -27,7 +27,8 @@ type zeros struct{}
 func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
 
 // The disk running low while Docker loads ends the load, and what Docker had written of it
-// is freed again.
+// is freed again. Only with the containerd image store: the older one goes on with a load it
+// has in full (seen on 25.0.5; NameMayAppear).
 func TestRealCancelledLoadStopsAndFreesSpace(t *testing.T) {
 	if out, err := exec.Command("docker", "info").CombinedOutput(); err != nil {
 		t.Skipf("docker is not available: %v: %s", err, out)
@@ -43,6 +44,9 @@ func TestRealCancelledLoadStopsAndFreesSpace(t *testing.T) {
 	s, err := c.ImageStore(ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !s.Containerd {
+		t.Skip("Docker's older image store does not stop a load it has in full")
 	}
 	// A layer of one 1.5 GB file of zeros: a few MB compressed.
 	const size = 1500 << 20
