@@ -23,19 +23,20 @@
 	{:else}not set{/if}
 {/snippet}
 
-{#snippet field(f: DiffField)}
+{#snippet field(f: DiffField, built: boolean)}
 	<li class={{ host: f.host }}>
-		<strong class="brk">{fieldWords(f)}</strong>: {changeWords(f.change)}
+		<strong class="brk">{fieldWords(f)}</strong>: {changeWords(f)}
 		{#if f.host}<span class="mark"><StatusIcon name="warn" /> New access to the server: production gets this.</span>{/if}
+		{#if f.depends_on_variable}
+			<span class="detail">It depends on a variable that is not there.{f.change === 'not_compared' ? ' What the file would be refused for here was not looked at.' : ''}</span>
+		{/if}
 		{#if f.field === 'env'}
 			{#if f.change === 'changed'}<span class="detail">The value differs (not shown).</span>{/if}
-			{#if f.depends_on_variable}<span class="detail">Not checked: it depends on a variable that is not there.</span>{/if}
 		{:else if f.depends_on_variable}
-			<span class="detail">Not checked: it depends on a variable that is not there.</span>
 			{#if f.old || f.old_hidden}<span class="detail">Before: {@render text(f.old, f.old_hidden, f.old_cut)}</span>{/if}
 			<span class="detail">As written in the file: {@render text(f.new, f.new_hidden, f.new_cut)}</span>
 		{:else if f.change === 'not_compared'}
-			<span class="detail">ServerDock cannot say whether it differs. Look at the file.</span>
+			<span class="detail">{built && f.field === 'image' ? 'The name given to what is built.' : 'ServerDock cannot say whether it differs. Look at the file.'}</span>
 			{#if f.old || f.old_hidden}<span class="detail">Before: {@render text(f.old, f.old_hidden, f.old_cut)}</span>{/if}
 			{#if f.new || f.new_hidden}<span class="detail">In the file: {@render text(f.new, f.new_hidden, f.new_cut)}</span>{/if}
 		{:else}
@@ -49,18 +50,19 @@
 {#snippet service(s: DiffService)}
 	{@const variables = s.fields.filter((f) => f.field === 'env')}
 	{@const others = s.fields.filter((f) => f.field !== 'env')}
+	{@const built = s.fields.some((f) => f.field === 'source')}
 	<li>
 		<p class="brk"><strong><bdi>{s.service}</bdi></strong>: {serviceWords(s)}</p>
 		{#if others.length || (variables.length && variables.length <= VARIABLES)}
 			<ul class="fields" role="list">
-				{#each others as f, i (i)}{@render field(f)}{/each}
-				{#if variables.length <= VARIABLES}{#each variables as f, i (i)}{@render field(f)}{/each}{/if}
+				{#each others as f, i (i)}{@render field(f, built)}{/each}
+				{#if variables.length <= VARIABLES}{#each variables as f, i (i)}{@render field(f, built)}{/each}{/if}
 			</ul>
 		{/if}
 		{#if variables.length > VARIABLES}
 			<details class="more">
 				<summary>{variables.length} variables differ or were not compared</summary>
-				<ul class="fields" role="list">{#each variables as f, i (i)}{@render field(f)}{/each}</ul>
+				<ul class="fields" role="list">{#each variables as f, i (i)}{@render field(f, built)}{/each}</ul>
 			</details>
 		{/if}
 		{#if s.env_cut}<p>Not every variable that differs is listed. Look at the file.</p>{/if}
@@ -80,6 +82,7 @@
 		{/if}
 	{/if}
 	{#if diff.truncated}<p><StatusIcon name="warn" /> There is more than is listed. Look at the file.</p>{/if}
+	<p data-testid="never-compared">{diff.never_compared}</p>
 	{#if diff.unchanged.length}
 		<details class="more">
 			<summary>{count(diff.unchanged.length, 'service')} without a difference</summary>

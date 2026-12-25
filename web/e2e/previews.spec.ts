@@ -265,6 +265,10 @@ const CHANGES: NonNullable<ComposeDiff['diff']> = {
 				{ field: 'user', change: 'changed', old: 'app', new: '${RUN_AS}', depends_on_variable: true },
 				{ field: 'env_file', change: 'not_compared', new: 'prod.env' },
 				{ field: 'working_dir', change: 'changed', old: '/a', new: '/a', unshown: true },
+				{ field: 'depends_on', change: 'changed', old: 'db', new: 'db, cache' },
+				{ field: 'volume', change: 'not_compared', new: '["${DIR}:/x"]', depends_on_variable: true },
+				{ field: 'source', change: 'changed', old: 'image x', new: 'built from the repository' },
+				{ field: 'image', change: 'not_compared', new: 'shop/web:built' },
 				...['A', 'B', 'C', 'D', 'E', 'F'].map((name) => ({ field: 'env', name, change: 'changed', hidden: true }))
 			]
 		},
@@ -272,7 +276,8 @@ const CHANGES: NonNullable<ComposeDiff['diff']> = {
 		{ service: 'old', status: 'removed', fields: [] }
 	],
 	unchanged: ['db'],
-	truncated: true
+	truncated: true,
+	never_compared: 'Never compared: build arguments and labels.'
 };
 /** previews.compose_diff answers what `answer` gives; the calls are counted. Registered after mock(). */
 async function mockDiff(page: Page, answer: (input: { number: number }) => Partial<ComposeDiff>) {
@@ -310,8 +315,13 @@ test('[mocked previews] the Compose changes: read when opened, every state in wo
 		'New access to the server: production gets this.',
 		'Before: not shown: it holds or looks like a secret. Look at the file.',
 		'(cut, look at the file)',
-		'Not checked: it depends on a variable that is not there.',
+		'It depends on a variable that is not there.',
 		'As written in the file: ${RUN_AS}',
+		'Volume: not checked',
+		'What the file would be refused for here was not looked at.',
+		'Start order (depends_on): changed',
+		'The name given to what is built.',
+		'Never compared: build arguments and labels.',
 		'Env files: not compared',
 		'ServerDock cannot say whether it differs.',
 		'The two differ in characters or in a part that is not shown.',

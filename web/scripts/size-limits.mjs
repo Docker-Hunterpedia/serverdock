@@ -259,7 +259,7 @@ export const JS_TRACKS = {
 	// Plan 0045 F1, F2: the preview screens (see BUDGET above); 12.2 KB over the allowance without this track.
 	previewScreens: 15_200,
 	// Plan 0045: what a Compose file changes (previews, the approval dialog, the Compose page), measured +3.3 KB.
-	composeChanges: 3_400,
+	composeChanges: 3_500,
 	// The tracks of 45-C4 and 45-F were measured apart; in one build they take 0.5 KB more than their sum.
 	merged0045: 600
 };

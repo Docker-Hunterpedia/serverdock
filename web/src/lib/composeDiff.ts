@@ -22,11 +22,12 @@ export function fieldWords(f: DiffField): string {
 }
 
 const CHANGES: Record<string, string> = { added: 'added', removed: 'removed', changed: 'changed', not_compared: 'not compared' };
-export const changeWords = (change: string) => CHANGES[change] ?? change;
+/** What could not be compared because a variable is missing was not looked at either: it is said so. */
+export const changeWords = (f: DiffField) => (f.change === 'not_compared' && f.depends_on_variable ? 'not checked' : (CHANGES[f.change] ?? f.change));
 
 export function serviceWords(s: DiffService): string {
 	if (s.status === 'removed') return 'removed: the file no longer lists it. Nothing is deleted by that.';
 	if (s.status === 'not_compared') return 'not compared: nothing is known to differ, but not everything could be compared.';
 	const base = s.base === 'applied' ? ' Compared with the last applied file.' : s.base === 'settings' ? ' Compared with the app as it is now, because no file was applied.' : '';
-	return `${changeWords(s.status)}.${base}`;
+	return `${CHANGES[s.status] ?? s.status}.${base}`;
 }
