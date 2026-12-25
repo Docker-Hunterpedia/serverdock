@@ -163,6 +163,7 @@ func (c *Client) ImageInspect(ctx context.Context, refOrID string, byID bool) (I
 	r.Volumes = cleanAll(r.Volumes, 256)
 	r.ReservedLabelKeys = cleanAll(r.ReservedLabelKeys, 256)
 	r.Version = agent.CleanText(r.Version, 64)
+	r.Arch = agent.CleanText(r.Arch, 16)
 	if len(r.Engines) > 8 {
 		return ImageInfo{}, bad(agent.OpImageInspect, "image info")
 	}
@@ -713,7 +714,7 @@ func (c *Client) ServerInfo(ctx context.Context) (info agent.ServerInfoResult, r
 		return agent.ServerInfoResult{}, nil, err
 	}
 	info, err = agent.DecodeServerInfo(raw)
-	if args := (agent.ServerInfoArgs{IPv6: info.HasCap(agent.CapIPv6), DockerID: info.HasCap(agent.CapDockerID)}); err == nil && args != (agent.ServerInfoArgs{}) {
+	if args := (agent.ServerInfoArgs{IPv6: info.HasCap(agent.CapIPv6), DockerID: info.HasCap(agent.CapDockerID), DiskSize: info.HasCap(agent.CapImage), Builder: info.HasCap(agent.CapBuild)}); err == nil && args != (agent.ServerInfoArgs{}) {
 		// Asked again: only an agent that listed the capability knows the argument.
 		if raw, err = c.c.Call(ctx, agent.OpServerInfo, args, nil); err != nil {
 			return agent.ServerInfoResult{}, nil, err

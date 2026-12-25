@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -65,6 +66,109 @@ func Apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 		return DeployOut{}, err
 	}
 	return apply(ctx, d, c, in, from)
+}
+
+// appRow is a service of a project, with what it is built from.
+type appRow struct {
+	id                          int64
+	git                         bool
+	method, dockerfile, context string
+}
+
+// source is what a built app is built from, in words.
+func (r appRow) source() string {
+	switch {
+	case !r.git:
+		return "built from an upload"
+	case r.method == "railpack":
+		return "built from the repository with Railpack (context " + buildPath(r.context) + ")"
+	}
+	return buildText(r.context, r.dockerfile)
+}
+
+func buildPath(p string) string { return path.Clean("./" + p) }
+
+func buildText(context, dockerfile string) string {
+	return "built from the repository (context " + buildPath(context) + ", Dockerfile " + buildPath(dockerfile) + ")"
+}
+
+// projectStack is what is there of a project: its services and what was applied to it. A
+// plan of a file and the view of what a file changes read it the same way.
+type projectStack struct {
+	exists  bool // the project
+	apps    map[string]appRow
+	doc     appliedDoc
+	account string
+	found   bool // a row of compose_stacks
+}
+
+func readStack(ctx context.Context, d Deps, project string) (projectStack, error) {
+	out := projectStack{apps: map[string]appRow{}, doc: appliedDoc{V: appliedVersion, Services: map[string]*applied{}}}
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT s.name, s.id, g.service_id IS NOT NULL, ifnull(g.method, ''), ifnull(g.dockerfile, ''), ifnull(g.context_dir, '')
+		FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN git_sources g ON g.service_id = s.id WHERE p.name = ?`, project)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		var r appRow
+		if err := rows.Scan(&name, &r.id, &r.git, &r.method, &r.dockerfile, &r.context); err != nil {
+			return out, err
+		}
+		out.apps[name] = r
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	rows.Close()
+	var pid int64
+	switch err := d.DB.R.QueryRowContext(ctx, `SELECT id FROM projects WHERE name = ?`, project).Scan(&pid); {
+	case errors.Is(err, sql.ErrNoRows):
+		return out, nil
+	case err != nil:
+		return out, err
+	}
+	out.exists = true
+	out.doc, out.account, out.found, err = loadApplied(ctx, d.DB.R, d.Box, pid)
+	return out, err
+}
+
+// readApp is one service as it is: what services.get says, and every variable's value.
+func readApp(ctx context.Context, d Deps, s *stepper, ref string, id int64) (deploy.ServiceOut, map[string]string, error) {
+	got, err := s.run("services.get", map[string]any{"service": ref})
+	if err != nil {
+		return deploy.ServiceOut{}, nil, err
+	}
+	so, ok := got.(deploy.ServiceOut)
+	if !ok {
+		return so, nil, errors.New("compose: unexpected services.get output")
+	}
+	values, _, err := deploy.Current(ctx, d.DB, d.Box, id)
+	if err != nil {
+		return so, nil, actions.Unavailable("the variables of %s cannot be read right now", ref)
+	}
+	return so, values, nil
+}
+
+// forwards are the further public ports of an app.
+func forwards(ctx context.Context, d Deps, id int64) ([]string, error) {
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT proto, public_port, container_port FROM port_forwards WHERE service_id = ? AND mode = 'plain'`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var proto string
+		var public, target int
+		if err := rows.Scan(&proto, &public, &target); err != nil {
+			return nil, err
+		}
+		out = append(out, portText("", public, target, proto))
+	}
+	slices.Sort(out)
+	return out, rows.Err()
 }
 
 // appliedDoc is compose_stacks.applied, sealed: L of every service of the file.
@@ -151,13 +255,16 @@ func errUnavailable() error {
 
 // servicePlan is one service of the file beside the app.
 type servicePlan struct {
-	svc     Service
-	exists  bool
-	built   bool // built from Git or an upload: the file cannot replace it
-	f, p    state
-	last    *applied
-	changes []Change
-	envBase int
+	// source and appPorts are of a service that exists, for the view.
+	source   string
+	appPorts []string
+	svc      Service
+	exists   bool
+	built    bool // built from Git or an upload: the file cannot replace it
+	f, p     state
+	last     *applied
+	changes  []Change
+	envBase  int
 	// Of a service that mounts folders of the project: the targets where the app keeps what
 	// it has, and the names of the volumes it keeps unmounted.
 	stays, detached map[string]bool
@@ -235,41 +342,14 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 		return nil, errUnavailable()
 	}
 	sp := &stackPlan{stack: st, doc: appliedDoc{V: appliedVersion, Services: map[string]*applied{}}}
-	type row struct {
-		id  int64
-		git bool
-	}
-	have := map[string]row{}
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT s.name, s.id, EXISTS(SELECT 1 FROM git_sources g WHERE g.service_id = s.id)
-		FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ?`, project)
+	stack, err := readStack(ctx, d, project)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var name string
-		var r row
-		if err := rows.Scan(&name, &r.id, &r.git); err != nil {
-			return nil, err
-		}
-		have[name] = r
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
-	var pid int64
-	switch err := d.DB.R.QueryRowContext(ctx, `SELECT id FROM projects WHERE name = ?`, project).Scan(&pid); {
-	case errors.Is(err, sql.ErrNoRows):
-	case err != nil:
-		return nil, err
-	default:
-		doc, account, found, err := loadApplied(ctx, d.DB.R, d.Box, pid)
-		if err != nil {
-			return nil, err
-		}
+	have := stack.apps
+	if stack.found {
 		// A row with nothing applied yet (an install writes it first) is not a stack.
-		sp.doc, sp.account, sp.existing = doc, account, found && len(doc.Services) > 0
+		sp.doc, sp.account, sp.existing = stack.doc, stack.account, len(stack.doc.Services) > 0
 	}
 	sp.existing = sp.existing || len(have) > 0
 
@@ -306,13 +386,9 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 			continue
 		}
 		ref := project + "/" + svc.Name
-		got, err := s.run("services.get", map[string]any{"service": ref})
+		so, values, err := readApp(ctx, d, s, ref, r.id)
 		if err != nil {
 			return nil, err
-		}
-		so, ok := got.(deploy.ServiceOut)
-		if !ok {
-			return nil, errors.New("compose: unexpected services.get output")
 		}
 		eg, err := s.run("services.env_get", map[string]any{"service": ref})
 		if err != nil {
@@ -322,9 +398,9 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 		if !ok {
 			return nil, errors.New("compose: unexpected services.env_get output")
 		}
-		values, _, err := deploy.Current(ctx, d.DB, d.Box, r.id)
-		if err != nil {
-			return nil, actions.Unavailable("the variables of %s cannot be read right now", ref)
+		one.source = r.source()
+		if one.appPorts, err = forwards(ctx, d, r.id); err != nil {
+			return nil, err
 		}
 		one.envBase = env.Version
 		one.p = appState(so, env.Vars, values)
@@ -510,6 +586,12 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 		if i := slices.IndexFunc(sp.services, func(p *servicePlan) bool { return p.svc.Name == name }); i >= 0 {
 			a.Folders = folderSources(sp.services[i].svc)
 			a.Secret = secretNames(sp.services[i])
+			// A part-way apply records nothing new of this: what was recorded stays.
+			if a.Complete {
+				a.File = fileRecord(sp.services[i].svc)
+			} else if last := sp.services[i].last; last != nil {
+				a.File = last.File
+			}
 		}
 		sp.doc.Services[name] = &a
 		return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {

@@ -13,6 +13,7 @@ import (
 	"io"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 )
@@ -236,4 +237,50 @@ func configFromSource(ctx context.Context, src Source, p string) ([]byte, bool, 
 			return nil, false, errAsConfig(errors.New("the path of serverdock.toml has a link or a file where a folder should be"))
 		}
 	}
+}
+
+// ReadRepoFile reads one file of the repository req builds, in a run of its own, and builds
+// nothing: the short read a builder does for the panel (plan 0045).
+func (b *Builder) ReadRepoFile(ctx context.Context, req Request, p string, log *LogBuffer) (data []byte, found bool, err error) {
+	if req.Source != nil {
+		return nil, false, errors.New("build: an upload's file is not read by a builder")
+	}
+	if _, err := req.Argv(); err != nil {
+		return nil, false, &Failure{Code: CodeBuild, Msg: "the build settings are not valid: " + agent.CleanText(err.Error(), 200)}
+	}
+	if err := ValidConfigPath(p); err != nil {
+		return nil, false, &Failure{Code: CodeConfig, Msg: "the path of serverdock.toml is not valid"}
+	}
+	set, err := b.settings(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	if req.TimeoutS != 0 {
+		set.TimeoutS = req.TimeoutS
+	}
+	bctx, cancel := context.WithTimeoutCause(ctx, time.Duration(set.TimeoutS)*time.Second, errBuildTimeout)
+	defer cancel()
+	if req.Preview != nil && req.Preview.Fork {
+		defer b.endFork(ctx, log)
+	}
+	id, release, err := b.acquireCache(bctx, set, b.cacheFor(req.Preview), log, false)
+	if err != nil {
+		return nil, false, b.ctxFailure(bctx, err)
+	}
+	defer func() {
+		if release(err != nil && bctx.Err() != nil) {
+			err = stillRunning(err, b.name())
+		}
+	}()
+	if err := b.precheck(bctx, id, req.Repo); err != nil {
+		return nil, false, b.ctxFailure(bctx, err)
+	}
+	if req.Commit == "" {
+		log.WatchBranch(req.Ref)
+	}
+	data, found, err = b.configFromGit(bctx, id, req, p, log, set)
+	if err != nil {
+		return nil, false, b.ctxFailure(bctx, err)
+	}
+	return data, found, nil
 }

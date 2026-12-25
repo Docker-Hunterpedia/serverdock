@@ -7,6 +7,7 @@
 	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../lib/api';
 	import Alerts from '../../../lib/Alerts.svelte';
 	import Card from '../../../lib/Card.svelte';
+	import ComposeDiff from '../../../lib/ComposeDiff.svelte';
 	import Field from '../../../lib/Field.svelte';
 	import NewKinds from '../../../lib/NewKinds.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
@@ -328,8 +329,17 @@
 					{#if check.notes.length}
 						<h3>Keys without effect, or changed</h3>
 						<ul class="rows" role="list">
-							{#each check.notes as n, i (i)}<li><code>{n.path}</code>: {n.text}</li>{/each}
+							{#each check.notes.filter((n) => n.path !== '(view)') as n, i (i)}<li><code>{n.path}</code>: {n.text}</li>{/each}
 						</ul>
+					{/if}
+					{@const unread = check.notes.find((n) => n.path === '(view)')}
+					{#if check.diff}
+						<details class="more">
+							<summary>What changes in the Compose file</summary>
+							<ComposeDiff diff={check.diff} />
+						</details>
+					{:else if unread}
+						<p><StatusIcon name="warn" /> What changes in the Compose file is not shown: {unread.text}</p>
 					{/if}
 					<label class="chk"><input type="checkbox" bind:checked={deployNow} /> Queue a deploy of every service</label>
 					<p class="hint">You may be asked for a code from your authenticator app, because the stack sets storage.</p>

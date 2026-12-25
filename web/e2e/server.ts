@@ -1,4 +1,5 @@
 import { request, test, type APIRequestContext } from '@playwright/test';
+import { serverEnv } from './test-env';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -90,7 +91,7 @@ export type ServerOptions = {
 	http?: number;
 	/** More server flags (--acme-directory and --acme-ca-root for Pebble). */
 	extraArgs?: string[];
-	/** More environment (SSL_CERT_FILE: the roots this server trusts). */
+	/** More environment (SSL_CERT_FILE: the roots this server trusts), over the default of test-env.ts. */
 	env?: Record<string, string>;
 };
 
@@ -135,7 +136,7 @@ export async function startServer(fixed?: ServerOptions, tries = 3): Promise<Tes
 			...(subnet ? ['--app-subnet', subnet] : []),
 			...(fixed?.extraArgs ?? [])
 		],
-		{ stdio: ['ignore', 'ignore', 'pipe'], ...(fixed?.env ? { env: { ...process.env, ...fixed.env } } : {}) }
+		{ stdio: ['ignore', 'ignore', 'pipe'], env: serverEnv(process.env, fixed?.env) }
 	);
 	spawned.add(child);
 	if (realDocker) dockerOrigins.add(baseURL);
@@ -146,15 +147,15 @@ export async function startServer(fixed?: ServerOptions, tries = 3): Promise<Tes
 	const stop = async () => {
 		await api.dispose();
 		child.kill('SIGTERM');
-		await new Promise((r) => (child.exitCode !== null ? r(null) : child.once('exit', r)));
+		await new Promise((r) => (ended(child) ? r(null) : child.once('exit', r)));
 		dockerOrigins.delete(baseURL);
 		if (realDocker) removeDockerLeftovers(join(data, 'serverdock.db'), fixed!.dockerSocket!);
 		rmSync(dir, { recursive: true, force: true });
 	};
 	let ready = false;
-	for (let i = 0; i < 160 && !ready && child.exitCode === null; i++) {
+	for (let i = 0; i < 160 && !ready && !ended(child); i++) {
 		try {
-			ready = (await api.get('/api/v1/setup/status', { timeout: 5_000 })).ok() && child.exitCode === null; // not another server's answer
+			ready = (await api.get('/api/v1/setup/status', { timeout: 5_000 })).ok() && !ended(child); // not another server's answer
 		} catch {
 			await new Promise((r) => setTimeout(r, 250));
 		}
@@ -284,6 +285,9 @@ process.on('exit', () => {
 });
 
 const TMP_PREFIX = 'sdpw-';
+
+/** It has exited, or a signal ended it (then exitCode stays null). */
+const ended = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null;
 
 function spawnBound(bin: string, args: string[], opts: Parameters<typeof spawn>[2]): ChildProcess {
 	if (process.platform === 'linux' && spawnSync('setpriv', ['--version']).status === 0) {

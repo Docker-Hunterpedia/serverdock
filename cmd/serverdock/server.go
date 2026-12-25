@@ -1003,6 +1003,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Runner:      func() *deploy.Runner { return runner }, Locks: func() *deploy.ServiceLocks { return trackLocks },
 		VolumeAlert: alertEngine.VolumeCopyFinished})
 	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
+	builds.engine.Servers = resolver
 	previewKit := &deploy.PreviewKit{}
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{PreviewKit: previewKit, TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
@@ -1012,6 +1013,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	ups := uploads.New(uploads.Config{Dir: filepath.Join(cfg.Data, "uploads"), Free: uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot), InUse: deploy.UploadsInUse(st), Log: log})
 	builds.engine.Uploads = ups
 	builds.engine.RegisterUploads(reg, ups)
+	builds.engine.RegisterImageHooks(reg, func(a alerts.Alert) { // plan 0045: CI deploys
+		alertEngine.Raise(a)
+		alertEngine.Resolve(a.Key) // a notice, not a standing problem
+	})
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved})
 	deploy.RegisterPreviewGuard(reg, st) // plan 0045: previews and the servers of forks
@@ -1216,7 +1221,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	dailyHK = &deploy.Housekeeping{Hooks: tr.Hooks, DNS: dnsSide, DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
 		Tags: &registry.Client{Creds: registries, AllowLoopback: cfg.AllowLoopbackRegistry}, AutoUpdate: autoHub, Backups: backupRunner, Sched: sched, Queue: sched,
-		Daily: dailyWithBuildSweep(dailyWithRestartCheck(dailyWithDNS(dailyHook(alertEngine, routes, st, domStore, dailyCerts, log), dnsSide, log), shieldDeps), builds.builder.Sweep), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
+		Daily: dailyWithBuildSweep(dailyWithRestartCheck(dailyWithDNS(dailyHook(alertEngine, routes, st, domStore, dailyCerts, log), dnsSide, log), shieldDeps), builds.builder.Sweep, builds.engine.UntagLateImages, builds.engine.CleanBuiltImages), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
 	dailyHK.ServerCerts = ss.DailyServerCerts
 	restOfDaily := dailyHK.Daily
 	dailyHK.Daily = func(ctx context.Context) {

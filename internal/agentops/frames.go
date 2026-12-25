@@ -154,3 +154,17 @@ func cutOff(err error) error {
 	}
 	return err
 }
+
+// Frame reads the next frame whole, for a stream whose frames each mean something (build_run).
+// The bytes count until the next call. It returns io.EOF only after the zero frame.
+func (f *FrameReader) Frame() ([]byte, error) {
+	for len(f.rest) == 0 {
+		if f.err != nil {
+			return nil, f.err
+		}
+		f.err = f.next()
+	}
+	p := f.rest
+	f.rest = nil
+	return p, nil
+}

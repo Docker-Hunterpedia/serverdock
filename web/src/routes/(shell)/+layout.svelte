@@ -182,6 +182,15 @@
 			if (!ok) return;
 			guard.unsavedCodes = false; // a deliberate choice: the recovery-code page lets this navigation through
 		}
+		if (guard.unsavedSecret) {
+			const ok = await confirmDialog?.ask({
+				title: 'Sign out and lose the secret?',
+				lines: ['A secret on screen is not marked as saved. It is not shown again.'],
+				confirm: 'Sign out and lose the secret'
+			});
+			if (!ok) return;
+			guard.unsavedSecret = false;
+		}
 		try {
 			await logout();
 		} catch {

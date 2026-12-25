@@ -32,6 +32,7 @@ type Docker interface {
 	ImageRemove(ctx context.Context, id string) error
 	// ImageUntag removes this build's own name after a load that failed.
 	ImageUntag(ctx context.Context, ref string) error
+	ImageStore(ctx context.Context) (dockerapi.ImageStore, error)
 	ImagePullAuth(ctx context.Context, ref, auth string, onProgress func(dockerapi.PullProgress)) error
 	ExecCreate(ctx context.Context, container string, argv, env []string) (string, error)
 	ExecStart(ctx context.Context, id string, stdout, stderr io.Writer) (int, error)
@@ -44,8 +45,6 @@ type Docker interface {
 	VolumeInspect(ctx context.Context, name string) (dockerapi.VolumeInfo, error)
 	VolumeRemove(ctx context.Context, name string) error
 	VolumeListAll(ctx context.Context) (dockerapi.InvList[dockerapi.InvVolume], error)
-	// DataRoot is Docker's data directory, whose disk a preview's build may not fill.
-	DataRoot(ctx context.Context) (string, error)
 }
 
 // Labels of the BuildKit container. It deliberately carries NO serverdock.managed or
@@ -73,8 +72,16 @@ type Config struct {
 	Policy func(ctx context.Context) (p netpolicy.Policy, complete bool, err error)
 	Log    *slog.Logger
 
+	// Unpack is UnpackLayer on the panel, which checks the layers of what it loads. An agent
+	// leaves it nil and never loads a build: its zstd decoder stays out of the slim agent
+	// (ADR 0044).
+	Unpack unpacker
+
 	// InContainer says that ServerDock itself runs in a container.
 	InContainer bool
+
+	// Free reads the free space watched during a load; nil for the real one.
+	Free DiskFree
 
 	// Test hooks.
 	idleStop   time.Duration
@@ -153,16 +160,30 @@ func (f *Failure) Error() string { return f.Msg }
 
 // Failure codes.
 const (
-	CodePrecheck   = "precheck"     // the repository host resolves to a refused address, or the check could not run
-	CodeBuilder    = "builder"      // the BuildKit container could not be started
-	CodeBuild      = "build_failed" // buildctl failed (the Dockerfile, the fetch...)
-	CodeOOM        = "build_oom"    // the build ran out of memory under the cap
-	CodeLoad       = "load_failed"  // the image could not be loaded into Docker
-	CodeTimeout    = "timeout"      // the build ran past its time budget
-	CodeCancelled  = "cancelled"
-	CodeTokenLost  = "token_lost" // the git token was lost with the master key
-	CodeSourceGone = "source_gone"
+	CodePrecheck = "precheck"        // the repository host resolves to a refused address, or the check could not run
+	CodeBuilder  = "builder"         // the BuildKit container could not be started
+	CodeBuild    = "build_failed"    // buildctl failed (the Dockerfile, the fetch...)
+	CodeOOM      = "build_oom"       // the build ran out of memory under the cap
+	CodeLoad     = "load_failed"     // the image could not be loaded into Docker
+	CodeTransfer = "transfer_failed" // the image could not be sent to the app's server
+	CodeDiskFull = "disk_full"       // the app's server has no room for the image
+	// CodeBuilderOffline is a builder server that cannot be reached, or was lost in a build.
+	CodeBuilderOffline = "builder_offline"
+	CodeTimeout        = "timeout" // the build ran past its time budget
+	CodeCancelled      = "cancelled"
+	CodeTokenLost      = "token_lost" // the git token was lost with the master key
+	CodeSourceGone     = "source_gone"
 )
+
+// Untag removes a name a build of this server left in Docker, by name and unforced; a name
+// Docker does not have is fine.
+func (b *Builder) Untag(ctx context.Context, ref string) error {
+	err := b.cfg.Docker.ImageUntag(ctx, ref)
+	if errors.Is(err, dockerapi.ErrNotFound) {
+		return nil
+	}
+	return err
+}
 
 // Sweep stops and removes a BuildKit container left by an earlier process (its idle
 // timer died with it, or an older version only stopped it), and with it an exported
@@ -458,6 +479,16 @@ func (b *Builder) ensureLocked(ctx context.Context, set Settings, volume string,
 				" AppArmor profile, and Docker could not use it. Load it with: sudo serverdock upgrade --reinstall (or: sudo apparmor_parser -r " + AppArmorProfilePath + "). Docker said: " + agent.CleanText(err.Error(), 200)}
 		}
 		return "", &Failure{Code: CodeBuilder, Msg: "the BuildKit container could not be created: " + agent.CleanText(err.Error(), 200)}
+	}
+	// `builder off` runs in a process of its own and may have run meanwhile: what was just
+	// made goes again.
+	if _, err := b.settings(ctx); err != nil {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sweepBound)
+		defer cancel()
+		if rerr := errors.Join(d.BuilderRemove(rctx, id), d.VolumeRemove(rctx, volume)); rerr != nil {
+			b.cfg.Log.Warn("the builder that is off now could not be removed", "err", agent.CleanText(rerr.Error(), 200))
+		}
+		return "", err
 	}
 	log.Line("== starting the BuildKit container")
 	if err := d.ContainerStart(ctx, id); err != nil {
@@ -818,4 +849,28 @@ func (b *Builder) removeCacheVolumeLocked(ctx context.Context, vol string) (bool
 		b.cfg.Log.Warn("clear cache: the volume could not be removed", "err", agent.CleanText(rerr.Error(), 200))
 		return false, &CacheError{Msg: "Docker could not remove the build cache volume, or did not answer in time: the cache may or may not be gone"}
 	}
+}
+
+// Remove takes away everything this builder made: the container, the caches and the build
+// network (`builder off`). The network goes only when it carries this builder's label.
+func (b *Builder) Remove(ctx context.Context) error {
+	if _, err := b.ClearCache(ctx); err != nil {
+		return err
+	}
+	n, ok := b.cfg.Docker.(interface {
+		NetworkRemoveIf(ctx context.Context, name string, check func(dockerapi.NetworkInfo) error) error
+	})
+	if !ok {
+		return nil
+	}
+	err := n.NetworkRemoveIf(ctx, b.network(), func(i dockerapi.NetworkInfo) error {
+		if i.Labels[LabelBuilder] != b.cfg.Instance {
+			return errors.New("the network is not this builder's")
+		}
+		return nil
+	})
+	if errors.Is(err, dockerapi.ErrNotFound) {
+		return nil
+	}
+	return err
 }

@@ -15,8 +15,8 @@ if BINARY_SIZE_FAKE_GZIP=25500001 sh "$script" "$tmp/bin" >"$tmp/out" 2>&1; then
 grep -q 'above the 25500000 byte ceiling' "$tmp/out" || { echo "FAIL: the failure says why"; fails=$((fails + 1)); }
 sh "$script" "$tmp/bin" >"$tmp/out" 2>&1 || { echo "FAIL: a real small file passes"; fails=$((fails + 1)); }
 grep -q 'raw=5 ' "$tmp/out" || { echo "FAIL: raw size printed"; fails=$((fails + 1)); }
-if BINARY_SIZE_FAKE_GZIP=4250000 sh "$script" "$tmp/bin" agent >/dev/null 2>&1; then :; else echo "FAIL: the agent at its ceiling must pass"; fails=$((fails + 1)); fi
-if BINARY_SIZE_FAKE_GZIP=4250001 sh "$script" "$tmp/bin" agent >/dev/null 2>&1; then echo "FAIL: the agent over its ceiling must fail"; fails=$((fails + 1)); fi
+if BINARY_SIZE_FAKE_GZIP=4450000 sh "$script" "$tmp/bin" agent >/dev/null 2>&1; then :; else echo "FAIL: the agent at its ceiling must pass"; fails=$((fails + 1)); fi
+if BINARY_SIZE_FAKE_GZIP=4450001 sh "$script" "$tmp/bin" agent >/dev/null 2>&1; then echo "FAIL: the agent over its ceiling must fail"; fails=$((fails + 1)); fi
 if sh "$script" "$tmp/bin" agnet >/dev/null 2>&1; then echo "FAIL: an unknown kind must fail"; fails=$((fails + 1)); fi
 if sh "$script" >/dev/null 2>&1; then echo "FAIL: no argument must fail"; fails=$((fails + 1)); fi
 

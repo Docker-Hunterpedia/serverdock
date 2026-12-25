@@ -258,6 +258,10 @@
 		margin: 0;
 		overflow-wrap: anywhere;
 	}
+	/* A row of buttons takes the whole line: beside the term they would break mid-word at 320 px. */
+	dd:has(:global(.actions)) {
+		flex-basis: 100%;
+	}
 	/* Links in a cell are targets of their own: 44 px (plan 0004 step 12). */
 	table :global(a),
 	.cards :global(a) {

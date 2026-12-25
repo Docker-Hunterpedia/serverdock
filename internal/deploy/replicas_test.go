@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -734,5 +735,43 @@ func TestLogsOfTheContainerThatIsAskedFor(t *testing.T) {
 	}
 	if (SearchIn{Query: "x", Instance: "web.2"}).Validate() == nil || (SearchIn{Query: "x", Instance: "web.2", Services: []string{"p/web"}}).Validate() != nil {
 		t.Error("an instance needs exactly one service")
+	}
+}
+
+// An image for another processor fails the deploy before the old version is touched
+// (plan 0045, wrong_arch); an image that names none is not judged.
+func TestAWrongProcessorIsRefusedBeforeTheSwitch(t *testing.T) {
+	g := newRRig(t)
+	_, oldIDs := g.liveFour(g.svc)
+	g.ops.arch = "mips64"
+	g.start(false)
+	d, job := g.deploy(g.svc, web3, stopFirstSnap)
+	if s := g.wait(job); s != jobs.StateFailed {
+		t.Fatal(s)
+	}
+	if r := g.row(d); r.code != CodeWrongArch || !strings.Contains(r.reason, "This image is for mips64; this server is "+runtime.GOARCH+".") {
+		t.Error(r)
+	}
+	if g.ops.count("stop") != 0 || g.ops.count("create") != 0 || !g.stillRuns(oldIDs) {
+		t.Error("the old version was touched")
+	}
+	g.ops.arch = ""
+	_, job = g.deploy(g.svc, web3, stopFirstSnap)
+	if s := g.wait(job); s != jobs.StateSucceeded {
+		t.Fatal(s)
+	}
+}
+
+// The processor of a server that is not this one is what its agent last told.
+func TestServerArch(t *testing.T) {
+	g := newRRig(t)
+	if _, err := g.st.W.Exec(`INSERT INTO servers(name, state, created_at, updated_at, info_json) VALUES ('box', 'pending', 'x', 'x', '{"arch":"arm64"}')`); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"BOX": "arm64", "unknown": ""} {
+		rn := &run{r: &Runner{cfg: RunnerConfig{DB: g.st}, server: RemoteServer(name)}}
+		if got := rn.serverArch(context.Background()); got != want {
+			t.Errorf("%s: %q", name, got)
+		}
 	}
 }

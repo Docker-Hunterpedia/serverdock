@@ -1,8 +1,10 @@
 package build
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"maps"
 	"net/url"
 	"path"
@@ -82,12 +84,26 @@ type Request struct {
 	// Preview, when set, makes this a preview's build (plan 0045, C5): a cache of its own,
 	// and a source that is fetched in a run of its own.
 	Preview *Preview
+	// TimeoutS, when set, bounds the build's time instead of the builder's own setting: a
+	// builder server takes the panel's.
+	TimeoutS int
+	// Sink, when set, takes the image archive instead of this server's Docker: it goes to
+	// another server (plan 0045).
+	Sink Sink
 	// exported says that the source is in exportDir now.
 	exported bool
 }
 
+// Sink takes the archive of one build as it is made, and returns the image's id where it
+// went ("" when it does not know it). The archive is complete only when its read ends
+// without an error. A *Failure it returns ends the build with that reason.
+type Sink func(ctx context.Context, archive io.Reader) (imageID string, err error)
+
 // BuildSecret is one secret of a build: the name the Dockerfile mounts it by, and its value.
-type BuildSecret struct{ Name, Value string }
+type BuildSecret struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
 
 // The limits of build arguments and secrets. They keep the exec within Docker's limits here
 // (dockerapi.MaxExecArgs arguments of 4,096 bytes, 8 variables).
@@ -157,6 +173,9 @@ func (r Request) Validate() error {
 		if p.Fork && (r.Token != "" || len(r.BuildSecrets) > 0) {
 			return errors.New("build: a fork's build gets no credential and no secret")
 		}
+	}
+	if r.TimeoutS != 0 && (r.TimeoutS < 300 || r.TimeoutS > 7200) {
+		return errors.New("build: the time limit must be 300 to 7200 seconds")
 	}
 	if err := r.validateExtras(); err != nil {
 		return err

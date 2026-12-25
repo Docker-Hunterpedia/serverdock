@@ -8,6 +8,12 @@
 	import { currentOpener, trackOpener } from './opener';
 	import { onMount, tick } from 'svelte';
 	import Field from './Field.svelte';
+	import type { Snippet } from 'svelte';
+
+	// `title` and `children` are for a code that confirms one thing with facts to read first (plan 0045: an approval);
+	// they are inside the dialog's description, and a dialog taller than the screen opens at its heading.
+	let { title = 'Confirm it is you', children }: { title?: string; children?: Snippet } = $props();
+	const uid = $props.id();
 
 	let dialog: HTMLDialogElement | undefined = $state();
 	let code = $state('');
@@ -29,6 +35,7 @@
 		status = m;
 	}
 	let field: HTMLInputElement | undefined = $state();
+	let heading: HTMLHeadingElement | undefined = $state();
 	let opener: HTMLElement | null = null;
 	onMount(trackOpener);
 	let resolve: ((ok: boolean) => void) | undefined;
@@ -42,7 +49,10 @@
 		status = '';
 		opener = currentOpener();
 		dialog?.showModal();
-		field?.focus();
+		if (children && dialog && dialog.scrollHeight > dialog.clientHeight) {
+			heading?.focus();
+			dialog.scrollTop = 0;
+		} else field?.focus();
 		return new Promise((r) => (resolve = r));
 	}
 	function finish(ok: boolean) {
@@ -106,14 +116,17 @@
 	}
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="stepup-title" aria-describedby="stepup-body" oncancel={(e) => { e.preventDefault(); finish(false); }} onclose={() => finish(false)}>
+<dialog bind:this={dialog} aria-labelledby="{uid}-title" aria-describedby="{uid}-body" oncancel={(e) => { e.preventDefault(); finish(false); }} onclose={() => finish(false)}>
 	<form onsubmit={submit} aria-busy={busy} novalidate>
-		<h2 id="stepup-title">Confirm it is you</h2>
-		<p id="stepup-body">This change needs a fresh code from your authenticator app{reason ? `, ${reason}` : ''}.</p>
+		<h2 id="{uid}-title" bind:this={heading} tabindex="-1">{title}</h2>
+		<div id="{uid}-body">
+			{@render children?.()}
+			<p>This change needs a fresh code from your authenticator app{reason ? `, ${reason}` : ''}.</p>
+		</div>
 		{#if countdown.active}<p class="banner">Try again in {countdown.text}</p>{/if}
 		<div role="status" class="sr">{status}</div>
 		<!-- One announcement path: the error is the field's own (aria-describedby, aria-invalid) and focus returns to the field, so it is read once. -->
-		<Field id="stepup-code" label="Code from your authenticator" bind:value={code} bind:el={field} inputmode="numeric" autocomplete="one-time-code" maxlength={7} {error} />
+		<Field id={children ? `${uid}-code` : 'stepup-code'} label="Code from your authenticator" bind:value={code} bind:el={field} inputmode="numeric" autocomplete="one-time-code" maxlength={7} {error} />
 		<div class="actions">
 			<button type="button" onclick={() => finish(false)}>Cancel</button>
 			<button type="submit" class="primary" aria-disabled={busy || countdown.active}>{verb}</button>
@@ -123,12 +136,16 @@
 
 <style>
 	dialog {
-		max-width: min(28rem, calc(100vw - 2rem));
-		padding: 1.5rem;
+		/* In vw on a narrow screen: with large text, rem margins would leave no room for a word on a button. */
+		max-width: min(28rem, calc(100vw - min(2rem, 5vw)));
+		padding: min(1.5rem, 5vw);
 		color: var(--text);
 		background: var(--surface);
 		border: 2px solid var(--field);
 		border-radius: 0.75rem;
+	}
+	.actions button {
+		padding-inline: min(1rem, 3vw);
 	}
 	dialog::backdrop {
 		background: var(--qr-fg);

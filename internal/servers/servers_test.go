@@ -3,6 +3,7 @@ package servers
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -281,5 +282,25 @@ func TestEnrollWithoutCARefused(t *testing.T) {
 	a, _ := f.reg.Add(ctx, "web-1", 0, false)
 	if _, err := f.reg.Enroll(ctx, a.Token, csr(t), "x"); !errors.Is(err, ErrNoAuthority) {
 		t.Fatal(err)
+	}
+}
+
+// A new machine under an old name is not asked to remove what deleted apps left on the old one.
+func TestEnrollDropsWhatDeletedAppsLeft(t *testing.T) {
+	f := newFixture(t)
+	a, _ := f.reg.Add(ctx, "web-1", 0, false)
+	if err := f.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO meta(key, value) VALUES
+			('built_gone:7', '{"server":"WEB-1","below":3}'), ('built_gone:8', '{"server":"web-2","below":3}'), ('other', 'not JSON')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reg.Enroll(ctx, a.Token, csr(t), "x"); err != nil {
+		t.Fatal(err)
+	}
+	var left string
+	if err := f.st.R.QueryRow(`SELECT group_concat(key) FROM meta WHERE key IN ('built_gone:7', 'built_gone:8', 'other')`).Scan(&left); err != nil || left != "built_gone:8,other" && left != "other,built_gone:8" {
+		t.Fatalf("%q %v", left, err)
 	}
 }

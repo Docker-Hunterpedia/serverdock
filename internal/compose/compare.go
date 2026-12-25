@@ -1,6 +1,8 @@
 package compose
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -45,6 +47,10 @@ const (
 	// sHealth is what a deploy waits for: "container", a kind chosen on the service page,
 	// or "" for the default.
 	sHealth = "health"
+	// Keys of the view of what a file changes only: never in a state.
+	sSource  = "source"
+	sPorts   = "ports"
+	sEnvFile = "env_file"
 	// sService is not a setting: it asks about a service that was applied and is gone.
 	sService = "service"
 )
@@ -67,6 +73,59 @@ type applied struct {
 	// Secret are the variables that were secret, also while their value is empty or they are
 	// left out: an app cannot hold an empty secret, so only this says it.
 	Secret []string `json:"secret,omitempty"`
+	// File is what else the file said, for the view of what a file changes. nil: it was
+	// applied before this was recorded.
+	File *appliedFile `json:"file,omitempty"`
+}
+
+// appliedFile is nothing of the comparison of an apply.
+type appliedFile struct {
+	// Ports are the published ports besides the web one, EnvFiles the files env_file named.
+	Ports    []string `json:"ports,omitempty"`
+	EnvFiles []string `json:"env_files,omitempty"`
+	// Written is, by setting, a hash of the text as written where it names a variable.
+	Written map[string]string `json:"written,omitempty"`
+}
+
+func writtenHash(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
+// otherPorts are the published ports of a service besides its web one.
+func otherPorts(s Service) []string {
+	var out []string
+	web := false
+	for _, p := range s.Ports {
+		if p.Published == 0 {
+			continue
+		}
+		if !web && p.Protocol == "tcp" && p.HostIP == "" && p.Published == s.PublicPort && p.Target == s.ContainerPort {
+			web = true
+			continue
+		}
+		out = append(out, portText(p.HostIP, p.Published, p.Target, p.Protocol))
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func portText(ip string, published, target int, proto string) string {
+	if ip != "" {
+		ip += " "
+	}
+	return ip + strconv.Itoa(published) + " -> " + strconv.Itoa(target) + "/" + proto
+}
+
+func fileRecord(s Service) *appliedFile {
+	out := &appliedFile{Ports: otherPorts(s), EnvFiles: s.EnvFiles}
+	for k, v := range s.AsWritten {
+		if out.Written == nil {
+			out.Written = map[string]string{}
+		}
+		out.Written[k] = writtenHash(v)
+	}
+	return out
 }
 
 func (a *applied) lookup(key string) (string, bool) {

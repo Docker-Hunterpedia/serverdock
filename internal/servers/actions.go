@@ -133,6 +133,9 @@ type ServerOut struct {
 	DockerVersion       string   `json:"docker_version,omitempty" doc:"text from the remote server"`
 	ClockOffsetS        *float64 `json:"clock_offset_s,omitempty" doc:"the agent's clock minus the hub's, in seconds, as of the last sync"`
 	DockerRootFreeBytes int64    `json:"docker_root_free_bytes,omitempty"`
+	Arch                string   `json:"arch,omitempty" doc:"the server's processor, as it reported (text from the remote server)"`
+	// Builder is set while the server is a builder (its console said so).
+	Builder *agent.BuilderFacts `json:"builder,omitempty" doc:"the limits of this builder server, set on it with serverdock-agent builder on; absent: it is not a builder"`
 	// AppIPv6 is the app network's IPv6 (plan 0043, E).
 	AppIPv6    *AppIPv6Out `json:"app_ipv6,omitempty" doc:"IPv6 for apps on this server; absent: off, because --app-ipv6 is not on there (or its agent is older, or it was not checked yet)"`
 	LastSeenAt string      `json:"last_seen_at,omitempty"`

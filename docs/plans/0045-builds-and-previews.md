@@ -187,7 +187,7 @@ CREATE TABLE image_hooks (
 | `previews.settings_set`, `previews.hook_reset` | mutate, sensitive, session only | fresh code | no | no | no |
 | `previews.approve` `{project, number, sha}` | mutate, sensitive, session only | fresh code | no | no | no |
 | `previews.rebuild` `{project, number}` | mutate, write | yes | yes | write, admin | no |
-| `previews.remove` `{project, number}` | destructive, admin | typed name, fresh code | no | no | no |
+| `previews.remove` `{project, number}` | destructive, admin | confirmation and fresh code; nothing to type, a preview's data is throwaway | no | no | no |
 | `previews.event` | mutate, `WebhookOnly`, target = the project | no | no | no | no |
 | `jobs.run_preview_step` | mutate, system only | — | — | — | no |
 | `previews.remove_closed` | **destructive, system only** | — | — | — | no |
@@ -461,7 +461,7 @@ An enrolled server becomes a builder **on its own console**: `serverdock-agent b
 
 | # | Condition |
 |---|---|
-| 1 | The archive is checked on the panel and again on the agent: `relayImage`'s allow-list, with `ref` as the only name |
+| 1 | The archive is checked on the panel and again on the agent: `relayImage`'s allow-list, with `ref` as the only name. Unpacking layers to compare `diff_ids` is the panel's alone ([ADR 0044](../decisions/0044-slim-agent-does-not-unpack.md)) |
 | 2 | Every blob named by `manifest.json`, `index.json` and the manifest they lead to is in this archive, with the stated size and a SHA-256 computed while streaming; otherwise the load is broken before the archive ends |
 | 3 | `manifest.json` and `index.json` describe the same config and layers. One image manifest: no nested index, no attestation, no foreign layers or urls. If manifests come first, hold the needed set and compare at the end |
 | 4 | Manifest and config at most 1 MB each, at most 127 layers |
@@ -469,13 +469,15 @@ An enrolled server becomes a builder **on its own console**: `serverdock-agent b
 | 6 | The name is saved before the load (a failed save refuses it); the id is added after it, only from the agent's own inspect of `ref` |
 | 7 | Names have their own bounded list (`pulled.go` keeps 256 ids only): a name pushes out no id of a running app, and a dropped entry leaves no image nobody can remove |
 | 8 | The panel records the id this agent reports, never the builder's |
-| 9 | After the load the image is inspected: a reserved label, a wrong processor or any other name fails it; removed by id, never forced, the name kept if that fails. Startable only after these checks |
+| 9 | A reserved label or a wrong processor in the archive's config refuses it before Docker sees a manifest. After the load the image is inspected: a reserved label, a wrong processor or an id that is not this archive's fails it; `ref` is removed by name, never by id and never forced, and stays in the list if that fails. Another name on the same image is no reason to fail. Startable only after these checks |
 | 10 | The agent enforces 10 GB, 60 minutes in all and 60 s without a byte until the last byte; the protocol's 2 h 10 min is only the outer bound |
-| 11 | The disk is watched until Docker answers, at the larger of 5 % and 1 GB, for Docker's data root **and** containerd's directory; a test shows that cancelling stops unpacking and frees space |
+| 11 | The disk is watched until Docker answers, at 5 % of the disk (at least 1 GB, at most 5 GB), for Docker's data root **and** containerd's directory; a test shows that cancelling stops unpacking and frees space (containerd store; the older store goes on, so the panel's unpacked limit, from the target's free space, is what protects its disk) |
 | 12 | The same limits and checks when the target is the panel's own server |
 | 13 | A cut link or a cancel never ends as a valid archive: no closing blocks after an error |
 | 14 | `built_images_remove` matches the parsed name exactly (`s1` is not `s12`), only names in the agent's list, never forced, never one a container uses; an image with a foreign name loses only our tag |
 | 15 | From a builder only cleaned, redacted log text and an archive that passes are believed; the panel sets commit, tag, service and limits itself |
+
+A blob that no manifest names is not refused (accepted after C3's measurements): the archive's limit of 4,096 entries and its byte limit bound what such blobs can cost.
 
 Tests to require: a missing blob while another app's image holds that layer; the same with the layer nowhere; wrong bytes under a right name; manifests that disagree; a small layer that unpacks to a huge size; an agent restart in the middle of a load. The missing-blob tests run on real Docker with the containerd image store in C1.
 
@@ -486,7 +488,7 @@ Tests to require: a missing blob while another app's image holds that layer; the
 | `built_images_remove` `{service, keep}` | EnrolledOK, `image/1` | Removes images `serverdock.invalid/s<service>:*` that are in this agent's own list, by id or by name, and not in `keep`. Never forced |
 
 - **The path:** builder → panel → app server, checked by `relayImage` on the panel and again by the receiving agent; nothing is stored on the panel. When the app runs on the panel's server, the archive goes into Docker here, as today. A build on the panel for an enrolled server is sent in the same way. **No registry is needed.**
-- **Limits of `image_in`:** 10 GB; 60 minutes; 60 s without a byte, **until the last byte**, and after that only the 60 minutes, because Docker unpacks then and reports nothing; and it stops when less than 5 % or 1 GB of the disk would be left. **The disk is watched until Docker has answered.**
+- **Limits of `image_in`:** 10 GB; 60 minutes; 60 s without a byte, **until the last byte**, and after that only the 60 minutes, because Docker unpacks then and reports nothing; and it stops when less than 5 % of the disk (at least 1 GB, at most 5 GB) would be left. **The disk is watched until Docker has answered.**
 - **The same limits and refusals apply to a load on this server**, whose disk holds the database and every app here.
 - The job's own time limit grows by those 60 minutes. With the longest build setting that is 11,520 s, so `jobs.MaxBuildTimeoutS` goes from three to four hours (45-S).
 - **Refused:** a `ref` that already exists there and is not in the agent's own list; an archive that lacks a blob named by `manifest.json`, `index.json` or the manifest they point to, because Docker could fill it from another app's image; a reserved label (the image is removed again).
@@ -534,7 +536,7 @@ After the pull or load, the image's processor is compared with the server's. A m
 
 ## 45-E. GitHub Actions
 
-`ci.workflow` `{service, image, branch, dockerfile, context}` returns the text of a file and the names of two secrets. **ServerDock writes nothing to GitHub.**
+`ci.workflow` `{service, branch, dockerfile, context}` (the image is the app's own repository; `dockerfile` is inside the context, as for Git apps) returns the text of a file and the names of two secrets. **ServerDock writes nothing to GitHub.**
 
 ```yaml
 name: ServerDock deploy
@@ -545,13 +547,13 @@ permissions:
   contents: read
   packages: write
 concurrency:
-  group: serverdock-shop-web
+  group: serverdock-shop.web
   cancel-in-progress: true
 jobs:
   deploy:
     runs-on: ubuntu-24.04-arm          # the processor of the app's server
     timeout-minutes: 30
-    environment: serverdock-shop-web   # one per app; holds both secrets; limit it to the branch "main"
+    environment: serverdock-shop.web   # one per app; holds both secrets; limit it to the branch "main"
     steps:
       - uses: actions/checkout@<full commit id>
         with:
@@ -583,7 +585,8 @@ jobs:
 - The only foreign action is `actions/checkout`, by full commit id [22]. `GITHUB_TOKEN` may push packages with `packages: write` [23]. The arm64 runner label exists for public and private repositories [24].
 - Branch, paths and image may hold only letters, digits and `._/-`. Anything else is refused, not quoted.
 - **The deploy webhook** `/api/v1/hooks/<public id>` uses today's generic signature. The image must be a digest of **exactly the repository of the service's image**. It runs `services.deploy_image`, which queues an ordinary deploy with health gate and rollback, and sends a notice for each.
-- **Answers:** a repeat of an accepted delivery gets 200 "already queued", so a retry is not an error. The live digest gets 200 and nothing happens. **A digest that was live earlier is refused:** going back belongs in the panel. Re-running an old workflow builds the old commit anew and deploys it; the page says so.
+- **Answers:** a repeat of an accepted delivery gets 202 "already received", so a retry is not an error. The live digest gets 202 and nothing happens. **A digest that was live earlier is refused:** going back belongs in the panel. Re-running an old workflow builds the old commit anew and deploys it; the page says so.
+- **As built (45-E, after its security review):** the image comes from `docker build`, `push` and `inspect`; the app is `serverdock-<project>.<service>`; the job log masks the panel's host and prints only `accepted`, `ignored`, `status` and `deploy`; one hook takes 30 deliveries in 10 minutes; `PruneDeploys` also keeps the newest 200 rows that were live, so a flood of made-up digests removes neither rollback targets nor the refusal of an earlier one.
 - A private package needs a registry credential here [23]; the page checks and says so. Switching from Git to CI goes through `services.set_source`.
 
 ## Failure modes
@@ -713,6 +716,7 @@ Each is one session and ends with its tests green.
 - **C2** `image_in`, `built_images_remove`, `pulled.go`. **After the security review of C1's design.** Test: hostile hub (a foreign ref that exists, every other form of `ref`, a missing blob, another service), cut stream, full disk, trickle; **a load whose unpacking takes longer than 60 s succeeds**; crash point 11; agent restart, then redeploy; fuzzing.
 - **C3** `builder on/off` with its limits, `build_run`. Test: hostile builder (foreign names, labels, small layers that unpack to a huge size, 11 GB), **with an enrolled server and with the panel's server as target**; crash point 12; settings here do not change a builder.
 - **C4** Choice of place, Git services on enrolled servers, `wrong_arch`, `BuildRecorded`. Test: each rule; builder or target away before the start; the daily clean-up, then a rollback of a built app there; a recorded commit built under another app's name: `next` is queued once after a good build and never after another end, no status is sent, a commit that is gone is named.
+  - Added by the C3 reviews, each with a test: the failure codes `builder_offline` and `transfer_failed` (and `disk_full`), with the server's name for a person signed in and never in a commit status; a `built_gone` row of a revoked server that never comes back ends after 90 days, with one sentence in the docs that says what then stays on such a machine (a re-enrolled one included); `buildJobTimeout` adds the transfer's time when the builder **or** the app is elsewhere, not only the app.
 - **C5** `OomScoreAdj`, caches, source export. Test: a `RUN` step has the score; a cache mount written by a preview is not seen by production, by another project or by the next fork; the token is nowhere in the build; `Sweep` and "Clear build cache" with all volumes.
 - **C6** Measurements: idle memory again; answer times on 1 GB.
 

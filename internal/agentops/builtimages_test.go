@@ -17,14 +17,14 @@ func TestBuiltImageRequestsAreChecked(t *testing.T) {
 			t.Errorf("%q was accepted", ref)
 		}
 	}
-	if err := (BuiltImagesRemoveArgs{Service: 1, Keep: []string{id}}).Check(); err != nil {
+	if err := (BuiltImagesRemoveArgs{Service: 1, Below: 2, Keep: []string{id}}).Check(); err != nil {
 		t.Errorf("remove: %v", err)
 	}
 	many := make([]string, maxKeepImages+1)
 	for i := range many {
 		many[i] = id
 	}
-	for _, a := range []BuiltImagesRemoveArgs{{}, {Service: -1}, {Service: 1, Keep: []string{"nginx"}}, {Service: 1, Keep: many}} {
+	for _, a := range []BuiltImagesRemoveArgs{{}, {Service: -1, Below: 1}, {Service: 1}, {Service: 1, Below: 1, Keep: []string{"nginx"}}, {Service: 1, Below: 1, Keep: many}} {
 		if a.Check() == nil {
 			t.Errorf("%+v was accepted", a)
 		}

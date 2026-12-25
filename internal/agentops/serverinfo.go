@@ -9,6 +9,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 )
 
 // ProxyFacts says whether this agent runs the embedded proxy in edge mode and where
@@ -33,7 +34,7 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 	var r agent.ServerInfoResult
 	r.Instance = h.Instance
 	r.Agent = agent.CleanText(h.Version, agent.MaxAgentVersion)
-	r.Caps = []string{agent.CapDeploy, agent.CapTasks, agent.CapFiles, agent.CapEnvironments, agent.CapNoRaw, agent.CapRun, agent.CapVolumeStream}
+	r.Caps = []string{agent.CapDeploy, agent.CapTasks, agent.CapFiles, agent.CapEnvironments, agent.CapNoRaw, agent.CapRun, agent.CapVolumeStream, agent.CapImage}
 	r.Docker.Engine, r.Docker.API = facts.Version, facts.DaemonAPIVersion
 	r.OS, r.Arch = runtime.GOOS, runtime.GOARCH
 	r.MemBytes, r.CPUs = facts.MemTotal, facts.NCPU
@@ -41,6 +42,15 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 	if root, err := h.Docker.DataRoot(ctx); err == nil && root != "" {
 		if free, err := h.freeBytes(root); err == nil && free <= 1<<60 {
 			r.DockerRootFreeBytes = int64(free)
+		}
+		if args.DiskSize {
+			space := h.DiskFree
+			if space == nil {
+				space = build.DiskSpace
+			}
+			if _, total, err := space(root); err == nil && total <= 1<<60 {
+				r.DockerRootTotalBytes = int64(total)
+			}
 		}
 	}
 	if instancesSupported {
@@ -84,6 +94,14 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 			r.Caps = append(r.Caps, agent.CapGuard)
 		}
 		r.Proxy.On, r.Proxy.HTTP, r.Proxy.HTTPS = true, h.ProxyFacts.HTTP, h.ProxyFacts.HTTPS
+	}
+	if h.Builder != nil {
+		if l, on, _ := ReadBuilder(h.Data); on {
+			r.Caps = append(r.Caps, agent.CapBuild)
+			if args.Builder {
+				r.Builder = &agent.BuilderFacts{MemoryMB: l.MemoryMB, CPUsMilli: l.CPUsMilli, CacheMB: l.CacheMB}
+			}
+		}
 	}
 	r.ProxyState.Saved = true
 	if h.ProxyState != nil {

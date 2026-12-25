@@ -3,6 +3,7 @@ package agentops
 import (
 	"io"
 	"net/http"
+	"path/filepath"
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -87,5 +88,26 @@ func TestServerInfoDockerID(t *testing.T) {
 	info, _, err := r.cl.ServerInfo(t.Context())
 	if err != nil || info.DockerID != "abc-123" {
 		t.Errorf("client: %q %v", info.DockerID, err)
+	}
+}
+
+// The builder's limits are told only when they are asked for, and only while it is one.
+func TestServerInfoTellsABuildersLimits(t *testing.T) {
+	data := t.TempDir()
+	r := newRigMode(t, agent.ModeEnrolled, func(d *Deps) {
+		d.Remote, d.Data, d.Builder = true, data, struct{ BuildKit }{}
+		d.PulledFile = filepath.Join(data, "pulled.json")
+	})
+	infoDocker(r.fd)
+	info, _, err := r.cl.ServerInfo(t.Context())
+	if err != nil || info.HasCap(agent.CapBuild) || info.Builder != nil {
+		t.Fatalf("off: %+v %v", info, err)
+	}
+	if err := WriteBuilder(data, BuilderLimits{MemoryMB: 2048, CPUsMilli: 1500, CacheMB: 4096}); err != nil {
+		t.Fatal(err)
+	}
+	info, _, err = r.cl.ServerInfo(t.Context())
+	if err != nil || info.Builder == nil || *info.Builder != (agent.BuilderFacts{MemoryMB: 2048, CPUsMilli: 1500, CacheMB: 4096}) {
+		t.Fatalf("on: %+v %v", info.Builder, err)
 	}
 }

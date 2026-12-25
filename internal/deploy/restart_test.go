@@ -158,6 +158,35 @@ func TestRollbackToADeployThatWasNeverLiveIsRefused(t *testing.T) {
 	_ = d2
 }
 
+// While the image is still on this server, a rollback and a redeploy need no registry: they work
+// while it is down.
+func TestRollbackWithTheImagePresentPullsNothing(t *testing.T) {
+	g := newRRig(t)
+	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
+		return agentops.PullResult{ImageID: testImageID, RepoDigest: "nginx@sha256:" + strings.Repeat("b", 64)}, nil
+	}
+	g.start(false)
+	g.services()
+	g.liveVia()
+	g.liveVia()
+	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
+		return agentops.PullResult{}, opErr("network", "the registry does not answer")
+	}
+	pulls := g.ops.pullN.Load()
+	for _, in := range []m{{"service": "p/web", "to": 1}, {"service": "p/web", "to": 2}} {
+		out := g.deployOut(g.invoke(rigWrite, "services.rollback", in))
+		if snap, _, _ := g.snapOf(g.deployID(out.Job)); snap.ImageID == "" || snap.RepoDigest == "" {
+			t.Fatalf("the snapshot is not pinned: %+v", snap)
+		}
+		if s := g.wait(out.Job); s != jobs.StateSucceeded {
+			t.Fatalf("job %s: %+v", s, g.row(g.deployID(out.Job)))
+		}
+	}
+	if n := g.ops.pullN.Load(); n != pulls {
+		t.Errorf("%d pulls with the image on this server", n-pulls)
+	}
+}
+
 // With the local image removed, a rollback pulls the pinned digest; with no digest
 // to pull by, the deploy fails image_gone and the live version keeps serving.
 func TestRollbackWithTheLocalImageRemovedPullsByDigest(t *testing.T) {

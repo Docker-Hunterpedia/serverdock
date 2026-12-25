@@ -94,8 +94,8 @@ const (
 	// volume_stream/1). The other seven are the server's own (internal/localops).
 	OpVolumeOut = "volume_out"
 	OpVolumeIn  = "volume_in"
-	// Plan 0045: building on another server, and an image sent to one. No agent serves them
-	// yet (track 45-C).
+	// Plan 0045: building on another server (build_run: an enrolled server that was made a
+	// builder), and an image sent to one.
 	OpBuildRun          = "build_run"
 	OpImageIn           = "image_in"
 	OpBuiltImagesRemove = "built_images_remove"

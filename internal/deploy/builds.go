@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -81,8 +83,20 @@ type BuildEngine struct {
 	// says how big the cache was (from its cached answer, never a new read).
 	Disk *DiskUse
 
+	// Servers reaches the enrolled server an app runs on (nil: none).
+	Servers ServerLeases
+
 	svc  *svcDeps
 	live sync.Map // build id -> *build.LogBuffer, while it runs
+
+	// FollowUps queue what follows a good build instead of its deploy, by BuildNext kind.
+	FollowUps map[string]FollowUp
+
+	sendSilence  time.Duration // tests; 0: the default
+	builderLimit time.Duration // tests; 0: the build's time limit and builderMargin
+
+	lateMu sync.Mutex
+	late   map[string]time.Time // server name: no image goes there before this
 
 	statusMu   sync.Mutex
 	statusTail map[int64]chan struct{} // build id -> closed when its last queued status is sent
@@ -342,13 +356,17 @@ type BuildCancelOut struct {
 
 // BuildSettingsOut is the output of builds.settings_get and builds.settings_set.
 type BuildSettingsOut struct {
-	Settings build.Settings `json:"settings"`
-	Image    string         `json:"image" doc:"the pinned BuildKit image"`
+	Settings    build.Settings `json:"settings"`
+	Image       string         `json:"image" doc:"the pinned BuildKit image"`
+	ServerAMD64 string         `json:"server_amd64" doc:"the builder server for amd64; empty: none chosen"`
+	ServerARM64 string         `json:"server_arm64" doc:"the builder server for arm64; empty: none chosen"`
 }
 
 // BuildSettingsIn is the input of builds.settings_set (the complete set).
 type BuildSettingsIn struct {
 	build.Settings
+	ServerAMD64 *string `json:"server_amd64,omitempty" doc:"the builder server that builds for amd64; empty: none. Left out: unchanged"`
+	ServerARM64 *string `json:"server_arm64,omitempty" doc:"the builder server that builds for arm64; empty: none. Left out: unchanged"`
 }
 
 // Validate implements actions.Validator.
@@ -623,7 +641,7 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 		return BuildStartOut{}, err
 	}
 	nb := jobs.NewBuild{ServiceID: r.id, Ref: g.branch, Commit: in.Commit, Trigger: trigger, Actor: jobs.ActorOf(c.Actor),
-		TimeoutS: set.TimeoutS + int(build.LoadMargin/time.Second) + 120, SkipSeenCommit: trigger != jobs.TriggerUser}
+		TimeoutS: buildJobTimeout(set, r.server.Valid || buildsElsewhere(ctx, d.DB.R)), SkipSeenCommit: trigger != jobs.TriggerUser}
 	if trigger == jobs.TriggerGitHub && g.kind == "github" && in.Commit != "" {
 		nb.StatusRepo, nb.StatusInstallation = g.githubRepo.String, g.installation.Int64
 	}
@@ -799,10 +817,72 @@ func (e *BuildEngine) cancel(ctx context.Context, d *svcDeps, in BuildRefIn) (Bu
 }
 
 func (e *BuildEngine) settingsSet(ctx context.Context, in BuildSettingsIn) (BuildSettingsOut, error) {
-	if err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error { return build.SaveSettings(ctx, tx, in.Settings) }); err != nil {
+	chosen := map[string]string{}
+	for arch, name := range map[string]*string{"amd64": in.ServerAMD64, "arm64": in.ServerARM64} {
+		if name == nil {
+			continue
+		}
+		stored, err := e.chooseBuilder(ctx, arch, *name)
+		if err != nil {
+			return BuildSettingsOut{}, err
+		}
+		chosen[arch] = stored
+	}
+	if err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		for arch, name := range chosen {
+			// Asked again with the write: the server may have been kept for forks meanwhile.
+			if kept, err := ForkServer(ctx, tx, name); name == "" {
+				// none: nothing to ask
+			} else if err != nil {
+				return err
+			} else if kept {
+				return actions.Conflict("%s is kept for the previews of forks, so it cannot be the builder for anything else", name)
+			}
+			if err := build.SaveDefaultBuilder(ctx, tx, arch, name); err != nil {
+				return err
+			}
+		}
+		return build.SaveSettings(ctx, tx, in.Settings)
+	}); err != nil {
 		return BuildSettingsOut{}, err
 	}
-	return BuildSettingsOut{Settings: in.Settings, Image: build.BuildKitImage}, nil
+	return e.settingsOut(ctx)
+}
+
+// chooseBuilder checks a server named as the default builder for arch and returns the
+// registry's spelling of its name.
+func (e *BuildEngine) chooseBuilder(ctx context.Context, arch, name string) (string, error) {
+	if name == "" {
+		return "", nil
+	}
+	var stored string
+	err := e.DB.R.QueryRowContext(ctx, `SELECT name FROM servers WHERE name = ? COLLATE NOCASE AND state = 'enrolled'`, name).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", actions.Conflict("there is no enrolled server of that name")
+	} else if err != nil {
+		return "", err
+	}
+	got, err := e.builderArch(ctx, RemoteServer(stored))
+	if err != nil {
+		return "", actions.Conflict("%s cannot be the builder now: %s. Turn it on there with: serverdock-agent builder on", stored, agent.CleanText(err.Error(), 200))
+	}
+	if got != arch {
+		return "", actions.Conflict("%s is %s, so it cannot build for %s", stored, agent.CleanText(got, 16), arch)
+	}
+	return stored, nil
+}
+
+func (e *BuildEngine) settingsOut(ctx context.Context) (BuildSettingsOut, error) {
+	out := BuildSettingsOut{Image: build.BuildKitImage}
+	var err error
+	if out.Settings, err = build.LoadSettings(ctx, e.DB.R); err != nil {
+		return out, err
+	}
+	if out.ServerAMD64, err = build.DefaultBuilder(ctx, e.DB.R, "amd64"); err != nil {
+		return out, err
+	}
+	out.ServerARM64, err = build.DefaultBuilder(ctx, e.DB.R, "arm64")
+	return out, err
 }
 
 // ---- registration ----
@@ -865,15 +945,14 @@ func registerBuildActions(r *actions.Registry, d *svcDeps, e *BuildEngine) {
 		},
 	})
 	actions.Register(r, actions.Def[actions.None, BuildSettingsOut]{
-		Name: "builds.settings_get", Summary: "The build limits: memory and CPU of the build container, the build cache's size cap, how many builds run at once, and the longest a build may take.",
+		Name: "builds.settings_get", Summary: "The build limits: memory and CPU of the build container, the build cache's size cap, how many builds run at once, and the longest a build may take; and the builder server chosen for each processor. A builder server has limits of its own.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (BuildSettingsOut, error) {
-			s, err := build.LoadSettings(ctx, e.DB.R)
-			return BuildSettingsOut{Settings: s, Image: build.BuildKitImage}, err
+			return e.settingsOut(ctx)
 		},
 	})
 	actions.Register(r, actions.Def[BuildSettingsIn, BuildSettingsOut]{
-		Name: "builds.settings_set", Summary: "Set the build limits (the complete set). Memory and CPU apply from the next build (the build container is recreated); the cache cap is enforced after each build.",
+		Name: "builds.settings_set", Summary: "Set the build limits (the complete set). Memory and CPU apply from the next build (the build container is recreated); the cache cap is enforced after each build. Optionally chooses the builder server for each processor: root on that server can read the source, the tokens and variables of what is built there, and controls every image it builds.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(BuildSettingsIn) string { return "builds" },
 		Execute: func(ctx context.Context, _ actions.Call, in BuildSettingsIn) (BuildSettingsOut, error) {
 			return e.settingsSet(ctx, in)
@@ -945,4 +1024,22 @@ func (e *BuildEngine) clearCache(ctx context.Context) (ClearCacheOut, error) {
 		}
 	}
 	return out, nil
+}
+
+// buildsElsewhere reports that builds for this server's processor go to a builder server,
+// from where the image travels back.
+func buildsElsewhere(ctx context.Context, q build.Querier) bool {
+	name, err := build.DefaultBuilder(ctx, q, runtime.GOARCH)
+	return err != nil || name != ""
+}
+
+// buildJobTimeout bounds a build's job: the build, the load and a margin; an image that goes
+// on to another server has the transfer's own longest time too, so that a good transfer is
+// not cut by the job's limit. A stuck one ends by its limits for silence.
+func buildJobTimeout(set build.Settings, elsewhere bool) int {
+	s := set.TimeoutS + int(build.LoadMargin/time.Second) + 120
+	if elsewhere {
+		s += int(build.LoadMaxTime / time.Second)
+	}
+	return s
 }

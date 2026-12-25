@@ -269,6 +269,9 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 			rr, release := r.pick(ctx, srv)
 			defer release()
 			out, err := rr.runDelete(rr.leaseCtx(ctx), c, jobID)
+			if err == nil {
+				rr.removeGoneBuilt(ctx, p.Service)
+			}
 			// The service's rows are gone after a delete: nothing is left to settle.
 			return out, err
 		}
@@ -630,6 +633,9 @@ func (r *Runner) deleteRows(ctx context.Context, service int64) (projectGone boo
 		if err := dropKeptRecords(ctx, tx, service); err != nil {
 			return err
 		}
+		if err := noteBuiltGone(ctx, tx, service, time.Now()); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, service); err != nil {
 			return err
 		}
@@ -878,6 +884,9 @@ func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate erro
 			}
 		}
 		if err := dropKeptRecords(ctx, tx, r.id); err != nil {
+			return err
+		}
+		if err := noteBuiltGone(ctx, tx, r.id, time.Now()); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, r.id); err != nil {

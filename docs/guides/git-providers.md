@@ -24,6 +24,8 @@ The provider must reach your panel at a public address with a valid certificate.
 
 A preview builds what anyone who may push a branch has written, and that can name other repositories as submodules. Use a token limited to this repository.
 
+A branch whose name has a `+` gets no preview.
+
 ## Commit statuses
 
 Save a second token under Settings › Builds, then choose it as the **Status token** of the app's source. Give it only the right to write commit statuses, and give the token that fetches the code read rights only: a Dockerfile can read the fetch token, never the status token.
@@ -31,3 +33,13 @@ Save a second token under Settings › Builds, then choose it as the **Status to
 - The status is sent only to the repository's own host (for Bitbucket, its API).
 - Bitbucket needs a link, so a panel domain must be set.
 - A git server on a private address gets no status.
+
+## Apps on a connected server
+
+An app built from Git, or from a folder you send, can run on a connected server. It is built on the panel's server; the image is checked and passed on to the other server, and is not kept on the panel. The two servers need the same processor, and the other server needs room for the unpacked image. A connected server can also be made a builder on its own console (`serverdock-agent builder on`, with its own limits `--memory`, `--cpus` and `--cache`) and then chosen under Settings › Builds for its processor. A build for a server runs on the builder chosen for that server's processor; with none chosen it runs on the panel's server, when that has the processor, and is refused otherwise. A folder you send is always built on the panel's server, and the build time limit is the panel's.
+
+What a builder server can read: the source, the Git credential it is given (a stored one may cover more than one repository) and **all** variables of the apps built there, because the app's `serverdock.toml` says which of them the build gets. Its caches keep source code until `builder off`, also after the server was removed from the panel.
+
+## The processor
+
+An image is built for the processor of the server that runs it. A `FROM` line with `--platform` that names another processor makes the build fail. Remove the `--platform`.

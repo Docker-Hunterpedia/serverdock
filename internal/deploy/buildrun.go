@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -112,6 +113,8 @@ type buildRow struct {
 	configID int64
 	// The folder of the repository a static site's build publishes: the source's, or the file's.
 	folder string
+	// Where the app runs, and so where its image goes.
+	server Server
 }
 
 func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildIn) (RunBuildOut, error) {
@@ -121,10 +124,11 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	var b buildRow
 	var commit, repo, provider sql.NullString
 	var inst sql.NullInt64
+	var server sql.NullString
 	err := e.DB.R.QueryRowContext(ctx, `SELECT b.id, b.service_id, b.number, b.status, b.ref, b.commit_sha, b.status_repo, b.status_installation, b.status_provider, pr.name, s.name,
-		b.source, ifnull(b.upload_id, ''), ifnull(b.upload_sha256, ''), ifnull(b.upload_bytes, 0)
+		b.source, ifnull(b.upload_id, ''), ifnull(b.upload_sha256, ''), ifnull(b.upload_bytes, 0), pr.server_name
 		FROM builds b JOIN services s ON s.id = b.service_id JOIN projects pr ON pr.id = s.project_id WHERE b.job_id = ?`, in.Job).
-		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name, &b.source, &b.uploadID, &b.uploadSum, &b.uploadSize)
+		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name, &b.source, &b.uploadID, &b.uploadSum, &b.uploadSize, &server)
 	if err != nil {
 		return RunBuildOut{}, errors.New("the build could not be read")
 	}
@@ -133,6 +137,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	}
 	b.commit, b.statusRepo, b.statusInst = commit.String, repo.String, inst.Int64
 	b.statusProvider = provider.String
+	b.server = OfProject(server.String, server.Valid)
 	// Whether the queued build already named its commit (and so already sent a status).
 	known := b.commit != ""
 	if b.status != "queued" && b.status != "running" {
@@ -155,12 +160,19 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 			if status != "failed" {
 				state = "error"
 			}
-			e.report(b, state, statusText(msg))
+			e.report(b, state, publicStatus(code, msg))
 		}
 		if code == build.CodeCancelled {
 			return RunBuildOut{Build: b.number, Status: status}, ctx.Err()
 		}
 		return RunBuildOut{Build: b.number, Status: status}, errors.New(msg)
+	}
+	failWith := func(err error) (RunBuildOut, error) {
+		var f *build.Failure
+		if errors.As(err, &f) {
+			return fail(f.Code, f.Msg)
+		}
+		return fail(build.CodeBuild, err.Error())
 	}
 	// Before the source is read: without the hook, a preview's build would run with the
 	// ordinary git token, cache and secrets.
@@ -268,10 +280,33 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	log = build.NewLogBuffer(req.Secrets())
 	e.live.Store(b.id, log)
 	defer e.live.Delete(b.id)
+	// Nothing is built whose image could not be sent, or for which there is no place.
+	arch := runtime.GOARCH
+	if !b.server.Local {
+		var err error
+		if arch, err = e.checkTarget(ctx, b.server); err != nil {
+			return failWith(err)
+		}
+		if upload {
+			log.Line("== A folder you send is built on this server.")
+		}
+		req.Sink = e.sendSink(b.server, req.Tag, log)
+	}
+	builder, err := e.place(ctx, b.server, arch, upload, req.Preview)
+	if err != nil {
+		return failWith(err)
+	}
 	if b.statusRepo != "" {
 		e.report(b, commitstatus.Running, "Building on ServerDock")
 	}
-	res, err := e.Builder.Run(ctx, req, log, func(stage string) {
+	run := e.Builder.Run
+	if !builder.Local {
+		log.Line("== building on the builder server " + builder.Name)
+		run = func(ctx context.Context, req build.Request, log *build.LogBuffer, onStage func(string)) (build.Result, error) {
+			return e.runOn(ctx, builder, req, log, onStage)
+		}
+	}
+	res, err := run(ctx, req, log, func(stage string) {
 		_ = e.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE builds SET stage = ? WHERE id = ? AND status = 'running'`, stage, b.id)
 			return err
@@ -298,7 +333,12 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		var bf *build.Failure
 		if errors.As(err, &bf) {
 			left = bf.Left
-			return fail(bf.Code, bf.Msg)
+			msg := bf.Msg
+			// A recorded commit may have left the repository since: the failure names it.
+			if next, nerr := e.buildNext(context.WithoutCancel(ctx), in.Job); nerr == nil && next != nil && bf.Code == build.CodeBuild && len(b.commit) >= 12 {
+				msg = "the recorded commit " + b.commit[:12] + " was not built (is it still in the repository?): " + msg
+			}
+			return fail(bf.Code, msg)
 		}
 		if ctx.Err() != nil {
 			return fail(build.CodeCancelled, "the build was stopped")
@@ -313,7 +353,8 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		// takes it, so one whose deploy is superseded, cancelled or never queued is still
 		// cleaned up. Until that deploy runs, the busy rule (the build and deploy jobs
 		// hold service:<id>) keeps cleanup away from it (plan 0026 D).
-		if strings.HasPrefix(res.ImageID, "sha256:") {
+		// An image on another server is in that agent's own list, not in this one.
+		if b.server.Local && strings.HasPrefix(res.ImageID, "sha256:") {
 			_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO managed_images(image_id, ref, first_seen) VALUES (?, ?, ?)`, res.ImageID, res.Tag, e.now().Unix())
 			return err
 		}
@@ -324,8 +365,12 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	// Whatever else was to follow the build must never turn into an ordinary deploy.
 	if next, err := e.buildNext(ctx, in.Job); err != nil {
 		return fail("deploy_not_queued", "the image was built, but what follows it could not be read")
-	} else if next != nil {
-		return fail("deploy_not_queued", "the image was built, but what follows this build is not built yet")
+	} else if next != nil && next.Kind != NextDeploy {
+		if err := e.followUp(b, *next, res, log); err != nil {
+			e.Log.Warn("what follows a build could not be queued", "build", b.id, "err", agent.CleanText(err.Error(), 200))
+			return fail("deploy_not_queued", "the image was built, but what follows this build could not be queued")
+		}
+		return RunBuildOut{Build: b.number, Status: "succeeded"}, nil
 	}
 	log.Line("== queuing the deploy of " + res.Tag)
 	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload", folder: b.folder, preview: in.preview})
@@ -360,6 +405,19 @@ func (e *BuildEngine) sweepUploads() {
 	if err := s.Sweep(ctx); err != nil {
 		e.Log.Warn("the old uploads could not be swept", "err", err.Error())
 	}
+}
+
+// publicStatus is the text of a failed build's commit status, which anyone may read on a
+// public repository. What a delivery or a builder says names servers and their disks, so only
+// a fixed text of it leaves the panel.
+func publicStatus(code, msg string) string {
+	switch code {
+	case build.CodeLoad, build.CodeTransfer, build.CodeDiskFull:
+		return "The image could not be delivered"
+	case build.CodeBuilder, build.CodeBuilderOffline:
+		return "The builder could not run the build"
+	}
+	return statusText(msg)
 }
 
 func statusText(msg string) string {

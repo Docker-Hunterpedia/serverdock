@@ -91,10 +91,10 @@ func (r *recordingRunner) assertClean(t *testing.T) {
 		default:
 			t.Errorf("an HTTP request produced a %q actor for %s", c.kind, c.info.Name)
 		}
-		if c.kind == actions.KindToken && c.err == nil && (c.info.Sensitive || c.info.Risk == actions.RiskDestructive || c.info.SessionOnly || c.info.ConsoleOnly || c.info.JobOnly) {
+		if c.kind == actions.KindToken && c.err == nil && (c.info.Sensitive || c.info.Risk == actions.RiskDestructive || c.info.SessionOnly || c.info.ConsoleOnly || c.info.JobOnly || c.info.WebhookOnly) {
 			t.Errorf("a token ran %s (sensitive=%v destructive=%v session-only=%v console-only=%v)", c.info.Name, c.info.Sensitive, c.info.Risk == actions.RiskDestructive, c.info.SessionOnly, c.info.ConsoleOnly)
 		}
-		if (c.info.ConsoleOnly || c.info.JobOnly) && c.err == nil {
+		if (c.info.ConsoleOnly || c.info.JobOnly || c.info.WebhookOnly) && c.err == nil {
 			t.Errorf("a console-only or job-only action ran over HTTP: %s", c.info.Name)
 		}
 	}
@@ -193,6 +193,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, stubApplier{}, nil), ReservedPorts: []int{8443},
 		Exposure: stubPorts{}, Now: now, Box: box, Builds: builds})
 	builds.RegisterUploads(reg, nil)
+	builds.RegisterImageHooks(reg, nil)
 	github.RegisterActions(reg, &github.App{DB: st, Box: box, Now: now})
 	previews.Register(reg, previews.Deps{DB: st, Box: box, Now: now})
 	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: os.TempDir(), Supervised: true, Now: now})
@@ -533,7 +534,7 @@ func validInput(name string) string {
 		return `{"project":"p"}`
 	case "previews.list":
 		return `{}`
-	case "previews.rebuild", "previews.remove":
+	case "previews.rebuild", "previews.remove", "previews.compose_diff":
 		return `{"project":"p","number":1}`
 	case "previews.approve":
 		return `{"project":"p","number":1,"sha":"` + strings.Repeat("a", 40) + `"}`
@@ -545,8 +546,12 @@ func validInput(name string) string {
 	// Builds (plan 0007).
 	case "services.set_git_source":
 		return `{"service":"p/x","git":{"repo_url":"https://github.com/o/r","branch":"main"}}`
-	case "builds.start", "builds.list", "webhooks.get", "webhooks.create", "webhooks.delete":
+	case "builds.start", "builds.list", "webhooks.get", "webhooks.create", "webhooks.delete", "image_hooks.get", "image_hooks.create", "image_hooks.delete":
 		return `{"service":"p/x"}`
+	case "ci.workflow":
+		return `{"service":"p/x","branch":"main"}`
+	case "services.deploy_image":
+		return `{"service":"p/x","image":"nginx@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
 	case "builds.get", "builds.cancel", "builds.log":
 		return `{"service":"p/x","number":1}`
 	case "builds.settings_set":
@@ -669,6 +674,8 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 429
 					case "domains.check", "certificates.get", "databases.access_ca":
 						want = 503 // the fixture has no checker or domain store: an authorised call says "unavailable"
+					case "previews.compose_diff":
+						want = 404 // the fixture has no preview
 					case "ports.activity":
 						want = 404 // the fixture has no forwarded port
 					case "certificates.inspect":
@@ -679,6 +686,8 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 409 // the fixture's database has no known version
 					case "builds.upload_info":
 						want = 409 // the fixture's service is a database: it takes no upload
+					case "ci.workflow":
+						want = 409 // the fixture's service is a database: no CI job deploys it
 					}
 				}
 				if info.Name == "builds.upload_info" && cred == "token write" {

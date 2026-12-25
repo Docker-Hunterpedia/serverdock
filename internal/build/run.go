@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
-	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 )
 
 // Stage names a build reports (builds.stage).
@@ -45,20 +45,24 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	if err != nil {
 		return Result{}, &Failure{Code: CodeBuild, Msg: "the build settings are not valid: " + agent.CleanText(err.Error(), 200)}
 	}
-	set := Defaults()
-	if b.cfg.Settings != nil {
-		if s, err := b.cfg.Settings(ctx); err == nil {
-			set = s
-		}
+	if req.Sink == nil && b.cfg.Unpack == nil {
+		return Result{}, &Failure{Code: CodeBuilder, Msg: "this builder only sends images: it loads none"}
+	}
+	set, err := b.settings(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	if req.TimeoutS != 0 {
+		set.TimeoutS = req.TimeoutS
 	}
 	if req.Preview != nil {
 		set.CacheMB = min(set.CacheMB, PreviewCacheMB)
 	}
-	bctx, cancel := context.WithTimeoutCause(ctx, time.Duration(set.TimeoutS)*time.Second, errBuildTimeout)
-	defer cancel()
-	// Ends the build like a cancel, with its own reason (a preview that fills the disk).
-	bctx, stopBuild := context.WithCancelCause(bctx)
-	defer stopBuild(nil)
+	timeout := time.Duration(set.TimeoutS) * time.Second
+	bctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	clock := time.AfterFunc(timeout, func() { cancel(errBuildTimeout) })
+	defer clock.Stop()
 
 	onStage(StageBuilder)
 	// Registered before the builder is taken, so that it runs after the builder is given
@@ -67,11 +71,15 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		defer b.endFork(ctx, log)
 	}
 	if req.Preview != nil {
-		unwatch, err := b.watchDisk(bctx, stopBuild, log)
+		unwatch, err := b.watchDisk(bctx, cancel, log)
 		if err != nil {
 			return Result{}, err
 		}
-		defer unwatch()
+		defer func() {
+			if unwatch() && !req.Preview.Fork {
+				b.dropFilledCache(context.WithoutCancel(ctx), req.Preview.Project, log)
+			}
+		}()
 		if req.Preview.Fork {
 			log.Line("== Submodules are not fetched for a pull request from a fork.")
 		}
@@ -127,7 +135,13 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 			return Result{}, b.ctxFailure(bctx, err)
 		}
 		log.Line("== fetching " + req.Repo.URL + " (" + refText(req) + ") in a run of its own")
-		defer b.removeExport(context.WithoutCancel(ctx), id)
+		// Not after a stop: release removes the container and its /tmp with it, and until it
+		// has ended every buildctl, a full disk would go on being written to.
+		defer func() {
+			if bctx.Err() == nil {
+				b.removeExport(context.WithoutCancel(ctx), id)
+			}
+		}()
 		if err := b.export(bctx, id, req, log, set); err != nil {
 			return Result{}, b.ctxFailure(bctx, err)
 		}
@@ -162,57 +176,63 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	if err != nil {
 		return Result{}, b.ctxFailure(bctx, &Failure{Code: CodeBuild, Msg: "the build could not be started: " + log.Redact(agent.CleanText(err.Error(), 200))})
 	}
-	// A load that fails can leave a broken image under this build's name. It is removed again,
-	// if the name was not there before (and only then: an inspect that failed says nothing).
-	_, ierr := b.cfg.Docker.ImageInspect(bctx, req.Tag)
-	absent := errors.Is(ierr, dockerapi.ErrNotFound)
-	// buildctl writes the image tar to stdout: it is piped straight into Docker's image
-	// load (no file, no buffering beyond the pipe). The load has its own deadline.
-	pr, pw := io.Pipe()
-	lctx, lcancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(set.TimeoutS)*time.Second+LoadMargin)
+	// buildctl writes the image tar to stdout: it is piped straight into Load, which
+	// refuses any image name but this build's tag before the archive ends (no file, no
+	// buffering beyond the pipe), or into the request's Sink. The load has its own deadline.
+	bound := timeout + LoadMargin
+	if req.Sink != nil {
+		bound = timeout + LoadMaxTime + LoadMargin
+	}
+	lctx, lcancel := context.WithTimeout(context.WithoutCancel(ctx), bound)
 	defer lcancel()
 	stop := context.AfterFunc(ctx, lcancel) // a cancel of the job still ends the load
 	defer stop()
+	rawR, rawW := io.Pipe()
 	type loadRes struct {
-		names []string
-		err   error
+		id  string
+		err error
 	}
 	loaded := make(chan loadRes, 1)
-	defer func() {
-		if err != nil && absent {
-			b.untagFailed(context.WithoutCancel(ctx), req.Tag, log)
-		}
-	}()
+	sink := req.Sink
+	if sink == nil {
+		sink = b.LoadSink(req.Tag, log)
+	}
 	go func() {
-		li, err := b.cfg.Docker.ImageLoad(lctx, pr)
-		pr.CloseWithError(errors.New("load ended"))
-		loaded <- loadRes{li.Names, err}
-	}()
-	// buildctl's stdout goes through relayImage, which refuses any image name but this
-	// build's tag before the archive ends (and so before Docker tags anything).
-	rawR, rawW := io.Pipe()
-	relayed := make(chan error, 1)
-	go func() {
-		err := relayImage(lctx, pw, rawR, req.Tag)
+		// A sink that waits for more is woken by the end of the load's context.
+		unhook := context.AfterFunc(lctx, func() {
+			rawR.CloseWithError(context.Cause(lctx))
+			if req.Sink != nil {
+				cancel(context.Cause(lctx)) // the build's own clock has stopped
+			}
+		})
+		defer unhook()
+		id, err := sink(lctx, rawR)
 		if err != nil {
-			pw.CloseWithError(err)
 			rawR.CloseWithError(err)
+			if req.Sink != nil {
+				cancel(err) // a build that writes nothing more does not see the closed pipe
+			}
 		} else {
-			pw.Close()
-			_, _ = io.Copy(io.Discard, rawR) // trailing bytes after the archive
+			_, _ = io.Copy(io.Discard, rawR)
 		}
-		relayed <- err
+		loaded <- loadRes{id, err}
 	}()
-	code, err := b.start(bctx, eid, rawW, log)
+	var out io.Writer = rawW
+	if req.Sink != nil {
+		// The sending has limits of its own: the build's clock ends at the archive's first byte.
+		out = &firstWrite{w: rawW, f: func() { clock.Stop() }}
+	}
+	code, err := b.start(bctx, eid, out, log)
 	log.Flush()
 	if err != nil || code != 0 {
 		rawW.CloseWithError(errors.New("build failed"))
-		pw.CloseWithError(errors.New("build failed"))
-		lcancel()
-		rerr := <-relayed
-		<-loaded
-		if rerr != nil && (errors.Is(rerr, errForeignName) || strings.Contains(rerr.Error(), "image archive")) {
-			return Result{}, &Failure{Code: CodeLoad, Msg: "the build's image archive was refused: " + agent.CleanText(rerr.Error(), 200)}
+		// A Docker that does not answer the broken load is given up after a moment.
+		grace := time.AfterFunc(failedLoadGrace, lcancel)
+		lr := <-loaded
+		grace.Stop()
+		// What the load itself refused is the reason, not buildctl's broken pipe.
+		if f := loadFailure(lr.err, log); f != nil && (!errors.Is(lr.err, ErrLoadDocker) || req.Sink != nil && ctx.Err() == nil) {
+			return Result{}, f
 		}
 		if bctx.Err() != nil {
 			return Result{}, b.ctxFailure(bctx, bctx.Err())
@@ -239,34 +259,18 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	}
 	rawW.Close()
 	onStage(StageLoad)
-	log.Line("== loading the image into Docker")
-	rerr := <-relayed
+	if req.Sink == nil {
+		log.Line("== loading the image into Docker")
+	}
 	lr := <-loaded
-	if rerr != nil {
-		return Result{}, &Failure{Code: CodeLoad, Msg: "the build's image archive was refused: " + agent.CleanText(rerr.Error(), 200)}
-	}
-	if lr.err == nil && !loadedOK(lr.names, req.Tag) {
-		return Result{}, &Failure{Code: CodeLoad, Msg: "Docker did not load exactly this build's image"}
-	}
 	if lr.err != nil {
 		if ctx.Err() != nil {
 			return Result{}, b.ctxFailure(ctx, ctx.Err())
 		}
-		return Result{}, &Failure{Code: CodeLoad, Msg: "the image could not be loaded into Docker: " + log.Redact(agent.CleanText(lr.err.Error(), 200))}
-	}
-	info, err := b.cfg.Docker.ImageInspect(lctx, req.Tag)
-	if err != nil {
-		return Result{}, &Failure{Code: CodeLoad, Msg: "the built image is not in Docker after the load"}
-	}
-	if info.HasReservedLabel {
-		// The image is Docker's now and ServerDock will never record it: remove it by the
-		// id Docker just reported, never forced (best effort).
-		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		if err := b.cfg.Docker.ImageRemove(rctx, info.ID); err != nil {
-			log.Line("== note: the refused image could not be removed now; clean-up will not touch it, remove it with docker image rm")
+		if f := loadFailure(lr.err, log); f != nil {
+			return Result{}, f
 		}
-		rcancel()
-		return Result{}, &Failure{Code: CodeBuild, Msg: "the built image carries a serverdock.* label, which ServerDock reserves; remove it from the Dockerfile"}
+		return Result{}, &Failure{Code: CodeLoad, Msg: "the image could not be loaded into Docker: " + log.Redact(agent.CleanText(lr.err.Error(), 200))}
 	}
 	b.prune(context.WithoutCancel(ctx), id, set, log)
 	log.Line("== built " + req.Tag)
@@ -274,20 +278,97 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	if commit == "" {
 		commit = log.Commit()
 	}
-	return Result{Tag: req.Tag, ImageID: info.ID, Commit: commit}, nil
+	return Result{Tag: req.Tag, ImageID: lr.id, Commit: commit}, nil
 }
 
-// untagFailed removes what a failed load left under this build's name. What goes wrong
-// here is noted and does not replace the build's own error.
-func (b *Builder) untagFailed(ctx context.Context, tag string, log *LogBuffer) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	err := b.cfg.Docker.ImageUntag(ctx, tag)
-	if err == nil || errors.Is(err, dockerapi.ErrNotFound) {
-		return
+// LoadSink loads the archive of one build into this builder's Docker, checking all of it
+// (Load). It is for the panel's server: it needs Config.Unpack.
+func (b *Builder) LoadSink(tag string, log *LogBuffer) Sink {
+	return func(ctx context.Context, archive io.Reader) (string, error) {
+		o := LoadOptions{Ref: tag, Arch: runtime.GOARCH, Unpack: b.cfg.Unpack, Free: b.cfg.Free, Unwatched: b.unwatched(log)}
+		if p, ok := archive.(*io.PipeReader); ok {
+			o.Interrupt = func(cause error) { p.CloseWithError(cause) }
+		}
+		if o.Unpack == nil {
+			return "", &Failure{Code: CodeBuilder, Msg: "this builder only sends images: it loads none"}
+		}
+		id, err := Load(ctx, b.cfg.Docker, archive, o)
+		if NameMayAppear(err) {
+			log.Line("== note: Docker may still finish loading; if " + tag + " appears, ServerDock removes it within a day")
+		}
+		if NameLeft(err) {
+			b.cfg.Log.Warn("the image of a failed load could not be removed", "image", tag)
+			log.Line("== note: what the failed load left could not be removed; remove it with docker image rm " + tag)
+		}
+		return id, err
 	}
-	b.cfg.Log.Warn("the image of a failed load could not be removed", "image", tag, "err", err)
-	log.Line("== note: what the failed load left could not be removed; remove it with docker image rm " + tag)
+}
+
+// settings are the limits of this builder now. Settings that cannot be read are the
+// defaults, unless the failure says why nothing may be built.
+func (b *Builder) settings(ctx context.Context) (Settings, error) {
+	if b.cfg.Settings == nil {
+		return Defaults(), nil
+	}
+	s, err := b.cfg.Settings(ctx)
+	var f *Failure
+	switch {
+	case errors.As(err, &f):
+		return Settings{}, f
+	case err != nil:
+		return Defaults(), nil
+	}
+	return s, nil
+}
+
+// failedLoadGrace is how long Docker has to answer the load of a build that failed.
+const failedLoadGrace = 10 * time.Second
+
+// loadFailure words what Load refused or stopped; nil when err is only the broken stream
+// of a build that failed.
+func loadFailure(err error, log *LogBuffer) *Failure {
+	var sent *Failure // what a sink worded
+	switch {
+	case errors.As(err, &sent):
+		return sent
+	case errors.Is(err, errLabel), errors.Is(err, ErrLoadLabel):
+		return &Failure{Code: CodeBuild, Msg: "the built image carries a serverdock.* label, which ServerDock reserves; remove it from the Dockerfile"}
+	case errors.Is(err, errPlatform), errors.Is(err, ErrLoadPlatform):
+		return &Failure{Code: CodeBuild, Msg: "the built image is not for this server's processor; remove --platform from the Dockerfile's FROM lines"}
+	case Refused(err):
+		return &Failure{Code: CodeLoad, Msg: "the build's image archive was refused: " + agent.CleanText(err.Error(), 200)}
+	case errors.Is(err, ErrLoadTooBig), errors.Is(err, ErrLoadTooLong), errors.Is(err, ErrLoadStalled), errors.Is(err, ErrLoadDiskFull),
+		errors.Is(err, ErrLoadNoDisk), errors.Is(err, ErrLoadNotExact), errors.Is(err, ErrLoadNotThere), errors.Is(err, ErrLoadOtherID):
+		return &Failure{Code: CodeLoad, Msg: err.Error()}
+	case errors.Is(err, ErrLoadDocker):
+		return &Failure{Code: CodeLoad, Msg: "the image could not be loaded into Docker: " + log.Redact(agent.CleanText(err.Error(), 200))}
+	}
+	return nil
+}
+
+// unwatched lets a ServerDock that runs in a container load an image: it cannot see the
+// host's directories. Anywhere else an unreadable disk refuses the load.
+func (b *Builder) unwatched(log *LogBuffer) func() {
+	if !b.cfg.InContainer {
+		return nil
+	}
+	return func() {
+		log.Line("== note: ServerDock runs in a container and cannot read the free space of Docker's disk, so it is not watched during this load")
+	}
+}
+
+// firstWrite calls f once, before the first write goes on to w.
+type firstWrite struct {
+	w io.Writer
+	f func()
+}
+
+func (w *firstWrite) Write(p []byte) (int, error) {
+	if w.f != nil && len(p) > 0 {
+		w.f()
+		w.f = nil
+	}
+	return w.w.Write(p)
 }
 
 var errBuildTimeout = errors.New("build: the build ran past its time budget")

@@ -281,10 +281,12 @@ func isLayerStatus(s string) bool {
 // values are never returned; ReservedLabelKeys lists the label keys that start
 // with "serverdock." so the policy can refuse a spoofing image.
 type ImageInfo struct {
-	ID           string
-	RepoDigests  []string // at most maxImageList, each cleaned and capped
-	ExposedPorts []string // "8080/tcp", sorted, same bounds
-	Volumes      []string // sorted, same bounds
+	ID string
+	// OS and Architecture are Docker's words for what the image runs on (cleaned).
+	OS, Architecture string
+	RepoDigests      []string // at most maxImageList, each cleaned and capped
+	ExposedPorts     []string // "8080/tcp", sorted, same bounds
+	Volumes          []string // sorted, same bounds
 	// VolumesAltered is true when Volumes is not exactly what the image declares (the list or
 	// an entry was cut or cleaned).
 	VolumesAltered    bool
@@ -327,9 +329,11 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 		return ImageInfo{}, err
 	}
 	var r struct {
-		ID          string
-		RepoDigests []string
-		Config      *struct {
+		ID           string
+		RepoDigests  []string
+		Os           string
+		Architecture string
+		Config       *struct {
 			ExposedPorts map[string]json.RawMessage
 			Volumes      map[string]json.RawMessage
 			Labels       map[string]json.RawMessage
@@ -342,7 +346,7 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 	if !isImageID(r.ID) {
 		return ImageInfo{}, errors.New("dockerapi: image inspect: bad image id")
 	}
-	info := ImageInfo{ID: r.ID, RepoDigests: capList(r.RepoDigests)}
+	info := ImageInfo{ID: r.ID, RepoDigests: capList(r.RepoDigests), OS: agent.CleanText(r.Os, 32), Architecture: agent.CleanText(r.Architecture, 32)}
 	if r.Config != nil {
 		info.ExposedPorts = capList(sortedKeys(r.Config.ExposedPorts))
 		volumes := sortedKeys(r.Config.Volumes)

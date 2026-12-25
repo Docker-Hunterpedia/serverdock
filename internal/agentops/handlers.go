@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -22,14 +23,27 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
+
+// BuildKit is what a builder server's agent does with its *build.Builder.
+type BuildKit interface {
+	Run(ctx context.Context, req build.Request, log *build.LogBuffer, onStage func(string)) (build.Result, error)
+	ReadRepoFile(ctx context.Context, req build.Request, path string, log *build.LogBuffer) (data []byte, found bool, err error)
+	Sweep(ctx context.Context)
+	Remove(ctx context.Context) error
+}
 
 // Deps is what the agent-side handlers need. Docker, Instance and CheckCreate
 // are required: there is no default policy, and a nil CheckCreate is refused at
 // construction rather than treated as "allow".
 type Deps struct {
-	Docker *dockerapi.Client
+	// DiskFree reads the free space and size of the disks image_in fills (nil: the real one).
+	// Tests set it, so that they do not depend on how full the machine's disk is.
+	DiskFree  build.DiskFree
+	imageWait time.Duration // tests
+	Docker    *dockerapi.Client
 	// Instance is this install's id (lowercase hex). The agent sets
 	// serverdock.instance to it itself and derives the app network's name from
 	// it; the caller never names either.
@@ -112,6 +126,12 @@ type Deps struct {
 	// last 256). Empty: they are kept in memory only.
 	PulledFile string
 
+	// Builder is this enrolled server's own BuildKit (plan 0045). It builds only while the
+	// console said `builder on`. Nil: build_run is not served and no build/1 is listed.
+	Builder    BuildKit
+	buildAlive time.Duration // tests; 0: the package's
+	buildEnded func()        // tests: after build_run's last frame
+
 	// Upgrade is the agent's own upgrade (plan 0032 D5): set only for an enrolled agent that
 	// serverdock installed. Nil: agent_upgrade is not served and server_info lists no upgrade/1.
 	Upgrade Upgrader
@@ -130,8 +150,9 @@ type Deps struct {
 	Guard Guard
 
 	// Test hooks (zero in production).
-	freeBytes     func(path string) (uint64, error)
-	freeInodes    func(path string) (uint64, bool)
+	freeBytes  func(path string) (uint64, error)
+	freeInodes func(path string) (uint64, bool)
+
 	diskEvery     time.Duration // how often a restore test's load looks at the free space (0: restoreTestDiskEvery)
 	progressEvery time.Duration
 	lookup        func(ctx context.Context, host string) ([]netip.Addr, error)
@@ -184,6 +205,14 @@ type handlers struct {
 	// list tries them again.
 	leftHelpers sync.Map
 
+	// built is what image_in loaded (a remote agent's); imageLock is held by image_in and
+	// built_images_remove, one at a time.
+	built     *builtSet
+	imageLock chan struct{}
+	imageWait time.Duration // how long image_in waits for it
+	// building holds the one build_run that runs.
+	building chan struct{}
+
 	// ports and ipv6 are the state of plan 0043's tracks D (ports.go) and E (network6.go).
 	forwarded portState
 	ipv6      ipv6State
@@ -235,10 +264,27 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	if d.ProxyStore != nil && d.ProxyState == nil {
 		d.ProxyState = d.ProxyStore.Status
 	}
-	h := &handlers{Deps: d, network: NetworkName(d.Instance), labels: []string{LabelInstance + "=" + d.Instance}}
+	if d.imageWait <= 0 {
+		d.imageWait = buildBusy
+	}
+	if d.buildAlive <= 0 {
+		d.buildAlive = buildAlive
+	}
+	if d.buildEnded == nil {
+		d.buildEnded = func() {}
+	}
+	h := &handlers{Deps: d, building: make(chan struct{}, 1), imageLock: make(chan struct{}, 1), imageWait: d.imageWait, network: NetworkName(d.Instance), labels: []string{LabelInstance + "=" + d.Instance}}
 	if d.Remote {
 		h.acmeExtra = extraACMEDirectory(d.Log)
 		h.pulled = loadPulled(d.PulledFile)
+		built := ""
+		if d.PulledFile != "" {
+			built = filepath.Join(filepath.Dir(d.PulledFile), "built.json")
+		}
+		var err error
+		if h.built, err = loadBuilt(built); err != nil {
+			d.Log.Warn("the list of built images could not be read: what it named is neither started nor removed; build again", "err", agent.CleanText(err.Error(), 128))
+		}
 		for _, id := range d.pulledSeed {
 			_ = h.pulled.add(id)
 		}
@@ -301,6 +347,13 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	}
 	maps.Copy(table, h.portOps()) // plan 0043, local-only
 	h.initIPv6()
+	if d.Remote { // plan 0045: an enrolled server receives built images; the panel loads its own
+		table[agent.OpImageIn] = h.imageIn
+		table[agent.OpBuiltImagesRemove] = h.builtImagesRemove
+	}
+	if d.Remote && d.Builder != nil {
+		table[agent.OpBuildRun] = h.buildRun
+	}
 	if d.Remote && d.Upgrade != nil {
 		table[agent.OpAgentUpgrade] = h.agentUpgrade
 	}
@@ -629,6 +682,7 @@ func (h *handlers) imageInspect(ctx context.Context, raw json.RawMessage, _ *age
 		ReservedLabelKeys: capped(info.ReservedLabelKeys, maxReserved),
 		Version:           info.Version,
 		Engines:           info.Engines,
+		Arch:              info.Architecture,
 	}, nil
 }
 
@@ -692,7 +746,7 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 	if a.Spec.Image != a.ImageID {
 		return nil, opErr(agent.CodePolicy, "the image must be the expected image id")
 	}
-	if h.pulled != nil && !h.pulled.has(a.ImageID) {
+	if !h.mayRun(a.ImageID) {
 		return nil, opErr(agent.CodePolicy, "this agent did not pull that image: pull it first")
 	}
 	if h.Remote {

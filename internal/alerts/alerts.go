@@ -92,6 +92,8 @@ const (
 	KindPortOpenedByToken = "port_opened_by_token"
 	// KindDatabaseAccessClosed: ServerDock removed the access to a database from outside.
 	KindDatabaseAccessClosed = "database_access_closed"
+	// KindCIDeploy: a CI job asked for a deploy (plan 0045).
+	KindCIDeploy = "ci_deploy"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).

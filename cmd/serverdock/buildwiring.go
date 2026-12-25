@@ -57,14 +57,15 @@ func outboundPolicy(st *store.Store, docker *dockerapi.Client) func(ctx context.
 func newBuildWiring(st *store.Store, box *secretbox.Box, docker *dockerapi.Client, instance string, log *slog.Logger) *buildWiring {
 	pol := outboundPolicy(st, docker)
 	cache := webhook.DBReplay{DB: st} // per-source quotas, survives restarts
-	b := build.New(build.Config{Docker: docker, Instance: instance, Policy: pol, Log: log,
+	b := build.New(build.Config{Docker: docker, Instance: instance, Policy: pol, Log: log, Unpack: build.UnpackLayer,
 		InContainer: policy.RunningInContainer(policy.OSBindFS()),
 		Settings:    func(ctx context.Context) (build.Settings, error) { return build.LoadSettings(ctx, st.R) }})
 	gh := &github.App{DB: st, Box: box, Cache: cache, Policy: pol, Log: log}
 	w := &buildWiring{
 		builder: b, github: gh,
 		engine: &deploy.BuildEngine{DB: st, Box: box, Builder: b, GitHub: gh, Log: log, Statuses: &commitstatus.Client{Policy: pol}},
-		hooks:  serverHooks{generic: &webhook.Resolver{DB: st, Box: box, Cache: cache, Pulls: webhook.PreviewHooks{DB: st, Box: box}.Lookup}, gh: gh},
+		hooks: serverHooks{generic: &webhook.Resolver{DB: st, Box: box, Cache: cache, ImageHook: webhook.ImageHook(st, box, cache, nil),
+			Pulls: webhook.PreviewHooks{DB: st, Box: box}.Lookup}, gh: gh},
 	}
 	return w
 }
@@ -78,9 +79,11 @@ func (w *buildWiring) sweep(ctx context.Context, wg *sync.WaitGroup) {
 
 // dailyWithBuildSweep tries once more, with the daily job, what Sweep at start removes: the
 // cache of a fork's build that could not be removed when the build ended.
-func dailyWithBuildSweep(next func(context.Context), sweep func(context.Context)) func(context.Context) {
+func dailyWithBuildSweep(next func(context.Context), sweeps ...func(context.Context)) func(context.Context) {
 	return func(ctx context.Context) {
 		next(ctx)
-		sweep(ctx)
+		for _, sweep := range sweeps {
+			sweep(ctx)
+		}
 	}
 }

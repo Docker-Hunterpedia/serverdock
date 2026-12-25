@@ -43,6 +43,8 @@ var gatedActions = map[string]string{
 // exemptActions need no such question.
 var exemptActions = map[string]string{
 	"builds.log":                    "reads",
+	"ci.workflow":                   "writes the text of a file a person saves in their repository; it changes nothing",
+	"services.deploy_image":         "only the app's deploy hook runs it, for an image of the app's own repository; an app with a mounted folder is refused",
 	"cf_analytics.lookup":           "reads",
 	"compose.check":                 "reads",
 	"databases.create":              "a new service has no bind mount; needs a fresh code",

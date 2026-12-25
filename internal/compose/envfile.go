@@ -150,6 +150,7 @@ func (l *loader) withFiles(at string, svc *Service, uses []fileUse) {
 	var names []string
 	from := map[string]Var{}
 	for _, u := range uses {
+		svc.EnvFiles = append(svc.EnvFiles, u.path)
 		vars, ok := l.pasted[u.path]
 		if !ok {
 			svc.NotPasted = append(svc.NotPasted, u.path)
