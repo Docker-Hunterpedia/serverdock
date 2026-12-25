@@ -30,8 +30,10 @@ type farHK struct {
 	// noImages fails the image list; refuse is the conflict a removal answers with.
 	noImages bool
 	refuse   string
-	// blind fails every image_inspect for another reason than "not there".
-	blind bool
+	// blind fails every image_inspect for another reason than "not there"; onInspect runs
+	// before an image_inspect is answered.
+	blind     bool
+	onInspect func()
 }
 
 var (
@@ -64,6 +66,9 @@ func newFarHK(t *testing.T) *farHK {
 		agent.OpImageInspect: func(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
 			var a agentops.ImageInspectArgs
 			_ = json.Unmarshal(raw, &a)
+			if f.onInspect != nil {
+				f.onInspect()
+			}
 			if f.blind {
 				return nil, &agent.OpError{Code: agent.CodeDocker, Msg: "Docker did not answer"}
 			}
@@ -494,5 +499,29 @@ func TestAServerThatGoesAwayInTheMiddleOfACleanup(t *testing.T) {
 	}
 	if agentAnswered(&agent.OpError{Code: agent.CodeTimeout}) || !agentAnswered(&agent.OpError{Code: agent.CodeDocker}) {
 		t.Error("an op that ran out of time is not an answer; Docker's failure is")
+	}
+}
+
+// A deploy that is queued while the server is being asked stops the mark: the busy check and
+// the mark are one transaction.
+func TestAJobThatStartsBetweenTheInspectAndTheMarkStopsTheRepair(t *testing.T) {
+	f := newFarHK(t)
+	hand := "sha256:" + strings.Repeat("8", 64)
+	mustExec(t, f.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, image_id, server_name)
+		VALUES (970, 9, 170, 'deploy', '{}', 'failed', 'user', '1', '2026-12-10T12:00:00.000Z', ?, 'box')`, hand)
+	f.gone = []string{hand}
+	f.onInspect = func() {
+		if _, err := f.st.W.Exec(`INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
+			VALUES ('deploy', 'service:9', 'queued', 'user', '1', 'b', 'x', '{}', 'x', 60, 'x')`); err != nil {
+			t.Error(err)
+		}
+	}
+	out, err := f.hk.run(context.Background(), "box")
+	if err != nil || !strings.Contains(out.Skipped, "a deploy started") || len(f.removed) != 0 {
+		t.Fatalf("%+v %v %v", out, err, f.removed)
+	}
+	var at *int64
+	if err := f.st.R.QueryRow(`SELECT image_removed_at FROM deploys WHERE id = 970`).Scan(&at); err != nil || at != nil {
+		t.Fatalf("%v %v", at, err)
 	}
 }
