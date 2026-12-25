@@ -994,8 +994,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved})
 	// Templates and adoption (plan 0044): their actions.
-	templateDeployed := templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS,
-		Password: opsClient.AppPassword})
+	templateWork := templates.NewBackground()
+	defer templateWork.Stop() // before the store's close
+	templateDeps := templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS,
+		Password: opsClient.AppPassword, Background: templateWork}
+	templateDeployed := templates.Register(reg, templateDeps)
 	adopt.Register(reg, adopt.Deps{})
 	// One-click databases (plan 0008): services made from pinned templates, through the same actions.
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
@@ -1007,6 +1010,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Dirs: dirs, Refresh: authStore, Log: log, OnFinished: alertEngine.BackupFinished,
 		OnTested: alertEngine.RestoreTestFinished, HoldDatabase: routes.HoldDatabase, MemAvailable: memAvailable, MemTotal: memTotal,
 		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) }}
+	backupDeps.Replacing, backupDeps.Restored = templates.Restoring(templateDeps)
 	backupRunner = backup.Register(reg, backupDeps)
 	// The one system invoker serves the job runner (it runs each job as the actor that
 	// queued it) and the reconciler (its two system-only actions).

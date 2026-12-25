@@ -136,7 +136,7 @@ func (d Deps) claimed(ctx context.Context, c actions.Call, in ProjectIn) (Claime
 		FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, in.Project, t.Web.Service).Scan(&live, &addressed)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return out, actions.Conflict("%s/%s is gone, so no account can have been made: delete the project and install again", in.Project, t.Web.Service)
+		return out, actions.Conflict("%s/%s is gone, so no account can have been made: delete the project's services and install again", in.Project, t.Web.Service)
 	case err != nil:
 		return out, err
 	case !live:

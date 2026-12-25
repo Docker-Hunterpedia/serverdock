@@ -12,7 +12,9 @@ import (
 	"maps"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -771,7 +773,7 @@ func TestAnUpdateNeverGoesBack(t *testing.T) {
 // listed here with the reason it need not be.
 func TestEveryPublishingInputIsGuarded(t *testing.T) {
 	exempt := map[string]string{
-		"databases.open_access": "a database, not the app: behind its own generated password, TLS and a list of addresses, by a signed-in administrator with a fresh code",
+		"databases.open_access": "a database, not the app: every opening first makes a live check of the running database (a wrong password is refused, the stored one works, no open access rule), then TLS and a list of addresses, by a signed-in administrator with a fresh code",
 		"guard.unban":           "the domain says where an address is banned",
 		"panel.set_domain":      "the panel's own domain",
 		"ports.activity":        "reads",
@@ -901,7 +903,7 @@ func TestRegisterJudgesWhatIsThere(t *testing.T) {
 		g.exec(`DROP TRIGGER deploys_snapshot_immutable`)
 		g.must("services.deploy", m{"service": db})
 		g.exec(`UPDATE deploys SET snapshot_json = json_set(snapshot_json, '$.image_ref', 'postgres:18.1-alpine')`)
-		g.refused("databases.register", m{"service": db}, "being deployed with another version")
+		g.refused("databases.register", m{"service": db}, "is being deployed")
 	})
 	for name, change := range map[string]string{
 		"the image":  `UPDATE services SET image_ref = 'postgres:17.5-alpine'`,
@@ -968,6 +970,8 @@ func TestTheStatusSaysWhatIsMissing(t *testing.T) {
 // An app with a published password: nothing is published until ServerDock changed it and
 // proved it, and whatever stops that leaves it shut.
 func TestAPublishedPasswordIsChangedBeforeAnAddress(t *testing.T) {
+	defer func(was time.Duration) { passwordPause = was }(passwordPause)
+	passwordPause = 0 // the presses here follow each other at once
 	g := newRig(t)
 	g.session()
 	g.refused("templates.install", m{"template": "umami", "project": "stats", "domain": "stats.example.com"}, "published password")
@@ -1099,6 +1103,9 @@ func TestAnUpdateDeploysARebuiltImage(t *testing.T) {
 			job = s.Job
 		}
 	}
+	if !strings.Contains(out.Notice, "Another tested build") {
+		t.Errorf("notice: %s", out.Notice)
+	}
 	var pin string
 	if err := g.st.R.QueryRow(`SELECT json_extract(snapshot_json, '$.pin_digest') FROM deploys WHERE job_id = ?`, job).Scan(&pin); err != nil || pin != rebuilt {
 		t.Errorf("%q %v %+v", pin, err, out)
@@ -1151,6 +1158,11 @@ func TestAnUpdateKilledAtEveryStepCanBeRepeated(t *testing.T) {
 		var image string
 		if err := g.st.R.QueryRow(`SELECT image_ref FROM services WHERE name = 'umami'`).Scan(&image); err != nil || !strings.HasSuffix(image, ":3.5.1") {
 			t.Errorf("killed at %d: %s %v", kill, image, err)
+		}
+		var newest, pin string
+		if err := g.st.R.QueryRow(`SELECT json_extract(x.snapshot_json, '$.image_ref'), ifnull(json_extract(x.snapshot_json, '$.pin_digest'), '') FROM deploys x
+			JOIN services s ON s.id = x.service_id WHERE s.name = 'umami' ORDER BY x.number DESC LIMIT 1`).Scan(&newest, &pin); err != nil || !strings.HasSuffix(newest, ":3.5.1") || pin == "" {
+			t.Errorf("killed at %d: the newest deploy: %s %q %v", kill, newest, pin, err)
 		}
 		if after := g.secrets("stats/umami"); !maps.Equal(after, before) {
 			t.Errorf("killed at %d: the passwords changed", kill)
@@ -1243,6 +1255,19 @@ func TestUpdateDetails(t *testing.T) {
 			t.Errorf("%q", got.Refused)
 		}
 	})
+	t.Run("a database image changed by hand", func(t *testing.T) {
+		g := old(t)
+		g.files.FS = newer(t)
+		g.exec(`UPDATE services SET image_ref = 'postgres:17.5-alpine' WHERE name = 'db'`)
+		g.exec(`UPDATE databases SET engine_version = '17'`)
+		// Unanswered it is a conflict, not the file's; answered "file" it moves the major version.
+		got := check(g)
+		if got.Refused != "" {
+			t.Errorf("unanswered: %q", got.Refused)
+		}
+		file := []compose.Choice{{Service: "db", Setting: "image", Use: compose.UseFile}}
+		g.refused("templates.update", m{"project": "stats", "digest": got.Digest, "choices": file}, "major version")
+	})
 	t.Run("an image the person keeps", func(t *testing.T) {
 		g := old(t)
 		g.exec(`UPDATE services SET image_ref = 'ghcr.io/umami-software/umami:3.3.0' WHERE name = 'umami'`)
@@ -1322,5 +1347,323 @@ func TestCatalogRefusals(t *testing.T) {
 		if _, err := Catalog(edited(t, change)); err == nil {
 			t.Error(name + " was taken")
 		}
+	}
+	// Systems and code: a variable that is "true" in the file passes every other check, so
+	// only the account's kind refuses it.
+	open := func(more ...[3]string) error {
+		_, err := Catalog(edited(t, append([][3]string{{"listmonk/compose.yaml", "LISTMONK_db__host:", "SIGNUPS: \"true\"\n      LISTMONK_db__host:"}}, more...)...))
+		return err
+	}
+	if err := open(); err != nil {
+		t.Fatal(err)
+	}
+	if err := open([3]string{"listmonk/template.toml", "[[database]]", "[[first_account.then]]\neffect = \"close_signup\"\nservice = \"listmonk\"\nvariable = \"SIGNUPS\"\n\n[[database]]"}); err == nil {
+		t.Error("an effect for a generated password was taken")
+	}
+	if _, err := Catalog(edited(t, [3]string{"uptime-kuma/template.toml", "[test]", "[unused]"})); err == nil {
+		t.Error("a template without test.from was taken")
+	}
+}
+
+// A stop while a deploy just ended: the password step is cancelled and waited for, and
+// nothing starts afterwards. "Try again" remains.
+func TestAStopWaitsForThePasswordStep(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "umami", "project": "stats"})
+	g.ran("stats")
+	g.live("stats")
+	var web int64
+	if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'umami'`).Scan(&web); err != nil {
+		t.Fatal(err)
+	}
+	asking, ended := make(chan struct{}), atomic.Bool{}
+	work := NewBackground()
+	d := Deps{Deps: compose.Deps{DB: g.st, Box: g.box}, Files: g.files, Background: work,
+		Password: func(ctx context.Context, _ agentops.AppPasswordArgs) (agentops.AppPasswordResult, error) {
+			close(asking)
+			<-ctx.Done()
+			time.Sleep(50 * time.Millisecond)
+			ended.Store(true)
+			return agentops.AppPasswordResult{}, ctx.Err()
+		}}
+	d.deployed(web, "succeeded")
+	<-asking
+	work.Stop()
+	if !ended.Load() {
+		t.Fatal("Stop did not wait")
+	}
+	d.deployed(web, "succeeded") // would close asking again if it ran
+	work.Stop()
+	if got := g.account("stats"); got != "unclaimed" {
+		t.Errorf("%s", got)
+	}
+}
+
+// Presses do not reach the app again at once after it was asked in vain.
+func TestPressingAgainAtOnceDoesNotAskTheAppAgain(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "umami", "project": "stats"})
+	g.ran("stats")
+	g.live("stats")
+	g.password = agentops.AppPasswordResult{State: agentops.PasswordOther}
+	g.refused("templates.claimed", m{"project": "stats"}, "neither the published one")
+	g.refused("templates.claimed", m{"project": "stats"}, "less than half a minute ago")
+	if len(g.asked) != 1 {
+		t.Fatalf("asked %d times", len(g.asked))
+	}
+	if got := g.must("templates.status", m{"project": "stats"}).(StatusOut); !strings.Contains(got.PasswordNote, "neither the published one") {
+		t.Errorf("%q", got.PasswordNote)
+	}
+	defer func(was time.Duration) { passwordPause = was }(passwordPause)
+	passwordPause = 0
+	g.password = agentops.AppPasswordResult{State: agentops.PasswordOurs}
+	g.must("templates.claimed", m{"project": "stats"})
+}
+
+// umami is a claimed umami, live, with its web service's id.
+func (g *rig) umami() (web int64) {
+	g.t.Helper()
+	g.session()
+	g.must("templates.install", m{"template": "umami", "project": "stats"})
+	g.ran("stats")
+	g.live("stats")
+	g.must("templates.claimed", m{"project": "stats"})
+	if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'umami'`).Scan(&web); err != nil {
+		g.t.Fatal(err)
+	}
+	return web
+}
+
+const restoreJob = `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, payload_json, actor_blob, enqueued_at, run_after, timeout_s, created_at)
+	VALUES ('restore', 'service:' || (SELECT id FROM services WHERE name = 'db'), ?, 'user', '1', '{}', '', 'x', 'x', 60, 'x')`
+
+// Security M1: nothing claims a project while its data is being replaced, and the end of a
+// restore is followed by the same one try as a deploy.
+func TestARestoreKeepsTheProjectShutUntilItEnded(t *testing.T) {
+	g := newRig(t)
+	web := g.umami()
+	work := NewBackground()
+	d := Deps{Deps: compose.Deps{DB: g.st, Box: g.box}, Files: g.files, Background: work,
+		Password: func(context.Context, agentops.AppPasswordArgs) (agentops.AppPasswordResult, error) {
+			return agentops.AppPasswordResult{State: agentops.PasswordOurs}, nil
+		}}
+	replacing, restored := Restoring(d)
+	if err := d.recipeGuard(context.Background(), "backups.restore", "stats", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"queued", "running"} {
+		g.exec(`DELETE FROM jobs WHERE kind = 'restore'`)
+		g.exec(restoreJob, state)
+		g.refused("templates.claimed", m{"project": "stats"}, "being restored")
+		if got := g.account("stats"); got != "unclaimed" {
+			t.Fatal(state, got)
+		}
+	}
+	g.exec(`DELETE FROM jobs WHERE kind = 'restore'`)
+
+	// A step that was under way when the restore was accepted does not mark it claimed.
+	under := d
+	under.Password = func(context.Context, agentops.AppPasswordArgs) (agentops.AppPasswordResult, error) {
+		g.exec(restoreJob, "queued")
+		return agentops.AppPasswordResult{State: agentops.PasswordOurs}, nil
+	}
+	tmpl, err := under.find("umami")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := under.secure(context.Background(), "stats", tmpl); err == nil || g.account("stats") != "unclaimed" {
+		t.Fatal(err, g.account("stats"))
+	}
+
+	// A claim that finished between the acceptance and the job is taken back right before the
+	// data is replaced.
+	g.exec(`DELETE FROM jobs WHERE kind = 'restore'`)
+	g.must("templates.claimed", m{"project": "stats"})
+	if err := replacing(context.Background(), web); err != nil || g.account("stats") != "unclaimed" {
+		t.Fatal(err, g.account("stats"))
+	}
+	restored(web)
+	for end := time.Now().Add(10 * time.Second); g.account("stats") != "claimed"; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no try after the restore")
+		}
+	}
+	work.Stop()
+}
+
+// Security M2: an open port is a way in, too.
+func TestARestoreSeesAnOpenPort(t *testing.T) {
+	g := newRig(t)
+	web := g.umami()
+	g.exec(`INSERT INTO port_forwards(service_id, proto, public_port, container_port, mode, public, created_at, updated_at) VALUES (?, 'tcp', 3999, 3000, 'plain', 1, 1, 1)`, web)
+	err := Deps{Deps: compose.Deps{DB: g.st}, Files: g.files}.recipeGuard(context.Background(), "backups.restore", "stats", false)
+	if err == nil || !strings.Contains(err.Error(), "tcp/3999") || g.account("stats") != "claimed" {
+		t.Fatal(err)
+	}
+}
+
+// Security S2: an app that may have started on empty data is looked at after every deploy,
+// and one with a password of its own stays as it is.
+func TestEveryHealthyDeployOfAClaimedAppIsLookedAt(t *testing.T) {
+	g := newRig(t)
+	web := g.umami()
+	asked := atomic.Int32{}
+	work := NewBackground()
+	d := Deps{Deps: compose.Deps{DB: g.st, Box: g.box}, Files: g.files, Background: work,
+		Password: func(context.Context, agentops.AppPasswordArgs) (agentops.AppPasswordResult, error) {
+			asked.Add(1)
+			return agentops.AppPasswordResult{State: agentops.PasswordOther}, nil
+		}}
+	d.deployed(web, "succeeded")
+	for end := time.Now().Add(30 * time.Second); asked.Load() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("not asked")
+		}
+	}
+	work.Stop()
+	if got := g.account("stats"); got != "claimed" {
+		t.Error(got)
+	}
+}
+
+// Security S2: other volumes mean the app can start over.
+func TestOtherVolumesOfAClaimedApp(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "uptime-kuma", "project": "up", "domain": "up.example.com", "login_user": "owner", "login_password": login})
+	g.ran("up")
+	g.live("up")
+	g.must("templates.claimed", m{"project": "up"})
+	same := []m{{"kind": "volume", "name": "data", "target": "/app/data"}}
+	other := []m{{"kind": "volume", "name": "fresh", "target": "/app/data"}}
+	guard := func(volumes []m) error {
+		return Deps{Deps: compose.Deps{DB: g.st, Box: g.box}, Files: g.files}.guard(context.Background(), "services.set_volumes", m{"service": "up/uptime-kuma", "volumes": volumes})
+	}
+	if err := guard(same); err != nil || g.account("up") != "claimed" {
+		t.Fatal("unchanged:", err, g.account("up"))
+	}
+	if err := guard(other); err != nil || g.account("up") != "unclaimed" {
+		t.Fatal("behind the login:", err, g.account("up"))
+	}
+	g.must("templates.claimed", m{"project": "up"})
+	// One more volume, as a template update adds it, takes nothing away.
+	if err := guard(append(slices.Clone(same), m{"kind": "volume", "name": "more", "target": "/more"})); err != nil || g.account("up") != "claimed" {
+		t.Fatal("one more:", err, g.account("up"))
+	}
+	g.must("services.remove_login", m{"service": "up/uptime-kuma", "username": "owner", "open_site": true})
+	if err := guard(other); err == nil || !strings.Contains(err.Error(), "up.example.com") || g.account("up") != "claimed" {
+		t.Fatal("in public:", err, g.account("up"))
+	}
+}
+
+// Security S1: the last login stays while what runs has sign-up open, whatever the mark says.
+func TestTheLastLoginStaysWhileTheRunningVersionIsOpen(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com", "login_user": "owner", "login_password": login})
+	g.ran("vw")
+	g.must("templates.claimed", m{"project": "vw"})
+	g.ran("vw")
+	g.must("templates.status", m{"project": "vw"})
+	// Behind the login a rollback to the open version is allowed.
+	g.must("services.rollback", m{"service": "vw/vaultwarden", "to": 1})
+	g.ran("vw")
+	g.refused("services.remove_login", m{"service": "vw/vaultwarden", "username": "owner", "open_site": true}, "sign-up open")
+}
+
+// Actions that replace an app's data or take away what stands in front of it are judged
+// by the guard: they publish nothing, so the list is fixed here.
+func TestActionsThatReplaceDataAreGuarded(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/api/openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"backups.restore", "volumes.restore", "volumes.switch", "databases.upgrade_undo",
+		"services.set_volumes", "services.rollback", "services.remove_login"} {
+		if !guarded[name] || !strings.Contains(string(raw), "/"+name+`"`) {
+			t.Errorf("%s is not judged, or there is no such action", name)
+		}
+	}
+}
+
+// Security S2: an update does not make a claimed app's deleted database again, empty.
+func TestAnUpdateDoesNotMakeADeletedDatabaseAgain(t *testing.T) {
+	g := newRig(t)
+	g.umami()
+	g.exec(`DELETE FROM services WHERE name = 'db'`)
+	g.refused("templates.update_check", m{"project": "stats"}, "is gone")
+}
+
+// Security S2 and systems E2: what a state restore leaves ends its maintenance only behind a
+// login; an app whose live version runs with sign-up closed is claimed by itself.
+func TestEndingMaintenanceOfAnUnclaimedApp(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "uptime-kuma", "project": "up"})
+	g.refused("services.set_maintenance", m{"service": "up/uptime-kuma", "on": false}, "add a site login")
+	g.must("services.set_maintenance", m{"service": "up/uptime-kuma", "on": true})
+	g.must("services.set_login", m{"service": "up/uptime-kuma", "username": "owner", "password": login})
+	g.must("services.set_maintenance", m{"service": "up/uptime-kuma", "on": false})
+
+	g.must("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com", "login_user": "owner", "login_password": login})
+	g.ran("vw")
+	g.must("templates.claimed", m{"project": "vw"})
+	g.ran("vw")
+	g.exec(`UPDATE compose_stacks SET account = 'unclaimed' WHERE template = 'vaultwarden'`)
+	if got := g.must("templates.status", m{"project": "vw"}).(StatusOut); got.Account != "claimed" {
+		t.Errorf("%s", got.Account)
+	}
+}
+
+// Systems, second look: an older template of an older ServerDock is no update.
+func TestAnOlderTemplateIsNotOffered(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "uptime-kuma", "project": "up", "domain": "up.example.com", "login_user": "owner", "login_password": login})
+	g.ran("up")
+	g.live("up")
+	g.must("templates.claimed", m{"project": "up"})
+	g.exec(`UPDATE compose_stacks SET template_version = '7'`)
+	got := g.must("templates.update_check", m{"project": "up"}).(UpdateCheckOut)
+	if !strings.Contains(got.Refused, "never goes back") {
+		t.Fatalf("%q", got.Refused)
+	}
+	g.refused("templates.update", m{"project": "up", "digest": got.Digest}, "never goes back")
+	for _, bad := range []string{`version  = "1.0"`, `version  = "v2"`, `version  = "01"`} {
+		if _, err := Catalog(edited(t, [3]string{"uptime-kuma/template.toml", `version  = "1"`, bad})); err == nil || !strings.Contains(err.Error(), "whole number") {
+			t.Error(bad, err)
+		}
+	}
+}
+
+// Accessibility: a domain or a site login that an install did not get is said.
+func TestTheStatusSaysWhenTheAddressOrItsLoginIsMissing(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	status := func(p string) string {
+		return strings.Join(g.must("templates.status", m{"project": p}).(StatusOut).Missing, " ")
+	}
+	g.must("templates.install", m{"template": "uptime-kuma", "project": "up"})
+	if got := status("up"); got != "" {
+		t.Errorf("installed without a domain: %q", got)
+	}
+	g.must("services.set_login", m{"service": "up/uptime-kuma", "username": "owner", "password": login})
+	if got := status("up"); !strings.Contains(got, "has no domain") {
+		t.Errorf("a login and no domain: %q", got)
+	}
+	g.must("templates.install", m{"template": "uptime-kuma", "project": "two", "domain": "two.example.com", "login_user": "owner", "login_password": login})
+	if got := status("two"); got != "" {
+		t.Errorf("whole: %q", got)
+	}
+	g.exec(`DELETE FROM site_logins`)
+	if got := status("two"); !strings.Contains(got, "no site login") {
+		t.Errorf("no login: %q", got)
+	}
+	g.must("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com", "login_user": "owner", "login_password": login})
+	g.exec(`DELETE FROM domains WHERE name = 'vault.example.com'`)
+	if got := status("vw"); !strings.Contains(got, "has no domain") {
+		t.Errorf("needs HTTPS: %q", got)
 	}
 }

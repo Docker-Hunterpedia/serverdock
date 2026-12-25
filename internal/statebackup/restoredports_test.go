@@ -37,3 +37,50 @@ func TestRestoreHoldsThePublicPortsAndDropsDatabaseAccess(t *testing.T) {
 		t.Errorf("forwards %q, want %q", got, want)
 	}
 }
+
+// Plan 0044: a restored app from a template that stands in public with a claimed first
+// account is closed until an administrator looked at it; one behind a login, one that
+// generates its password and one of one's own stay as they were.
+func TestRestoreClosesClaimedTemplateApps(t *testing.T) {
+	dir, st := liveData(t)
+	stack := func(name, source string, account any) int64 {
+		svc := addApp(t, st.W, name)
+		var project int64
+		if err := st.W.QueryRow(`SELECT project_id FROM services WHERE id = ?`, svc).Scan(&project); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.W.Exec(`INSERT INTO compose_stacks(project_id, source, template, template_version, account, applied_at) VALUES (?, ?, 'uptime-kuma', '1', ?, 'x')`, project, source, account); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.W.Exec(`INSERT INTO domains(service_id, name, kind, created_at) VALUES (?, ?, 'app', 'x')`, svc, name+".example.com"); err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
+	stack("public", "template", "claimed")
+	behind := stack("behind", "template", "claimed")
+	stack("generated", "template", nil)
+	if _, err := st.W.Exec(`INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (?, 'owner', 'h', 1, 1)`, behind); err != nil {
+		t.Fatal(err)
+	}
+	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	restoreInto(t, dir, filepath.Join(dir, StateDir, c.Name), time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC))
+	var got string
+	after := reopen(t, dir)
+	if err := after.R.QueryRow(`SELECT group_concat(p.name) FROM services s JOIN projects p ON p.id = s.project_id WHERE s.maintenance = 1`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "public" {
+		t.Errorf("in maintenance: %q", got)
+	}
+	if err := after.R.QueryRow(`SELECT group_concat(p.name || ':' || ifnull(c.account, '-')) FROM (SELECT * FROM compose_stacks ORDER BY project_id) c JOIN projects p ON p.id = c.project_id`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "public:unclaimed,behind:claimed,generated:-" {
+		t.Errorf("accounts: %q", got)
+	}
+}

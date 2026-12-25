@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -75,7 +76,7 @@ type UpdateCheckOut struct {
 	compose.CheckOut
 	// Refused is why the update cannot be made as things are.
 	Refused string `json:"refused,omitempty"`
-	// NewImages are live services whose tag has another tested image than any they ran.
+	// NewImages are live services whose tag has another tested build than any they ran.
 	NewImages []string `json:"new_images"`
 }
 
@@ -174,7 +175,6 @@ type updatePlan struct {
 	out  UpdateCheckOut
 }
 
-// plan is the check of an update: the file, the values it is given and what it would do.
 // missing compares the project with what the template installs. A service the person
 // removed on purpose reads the same, so the words only say what is not there.
 func missing(t *Template, project string, out StatusOut) []string {
@@ -190,6 +190,18 @@ func missing(t *Template, project string, out StatusOut) []string {
 	for _, db := range t.Databases {
 		if have(db.Service) && !slices.Contains(out.Databases, project+"/"+db.Service) {
 			gaps = append(gaps, project+"/"+db.Service+" is not recorded as a database, so it has no database backups.")
+		}
+	}
+	// The address and the login an install sets last. An install without a domain sets no
+	// login either, so only what cannot have been meant is named.
+	if i := slices.IndexFunc(out.States, func(s ServiceState) bool { return s.Service == out.Web }); i >= 0 {
+		web := out.States[i]
+		shut := out.Account == "unclaimed" && t.FirstAccount.Recipe == ""
+		switch {
+		case web.Domain == "" && (t.Needs.HTTPS || shut && web.Login != ""):
+			gaps = append(gaps, out.Web+" has no domain: add it on its Domains page.")
+		case web.Domain != "" && web.Login == "" && shut:
+			gaps = append(gaps, out.Web+" has no site login in front of an app whose first account is not claimed: set one on its Domains page.")
 		}
 	}
 	return gaps
@@ -226,6 +238,14 @@ func (d Deps) services(ctx context.Context, project string) ([]ServiceState, err
 	return out, rows.Err()
 }
 
+// older is true when version a is a lower number than b.
+func older(a, b string) bool {
+	x, errA := strconv.Atoi(a)
+	y, errB := strconv.Atoi(b)
+	return errA == nil && errB == nil && x < y
+}
+
+// plan is the check of an update: the file, the values it is given and what it would do.
 func (d Deps) plan(ctx context.Context, c actions.Call, in UpdateIn) (updatePlan, error) {
 	var p updatePlan
 	if d.DB == nil || d.Box == nil {
@@ -240,6 +260,20 @@ func (d Deps) plan(ctx context.Context, c actions.Call, in UpdateIn) (updatePlan
 	}
 	if status.Account == "unclaimed" || status.Account == accountClosing {
 		return p, actions.Conflict("%s: claim it before updating", unclaimedMessage)
+	}
+	// A database made again is an empty one: an app with a claimed first account would start
+	// over, in public (security S2).
+	if status.Account == "claimed" {
+		for _, db := range t.Databases {
+			var there bool
+			if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?)`,
+				in.Project, db.Service).Scan(&there); err != nil {
+				return p, err
+			}
+			if !there {
+				return p, actions.Conflict("the database %s/%s is gone: updating would make an empty one, on which the app starts over with its first account open. Delete the project's services and install again", in.Project, db.Service)
+			}
+		}
 	}
 	vars, err := d.current(ctx, t, in.Project)
 	if err != nil {
@@ -257,6 +291,9 @@ func (d Deps) plan(ctx context.Context, c actions.Call, in UpdateIn) (updatePlan
 	}
 	if check.OK {
 		p.out.Refused, err = d.databaseRefusal(ctx, t, in, check)
+	}
+	if older(status.Available, status.Installed) {
+		p.out.Refused = "this ServerDock has version " + status.Available + " of the template and the project is at " + status.Installed + ": an update never goes back"
 	}
 	return p, err
 }
@@ -500,6 +537,9 @@ func (d Deps) update(ctx context.Context, c actions.Call, in UpdateIn) (UpdateOu
 		return UpdateOut{}, err
 	}
 	out := UpdateOut{Project: in.Project, Services: res.Services, Notice: res.Notice + missed}
+	// Asked before the loop below, which writes into the same list.
+	applied := slices.ContainsFunc(res.Services, func(x compose.DeployedService) bool { return x.Job != 0 })
+	rebuilt := false
 	// A tag that was built again changes no setting, so Apply queued nothing for it.
 	for _, ref := range p.out.NewImages {
 		name := strings.TrimPrefix(ref, in.Project+"/")
@@ -509,17 +549,20 @@ func (d Deps) update(ctx context.Context, c actions.Call, in UpdateIn) (UpdateOu
 		}
 		one := compose.DeployedService{Service: ref}
 		if !in.Deploy {
-			one.Note = "has a new tested image, which is deployed when you update with \"Deploy what changed\""
+			one.Note = "has another tested build of its image, which is deployed when you update with \"Deploy what changed\""
 		} else if res, err := d.call(deploy.WithPins(ctx, p.t.pins(in.Project)...), c, "services.deploy", map[string]any{"service": ref}); err != nil {
-			one.Note = "has a new tested image, and its deploy was not queued: " + userText(err)
+			one.Note = "has another tested build of its image, and its deploy was not queued: " + userText(err)
 		} else if q, ok := res.(deploy.DeployOut); ok {
-			one.Job = q.Job
+			one.Job, rebuilt = q.Job, true
 		}
 		if i >= 0 {
 			out.Services[i] = one
 		} else {
 			out.Services = append(out.Services, one)
 		}
+	}
+	if rebuilt && !applied {
+		out.Notice = "Another tested build of an image is being deployed." + missed
 	}
 	return out, nil
 }

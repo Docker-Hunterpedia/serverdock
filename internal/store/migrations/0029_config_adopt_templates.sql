@@ -4,6 +4,10 @@
 --   service_config_files.body   AAD "service_config_files/<service_id>/<sha256>/body"
 --   compose_stacks.applied      AAD "compose_stacks/<project_id>/applied"
 
+-- A database that was recorded from a service and has not been asked with a wrong password
+-- yet: every deploy tries until there is an answer (plan 0044, E).
+ALTER TABLE databases ADD COLUMN open_unchecked INTEGER NOT NULL DEFAULT 0 CHECK (open_unchecked IN (0, 1));
+
 -- What a container is started with besides its command: entrypoint, user, working
 -- directory, init, shared memory, Docker health check. NULL: the image's own.
 ALTER TABLE services ADD COLUMN run_json TEXT CHECK (run_json IS NULL OR (json_valid(run_json) AND length(run_json) <= 16384));
