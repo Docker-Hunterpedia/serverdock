@@ -19,7 +19,7 @@ type ImageLooker interface {
 	ImageInspect(ctx context.Context, refOrID string, byID bool) (agentops.ImageInfo, error)
 }
 
-const uploadAgain = "run `serverdock up` again"
+const uploadAgain = "run serverdock up again"
 
 func (d *svcDeps) deployUpload(ctx context.Context, c actions.Call, r svcRow) (DeployOut, error) {
 	var tag, image string

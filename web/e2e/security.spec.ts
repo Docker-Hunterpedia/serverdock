@@ -232,6 +232,8 @@ test.describe('API tokens', () => {
 		await d.getByRole('button', { name: 'Create token…' }).click();
 		await expect(d.getByRole('alert')).toBeFocused();
 		await expect(d.getByRole('alert').getByRole('link', { name: 'Only upload to one app' })).toBeVisible();
+		await expect(app).toHaveAttribute('aria-invalid', 'true');
+		await expect(app).toHaveAccessibleDescription(/shop\/nothing/);
 		await expectNoAxeViolations(page, 'create token, unknown app');
 		await app.fill('shop/web');
 		await d.getByRole('button', { name: 'Create token…' }).click();
