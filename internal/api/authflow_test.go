@@ -26,6 +26,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 // countingHasher stands in for argon2 at the HTTP layer: a password is right when
@@ -93,11 +94,7 @@ func newFlow(t *testing.T) *flow {
 	t.Helper()
 	dir := t.TempDir()
 	os.Chmod(dir, 0o700)
-	st, err := store.Open(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.OpenIn(t, dir)
 	box, _ := secretbox.New(make([]byte, 32))
 	f := &flow{t: t, dir: dir, st: st, clk: &mclock{t: time.Unix(1_800_000_000, 0)}, hasher: &countingHasher{}, logs: &lockedBuffer{}}
 	log := slog.New(slog.NewTextHandler(f.logs, nil))

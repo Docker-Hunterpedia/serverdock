@@ -11,6 +11,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 const ts = "2026-12-01T10:00:00.000Z"
@@ -20,11 +21,7 @@ var testNow = time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 // newStore opens a fresh database with one project and `services` services (ids 1..n).
 func newStore(t *testing.T, services int) *Store {
 	t.Helper()
-	db, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := storetest.Open(t)
 	exec(t, db, `INSERT INTO projects(id, name, created_at) VALUES (1, 'demo', ?)`, ts)
 	for i := 1; i <= services; i++ {
 		exec(t, db, `INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)

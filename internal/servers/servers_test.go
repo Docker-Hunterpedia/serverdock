@@ -14,6 +14,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 type clock struct {
@@ -35,11 +36,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.OpenIn(t, dir)
 	clk := &clock{t: time.Now().UTC().Truncate(time.Second)}
 	ca, err := pki.Open(pki.Options{Dir: filepath.Join(dir, "pki"), SANs: []string{"hub.example"}, Now: clk.Now})
 	if err != nil {

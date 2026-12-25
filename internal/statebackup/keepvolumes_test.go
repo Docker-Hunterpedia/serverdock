@@ -6,17 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 // A volume that was being filled when the state was saved keeps a mark: it may be half there.
 func TestKeepVolumesTxMarksWhatWasBeingFilled(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	for _, q := range []string{
 		`INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`,
 		`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at) VALUES (1, 1, 's', 'i', 'tcp', 60, 3, 'stop_first', 10, 10, 'x', 'x')`,
