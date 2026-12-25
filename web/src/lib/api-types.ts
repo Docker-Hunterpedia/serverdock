@@ -17891,6 +17891,7 @@ export interface components {
             name: string;
             needs: {
                 https: boolean;
+                memory_mb?: number;
             };
             source: string;
             summary: string;
@@ -17971,6 +17972,7 @@ export interface components {
                 name: string;
                 needs: {
                     https: boolean;
+                    memory_mb?: number;
                 };
                 source: string;
                 summary: string;
