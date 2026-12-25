@@ -120,7 +120,7 @@ func (l *LiveLogs) AISearch(ctx context.Context, in AISearch) (AILogs, error) {
 	defer release()
 	rd, err := l.aiRedactor(ctx, in.Project)
 	if err != nil {
-		out.note(noSecretsNote(err))
+		out.note("%s", noSecretsNote(err))
 		return out, nil
 	}
 	win := agent.LogWindow{Timestamps: true}
@@ -697,7 +697,7 @@ func (l *LiveLogs) AIDeployLog(ctx context.Context, project, app string, number 
 	out.Remote = server.Valid
 	rd, err := l.aiRedactor(ctx, project)
 	if err != nil {
-		out.note(noSecretsNote(err))
+		out.note("%s", noSecretsNote(err))
 		return out, nil
 	}
 	text, truncated, err := l.Deploys.readWith(service, deploy, rd)
