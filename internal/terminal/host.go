@@ -153,7 +153,28 @@ func (br *bridge) host(ctx, actx context.Context, p *Pending) End {
 	// A refusal is one line instead of frames.
 	wait := time.AfterFunc(hostStart, func() { _ = conn.Close() })
 	r := bufio.NewReader(conn)
-	first, err := r.Peek(1)
+	peeked := make(chan error, 1)
+	go func() {
+		_, err := r.Peek(1)
+		peeked <- err
+	}()
+	// The wait for the process is up to 40 s: an end that comes meanwhile is heard at once,
+	// and no shell is kept that nobody waits for.
+	select {
+	case err = <-peeked:
+	case why := <-br.why:
+		wait.Stop()
+		_ = conn.Close()
+		<-peeked
+		return End{Reason: why}
+	case <-br.closing:
+		wait.Stop()
+		br.sayRestarting(ctx)
+		_ = conn.Close()
+		<-peeked
+		return End{Reason: PanelRestarted}
+	}
+	first, _ := r.Peek(min(r.Buffered(), 1))
 	if err == nil && first[0] == '{' {
 		line, err := r.ReadSlice('\n')
 		var no struct{ Refused string }

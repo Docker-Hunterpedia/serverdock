@@ -23,12 +23,15 @@ import (
 const MarkerEnv = "SERVERDOCK_TERMINAL"
 
 // EndMarkedWait bounds EndMarked.
-const EndMarkedWait = 8 * time.Second
+const EndMarkedWait = 11 * time.Second
 
 // markerScript is constant; the id and the terminal's age in seconds are its arguments. It
 // ends what carries the marker and, while that names them, everything else in the same
-// sessions (a program started with su or gosu keeps its session): HUP and, after 2 seconds,
-// KILL. It runs as the container's own user, who cannot read the environment of another
+// sessions (a program started with su or gosu keeps its session). First what the shell and
+// its programs started, leaves before their parents (up to 3 seconds), so that each is
+// taken in by its own parent: PostgreSQL runs as the container's first process, and
+// restarts the database when a process that was left to it dies by a signal. Then all that
+// is left: HUP and, after 2 seconds, KILL. It runs as the container's own user, who cannot read the environment of another
 // user's process, so one that cannot be read and is younger than the terminal may be the
 // terminal's. Exit 0: none is left; 3: the image has no grep; 4: one is left; 5: none is
 // left that can be seen, but such a process runs.
@@ -42,31 +45,48 @@ stat_of() {
   set -f
   set -- ${st##*") "}
   set +f
-  state=$1 sid=$4 start=${20}
+  state=$1 ppid=$2 sid=$4 start=${20}
 }
 sessions() {
   for p in /proc/[0-9]*; do
     grep -q "SERVERDOCK_TERMINAL=$id" "$p/environ" 2>/dev/null && stat_of && case $sid in 0 | 1) ;; *) sids="$sids$sid " ;; esac
   done
 }
+# found adds $p to what is to be ended.
+found() {
+  list="$list ${p#/proc/}" parents="$parents$ppid "
+  eval "parent_${p#/proc/}=$ppid"
+}
 look() {
-  list= unseen=
+  list= unseen= parents=" "
   for p in /proc/[0-9]*; do
     grep -q "SERVERDOCK_TERMINAL=$id" "$p/environ" 2>/dev/null
     rc=$?
     stat_of || continue
     [ "$state" = Z ] && continue
     if [ $rc = 0 ]; then
-      list="$list ${p#/proc/}"
+      found
       continue
     fi
-    case $sids in *" $sid "*) list="$list ${p#/proc/}"; continue ;; esac
+    case $sids in *" $sid "*) found; continue ;; esac
     if [ $rc -gt 1 ] && [ $((up - start / 100)) -le "$age" ]; then unseen=1; fi
   done
 }
 done_() { [ -z "$unseen" ] && exit 0; exit 5; }
 sessions
 look
+for sig in HUP HUP KILL; do
+  leaves=
+  for q in $list; do
+    eval "up_of=\$parent_$q"
+    [ "$up_of" = 0 ] && continue # the exec's own program: its parent is outside
+    case $parents in *" $q "*) ;; *) leaves="$leaves $q" ;; esac
+  done
+  [ -z "$leaves" ] && break
+  kill -$sig $leaves 2>/dev/null
+  sleep 1
+  look
+done
 [ -z "$list" ] && done_
 kill -HUP $list 2>/dev/null
 sleep 2

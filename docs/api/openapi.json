@@ -43934,6 +43934,10 @@
       "TerminalOpenHostOutput": {
         "additionalProperties": false,
         "properties": {
+          "attach_key": {
+            "description": "sent as the socket's first message, after the byte 8; works once; it is in no list and no log",
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -43948,6 +43952,7 @@
         },
         "required": [
           "id",
+          "attach_key",
           "max_seconds",
           "idle_seconds"
         ],
@@ -43973,6 +43978,10 @@
       "TerminalOpenOutput": {
         "additionalProperties": false,
         "properties": {
+          "attach_key": {
+            "description": "sent as the socket's first message, after the byte 8; works once; it is in no list and no log",
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -43987,6 +43996,7 @@
         },
         "required": [
           "id",
+          "attach_key",
           "max_seconds",
           "idle_seconds"
         ],

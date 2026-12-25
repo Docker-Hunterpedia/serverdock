@@ -11,7 +11,9 @@ const DATA = 1,
 	ANSWER = 2,
 	RESIZE = 3,
 	END = 5,
-	NOTICE = 7;
+	NOTICE = 7,
+	ATTACH = 8;
+const KEY = 'k'.repeat(43);
 const ID = 'abcdefghijklmnopqrstuvwx';
 const live = [deployFixture({ number: 1, active: true, was_live: true })];
 
@@ -20,7 +22,7 @@ type Fake = { sent: Sent[]; sockets: number; socket?: WebSocketRoute; say: (type
 
 async function fake(page: Page): Promise<Fake> {
 	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api' }), live);
-	await mockAction(page, 'terminal.open', { id: ID, max_seconds: 3600, idle_seconds: 900 });
+	await mockAction(page, 'terminal.open', { id: ID, attach_key: KEY, max_seconds: 3600, idle_seconds: 900 });
 	const f: Fake = {
 		sent: [],
 		sockets: 0,
@@ -55,6 +57,9 @@ async function running(page: Page, server: TestServer): Promise<Fake> {
 	await open(page, server);
 	await openButton(page).click();
 	await expect.poll(() => f.sent.some((s) => s.type === RESIZE)).toBe(true);
+	// The key goes first, in the socket and not in its address.
+	expect(f.sent[0]).toEqual({ type: ATTACH, text: KEY });
+	expect(f.socket!.url()).not.toContain(KEY);
 	f.say(DATA, 'ready$ ');
 	await expect(screen(page)).toContainText('ready$');
 	return f;
@@ -186,6 +191,30 @@ test('Every warning is announced and written; a lost connection never says only 
 	expect(f.sockets, 'no silent reconnect').toBe(1);
 });
 
+test('A database says before the terminal opens what can make it restart', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', database: true }), live);
+	await open(page, server);
+	await expect(page.getByTestId('terminal')).toContainText('do not type exit while a program you started here still runs in the background');
+});
+
+test('A connection that went silent is said to be lost, also before the browser notices', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await page.clock.install();
+	const f = await running(page, server);
+	// The server's word at each of its checks keeps the terminal open, and warns of nothing.
+	for (let i = 0; i < 3; i++) {
+		await page.clock.fastForward(60_000);
+		f.say(NOTICE, JSON.stringify({ warning: 'alive', seconds: 0 }));
+		f.say(DATA, `.${i}`);
+		await expect(screen(page)).toContainText(`.${i}`);
+	}
+	await expect(page.getByTestId('terminal-warning')).toHaveCount(0);
+	await page.clock.fastForward(120_000);
+	await expect(page.getByTestId('terminal-end')).toHaveText('The connection was lost.');
+	await expect(page.getByTestId('terminal-unsure')).toBeVisible();
+});
+
 test('Lines are asked about before they reach the shell, pasted or typed in by a phone keyboard', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	const f = await running(page, server);
@@ -287,6 +316,37 @@ test('Another page is asked about, and the focus returns to Open terminal after 
 	await expect(openButton(page)).toBeFocused();
 });
 
+test('A question that is open when the terminal ends is closed, and the focus is on the end', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const f = await running(page, server);
+	await page.getByRole('button', { name: 'End terminal' }).click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	f.say(END, JSON.stringify({ reason: 'exited', may_still_run: false }));
+	await expect(page.getByRole('dialog')).toBeHidden();
+	await expect(page.getByRole('heading', { name: 'The terminal ended' })).toBeFocused();
+});
+
+test('A refused paste is said, goes with the next typing, and never hides that the terminal ends soon', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const f = await running(page, server);
+	const paste = () =>
+		textarea(page).evaluate((node) => {
+			const data = new DataTransfer();
+			data.setData('text/plain', 'x'.repeat(70_000));
+			node.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+		});
+	const shown = page.getByTestId('terminal-warning');
+	await paste();
+	await expect(shown).toContainText('at most 64 KB');
+	await textarea(page).press('a');
+	await expect(shown).toHaveCount(0);
+	f.say(NOTICE, JSON.stringify({ warning: 'limit', seconds: 60 }));
+	await expect(shown).toContainText('ends in 1 minute');
+	await paste();
+	await expect(announced(page)).toContainText('at most 64 KB');
+	await expect(shown).toContainText('ends in 1 minute');
+});
+
 test('A terminal that ends leaves nothing behind, and a socket that never opens says so', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	const f = await running(page, server);
@@ -307,6 +367,10 @@ test('A terminal that ends leaves nothing behind, and a socket that never opens 
 	await page.getByRole('button', { name: 'Open a new one' }).click();
 	await expect(page.getByTestId('terminal-end')).toContainText('could not be opened');
 	await expect(page.getByTestId('terminal-unsure')).toHaveCount(0);
+	// No terminal ran, so none is said to have ended.
+	await expect(page.getByRole('heading', { name: 'The terminal did not open' })).toBeFocused();
+	await expect(announced(page)).toHaveText('The terminal could not be opened.');
+	await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
 });
 
 test('The update dialog says how many terminals the update ends', async ({ page, server, admin }) => {

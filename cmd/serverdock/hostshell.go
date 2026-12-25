@@ -62,6 +62,9 @@ CollectMode=inactive-or-failed
 
 [Service]
 ExecStart=` + instWrapper + ` ` + hostShellSession + `
+# For ServerDock's own process only, which would else warn that it has no home directory;
+# the shell gets its account's own.
+Environment=HOME=/nonexistent
 StandardInput=socket
 StandardOutput=journal
 StandardError=journal

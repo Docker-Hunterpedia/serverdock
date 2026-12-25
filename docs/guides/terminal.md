@@ -25,14 +25,18 @@ Text with line breaks is asked about before it reaches the shell, because each l
 it arrives. Control characters are removed from pasted text. One paste holds at most 64 KB; put
 more into a file.
 
+## In a database's terminal
+
+PostgreSQL is the first process of its container and restarts the database, dropping every connection for a moment, when a process that was left to it ends badly. **End terminal** and leaving the page avoid that. Do not type `exit`, or let a script leave, while a program you started still runs in the background: ending that program then restarts the database, and so does that program failing by itself.
+
 ## How it ends
 
 - **End terminal**, `exit`, or leaving the page.
 - 15 minutes without typing, and 1 hour at the latest. You are warned before.
 - Signing out, a change of your role, removing your account, or the panel leaving the address
   you are on.
-- A new deploy that replaces the container, and a restart or update of ServerDock.
-- A lost connection.
+- A new deploy that replaces the container, the container stopping or restarting, and a restart or update of ServerDock.
+- A lost connection. A phone that locks its screen or switches to another app can lose the terminal within about 40 seconds, and the programs started in it end with it.
 
 When a terminal ends, the shell and what you started from it end too, also programs in the
 background. If ServerDock cannot confirm that, it says that a process **may still run**: restart

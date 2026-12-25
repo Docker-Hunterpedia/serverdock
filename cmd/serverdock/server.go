@@ -452,6 +452,10 @@ func plural(n int, one, many string) string {
 	return many
 }
 
+// terminalNoticeGrace is how long a stop waits, only with a terminal open, before Caddy
+// is stopped.
+const terminalNoticeGrace = 300 * time.Millisecond
+
 // runServer runs the control plane until ctx is cancelled. Shutdown order:
 // the local agent (and with it Caddy) stops first, then the control plane.
 func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready func(serverAddrs)) (retErr error) {
@@ -680,8 +684,17 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// cpCtx bounds the control plane (HTTP servers); it outlives the agent.
 	cpCtx, cpCancel := context.WithCancel(context.Background())
 	defer cpCancel()
-	agentCtx, agentCancel := context.WithCancel(ctx)
+	// The agent, and Caddy with it, ends with ctx. With a terminal open it waits a moment
+	// first, so that the page still hears that ServerDock restarts.
+	terminals := &terminal.Registry{}
+	agentCtx, agentCancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer agentCancel()
+	defer context.AfterFunc(ctx, func() {
+		if terminals.Open() > 0 {
+			time.Sleep(terminalNoticeGrace)
+		}
+		agentCancel()
+	})()
 
 	maxSessions := cfg.AgentMaxSessions
 	if maxSessions <= 0 {
@@ -1003,7 +1016,6 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	var trackLocks *deploy.ServiceLocks // set below, with the runner's
 	var liveLogs *deploy.LiveLogs       // made below; a terminal asks it which container to open
 	// Plan 0047: what takes a person's access away ends their terminals at once.
-	terminals := &terminal.Registry{}
 	authStore.OnRevoked(func(r auth.Revoked) {
 		terminals.EndFor(terminal.Of{Session: r.Session, User: r.User, ExceptSession: r.Except}, terminal.SignedOut)
 	})
@@ -1562,6 +1574,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 	}
 	_ = notify.Stopping()
+	// Open terminals say "ServerDock restarted" through Caddy, which stops with the agent
+	// below: give them a moment, or the page only sees its connection drop.
+	if terminals.Open() > 0 {
+		time.Sleep(terminalNoticeGrace)
+	}
 	schedCancel()
 	select {
 	case <-schedDone:

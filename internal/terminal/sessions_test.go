@@ -57,6 +57,9 @@ type docker struct {
 	slowMark  time.Duration
 	labels    map[string]string // laid over the container's own
 	noAttach  bool
+	hang      bool  // the probe for a shell does not return
+	probeErr  error // Docker's answer to the probe
+	restarted bool  // the container is another run than when the shell started
 }
 
 func (d *docker) ContainerInspect(context.Context, string) (dockerapi.ContainerInfo, error) {
@@ -64,6 +67,10 @@ func (d *docker) ContainerInspect(context.Context, string) (dockerapi.ContainerI
 	defer d.mu.Unlock()
 	info := dockerapi.ContainerInfo{ID: container, Labels: map[string]string{policy.LabelManaged: "1", policy.LabelInstance: "me", policy.LabelService: "1", policy.LabelDeploy: "1"}}
 	info.State.Running = !d.stopped
+	info.State.StartedAt = time.Unix(1_700_000_000, 0)
+	if d.restarted {
+		info.State.StartedAt = info.State.StartedAt.Add(time.Hour)
+	}
 	maps.Copy(info.Labels, d.labels)
 	return info, nil
 }
@@ -78,7 +85,19 @@ func (d *docker) ExecCreate(_ context.Context, _ string, argv, _ []string) (stri
 	return strings.Repeat("b", 64), nil
 }
 
-func (d *docker) ExecStart(_ context.Context, id string, _, _ io.Writer) (int, error) {
+func (d *docker) ExecStart(ctx context.Context, id string, _, _ io.Writer) (int, error) {
+	if id[0] == 'b' {
+		d.mu.Lock()
+		hang, failed := d.hang, d.probeErr
+		d.mu.Unlock()
+		if hang {
+			<-ctx.Done()
+			return -1, ctx.Err()
+		}
+		if failed != nil {
+			return -1, failed
+		}
+	}
 	if id[0] == 'a' {
 		d.mu.Lock()
 		wait := d.slowMark
@@ -285,6 +304,7 @@ type rig struct {
 	now       func() time.Time
 	ended     []agentops.ExecEndArgs
 	endResult bool
+	keys      sync.Map // the attach key of each terminal opened
 }
 
 type ender struct{ r *rig }
@@ -387,7 +407,20 @@ func (r *rig) open(user, sess string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return res.Out.(terminal.OpenOut).ID, nil
+	out := res.Out.(terminal.OpenOut)
+	r.keys.Store(out.ID, out.AttachKey)
+	return out.ID, nil
+}
+
+func (r *rig) key(id string) string {
+	k, _ := r.keys.Load(id)
+	s, _ := k.(string)
+	return s
+}
+
+// claim attaches with the key that opening id returned.
+func (r *rig) claim(id string, s *auth.Session) (*terminal.Pending, error) {
+	return r.terms.Claim(context.Background(), id, r.key(id), s)
 }
 
 // row is "state reason may_still_run" of a terminal.
@@ -413,7 +446,7 @@ func (r *rig) attach() *live {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	p, err := r.terms.Claim(context.Background(), id, session(1, "sess-1"))
+	p, err := r.claim(id, session(1, "sess-1"))
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -617,7 +650,6 @@ func TestAgentStops(t *testing.T) {
 // The id works once, for the session that made it, within 30 seconds, for an admin.
 func TestClaim(t *testing.T) {
 	r := newRig(t)
-	ctx := context.Background()
 	id, err := r.open("1", "sess-1")
 	if err != nil {
 		t.Fatal(err)
@@ -625,19 +657,19 @@ func TestClaim(t *testing.T) {
 	member := session(1, "sess-1")
 	member.Role = actions.RoleMember
 	for name, s := range map[string]*auth.Session{"another session": session(1, "sess-2"), "another person": session(2, "sess-1"), "a member": member, "nobody": nil} {
-		if _, err := r.terms.Claim(ctx, id, s); !errors.Is(err, terminal.ErrGone) {
+		if _, err := r.claim(id, s); !errors.Is(err, terminal.ErrGone) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := r.terms.Claim(ctx, id, session(1, "sess-1")); err != nil {
+	if _, err := r.claim(id, session(1, "sess-1")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.terms.Claim(ctx, id, session(1, "sess-1")); !errors.Is(err, terminal.ErrGone) {
+	if _, err := r.claim(id, session(1, "sess-1")); !errors.Is(err, terminal.ErrGone) {
 		t.Error("a second use:", err)
 	}
 	late, _ := r.open("1", "sess-1")
 	r.now = func() time.Time { return time.Now().Add(31 * time.Second) }
-	if _, err := r.terms.Claim(ctx, late, session(1, "sess-1")); !errors.Is(err, terminal.ErrGone) {
+	if _, err := r.claim(late, session(1, "sess-1")); !errors.Is(err, terminal.ErrGone) {
 		t.Error("after 31 seconds:", err)
 	}
 }
@@ -646,7 +678,7 @@ func TestClaim(t *testing.T) {
 func TestRevokedBeforeItRuns(t *testing.T) {
 	r := newRig(t)
 	id, _ := r.open("1", "sess-1")
-	p, err := r.terms.Claim(context.Background(), id, session(1, "sess-1"))
+	p, err := r.claim(id, session(1, "sess-1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -831,7 +863,7 @@ func TestPasteIntoAProgramThatDoesNotRead(t *testing.T) {
 func TestEndedBeforeItRuns(t *testing.T) {
 	r := newRig(t)
 	id, _ := r.open("1", "sess-1")
-	p, err := r.terms.Claim(context.Background(), id, session(1, "sess-1"))
+	p, err := r.claim(id, session(1, "sess-1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -902,7 +934,7 @@ func TestLatePingWhileHeard(t *testing.T) {
 func TestServerStops(t *testing.T) {
 	r := newRig(t)
 	id, _ := r.open("1", "sess-1")
-	p, err := r.terms.Claim(context.Background(), id, session(1, "sess-1"))
+	p, err := r.claim(id, session(1, "sess-1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -922,22 +954,6 @@ func TestServerStops(t *testing.T) {
 	<-l.done
 	if got := r.row(id); got != "ended panel_restarted 0" {
 		t.Errorf("row %q", got)
-	}
-}
-
-// A client that hung up does not leave its row open (code L1).
-func TestAbandonAfterTheClientLeft(t *testing.T) {
-	r := newRig(t)
-	id, _ := r.open("1", "sess-1")
-	p, err := r.terms.Claim(context.Background(), id, session(1, "sess-1"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, gone := context.WithCancel(context.Background())
-	gone()
-	p.Abandon(ctx)
-	if got := r.row(id); got != "ended connection_lost 0" {
-		t.Error(got)
 	}
 }
 
@@ -1143,4 +1159,126 @@ func TestAReasonOfOthersStays(t *testing.T) {
 	if e := l.end(); e.Reason != terminal.Closed || r.row(l.id) != "ended panel_restarted 1" {
 		t.Errorf("%+v, row %q", e, r.row(l.id))
 	}
+}
+
+// The id is in terminal.list, which a session without a code can read: it attaches nothing.
+// The attach key does, once, and a wrong one costs nobody their terminal (security M1).
+func TestOnlyTheAttachKeyAttaches(t *testing.T) {
+	r := newRig(t)
+	id, _ := r.open("1", "sess-1")
+	key := r.key(id)
+	ctx := context.Background()
+	listed, err := r.invoke(admin("1", "sess-1"), "terminal.list", `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, _ := json.Marshal(listed.Out)
+	if len(key) != 43 || strings.Contains(string(shown), key) || !strings.Contains(string(shown), id) {
+		t.Fatalf("key of %d; the list %s", len(key), shown)
+	}
+	for _, wrong := range []string{"", id, key[:42], key + "x", strings.Repeat("A", 43)} {
+		if _, err := r.terms.Claim(ctx, id, wrong, session(1, "sess-1")); !errors.Is(err, terminal.ErrGone) {
+			t.Errorf("claimed with %d letters: %v", len(wrong), err)
+		}
+	}
+	// The key of another terminal is wrong too.
+	other, _ := r.open("1", "sess-1")
+	if _, err := r.terms.Claim(ctx, id, r.key(other), session(1, "sess-1")); !errors.Is(err, terminal.ErrGone) {
+		t.Error("another terminal's key", err)
+	}
+	// The key without the session is not enough either.
+	if _, err := r.terms.Claim(ctx, id, key, session(1, "sess-2")); !errors.Is(err, terminal.ErrGone) {
+		t.Error("another session", err)
+	}
+	p, err := r.terms.Claim(ctx, id, key, session(1, "sess-1"))
+	if err != nil {
+		t.Fatal("the owner after the wrong ones", err)
+	}
+	if _, err := r.terms.Claim(ctx, id, key, session(1, "sess-1")); !errors.Is(err, terminal.ErrGone) {
+		t.Error("twice", err)
+	}
+	l := &live{r: r, id: id, b: newBrowser(), done: make(chan struct{})}
+	go func() {
+		defer close(l.done)
+		p.Run(ctx, l.b)
+	}()
+	l.echo("a")
+	l.b.send(agentops.TTYEnd, "")
+	l.wantEnd(terminal.Closed, false)
+	var leaked int
+	if err := r.st.R.QueryRow(`SELECT count(*) FROM audit_log WHERE instr(args_json, ?) > 0`, key).Scan(&leaked); err != nil || leaked != 0 {
+		t.Error("in the audit log", leaked, err)
+	}
+	r.log.mu.Lock()
+	defer r.log.mu.Unlock()
+	if strings.Contains(r.log.b.String(), key) {
+		t.Error("in the log")
+	}
+}
+
+// An app that hangs: the search for a shell ends by itself, and an "end" that came while it
+// ran is why the terminal is over (systems S1).
+func TestEndWhileLookingForAShell(t *testing.T) {
+	r := newRig(t)
+	r.docker.hang = true
+	l := r.attach()
+	time.Sleep(200 * time.Millisecond)
+	if _, err := r.invoke(admin("2", "other"), "terminal.end", `{"id":"`+l.id+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-l.done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the terminal was not ended")
+	}
+	l.wantEnd(terminal.EndedByAdmin, false)
+}
+
+// What could not be attached to and is not confirmed gone may still run (systems S2).
+func TestAStartWhoseAnswerIsLost(t *testing.T) {
+	r := newRig(t)
+	r.docker.noAttach, r.docker.marker = true, 4
+	l := r.attach()
+	e := l.end()
+	if e.Reason != terminal.Failed || !e.MayStillRun || !strings.Contains(e.Message, "may have been started") || r.row(l.id) != "ended failed 1" {
+		t.Errorf("%+v, row %q", e, r.row(l.id))
+	}
+}
+
+// The app is restarted under the terminal: nothing of it is left, whatever the look into the
+// new run says (systems S3).
+func TestRestartedUnderTheTerminal(t *testing.T) {
+	r := newRig(t)
+	r.docker.marker = 4
+	l := r.attach()
+	l.echo("a")
+	r.docker.mu.Lock()
+	r.docker.restarted = true
+	r.docker.mu.Unlock()
+	l.b.send(agentops.TTYData, "exit\r")
+	l.wantEnd(terminal.ContainerStopped, false)
+}
+
+// "No shell" is said of an image only when the probes ran (systems L1).
+func TestDockerDoesNotAnswerTheProbe(t *testing.T) {
+	r := newRig(t)
+	r.docker.probeErr = errors.New("docker: busy")
+	l := r.attach()
+	if e := l.end(); e.Message != "The shell could not be started" {
+		t.Errorf("%+v", e)
+	}
+}
+
+// A page that hears nothing for long takes the connection as lost, so the server speaks at
+// each check (systems L3).
+func TestTheServerSpeaksWhileQuiet(t *testing.T) {
+	r := newRig(t, func(l *terminal.Limits) { l.Check = 50 * time.Millisecond })
+	l := r.attach()
+	for range 2 {
+		if _, p := l.next(agentops.TTYNotice); !strings.Contains(string(p), `"alive"`) {
+			t.Fatalf("notice %s", p)
+		}
+	}
+	l.b.send(agentops.TTYEnd, "")
+	l.wantEnd(terminal.Closed, false)
 }

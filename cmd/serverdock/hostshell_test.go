@@ -447,7 +447,7 @@ func TestHostShellUnitText(t *testing.T) {
 	for unit, lines := range map[string][]string{
 		hostShellSocketUnit: {"ListenStream=/run/serverdock-host-shell.sock", "SocketUser=root", "SocketGroup=serverdock", "SocketMode=0660", "RemoveOnStop=yes", "Accept=yes", "MaxConnections=1"},
 		hostShellServiceUnit: {"ExecStart=/usr/local/bin/serverdock host-shell-session", "StandardInput=socket", "StandardOutput=journal", "StandardError=journal",
-			"RuntimeMaxSec=31min", "KillMode=control-group", "CollectMode=inactive-or-failed", "TasksMax=512", "SendSIGHUP=yes"},
+			"RuntimeMaxSec=31min", "KillMode=control-group", "CollectMode=inactive-or-failed", "TasksMax=512", "SendSIGHUP=yes", "Environment=HOME=/nonexistent"},
 	} {
 		if !strings.HasPrefix(u[unit], unitHeader+"\n") {
 			t.Errorf("%s is not marked as ours", unit)

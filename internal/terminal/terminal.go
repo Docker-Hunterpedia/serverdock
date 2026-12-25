@@ -77,6 +77,16 @@ func (r *Registry) Add(i Info, end func(Reason)) (remove func()) {
 	}
 }
 
+// Open is how many terminals are served. A nil Registry has none.
+func (r *Registry) Open() int {
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.open)
+}
+
 // EndFor ends the selected terminals and says how many there are. A nil Registry has none.
 func (r *Registry) EndFor(o Of, why Reason) int {
 	if r == nil {

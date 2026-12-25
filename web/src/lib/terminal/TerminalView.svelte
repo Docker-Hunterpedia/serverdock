@@ -17,15 +17,17 @@
 		/** What this page's terminal is of: when it changes, the one that is open ends. */
 		ident: string;
 		/** Asks the server for a terminal; target names it for the person ("shop/web"). */
-		start: () => Promise<{ target: () => string; open: () => Promise<{ id: string; max_seconds: number }> }>;
-		/** What is shown before one is open. Its button is marked data-refocus, for after a refusal. */
+		start: () => Promise<{ target: () => string; open: () => Promise<{ id: string; attach_key: string; max_seconds: number }> }>;
+		/** What is shown before one is open. Its button, or the field that was refused, is marked data-refocus, for after a refusal. */
 		closed: Snippet<[open: () => void, opening: boolean]>;
 		/** Each terminal needs what that form asks: "Open a new one" goes back to it. */
 		askAgain?: boolean;
+		/** A lost connection may leave a process running: not so for the shell on the server, whose every process ends with it. */
+		lostMayRun?: boolean;
 		/** A terminal was opened or is over. */
 		onchange?: () => void;
 	};
-	let { ident, start, closed, askAgain = false, onchange }: Props = $props();
+	let { ident, start, closed, askAgain = false, lostMayRun = true, onchange }: Props = $props();
 
 	let root: HTMLDivElement | undefined = $state();
 	let phase = $state<'closed' | 'opening' | 'open' | 'ended'>('closed');
@@ -37,7 +39,7 @@
 	let warningKind = '';
 	let ending = $state(false);
 	let left = $state('');
-	let ended = $state<{ text: string; unsure: boolean }>();
+	let ended = $state<{ text: string; unsure: boolean; never: boolean }>();
 	let screenReader = $state(remembered());
 
 	let box: HTMLDivElement | undefined = $state();
@@ -68,8 +70,8 @@
 		if (socket?.readyState === WebSocket.OPEN) socket.send(msg);
 	};
 	function type(text: string) {
-		// Typing restarts the idle time, so that warning is over. The time limit's stays.
-		if (warningKind === 'idle') warning = warningKind = '';
+		// Typing restarts the idle time, so that warning is over, and a refused paste's is past. The time limit's stays.
+		if (warningKind === 'idle' || warningKind === 'paste') warning = warningKind = '';
 		proto.dataFrames(text).forEach(send);
 	}
 	const say = (text: string) => {
@@ -105,9 +107,12 @@
 	async function take(raw: string, deliver: (text: string) => void) {
 		const text = proto.cleanText(raw);
 		if (new TextEncoder().encode(text).length > proto.MAX_PASTE) {
-			warningKind = '';
-			warning = proto.TOO_MUCH;
-			say(warning);
+			// Said, but never written over what says that the terminal is about to end.
+			if (warningKind !== 'idle' && warningKind !== 'limit') {
+				warningKind = 'paste';
+				warning = proto.TOO_MUCH;
+			}
+			say(proto.TOO_MUCH);
 			return;
 		}
 		if (!/[\r\n]/.test(text)) {
@@ -153,7 +158,7 @@
 		};
 	}
 
-	const refocus = () => root?.querySelector<HTMLElement>('button[data-refocus], [data-refocus] input')?.focus();
+	const refocus = () => root?.querySelector<HTMLElement>('button[data-refocus], input[data-refocus], [data-refocus] input')?.focus();
 
 	async function again() {
 		if (!askAgain) return open();
@@ -181,7 +186,7 @@
 			if (gone || ident !== was) return;
 			phase = 'open';
 			await tick();
-			attach(xterm, out.id, out.max_seconds);
+			attach(xterm, out.id, out.attach_key, out.max_seconds);
 		} catch (e) {
 			if (gone) return;
 			phase = 'closed';
@@ -193,7 +198,7 @@
 		onchange?.();
 	}
 
-	function attach(xterm: typeof import('./xterm'), id: string, maxSeconds: number) {
+	function attach(xterm: typeof import('./xterm'), id: string, key: string, maxSeconds: number) {
 		const theme = () => {
 			const style = getComputedStyle(document.documentElement);
 			const colour = (name: string) => style.getPropertyValue(name).trim();
@@ -252,8 +257,12 @@
 		let taken = 0;
 		const decoder = new TextDecoder();
 		let connected = false;
+		// The server is heard from every 30 s: a connection that went silent is lost, though the browser may not know yet.
+		let heard = Date.now();
 		s.onopen = () => {
 			connected = true;
+			heard = Date.now();
+			send(proto.frame(proto.ATTACH, encoder.encode(key)));
 			send(proto.sizeFrame(t.cols, t.rows));
 			if (ending) return send(proto.frame(proto.END));
 			// Focus first, then the one message with the target and the way out.
@@ -263,6 +272,7 @@
 		};
 		s.onmessage = (m) => {
 			if (s !== socket) return;
+			heard = Date.now();
 			const msg = new Uint8Array(m.data as ArrayBuffer);
 			const payload = msg.subarray(1);
 			if (msg[0] === proto.DATA) {
@@ -276,6 +286,7 @@
 				});
 			} else if (msg[0] === proto.NOTICE) {
 				const n = JSON.parse(decoder.decode(payload)) as proto.Notice;
+				if (n.warning === 'alive') return;
 				warningKind = n.warning;
 				warning = proto.noticeText(n);
 				if (n.warning === 'input_dropped') say(warning);
@@ -287,24 +298,28 @@
 		};
 		s.onclose = () => {
 			// Without an end message nobody has confirmed that the shell is gone. A socket that never opened had none.
-			if (s === socket && !end) void finished(connected ? { reason: 'connection_lost', may_still_run: true } : { reason: 'not_opened', may_still_run: false });
+			if (s === socket && !end) void finished(connected ? { reason: 'connection_lost', may_still_run: lostMayRun } : { reason: 'not_opened', may_still_run: false });
 		};
 
 		const until = Date.now() + maxSeconds * 1000;
 		const show = () => {
 			const minutes = Math.max(0, Math.ceil((until - Date.now()) / 60_000));
 			left = `Ends in at most ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`;
+			if (connected && !end && Date.now() - heard > proto.SILENT_MS) void finished((end = { reason: 'connection_lost', may_still_run: lostMayRun }));
 		};
 		show();
 		clock = setInterval(show, 10_000);
 	}
 
 	async function finished(e: proto.End) {
-		ended = { text: proto.endText(e), unsure: e.may_still_run };
+		const never = e.reason === 'not_opened';
+		ended = { text: proto.endText(e), unsure: e.may_still_run, never };
 		phase = 'ended';
+		// A question about a terminal that is over has no answer left.
+		confirmDialog?.close();
 		release();
 		onchange?.();
-		say(`The terminal ended. ${ended.text}${e.may_still_run ? ` ${proto.MAY_STILL_RUN}` : ''}`);
+		say(never ? ended.text : `The terminal ended. ${ended.text}${e.may_still_run ? ` ${proto.MAY_STILL_RUN}` : ''}`);
 		await tick();
 		endHeading?.focus();
 	}
@@ -440,10 +455,10 @@
 		</figure>
 		<span id="after-terminal" tabindex="-1"></span>
 	{:else if ended}
-		<h3 tabindex="-1" bind:this={endHeading}>The terminal ended</h3>
+		<h3 tabindex="-1" bind:this={endHeading}>{ended.never ? 'The terminal did not open' : 'The terminal ended'}</h3>
 		<p class="txt" data-testid="terminal-end">{ended.text}</p>
 		{#if ended.unsure}<p class="txt" data-testid="terminal-unsure"><StatusIcon name="warn" /> {proto.MAY_STILL_RUN}</p>{/if}
-		<div class="acts"><button type="button" class="primary" onclick={again}>Open a new one</button></div>
+		<div class="acts"><button type="button" class="primary" onclick={again}>{ended.never ? 'Try again' : 'Open a new one'}</button></div>
 	{/if}
 </div>
 

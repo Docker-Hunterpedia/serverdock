@@ -113,3 +113,7 @@ type ExecTTYResult struct {
 
 // MsgNoShell is the message of the failed result of exec_tty in an image without a shell.
 const MsgNoShell = "this image has no shell"
+
+// MsgShellLeft is the message of the failed result of exec_tty when the shell could not be
+// attached to and it could not be confirmed that it does not run.
+const MsgShellLeft = "the shell could not be attached to and may be running"

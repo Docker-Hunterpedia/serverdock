@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -310,5 +311,64 @@ func TestIntegrationTerminalBash(t *testing.T) {
 	out, _ := exec.Command("docker", "exec", r.container, "sh", "-c", `grep -l "SERVERDOCK_TERMINAL=`+termID+`" /proc/[0-9]*/environ 2>/dev/null; true`).CombinedOutput()
 	if s := strings.TrimSpace(string(out)); s != "" {
 		t.Error("left:", s)
+	}
+}
+
+// Restarting the app under an open terminal ends everything of it: that is said, and never
+// that something may still run (systems S3). Several times, since whether the look into the
+// new run confirms it is a matter of timing.
+func TestIntegrationTerminalRestart(t *testing.T) {
+	image := os.Getenv("SD_TEST_APP_IMAGE")
+	if image == "" {
+		t.Skip("SD_TEST_APP_IMAGE is not set")
+	}
+	r := start(t, image, nil, nil, "/bin/sh", "-c", "true")
+	s, _ := r.session(t)
+	for i := range 6 {
+		res, err := r.open(t, s, func(x *term) error {
+			x.send(agentops.TTYData, []byte("sleep 300 & echo mark-$((6*7))\r"))
+			x.until("mark-42")
+			docker(t, "restart", "-t", "1", r.container)
+			for {
+				if typ, _ := x.frame(); typ == agentops.TTYEnd {
+					x.send(agentops.TTYEnd, nil)
+					return nil
+				}
+			}
+		})
+		if err != nil || res == nil || !res.Ended || !res.ContainerStopped {
+			t.Errorf("restart %d: %+v %v", i, res, err)
+		}
+	}
+}
+
+// PostgreSQL is its container's first process and restarts the database when a process that
+// was left to it dies by a signal. Ending a terminal ends what the shell started before the
+// shell, so nothing is left to it.
+func TestIntegrationTerminalPostgres(t *testing.T) {
+	r := start(t, "postgres:18.7-alpine", []string{"POSTGRES_PASSWORD=probe"}, nil, "pg_isready", "-h", "127.0.0.1")
+	s, _ := r.session(t)
+	time.Sleep(2 * time.Second) // the image restarts the server once while it sets up
+	for _, line := range []string{
+		"psql -U postgres -c 'select pg_sleep(300)' &",
+		"nohup sh -c 'trap \"\" HUP; sleep 300' >/dev/null 2>&1 &",
+		"(sleep 300; true) &",
+		"psql -U postgres -c 'select pg_sleep(300)'",
+	} {
+		since := time.Now().UTC().Format(time.RFC3339Nano)
+		if _, err := r.open(t, s, func(x *term) error {
+			x.send(agentops.TTYData, []byte(line+"\r"))
+			time.Sleep(1500 * time.Millisecond)
+			end(x)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		r.noneLeft(t, line)
+		time.Sleep(3 * time.Second)
+		out, err := exec.Command("docker", "logs", "--since", since, r.container).CombinedOutput() // it logs to stderr
+		if err != nil || strings.Contains(string(out), "reinitializing") {
+			t.Errorf("%s: the database restarted:\n%s", line, out)
+		}
 	}
 }

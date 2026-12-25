@@ -2,7 +2,9 @@ package terminal_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"io"
 	"net"
 	"strings"
@@ -62,6 +64,7 @@ func newHostRig(t *testing.T, change ...func(*terminal.Limits)) *hostRig {
 func echoShell(c net.Conn) {
 	defer c.Close()
 	_ = agentops.WriteTTYFrame(c, agentops.TTYStarted, nil)
+	_ = agentops.WriteTTYFrame(c, agentops.TTYData, []byte("$ "))
 	buf := make([]byte, agentops.TTYMaxPayload)
 	for {
 		typ, p, err := agentops.ReadTTYFrame(c, buf)
@@ -90,7 +93,9 @@ func (h *hostRig) openHost(a actions.Actor, confirm, code string) (string, error
 	if err != nil {
 		return "", err
 	}
-	return res.Out.(terminal.OpenOut).ID, nil
+	out := res.Out.(terminal.OpenOut)
+	h.keys.Store(out.ID, out.AttachKey)
+	return out.ID, nil
 }
 
 // someone is an admin with NO fresh code: the shell's own code is what counts.
@@ -104,7 +109,7 @@ func (h *hostRig) attachHost() *live {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	p, err := h.terms.Claim(context.Background(), id, session(1, "sess-1"))
+	p, err := h.claim(id, session(1, "sess-1"))
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -167,8 +172,23 @@ func TestHostShellWhoMayAndEachCode(t *testing.T) {
 		t.Errorf("a busy server used a code: %v", h.codes)
 	}
 	// The id is for the session that asked.
-	if _, err := h.terms.Claim(context.Background(), id, session(2, "sess-2")); err == nil {
+	if _, err := h.claim(id, session(2, "sess-2")); err == nil {
 		t.Error("another session attached")
+	}
+	// The list shows the id to every admin: with their own session or the right one, the id
+	// alone attaches nothing.
+	res, err := h.invoke(admin("2", "sess-2"), "terminal.list", `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := json.Marshal(res.Out)
+	if err != nil || !strings.Contains(string(listed), id) || strings.Contains(string(listed), h.key(id)) {
+		t.Errorf("list: %s %v", listed, err)
+	}
+	for _, s := range []*auth.Session{session(1, "sess-1"), session(2, "sess-2")} {
+		if _, err := h.terms.Claim(context.Background(), id, id, s); err == nil {
+			t.Error("attached with the id alone")
+		}
 	}
 	// It does not count among the apps' terminals.
 	if _, err := h.open("1", "sess-1"); err != nil {
@@ -186,6 +206,42 @@ func TestHostShellWhoMayAndEachCode(t *testing.T) {
 	}
 }
 
+// An "end" while the session process is still checking the account: the panel lets go of it
+// at once, and what was typed before the shell started reaches no shell.
+func TestHostShellEndedBeforeItStarted(t *testing.T) {
+	h := newHostRig(t)
+	got := make(chan string, 16)
+	start := make(chan struct{})
+	h.serve = func(c net.Conn) {
+		defer close(got)
+		defer c.Close()
+		<-start
+		if agentops.WriteTTYFrame(c, agentops.TTYStarted, nil) != nil {
+			return
+		}
+		buf := make([]byte, agentops.TTYMaxPayload)
+		for {
+			typ, p, err := agentops.ReadTTYFrame(c, buf)
+			if err != nil {
+				return
+			}
+			if typ == agentops.TTYData {
+				got <- string(p)
+			}
+		}
+	}
+	defer func() {
+		close(start)
+		for line := range got {
+			t.Errorf("the shell was given %q", line)
+		}
+	}()
+	l := h.attachHost()
+	l.b.send(agentops.TTYData, "rm -rf work\r")
+	l.b.send(agentops.TTYEnd, "")
+	l.wantEnd(terminal.Closed, false)
+}
+
 func TestHostShellRuns(t *testing.T) {
 	h := newHostRig(t)
 	h.canRoot = true
@@ -199,6 +255,7 @@ func TestHostShellRuns(t *testing.T) {
 	}
 
 	l := h.attachHost()
+	l.next(agentops.TTYData) // the shell's prompt: what is typed before it started is dropped
 	l.echo("secret typing")
 	l.b.send(agentops.TTYData, "exit\r")
 	l.wantEnd(terminal.Exited, false)
@@ -228,6 +285,7 @@ func TestHostShellEnds(t *testing.T) {
 			}
 			h := newHostRig(t, changes...)
 			l := h.attachHost()
+			l.next(agentops.TTYData)
 			l.echo("a")
 			c.end(h, l)
 			l.wantEnd(c.why, false)

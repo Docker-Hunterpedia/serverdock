@@ -159,7 +159,16 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request) {
 		Confirm:   r.Header.Get("SD-Confirm"),
 		RequestID: reqID, // always generated here, never taken from the client
 	}
+	report := func(error) {}
+	// The one action that takes a one-time code itself: guessing is slowed here as at reauth.
+	if name == "terminal.open_host" && p.Kind == SessionPrincipal && !dry && s.cfg.Auth != nil && s.cfg.Auth.CodeTry != nil {
+		var ok bool
+		if report, ok = s.cfg.Auth.CodeTry(w, r, p.Session.UserID); !ok {
+			return
+		}
+	}
 	res, err := s.cfg.Actions.Invoke(r.Context(), actor, name, raw, opts)
+	report(err)
 
 	unrecorded := false
 	switch {
@@ -297,6 +306,7 @@ func (s *Server) actionError(w http.ResponseWriter, reqID string, err error) {
 		}
 		send(http.StatusForbidden, "invalid_code", "That code is wrong.", extra)
 	case errors.Is(err, auth.ErrSessionRevoked):
+		ClearCookie(w, SessionCookie)
 		send(http.StatusUnauthorized, "revoked", "Too many wrong codes: this session was signed out.", nil)
 	case errors.Is(err, auth.ErrCodeReused):
 		send(http.StatusForbidden, "code_reused", "That code was already used. Wait for the next one.", nil)

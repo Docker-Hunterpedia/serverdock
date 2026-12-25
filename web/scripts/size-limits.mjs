@@ -54,7 +54,8 @@
 //
 // Raised to 524.5 KB for plan 0047 A, the terminal's page (measured 524.2 KB), as ADR 0042 sets it with each merged block.
 // Raised to 527 KB for plan 0047 B, the shell on the server (measured 526.9 KB), the same way.
-export const BUDGET = 527_000;
+// Raised to 528 KB for what the reviews of 47-A and 47-B asked for on the terminal and the card (measured 527.6 KB).
+export const BUDGET = 528_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
 // JS_CEILING. The terminal chunk (xterm.js and its fit add-on, loaded only on "Open terminal") counts apart, with a hard limit
@@ -251,8 +252,9 @@ export const JS_TRACKS = {
 	// loaded route; xterm.js is not in it. Needs the footprint review.
 	terminalPage: 9_200,
 	// Plan 0047 B3, the shell on the server: the server page's card with the list of open terminals, and the terminal as a
-	// component of its own that both pages use: measured +2.4 KB (524.5 -> 526.9 KB). Needs the footprint review.
-	terminalHost: 2_500
+	// component of its own that both pages use: measured +2.4 KB (524.5 -> 526.9 KB). Then what the reviews asked for on both (the attach key, a silent connection, the end that never
+	// opened, errors at their fields): +0.7 KB (526.9 -> 527.6 KB). Needs the footprint review.
+	terminalHost: 3_200
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

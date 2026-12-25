@@ -113,6 +113,7 @@ func NewAuthHandlers(d AuthDeps) *AuthHandlers {
 	}
 	a := &authAPI{d}
 	return &AuthHandlers{
+		CodeTry:     a.codeTry,
 		SetupStatus: http.HandlerFunc(a.setupStatus), SetupEnroll: http.HandlerFunc(a.setupEnroll), SetupComplete: http.HandlerFunc(a.setupComplete),
 		Login: http.HandlerFunc(a.login), TwoFA: http.HandlerFunc(a.twoFA), SessionInfo: http.HandlerFunc(a.sessionInfo),
 		Reauth: http.HandlerFunc(a.reauth), Logout: http.HandlerFunc(a.logout),
@@ -178,6 +179,29 @@ func (a *authAPI) failIP(r *http.Request, known bool) {
 	}
 	a.Limits.IP64.Fail(limits.ClientIP(r), known)
 	a.Limits.IP48.Fail(limits.ClientIP48(r), known)
+}
+
+// codeTry is AuthHandlers.CodeTry.
+func (a *authAPI) codeTry(w http.ResponseWriter, r *http.Request, user int64) (func(error), bool) {
+	if !a.checkIP(w, r, false) {
+		return nil, false
+	}
+	acct := "user:" + strconv.FormatInt(user, 10)
+	if wait := a.Limits.Account2FA.Check(acct, false); wait > 0 {
+		tooMany(w, wait)
+		return nil, false
+	}
+	return func(err error) {
+		var re *auth.ReauthError // a wrong code, the fifth included
+		switch {
+		case errors.As(err, &re):
+			a.failIP(r, false)
+			a.Limits.Account2FA.Fail(acct, false)
+		case err == nil:
+			a.resetIP(r)
+			a.Limits.Account2FA.Reset(acct)
+		}
+	}, true
 }
 
 func (a *authAPI) resetIP(r *http.Request) {

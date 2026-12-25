@@ -131,6 +131,9 @@ type AuthHandlers struct {
 	JoinBegin, JoinComplete                                                            http.Handler
 	// Passkey sign-in (plan 0013).
 	PasskeyBegin, PasskeyLogin, TwoFAPasskeyBegin http.Handler
+	// CodeTry puts an action that takes a one-time code of its own under the limiters of
+	// auth/reauth. ok false: it has answered 429. report is told how the action ended.
+	CodeTry func(w http.ResponseWriter, r *http.Request, user int64) (report func(error), ok bool)
 }
 
 // Server is the control-plane handler plus the debug handler.

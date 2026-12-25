@@ -1,13 +1,13 @@
 <script lang="ts">
 	// The server page's card for the shell on the server (plan 0047), and the list of open terminals. Root turns the
 	// shell on at the server itself; here each shell takes the server's name and a code of its own.
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import Card from '../Card.svelte';
 	import ConfirmDialog from '../ConfirmDialog.svelte';
 	import OtpInput from '../OtpInput.svelte';
 	import StatusIcon from '../StatusIcon.svelte';
 	import TerminalView from './TerminalView.svelte';
-	import { ApiError, runAction } from '../api';
+	import { ApiError, Cancelled, runAction } from '../api';
 	import { loadErrorMessage } from '../services';
 	import type { components } from '../api-types';
 	import { absolute } from '../time';
@@ -18,13 +18,18 @@
 	let list = $state<List>();
 	let loadError = $state('');
 	let said = $state('');
+	let failed = $state(false);
+	/** What one of the two fields was refused for; it is shown at the field, which gets the focus. */
+	let wrong = $state<{ field: 'name' | 'code'; text: string }>();
+	let listHeading: HTMLHeadingElement | undefined = $state();
 	let name = $state('');
 	let code = $state('');
 	let confirmDialog: ConfirmDialog | undefined = $state();
 
 	const shell = $derived(list?.shell);
-	const open = $derived((list?.terminals ?? []).filter((t) => t.state !== 'ended'));
-	const busy = $derived(open.some((t) => t.kind === 'host'));
+	// One that ended but may still run a process is not gone.
+	const open = $derived((list?.terminals ?? []).filter((t) => t.state !== 'ended' || t.may_still_run));
+	const busy = $derived(open.some((t) => t.kind === 'host' && t.state !== 'ended'));
 
 	async function load() {
 		try {
@@ -41,18 +46,24 @@
 		const label = `this server as ${shell?.account}`;
 		const typed = name.trim();
 		const secret = code;
+		wrong = undefined;
+		// A refusal of a field is said at the field, not above the form.
+		const refuse = (field: 'name' | 'code', text: string) => {
+			wrong = { field, text };
+			return new Cancelled();
+		};
 		return {
 			target: () => label,
 			open: async () => {
-				if (typed !== server) throw new ApiError(0, 'confirm', `Type ${server} exactly.`);
-				if (!/^\d{6}$/.test(secret)) throw new ApiError(0, 'code', 'Enter the 6 digits of your authenticator.');
+				if (typed !== server) throw refuse('name', `Type ${server} exactly.`);
+				if (!/^\d{6}$/.test(secret)) throw refuse('code', 'Enter the 6 digits of your authenticator.');
 				code = '';
 				try {
-					return await runAction<{ id: string; max_seconds: number }>('terminal.open_host', { code: secret }, undefined, typed);
+					return await runAction<{ id: string; attach_key: string; max_seconds: number }>('terminal.open_host', { code: secret }, undefined, typed);
 				} catch (e) {
 					if (e instanceof ApiError && e.code === 'invalid_code') {
 						const left = e.failuresLeft === undefined ? '' : ` After ${e.failuresLeft} more wrong ${e.failuresLeft === 1 ? 'code' : 'codes'} you are signed out.`;
-						throw new ApiError(e.status, e.code, `That code is wrong.${left}`);
+						throw refuse('code', `That code is wrong.${left}`);
 					}
 					throw e;
 				}
@@ -65,13 +76,26 @@
 		const ok = await confirmDialog?.ask({ title: `End the terminal of ${t.user} ${what}?`, lines: ['The shell stops, and so do the programs started from it.'], confirm: 'End terminal', danger: true });
 		if (!ok) return;
 		said = '';
+		failed = false;
 		try {
 			await runAction('terminal.end', { id: t.id });
 			said = 'The terminal was told to end.';
 		} catch (e) {
-			said = (await loadErrorMessage(e)) ?? '';
+			failed = true;
+			said = `The terminal was not ended. ${(await loadErrorMessage(e)) ?? ''}`;
 		}
 		await load();
+		if (failed) return;
+		// The row, and its button, are gone.
+		await tick();
+		listHeading?.focus();
+	}
+
+	async function refresh() {
+		said = '';
+		failed = false;
+		await load();
+		if (!loadError) said = 'The list is up to date.';
 	}
 </script>
 
@@ -84,25 +108,30 @@
 	{:else if !shell.enabled}
 		<p class="txt">The shell on the server is off. To turn it on, run this at the server itself: <code>sudo serverdock host-shell enable --user NAME</code></p>
 	{:else}
-		<TerminalView ident="host" {start} askAgain onchange={load}>
+		<TerminalView ident="host" {start} askAgain lostMayRun={false} onchange={load}>
 			{#snippet closed(openShell, opening)}
-				<p class="txt">A shell on this server, as <strong>{shell.account}</strong>. Everything you start here ends with this shell. For system updates use <a href="/settings/updates">Settings › Updates</a>. It ends after 10 minutes without typing, and after 30 minutes at the latest.</p>
+				<p class="txt">A shell on this server, as <strong>{shell.account}</strong>. Everything you start here ends with this shell, except work handed to cron, systemd-run or another login, and shells started with sudo -i or su -. For system updates use <a href="/settings/updates">Settings › Updates</a>. It ends after 10 minutes without typing, and after 30 minutes at the latest.</p>
 				{#if shell.can_root}<p class="txt" data-testid="host-shell-root"><StatusIcon name="warn" /> When the shell was turned on, this account could become root without a password.</p>{/if}
 				<p class="txt">ServerDock records that you opened it, not what you type. What you type passes through the panel: do not type a password here that you would not give to the panel.</p>
 				{#if busy}
 					<p class="txt">A shell on the server is open already. End it below before you open another.</p>
 				{:else}
 					<form
+						oninput={() => (wrong = undefined)}
 						onsubmit={(e) => {
 							e.preventDefault();
 							openShell();
 						}}
 					>
-						<p>
+						<p class="field name">
 							<label for="host-shell-name">Type {shell.server_name} to confirm</label>
-							<input id="host-shell-name" bind:value={name} autocomplete="off" autocapitalize="none" spellcheck="false" />
+							<input id="host-shell-name" bind:value={name} autocomplete="off" autocapitalize="none" spellcheck="false" data-refocus={wrong?.field === 'name' ? true : undefined} aria-invalid={wrong?.field === 'name' ? 'true' : undefined} aria-describedby={wrong?.field === 'name' ? 'host-shell-name-error' : undefined} />
+							{#if wrong?.field === 'name'}<span class="error" id="host-shell-name-error"><StatusIcon name="error" /> {wrong.text}</span>{/if}
 						</p>
-						<div data-refocus><OtpInput id="host-shell-code" label="Code from your authenticator" bind:value={code} /></div>
+						<div class="code" data-refocus={wrong?.field === 'name' ? undefined : true}>
+							<OtpInput id="host-shell-code" label="Code from your authenticator" bind:value={code} invalid={wrong?.field === 'code'} describedby={wrong?.field === 'code' ? 'host-shell-code-error' : undefined} />
+							{#if wrong?.field === 'code'}<p class="error" id="host-shell-code-error"><StatusIcon name="error" /> {wrong.text}</p>{/if}
+						</div>
 						<div class="acts"><button type="submit" class="primary" aria-disabled={opening ? 'true' : undefined}>{opening ? 'Opening…' : 'Open shell'}</button></div>
 					</form>
 				{/if}
@@ -111,21 +140,25 @@
 	{/if}
 
 	{#if list}
-		<h3>Open terminals</h3>
-		<p class="sr" role="status">{said}</p>
+		<h3 tabindex="-1" bind:this={listHeading}>Open terminals</h3>
+		<p class={said ? "txt" : "sr"} role="status">{#if failed}<StatusIcon name="error" />{/if} {said}</p>
 		{#if open.length === 0}
 			<p class="note">No terminal is open.</p>
 		{:else}
 			<ul>
 				{#each open as t (t.id)}
 					<li>
-						<span>{t.user}, {t.kind === 'host' ? `this server as ${t.target}` : t.target}, since {absolute(t.created_at)}</span>
-						<button type="button" onclick={() => end(t)} aria-label={`End the terminal of ${t.user} in ${t.kind === 'host' ? 'this server' : t.target}`}>End</button>
+						<span>{t.user}, {t.kind === 'host' ? `this server as ${t.target}` : t.target}, since {absolute(t.created_at)}{t.state === 'waiting' ? ', not connected yet' : ''}</span>
+						{#if t.state === 'ended'}
+							<span><StatusIcon name="warn" /> Ended; a process may still run. Restart the app to end it.</span>
+						{:else}
+							<button type="button" onclick={() => end(t)} aria-label={`End the terminal of ${t.user} in ${t.kind === 'host' ? 'this server' : t.target}`}>End</button>
+						{/if}
 					</li>
 				{/each}
 			</ul>
 		{/if}
-		<div class="acts"><button type="button" onclick={load}>Refresh the list</button></div>
+		<div class="acts"><button type="button" onclick={refresh}>Refresh the list</button></div>
 	{/if}
 </Card>
 
@@ -133,6 +166,16 @@
 	.txt {
 		margin: 0 0 0.75rem;
 		max-width: 44rem;
+	}
+	.name {
+		max-width: 22rem;
+	}
+	.name .error {
+		display: block;
+	}
+	.code {
+		max-width: 22rem;
+		margin-bottom: 0.75rem;
 	}
 	ul {
 		list-style: none;
