@@ -158,6 +158,18 @@
 			<p class="hint">You can leave this page; the move goes on.</p>
 		{/if}
 	</Card>
+	{#if (move.state === 'switched' || move.state === 'returned') && move.waiting_names?.length}
+		<!-- After going back, the traffic went the other way round. -->
+		{@const went = serverWord(move.state === 'switched' ? move.to_server : move.from_server)}
+		{@const left = serverWord(move.state === 'switched' ? move.from_server : move.to_server)}
+		<Card id="waiting" title="Still open: DNS" testid="move-waiting">
+			<p>ServerDock has not seen these domains lead to {went} yet:</p>
+			<ul>{#each move.waiting_names as n (n)}<li><code>{n}</code></li>{/each}</ul>
+			<p>Change each record that you made yourself. ServerDock changes the records it made. Visitors whose DNS still leads to {left} get the maintenance page there; for a record of yours, for 48 hours at most.</p>
+			<p>While a record that ServerDock made does not lead to {went}, neither of the two apps can be deleted.</p>
+			<p class="hint">ServerDock looks after the move, once a day and when you check a domain. Use Refresh to read this again.</p>
+		</Card>
+	{/if}
 {:else if !loadError}
 	<p class="note">Loading…</p>
 {/if}

@@ -206,3 +206,74 @@ test('a question about one move goes when the address shows another, and nothing
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	expect(stopped).toEqual([]);
 });
+
+const DOMAINS = [
+	{ name: 'shop.example.com', certificate: 'proved over DNS: it can be ordered before the record changes', record: 'changed by ServerDock after the switch' },
+	{ name: 'a-rather-long-subdomain-of-the-shop.example.com', certificate: 'ordered once the record points to web-2; until then visitors get an error', record: 'change it yourself after the switch, to 192.0.2.7' },
+	{ name: 'intern.example.com', certificate: 'the certificate made on web-2', record: 'change it yourself after the switch' }
+];
+const planOut = (over: object) => ({ service: 'shop/api', from: 'local', to: 'web-2', project: 'shop-2', can_keep_name: false, ready: true, blocks: [], ticks: [], volumes: [], domains: [], covered_names: [], image: '', outage: 'A few minutes.', stays: [], ...over });
+
+test('the plan says for each domain what its certificate and record take; covered names are sent back', async ({ page, server, admin }) => {
+	await mockMoveForm(page);
+	await mockAction(page, 'moves.plan', planOut({ domains: DOMAINS, covered_names: ['other.example.com'] }));
+	const sent: unknown[] = [];
+	await page.route('**/api/v1/actions/moves.move', (r) => {
+		sent.push(r.request().postDataJSON());
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { move: 7, service: 'shop-2/api', deploy: 1, job: 3 } }) });
+	});
+	await mockAction(page, 'moves.get', move('preparing'));
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api/move`);
+	await page.getByLabel('Server').selectOption('web-2');
+	await page.getByRole('button', { name: 'Show the plan' }).click();
+	const card = page.getByTestId('move-plan');
+	await expect(card).toContainText('These go with the app to web-2.');
+	await expect(card).toContainText('Change it yourself after the switch, to 192.0.2.7');
+	await expect(card).toContainText('The certificate made on web-2');
+	await expect(card).toContainText('get the maintenance page there, not the app');
+	await noSideways(page);
+	await expectNoAxeViolations(page, 'plan with domains');
+	await card.getByRole('button', { name: 'Move the app…' }).click();
+	await expect(card.getByRole('alert')).toContainText('Tick each point');
+	await card.getByLabel(/certificates for these names of apps on other servers.*other\.example\.com/).check();
+	await card.getByRole('button', { name: 'Move the app…' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Move shop/api to web-2?' });
+	await dialog.getByLabel('Type shop/api to confirm').fill('shop/api');
+	await dialog.getByRole('button', { name: 'Move' }).click();
+	await expect.poll(() => sent).toEqual([{ service: 'shop/api', server: 'web-2', accept: [], accept_names: ['other.example.com'] }]);
+});
+
+test('an own certificate that cannot go blocks the move, with the way out', async ({ page, server, admin }) => {
+	await mockMoveForm(page);
+	await mockAction(page, 'moves.plan', planOut({ ready: false, blocks: ['own.example.com: its certificate\u2019s key does not leave the server it is on'], domains: [{ name: 'own.example.com', certificate: 'none', record: 'change it yourself after the switch' }] }));
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api/move`);
+	await page.getByLabel('Server').selectOption('web-2');
+	await page.getByRole('button', { name: 'Show the plan' }).click();
+	const card = page.getByTestId('move-plan');
+	await expect(card).toContainText('None on web-2, so the move is blocked. Switch this domain to an automatic certificate, or remove it');
+	await expect(card.getByRole('button', { name: 'Move the app…' })).toHaveCount(0);
+	await noSideways(page);
+});
+
+test('after the switch the domains whose DNS has not changed are named', async ({ page, server, admin }) => {
+	await mockAction(page, 'moves.get', move('switched', { waiting_names: ['shop.example.com'] }));
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/moves/7`);
+	const card = page.getByTestId('move-waiting');
+	await expect(card).toContainText('not seen these domains lead to web-2 yet');
+	await expect(card.getByRole('listitem')).toHaveText(['shop.example.com']);
+	await expect(card).toContainText('neither of the two apps can be deleted');
+	await noSideways(page);
+	await expectNoAxeViolations(page, 'DNS still open');
+});
+
+test('after going back the waiting names are said for the server the app returned to', async ({ page, server, admin }) => {
+	await mockAction(page, 'moves.get', move('returned', { waiting_names: ['shop.example.com'] }));
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/moves/7`);
+	const card = page.getByTestId('move-waiting');
+	await expect(card).toContainText('not seen these domains lead to this server yet');
+	await expect(card).toContainText('still leads to web-2 get the maintenance page there');
+});

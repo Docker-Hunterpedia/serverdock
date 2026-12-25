@@ -7,10 +7,14 @@ import { howLong } from './volumes';
 
 type S = components['schemas'];
 
-export type MovePlan = S['MovesPlanOutput'];
+/** One domain in a plan: the server's words for its certificate and its DNS record. */
+export type MoveDomain = { name: string; certificate: string; record: string };
+// The domain fields are written out until the generated types have them (w3/0046-a6).
+export type MovePlan = S['MovesPlanOutput'] & { domains?: MoveDomain[]; covered_names?: string[] };
 export type MoveStarted = S['MovesMoveOutput'];
-export type Move = S['MovesGetOutput'];
-export type MoveInput = S['MovesPlanInput'];
+/** waiting_names: the domains whose DNS has not been seen at the server the app went to. */
+export type Move = S['MovesGetOutput'] & { waiting_names?: string[] };
+export type MoveInput = S['MovesPlanInput'] & { accept_names?: string[] };
 
 export const planMove = (input: MoveInput, signal?: AbortSignal) => runAction<MovePlan>('moves.plan', input, signal);
 /** `typed`: the <project>/<service> the person typed. */

@@ -11,6 +11,7 @@
 	import Field from '../../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../../lib/FormDialog.svelte';
 	import { isOpen, listMoves, movePath, planMove, serverWord, startMove, type MoveInput, type MovePlan } from '../../../../../../lib/moves';
+	import MoveDomains from '../../../../../../lib/MoveDomains.svelte';
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import { listServers } from '../../../../../../lib/servers';
 	import { getService, loadErrorMessage, mutationMessage, servicePath } from '../../../../../../lib/services';
@@ -115,10 +116,14 @@
 		}
 	}
 
+	/** The tick for the names a DNS check on the target covers; no server key has this form. */
+	const COVERED = 'covered names';
+
 	async function move() {
 		if (busy || !plan) return;
 		const ticks = plan.ticks;
-		if (ticks.some((t) => !accepted[t.key])) {
+		const covered = plan.covered_names ?? [];
+		if (ticks.some((t) => !accepted[t.key]) || (covered.length && !accepted[COVERED])) {
 			tickError = '';
 			await tick();
 			tickError = 'Tick each point under "Say yes to these" first.';
@@ -126,7 +131,7 @@
 			return;
 		}
 		tickError = '';
-		const sent = { ...input(), accept: ticks.map((t) => t.key) };
+		const sent = { ...input(), accept: ticks.map((t) => t.key), ...(covered.length ? { accept_names: covered } : {}) };
 		const asked = await dialog?.ask({
 			title: `Move ${sent.service} to ${serverWord(plan.to)}?`,
 			lines: [plan.outage, `The new app is ${plan.project}/${name}. ${serverWord(plan.from)} keeps its stopped copy and its data.`, 'This needs a fresh two-factor code.'],
@@ -216,6 +221,7 @@
 				{:else}
 					<p>No volume is copied: the app has none.</p>
 				{/if}
+				{#if plan.domains}<MoveDomains domains={plan.domains} from={serverWord(plan.from)} to={serverWord(plan.to)} />{/if}
 				<h3>Stays behind</h3>
 				<ul>{#each plan.stays as s, i (i)}<li>{s}</li>{/each}</ul>
 				<h3>Outage</h3>
@@ -223,12 +229,15 @@
 				{#if plan.can_keep_name}
 					<label class="chk"><input type="checkbox" bind:checked={keep} onchange={() => void check()} /> Keep the name <code>{project}</code> for the new project</label>
 				{/if}
-				{#if plan.ready && plan.ticks.length}
+				{#if plan.ready && (plan.ticks.length || plan.covered_names?.length)}
 					<fieldset aria-describedby={tickError ? 'tick-error' : undefined}>
 						<legend>Say yes to these</legend>
 						{#each plan.ticks as t (t.key)}
 							<label class="chk"><input type="checkbox" data-tick bind:checked={accepted[t.key]} /> <span>{t.text}</span></label>
 						{/each}
+						{#if plan.covered_names?.length}
+							<label class="chk"><input type="checkbox" data-tick bind:checked={accepted[COVERED]} /> <span>The DNS check lets {serverWord(plan.to)} get certificates for these names of apps on other servers, and it keeps them even if the move fails: {plan.covered_names.join(', ')}.</span></label>
+						{/if}
 					</fieldset>
 				{/if}
 				{#if tickError}<p class="error" id="tick-error" role="alert">{tickError}</p>{/if}
