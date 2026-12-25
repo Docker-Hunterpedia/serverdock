@@ -8,6 +8,8 @@ export const RESIZE = 3;
 export const ACK = 4;
 export const END = 5;
 export const NOTICE = 7;
+/** The socket's first message: the attach key that opened the terminal (never in the address, which a proxy may log). */
+export const ATTACH = 8;
 
 /** The most one message carries; a paste is split. */
 export const MAX_PAYLOAD = 16 * 1024;

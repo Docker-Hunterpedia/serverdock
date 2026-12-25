@@ -19248,6 +19248,8 @@ export interface components {
             service: string;
         };
         TerminalOpenOutput: {
+            /** @description sent as the socket's first message, after the byte 8; works once; it is in no list and no log */
+            attach_key: string;
             id: string;
             /** @description how long without typing ends it */
             idle_seconds: number;

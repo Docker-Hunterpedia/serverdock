@@ -23,6 +23,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/terminal"
 	"github.com/Docker-Hunterpedia/serverdock/internal/testbin"
 )
 
@@ -112,16 +113,26 @@ func TestKillNineTerminal(t *testing.T) {
 		}
 		return c, err
 	}
+	// attach sends the key, which is the socket's first message.
+	attach := func(c *websocket.Conn, key string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := c.Write(ctx, websocket.MessageBinary, append([]byte{terminal.AttachFrame}, key...)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// The end messages the browsers were sent.
 	ends := make(chan string, 8)
 	// open makes a terminal with a job behind and one in front, and keeps reading it.
 	open := func() (string, *websocket.Conn) {
 		t.Helper()
-		id := ""
+		id, key := "", ""
 		// Right after a start the app's container may not have been listed yet.
 		r.wait("a terminal of the app", 60*time.Second, func() bool {
 			code, out := r.call("terminal.open", "", map[string]any{"service": "k47/web"})
 			id, _ = out["id"].(string)
+			key, _ = out["attach_key"].(string)
 			return code == 200
 		})
 		if _, err := dial(id, "https://elsewhere.example"); err == nil {
@@ -132,9 +143,17 @@ func TestKillNineTerminal(t *testing.T) {
 			t.Fatal("attach:", redactErr(err))
 		}
 		t.Cleanup(func() { _ = c.CloseNow() })
-		if again, err := dial(id, "https://"+addr); err == nil {
-			_ = again.CloseNow()
-			t.Fatal("the id worked twice")
+		attach(c, key)
+		again, err := dial(id, "https://"+addr)
+		if err != nil {
+			t.Fatal("dial:", redactErr(err))
+		}
+		defer func() { _ = again.CloseNow() }()
+		attach(again, key)
+		rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer rcancel()
+		if _, m, err := again.Read(rctx); err != nil || !strings.Contains(string(m), `"reason":"not_opened"`) {
+			t.Fatal("the key worked twice:", err)
 		}
 		go func() {
 			for {

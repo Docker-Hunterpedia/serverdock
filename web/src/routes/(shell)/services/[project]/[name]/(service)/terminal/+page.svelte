@@ -158,11 +158,11 @@
 		try {
 			// xterm.js first: a terminal that cannot be shown is not opened.
 			const xterm = await import('../../../../../../../lib/terminal/xterm');
-			const out = await withStepUp(() => runAction<{ id: string; max_seconds: number }>('terminal.open', { service: ref, ...(which ? { instance: which } : {}) }), `to open a terminal in ${target}`, 'Open terminal');
+			const out = await withStepUp(() => runAction<{ id: string; attach_key: string; max_seconds: number }>('terminal.open', { service: ref, ...(which ? { instance: which } : {}) }), `to open a terminal in ${target}`, 'Open terminal');
 			if (gone || ctx.ref !== ref) return;
 			phase = 'open';
 			await tick();
-			attach(xterm, out.id, out.max_seconds);
+			attach(xterm, out.id, out.attach_key, out.max_seconds);
 		} catch (e) {
 			if (gone) return;
 			phase = 'closed';
@@ -172,7 +172,7 @@
 		}
 	}
 
-	function attach(xterm: typeof import('../../../../../../../lib/terminal/xterm'), id: string, maxSeconds: number) {
+	function attach(xterm: typeof import('../../../../../../../lib/terminal/xterm'), id: string, key: string, maxSeconds: number) {
 		const theme = () => {
 			const style = getComputedStyle(document.documentElement);
 			const colour = (name: string) => style.getPropertyValue(name).trim();
@@ -233,6 +233,7 @@
 		let connected = false;
 		s.onopen = () => {
 			connected = true;
+			send(proto.frame(proto.ATTACH, encoder.encode(key)));
 			send(proto.sizeFrame(t.cols, t.rows));
 			if (ending) return send(proto.frame(proto.END));
 			// Focus first, then the one message with the target and the way out.
