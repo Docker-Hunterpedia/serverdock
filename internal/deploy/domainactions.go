@@ -762,7 +762,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				return DomainChangeOut{}, err
 			}
 			if !hasWebPort(ctx, d.DB.R, sv) {
-				return DomainChangeOut{}, actions.InvalidInput("this service has no container port, so a domain has nothing to send visitors to; set one first")
+				return DomainChangeOut{}, actions.InvalidInput("this service has no container port, so a domain has nothing to send visitors to; set one first, or deploy a version whose serverdock.toml names one")
 			}
 			if err := checkWebPort(ctx, d.DB.R, sv.id, 0); err != nil {
 				return DomainChangeOut{}, err
@@ -910,7 +910,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				return DomainChangeOut{}, err
 			}
 			if !hasWebPort(ctx, d.DB.R, sv) {
-				return DomainChangeOut{}, actions.InvalidInput("that service has no container port, so a domain has nothing to send visitors to")
+				return DomainChangeOut{}, actions.InvalidInput("that service has no container port, so a domain has nothing to send visitors to; set one first, or deploy a version whose serverdock.toml names one")
 			}
 			if err := checkWebPort(ctx, d.DB.R, sv.id, 0); err != nil {
 				return DomainChangeOut{}, err

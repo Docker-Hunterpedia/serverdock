@@ -228,7 +228,7 @@ func (d *svcDeps) changeSite(ctx context.Context, ref string, tightens bool, wri
 		return SiteChangeOut{}, err
 	}
 	if tightens && !hasWebPort(ctx, d.DB.R, r) {
-		return SiteChangeOut{}, actions.InvalidInput("this service has no container port, so it has no site; set a port first")
+		return SiteChangeOut{}, actions.InvalidInput("this service has no container port, so it has no site; set a port first, or deploy a version whose serverdock.toml names one")
 	}
 	ctx, server, err := d.onServer(ctx, r.id, tightens)
 	if err != nil {

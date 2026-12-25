@@ -1924,7 +1924,7 @@ func (d *svcDeps) setPublicPort(ctx context.Context, in PublicPortIn) (ServiceCh
 			return ServiceChangeOut{}, err
 		}
 		if !hasWebPort(ctx, d.DB.R, cur) {
-			return ServiceChangeOut{}, actions.InvalidInput("the service has no container port: set one with services.update first")
+			return ServiceChangeOut{}, actions.InvalidInput("the service has no container port: set one with services.update first, or deploy a version whose serverdock.toml names one")
 		}
 		if err := d.checkPort(ctx, d.DB.R, *in.PublicPort, cur.id); err != nil {
 			return ServiceChangeOut{}, err

@@ -249,9 +249,9 @@ test.describe('Service detail: cards for states that need no containers', () => 
 		serviceFixture({ project: 'shop', name: 'api', public_port: 8081, active_deploy: 2, ...over });
 	const history = () => [deployFixture({ number: 2, active: true, was_live: true }), deployFixture({ number: 1, was_live: true })];
 
-	test('a git app with no port of its own: the port may come from its serverdock.toml', async ({ page, server, admin }) => {
+	for (const source of ['git', 'upload'] as const) test(`a ${source} app with no port of its own: the port may come from its serverdock.toml`, async ({ page, server, admin }) => {
 		const git = { repo_url: 'https://github.com/owner/repo', branch: 'main', dockerfile: 'Dockerfile', context: '', auto_build: true };
-		await mockServiceDetail(page, detail({ container_port: null, public_port: null, git }), history());
+		await mockServiceDetail(page, detail({ container_port: null, public_port: null, ...(source === 'git' ? { git } : { image_ref: 'serverdock.invalid/s1:b1' }) }), history());
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
 		await expect(page.locator('main')).toContainText('Not exposed: the app has no public port. ');
