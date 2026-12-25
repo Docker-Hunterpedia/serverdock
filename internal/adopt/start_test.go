@@ -307,6 +307,10 @@ func TestAdoptStartIsDestructiveForASignedInAdminOnly(t *testing.T) {
 	if g.count("adoptions")+g.count("projects")+g.count("jobs") != 0 {
 		t.Fatal("a refused call wrote something")
 	}
+	_, err := g.start(actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin), in, "shop")
+	if err == nil || !strings.Contains(err.Error(), "signed-in user session") {
+		t.Errorf("not session only: %v", err)
+	}
 	for _, i := range g.reg.List() {
 		if i.Name == "jobs.run_adopt" {
 			raw, _ := json.Marshal(runIn{Job: 1, Project: "shop"})
@@ -530,6 +534,42 @@ func TestAdoptRunStopsNothingWhenAContainerChanged(t *testing.T) {
 	}
 	if got := g.text(`SELECT state, reason FROM adoptions`); !strings.HasPrefix(got, "queued|the containers changed") {
 		t.Fatalf("adoption %s", got)
+	}
+}
+
+// The same at the reads, where the next thing is a change of state and no call to Docker.
+func TestAdoptRunWritesNoStateOfAnAdoptionTakenOver(t *testing.T) {
+	for n := 1; n <= 3; n++ { // before the first stop, after the stops, after the copies
+		g := newStarter(t)
+		g.queued()
+		j := g.job()
+		reads := 0
+		g.w.on = func(_ context.Context, call string) error {
+			if call == "read" {
+				if reads++; reads == n {
+					g.exec(`UPDATE adoptions SET state = 'returning', job_id = NULL`)
+				}
+			}
+			return nil
+		}
+		if err := g.run.Run(context.Background(), j); !errors.Is(err, errNotOurs) {
+			t.Errorf("read %d: err = %v", n, err)
+		}
+		if g.state() != "returning" {
+			t.Errorf("read %d: state %s", n, g.state())
+		}
+	}
+}
+
+func TestAdoptStartRefusesAnAnswerNobodyAskedFor(t *testing.T) {
+	g := newStarter(t)
+	in := g.input()
+	in.Confirm = append(in.Confirm, Tick{id("a"), "labels", ""})
+	if _, err := g.start(fresh(), in, "shop"); err == nil || !strings.Contains(err.Error(), "does not ask") {
+		t.Fatalf("err = %v", err)
+	}
+	if g.count("adoptions")+g.count("projects") != 0 {
+		t.Fatal("rows were written")
 	}
 }
 

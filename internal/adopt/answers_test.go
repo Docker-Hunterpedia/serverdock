@@ -94,6 +94,22 @@ func TestAdoptStoresOnlyWholeValuesAsReferences(t *testing.T) {
 	}
 }
 
+// Each thing the new container will not have is ticked by itself.
+func TestAdoptEveryDropIsTicked(t *testing.T) {
+	c := agentops.AdoptContainer{ID: id("a"), Raw: &agentops.AdoptRaw{}}
+	s := PlanService{Name: "web", Confirm: []PlanDrop{{Key: "labels"}, {Key: "read_by", Target: "/srv"}}}
+	for n, ticks := range [][]Tick{nil, {{id("a"), "labels", ""}}, {{id("a"), "labels", ""}, {id("a"), "read_by", "/srv"}}} {
+		a, err := newAnswers(StartIn{Confirm: ticks})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = a.apply(s, c, &compose.Service{})
+		if (err == nil) != (n == 2) {
+			t.Errorf("%d ticks: %v", n, err)
+		}
+	}
+}
+
 func TestAdoptShellHealthLine(t *testing.T) {
 	vars := [][2]string{{"PW", "abcdefgh12"}, {"SPACED", "abc def ghi"}}
 	svc, err := applyOne(t, vars, nil, []string{"CMD-SHELL", "ping -a abcdefgh12 $(date)"}, StartIn{NoSecret: said("healthcheck")})
