@@ -31,11 +31,17 @@ func (x *Runner) giveBack(ctx context.Context, j jobs.Job) error {
 		return nil // taken over, or already done
 	}
 	if err != nil {
-		return err
+		return jobs.Retryable(err) // one read that failed must not leave the old app down
 	}
+	// A stored actor that cannot be rebuilt: the rows name the system, as at every retry.
 	if a.actor, err = a.returnActor(j); err != nil {
-		return err
+		a.actor = actions.Actor{}
+		if a.Log != nil {
+			a.Log.Warn("adoption: the actor of a way back cannot be rebuilt; it goes on as the system", "adoption", a.id, "err", agent.CleanText(err.Error(), 200))
+		}
 	}
+	x.writeLate(ctx)
+	defer x.writeLate(context.WithoutCancel(ctx))
 	err = a.giveBack(ctx, chosen)
 	if err != nil && !errors.Is(err, errNotOurs) {
 		a.sayWayBack(context.WithoutCancel(ctx), err.Error())
@@ -52,7 +58,7 @@ const wayBack = " | the way back: "
 const firstReason = `CASE WHEN instr(reason, '` + wayBack + `') > 0 THEN substr(reason, 1, instr(reason, '` + wayBack + `') - 1) ELSE reason END`
 
 func (a *adoption) sayWayBack(ctx context.Context, text string) {
-	if _, err := a.DB.W.ExecContext(ctx, `UPDATE adoptions SET reason = substr(concat_ws('`+wayBack+`', substr(`+firstReason+`, 1, 200), ?), 1, 512) WHERE id = ? AND job_id = ?`,
+	if _, err := a.DB.W.ExecContext(ctx, `UPDATE adoptions SET reason = substr(concat_ws('`+wayBack+`', coalesce(substr(`+firstReason+`, 1, 200), ''), ?), 1, 512) WHERE id = ? AND job_id = ?`,
 		agent.CleanText(text, 500), a.id, a.job); err != nil {
 		return // the job's error says it too
 	}
@@ -111,13 +117,20 @@ func (a *adoption) giveBack(ctx context.Context, chosen string) error {
 	if err != nil {
 		return err
 	}
+	names, err := a.domains(ctx)
+	if err != nil {
+		return err
+	}
+	if len(names) > 0 {
+		says = append(says, "these domains still point at the new app, which does not run: "+strings.Join(names, ", "))
+	}
 	if len(kept) > 0 {
 		says = append(says, "the new volumes are kept, so delete them only when you no longer need their data: "+strings.Join(kept, ", "))
 	}
 	reason := strings.Join(append(says, left...), "; ")
 	err = a.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE adoptions SET state = 'returned', step_job_id = NULL, finished_at = ?,
-			reason = nullif(substr(concat_ws('; ', substr(`+firstReason+`, 1, 150), nullif(?, '')), 1, 512), '') WHERE id = ? AND job_id = ? AND state = ?`,
+			reason = nullif(substr(concat_ws('; ', nullif(substr(`+firstReason+`, 1, 150), ''), nullif(?, '')), 1, 512), '') WHERE id = ? AND job_id = ? AND state = ?`,
 			jobs.FormatTime(time.Now()), agent.CleanText(reason, 500), a.id, a.job, a.state)
 		if err := changed(res, err); err != nil || len(gone) == 0 {
 			return err
@@ -130,6 +143,23 @@ func (a *adoption) giveBack(ctx context.Context, chosen string) error {
 	_ = RemoveByHand(a.Data, a.id) // left behind, it only says what is already done
 	a.resolve(a.id)
 	return nil
+}
+
+// domains are the names that still lead to the new app.
+func (a *adoption) domains(ctx context.Context) (out []string, err error) {
+	rows, err := a.DB.R.QueryContext(ctx, `SELECT d.name FROM domains d JOIN adoption_containers c ON c.service_id = d.service_id WHERE c.adoption_id = ? ORDER BY d.name`, a.id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
 }
 
 // awaitDocker waits until Docker answers (M4), so that a restarting daemon does not use up
@@ -218,7 +248,7 @@ func (a *adoption) startOld(ctx context.Context) (failed, gone []string, there m
 			continue
 		}
 		// A container that runs is left alone by the agent.
-		if err := a.audited(ctx, "adopt.start_old", o.Name, nil, func() error { return a.Ops.AdoptStart(ctx, o.ref) }); err != nil {
+		if err := a.startAudited(ctx, o.Name, func() error { return a.Ops.AdoptStart(ctx, o.ref) }); err != nil {
 			failed = append(failed, o.Name+" could not be started")
 			continue
 		}
@@ -310,6 +340,53 @@ func (a *adoption) audited(ctx context.Context, action, target string, args map[
 	err = change()
 	a.outcome(ctx, id, e, err)
 	return err
+}
+
+// startAudited is audited for one change alone, the start of an old container on the way back:
+// with an audit log that cannot be written (a full disk) the old app is started all the same,
+// and its row is written later. The old app staying down is worse than a late row.
+func (a *adoption) startAudited(ctx context.Context, target string, start func() error) error {
+	id, e, err := a.intent(ctx, "adopt.start_old", target, nil)
+	if err == nil {
+		err = start()
+		a.outcome(ctx, id, e, err)
+		return err
+	}
+	if a.Log != nil {
+		a.Log.Error("adoption: the audit log cannot be written; an old container is started all the same", "adoption", a.id, "container", target, "err", agent.CleanText(err.Error(), 200))
+	}
+	res := start()
+	a.x.mu.Lock()
+	defer a.x.mu.Unlock()
+	if len(a.x.late) < 100 {
+		a.x.late = append(a.x.late, lateRow{e, res, time.Now()})
+	}
+	return res
+}
+
+// lateRow is a change whose audit row is still to be written.
+type lateRow struct {
+	entry  audit.Entry
+	result error
+	at     time.Time
+}
+
+// writeLate writes the audit rows that are waiting; what cannot be written waits on. It is
+// asked at each try of a way back: the rows are lost only with the process, and the log has them.
+func (x *Runner) writeLate(ctx context.Context) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for len(x.late) > 0 {
+		row := x.late[0]
+		e := row.entry
+		e.ArgsJSON = strings.TrimSuffix(e.ArgsJSON, "}") + `,"done_at":"` + jobs.FormatTime(row.at) + `"}`
+		id, err := x.d.Audit.Append(ctx, e)
+		if err != nil {
+			return
+		}
+		(&adoption{Deps: x.d, x: x}).outcome(ctx, id, e, row.result)
+		x.late = x.late[1:]
+	}
 }
 
 // record is the row of a change that has been made.

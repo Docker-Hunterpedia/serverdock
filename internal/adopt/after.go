@@ -121,6 +121,10 @@ func (x *Runner) goBack(ctx context.Context, actor actions.Actor, in GoBackIn) (
 		if _, err := jobs.ReturnTx(ctx, tx, id, jobs.ActorOf(actor), x.now()); err != nil {
 			return err
 		}
+		// A way back that fails again says so again.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM alerts WHERE key = ?`, jobs.AdoptionAlertKey(id)); err != nil {
+			return err
+		}
 		return tx.QueryRowContext(ctx, `SELECT job_id FROM adoptions WHERE id = ?`, id).Scan(&out.Job)
 	})
 	if errors.Is(err, jobs.ErrActorSessionGone) {

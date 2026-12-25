@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -38,6 +39,10 @@ type Runner struct {
 	// container has to stay up (10 s), and dockerWait how long a return waits for Docker.
 	poll, settle, dockerWait time.Duration
 	minute                   time.Duration // a minute of the outage limit
+	// commit writes what a power loss must not take back (store.WriteTxDurable).
+	commit func(context.Context, func(*sql.Tx) error) error
+	mu     sync.Mutex
+	late   []lateRow // audit rows that could not be written when their change was made
 }
 
 type runIn struct {
@@ -62,6 +67,7 @@ type runOut struct{}
 // preview. A preview is a throwaway copy of an app; it can adopt nothing.
 func RegisterStart(r *actions.Registry, d Deps) *Runner {
 	x := &Runner{d: d, poll: 500 * time.Millisecond, settle: 10 * time.Second, dockerWait: time.Hour, minute: time.Minute}
+	x.commit = func(ctx context.Context, fn func(*sql.Tx) error) error { return d.DB.WriteTxDurable(ctx, fn) }
 	actions.Register(r, actions.Def[StartIn, StartOut]{
 		Name: "adopt.start", Summary: "Adopt containers that already run on this server: stop them, copy their data into new volumes and make a ServerDock project of them. The old containers and their data are kept. Needs a signed-in admin, fresh two-factor confirmation and the new project's name typed.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true,
@@ -263,9 +269,26 @@ func (a *adoption) rows(ctx context.Context, chosen string) error {
 // write runs a statement that changes a row of this adoption only while it is this job's and
 // in the state the job left it (M1).
 func (a *adoption) write(ctx context.Context, query string, args ...any) error {
-	res, err := a.DB.W.ExecContext(ctx, query+` AND EXISTS (SELECT 1 FROM adoptions WHERE id = ? AND job_id = ? AND state = ?)`,
-		append(args, a.id, a.job, a.state)...)
+	mine, own := a.mine()
+	res, err := a.DB.W.ExecContext(ctx, query+mine, append(args, own...)...)
 	return changed(res, err)
+}
+
+// durably is write for what the way back depends on: the marks of a container, before it is
+// touched, and "adopted". The database runs at synchronous=NORMAL, where a power loss can take
+// back the last commits: the old app would then stay down with nothing that knows to start it.
+// A durable commit syncs the whole log, so the rows written before it are safe with it: the
+// adoption's own first rows need no sync of their own, nothing of the old app being touched
+// before the first mark.
+func (a *adoption) durably(ctx context.Context, query string, args ...any) error {
+	return a.x.commit(ctx, func(tx *sql.Tx) error {
+		return changed(tx.ExecContext(ctx, query, args...))
+	})
+}
+
+// mine is the condition of write and durably, to be added to a statement.
+func (a *adoption) mine() (string, []any) {
+	return ` AND EXISTS (SELECT 1 FROM adoptions WHERE id = ? AND job_id = ? AND state = ?)`, []any{a.id, a.job, a.state}
 }
 
 func changed(res sql.Result, err error) error {
@@ -457,9 +480,9 @@ func (a *adoption) deploy(ctx context.Context) error {
 			return fmt.Errorf("the new app of %s does not run any more", refs[o.service])
 		}
 	}
-	res, err := a.DB.W.ExecContext(ctx, `UPDATE adoptions SET state = 'adopted', step_job_id = NULL, finished_at = ? WHERE id = ? AND job_id = ? AND state = ?`,
-		jobs.FormatTime(time.Now()), a.id, a.job, a.state)
-	if err := changed(res, err); err != nil {
+	// Lost, the next start would send a working new app back.
+	if err := a.durably(ctx, `UPDATE adoptions SET state = 'adopted', step_job_id = NULL, finished_at = ? WHERE id = ? AND job_id = ? AND state = ?`,
+		jobs.FormatTime(time.Now()), a.id, a.job, a.state); err != nil {
 		return err
 	}
 	a.state = jobs.AdoptionAdopted
@@ -520,7 +543,7 @@ func (a *adoption) stop(ctx context.Context) (context.Context, context.CancelFun
 		// The row already holds the old policy, whether it ran and since when. It is marked
 		// before the container is changed.
 		if o.restart != "" && o.restart != "no" {
-			if err := a.write(outage, fmt.Sprintf(row, "policy_touched = 1"), a.id, o.ID); err != nil {
+			if err := a.mark(outage, fmt.Sprintf(row, "policy_touched = 1"), o.ID); err != nil {
 				return outage, done, err
 			}
 			err := a.audited(outage, "adopt.restart_policy", o.Name, map[string]any{"policy": "no"}, func() error {
@@ -533,7 +556,7 @@ func (a *adoption) stop(ctx context.Context) (context.Context, context.CancelFun
 		if !o.running {
 			continue
 		}
-		if err := a.write(outage, fmt.Sprintf(row, "stop_touched = 1"), a.id, o.ID); err != nil {
+		if err := a.mark(outage, fmt.Sprintf(row, "stop_touched = 1"), o.ID); err != nil {
 			return outage, done, err
 		}
 		if !stopped {
@@ -569,6 +592,12 @@ func (a *adoption) stop(ctx context.Context) (context.Context, context.CancelFun
 		}
 	}
 	return outage, done, outage.Err()
+}
+
+// mark durably marks what is about to be done to an old container.
+func (a *adoption) mark(ctx context.Context, row, container string) error {
+	mine, own := a.mine()
+	return a.durably(ctx, row+mine, append([]any{a.id, container}, own...)...)
 }
 
 // check is M5 and D3-6, over a fresh read.
