@@ -1,0 +1,100 @@
+package previews
+
+// Telling the provider where a preview stands (plan 0045, B6): one commit status per commit,
+// sent after settle has committed. status_sent is written after the provider accepted it, so
+// one that was lost is sent again by the next settle. A status that cannot be sent changes
+// nothing about the preview.
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/commitstatus"
+)
+
+const (
+	statusContext = "ServerDock preview"
+	statusBound   = 10 * time.Second
+)
+
+// reportSoon sends the preview's status without holding the caller.
+func (p *Previews) reportSoon(id int64) {
+	if p.Status == nil {
+		return
+	}
+	p.sending.Add(1)
+	go func() {
+		defer p.sending.Done()
+		p.report(context.Background(), id)
+	}()
+}
+
+// report sends what the row says now, if the provider does not have it yet. One at a time,
+// and the row is read inside, so an older state never follows a newer one.
+func (p *Previews) report(ctx context.Context, id int64) {
+	p.statusMu.Lock()
+	defer p.statusMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, statusBound)
+	defer cancel()
+	var state, reason, head, approved, base, sent, ref string
+	var fork bool
+	var project, installation, credential, maxOpen sql.NullInt64
+	var st commitstatus.Status
+	err := p.DB.R.QueryRowContext(ctx, `SELECT v.state, ifnull(v.reason, ''), v.head_sha, ifnull(v.approved_sha, ''), v.fork, v.head_ref, v.base_project,
+		v.project_id, v.provider, v.status_host, v.status_repo, v.status_installation, ifnull(v.status_sent, ''), s.status_credential_id, s.max_open
+		FROM previews v LEFT JOIN projects b ON b.name = v.base_project LEFT JOIN preview_settings s ON s.project_id = b.id WHERE v.id = ?`, id).
+		Scan(&state, &reason, &head, &approved, &fork, &ref, &base, &project, &st.Provider, &st.Host, &st.Repo, &installation, &sent, &credential, &maxOpen)
+	if err != nil {
+		return
+	}
+	// A provider without a way to send has no statuses: GitLab and Gitea want a token.
+	if st.Provider != "github" && !credential.Valid {
+		return
+	}
+	st.SHA = head
+	switch state {
+	case "waiting":
+		st.State, st.Description = commitstatus.Pending, "Waiting for approval in ServerDock"
+	case "limit":
+		st.State, st.Description = commitstatus.Failure, reason
+		if reason == "" {
+			st.Description = fmt.Sprintf("The limit of %d open previews is reached", maxOpen.Int64)
+		}
+	case "creating":
+		st.State, st.Description = commitstatus.Pending, "The preview is being made"
+	case "active":
+		st.State, st.Description = commitstatus.Success, "Preview is ready"
+	case "failed":
+		st.State, st.Description = commitstatus.Failure, reason
+	default:
+		return
+	}
+	if fork && approved != "" && state != "waiting" && state != "limit" {
+		st.SHA = approved
+	}
+	key := st.SHA + ":" + state
+	if key == sent {
+		return
+	}
+	st.Context, st.Ref = statusContext, ref
+	if project.Valid {
+		var name string
+		if err := p.DB.R.QueryRowContext(ctx, `SELECT d.name FROM domains d JOIN services s ON s.id = d.service_id
+			WHERE s.project_id = ? AND d.kind = 'app' ORDER BY s.id, d.id LIMIT 1`, project.Int64).Scan(&name); err == nil {
+			st.URL = "https://" + name
+		}
+	}
+	if err := p.Status(ctx, credential.Int64, installation.Int64, st); err != nil {
+		p.log().Warn("a preview's commit status could not be sent", "preview", id, "state", state, "err", agent.CleanText(err.Error(), 200))
+		return
+	}
+	if err := p.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE previews SET status_sent = ? WHERE id = ?`, key, id)
+		return err
+	}); err != nil {
+		p.log().Warn("a sent commit status could not be recorded", "preview", id, "err", agent.CleanText(err.Error(), 200))
+	}
+}

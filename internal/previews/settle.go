@@ -19,6 +19,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/commitstatus"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -42,6 +43,10 @@ type Previews struct {
 	Caches interface {
 		RemoveUnused(ctx context.Context, keep []int64) error
 	}
+	// Status sends one commit status (status.go); nil sends none.
+	Status   func(ctx context.Context, credential, installation int64, st commitstatus.Status) error
+	statusMu sync.Mutex
+	sending  sync.WaitGroup
 }
 
 const (
@@ -123,6 +128,8 @@ func (p *Previews) panelOnce(ctx context.Context) func() string {
 }
 
 func (p *Previews) settle(ctx context.Context, id int64, boot bool, panel func() string) error {
+	// Whatever came of it, the provider is told where the preview now stands.
+	defer p.reportSoon(id)
 	// Asked before the transaction, and only for a fork's commit that is about to be applied.
 	var ask bool
 	if err := p.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews WHERE id = ? AND fork = 1 AND state NOT IN ('closed', 'removing', 'limit')

@@ -1017,7 +1017,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	deploy.RegisterPreviewGuard(reg, st) // plan 0045: previews and the servers of forks
 	// Previews (plan 0045): their event and the preview hooks call Settle.
 	previewRows := &previews.Previews{DB: st, Jobs: sched, Kit: previewKit, Box: box, Log: log, Resolve: alertEngine.Resolve,
-		Caches: builds.builder,
+		Status: builds.engine.SendPreviewStatus, Caches: builds.builder,
 		PanelDockerID: func(ctx context.Context) (string, error) {
 			f, err := docker.Facts(ctx)
 			return f.ID, err
