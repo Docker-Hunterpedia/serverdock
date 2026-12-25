@@ -69,7 +69,7 @@ const previewColumns = `v.base_project, v.number, v.state, ifnull(v.reason_code,
 	ifnull(v.approved_sha, ''), ifnull(v.applied_sha, ''), ifnull(p.name, ''), ifnull(v.project_id, 0), v.expires_at, v.created_at, ifnull(v.closed_at, ''),
 	ifnull(v.status_error, ''),
 	CASE WHEN v.project_id IS NOT NULL THEN ifnull(p.server_name, '')
-		ELSE ifnull((SELECT x.server_name FROM preview_settings x JOIN projects b ON b.id = x.project_id WHERE b.name = v.base_project), '') END`
+		ELSE ifnull((SELECT x.server_name FROM preview_settings x JOIN projects b ON b.id = x.project_id WHERE b.name = v.base_project), '') END, v.login_pending`
 
 // readPreviews answers the rows of where, the open ones first, then the last changed.
 func readPreviews(ctx context.Context, q querier, where string, args ...any) ([]PreviewOut, error) {
@@ -81,11 +81,12 @@ func readPreviews(ctx context.Context, q querier, where string, args ...any) ([]
 	defer rows.Close()
 	out := []PreviewOut{}
 	var projects []int64
+	var unsent []bool // a login the proxy does not have yet
 	for rows.Next() {
 		var p PreviewOut
-		var project int64
+		var project, pending int64
 		if err := rows.Scan(&p.Project, &p.Number, &p.State, &p.ReasonCode, &p.Reason, &p.Fork, &p.Branch, &p.Commit,
-			&p.Approved, &p.Applied, &p.Preview, &project, &p.ExpiresAt, &p.CreatedAt, &p.ClosedAt, &p.StatusError, &p.Server); err != nil {
+			&p.Approved, &p.Applied, &p.Preview, &project, &p.ExpiresAt, &p.CreatedAt, &p.ClosedAt, &p.StatusError, &p.Server, &pending); err != nil {
 			return nil, err
 		}
 		p.Branch = agent.CleanText(p.Branch, 255)
@@ -93,7 +94,7 @@ func readPreviews(ctx context.Context, q querier, where string, args ...any) ([]
 		p.StatusError = agent.CleanText(p.StatusError, 200) // it can quote the provider
 		p.NeedsApproval = p.Fork && p.Approved != p.Commit && p.State != "closed" && p.State != "removing"
 		p.Addresses = []string{}
-		out, projects = append(out, p), append(projects, project)
+		out, projects, unsent = append(out, p), append(projects, project), append(unsent, pending > 0)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -106,6 +107,7 @@ func readPreviews(ctx context.Context, q querier, where string, args ...any) ([]
 		if err := addresses(ctx, q, project, &out[i]); err != nil {
 			return nil, err
 		}
+		out[i].BehindLogin = out[i].BehindLogin && !unsent[i]
 	}
 	return out, nil
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -160,7 +161,7 @@ func TestPreviewMemory(t *testing.T) {
 }
 
 // Review M1: copies switched on for a preview that has run overwrite nothing, whatever the
-// app does now.
+// app does now. The preview goes on as before and says why it has no copy.
 func TestSeedNotUnderAProgramThatRan(t *testing.T) {
 	for what, then := range map[string]string{
 		"live":    ``,
@@ -172,17 +173,18 @@ func TestSeedNotUnderAProgramThatRan(t *testing.T) {
 		if then != "" {
 			s.exec(then)
 		}
-		s.exec(`UPDATE preview_settings SET seed_json = '["db"]'`) // no login either
+		s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'u', login_hash = 'h'`)
 		s.settle()
-		if got := s.pending() + "|" + s.state(); got != "|failed: "+seedTooLate {
-			t.Error(what, got)
+		if got := s.state(); strings.Contains(s.pending(), "preview_seed") || strings.HasPrefix(got, "failed") {
+			t.Error(what, got, s.pending())
 		}
-		s.exec(`UPDATE preview_settings SET login_user = 'u', login_hash = 'h'`)
+		if what == "live" && s.state() != "active: "+seedTooLate {
+			t.Error(s.state())
+		}
 		s.event(ev{"updated", shaB, 2, false})
 		s.settle()
-		t.Log(s.pending(), "|", s.state())
-		if got := s.pending(); strings.Contains(got, "preview_seed") {
-			t.Error(what, got)
+		if got := s.pending(); !strings.Contains(got, "build") || strings.Contains(got, "preview_seed") {
+			t.Error(what, "a push: ", got, s.state())
 		}
 	}
 }
@@ -243,6 +245,13 @@ func TestSeedCutStartsNothing(t *testing.T) {
 	if got := s.state() + "|" + s.pending(); got != "failed: "+seedCut+"|" {
 		t.Fatal(got)
 	}
+	// So does a list that is only shorter than what was begun.
+	s.exec(`UPDATE preview_settings SET seed_json = '["db"]'`)
+	s.exec(`UPDATE previews SET seed_from = '{"db":1,"my":2}', state = 'creating', reason = NULL`)
+	s.settle()
+	if got := s.state() + "|" + s.pending(); got != "failed: "+seedCut+"|" {
+		t.Fatal("shortened: ", got)
+	}
 }
 
 // Review S3: the last write of the copy asks again for the preview and its project; the job
@@ -298,7 +307,8 @@ func TestChangedLoginIsSent(t *testing.T) {
 	s := newSettleRig(t, nil)
 	s.exec(`UPDATE preview_settings SET login_user = 'u', login_hash = 'h'`)
 	var sent []int64
-	s.p.Routes = func(_ context.Context, service int64) error { sent = append(sent, service); return nil }
+	var down error
+	s.p.Routes = func(_ context.Context, service int64) error { sent = append(sent, service); return down }
 	s.p.run = func(f func()) { f() }
 	s.activate()
 	sent = nil
@@ -309,7 +319,40 @@ func TestChangedLoginIsSent(t *testing.T) {
 	s.exec(`UPDATE preview_settings SET login_hash = 'h2'`)
 	s.event(ev{"updated", shaB, 2, false})
 	s.settle()
-	if len(sent) != 1 || sent[0] != s.id("web") {
+	if len(sent) != 1 {
+		t.Fatal(sent)
+	}
+	// A proxy that did not take it: the preview does not count as behind a login, and the
+	// next settle tries again.
+	protected := func() bool {
+		t.Helper()
+		out, err := readPreviews(context.Background(), s.st.R, "")
+		if err != nil || len(out) != 1 || len(out[0].Addresses) == 0 {
+			t.Fatal(out, err)
+		}
+		return out[0].BehindLogin
+	}
+	if !protected() {
+		t.Fatal("sent and not counted")
+	}
+	down, sent = errors.New("the proxy could not apply the change"), nil
+	s.exec(`UPDATE preview_settings SET login_hash = 'h3'`)
+	s.event(ev{"updated", shaC, 3, false})
+	s.settle()
+	if len(sent) == 0 || protected() {
+		t.Fatal("counted as sent: ", sent)
+	}
+	down, sent = nil, nil
+	s.settle()
+	if len(sent) != 1 || !protected() {
+		t.Fatal(sent)
+	}
+	// With nothing live there is nothing to send.
+	s.exec(`UPDATE services SET active_deploy_id = NULL`)
+	s.exec(`UPDATE previews SET login_pending = 1`)
+	sent = nil
+	s.p.sendRoutes(1)
+	if len(sent) != 0 || s.text(`SELECT login_pending FROM previews`) != "0" {
 		t.Fatal(sent)
 	}
 }
@@ -349,5 +392,53 @@ func TestSeedRefusedBeforeLoadingTakesTheNewerBackup(t *testing.T) {
 	_ = run()
 	if fmt.Sprint(loaded) != "[1 2]" {
 		t.Fatal(loaded)
+	}
+}
+
+// Review S3: the mark is written durably, and asks itself whether the programs have run.
+func TestSeedMarkIsDurableAndRefusesWhatRan(t *testing.T) {
+	s, run := seedRig(t)
+	s.exec(`CREATE TEMP TABLE synced(mode INTEGER)`)
+	s.exec(`CREATE TEMP TRIGGER mark AFTER UPDATE OF seed_from ON main.previews BEGIN INSERT INTO synced SELECT synchronous FROM pragma_synchronous; END`)
+	s.p.CopyData = func(_ context.Context, _, _, _ int64, begin func() error) error { return begin() }
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	var mode int // 2 is FULL
+	if err := s.st.W.QueryRow(`SELECT min(mode) FROM synced`).Scan(&mode); err != nil || mode != 2 {
+		t.Error("synchronous ", mode, err)
+	}
+
+	s, run = seedRig(t)
+	s.p.CopyData = func(_ context.Context, _, _, _ int64, begin func() error) error {
+		s.exec(`INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (?, 9, 'deploy', '{}', 'succeeded', 'user', '1', 'x')`, s.id("web"))
+		return begin()
+	}
+	if err := run(); err == nil || err.Error() != "db: "+seedTooLate && err.Error() != seedTooLate {
+		t.Error("ran: ", err)
+	}
+	if got := s.text(`SELECT ifnull(seed_from, '') FROM previews`); got != "" {
+		t.Error("marked: ", got)
+	}
+}
+
+// Review S3: a preview that is made again carries no record of the old copy, and the job
+// has the limit of a restore.
+func TestSeedRecordGoesWithThePreview(t *testing.T) {
+	s, _ := seedRig(t)
+	if got := s.text(`SELECT timeout_s FROM jobs WHERE kind = 'preview_seed'`); got != strconv.Itoa(jobs.BackupJobTimeoutS) {
+		t.Error("limit ", got)
+	}
+	s.end("preview_seed", ok)
+	s.exec(`UPDATE previews SET seed_started_at = 'x'`)
+	s.event(ev{"closed", shaA, 2, false})
+	for range 4 {
+		s.settle()
+		if strings.Contains(s.pending(), "delete") {
+			s.end("service_delete", ok)
+		}
+	}
+	if got := s.state() + "|" + s.text(`SELECT ifnull(seed_from, '') || ifnull(seed_started_at, '') || ifnull(seeded_at, '') FROM previews`); got != "closed|" {
+		t.Error(got)
 	}
 }

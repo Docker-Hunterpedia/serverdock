@@ -249,7 +249,7 @@ func TestStatusOfARemovedPreview(t *testing.T) {
 	s.open()
 	s.p.sending.Wait()
 	for _, c := range []struct{ sent, code, want string }{
-		{"active", "age", "success"}, {"creating", "removed", "failure"},
+		{"active", "age", "success"}, {"creating", "removed", "failure"}, {"creating", "restored", "failure"},
 	} {
 		box.sent = nil
 		s.exec(`UPDATE previews SET state = 'removing', closed_at = NULL, reason_code = ?, status_sent = head_sha || ':' || ?`, c.code, c.sent)

@@ -24,7 +24,7 @@ and the app may act on it, for example by sending e-mail to real customers. Ever
 address of such a preview needs a password. A fork's preview never gets a copy.
 
 The data is copied once, before the preview's apps first start. A preview that has
-already run keeps what it holds when copies are switched on later: remove it and open
+already run keeps what it holds and goes on without a copy when copies are switched on later, and says so on its line: remove it and open
 it again to start with a copy.
 
 A preview's database may use what the previews' memory limit says, but never less than

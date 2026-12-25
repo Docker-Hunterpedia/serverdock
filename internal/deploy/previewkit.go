@@ -257,7 +257,10 @@ func (k *PreviewKit) SendRoutes(ctx context.Context, service int64) error {
 	if err != nil {
 		return err
 	}
-	_, _, err = k.d.applyDomainChange(ctx, func() error { return nil }, "")
+	applied, notice, err := k.d.applyDomainChange(ctx, func() error { return nil }, "")
+	if err == nil && !applied {
+		err = actions.Conflict("%s", notice)
+	}
 	return err
 }
 

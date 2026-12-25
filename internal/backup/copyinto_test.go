@@ -113,10 +113,14 @@ func TestCopyInto(t *testing.T) {
 		t.Fatalf("%d %s %v", a.Service, a.Container, a.Dump.Cmd)
 	}
 
-	for code, want := range map[string]string{agent.CodeUnavailable: "from its storage", agent.CodeDocker: "memory limit"} {
-		g.ops.restErr = &agent.OpError{Code: code, Msg: "the restore command failed"}
-		if err := g.run.CopyInto(ctx, 1, 2, newest, begin); err == nil || !strings.Contains(err.Error(), want) {
-			t.Error(code, err)
+	for _, c := range []struct{ code, msg, want string }{
+		{agent.CodeUnavailable, "503", "from its storage"},
+		{agent.CodeDocker, "the backup could not be read: connection reset", "from its storage"},
+		{agent.CodeDocker, "the restore command failed", "memory limit"},
+	} {
+		g.ops.restErr = &agent.OpError{Code: c.code, Msg: c.msg}
+		if err := g.run.CopyInto(ctx, 1, 2, newest, begin); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Error(c.code, c.msg, err)
 		}
 	}
 }

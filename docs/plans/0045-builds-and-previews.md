@@ -137,6 +137,7 @@ CREATE TABLE previews (
 	applied_sha    TEXT,                             -- the commit the preview's settings were made from
 	applied_at     TEXT,
 	seeded_at      TEXT,                             -- the data of all chosen databases is in place; once per project
+	login_pending  INTEGER NOT NULL DEFAULT 0,       -- a login changed and the proxy does not have it yet
 	seed_started_at TEXT,                            -- set before the first copy: the login guards ask for it
 	seed_from      TEXT,                             -- the backup each database's copy began with
 	retries        INTEGER NOT NULL DEFAULT 0 CHECK (retries BETWEEN 0 AND 2),  -- starts of ServerDock after which cut steps ran again, per commit

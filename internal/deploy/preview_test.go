@@ -13,6 +13,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -252,5 +253,26 @@ func TestForkBuildAsksForNoGitToken(t *testing.T) {
 		if len(g.fb.reqs) != 1 || (g.fb.reqs[0].Token == "") != none {
 			t.Fatalf("none %t: %d requests", none, len(g.fb.reqs))
 		}
+	}
+}
+
+// Review S2: a proxy that did not take the routes is an error, not a login that was sent.
+func TestSendRoutesSaysWhenTheProxyDidNotTakeThem(t *testing.T) {
+	g := newDomRig(t)
+	g.add("app.example.com")
+	box, err := secretbox.New(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kit := &PreviewKit{d: &svcDeps{ServiceDeps: ServiceDeps{DB: g.st, Routes: g.routes, DomainStore: g.ds, Box: box, Now: g.clock, Log: slog.New(slog.DiscardHandler)}}}
+	if err := kit.SendRoutes(context.Background(), g.svc); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, g.st, `INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (?, 'a', 'h', 1, 1)`, g.svc)
+	g.px.mu2.Lock()
+	g.px.failWith = errors.New("refused")
+	g.px.mu2.Unlock()
+	if err := kit.SendRoutes(context.Background(), g.svc); err == nil || !strings.Contains(err.Error(), "could not apply") {
+		t.Fatal(err)
 	}
 }
