@@ -123,6 +123,8 @@ func (h *handlers) projectNetworkEnsure(ctx context.Context, raw json.RawMessage
 		return nil, opErr(agent.CodePolicy, "the network name must be %s-p<project>", NetworkName(h.Instance))
 	}
 	if h.Remote {
+		h.netMu.Lock()
+		defer h.netMu.Unlock()
 		picked, err := h.pickProjectSubnet(ctx, a.Name)
 		if err != nil {
 			return nil, err

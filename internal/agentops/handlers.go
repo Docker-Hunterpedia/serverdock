@@ -165,6 +165,8 @@ type handlers struct {
 	acmeExtra string
 	// applyMu serialises proxy_apply from the proxy's load to the saved file.
 	applyMu sync.Mutex
+	// netMu makes choosing a network's range and creating the network one step on an enrolled server.
+	netMu sync.Mutex
 	// recovered: the helpers a cut-off volume copy left were dealt with (recoverCopies).
 	recoverMu sync.Mutex
 	recovered bool
@@ -1083,6 +1085,8 @@ func (h *handlers) networkEnsure(ctx context.Context, raw json.RawMessage, _ *ag
 		return nil, opErr(agent.CodePolicy, "the agent manages only the network %s", h.network)
 	}
 	if h.Remote {
+		h.netMu.Lock()
+		defer h.netMu.Unlock()
 		// The agent picks (or keeps) its own subnet; a subnet from the hub must equal it.
 		picked, err := h.pickAppSubnet(ctx)
 		if err != nil {
