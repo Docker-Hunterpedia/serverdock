@@ -61,7 +61,8 @@ type Forward struct {
 	Handshake func(ctx context.Context, c net.Conn) (net.Conn, error)
 	// Greet is for a protocol whose server speaks first: it is run once the target is
 	// dialled and verified, and passes on what must precede the client's TLS. For both, the
-	// forwarder sets the deadline; ctx ends with it and when the connection is cut.
+	// forwarder sets the deadline; ctx ends with it and when the connection is cut. After
+	// Greet the deadline lasts until the TLS between the two is done (tlsstart.go).
 	Greet func(ctx context.Context, client, target net.Conn) error
 	// Verify, when set, is asked once the target is dialled and before a byte goes to
 	// it: an error ends the connection. A database uses it to refuse a container that

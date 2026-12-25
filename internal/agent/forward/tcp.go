@@ -262,18 +262,31 @@ func (m *Manager) serve(ctx context.Context, p *port, c *conn, f Forward) {
 		return
 	}
 
-	if f.Greet != nil && !m.greet(ctx, p, c, f, tcp) {
-		return
-	}
-
 	var first time.Duration
 	if f.Database {
 		first = m.t.firstByte
 	}
-	m.relay(p, c, client, tcp, first)
+	if f.Greet == nil {
+		m.relay(p, c, client, tcp, first, nil)
+		return
+	}
+	if !m.greet(ctx, p, c, f, tcp) {
+		return
+	}
+	// The deadline greet set is the one for the whole start, so no first byte is timed.
+	s := &tlsStart{done: func() {
+		m.shook(c)
+		_ = c.raw.SetDeadline(time.Time{})
+		_ = tcp.SetDeadline(time.Time{})
+	}}
+	m.relay(p, c, client, tcp, 0, s)
+	if !s.over.Load() {
+		m.shook(c)
+		m.refuseLater(p, c, failedHandshake)
+	}
 }
 
-// greet runs f.Greet under the handshake's deadline.
+// greet runs f.Greet under the handshake's deadline, which stays set.
 func (m *Manager) greet(ctx context.Context, p *port, c *conn, f Forward, up *net.TCPConn) bool {
 	end := time.Now().Add(m.t.handshake)
 	if c.raw.SetDeadline(end) != nil || up.SetDeadline(end) != nil {
@@ -282,24 +295,29 @@ func (m *Manager) greet(ctx context.Context, p *port, c *conn, f Forward, up *ne
 	gctx, done := context.WithTimeout(ctx, m.t.handshake)
 	err := f.Greet(gctx, c.raw, up)
 	done()
-	m.shook(c)
 	if err != nil {
+		m.shook(c)
 		m.refuseLater(p, c, failedHandshake)
 		return false
 	}
-	return c.raw.SetDeadline(time.Time{}) == nil && up.SetDeadline(time.Time{}) == nil
+	return true
 }
 
 // relay copies both ways until both have ended. One side's end of data is passed on as an
 // end of writing, and the other direction goes on; an error ends both. Nothing is closed
 // here: finish does, after the last bytes have left.
-func (m *Manager) relay(p *port, c *conn, client, up net.Conn, first time.Duration) {
+func (m *Manager) relay(p *port, c *conn, client, up net.Conn, first time.Duration, s *tlsStart) {
+	var fromClient, fromServer func([]byte)
 	stop := func() {
 		_ = client.SetDeadline(time.Unix(1, 0))
 		_ = up.SetDeadline(time.Unix(1, 0))
 	}
+	if s != nil {
+		fromClient, fromServer = s.fromClient, s.fromServer
+		stop = func() { s.stop(client, up) }
+	}
 	var wg sync.WaitGroup
-	one := func(dst, src net.Conn, g *pace, first time.Duration) {
+	one := func(dst, src net.Conn, g *pace, first time.Duration, see func([]byte)) {
 		defer m.recovered(p)
 		ok := false
 		defer func() {
@@ -307,21 +325,21 @@ func (m *Manager) relay(p *port, c *conn, client, up net.Conn, first time.Durati
 				stop()
 			}
 		}()
-		if err := m.copy(dst, src, g, first); !errors.Is(err, io.EOF) {
+		if err := m.copy(dst, src, g, first, see); !errors.Is(err, io.EOF) {
 			return
 		}
 		if w, can := dst.(interface{ CloseWrite() error }); can {
 			ok = w.CloseWrite() == nil
 		}
 	}
-	wg.Go(func() { one(client, up, &pace{m: m, c: c}, 0) })
-	one(up, client, &pace{m: m, c: c, upload: true}, first)
+	wg.Go(func() { one(client, up, &pace{m: m, c: c}, 0, fromServer) })
+	one(up, client, &pace{m: m, c: c, upload: true}, first, fromClient)
 	wg.Wait()
 }
 
 // copy moves bytes from src to dst until a read or a write fails. first, when set, is how
-// long src may take for its first byte.
-func (m *Manager) copy(dst, src net.Conn, g *pace, first time.Duration) error {
+// long src may take for its first byte. see, when set, is shown the bytes before they go.
+func (m *Manager) copy(dst, src net.Conn, g *pace, first time.Duration, see func([]byte)) error {
 	if first > 0 {
 		if err := src.SetReadDeadline(time.Now().Add(first)); err != nil {
 			return err
@@ -343,6 +361,9 @@ func (m *Manager) copy(dst, src net.Conn, g *pace, first time.Duration) error {
 				if err := src.SetReadDeadline(time.Time{}); err != nil {
 					return err
 				}
+			}
+			if see != nil {
+				see(buf[:n])
 			}
 			if _, err := dst.Write(buf[:n]); err != nil {
 				return err
