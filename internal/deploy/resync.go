@@ -101,7 +101,9 @@ func (rc *Reconciler) cleanSpares(p *pass, ids []int64) {
 			mounted[v.Name] = true
 		}
 	}
-	clean := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return p.unrecorded[id] })
+	// Only services of this server: the list also has ids that a container's labels merely name,
+	// and another server's row would be forgotten on this one's word.
+	clean := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return p.svcs[id] == nil || p.unrecorded[id] })
 	if err := CleanSpares(p.ctx, rc.cfg.DB, rc.cfg.Ops, rc.cfg.Instance, clean, mounted, rc.cfg.Log); err != nil {
 		rc.cfg.Log.Warn("the volumes of failed restores could not be cleaned up", "err", agent.CleanText(err.Error(), 200))
 	}

@@ -203,3 +203,158 @@ func TestSlowServerAboveTheFloorFinishes(t *testing.T) {
 		t.Error("the copy was too quick to pass a window")
 	}
 }
+
+// What follows the archive goes to the target too: beyond what Docker's padding can be, the
+// copy fails, on this server and on an enrolled one.
+func TestDataAfterTheArchiveIsBounded(t *testing.T) {
+	for _, remote := range []bool{false, true} {
+		g := newRig(t)
+		g.target()
+		a := g.agent
+		if remote {
+			a, _ = g.onServer(true, nil)
+		}
+		a.trail = 2 << 20
+		err := g.copyNow(ModeLive)
+		if err == nil || !strings.Contains(err.Error(), "after the end of the archive") {
+			t.Fatalf("remote %v: %v", remote, err)
+		}
+		if s := g.states(); len(s) != 1 || s[0] != "failed" {
+			t.Errorf("remote %v: %v", remote, s)
+		}
+		a.trail = 64 << 10
+		if err := g.copyNow(ModeLive); err != nil {
+			t.Errorf("remote %v: the padding of an archive: %v", remote, err)
+		}
+	}
+}
+
+// silent is an agent that accepts an op and then says nothing: at the start of a copy, before it
+// takes a restore's data, or after it took all of it.
+type silent struct {
+	*fakeAgent
+	takes bool
+}
+
+func (silent) VolumeOut(ctx context.Context, _ agentops.VolumeOutArgs, _ func(io.Reader) error) (agentops.VolumeStreamResult, error) {
+	<-ctx.Done()
+	return agentops.VolumeStreamResult{}, ctx.Err()
+}
+
+func (s silent) VolumeIn(ctx context.Context, _ agentops.VolumeInArgs, produce func(io.Writer) error) (agentops.VolumeStreamResult, error) {
+	if s.takes {
+		if err := produce(io.Discard); err != nil {
+			return agentops.VolumeStreamResult{}, err
+		}
+	}
+	<-ctx.Done()
+	return agentops.VolumeStreamResult{}, ctx.Err()
+}
+
+func TestSilentServerIsCutOff(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		restore    bool
+		takes      bool
+	}{
+		{"copy", "sent no data", false, false},
+		{"restore, no data taken", "did not take the data", true, false},
+		{"restore, no result", "did not say in time", true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newRig(t)
+			g.target()
+			far, _ := g.onServer(true, nil)
+			var backup int64
+			if c.restore {
+				if err := g.copyNow(ModeLive); err != nil {
+					t.Fatal(err)
+				}
+				backup = g.copies()[0].ID
+			}
+			g.d.Server = func(context.Context, int64) (Ops, bool, func(), error) {
+				return silent{far, c.takes}, true, func() {}, nil
+			}
+			g.d.quiet, g.d.answer = 200*time.Millisecond, 200*time.Millisecond
+			var job int64
+			if c.restore {
+				job = g.must(admin(), "volumes.restore", map[string]any{"service": svc, "backup": backup}).(QueuedOut).Job
+			} else {
+				job = g.must(admin(), "volumes.backup", map[string]any{"service": svc, "volume": "data", "mode": ModeLive}).(QueuedOut).Job
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			j, err := g.sched.Store().Get(ctx, job)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = g.d.Run(ctx, j); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+// behind is an agent as the real client shows it: the data is asked for at once, and the
+// connection takes some of it in before the agent reads. It then reads after a pause, or never.
+type behind struct {
+	*fakeAgent
+	pause time.Duration // 0: never
+}
+
+type gated struct {
+	ctx   context.Context
+	w     io.Writer
+	n     int
+	pause time.Duration
+	open  bool
+}
+
+func (g *gated) Write(p []byte) (int, error) {
+	if !g.open && g.n+len(p) > 256<<10 {
+		var wake <-chan time.Time
+		if g.pause > 0 {
+			wake = time.After(g.pause)
+		}
+		select {
+		case <-g.ctx.Done():
+			return 0, g.ctx.Err()
+		case <-wake:
+			g.open = true
+		}
+	}
+	g.n += len(p)
+	return g.w.Write(p)
+}
+
+func (b behind) VolumeIn(ctx context.Context, a agentops.VolumeInArgs, produce func(io.Writer) error) (agentops.VolumeStreamResult, error) {
+	return b.fakeAgent.VolumeIn(ctx, a, func(w io.Writer) error { return produce(&gated{ctx: ctx, w: w, pause: b.pause}) })
+}
+
+// An agent that needs longer than the stall limit to start reading, but less than the quiet
+// limit, gets its restore; one that never reads ends at the quiet limit.
+func TestRestoreWaitsForTheAgentToTakeTheData(t *testing.T) {
+	for _, c := range []struct {
+		pause, quiet time.Duration
+		want         string
+	}{
+		{600 * time.Millisecond, 20 * time.Second, ""},
+		{0, 600 * time.Millisecond, "did not take the data"},
+	} {
+		g := newRig(t)
+		g.target()
+		far, _ := g.onServer(true, nil)
+		far.files = map[string]string{"big": strings.Repeat("x", 2<<20)}
+		if err := g.copyNow(ModeLive); err != nil {
+			t.Fatal(err)
+		}
+		g.d.Server = func(context.Context, int64) (Ops, bool, func(), error) {
+			return behind{far, c.pause}, true, func() {}, nil
+		}
+		g.d.stall, g.d.quiet = 200*time.Millisecond, c.quiet
+		err := g.run(g.must(admin(), "volumes.restore", map[string]any{"service": svc, "backup": g.copies()[0].ID}).(QueuedOut).Job)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("pause %v: %v, want %q", c.pause, err, c.want)
+		}
+	}
+}

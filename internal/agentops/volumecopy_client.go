@@ -152,6 +152,10 @@ func (c *Client) VolumeOut(ctx context.Context, a VolumeOutArgs, consume func(io
 		if err := agent.DecodeArgs(rd.raw, &res); err != nil || !res.Valid() {
 			return bad(agent.OpVolumeOut, "result")
 		}
+		// The names are stored and shown: the agent cleans them, and is not trusted to.
+		for i, n := range res.ChangedNames {
+			res.ChangedNames[i] = agent.CleanText(n, 120)
+		}
 		return nil
 	})
 	return res, err
