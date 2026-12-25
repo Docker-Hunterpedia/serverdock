@@ -63,6 +63,8 @@ func TestFailedMoveDeletesOnlyWhatItMade(t *testing.T) {
 			t.Error(c, err)
 		}
 	}
+	// A copy that failed leaves a new app too, under the same limits.
+	mustExec(t, m.st, `UPDATE app_moves SET mode = 'copy'`)
 	m.sched.OpenGate()
 	if state := m.wait(job); state != jobs.StateSucceeded {
 		t.Fatal(state)
@@ -102,5 +104,62 @@ func TestRestoreKeepsMovedDataApart(t *testing.T) {
 	}
 	if err := jobs.CheckMoveCleanup(ctx, m.st.R, newID, out.Move); !errors.Is(err, actions.ErrDenied) {
 		t.Fatal(err)
+	}
+}
+
+// The new app of a failed move waits for its server: nothing is queued while it is away, it
+// is queued at each sync until it is gone, and for a revoked server only the rows go.
+func TestFailedMoveWaitsForItsServer(t *testing.T) {
+	m := newMoveRig(t)
+	ctx := context.Background()
+	res, err := m.move()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := res.(MoveOut)
+	var newID int64
+	if err := m.st.R.QueryRow(`SELECT to_service_id FROM app_moves WHERE id = ?`, out.Move).Scan(&newID); err != nil {
+		t.Fatal(err)
+	}
+	deletes := func() (n int) {
+		if err := m.st.R.QueryRow(`SELECT count(*) FROM jobs WHERE kind = 'service_delete'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	away := MoveCleaner{Scheduler: m.sched, Ready: func(string) bool { return false }}
+	mustExec(t, m.st, `UPDATE jobs SET state = 'failed' WHERE id = ?`, out.Job)
+	if err := SettleMoves(ctx, m.st, away, 0, time.Now()); err != nil || deletes() != 0 {
+		t.Fatal(err, deletes())
+	}
+	got, err := m.invoke(adminActor(), "services.get", map[string]any{"service": "p-2/web"})
+	if err != nil || got.(ServiceOut).MoveLeft != "from a move that failed, will be removed when web2 is back" {
+		t.Fatal(err, got)
+	}
+	if err := mayRunMove(ctx, m.st.R, newID, 0); err == nil {
+		t.Fatal("it may be deployed")
+	}
+	for _, c := range []struct {
+		server string
+		want   int
+	}{{"other", 0}, {"web2", 1}, {"web2", 1}} { // one queued job at a time
+		if err := RetryMoveCleanup(ctx, m.st, away, c.server); err != nil || deletes() != c.want {
+			t.Fatal(c.server, err, deletes())
+		}
+	}
+	mustExec(t, m.st, `UPDATE jobs SET state = 'failed' WHERE kind = 'service_delete'`)
+	if err := RetryMoveCleanup(ctx, m.st, away, "web2"); err != nil || deletes() != 2 {
+		t.Fatal("not tried again", err, deletes())
+	}
+	mustExec(t, m.st, `UPDATE jobs SET state = 'failed' WHERE kind = 'service_delete'`)
+	mustExec(t, m.st, `UPDATE servers SET state = 'revoked', cert_serial = NULL, cert_sha256 = NULL, cert_not_after = NULL`)
+	if err := ForgetRevokedMoves(ctx, m.st, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	var reason string
+	if err := m.st.R.QueryRow(`SELECT (SELECT count(*) FROM services WHERE id = ?), reason FROM app_moves`, newID).Scan(&left, &reason); err != nil ||
+		left != 0 || !strings.Contains(reason, "still on that machine") || deletes() != 2 || indexOf(m.ops.names(), "volume_remove:") >= 0 {
+		t.Fatal(left, reason, err, deletes())
 	}
 }

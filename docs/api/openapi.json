@@ -25537,6 +25537,10 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -27198,6 +27202,10 @@
             "description": "not_available for a service on another server: CPU and memory are not read from it yet",
             "type": "string"
           },
+          "move_left": {
+            "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -28313,6 +28321,10 @@
                 },
                 "metrics": {
                   "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                  "type": "string"
+                },
+                "move_left": {
+                  "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                   "type": "string"
                 },
                 "name": {
@@ -29859,6 +29871,10 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -31342,6 +31358,10 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -32739,6 +32759,10 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -34000,6 +34024,10 @@
               },
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
               },
               "name": {
@@ -35505,6 +35533,10 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -36724,6 +36756,10 @@
               },
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
               },
               "name": {
@@ -38087,6 +38123,10 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -39365,6 +39405,10 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -40578,6 +40622,10 @@
               },
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
               },
               "name": {
@@ -41802,6 +41850,10 @@
               },
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
               },
               "name": {
@@ -43046,6 +43098,10 @@
               },
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
               },
               "name": {
@@ -44414,6 +44470,10 @@
               },
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
               },
               "name": {
