@@ -65,4 +65,4 @@ path   = "/wp-admin/install.php"
 status = 200
 
 [test]
-from = { wordpress = "7.1-apache" }
+from = { wordpress = "7.1.1-apache" }

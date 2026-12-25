@@ -16,13 +16,23 @@ import hashlib, json, os, pathlib, secrets, subprocess, sys, time, tomllib, urll
 ROOT = pathlib.Path(__file__).resolve().parents[2] / "templates"
 
 
+class Failed(Exception):
+    pass
+
+
 def run(*args, env=None):
-    return subprocess.run(args, check=True, capture_output=True, text=True, env=env).stdout
+    done = subprocess.run(args, capture_output=True, text=True, env=env)
+    if done.returncode:
+        raise Failed(f"{' '.join(args[:2])}: {done.stderr.strip()[-600:]}")
+    return done.stdout
 
 
 def digest_of(image):
     # The digest of a manifest is the hash of its bytes: nothing but the manifest is read.
-    raw = subprocess.run(["docker", "buildx", "imagetools", "inspect", "--raw", image], check=True, capture_output=True).stdout
+    done = subprocess.run(["docker", "buildx", "imagetools", "inspect", "--raw", image], capture_output=True)
+    if done.returncode:
+        raise Failed(f"{image}: the registry gave no manifest: {done.stderr.decode(errors='replace').strip()[-400:]}")
+    raw = done.stdout
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
@@ -39,23 +49,30 @@ def named():
     return out
 
 
-def unlocked(images):
+def unlocked(images, failures):
     """The digests of the tags that have none yet, printed as lines of images.lock."""
     found = {}
     for image in sorted(named() - set(images)):
-        found[image] = digest_of(image)
+        try:
+            found[image] = digest_of(image)
+        except Failed as e:
+            failures.append(f"FAIL digest of {image}: {e}")
+            continue
         print(f'add to templates/images.lock: "{image}" = "{found[image]}"')
     return found
 
 
-def check_lock(images):
-    bad = 0
+def check_lock(images, failures):
     for image, digest in images.items():
-        got = digest_of(image)
+        try:
+            got = digest_of(image)
+        except Failed as e:
+            failures.append(f"FAIL lock of {image}: {e}")
+            continue
         ok = got == digest
-        bad += not ok
+        if not ok:
+            failures.append(f"FAIL lock of {image}: the tag moved to {got}, locked {digest}")
         print(f"{'ok' if ok else 'MOVED'} {image} {digest if ok else 'is ' + got + ', locked ' + digest}")
-    return bad == 0
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -106,16 +123,16 @@ def try_version(folder, meta, images, older):
         deadline = time.time() + 300
         while (got := status(url)) != meta["check"]["status"]:
             if time.time() > deadline:
-                raise SystemExit(f"FAIL {label}: {meta['check']['path']} answers {got}, not {meta['check']['status']}")
+                raise Failed(f"{meta['check']['path']} answers {got}, not {meta['check']['status']}")
             time.sleep(3)
         time.sleep(60)
         ids = run(*compose, "ps", "-q", env=env).split()
         restarts = run("docker", "inspect", "-f", "{{.RestartCount}} {{.State.Running}}", *ids).split("\n")
         if any(line and line != "0 true" for line in restarts) or status(url) != meta["check"]["status"]:
-            raise SystemExit(f"FAIL {label}: not steady after 60 s: {restarts}")
+            raise Failed(f"not steady after 60 s: {restarts}")
         print(f"ok {label}")
         print(run("docker", "stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}", *ids), end="")
-    except (subprocess.CalledProcessError, SystemExit):
+    except Failed:
         print(subprocess.run((*compose, "logs", "--tail", "80"), capture_output=True, text=True, env=env).stdout)
         raise
     finally:
@@ -124,16 +141,25 @@ def try_version(folder, meta, images, older):
 
 def main(mode):
     images = tomllib.loads((ROOT / "images.lock").read_text())["images"]
-    if mode != "digests" and not check_lock(images):
-        return 1
+    failures, results = [], []
+    if mode != "digests":
+        check_lock(images, failures)
     if mode != "lock":
-        images = {**images, **unlocked(images)}
+        images = {**images, **unlocked(images, failures)}
     if mode == "run":
-        for folder in sorted(p for p in ROOT.iterdir() if p.is_dir()):
-            meta = tomllib.loads((folder / "template.toml").read_text())
-            try_version(folder, meta, images, older=True)
-            try_version(folder, meta, images, older=False)
-    return 0
+        # Every template is tried, whatever the others did; TEMPLATES narrows it by name.
+        only = os.environ.get("TEMPLATES", "").split()
+        for folder in sorted(p for p in ROOT.iterdir() if p.is_dir() and (not only or p.name in only)):
+            try:
+                meta = tomllib.loads((folder / "template.toml").read_text())
+                try_version(folder, meta, images, older=True)
+                try_version(folder, meta, images, older=False)
+                results.append(f"ok   {folder.name}")
+            except Exception as e:
+                results.append(f"FAIL {folder.name}: {type(e).__name__}: {e}")
+                print(results[-1], flush=True)
+    print("\n".join(failures + results))
+    return int(bool(failures) or any(r.startswith("FAIL") for r in results))
 
 
 if __name__ == "__main__":

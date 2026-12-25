@@ -18,12 +18,15 @@ LOGIN, LOGIN_PASSWORD = "owner", secrets.token_hex(16)
 SUBNET = "10.233.44.0/24"
 
 
-def docker(*args):
-    return subprocess.run(("docker", *args), check=True, capture_output=True, text=True).stdout
-
-
 class Failed(Exception):
     pass
+
+
+def docker(*args):
+    done = subprocess.run(("docker", *args), capture_output=True, text=True)
+    if done.returncode:
+        raise Failed(f"docker {args[0]}: {done.stderr.strip()[-600:]}")
+    return done.stdout
 
 
 def must(ok, what):
@@ -156,7 +159,7 @@ def deployed(panel, services):
         def done():
             last = panel.call("services.get", service=ref).get("last_deploy") or {}
             state = last.get("status")
-            must(state not in ("failed", "cancelled"), f"{ref}: the deploy {state}: {last.get('error', '')}")
+            must(state not in ("failed", "cancelled"), f"{ref}: the deploy {state}: {last.get('reason_code', '')}")
             return state == "succeeded"
         wait_for(ref + " to be deployed", 900, done)
 
@@ -170,6 +173,27 @@ def containers(panel, project):
     for c in json.loads(docker("inspect", *ids)) if ids else []:
         out.append((c["Id"], c["RestartCount"], c["State"]["Running"], {m["Name"]: m["Destination"] for m in c["Mounts"] if m["Type"] == "volume"}))
     return out
+
+
+def tested(name, meta, older):
+    """The images of a template's services, by service, and the digest images.lock has for each."""
+    lock = tomllib.loads((ROOT / "images.lock").read_text())["images"]
+    images, service = {}, None
+    for line in (ROOT / name / "compose.yaml").read_text().splitlines():
+        if line.startswith("  ") and not line.startswith("   ") and line.endswith(":"):
+            service = line.strip()[:-1]
+        elif service and line.strip().startswith("image:"):
+            images[service] = line.split("image:", 1)[1].strip()
+    for one, tag in (meta.get("test", {}).get("from", {}) if older else {}).items():
+        images[one] = images[one].rsplit(":", 1)[0] + ":" + tag
+    return {one: lock[image] for one, image in images.items()}
+
+
+def as_tested(found, want, when):
+    """Each running container has exactly a locked digest, and each digest runs."""
+    got = sorted(c["Config"]["Image"] for c in json.loads(docker("inspect", *[f[0] for f in found])))
+    digests = {image.rsplit("@", 1)[-1] for image in got}
+    must(digests == set(want.values()), f"{when}: the containers run {got}, images.lock has {sorted(want.values())}")
 
 
 def volumes(found):
@@ -228,6 +252,8 @@ def install(panel, meta, name, port):
     out = panel.call("templates.install", template=name, project=name, deploy=True, **extra)
     if closed and not https:
         panel.call("services.set_login", service=web, username=LOGIN, password=LOGIN_PASSWORD)
+        # A claim needs an address the account could have been made at.
+        panel.call("domains.add", service=web, name=name + ".example.com")
     panel.call("services.set_public_port", service=web, public_port=port)
     deployed(panel, [s["service"] for s in out["services"]])
     return web, [s["service"] for s in out["services"]], closed
@@ -244,6 +270,7 @@ def try_template(panel, old, new, name, meta, port):
         must(status == 401, f"{name}: without the site login the app answers {status}")
     value = secrets.token_hex(8)
     before = containers(panel, name)
+    as_tested(before, tested(name, meta, older=True), "after the install")
     must(volumes(before), name + ": no volume is mounted")
     marker(before, value, write=True)
 
@@ -256,6 +283,7 @@ def try_template(panel, old, new, name, meta, port):
         # 2: claimed, and the deploy that closes what it closes is over before the login goes.
         panel.call("templates.claimed", project=name)
         deployed(panel, services)
+        must(panel.call("templates.status", project=name)["account"] == "claimed", name + ": the claim did not finish")
         if name == "vaultwarden":
             wait_for("vaultwarden to answer", 300, lambda: ask(port, check["path"])[0] == check["status"])
             must(vw_register(port, "second@example.com", login=True)[0] != 200, "vaultwarden: sign-up is still open after the claim")
@@ -271,9 +299,13 @@ def try_template(panel, old, new, name, meta, port):
     plan = panel.call("templates.update_check", project=name)
     must(plan["ok"] and not plan.get("refused"), f"{name}: the update is refused: {plan.get('refused') or plan.get('problems')}")
     out = panel.call("templates.update", project=name, digest=plan["digest"], deploy=True)
-    deployed(panel, [s["service"] for s in out["services"] if s.get("job")])
+    queued = [s["service"] for s in out["services"] if s.get("job")]
+    for one in meta.get("test", {}).get("from", {}):
+        must(f"{name}/{one}" in queued or one in queued, f"{name}: the update queued no deploy of {one}: {out['services']}")
+    deployed(panel, queued)
     wait_for(name + " to answer after the update", 600, lambda: ask(port, check["path"], login=False)[0] == check["status"])
     after = steady(panel, name, port, check, login=False)
+    as_tested(after, tested(name, meta, older=False), "after the update")
     must(volumes(after) == volumes(before), f"{name}: other volumes after the update")
     marker(after, value, write=False)
     if name == "vaultwarden":
@@ -290,19 +322,41 @@ def main(old, new):
     embedded = (ROOT / "embed.go").read_text()
     names = sorted(p.name for p in ROOT.iterdir() if p.is_dir() and f"//go:embed {p.name}/" in embedded)
     must(names and images, "no template is in the binary")
+    results = []
     with tempfile.TemporaryDirectory(prefix="sdt-") as folder:
         panel = Panel(folder)
         try:
             panel.start(old)
             panel.first_run()
             for i, name in enumerate(names):
-                meta = tomllib.loads((ROOT / name / "template.toml").read_text())
-                try_template(panel, old, new, name, meta, 18000 + i)
-        except Exception:
-            print((pathlib.Path(folder) / "server.log").read_text(errors="replace")[-8000:])
-            raise
+                try:
+                    meta = tomllib.loads((ROOT / name / "template.toml").read_text())
+                    try_template(panel, old, new, name, meta, 18000 + i)
+                    results.append(f"ok   {name}")
+                except Exception as e:
+                    # The next template is still tried.
+                    print((pathlib.Path(folder) / "server.log").read_text(errors="replace")[-4000:])
+                    results.append(f"FAIL {name}: {type(e).__name__}: {e}")
+                    print(results[-1], flush=True)
+                remove(panel)
         finally:
             panel.stop()
+    print("\n".join(results))
+    sys.exit(any(r.startswith("FAIL") for r in results))
+
+
+def remove(panel):
+    """Removes the containers and volumes of this server, so that one template's do not weigh on the next."""
+    try:
+        label = "label=serverdock.instance=" + panel.one("SELECT value FROM meta WHERE key = 'install_id'")
+        panel.stop()
+        for kind, ls, rm in (("container", ("ps", "-aq"), ("rm", "-f", "-v")), ("volume", ("volume", "ls", "-q"), ("volume", "rm")),
+                             ("network", ("network", "ls", "-q"), ("network", "rm"))):
+            found = docker(*ls, "--filter", label).split()
+            if found:
+                docker(*rm, *found)
+    except Exception as e:
+        print(f"clean-up: {e}")
 
 
 def older(folder):
