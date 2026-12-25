@@ -115,6 +115,8 @@ type CleanupCounts struct {
 // InventoryOut is the output of docker.inventory.
 type InventoryOut struct {
 	SampledAt      time.Time      `json:"sampled_at"`
+	Server         string         `json:"server,omitempty" doc:"the enrolled server read; absent: this server"`
+	Mode           string         `json:"mode,omitempty" enum:"own,view,clean" doc:"what that server's root lets the panel see and remove (agent --docker-page)"`
 	Containers     []ContainerOut `json:"containers"`
 	Images         []ImageOut     `json:"images"`
 	Volumes        []VolumeOut    `json:"volumes"`
@@ -128,8 +130,17 @@ type InventoryOut struct {
 
 // InventoryIn is the input of docker.inventory.
 type InventoryIn struct {
-	Fresh bool `json:"fresh,omitempty" doc:"skip the cached answer when it is older than 10 seconds"`
+	Fresh  bool   `json:"fresh,omitempty" doc:"skip the cached answer when it is older than 10 seconds"`
+	Server string `json:"server,omitempty" doc:"an enrolled server; absent: this server"`
 }
 
 // Validate implements actions.Validator.
-func (InventoryIn) Validate() error { return nil }
+func (in InventoryIn) Validate() error { return validServer(in.Server) }
+
+// SizesIn is the input of docker.volume_sizes.
+type SizesIn struct {
+	Server string `json:"server,omitempty" doc:"an enrolled server; absent: this server"`
+}
+
+// Validate implements actions.Validator.
+func (in SizesIn) Validate() error { return validServer(in.Server) }

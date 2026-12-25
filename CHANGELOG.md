@@ -5,6 +5,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ## Unreleased
 
 ### Added
+- **The Docker page and clean-up for connected servers (server side).** ServerDock's daily clean-up now also removes the unused images ServerDock brought to each connected server. What the panel may see and remove of a server's own Docker is decided on that server: `--docker-page=own` (the default) shows ServerDock's own objects, `view` shows everything and removes nothing of others, `clean` also removes others' unused objects. `serverdock servers install` takes `--docker-page=view`.
 - **What a Compose file changes.** `compose.check` now answers, and `previews.compose_diff` answers for the Compose file of a pull request's preview: services added, removed and changed, with old and new image, command, ports, volumes, limits and health check. Of variables only the names are shown, and a command that looks as if it held a password is left out (this recognises common forms, not every one). Previews cannot be made from this file yet: with a path here, only the comparison works and new commits are not deployed.
 
 ### Adopting apps that already run (plan 0044)
@@ -42,9 +43,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **`serverdock admin rekey-master` needs much less memory with a large database** (about 64 MB instead of 270 MB for 50 MB of data), and names older copies to delete when there is too little disk space.
 
 ### Added
-- **Apps built from Git or from a folder you send can run on a connected server.** They are built on the panel's server, or on a builder chosen for their processor, and the image is passed on. The agent there has to be up to date. A deploy of an image made for another processor is refused before the old version is touched.
+- **Apps built from Git or from a folder you send can run on a connected server.** They are built on the panel's server, or on a builder chosen for their processor, and the image is passed on. The agent there has to be up to date. A deploy of an image made for another processor than the server's is refused before the old version is touched, unless the server has run such an image for the app before (32-bit images on a 64-bit server are not judged).
 - **`serverdock-agent builder on` and `builder off`** make a connected server a builder, with limits of its own.
-- **Settings › Builds chooses the builder server for each processor** (amd64, arm64). A builder that cannot be used fails the build: it does not run on the panel's server instead. A folder you send is always built on the panel's server. Root on a builder can read the source, the Git token and all variables of the apps built there.
+- **Settings › Builds chooses the builder server for each processor** (amd64, arm64). A builder that cannot be used fails the build: it does not run on the panel's server instead. A folder you send is always built on the panel's server. Choosing it needs a signed-in administrator with a fresh two-factor code; API tokens cannot. Root on a builder can read the source, the Git token and all variables of the apps built there.
 - **Deploys from GitHub Actions.** Under an app's Builds page, ServerDock writes a workflow that builds the image on GitHub and asks ServerDock to deploy it, so this server builds nothing. The page lists the steps, shows the hook's secret once and says why the newest request was refused.
 - **Previews of pull requests in the panel.** On Services, "Previews" under a project lists them with their state in words, and an administrator sets them up there. A pull request from a fork is approved for one commit, after the page lists what its code can reach, with a fresh two-factor code.
 

@@ -13,6 +13,8 @@ import (
 
 // RemoteArgs is what a builder is sent: one build, or the read of one file. Token and the
 // secrets' values are secrets.
+// An agent reads them strictly, so a builder one version older refuses a field it does not
+// know: a new field needs a capability of its own, asked for before a build is placed there.
 type RemoteArgs struct {
 	Repo         string            `json:"repo"`
 	Ref          string            `json:"ref"`

@@ -203,6 +203,8 @@ type handlers struct {
 	labels  []string // the label filter that selects this install's containers
 	// pulled is the image ids a remote agent pulled (nil on a local one).
 	pulled *pulledSet
+	// own is the pulled images that were not there before (plan 0046 C).
+	own *pulledSet
 	// acmeExtra is the test hook's one extra ACME directory (plan 0036 D2); "" in a shipped build.
 	acmeExtra string
 	// applyMu serialises proxy_apply from the proxy's load to the saved file.
@@ -276,7 +278,7 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		d.ProxyState = d.ProxyStore.Status
 	}
 	if d.imageWait <= 0 {
-		d.imageWait = buildBusy
+		d.imageWait = imageBusy
 	}
 	if d.buildAlive <= 0 {
 		d.buildAlive = buildAlive
@@ -288,6 +290,7 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	if d.Remote {
 		h.acmeExtra = extraACMEDirectory(d.Log)
 		h.pulled = loadPulled(d.PulledFile)
+		h.own = loadPulled(ownImagesFile(d.PulledFile))
 		built := ""
 		if d.PulledFile != "" {
 			built = filepath.Join(filepath.Dir(d.PulledFile), "built.json")
@@ -611,6 +614,11 @@ func (h *handlers) pull(ctx context.Context, raw json.RawMessage, out *agent.Out
 		_ = out.Progress(PullProgress{Layers: p.Layers, LayersDone: p.LayersDone, Bytes: p.Bytes, BytesTotal: p.BytesTotal, Status: p.Status})
 		lastSent, unsent = time.Now(), false
 	}
+	var before map[string]bool
+	var beforeKnown bool
+	if h.own != nil {
+		before, beforeKnown = h.imagesBefore(pctx)
+	}
 	err = h.Docker.ImagePullAuth(pctx, a.Ref, a.Auth, func(p dockerapi.PullProgress) {
 		if !haveLatest || p != latest {
 			// Anything new (bytes, a status, a layer) restarts the stall clock.
@@ -639,6 +647,12 @@ func (h *handlers) pull(ctx context.Context, raw json.RawMessage, out *agent.Out
 	if h.pulled != nil {
 		if err := h.pulled.add(info.ID); err != nil {
 			h.Log.Warn("the pulled image ids could not be saved", "err", agent.CleanText(err.Error(), 128))
+		}
+		// An image that was there before the pull is not ServerDock's.
+		if h.own.has(info.ID) || beforeKnown && !before[info.ID] {
+			if err := h.own.add(info.ID); err != nil {
+				h.Log.Warn("the own image ids could not be saved", "err", agent.CleanText(err.Error(), 128))
+			}
 		}
 	}
 	return PullResult{ImageID: info.ID, RepoDigest: pickRepoDigest(a.Ref, info.RepoDigests)}, nil

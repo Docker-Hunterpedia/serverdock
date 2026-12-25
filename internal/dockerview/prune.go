@@ -38,6 +38,7 @@ type PruneIn struct {
 	Kind   string      `json:"kind" enum:"containers,images,volumes,networks,build_cache"`
 	Items  []PruneItem `json:"items" doc:"1 to 200 items (volumes: 1 to 20), from docker.prune_preview"`
 	Cutoff string      `json:"cutoff,omitempty" doc:"build_cache only: the preview's cutoff"`
+	Server string      `json:"server,omitempty" doc:"an enrolled server; absent: this server"`
 }
 
 func isHexN(s string, n int) bool {
@@ -75,6 +76,9 @@ func validTime(s string) bool {
 
 // Validate implements actions.Validator.
 func (in PruneIn) Validate() error {
+	if err := validServer(in.Server); err != nil {
+		return err
+	}
 	max := MaxPreviewItems
 	switch in.Kind {
 	case agentops.KindContainers, agentops.KindImages, agentops.KindNetworks, agentops.KindBuildCache:
@@ -227,7 +231,7 @@ func (v *View) prune(ctx context.Context, call actions.Call, in PruneIn) (PruneO
 			return out, actions.InvalidInput("the cutoff must be in the past and no older than an hour: run the preview again")
 		}
 	}
-	facts, err := loadFacts(ctx, v.DB, v.Install, v.Managed)
+	facts, err := loadFacts(ctx, v.DB, v.Install, v.Managed, v.server)
 	if err != nil {
 		return out, err
 	}
@@ -371,7 +375,8 @@ func (v *View) removeOne(ctx context.Context, in PruneIn, it PruneItem, oc *Prun
 			out.SpaceReclaimed = &b
 		}
 	}
-	if in.Kind == agentops.KindImages && (oc.Status == StatusRemoved || oc.Status == StatusGone) {
+	// Only this server's images have records to mark.
+	if v.server == "" && in.Kind == agentops.KindImages && (oc.Status == StatusRemoved || oc.Status == StatusGone) {
 		// Record it as cleanup does, so a rollback to a deploy of this image shows it is gone.
 		if err := v.HK.MarkRemoved(ctx, it.Ref); err != nil {
 			v.logf("docker.prune: an image was removed but the removal could not be recorded", "err", err.Error())
@@ -461,7 +466,15 @@ func (v *View) lastPreview(kind string) previewMemo {
 // dropAfterPrune drops the inventory (and its timer), the previews, the volume sizes and the
 // disk-use answer: the page's reload after a prune always reads fresh.
 // DropAfterRemoval is the hook of every other removal (cleanup.run, services.remove_versions).
-func (v *View) DropAfterRemoval() { v.dropAfterPrune() }
+func (v *View) DropAfterRemoval() {
+	v.dropAfterPrune()
+	v.mu.Lock()
+	other := v.other
+	v.mu.Unlock()
+	if other != nil {
+		other.dropAfterPrune()
+	}
+}
 
 func (v *View) dropAfterPrune() {
 	v.Invalidate()
@@ -484,9 +497,10 @@ func (v *View) auditItems(call actions.Call, in PruneIn, out PruneOut) {
 	defer cancel()
 	body, err := json.Marshal(struct {
 		Kind     string         `json:"kind"`
+		Server   string         `json:"server,omitempty"`
 		Outcomes []PruneOutcome `json:"outcomes"`
 		Stopped  string         `json:"stopped,omitempty"`
-	}{in.Kind, out.Outcomes, out.Stopped})
+	}{in.Kind, v.server, out.Outcomes, out.Stopped})
 	if err != nil {
 		v.logf("docker.prune: the per-item audit rows could not be built", "err", err.Error())
 		return
@@ -520,8 +534,14 @@ func RegisterPrune(r *actions.Registry, v *View) {
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin,
 		Target: pruneTarget,
 		AuditExtra: func(in PruneIn) map[string]any {
-			return map[string]any{"kind": in.Kind, "count": len(in.Items)}
+			return map[string]any{"kind": in.Kind, "count": len(in.Items), "server": in.Server}
 		},
-		Execute: v.prune,
+		Execute: func(ctx context.Context, call actions.Call, in PruneIn) (PruneOut, error) {
+			on, err := v.On(ctx, in.Server)
+			if err != nil {
+				return PruneOut{Kind: in.Kind, Outcomes: []PruneOutcome{}}, err
+			}
+			return on.prune(ctx, call, in)
+		},
 	})
 }

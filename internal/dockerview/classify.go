@@ -59,14 +59,17 @@ func adoptingVolumes(ctx context.Context, db *store.Store) (map[string]bool, err
 // maxLinks is how many services one image names.
 const maxLinks = 3
 
-// loadFacts reads the database. managed is deploy.ManagedImages, the one query of that table.
-func loadFacts(ctx context.Context, db *store.Store, install string, managed func(context.Context) (map[string]string, error)) (Facts, error) {
+// loadFacts reads the database. managed is deploy.ManagedImages, the one query of that table,
+// and for an enrolled server the images its deploys ran (deployedOn). Only that server's
+// apps are read.
+func loadFacts(ctx context.Context, db *store.Store, install string, managed func(context.Context) (map[string]string, error), server string) (Facts, error) {
 	f := Facts{Install: install, Services: map[int64]ServiceLink{}, Projects: map[int64]string{}, ImageSvc: map[string][]int64{}}
 	var err error
 	if f.Managed, err = managed(ctx); err != nil {
 		return f, err
 	}
-	rows, err := db.R.QueryContext(ctx, `SELECT s.id, p.id, p.name, s.name FROM services s JOIN projects p ON p.id = s.project_id`)
+	rows, err := db.R.QueryContext(ctx, `SELECT s.id, p.id, p.name, s.name FROM services s JOIN projects p ON p.id = s.project_id
+		WHERE COALESCE(p.server_name, '') = ?1 COLLATE NOCASE OR ?1 = ''`, server)
 	if err != nil {
 		return f, err
 	}
@@ -81,7 +84,8 @@ func loadFacts(ctx context.Context, db *store.Store, install string, managed fun
 	if err := rows.Close(); err != nil {
 		return f, err
 	}
-	rows, err = db.R.QueryContext(ctx, `SELECT image_id, service_id FROM deploys WHERE image_id IS NOT NULL GROUP BY image_id, service_id`)
+	rows, err = db.R.QueryContext(ctx, `SELECT image_id, service_id FROM deploys WHERE image_id IS NOT NULL
+		AND (COALESCE(server_name, '') = ?1 COLLATE NOCASE OR ?1 = '') GROUP BY image_id, service_id`, server)
 	if err != nil {
 		return f, err
 	}
@@ -102,6 +106,35 @@ func loadFacts(ctx context.Context, db *store.Store, install string, managed fun
 	}
 	f.AdoptingVolumes, err = adoptingVolumes(ctx, db)
 	return f, err
+}
+
+// deployedOn is the images that deploys on an enrolled server ran: ServerDock's there, like
+// the ones managed_images names on this server.
+func deployedOn(ctx context.Context, db *store.Store, server string) (map[string]string, error) {
+	rows, err := db.R.QueryContext(ctx, `SELECT DISTINCT image_id FROM deploys WHERE image_id IS NOT NULL AND server_name = ? COLLATE NOCASE`, server)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = ""
+	}
+	return out, rows.Err()
+}
+
+// with adds what an enrolled server's agent says it brought (absent for this server).
+func (f Facts) with(inv agentops.InventoryResult) Facts {
+	for _, id := range inv.OwnImages {
+		if _, ok := f.Managed[id]; !ok {
+			f.Managed[id] = ""
+		}
+	}
+	return f
 }
 
 // snapshot is one reading, classified. The inventory, the clean-up counts and the previews

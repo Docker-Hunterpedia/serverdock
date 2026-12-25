@@ -165,7 +165,8 @@ func (h *handlers) removeImage(ctx context.Context, a RemoveForeignArgs) *Remove
 			ours = true
 		}
 	}
-	if ours {
+	// An enrolled server has no managed_images rows: its agent's own list says it (plan 0046).
+	if ours || h.Remote && h.isOwnImage(a.Ref, f.Tags) {
 		return r.kept("it is ServerDock's")
 	}
 	// No container in any state uses it. `ancestor` also matches descendants, so ImageID is compared.

@@ -3281,6 +3281,27 @@
           },
           "cancellable": {
             "type": "boolean"
+          },
+          "waits_for_build": {
+            "additionalProperties": false,
+            "description": "while queued: the build that is running and has to end first",
+            "properties": {
+              "build": {
+                "type": "integer"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              }
+            },
+            "required": [
+              "service",
+              "build"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -5318,7 +5339,12 @@
       },
       "CleanupPreviewInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "CleanupPreviewOutput": {
@@ -5389,7 +5415,12 @@
       },
       "CleanupRunInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "CleanupRunOutput": {
@@ -8653,6 +8684,27 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "waits_for_build": {
+            "additionalProperties": false,
+            "description": "while queued: the running build of this app that has to end first",
+            "properties": {
+              "build": {
+                "type": "integer"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              }
+            },
+            "required": [
+              "service",
+              "build"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -9338,6 +9390,10 @@
           "fresh": {
             "description": "skip the cached answer when it is older than 10 seconds",
             "type": "boolean"
+          },
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
           }
         },
         "type": "object"
@@ -9633,6 +9689,10 @@
             ],
             "type": "object"
           },
+          "mode": {
+            "description": "what that server's root lets the panel see and remove (agent --docker-page)",
+            "type": "string"
+          },
           "networks": {
             "items": {
               "additionalProperties": false,
@@ -9748,6 +9808,10 @@
           },
           "sampled_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "server": {
+            "description": "the enrolled server read; absent: this server",
             "type": "string"
           },
           "volumes": {
@@ -9904,6 +9968,10 @@
           },
           "kind": {
             "type": "string"
+          },
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
           }
         },
         "required": [
@@ -9993,6 +10061,10 @@
         "additionalProperties": false,
         "properties": {
           "kind": {
+            "type": "string"
+          },
+          "server": {
+            "description": "an enrolled server; absent: this server",
             "type": "string"
           }
         },
@@ -10121,7 +10193,12 @@
       },
       "DockerVolumeSizesInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "DockerVolumeSizesOutput": {
@@ -67624,7 +67701,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Everything Docker holds on this server: containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock.",
+        "summary": "Everything Docker holds on this server, or on an enrolled one (server; what it shows there its root decides): containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock.",
         "tags": [
           "docker"
         ],

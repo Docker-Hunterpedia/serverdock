@@ -398,6 +398,10 @@
 
 		<section aria-labelledby="h-stages" class="stack">
 			<h2 id="h-stages" class="sr">Stages</h2>
+			{#if d.status === 'queued' && watch.data.waits_for_build}
+				{@const ahead = watch.data.waits_for_build}
+				<p data-testid="waits-for-build">Waits for <a href="/services/{ahead.service.split('/').map(encodeURIComponent).join('/')}/builds">build #{ahead.build} of {ahead.service}</a>, which can be cancelled there.</p>
+			{/if}
 			{#if watch.data.stages.length === 0}
 				<p data-testid="no-stages">{d.status === 'queued' ? 'No stage has started: this deploy is queued and starts when the work ahead of it on this service has finished.' : 'No stage ran.'}</p>
 			{:else}

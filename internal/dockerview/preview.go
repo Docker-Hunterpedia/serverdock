@@ -120,14 +120,15 @@ func (c *cell[T]) invalidate() {
 
 // PreviewIn is the input of docker.prune_preview.
 type PreviewIn struct {
-	Kind string `json:"kind" enum:"containers,images,volumes,networks,build_cache"`
+	Kind   string `json:"kind" enum:"containers,images,volumes,networks,build_cache"`
+	Server string `json:"server,omitempty" doc:"an enrolled server; absent: this server"`
 }
 
 // Validate implements actions.Validator.
 func (in PreviewIn) Validate() error {
 	switch in.Kind {
 	case agentops.KindContainers, agentops.KindImages, agentops.KindVolumes, agentops.KindNetworks, agentops.KindBuildCache:
-		return nil
+		return validServer(in.Server)
 	}
 	return errors.New("kind must be containers, images, volumes, networks or build_cache")
 }
@@ -224,11 +225,22 @@ func addBytes(sum *int64, known *bool, b *int64) {
 func (v *View) buildPreview(ctx context.Context, kind string) (PreviewOut, error) {
 	at := v.Now().UTC()
 	out := PreviewOut{Kind: kind, SampledAt: at, Items: []PreviewItem{}}
-	facts, err := loadFacts(ctx, v.DB, v.Install, v.Managed)
+	facts, err := loadFacts(ctx, v.DB, v.Install, v.Managed, v.server)
 	if err != nil {
 		return PreviewOut{}, err
 	}
 	unavailable := actions.Unavailable("Status unknown: could not read Docker")
+	if v.server != "" {
+		inv, err := v.Full.Inventory(ctx)
+		if err != nil {
+			return PreviewOut{}, unavailable
+		}
+		if inv.Mode != agentops.DockerPageClean {
+			out.Note = notCleanNote
+			return out, nil
+		}
+		facts = facts.with(inv)
+	}
 	switch kind {
 	case agentops.KindContainers:
 		l, err := v.Full.PreviewStopped(ctx)

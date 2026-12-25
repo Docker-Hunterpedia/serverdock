@@ -215,7 +215,7 @@ func (e *BuildEngine) startUpload(ctx context.Context, c actions.Call, store *up
 		return BuildStartOut{}, uploadError(err)
 	}
 	q, err := e.Jobs.EnqueueBuild(ctx, jobs.NewBuild{ServiceID: r.id, Ref: "upload", Trigger: jobs.TriggerUser, Actor: jobs.ActorOf(c.Actor),
-		TimeoutS: buildJobTimeout(set, r.server.Valid),
+		TimeoutS: BuildJobTimeout(set),
 		Upload:   &jobs.BuildUpload{ID: in.Upload, SHA256: in.SHA256, Bytes: size}})
 	pausePoint("upload_claim:before")
 	done(err == nil)

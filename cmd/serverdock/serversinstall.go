@@ -18,6 +18,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/installscript"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
@@ -90,6 +91,7 @@ type sshInstallOpts struct {
 	Proxy           bool
 	InstallDocker   bool
 	Force           bool
+	DockerPage      string // --docker-page for the agent: empty, own or view
 	user, host      string
 	token           string // read from TokenFile; never leaves this struct except on stage A's standard input
 	installer       []byte
@@ -133,6 +135,7 @@ func parseInstallFlags(args []string, stderr io.Writer) (sshInstallOpts, error) 
 	fs.BoolVar(&o.Proxy, "proxy", false, "this server serves domains: install the edge agent (the full serverdock binary, ports 80 and 443)")
 	fs.BoolVar(&o.InstallDocker, "install-docker", false, "install Docker Engine on the server if it has none (the one opt-in)")
 	fs.BoolVar(&o.Force, "force", false, "enroll again if the server already has an identity")
+	fs.StringVar(&o.DockerPage, "docker-page", "", "what the panel may see of that server's Docker: own (the default) or view (everything, nothing of others removable); clean is set only on the server itself")
 	if err := fs.Parse(args); err != nil {
 		return o, err
 	}
@@ -160,6 +163,9 @@ func (o *sshInstallOpts) validate() error {
 	}
 	if o.HostKey != "" && !hostKeyRE.MatchString(o.HostKey) {
 		return errors.New("--host-key must look like SHA256:... (43 characters), as `ssh-keygen -lf` prints it")
+	}
+	if o.DockerPage != "" && o.DockerPage != agentops.DockerPageOwn && o.DockerPage != agentops.DockerPageView {
+		return errors.New("--docker-page is own or view here; clean is set on the server itself")
 	}
 	if !fpFlagRE.MatchString(o.CAFingerprint) {
 		return errors.New("--ca-fingerprint must be sha256: and 64 lower-case hex digits")
@@ -227,6 +233,9 @@ func (o *sshInstallOpts) words() []string {
 	}
 	if o.Force {
 		w = append(w, "--force")
+	}
+	if o.DockerPage != "" {
+		w = append(w, "--docker-page", o.DockerPage)
 	}
 	return w
 }

@@ -331,6 +331,36 @@ func hasLine(text, line string) bool {
 	return false
 }
 
+// What root chose for the Docker page (plan 0046 C) is in the unit's flags, stays over a
+// re-run that does not name it, and goes back with own.
+func TestInstallKeepsTheDockerPage(t *testing.T) {
+	f := newFake(t)
+	o := f.opts(t, false)
+	run := func(page, want string) {
+		t.Helper()
+		o.DockerPage = page
+		if code := RunInstall(context.Background(), f.Host, Shape{}, o); code != 0 {
+			t.Fatalf("%q: %d %s", page, code, f.out.String())
+		}
+		flags, _ := ParseEnv(f.read(t, EnvFile))
+		if got := dockerPageOf(flags); got != want || strings.Count(flags, "--docker-page") > 1 {
+			t.Fatalf("%q: %q", page, flags)
+		}
+		o.TokenFile, f.jcalls = "", 0
+	}
+	run("", "")
+	run("view", "view")
+	run("", "view")
+	run("own", "")
+	if got := dockerPageOf("--server x --docker-page clean"); got != "clean" {
+		t.Errorf("by hand: %q", got)
+	}
+	o.DockerPage = "all"
+	if err := o.Validate(Shape{}); err == nil {
+		t.Error("an odd value was accepted")
+	}
+}
+
 func TestInstallRerunKeepsIdentityAndBaseURL(t *testing.T) {
 	f := newFake(t)
 	o := f.opts(t, false)
