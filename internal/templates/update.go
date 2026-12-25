@@ -75,6 +75,8 @@ type UpdateCheckOut struct {
 	compose.CheckOut
 	// Refused is why the update cannot be made as things are.
 	Refused string `json:"refused,omitempty"`
+	// NewImages are live services whose tag has another tested image than any they ran.
+	NewImages []string `json:"new_images"`
 }
 
 // UpdateOut is the output of templates.update.
@@ -250,10 +252,33 @@ func (d Deps) plan(ctx context.Context, c actions.Call, in UpdateIn) (updatePlan
 		return p, err
 	}
 	p.out = UpdateCheckOut{StatusOut: status, CheckOut: check}
+	if p.out.NewImages, err = d.newImages(ctx, t, in.Project); err != nil {
+		return p, err
+	}
 	if check.OK {
 		p.out.Refused, err = d.databaseRefusal(ctx, t, in, check)
 	}
 	return p, err
+}
+
+// newImages are the live services that run the template's tag and never the digest that
+// was tested for it.
+func (d Deps) newImages(ctx context.Context, t *Template, project string) ([]string, error) {
+	out := []string{}
+	for _, img := range t.Images {
+		var due bool
+		err := d.DB.R.QueryRowContext(ctx, `SELECT s.image_ref = ?1 AND NOT EXISTS (SELECT 1 FROM deploys x WHERE x.service_id = s.id AND x.committed_at IS NOT NULL
+				AND (ifnull(json_extract(x.snapshot_json, '$.pin_digest'), '') = ?2 OR ifnull(x.repo_digest, '') LIKE '%@' || ?2))
+			FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ?3 AND s.name = ?4 AND s.active_deploy_id IS NOT NULL`,
+			img.Image, img.Digest, project, img.Service).Scan(&due)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if due {
+			out = append(out, project+"/"+img.Service)
+		}
+	}
+	return out, nil
 }
 
 // databaseRefusal is why the update would move a database to another major version, else "".
@@ -474,5 +499,27 @@ func (d Deps) update(ctx context.Context, c actions.Call, in UpdateIn) (UpdateOu
 	if _, err := d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE compose_stacks SET template_version = ? WHERE project_id = (SELECT id FROM projects WHERE name = ?)`, p.t.Version, in.Project); err != nil {
 		return UpdateOut{}, err
 	}
-	return UpdateOut{Project: in.Project, Services: res.Services, Notice: res.Notice + missed}, nil
+	out := UpdateOut{Project: in.Project, Services: res.Services, Notice: res.Notice + missed}
+	// A tag that was built again changes no setting, so Apply queued nothing for it.
+	for _, ref := range p.out.NewImages {
+		name := strings.TrimPrefix(ref, in.Project+"/")
+		i := slices.IndexFunc(out.Services, func(s compose.DeployedService) bool { return s.Service == ref || s.Service == name })
+		if i >= 0 && out.Services[i].Job != 0 {
+			continue
+		}
+		one := compose.DeployedService{Service: ref}
+		if !in.Deploy {
+			one.Note = "has a new tested image, which is deployed when you update with \"Deploy what changed\""
+		} else if res, err := d.call(deploy.WithPins(ctx, p.t.pins(in.Project)...), c, "services.deploy", map[string]any{"service": ref}); err != nil {
+			one.Note = "has a new tested image, and its deploy was not queued: " + userText(err)
+		} else if q, ok := res.(deploy.DeployOut); ok {
+			one.Job = q.Job
+		}
+		if i >= 0 {
+			out.Services[i] = one
+		} else {
+			out.Services = append(out.Services, one)
+		}
+	}
+	return out, nil
 }

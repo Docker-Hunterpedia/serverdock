@@ -1063,3 +1063,96 @@ func TestResetsOfACopy(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// A tag that was built again is a changed image: the update deploys it, though no setting
+// differs.
+func TestAnUpdateDeploysARebuiltImage(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "listmonk", "project": "mail", "deploy": true})
+	g.ran("mail")
+	tmpl, err := Deps{Files: folders(t)}.find("listmonk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old string
+	for _, img := range tmpl.Images {
+		g.exec(`UPDATE deploys SET repo_digest = ? WHERE service_id = (SELECT id FROM services WHERE name = ?)`, "x@"+img.Digest, img.Service)
+		if img.Service == tmpl.Web.Service {
+			old = img.Digest
+		}
+	}
+	if got := g.must("templates.update_check", m{"project": "mail"}).(UpdateCheckOut); len(got.NewImages) != 0 {
+		t.Fatalf("%v", got.NewImages)
+	}
+	rebuilt := "sha256:" + strings.Repeat("1", 64)
+	g.files.FS = edited(t, [3]string{"images.lock", old, rebuilt})
+	check := g.must("templates.update_check", m{"project": "mail"}).(UpdateCheckOut)
+	if strings.Join(check.NewImages, " ") != "mail/"+tmpl.Web.Service {
+		t.Fatalf("%v", check.NewImages)
+	}
+	out := g.must("templates.update", m{"project": "mail", "digest": check.Digest, "deploy": true}).(UpdateOut)
+	var job int64
+	for _, s := range out.Services {
+		if s.Job != 0 {
+			job = s.Job
+		}
+	}
+	var pin string
+	if err := g.st.R.QueryRow(`SELECT json_extract(snapshot_json, '$.pin_digest') FROM deploys WHERE job_id = ?`, job).Scan(&pin); err != nil || pin != rebuilt {
+		t.Errorf("%q %v %+v", pin, err, out)
+	}
+}
+
+// Systems, "kill at every action" for an update: whatever it stops at, running it again
+// finishes it.
+func TestAnUpdateKilledAtEveryStepCanBeRepeated(t *testing.T) {
+	for kill := 1; ; kill++ {
+		g := newRig(t)
+		g.session()
+		g.files.FS = edited(t, [3]string{"umami/compose.yaml", "umami:3.5.1", "umami:3.4.1"}, [3]string{"umami/template.toml", `version  = "1"`, `version  = "0"`},
+			[3]string{"umami/template.toml", `umami = "3.4.1"`, `umami = "3.5.1"`})
+		g.must("templates.install", m{"template": "umami", "project": "stats"})
+		g.claim("stats", "umami")
+		g.files.FS = folders(t)
+		before := g.secrets("stats/umami")
+		check := g.must("templates.update_check", m{"project": "stats"}).(UpdateCheckOut)
+		steps, dead := 0, false
+		g.reg.SetGuard(func(_ context.Context, name string, _ any) error {
+			if name != "templates.update" && !dead {
+				if steps++; steps == kill {
+					dead = true
+					runtime.Goexit()
+				}
+			}
+			return nil
+		})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			g.call("templates.update", m{"project": "stats", "digest": check.Digest, "deploy": true})
+		}()
+		<-done
+		if !dead {
+			if kill == 1 {
+				t.Fatal("nothing was killed")
+			}
+			return
+		}
+		again := g.must("templates.update_check", m{"project": "stats"}).(UpdateCheckOut)
+		if !again.OK || again.Refused != "" {
+			t.Fatalf("killed at %d: %+v", kill, again)
+		}
+		g.must("templates.update", m{"project": "stats", "digest": again.Digest, "deploy": true})
+		if got := g.must("templates.status", m{"project": "stats"}).(StatusOut); got.Installed != "1" || got.Account != "claimed" {
+			t.Errorf("killed at %d: %+v", kill, got)
+		}
+		var image string
+		if err := g.st.R.QueryRow(`SELECT image_ref FROM services WHERE name = 'umami'`).Scan(&image); err != nil || !strings.HasSuffix(image, ":3.5.1") {
+			t.Errorf("killed at %d: %s %v", kill, image, err)
+		}
+		if after := g.secrets("stats/umami"); !maps.Equal(after, before) {
+			t.Errorf("killed at %d: the passwords changed", kill)
+		}
+	}
+}

@@ -959,7 +959,7 @@ func (rn *run) pull(ctx context.Context) *failure {
 	}
 	rn.imageID, rn.digest = res.ImageID, res.RepoDigest
 	if rn.snap.PinDigest != "" && !strings.HasSuffix(res.RepoDigest, "@"+rn.snap.PinDigest) {
-		return &failure{code: CodeImageMismatch, msg: "the pulled image is not the one the update was checked against; nothing was changed"}
+		return &failure{code: CodeImageMismatch, msg: "the pulled image is not the one that was checked; nothing was changed"}
 	}
 	p, _ := rn.r.progressOf(rn.deploy)
 	detail := "pulled"
@@ -1066,7 +1066,7 @@ func (rn *run) check(ctx context.Context) *failure {
 			leave = err == nil && engine == "" && len(info.Engines) == 0
 		}
 		if !leave && autoupdate.MajorDiffers(old, info.Version) {
-			return &failure{code: CodeMajorVersion, msg: "the image says it is version " + agent.CleanText(info.Version, 64) + ", a new major version: automatic updates never install one", appSafe: AppSafeYes}
+			return &failure{code: CodeMajorVersion, msg: "the image says it is version " + agent.CleanText(info.Version, 64) + ", a new major version, which this deploy never installs", appSafe: AppSafeYes}
 		}
 	}
 	subnet, err := rn.r.cfg.AppNet.Subnet(ctx)

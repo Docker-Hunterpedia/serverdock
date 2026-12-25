@@ -5,7 +5,7 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     # Serves, and makes the administrator once from the generated password: the user file is
     # there only after the server has started.
-    command: ['(for i in $$(seq 60); do sleep 1; NTFY_PASSWORD="$$ADMIN_PASSWORD" ntfy user add --ignore-exists --role=admin admin && break; done) & exec ntfy serve']
+    command: ['(for i in 1 2 3 4 5 6; do for j in 1 2 3 4 5 6 7 8 9 10; do sleep 1; NTFY_PASSWORD="$$ADMIN_PASSWORD" ntfy user add --ignore-exists --role=admin admin && break 2; done; done) & exec ntfy serve']
     ports:
       # Only this machine: ServerDock opens no port for it, the domain serves it.
       - "127.0.0.1:8081:80"
