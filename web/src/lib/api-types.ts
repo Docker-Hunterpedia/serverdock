@@ -1041,6 +1041,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/ci.workflow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write the GitHub Actions workflow that builds a service's image and asks ServerDock to deploy it. ServerDock changes nothing on GitHub. */
+        post: operations["ci.workflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/cleanup.preview": {
         parameters: {
             query?: never;
@@ -2401,6 +2418,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/image_hooks.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create (or replace) a service's deploy hook for CI jobs and show its secret once. Whoever has the secret can deploy images of the service's repository. Needs fresh two-factor confirmation; API tokens cannot run it. */
+        post: operations["image_hooks.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/image_hooks.delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete a service's deploy hook: its URL stops working at once, and so does a deploy it queued that has not started. */
+        post: operations["image_hooks.delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/image_hooks.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A service's deploy hook for CI jobs: whether it exists, its path and when it was last used. The secret is never returned. */
+        post: operations["image_hooks.get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/investigate.changes": {
         parameters: {
             query?: never;
@@ -2956,6 +3024,23 @@ export interface paths {
         put?: never;
         /** Allow one commit of a fork's or bot's pull request to be built and run. Needs fresh two-factor confirmation. */
         post: operations["previews.approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/previews.compose_diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What the Compose file at a preview's commit changes: services, images, commands, ports, volumes and limits; of variables only the names. The texts are written by whoever opened the pull request. */
+        post: operations["previews.compose_diff"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6443,6 +6528,42 @@ export interface components {
             /** @description done (it ran; result says what that means), failed or rejected */
             state: string;
         };
+        CiWorkflowInput: {
+            /** @description amd64 or arm64, the processor of the app's server; needed for an app on an enrolled server */
+            arch?: string;
+            /** @description the branch whose pushes deploy */
+            branch: string;
+            /** @description the folder to build, in the repository; default . */
+            context?: string;
+            /** @description the Dockerfile's path inside the context (default Dockerfile) */
+            dockerfile?: string;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        CiWorkflowOutput: {
+            created_at?: string;
+            /** @description the GitHub environment that holds both secrets */
+            environment: string;
+            exists: boolean;
+            /** @description where to save it in the repository */
+            file: string;
+            last_used_at?: string;
+            /** @description the CI job posts here (on the panel's address) */
+            path?: string;
+            /** @description why the newest signed request was refused; a request with a wrong secret or clock is not listed */
+            refusal?: string;
+            refused_at?: string;
+            /** @description a private package is pulled only with one (registries.set) */
+            registry_credential: boolean;
+            /** @description the only image repository the hook deploys from: that of the service's image */
+            repository: string;
+            secrets: string[];
+            service: string;
+            /** @description what ServerDock cannot check; show all of them */
+            warnings: string[];
+            /** @description the file's text; no secret is in it */
+            workflow: string;
+        };
         CleanupPreviewInput: Record<string, never>;
         CleanupPreviewOutput: {
             images: {
@@ -6541,6 +6662,50 @@ export interface components {
             }[];
         };
         ComposeCheckOutput: {
+            /** @description what the file changes in the applied state (absent when the file is refused); of a variable only its name */
+            diff?: {
+                /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
+                services: {
+                    /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
+                    base?: string;
+                    /** @description not every variable that differs is listed */
+                    env_cut?: boolean;
+                    fields: {
+                        /** @description added, removed, changed or not_compared */
+                        change: string;
+                        /** @description it depends on a variable that is not there: new is the text as written in the file */
+                        depends_on_variable?: boolean;
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env */
+                        field: string;
+                        /** @description of env: values are never shown */
+                        hidden?: boolean;
+                        /** @description a port of the server, or a mount, that production gets */
+                        host?: boolean;
+                        /** @description of env the variable's name as the file or the app writes it, of volume the path in the container */
+                        name?: string;
+                        new?: string;
+                        /** @description new is only the start and the end of the text */
+                        new_cut?: boolean;
+                        /** @description the new text looks as if it held a password and is not shown */
+                        new_hidden?: boolean;
+                        old?: string;
+                        /** @description old is only the start and the end of the text */
+                        old_cut?: boolean;
+                        /** @description the old text may hold a password or a stored value and is not shown */
+                        old_hidden?: boolean;
+                        /** @description old and new are shown alike: they differ in characters or in a part that is not shown */
+                        unshown?: boolean;
+                    }[];
+                    /** @description the service's name */
+                    service: string;
+                    /** @description added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared */
+                    status: string;
+                }[];
+                /** @description there is more than is listed: variables (see env_cut) or removed services */
+                truncated?: boolean;
+                /** @description services without a difference */
+                unchanged: string[];
+            } | null;
             /** @description of what was seen: give it to compose.deploy */
             digest?: string;
             /** @description the files the stack names; paste their lines as env_files */
@@ -10251,6 +10416,65 @@ export interface components {
             /** @description the daily run checks for newer app images; it updates only the services with an auto-update policy */
             update_check: boolean;
         };
+        ImageHooksCreateInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ImageHooksCreateOutput: {
+            created_at?: string;
+            exists: boolean;
+            last_used_at?: string;
+            /** @description the CI job posts here (on the panel's address) */
+            path?: string;
+            /** @description why the newest signed request was refused; a request with a wrong secret or clock is not listed */
+            refusal?: string;
+            refused_at?: string;
+            /** @description a private package is pulled only with one (registries.set) */
+            registry_credential: boolean;
+            /** @description the only image repository the hook deploys from: that of the service's image */
+            repository: string;
+            /** @description shown only now: the CI secret SERVERDOCK_HOOK_SECRET */
+            secret: string;
+            service: string;
+        };
+        ImageHooksDeleteInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ImageHooksDeleteOutput: {
+            created_at?: string;
+            exists: boolean;
+            last_used_at?: string;
+            /** @description the CI job posts here (on the panel's address) */
+            path?: string;
+            /** @description why the newest signed request was refused; a request with a wrong secret or clock is not listed */
+            refusal?: string;
+            refused_at?: string;
+            /** @description a private package is pulled only with one (registries.set) */
+            registry_credential: boolean;
+            /** @description the only image repository the hook deploys from: that of the service's image */
+            repository: string;
+            service: string;
+        };
+        ImageHooksGetInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ImageHooksGetOutput: {
+            created_at?: string;
+            exists: boolean;
+            last_used_at?: string;
+            /** @description the CI job posts here (on the panel's address) */
+            path?: string;
+            /** @description why the newest signed request was refused; a request with a wrong secret or clock is not listed */
+            refusal?: string;
+            refused_at?: string;
+            /** @description a private package is pulled only with one (registries.set) */
+            registry_credential: boolean;
+            /** @description the only image repository the hook deploys from: that of the service's image */
+            repository: string;
+            service: string;
+        };
         InvestigateChangesInput: {
             /** @description how far back, 1 to 168 (default 24) */
             hours?: number;
@@ -11115,6 +11339,66 @@ export interface components {
             state: string;
             /** @description why the last commit status could not be sent */
             status_error?: string;
+        };
+        PreviewsComposeDiffInput: {
+            number: number;
+            project: string;
+        };
+        PreviewsComposeDiffOutput: {
+            available: boolean;
+            /** @description the commit the compared file is from */
+            commit?: string;
+            diff?: {
+                /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
+                services: {
+                    /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
+                    base?: string;
+                    /** @description not every variable that differs is listed */
+                    env_cut?: boolean;
+                    fields: {
+                        /** @description added, removed, changed or not_compared */
+                        change: string;
+                        /** @description it depends on a variable that is not there: new is the text as written in the file */
+                        depends_on_variable?: boolean;
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env */
+                        field: string;
+                        /** @description of env: values are never shown */
+                        hidden?: boolean;
+                        /** @description a port of the server, or a mount, that production gets */
+                        host?: boolean;
+                        /** @description of env the variable's name as the file or the app writes it, of volume the path in the container */
+                        name?: string;
+                        new?: string;
+                        /** @description new is only the start and the end of the text */
+                        new_cut?: boolean;
+                        /** @description the new text looks as if it held a password and is not shown */
+                        new_hidden?: boolean;
+                        old?: string;
+                        /** @description old is only the start and the end of the text */
+                        old_cut?: boolean;
+                        /** @description the old text may hold a password or a stored value and is not shown */
+                        old_hidden?: boolean;
+                        /** @description old and new are shown alike: they differ in characters or in a part that is not shown */
+                        unshown?: boolean;
+                    }[];
+                    /** @description the service's name */
+                    service: string;
+                    /** @description added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared */
+                    status: string;
+                }[];
+                /** @description there is more than is listed: variables (see env_cut) or removed services */
+                truncated?: boolean;
+                /** @description services without a difference */
+                unchanged: string[];
+            } | null;
+            message?: string;
+            number: number;
+            project: string;
+            /** @description when not available: no_compose_file, closed, not_approved, not_read, unreadable or refused */
+            reason?: string;
+            /** @description of a refused file: the places in it, without what stands there */
+            refused?: string[];
+            stale?: boolean;
         };
         PreviewsHookResetInput: {
             project: string;
@@ -19538,6 +19822,50 @@ export interface components {
             /** @description the claim also closes sign-up, for everyone */
             closes_signup?: boolean;
             databases: string[];
+            /** @description what the file changes in the applied state (absent when the file is refused); of a variable only its name */
+            diff?: {
+                /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
+                services: {
+                    /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
+                    base?: string;
+                    /** @description not every variable that differs is listed */
+                    env_cut?: boolean;
+                    fields: {
+                        /** @description added, removed, changed or not_compared */
+                        change: string;
+                        /** @description it depends on a variable that is not there: new is the text as written in the file */
+                        depends_on_variable?: boolean;
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env */
+                        field: string;
+                        /** @description of env: values are never shown */
+                        hidden?: boolean;
+                        /** @description a port of the server, or a mount, that production gets */
+                        host?: boolean;
+                        /** @description of env the variable's name as the file or the app writes it, of volume the path in the container */
+                        name?: string;
+                        new?: string;
+                        /** @description new is only the start and the end of the text */
+                        new_cut?: boolean;
+                        /** @description the new text looks as if it held a password and is not shown */
+                        new_hidden?: boolean;
+                        old?: string;
+                        /** @description old is only the start and the end of the text */
+                        old_cut?: boolean;
+                        /** @description the old text may hold a password or a stored value and is not shown */
+                        old_hidden?: boolean;
+                        /** @description old and new are shown alike: they differ in characters or in a part that is not shown */
+                        unshown?: boolean;
+                    }[];
+                    /** @description the service's name */
+                    service: string;
+                    /** @description added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared */
+                    status: string;
+                }[];
+                /** @description there is more than is listed: variables (see env_cut) or removed services */
+                truncated?: boolean;
+                /** @description services without a difference */
+                unchanged: string[];
+            } | null;
             /** @description of what was seen: give it to compose.deploy */
             digest?: string;
             /** @description the files the stack names; paste their lines as env_files */
@@ -27434,6 +27762,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ChangesRejectOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "ci.workflow": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CiWorkflowInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CiWorkflowOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -36901,6 +37346,357 @@ export interface operations {
             };
         };
     };
+    "image_hooks.create": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageHooksCreateInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ImageHooksCreateOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "image_hooks.delete": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageHooksDeleteInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ImageHooksDeleteOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "image_hooks.get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageHooksGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ImageHooksGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "investigate.changes": {
         parameters: {
             query?: never;
@@ -40673,6 +41469,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["PreviewsApproveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "previews.compose_diff": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewsComposeDiffInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PreviewsComposeDiffOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

@@ -4,6 +4,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Added
+- **What a Compose file changes.** `compose.check` now answers, and `previews.compose_diff` answers for the Compose file of a pull request's preview: services added, removed and changed, with old and new image, command, ports, volumes, limits and health check. Of variables only the names are shown, and a command that looks as if it held a password is left out (this recognises common forms, not every one).
+
 ### Security
 - **An app that uses folders of the server (bind mounts): variables that can run code ask who is there.** Adding or changing `PATH`, `LD_PRELOAD`, `NODE_OPTIONS` and the like, or a variable a command uses as `$(NAME)`, needs a signed-in administrator with a fresh two-factor code, also when a rollback would bring another value. Until now an admin API token could do it, and so choose what runs beside the folder.
 - **The port behind a domain needs an administrator to change.** An API token with write scope could change the container port of an app that had a domain and no public port, and so point that domain at another port of the app, for example an internal admin page. It is now refused, as it already was for a public port.
@@ -35,6 +38,8 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Apps built from Git or from a folder you send can run on a connected server.** They are built on the panel's server, or on a builder chosen for their processor, and the image is passed on. The agent there has to be up to date. A deploy of an image made for another processor is refused before the old version is touched.
 - **`serverdock-agent builder on` and `builder off`** make a connected server a builder, with limits of its own.
 - **Settings › Builds chooses the builder server for each processor** (amd64, arm64). A builder that cannot be used fails the build: it does not run on the panel's server instead. A folder you send is always built on the panel's server. Root on a builder can read the source, the Git token and all variables of the apps built there.
+- **Deploys from GitHub Actions.** Under an app's Builds page, ServerDock writes a workflow that builds the image on GitHub and asks ServerDock to deploy it, so this server builds nothing. The page lists the steps, shows the hook's secret once and says why the newest request was refused.
+- **Previews of pull requests in the panel.** On Services, "Previews" under a project lists them with their state in words, and an administrator sets them up there. A pull request from a fork is approved for one commit, after the page lists what its code can reach, with a fresh two-factor code.
 
 ### Changed
 - **A built image is loaded only while the disk has room.** The load is stopped when the free space would fall under 5 % of the disk, kept at no less than 1 GB and no more than 5 GB (the message names the figure for your disk), when the image is larger than 10 GB, when loading takes more than 60 minutes, or when the image stands still for 60 seconds. A server with less free than that now refuses builds that loaded before.

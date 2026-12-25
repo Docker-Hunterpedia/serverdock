@@ -51,7 +51,20 @@
 // Raised to 519 KB for Phase 2's app shapes and sources (plans 0043 and 0044): web and worker processes, static sites, ports,
 // database access, serverdock.toml, Compose files and app templates. Measured 514.0 KB on the merged build, first load 44.8 KB;
 // the ceiling is that plus 5 KB. The maintainer approved raising the size limits for Phase 2 in writing (2026-12-23).
-export const BUDGET = 519_000;
+//
+// Raised to 528.5 KB for plan 0045's "Build in GitHub Actions" (JS_TRACKS.ciSteps): measured 523.4 KB in all, 9.4 KB over the
+// build without it (a lazy chunk of 5.9 KB, the Builds tab, and what the shared chunks then export; first load 44.8 -> 45.4 KB).
+// Raised to 536.5 KB for plan 0045's preview screens (JS_TRACKS.previewScreens): measured 536.2 KB in all, 12.8 KB over the
+// build with "Build in GitHub Actions" (the Previews route and its settings form, lazy; the line on a preview's service
+// pages and the approval facts in the step-up dialog; first load 45.4 -> 45.5 KB). CSS stays inside its ceiling.
+// Raised to 538 KB for the review findings on those screens and on "Build in GitHub Actions" (field errors, focus kept,
+// Remove all's count, the step-up on removal): measured 537.9 KB, 1.7 KB more.
+// Raised to 539 KB for the accessibility review of the preview screens (a refusal shown at its field, Remove all naming
+// its pull requests, why a box is greyed) and the processor step: measured 538.8 KB, 0.9 KB more.
+// Raised to 540 KB with 45-B merged (its web changes on top of the preview screens) and a failed preview's build
+// reason and the guide's limit on the previews page: measured 539.8 KB.
+// Raised to 543.5 KB for "What changes in the Compose file" (JS_TRACKS.composeChanges): measured 543.1 KB, 3.3 KB more.
+export const BUDGET = 543_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -238,7 +251,13 @@ export const JS_TRACKS = {
 	appTemplates: 11_900,
 	// Plan 0045 C4 (the builder servers card under Settings > Builds, the processor and builder rows of a server's page): measured
 	// +0.9 KB (515.3 -> 516.2 KB). Lazy route chunks. The plan allows +16 KB for all of 0045.
-	builderServers: 1_000
+	builderServers: 1_000,
+	// Plan 0045 F: the steps of "Build in GitHub Actions" (lazy) and the deploy hook's state, measured +9.4 KB.
+	ciSteps: 9_500,
+	// Plan 0045 F1, F2: the preview screens (see BUDGET above); 12.2 KB over the allowance without this track.
+	previewScreens: 15_200,
+	// Plan 0045: what a Compose file changes (previews, the approval dialog, the Compose page), measured +3.3 KB.
+	composeChanges: 3_400
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

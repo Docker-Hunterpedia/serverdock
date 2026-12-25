@@ -270,6 +270,7 @@ func TestSettingsRefusals(t *testing.T) {
 		{"a compose path outside", m{"compose_path": "../x.yml"}, "compose_path"},
 		{"too many open", m{"max_open": 21}, "max_open"},
 		{"too little memory", m{"memory_mb": 32}, "memory_mb"},
+		{"a processor limit a deploy refuses", m{"cpus_milli": 75}, "cpus_milli: 50 to 64000, in steps of 50"},
 		{"no such server", m{"server": "nowhere"}, "no server nowhere"},
 		{"forks here", m{"forks": true}, "server of their own"},
 		{"forks and shared cookies", m{"forks": true, "server": "x", "shared_site_ok": true}, "domain of their own"},
@@ -287,6 +288,7 @@ func TestSettingsRefusals(t *testing.T) {
 	g.save(m{"seed": []string{"db"}})
 	// A server with less than one preview needs takes no copy.
 	g.refused("a copy on a small server", m{"seed": []string{"db"}, "memory_mb": 1024}, "no copy is made here")
+	g.save(m{"cpus_milli": 100})
 }
 
 func TestSettingsRefuseProjects(t *testing.T) {
