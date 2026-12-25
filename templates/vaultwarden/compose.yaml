@@ -1,0 +1,16 @@
+# Vaultwarden. MIT (templates/LICENSE). Works with `docker compose up` too, with DOMAIN
+# and SIGNUPS_ALLOWED set.
+services:
+  vaultwarden:
+    image: ghcr.io/dani-garcia/vaultwarden:1.38.0
+    ports:
+      # Only this machine: ServerDock opens no port for it, the domain serves it.
+      - "127.0.0.1:8000:80"
+    environment:
+      DOMAIN: ${DOMAIN}
+      SIGNUPS_ALLOWED: ${SIGNUPS_ALLOWED}
+    volumes:
+      - data:/data
+    restart: unless-stopped
+volumes:
+  data:

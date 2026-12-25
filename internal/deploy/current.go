@@ -65,3 +65,21 @@ func LiveFiles(ctx context.Context, db *store.Store, box *secretbox.Box, service
 	}
 	return files, nil
 }
+
+// EnvOfDeploy is the variables one deploy of a service froze.
+func EnvOfDeploy(ctx context.Context, db *store.Store, box *secretbox.Box, service, deploy int64) (map[string]string, error) {
+	var version int64
+	err := db.R.QueryRowContext(ctx, `SELECT ifnull(json_extract(snapshot_json, '$.env_version_id'), 0) FROM deploys WHERE id = ? AND service_id = ?`, deploy, service).Scan(&version)
+	env := map[string]string{}
+	if err != nil || version == 0 {
+		return env, err
+	}
+	_, doc, err := openEnvVersion(ctx, db.R, box, service, version)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range doc.Vars {
+		env[v.Name] = v.Value
+	}
+	return env, nil
+}

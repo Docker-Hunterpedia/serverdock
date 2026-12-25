@@ -45,3 +45,13 @@ func TestCloneWithoutSecretsLeavesTheAppliedStackBehind(t *testing.T) {
 		t.Fatal(left, err)
 	}
 }
+
+// Plan 0044: what a claim wrote is as at first in the copy, whose account is nobody's.
+func TestCloneStartsATemplatesVariableOver(t *testing.T) {
+	var notes []string
+	got, err := cloneVars(CloneIn{Secrets: CloneCopySecrets}, cloneSource{name: "web", reset: map[string]string{"SIGNUPS_ALLOWED": "true"},
+		vars: []envDocVar{{Name: "SIGNUPS_ALLOWED", Value: "false"}, {Name: "OTHER", Value: "false"}}}, nil, func(f string, a ...any) { notes = append(notes, f) })
+	if err != nil || len(got) != 2 || got[0].Value != "true" || got[1].Value != "false" || len(notes) != 1 {
+		t.Fatalf("%+v %v %v", got, notes, err)
+	}
+}

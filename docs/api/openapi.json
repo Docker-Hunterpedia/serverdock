@@ -6781,6 +6781,54 @@
         ],
         "type": "object"
       },
+      "DatabasesRegisterInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "DatabasesRegisterOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "database_open": {
+            "description": "it accepted a wrong password over the network",
+            "type": "boolean"
+          },
+          "db_name": {
+            "type": "string"
+          },
+          "engine": {
+            "type": "string"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "version": {
+            "description": "the major version of the data",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "engine",
+          "version",
+          "notice"
+        ],
+        "type": "object"
+      },
       "DatabasesUpgradeCheckInput": {
         "additionalProperties": false,
         "properties": {
@@ -42533,6 +42581,1161 @@
         ],
         "type": "object"
       },
+      "TemplatesClaimedInput": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "type": "object"
+      },
+      "TemplatesClaimedOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "description": "claimed, or closing: sign-up closes when the queued deploy has succeeded, and the project stays unclaimed until then",
+            "type": "string"
+          },
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "account",
+          "changed",
+          "notice"
+        ],
+        "type": "object"
+      },
+      "TemplatesGetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "template": {
+            "description": "the template's id, as templates.list gives it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "template"
+        ],
+        "type": "object"
+      },
+      "TemplatesGetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "databases": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "engine": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "engine"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "docs": {
+            "description": "the project's own pages the template was written from",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "first_account": {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "description": "generated, setup or default_password",
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              },
+              "recipe": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "note"
+            ],
+            "type": "object"
+          },
+          "generated": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "homepage": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "images": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "digest": {
+                  "type": "string"
+                },
+                "image": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "image",
+                "digest"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "licence": {
+            "description": "of the program that is installed",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "needs": {
+            "additionalProperties": false,
+            "properties": {
+              "https": {
+                "type": "boolean"
+              },
+              "memory_mb": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "https"
+            ],
+            "type": "object"
+          },
+          "source": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "version": {
+            "description": "of the template",
+            "type": "string"
+          },
+          "volumes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "web": {
+            "additionalProperties": false,
+            "properties": {
+              "port": {
+                "type": "integer"
+              },
+              "service": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "service",
+              "port"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "summary",
+          "homepage",
+          "source",
+          "licence",
+          "docs",
+          "web",
+          "needs",
+          "first_account",
+          "images",
+          "volumes",
+          "generated"
+        ],
+        "type": "object"
+      },
+      "TemplatesInstallInput": {
+        "additionalProperties": false,
+        "properties": {
+          "deploy": {
+            "description": "queue the deploys, with the images that were tested for this template",
+            "type": "boolean"
+          },
+          "domain": {
+            "description": "the app's address; needed when the app needs HTTPS",
+            "type": "string"
+          },
+          "login_password": {
+            "description": "its password, 8 to 256 characters",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "login_user": {
+            "description": "with a domain, for a template whose first account is setup or default: the name of the login in front of the app",
+            "type": "string"
+          },
+          "project": {
+            "description": "the name of a new project: the template's services are made in it",
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "template",
+          "project"
+        ],
+        "type": "object"
+      },
+      "TemplatesInstallOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "description": "generated, or unclaimed: confirm with templates.claimed once the first account is yours",
+            "type": "string"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "services": {
+            "description": "with the job of each queued deploy, or why there is none",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "changes": {
+                  "description": "the actions that were run for it",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "created": {
+                  "type": "boolean"
+                },
+                "job": {
+                  "description": "the queued deploy's job (with deploy: true)",
+                  "type": "integer"
+                },
+                "note": {
+                  "description": "why it was left alone, or not deployed",
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "created",
+                "changes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "project",
+          "services",
+          "account",
+          "notice"
+        ],
+        "type": "object"
+      },
+      "TemplatesListInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "TemplatesListOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "installed": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "description": "unclaimed, claimed, or empty for a generated password",
+                  "type": "string"
+                },
+                "project": {
+                  "type": "string"
+                },
+                "template": {
+                  "type": "string"
+                },
+                "version": {
+                  "description": "of the template, as applied last",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "project",
+                "template",
+                "version",
+                "account"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "templates": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "databases": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "engine": {
+                        "type": "string"
+                      },
+                      "service": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "service",
+                      "engine"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "docs": {
+                  "description": "the project's own pages the template was written from",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "first_account": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "description": "generated, setup or default_password",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "recipe": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "note"
+                  ],
+                  "type": "object"
+                },
+                "generated": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "homepage": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "images": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "digest": {
+                        "type": "string"
+                      },
+                      "image": {
+                        "type": "string"
+                      },
+                      "service": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "service",
+                      "image",
+                      "digest"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "licence": {
+                  "description": "of the program that is installed",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "needs": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "https": {
+                      "type": "boolean"
+                    },
+                    "memory_mb": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "https"
+                  ],
+                  "type": "object"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "version": {
+                  "description": "of the template",
+                  "type": "string"
+                },
+                "volumes": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "web": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "port": {
+                      "type": "integer"
+                    },
+                    "service": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "service",
+                    "port"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "version",
+                "summary",
+                "homepage",
+                "source",
+                "licence",
+                "docs",
+                "web",
+                "needs",
+                "first_account",
+                "images",
+                "volumes",
+                "generated"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "templates",
+          "installed"
+        ],
+        "type": "object"
+      },
+      "TemplatesStatusInput": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "type": "object"
+      },
+      "TemplatesStatusOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "description": "unclaimed, closing (claimed, and the deploy that closes sign-up is not live yet), claimed, or empty for a generated password",
+            "type": "string"
+          },
+          "available": {
+            "description": "the version in this ServerDock",
+            "type": "string"
+          },
+          "closes_signup": {
+            "description": "the claim also closes sign-up, for everyone",
+            "type": "boolean"
+          },
+          "databases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "installed": {
+            "description": "the version of the template that was applied last",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "left out when the template left the catalog: no more updates come",
+            "type": "string"
+          },
+          "note": {
+            "description": "about the first account",
+            "type": "string"
+          },
+          "password_note": {
+            "description": "why the last try did not finish",
+            "type": "string"
+          },
+          "password_step": {
+            "description": "for an app with a published password that ServerDock changes: waiting (not running yet), changing or todo",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "states": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "deploy": {
+                  "description": "the newest deploy: none, queued, running, failed or live",
+                  "type": "string"
+                },
+                "domain": {
+                  "type": "string"
+                },
+                "live": {
+                  "description": "a version of the service is live",
+                  "type": "boolean"
+                },
+                "login": {
+                  "description": "the name of a site login in front of the service",
+                  "type": "string"
+                },
+                "service": {
+                  "description": "\u003cproject\u003e/\u003cservice\u003e",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "deploy",
+                "live"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "template": {
+            "type": "string"
+          },
+          "web": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e of the service a domain serves",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "template",
+          "installed",
+          "account",
+          "states",
+          "missing",
+          "databases"
+        ],
+        "type": "object"
+      },
+      "TemplatesUpdateCheckInput": {
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "description": "one for each conflict the check listed",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "service": {
+                  "description": "the service's name in the file",
+                  "type": "string"
+                },
+                "setting": {
+                  "description": "the setting compose.check named",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "keep or file; empty, only for a mounted folder of the project: it holds only data",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "setting",
+                "use"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "deploy": {
+            "description": "queue the deploys of what changed",
+            "type": "boolean"
+          },
+          "digest": {
+            "description": "what templates.update_check returned; templates.update needs it",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "type": "object"
+      },
+      "TemplatesUpdateCheckOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "description": "unclaimed, closing (claimed, and the deploy that closes sign-up is not live yet), claimed, or empty for a generated password",
+            "type": "string"
+          },
+          "available": {
+            "description": "the version in this ServerDock",
+            "type": "string"
+          },
+          "closes_signup": {
+            "description": "the claim also closes sign-up, for everyone",
+            "type": "boolean"
+          },
+          "databases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "digest": {
+            "description": "of what was seen: give it to compose.deploy",
+            "type": "string"
+          },
+          "env_files": {
+            "description": "the files the stack names; paste their lines as env_files",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "description": "as the file names it",
+                  "type": "string"
+                },
+                "required": {
+                  "description": "a new service needs it; an app that exists keeps its own variables without it",
+                  "type": "boolean"
+                },
+                "services": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "path",
+                "services",
+                "required"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "installed": {
+            "description": "the version of the template that was applied last",
+            "type": "string"
+          },
+          "kept": {
+            "description": "services of the project that the file does not list: compose.deploy leaves them as they are",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "left out when the template left the catalog: no more updates come",
+            "type": "string"
+          },
+          "new_images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "note": {
+            "description": "about the first account",
+            "type": "string"
+          },
+          "notes": {
+            "description": "keys that are accepted and have no effect, or not quite the one they say",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "password_note": {
+            "description": "why the last try did not finish",
+            "type": "string"
+          },
+          "password_step": {
+            "description": "for an app with a published password that ServerDock changes: waiting (not running yet), changing or todo",
+            "type": "string"
+          },
+          "ports": {
+            "description": "published ports that are not opened by themselves",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "container_port": {
+                  "type": "integer"
+                },
+                "free": {
+                  "description": "a port to try instead, when the file's cannot be had; other programs on the server are not checked",
+                  "type": "integer"
+                },
+                "host_ip": {
+                  "description": "the single address the file binds it to",
+                  "type": "string"
+                },
+                "protocol": {
+                  "description": "tcp or udp",
+                  "type": "string"
+                },
+                "published": {
+                  "description": "the port the file asks for on the server",
+                  "type": "integer"
+                },
+                "service": {
+                  "type": "string"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "container_port",
+                "protocol",
+                "why"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "problems": {
+            "description": "every refused key with its reason (empty when ok)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "project": {
+            "type": "string"
+          },
+          "refused": {
+            "type": "string"
+          },
+          "services": {
+            "description": "in deploy order",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "changes": {
+                  "description": "every setting where the app and the file differ, and what becomes of it",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "app": {
+                        "description": "the value the app has now; empty: not set",
+                        "type": "string"
+                      },
+                      "file": {
+                        "description": "the file's value; empty: not set",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "description": "change: the file's value is taken; keep: the app's stays; conflict: choose",
+                        "type": "string"
+                      },
+                      "note": {
+                        "type": "string"
+                      },
+                      "options": {
+                        "description": "keep, file: a conflict needs one of them; a kept setting that has them keeps the app's unless file is chosen (of \"service\": keep leaves it out, file creates it again, empty)",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "secret": {
+                        "description": "the values differ and are not shown",
+                        "type": "boolean"
+                      },
+                      "setting": {
+                        "description": "image, command, env.NAME, volume:/path, ...; \"service\" for a service that was deleted",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "setting",
+                      "kind",
+                      "app",
+                      "file"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "command": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "container_port": {
+                  "type": "integer"
+                },
+                "cpus_milli": {
+                  "type": "integer"
+                },
+                "depends_on": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "entrypoint": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "env": {
+                  "description": "variable names; secret ones end in \" (secret)\"",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "exists": {
+                  "description": "a service of this name already exists and will be updated",
+                  "type": "boolean"
+                },
+                "healthcheck": {
+                  "description": "Docker's own check, which the deploy waits for",
+                  "type": "string"
+                },
+                "image": {
+                  "type": "string"
+                },
+                "init": {
+                  "type": "boolean"
+                },
+                "memory_mb": {
+                  "type": "integer"
+                },
+                "public_port": {
+                  "type": "integer"
+                },
+                "published": {
+                  "description": "the container ports of the published TCP ports, any of which can be the web port",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "replicas": {
+                  "type": "integer"
+                },
+                "service": {
+                  "description": "\u003cproject\u003e/\u003cservice\u003e",
+                  "type": "string"
+                },
+                "shm_mb": {
+                  "type": "integer"
+                },
+                "user": {
+                  "type": "string"
+                },
+                "volumes": {
+                  "description": "name:target[:ro]",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "working_dir": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "image",
+                "exists",
+                "changes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "states": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "deploy": {
+                  "description": "the newest deploy: none, queued, running, failed or live",
+                  "type": "string"
+                },
+                "domain": {
+                  "type": "string"
+                },
+                "live": {
+                  "description": "a version of the service is live",
+                  "type": "boolean"
+                },
+                "login": {
+                  "description": "the name of a site login in front of the service",
+                  "type": "string"
+                },
+                "service": {
+                  "description": "\u003cproject\u003e/\u003cservice\u003e",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "deploy",
+                "live"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "template": {
+            "type": "string"
+          },
+          "web": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e of the service a domain serves",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "template",
+          "installed",
+          "account",
+          "states",
+          "missing",
+          "databases",
+          "ok",
+          "problems",
+          "services",
+          "notes",
+          "ports",
+          "env_files",
+          "new_images"
+        ],
+        "type": "object"
+      },
+      "TemplatesUpdateInput": {
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "description": "one for each conflict the check listed",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "service": {
+                  "description": "the service's name in the file",
+                  "type": "string"
+                },
+                "setting": {
+                  "description": "the setting compose.check named",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "keep or file; empty, only for a mounted folder of the project: it holds only data",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "setting",
+                "use"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "deploy": {
+            "description": "queue the deploys of what changed",
+            "type": "boolean"
+          },
+          "digest": {
+            "description": "what templates.update_check returned; templates.update needs it",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "type": "object"
+      },
+      "TemplatesUpdateOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "services": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "changes": {
+                  "description": "the actions that were run for it",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "created": {
+                  "type": "boolean"
+                },
+                "job": {
+                  "description": "the queued deploy's job (with deploy: true)",
+                  "type": "integer"
+                },
+                "note": {
+                  "description": "why it was left alone, or not deployed",
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "created",
+                "changes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "project",
+          "services",
+          "notice"
+        ],
+        "type": "object"
+      },
       "TokensCreateInput": {
         "additionalProperties": false,
         "properties": {
@@ -59043,6 +60246,185 @@
           }
         ],
         "summary": "Add a PgBouncer connection pooler to a Postgres database, change its settings, or update it (after a new password, an upgrade or a ServerDock release). It signs in to the database with the current password first. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "databases"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/databases.register": {
+      "post": {
+        "operationId": "databases.register",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabasesRegisterInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DatabasesRegisterOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Record a service that already runs Postgres, MySQL or Redis as a database, so that it gets backups, restore tests and upgrades. It needs an official image with a version tag, one named volume at the image's data folder, its password variable and no open port, extra copy or own entrypoint. Nothing of the service changes. Needs fresh two-factor confirmation; API tokens are always denied.",
         "tags": [
           "databases"
         ],
@@ -88794,6 +90176,1271 @@
         ],
         "x-sd-removes-access": false,
         "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/templates.claimed": {
+      "post": {
+        "operationId": "templates.claimed",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplatesClaimedInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TemplatesClaimedOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Confirm that the first account of an installed template is yours. Until then the project gets no open port, and no domain without a site login. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "templates"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/templates.get": {
+      "post": {
+        "operationId": "templates.get",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplatesGetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TemplatesGetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "One template of the catalog.",
+        "tags": [
+          "templates"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/templates.install": {
+      "post": {
+        "operationId": "templates.install",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplatesInstallInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TemplatesInstallOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Make a new project from a template: its services, generated passwords and, with a domain, the address (behind a site login while the app's first account is nobody's). Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "templates"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/templates.list": {
+      "post": {
+        "operationId": "templates.list",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplatesListInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TemplatesListOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List the apps ServerDock can install from its own catalog, with their licences, images and who can sign in first.",
+        "tags": [
+          "templates"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/templates.status": {
+      "post": {
+        "operationId": "templates.status",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplatesStatusInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TemplatesStatusOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Which template a project was installed from, in which version, and which one this ServerDock has.",
+        "tags": [
+          "templates"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/templates.update": {
+      "post": {
+        "operationId": "templates.update",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplatesUpdateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TemplatesUpdateOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Update a project to the template of this ServerDock, with the images that were tested for it. Settings changed by hand stay unless you choose the template's. A database never moves to a new major version this way: use databases.upgrade. Needs the digest of templates.update_check and fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "templates"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/templates.update_check": {
+      "post": {
+        "operationId": "templates.update_check",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplatesUpdateCheckInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TemplatesUpdateCheckOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Compare a project that came from a template with the template of this ServerDock: what an update would change, keep and ask. Nothing is changed.",
+        "tags": [
+          "templates"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false

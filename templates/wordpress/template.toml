@@ -1,0 +1,69 @@
+name     = "WordPress"
+version  = "1"
+summary  = "Websites and blogs"
+homepage = "https://wordpress.org"
+source   = "https://github.com/docker-library/wordpress"
+licence  = "GPL-2.0-or-later"
+docs = [
+  "https://github.com/docker-library/docs/blob/master/wordpress/README.md",
+  "https://github.com/docker-library/docs/blob/master/wordpress/compose.yaml",
+  "https://github.com/docker-library/official-images/blob/master/library/wordpress",
+  "https://github.com/docker-library/official-images/blob/master/library/mysql",
+]
+needs = { memory_mb = 520 }
+web = { service = "wordpress", port = 80 }
+
+[first_account]
+kind = "setup"
+note = "The first visitor sets the site up and makes the administrator's account. The site cannot send e-mail as it is."
+
+[[database]]
+service = "db"
+engine  = "mysql"
+
+[[variable]]
+name     = "DB_PASSWORD"
+generate = 24
+
+[[variable]]
+name     = "DB_ROOT_PASSWORD"
+generate = 24
+
+[[variable]]
+name     = "AUTH_KEY"
+generate = 32
+
+[[variable]]
+name     = "SECURE_AUTH_KEY"
+generate = 32
+
+[[variable]]
+name     = "LOGGED_IN_KEY"
+generate = 32
+
+[[variable]]
+name     = "NONCE_KEY"
+generate = 32
+
+[[variable]]
+name     = "AUTH_SALT"
+generate = 32
+
+[[variable]]
+name     = "SECURE_AUTH_SALT"
+generate = 32
+
+[[variable]]
+name     = "LOGGED_IN_SALT"
+generate = 32
+
+[[variable]]
+name     = "NONCE_SALT"
+generate = 32
+
+[check]
+path   = "/wp-admin/install.php"
+status = 200
+
+[test]
+from = { wordpress = "7.1.1-apache" }

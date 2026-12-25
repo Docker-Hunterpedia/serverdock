@@ -70,6 +70,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
 	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 	"github.com/Docker-Hunterpedia/serverdock/internal/uploads"
+	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
 	"github.com/Docker-Hunterpedia/serverdock/web"
 )
 
@@ -982,7 +983,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Runner:      func() *deploy.Runner { return runner }, Locks: func() *deploy.ServiceLocks { return trackLocks },
 		VolumeAlert: alertEngine.VolumeCopyFinished})
 	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
-	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Images: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
@@ -993,10 +994,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved})
 	// Templates and adoption (plan 0044): their actions.
-	templates.Register(reg, templates.Deps{})
+	templateDeployed := templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS,
+		Password: opsClient.AppPassword})
 	adopt.Register(reg, adopt.Deps{})
 	// One-click databases (plan 0008): services made from pinned templates, through the same actions.
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
+	databases.RegisterRegistration(reg, databases.Deps{DB: st, Registry: reg, Open: func(ctx context.Context, service int64) (bool, error) {
+		return runner.DatabaseOpen(ctx, service)
+	}})
 	// Database backups (plan 0008): the actions, and the runner of the backup jobs. Locks is
 	// the deploy runner's, set below once it exists.
 	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Dirs: dirs, Refresh: authStore, Log: log, OnFinished: alertEngine.BackupFinished,
@@ -1123,7 +1128,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		DeleteSignal: sched.DeleteSignal, CancelWork: sched.CancelServiceWork, LogRoot: logs.Root, KeepLog: logs.Keep, KeepLogNote: logs.KeepWithNote, PruneLogs: logs.Prune,
 		Instance: installID, Policy: cfg.policyOptions(),
 		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box,
-		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: alertEngine.DeployFinished,
+		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: func(service int64, number int, status, stage, code string, final bool) {
+			alertEngine.DeployFinished(service, number, status, stage, code, final)
+			templateDeployed(service, status)
+		},
 		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold, Hooks: tr.Hooks})
 	cronJobs.SetRunner(runner)
 	deploy.RegisterJobActions(reg, runner)

@@ -44,7 +44,9 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
 	"github.com/Docker-Hunterpedia/serverdock/internal/volumes"
+	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -200,6 +202,8 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	housekeeping.RegisterActions(reg, housekeeping.StubDeps())
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box})
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg, Now: now})
+	databases.RegisterRegistration(reg, databases.Deps{DB: st, Registry: reg, Now: now})
+	templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box}, Files: catalogfiles.FS})
 	databases.RegisterPooler(reg, databases.PoolerDeps{DB: st, Box: box, Registry: reg, Now: now})
 	bq, err := jobs.NewScheduler(jobs.Config{Store: jobs.NewStore(st, nil), Run: func(context.Context, jobs.Job) error { return nil }})
 	if err != nil {
@@ -509,6 +513,17 @@ func validInput(name string) string {
 		return `{"project":"p","name":"db","engine":"postgres"}`
 	case "compose.check", "compose.deploy":
 		return `{"project":"p","file":"services:\n  x:\n    image: nginx:1\n"}`
+	// Templates and registering a database (plan 0044, E).
+	case "databases.register":
+		return `{"service":"p/x"}`
+	case "templates.get":
+		return `{"template":"wordpress"}`
+	case "templates.install":
+		return `{"template":"wordpress","project":"p"}`
+	case "templates.claimed", "templates.status", "templates.update_check":
+		return `{"project":"p"}`
+	case "templates.update":
+		return `{"project":"p","digest":"` + strings.Repeat("a", 64) + `"}`
 	case "system.docker_ack":
 		return `{"version":"29.9.3"}`
 	// Builds (plan 0007).
@@ -642,6 +657,8 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 404 // the fixture has no forwarded port
 					case "certificates.inspect":
 						want = 400 // the matrix has no certificate to read: the allowed call is refused as invalid input
+					case "templates.status", "templates.update_check":
+						want = 404 // the fixture has no project from a template
 					case "databases.upgrade_check":
 						want = 409 // the fixture's database has no known version
 					case "builds.upload_info":

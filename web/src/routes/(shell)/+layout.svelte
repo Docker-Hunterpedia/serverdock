@@ -96,6 +96,7 @@
 		{ id: 'g-apps', title: 'Apps', items: [
 			{ href: '/services', label: 'Services', icon: 'services', also: ['/compose'] },
 			{ href: '/databases', label: 'Databases', icon: 'databases' },
+			{ href: '/templates', label: 'Templates', icon: 'pkg' },
 			{ href: '/changes', label: 'Change requests', icon: 'key' }
 		] },
 		{ id: 'g-infra', title: 'Infrastructure', items: [

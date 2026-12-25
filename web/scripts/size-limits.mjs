@@ -47,7 +47,11 @@
 // Raised to 500 KB for plan 0038 (operator tools) and what follows it: one-off commands, change requests, alert channels, git
 // providers, config files, promote and clone, restore tests. ADR 0036 has the reason and the measured size. The maintainer set the
 // ceiling in writing (2026-12-22). It is a ceiling, not room to fill: the per-track allowance below still gates every change.
-export const BUDGET = 500_000;
+//
+// Raised to 519 KB for Phase 2's app shapes and sources (plans 0043 and 0044): web and worker processes, static sites, ports,
+// database access, serverdock.toml, Compose files and app templates. Measured 514.0 KB on the merged build, first load 44.8 KB;
+// the ceiling is that plus 5 KB. The maintainer approved raising the size limits for Phase 2 in writing (2026-12-23).
+export const BUDGET = 519_000;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -217,7 +221,20 @@ export const JS_TRACKS = {
 	// Plan 0043 security findings on the access screens (a close that is not confirmed, ranges that are everyone, the code
 	// while a database is open) and MySQL: measured +715 B (492,764 -> 493,479 B); then the code dialog for pages that had none, and the screens that did not ask
 	// for a code, +370 B (493,574 -> 493,944 B); the accessibility notes on them, +119 B (-> 494,063 B). Rounded up to 1,200 B.
-	accessFindings: 1_200
+	accessFindings: 1_200,
+	// Plan 0044 A (serverdock.toml: its card on the Builds tab, and a mark on every setting that comes from the file): measured
+	// +4.1 KB (493.6 -> 497.7 KB). Lazy route chunks.
+	configFile: 4_200,
+	// Plan 0044 B (Compose files: the comparison with its choices, pasted env files, the folder question): measured +4.1 KB
+	// (497.7 -> 501.8 KB). Lazy route chunks.
+	composeFiles: 4_100,
+	// Plan 0044 C (serverdock up: the Builds tab and the Deploy dialog of an app without Git, one-app tokens): measured +0.6 KB.
+	uploadScreens: 700,
+	// Plan 0042 B7 (volume backups on added servers: the server's lines and refusals): measured +0.3 KB.
+	remoteVolumes: 300,
+	// Plan 0044 E (app templates: the catalog, the install page, the first-account steps, updates): measured +11.1 KB
+	// (502.9 -> 514.0 KB). Lazy route chunks.
+	appTemplates: 11_100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
