@@ -62,6 +62,8 @@ Your app is live at `https://app.example.com`.
 
 With a Cloudflare zone, ServerDock can make the record for you, and get wildcard certificates: [DNS with Cloudflare](dns-cloudflare.md). A server with no public IP can use a [Cloudflare Tunnel](cloudflare-tunnel.md).
 
+For a name only your own network knows, such as `wiki.corp.internal`, no public authority issues a certificate: see [the internal CA](internal-ca.md).
+
 ### Visitor addresses and IPv6
 
 Visitors can reach your sites over IPv6: ServerDock's proxy listens on IPv4 and IPv6, so add an `AAAA` record if your server has an IPv6 address. **The containers themselves are IPv4 only**; IPv6 for container networks is not built yet. Your app gets the visitor's address, IPv6 included, in `X-Forwarded-For`.
