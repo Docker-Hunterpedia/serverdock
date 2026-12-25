@@ -407,13 +407,13 @@ func TestProjectsNarrowingIsAnnouncedAndStored(t *testing.T) {
 	if err := set("nosuch"); err == nil || !strings.Contains(err.Error(), "no project nosuch") {
 		t.Fatalf("unknown project: %v", err)
 	}
-	// All its projects deleted: it gets everything, not nothing; narrowing it again is
-	// then announced like any narrowing of a channel for everything.
+	// All its projects deleted: it stays limited and gets no app's alerts, so naming one
+	// again takes nothing away (plan 0047 F1).
 	exec(`DELETE FROM projects WHERE id = 1`)
 	if ids, names := channel(); ids != nil || names != nil {
 		t.Fatalf("after the delete: %v %v", ids, names)
 	}
-	step("narrowed again", true, "blog")
+	step("a project again", false, "blog")
 
 	// A disabled channel delivers nothing, so narrowing it announces nothing.
 	a.calls = nil
@@ -435,7 +435,7 @@ func TestChannelGets(t *testing.T) {
 	}{
 		{all, nil, true}, {all, []int64{2}, true}, {one, nil, true}, {one, []int64{1}, true}, {one, []int64{2}, false}, {one, []int64{2, 1}, true},
 	} {
-		if c.ch.Gets(c.about) != c.want {
+		if c.ch.Gets(c.about, nil) != c.want {
 			t.Errorf("%v gets %v: want %v", c.ch.Projects, c.about, c.want)
 		}
 	}
@@ -496,5 +496,74 @@ func TestNtfyTopicIsNeverShown(t *testing.T) {
 	chans, err := g.ns.Enabled(context.Background())
 	if err != nil || len(chans) != 1 || chans[0].Secret.Topic != ntfyTopic || !slices.Contains(chans[0].Secret.Values(), ntfyTopic) {
 		t.Fatalf("%v %v", err, chans)
+	}
+}
+
+// Plan 0047 F1: apps beside projects. A list that was set keeps a channel limited, whatever
+// still exists of it and whether it can be read.
+func TestAChannelsApps(t *testing.T) {
+	g, a := deliveryRig(t)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := g.st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'shop', 't')`)
+	exec(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		VALUES (5, 1, 'api', 'i', 'running', 60, 3, 'stop_first', 10, 10, 't', 't'), (6, 1, 'web', 'i', 'running', 60, 3, 'stop_first', 10, 10, 't', 't')`)
+	set := func(more map[string]any) error {
+		in := map[string]any{"name": "tg", "kind": "telegram", "keep_secret": true, "chat_id": "-100123"}
+		for k, v := range more {
+			in[k] = v
+		}
+		a.calls = nil
+		_, err := g.call(t, "notify.set", in)
+		return err
+	}
+	read := func() (Channel, ChannelOut) {
+		t.Helper()
+		chans, err := g.ns.Enabled(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := g.call(t, "notify.list", map[string]any{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := func(n string) bool { return n == "tg" }
+		return chans[slices.IndexFunc(chans, func(c Channel) bool { return i(c.Name) })],
+			out.(ListOut).Channels[slices.IndexFunc(out.(ListOut).Channels, func(c ChannelOut) bool { return i(c.Name) })]
+	}
+	// One app: a weakening, announced.
+	if err := set(map[string]any{"apps": []string{"shop/web", "shop/api", "shop/web"}}); err != nil || len(a.calls) != 1 || !strings.Contains(a.calls[0], "fewer projects or apps") {
+		t.Fatalf("%v %v", err, a.calls)
+	}
+	c, o := read()
+	if !slices.Equal(c.Services, []int64{5, 6}) || c.Everything() || !o.Limited || !slices.Equal(o.Apps, []string{"shop/api", "shop/web"}) {
+		t.Fatalf("%+v %+v", c, o)
+	}
+	if err := set(map[string]any{"apps": []string{"shop/api"}}); err != nil || len(a.calls) != 1 {
+		t.Fatalf("one app fewer: %v %v", err, a.calls)
+	}
+	if err := set(map[string]any{"apps": []string{"shop/nosuch"}}); err == nil || !strings.Contains(err.Error(), "no app shop/nosuch") {
+		t.Fatalf("unknown app: %v", err)
+	}
+	if err := (SetIn{Name: "tg", Apps: []string{"shop"}}).Validate(); err == nil {
+		t.Error("an app without its project was accepted")
+	}
+	// Its apps deleted, and a list that cannot be read: limited, and the list says so.
+	for _, q := range []string{`DELETE FROM services`, `UPDATE notify_channels SET services_json = '"x"' WHERE name = 'tg'`} {
+		exec(q)
+		c, o = read()
+		if c.Everything() || c.Gets([]int64{1}, []int64{5}) || !c.Gets(nil, nil) || !o.Limited || o.Apps != nil || o.Projects != nil {
+			t.Fatalf("after %s: %+v %+v", q, c, o)
+		}
+	}
+	if err := set(nil); err != nil || len(a.calls) != 0 {
+		t.Fatalf("back to everything: %v %v", err, a.calls)
+	}
+	if c, o = read(); !c.Everything() || o.Limited {
+		t.Fatalf("%+v %+v", c, o)
 	}
 }

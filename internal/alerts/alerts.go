@@ -645,44 +645,29 @@ func due(a Alert, now time.Time, sent sql.NullInt64, delivered bool, oldDetail s
 	return false, false
 }
 
-// route keeps the channels an alert goes to: those for every alert, and those for the
-// project of a service it is about. An alert about no project goes to every channel,
-// and so does one whose project cannot be read (a database error): too many messages
-// rather than none. An alert about a service that was just deleted goes to the channels
-// for every alert, never to other projects' channels unless there is no other.
+// route keeps the channels an alert goes to: those for every alert, and those that name an
+// app it is about or that app's project. An alert about no app goes to every channel. One
+// about an app that was just deleted, or whose project cannot be read (a database error),
+// goes to the channels for every alert only: never to a channel that is limited to others.
+// None left: the alert is shown as not sent.
 func (e *Engine) route(ctx context.Context, a Alert, chans []notify.Channel) []notify.Channel {
-	var projects []int64
-	gone := false
+	var projects, services []int64
+	unknown := false
 	for _, service := range append([]int64{a.Service}, a.Also...) {
 		if service < 1 {
 			continue
 		}
 		var p int64
-		err := e.DB.R.QueryRowContext(ctx, `SELECT project_id FROM services WHERE id = ?`, service).Scan(&p)
-		if errors.Is(err, sql.ErrNoRows) {
-			gone = true
+		if err := e.DB.R.QueryRowContext(ctx, `SELECT project_id FROM services WHERE id = ?`, service).Scan(&p); err != nil {
+			unknown = true
 			continue
 		}
-		if err != nil {
-			return chans
-		}
-		projects = append(projects, p)
-	}
-	if gone && len(projects) == 0 { // about deleted services only: the channels for everything, or every channel
-		var all []notify.Channel
-		for _, c := range chans {
-			if len(c.Projects) == 0 {
-				all = append(all, c)
-			}
-		}
-		if len(all) == 0 {
-			return chans
-		}
-		return all
+		projects, services = append(projects, p), append(services, service)
 	}
 	var out []notify.Channel
 	for _, c := range chans {
-		if c.Gets(projects) {
+		// With nothing known of the apps of an alert that has some, it is not one "about no app".
+		if c.Everything() || (!unknown || len(services) > 0) && c.Gets(projects, services) {
 			out = append(out, c)
 		}
 	}

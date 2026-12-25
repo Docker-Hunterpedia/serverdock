@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"regexp"
@@ -35,6 +36,9 @@ const MaxChannels = 10
 
 // maxProjects bounds the projects one channel names.
 const maxProjects = 100
+
+// maxApps bounds the apps one channel names.
+const maxApps = 100
 
 var nameRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}[a-z0-9]$|^[a-z]$`) })
 
@@ -78,40 +82,88 @@ type Channel struct {
 	Enabled bool
 	Public  Public
 	Secret  Secret
-	// Projects are the ids of the projects whose alerts the channel gets; empty: every
-	// alert. A project that was deleted is not in it.
+	// Projects and Services are the ids of the projects and apps whose alerts the channel
+	// gets. One that was deleted is in neither.
 	Projects []int64
+	Services []int64
+	// Limited says that a list is stored, also when nothing on it exists any more.
+	Limited bool
 	// Sealed is false when no secret is stored (it cannot send).
 	Sealed bool
 }
 
-// Gets reports whether the channel receives an alert about the given projects. An alert
-// about no project (the server, a disk, sign-ins) goes to every channel.
-func (c Channel) Gets(projects []int64) bool {
-	return len(c.Projects) == 0 || len(projects) == 0 ||
-		slices.ContainsFunc(projects, func(p int64) bool { return slices.Contains(c.Projects, p) })
+// Everything reports a channel for every alert: neither list was ever set. It goes by what
+// is stored, not by what still exists, so deleting the last project or app of a channel
+// does not turn it into one that hears everything.
+func (c Channel) Everything() bool { return !c.Limited && len(c.Projects) == 0 && len(c.Services) == 0 }
+
+// Gets reports whether the channel receives an alert about the given projects and apps. An
+// alert about neither (the server, a disk, sign-ins) goes to every channel.
+func (c Channel) Gets(projects, services []int64) bool {
+	return c.Everything() || len(projects) == 0 && len(services) == 0 ||
+		slices.ContainsFunc(projects, func(p int64) bool { return slices.Contains(c.Projects, p) }) ||
+		slices.ContainsFunc(services, func(s int64) bool { return slices.Contains(c.Services, s) })
 }
 
-// liveProjects reads a stored projects_json and keeps the projects that still exist. A
-// channel whose projects are all deleted (or whose list cannot be read) gets every
-// alert rather than none. names is in the same order as ids.
-func liveProjects(ctx context.Context, q queryer, stored sql.NullString) (ids []int64, names []string, err error) {
+// stored lists: the name of one project or app by its id.
+const (
+	projectName = `SELECT name FROM projects WHERE id = ?`
+	serviceName = `SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`
+)
+
+// live reads a stored projects_json or services_json and keeps what still exists. A list
+// that cannot be read holds nothing, and the channel stays limited. names is in the same
+// order as ids.
+func live(ctx context.Context, q queryer, name string, stored sql.NullString) (ids []int64, names []string, err error) {
 	var all []int64
 	if !stored.Valid || json.Unmarshal([]byte(stored.String), &all) != nil {
 		return nil, nil, nil
 	}
 	for _, id := range all {
-		var name string
-		err := q.QueryRowContext(ctx, `SELECT name FROM projects WHERE id = ?`, id).Scan(&name)
+		var n string
+		err := q.QueryRowContext(ctx, name, id).Scan(&n)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
 			return nil, nil, err
 		}
-		ids, names = append(ids, id), append(names, name)
+		ids, names = append(ids, id), append(names, n)
 	}
 	return ids, names, nil
+}
+
+// serviceIDs turns <project>/<service> names into their ids, sorted and without duplicates.
+func serviceIDs(ctx context.Context, q queryer, names []string) ([]int64, []string, error) {
+	byID := map[int64]string{}
+	for _, n := range names {
+		project, service, _ := strings.Cut(n, "/")
+		var id int64
+		var name string
+		err := q.QueryRowContext(ctx, `SELECT s.id, p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, service).Scan(&id, &name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, actions.NotFound("no app %s: nothing was saved", n)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		byID[id] = name
+	}
+	ids := slices.Sorted(maps.Keys(byID))
+	var out []string
+	for _, id := range ids {
+		out = append(out, byID[id])
+	}
+	return ids, out, nil
+}
+
+// idList is a stored list; NULL when nothing is chosen.
+func idList(ids []int64) (any, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	b, err := json.Marshal(ids)
+	return string(b), err
 }
 
 // projectIDs turns project names into their ids, sorted and without duplicates.
@@ -144,19 +196,19 @@ func projectIDs(ctx context.Context, q queryer, names []string) ([]int64, []stri
 // Enabled returns the enabled channels with their secrets opened. A channel whose
 // secret cannot be opened is returned with Sealed false (the caller records why).
 func (s *Store) Enabled(ctx context.Context) ([]Channel, error) {
-	rows, err := s.DB.R.QueryContext(ctx, `SELECT id, name, kind, config_json, secret, projects_json FROM notify_channels WHERE enabled = 1 ORDER BY id`)
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT id, name, kind, config_json, secret, projects_json, services_json FROM notify_channels WHERE enabled = 1 ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Channel
-	var scopes []sql.NullString
+	var scopes [][2]sql.NullString
 	for rows.Next() {
 		var c Channel
 		var cfg string
 		var ct []byte
-		var scope sql.NullString
-		if err := rows.Scan(&c.ID, &c.Name, &c.Kind, &cfg, &ct, &scope); err != nil {
+		var scope [2]sql.NullString
+		if err := rows.Scan(&c.ID, &c.Name, &c.Kind, &cfg, &ct, &scope[0], &scope[1]); err != nil {
 			return nil, err
 		}
 		c.Enabled = true
@@ -176,7 +228,11 @@ func (s *Store) Enabled(ctx context.Context) ([]Channel, error) {
 	}
 	_ = rows.Close() // before the next queries: one read connection at a time
 	for i := range out {
-		if out[i].Projects, _, err = liveProjects(ctx, s.DB.R, scopes[i]); err != nil {
+		out[i].Limited = scopes[i][0].Valid || scopes[i][1].Valid
+		if out[i].Projects, _, err = live(ctx, s.DB.R, projectName, scopes[i][0]); err != nil {
+			return nil, err
+		}
+		if out[i].Services, _, err = live(ctx, s.DB.R, serviceName, scopes[i][1]); err != nil {
 			return nil, err
 		}
 	}
@@ -223,7 +279,9 @@ type ChannelOut struct {
 	Enabled       bool     `json:"enabled"`
 	Public        Public   `json:"settings" doc:"the public settings: the host of a webhook, Discord or Slack URL (the URL is secret), the Telegram chat, the SMTP server, sender and recipients, the ntfy or Gotify server"`
 	HasSecret     bool     `json:"has_secret" doc:"whether the secret part is stored (a URL, signing key, token, user key, ntfy topic or password); it is never returned"`
-	Projects      []string `json:"projects,omitempty" doc:"the channel gets the alerts of these projects (and those about no project); absent: every alert"`
+	Projects      []string `json:"projects,omitempty" doc:"the channel gets the alerts of these projects (and those about no project)"`
+	Apps          []string `json:"apps,omitempty" doc:"and the alerts of these apps, each <project>/<service>"`
+	Limited       bool     `json:"limited,omitempty" doc:"projects or apps were chosen: it gets only theirs and the alerts about no project, also when all of them are gone (then projects and apps are absent)"`
 	LastAttemptAt string   `json:"last_attempt_at,omitempty" doc:"when a send (an alert or a test) was last tried, whatever the outcome"`
 	LastSentAt    string   `json:"last_sent_at,omitempty" doc:"when a send last succeeded"`
 	LastError     string   `json:"last_error,omitempty" doc:"why the last send failed (a fixed text); absent when the last send succeeded"`
@@ -241,7 +299,8 @@ type SetIn struct {
 	Kind     string `json:"kind" doc:"webhook, telegram, email, discord, slack, ntfy, gotify or pushover"`
 	Disabled bool   `json:"disabled,omitempty" doc:"keep the channel but send nothing to it"`
 	// Projects narrows the channel. It is the whole list: left out, the channel gets every alert.
-	Projects []string `json:"projects,omitempty" doc:"names of the projects whose alerts go to this channel; empty or left out: every alert. An alert about no project goes to every channel; the daily digest only to channels for every alert"`
+	Projects []string `json:"projects,omitempty" doc:"names of the projects whose alerts go to this channel. With no project and no app: every alert. An alert about no project goes to every channel; the daily digest only to channels for every alert"`
+	Apps     []string `json:"apps,omitempty" doc:"apps, each <project>/<service>, whose alerts go to this channel, beside those of its projects"`
 	// Webhook, Discord, Slack.
 	URL        string `json:"url,omitempty" sd:"secret" doc:"webhook: the https:// URL to POST to; discord and slack: the webhook URL (on discord.com or hooks.slack.com); it is sealed (it holds a token) and never returned"`
 	SigningKey string `json:"signing_key,omitempty" sd:"secret" doc:"webhook: 16 to 256 characters; each request carries X-ServerDock-Signature: sha256=<hex HMAC-SHA256 of \"<X-ServerDock-Timestamp>.<body>\">"`
@@ -315,6 +374,14 @@ func (in SetIn) Validate() error {
 	for _, p := range in.Projects {
 		if !printable(p, 64) {
 			return errors.New("every entry of projects must be a project's name")
+		}
+	}
+	if len(in.Apps) > maxApps {
+		return fmt.Errorf("choose at most %d apps", maxApps)
+	}
+	for _, a := range in.Apps {
+		if project, service, ok := strings.Cut(a, "/"); !ok || !printable(project, 64) || !printable(service, 64) {
+			return errors.New("every entry of apps must be <project>/<service>")
 		}
 	}
 	// Fields of another kind are refused, so nothing is silently dropped.
@@ -401,21 +468,21 @@ func fmtUnix(v sql.NullInt64) string {
 }
 
 func (s *Store) list(ctx context.Context) (ListOut, error) {
-	rows, err := s.DB.R.QueryContext(ctx, `SELECT name, kind, enabled, config_json, secret IS NOT NULL, last_attempt_at, last_sent_at, last_error, updated_at, projects_json FROM notify_channels ORDER BY name`)
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT name, kind, enabled, config_json, secret IS NOT NULL, last_attempt_at, last_sent_at, last_error, updated_at, projects_json, services_json FROM notify_channels ORDER BY name`)
 	if err != nil {
 		return ListOut{}, err
 	}
 	defer rows.Close()
 	out := ListOut{Channels: []ChannelOut{}}
-	var scopes []sql.NullString
+	var scopes [][2]sql.NullString
 	for rows.Next() {
-		var scope sql.NullString
+		var scope [2]sql.NullString
 		var c ChannelOut
 		var cfg string
 		var enabled, has int
 		var tried, sent, upd sql.NullInt64
 		var lastErr sql.NullString
-		if err := rows.Scan(&c.Name, &c.Kind, &enabled, &cfg, &has, &tried, &sent, &lastErr, &upd, &scope); err != nil {
+		if err := rows.Scan(&c.Name, &c.Kind, &enabled, &cfg, &has, &tried, &sent, &lastErr, &upd, &scope[0], &scope[1]); err != nil {
 			return ListOut{}, err
 		}
 		_ = json.Unmarshal([]byte(cfg), &c.Public)
@@ -428,7 +495,11 @@ func (s *Store) list(ctx context.Context) (ListOut, error) {
 	}
 	_ = rows.Close()
 	for i := range out.Channels {
-		if _, out.Channels[i].Projects, err = liveProjects(ctx, s.DB.R, scopes[i]); err != nil {
+		out.Channels[i].Limited = scopes[i][0].Valid || scopes[i][1].Valid
+		if _, out.Channels[i].Projects, err = live(ctx, s.DB.R, projectName, scopes[i][0]); err != nil {
+			return ListOut{}, err
+		}
+		if _, out.Channels[i].Apps, err = live(ctx, s.DB.R, serviceName, scopes[i][1]); err != nil {
 			return ListOut{}, err
 		}
 	}
@@ -512,7 +583,15 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 		}
 		return SetOut{}, s.dbFail("set", err)
 	}
-	next := storedChannel{exists: true, kind: in.Kind, enabled: !in.Disabled, public: pub, projects: projects}
+	apps, _, err := serviceIDs(ctx, s.DB.R, in.Apps)
+	if err != nil {
+		var ue *actions.UserError
+		if errors.As(err, &ue) {
+			return SetOut{}, err
+		}
+		return SetOut{}, s.dbFail("set", err)
+	}
+	next := storedChannel{exists: true, kind: in.Kind, enabled: !in.Disabled, public: pub, projects: projects, services: apps, limited: len(projects)+len(apps) > 0}
 	sec := in.secret()
 	if in.KeepSecret {
 		sec = before.secret // kept: the same secret
@@ -544,7 +623,11 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 		if err != nil {
 			return err
 		}
-		next.projects = ids
+		appIDs, appNames, err := serviceIDs(ctx, tx, in.Apps)
+		if err != nil {
+			return err
+		}
+		next.projects, next.services, next.limited = ids, appIDs, len(ids)+len(appIDs) > 0
 		if v := shield.Classify(delivery(in.Name, cur), delivery(in.Name, next)); v.Weakens && !announced {
 			return errChangedMeanwhile() // a weakening nobody was told about is never applied
 		}
@@ -599,28 +682,28 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 		if err != nil {
 			return err
 		}
-		var scope any // NULL: every alert
-		if len(ids) > 0 {
-			b, err := json.Marshal(ids)
-			if err != nil {
-				return err
-			}
-			scope = string(b)
+		scope, err := idList(ids) // both NULL: every alert
+		if err != nil {
+			return err
+		}
+		appScope, err := idList(appIDs)
+		if err != nil {
+			return err
 		}
 		enabled := 1
 		if in.Disabled {
 			enabled = 0
 		}
 		if exists {
-			_, err = tx.ExecContext(ctx, `UPDATE notify_channels SET enabled = ?, config_json = ?, secret = ?, projects_json = ?, updated_at = ?, last_error = NULL WHERE id = ?`, enabled, string(pj), secret, scope, now, id)
+			_, err = tx.ExecContext(ctx, `UPDATE notify_channels SET enabled = ?, config_json = ?, secret = ?, projects_json = ?, services_json = ?, updated_at = ?, last_error = NULL WHERE id = ?`, enabled, string(pj), secret, scope, appScope, now, id)
 		} else {
-			_, err = tx.ExecContext(ctx, `INSERT INTO notify_channels(name, kind, enabled, config_json, secret, projects_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-				in.Name, in.Kind, enabled, string(pj), secret, scope, now, now)
+			_, err = tx.ExecContext(ctx, `INSERT INTO notify_channels(name, kind, enabled, config_json, secret, projects_json, services_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				in.Name, in.Kind, enabled, string(pj), secret, scope, appScope, now, now)
 		}
 		if err != nil {
 			return err
 		}
-		out = ChannelOut{Name: in.Name, Kind: in.Kind, Enabled: enabled == 1, Public: pub, HasSecret: true, Projects: names, UpdatedAt: time.Unix(now, 0).UTC().Format(time.RFC3339)}
+		out = ChannelOut{Name: in.Name, Kind: in.Kind, Enabled: enabled == 1, Public: pub, HasSecret: true, Projects: names, Apps: appNames, Limited: len(ids)+len(appIDs) > 0, UpdatedAt: time.Unix(now, 0).UTC().Format(time.RFC3339)}
 		return nil
 	})
 	if err != nil {
@@ -773,7 +856,9 @@ type storedChannel struct {
 	public    Public
 	target    string
 	secret    Secret  // opened; empty when none is stored or it cannot be opened
-	projects  []int64 // the live ones; empty: every alert
+	projects  []int64 // the live ones
+	services  []int64 // the live ones
+	limited   bool    // a list is stored
 	updatedAt int64
 }
 
@@ -787,8 +872,8 @@ func (s *Store) readChannel(ctx context.Context, q queryer, name string) (stored
 	var enabled int
 	var cfg string
 	var ct []byte
-	var scope sql.NullString
-	err := q.QueryRowContext(ctx, `SELECT kind, enabled, config_json, secret, updated_at, projects_json FROM notify_channels WHERE name = ?`, name).Scan(&c.kind, &enabled, &cfg, &ct, &c.updatedAt, &scope)
+	var scope, appScope sql.NullString
+	err := q.QueryRowContext(ctx, `SELECT kind, enabled, config_json, secret, updated_at, projects_json, services_json FROM notify_channels WHERE name = ?`, name).Scan(&c.kind, &enabled, &cfg, &ct, &c.updatedAt, &scope, &appScope)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storedChannel{}, nil
 	}
@@ -796,7 +881,11 @@ func (s *Store) readChannel(ctx context.Context, q queryer, name string) (stored
 		return storedChannel{}, err
 	}
 	c.exists, c.enabled = true, enabled == 1
-	if c.projects, _, err = liveProjects(ctx, q, scope); err != nil {
+	c.limited = scope.Valid || appScope.Valid
+	if c.projects, _, err = live(ctx, q, projectName, scope); err != nil {
+		return storedChannel{}, err
+	}
+	if c.services, _, err = live(ctx, q, serviceName, appScope); err != nil {
 		return storedChannel{}, err
 	}
 	_ = json.Unmarshal([]byte(cfg), &c.public)
@@ -824,7 +913,7 @@ func (s *Store) readChannel(ctx context.Context, q queryer, name string) (stored
 func delivery(name string, c storedChannel) shield.Settings {
 	st := shield.DeliveryState{DigestOn: true}
 	if c.exists {
-		st.Channels = []shield.DeliveryChannel{{Name: name, Kind: c.kind, Enabled: c.enabled, Target: c.target, Projects: c.projects}}
+		st.Channels = []shield.DeliveryChannel{{Name: name, Kind: c.kind, Enabled: c.enabled, Target: c.target, Projects: c.projects, Services: c.services, Limited: c.limited}}
 	}
 	return shield.Settings{Delivery: st}
 }
@@ -840,7 +929,7 @@ func announceText(name string, v shield.Verdict) (title, detail string) {
 	case slices.Contains(v.Reasons, shield.ReasonChannelRetargeted):
 		what = "pointed at another destination"
 	case slices.Contains(v.Reasons, shield.ReasonChannelNarrowed):
-		what = "limited to fewer projects"
+		what = "limited to fewer projects or apps"
 	}
 	return "Alert channel '" + name + "' is being " + what,
 		"A signed-in admin is changing where ServerDock alerts go: the channel '" + name + "' is being " + what +

@@ -497,3 +497,35 @@ func TestClassifyChannelProjects(t *testing.T) {
 		}
 	}
 }
+
+// Plan 0047 F1: the only channel narrowed to one app is a weakening, an app taken from its
+// list too; a list that names nothing any more is still a limited one.
+func TestNarrowingAChannelsApps(t *testing.T) {
+	ch := func(c DeliveryChannel) Settings {
+		c.Name, c.Kind, c.Enabled, c.Target = "tg", "telegram", true, "t"
+		return Settings{Delivery: DeliveryState{DigestOn: true, Channels: []DeliveryChannel{c}}}
+	}
+	all := DeliveryChannel{}
+	one := DeliveryChannel{Services: []int64{1}, Limited: true}
+	two := DeliveryChannel{Services: []int64{1, 2}, Limited: true}
+	emptied := DeliveryChannel{Limited: true}
+	for _, c := range []struct {
+		name              string
+		was, next         DeliveryChannel
+		weakens, tightens bool
+	}{
+		{"everything to one app", all, one, true, false},
+		{"one app fewer", two, one, true, false},
+		{"one app more", one, two, false, true},
+		{"one app to everything", one, all, false, true},
+		{"everything to an emptied list", all, emptied, true, false},
+		{"an emptied list to an app", emptied, one, false, true},
+		{"an emptied list to everything", emptied, all, false, true},
+		{"a project swapped for one of its apps", DeliveryChannel{Projects: []int64{1}, Limited: true}, one, true, true},
+	} {
+		v := Classify(ch(c.was), ch(c.next))
+		if v.Weakens != c.weakens || v.Tightens != c.tightens || (c.weakens && !slices.Contains(v.Reasons, ReasonChannelNarrowed)) {
+			t.Errorf("%s: %+v", c.name, v)
+		}
+	}
+}

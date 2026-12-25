@@ -99,7 +99,7 @@ func (e *Engine) sendDigest(ctx context.Context, m notify.Message) (DigestResult
 	}
 	var chans []notify.Channel
 	for _, c := range enabled {
-		if len(c.Projects) == 0 {
+		if c.Everything() {
 			chans = append(chans, c)
 		}
 	}

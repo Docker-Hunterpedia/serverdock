@@ -4,6 +4,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Breaking changes
+- **An alert channel limited to projects that have all been deleted no longer gets every alert.** It now gets what every limited channel gets, the alerts about the server, and Settings › Notifications says so. To have it hear everything again, save it with nothing chosen. A list that cannot be read counts as limited too. An app alert that no channel takes is shown as not sent.
+
 ### Added
 - **Alerts on a phone or in a browser.** Under Settings > Devices, urgent alerts can be sent to a device as notifications, through the browser's push service, encrypted, with one fixed sentence per kind of alert. It needs a panel address with a trusted certificate. [Guide](docs/guides/phone-app.md).
 
