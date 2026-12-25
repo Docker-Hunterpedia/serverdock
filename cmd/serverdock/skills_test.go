@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -110,8 +111,9 @@ func jsonFields(v any) []string {
 	return out
 }
 
-// The plugin holds no token and no address of a server, only the person starts a change, and
-// the two manifests agree.
+// The plugin holds these four files and nothing that runs: no hook, no server, no command in a
+// skill and no pre-approved tool. It holds no token and no address of a server, only the person
+// starts a change, and the two manifests agree.
 func TestSkillsPluginFiles(t *testing.T) {
 	read := func(path string) string {
 		b, err := os.ReadFile("../../" + path)
@@ -120,9 +122,60 @@ func TestSkillsPluginFiles(t *testing.T) {
 		}
 		return string(b)
 	}
+	files := []string{".claude-plugin/marketplace.json", "plugins/serverdock/.claude-plugin/plugin.json",
+		"plugins/serverdock/skills/change/SKILL.md", "plugins/serverdock/skills/investigate/SKILL.md"}
+	var found []string
+	for _, root := range []string{".claude-plugin", "plugins"} {
+		err := fs.WalkDir(os.DirFS("../.."), root, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				found = append(found, path)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(found, files) {
+		t.Errorf("the plugin holds %q", found)
+	}
+	for _, skill := range files[2:] {
+		text := read(skill)
+		// Both forms run a command when the skill loads.
+		if m := regexp.MustCompile("!`|(?m)^\\s*(?:```|~~~)!").FindString(text); m != "" {
+			t.Errorf("%s holds a command: %q", skill, m)
+		}
+		parts := strings.SplitN(text, "---\n", 3)
+		if len(parts) != 3 {
+			t.Fatalf("%s has no header", skill)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(parts[1]), "\n") {
+			if key, _, _ := strings.Cut(line, ":"); !slices.Contains([]string{"name", "description", "disable-model-invocation"}, key) {
+				t.Errorf("%s: header line %q", skill, line)
+			}
+		}
+	}
+	keys := func(v any, allowed ...string) {
+		object, _ := v.(map[string]any)
+		for key := range object {
+			if !slices.Contains(allowed, key) {
+				t.Errorf("manifest key %q", key)
+			}
+		}
+	}
+	var marketKeys, pluginKeys map[string]any
+	if json.Unmarshal([]byte(read(files[0])), &marketKeys) != nil || json.Unmarshal([]byte(read(files[1])), &pluginKeys) != nil {
+		t.Fatal("a manifest is no JSON object")
+	}
+	keys(marketKeys, "name", "description", "owner", "plugins")
+	keys(marketKeys["owner"], "name")
+	for _, entry := range marketKeys["plugins"].([]any) {
+		keys(entry, "name", "source", "description")
+	}
+	keys(pluginKeys, "name", "description", "author")
+	keys(pluginKeys["author"], "name")
 	bad := regexp.MustCompile(`sd_|://|\b(?:\d{1,3}\.){3}\d{1,3}\b|(?i)authorization|bearer`)
-	for _, path := range []string{".claude-plugin/marketplace.json", "plugins/serverdock/.claude-plugin/plugin.json",
-		"plugins/serverdock/skills/investigate/SKILL.md", "plugins/serverdock/skills/change/SKILL.md"} {
+	for _, path := range files {
 		if m := bad.FindString(read(path)); m != "" {
 			t.Errorf("%s holds %q", path, m)
 		}

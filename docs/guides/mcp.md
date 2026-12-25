@@ -16,15 +16,17 @@ ServerDock has an [MCP](https://modelcontextprotocol.io) endpoint, so an AI clie
 
 ## Skills for Claude Code
 
-The repository holds a plugin with two skills; the install commands work from the next release on. The plugin has no server address and no token: connect the server as above first.
+The repository holds a plugin with two skills; the install commands work from the next release on. Put the tag of the release you run in place of `vX.Y.Z`: without it you get whatever the repository holds that day. The skills are read from the repository, so the release signature does not cover them. The plugin has no server address and no token: connect the server as above first.
 
 ```sh
-claude plugin marketplace add Docker-Hunterpedia/serverdock
+claude plugin marketplace add Docker-Hunterpedia/serverdock#vX.Y.Z
 claude plugin install serverdock@serverdock
 ```
 
 - `/serverdock:investigate` finds out what runs and what fails. Claude may use it by itself. It reads logs only if the token may.
 - `/serverdock:change` asks for a change and reports what became of it. Only you start it, and nothing runs before you approve it in the panel.
+
+With a token that may ask, Claude can also ask without this skill; the approval in the panel is what protects you.
 
 ## What it offers
 

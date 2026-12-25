@@ -33,3 +33,7 @@
 /site/src/data/wireframes.json @Docker-Hunterpedia
 /site/scripts/wireframes.mjs @Docker-Hunterpedia
 /site/scripts/webp.mjs @Docker-Hunterpedia
+
+# The Claude Code plugin (plan 0047): instructions that run on users' computers.
+/plugins/ @Docker-Hunterpedia
+/.claude-plugin/ @Docker-Hunterpedia
