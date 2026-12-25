@@ -53,7 +53,8 @@
 // the ceiling is that plus 5 KB. The maintainer approved raising the size limits for Phase 2 in writing (2026-12-23).
 //
 // Raised to 524 KB for plan 0047 A, the terminal's page (measured 523.0 KB), as ADR 0042 sets it with each merged block.
-export const BUDGET = 524_000;
+// 525 KB with plan 0047 E2: the service worker (a plain file, counted since then), 1.3 KB.
+export const BUDGET = 525_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
 // JS_CEILING. The terminal chunk (xterm.js and its fit add-on, loaded only on "Open terminal") counts apart, with a hard limit
@@ -247,7 +248,9 @@ export const JS_TRACKS = {
 	// Plan 0047 A, the terminal's page: the page itself, the protocol and query handlers, its tab and the line in the update
 	// dialog, measured +8.0 KB (515.0 -> 523.0 KB) against the plan's estimate of 4 KB, rounded up to 8,100 B. A lazily
 	// loaded route; xterm.js is not in it. Needs the footprint review.
-	terminalPage: 8_100
+	terminalPage: 8_100,
+	// Plan 0047 E2: web/static/sw.js, the push messages' service worker.
+	pushWorker: 1_300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

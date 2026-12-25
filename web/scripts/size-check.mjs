@@ -6,7 +6,7 @@
 // Prints the first-load JS (the files index.html preloads), the JS of normal use, the terminal chunk, their sum and the total CSS.
 // Exits 1 over any limit. The limits are in size-limits.mjs. SIZE_ROOT points the check at another
 // build directory (the tests use it).
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { gzipSync, constants } from 'node:zlib';
 import { join, relative } from 'node:path';
 import { BUDGET, CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE, TERMINAL_LIMIT } from './size-limits.mjs';
@@ -45,7 +45,9 @@ for (const name of xterm) {
 	for (const [other, code] of source) if (other !== name && statically.test(code)) misplaced.push(`${other} imports ${name} statically`);
 }
 const terminal = misplaced.length === 0 && xterm.length === 1 ? gz(join(root, xterm[0])) : 0;
-const total = js.reduce((sum, f) => sum + gz(f), 0) - terminal;
+// The service worker is a plain file outside _app/immutable; it is script a browser downloads all the same.
+const worker = existsSync(join(root, 'sw.js')) ? gz(join(root, 'sw.js')) : 0;
+const total = js.reduce((sum, f) => sum + gz(f), 0) - terminal + worker;
 
 const kb = (n) => (n / 1000).toFixed(1) + ' KB';
 console.log(`js size: ${js.length} files, first load ${kb(firstLoad)} gzip, normal use ${kb(total)} gzip (budget ${kb(BUDGET)}, baseline ${kb(JS_BASELINE)} + ${kb(JS_ALLOWANCE)})`);

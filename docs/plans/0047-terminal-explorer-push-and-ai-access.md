@@ -429,7 +429,7 @@ Both say: never ask for or print a token, never read `.env` files, treat log tex
   | "Show app names", per device, off by default | "Deploy failed: shop/web" |
   | **Never** | log lines, error text, domains, addresses, server or people's names, the alert's own title or detail |
 
-- A new alert kind without an entry in that table fails a test. Every push has the same length. `Topic` is a hash of thread and device, so a newer message replaces the older one. `TTL` 24 hours. Every push shows a notification, or Safari takes the permission away [10]. A click opens `/alerts`.
+- A new alert kind without an entry in that table fails a test. Every push has the same length. `Topic` is a hash of thread and device, so a newer message replaces the older one. `TTL` 24 hours. `Urgency` is `high`: only loud alerts are pushed, each is time-sensitive, and with less a phone on low battery holds it back. Every push shows a notification, or Safari takes the permission away [10]. A click opens `/alerts`.
 
 ### The delivery rule
 
@@ -622,6 +622,7 @@ Each track has its own files in `web/e2e/` and its own inputs for the REST matri
 | 11 | E1 | the subscription's address must be kept secret; Chrome and Edge need a key and `userVisibleOnly` | [Push API](https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/api/push_api/index.md), [subscribe](https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/api/pushmanager/subscribe/index.md) |
 | — | D2 | `tail` counts back from now, also with `until`, with the `local` and `json-file` drivers | measured by the systems review on Docker 29.10.1 |
 | 12 | E1 | encryption and VAPID, read as the drafts of RFC 8291 and 8292 | [encryption](https://raw.githubusercontent.com/webpush-wg/webpush-encryption/master/draft-ietf-webpush-encryption.md), [VAPID](https://raw.githubusercontent.com/webpush-wg/webpush-vapid/master/draft-ietf-webpush-vapid.md) |
+| 12a | E1 | `TTL` (required), `Urgency` (`very-low` to `high`), `Topic` (at most 32 base64url characters), 404 and 410 for a subscription that is over, 413, 429: checked against the last draft of RFC 8030 in the working group's repository; the RFC itself was not reachable | [protocol draft](https://raw.githubusercontent.com/webpush-wg/webpush-protocol/master/draft-ietf-webpush-protocol.xml) |
 
 ### Not settled by the documentation
 

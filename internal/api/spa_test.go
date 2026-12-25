@@ -255,3 +255,38 @@ func TestBuiltSPAIsServedAndMeetsTheCSP(t *testing.T) {
 		t.Errorf("the fallback: %d", r.Code)
 	}
 }
+
+// The installable app (plan 0047, 47-E): the manifest's type, the worker and its policy, the offline page, and the two
+// directives without which a browser loads neither manifest nor worker.
+func TestSPAServesTheAppFiles(t *testing.T) {
+	h := spaHandler(fstest.MapFS{
+		"index.html":           {Data: []byte("<!doctype html>")},
+		"sw.js":                {Data: []byte("'use strict';")},
+		"manifest.webmanifest": {Data: []byte("{}")},
+		"offline.html":         {Data: []byte("<!doctype html>")},
+		"offline.css":          {Data: []byte("a{}")},
+	})
+	get := func(path string) http.Header {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 {
+			t.Fatal(path, w.Code)
+		}
+		return w.Header()
+	}
+	for _, directive := range []string{"manifest-src 'self'", "worker-src 'self'", "default-src 'none'"} {
+		if !strings.Contains(get("/").Get("Content-Security-Policy"), directive) {
+			t.Error("the page's policy lacks", directive)
+		}
+	}
+	sw := get("/sw.js")
+	if sw.Get("Cache-Control") != "no-cache" || sw.Get("Content-Security-Policy") != "default-src 'self'" || !strings.Contains(sw.Get("Content-Type"), "javascript") {
+		t.Error("sw.js:", sw)
+	}
+	if got := get("/manifest.webmanifest").Get("Content-Type"); got != "application/manifest+json" {
+		t.Error("manifest:", got)
+	}
+	if get("/offline.html").Get("Content-Security-Policy") == "" {
+		t.Error("the offline page has no policy")
+	}
+}
