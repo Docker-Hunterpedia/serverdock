@@ -356,7 +356,9 @@ type serverAddrs struct {
 	reg     *actions.Registry
 	routes  *deploy.Routes
 	booter  *deploy.Booter
-	rec     *deploy.Reconciler
+	// terminals is the list of the open terminals, for the test of what ends them.
+	terminals *terminal.Registry
+	rec       *deploy.Reconciler
 	// sched, jobStore and db are the job scheduler (the real one, wired to the
 	// registry), its store and the database, for the tests of that wiring.
 	sched    *jobs.Scheduler
@@ -1008,7 +1010,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	routes.SessionsEnded = func(keep string) {
 		terminals.EndFor(terminal.Of{All: true, ExceptSession: keep}, terminal.SignedOut)
 	}
-	tr.wire(trackDeps{DB: st, Box: box, Ops: opsClient, Jobs: sched, Reg: reg, Instance: installID, Log: log, S3Dial: s3Dial, Dirs: dirs, Refresh: authStore,
+	tr.wire(trackDeps{Stopping: ctx, DB: st, Box: box, Ops: opsClient, Jobs: sched, Reg: reg, Instance: installID, Log: log, S3Dial: s3Dial, Dirs: dirs, Refresh: authStore,
 		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) },
 		Runner:      func() *deploy.Runner { return runner }, Locks: func() *deploy.ServiceLocks { return trackLocks },
 		VolumeAlert: alertEngine.VolumeCopyFinished,
@@ -1363,7 +1365,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		addrs.Listen, addrs.HTTPS = cfg.Listen, cfg.HTTPSListen
 	}
 	addrs.hub, addrs.servers, addrs.reg, addrs.routes, addrs.booter, addrs.rec = h, serverReg, reg, routes, booter, rec
-	addrs.sched, addrs.jobStore, addrs.db = sched, jobStore, st
+	addrs.sched, addrs.jobStore, addrs.db, addrs.terminals = sched, jobStore, st, terminals
 	// The scheduler runs from here; its gate is closed until the boot succeeds.
 	// It stops BEFORE the local agent (below): a deploy that is cancelled by the
 	// shutdown removes its candidate through that agent.

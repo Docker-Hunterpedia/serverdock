@@ -28,6 +28,8 @@ import (
 
 // trackDeps is what the tracks are wired with.
 type trackDeps struct {
+	// Stopping ends when the server stops.
+	Stopping context.Context
 	DB       *store.Store
 	Box      *secretbox.Box
 	Ops      *agentops.Client

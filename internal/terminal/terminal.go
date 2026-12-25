@@ -59,8 +59,10 @@ type entry struct {
 	end  func(Reason)
 }
 
-// Add registers an open terminal; end is called at most once by EndFor and must not block.
-// remove is called when the terminal is over, however it ended.
+// Add registers an open terminal; end is called by every EndFor that selects it, the first
+// reason counting, and must not block. remove is called when the terminal is over, however
+// it ended: until then it is ending, and still here (ending a shell takes seconds, and an
+// "end" in that time must not take it for a terminal that nobody serves).
 func (r *Registry) Add(i Info, end func(Reason)) (remove func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -75,17 +77,16 @@ func (r *Registry) Add(i Info, end func(Reason)) (remove func()) {
 	}
 }
 
-// EndFor ends the selected terminals and says how many there were. A nil Registry has none.
+// EndFor ends the selected terminals and says how many there are. A nil Registry has none.
 func (r *Registry) EndFor(o Of, why Reason) int {
 	if r == nil {
 		return 0
 	}
 	var ends []func(Reason)
 	r.mu.Lock()
-	for id, e := range r.open {
+	for _, e := range r.open {
 		if o.matches(e.info) {
 			ends = append(ends, e.end)
-			delete(r.open, id)
 		}
 	}
 	r.mu.Unlock()

@@ -14,7 +14,8 @@ import (
 // TerminalAttach serves GET /api/v1/terminals/{id}/attach (plan 0047), the WebSocket of a
 // terminal that terminal.open made. The route's middleware has required a session and the
 // panel's own Origin; the id works once, within 30 seconds, for the session that made it.
-func TerminalAttach(t *terminal.Terminals) http.HandlerFunc {
+// stopping ends when ServerDock stops, and every open terminal with it.
+func TerminalAttach(stopping context.Context, t *terminal.Terminals) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p := PrincipalFrom(r.Context())
 		pending, err := t.Claim(r.Context(), r.PathValue("id"), p.Session)
@@ -36,7 +37,7 @@ func TerminalAttach(t *terminal.Terminals) http.HandlerFunc {
 		c.SetReadLimit(1 + agentops.TTYMaxPayload)
 		// The request's context is not the socket's: the terminal ends by its own rules, and
 		// has to end the shell after the browser is gone.
-		pending.Run(context.WithoutCancel(r.Context()), terminalSocket{c})
+		pending.Run(stopping, terminalSocket{c})
 	}
 }
 
