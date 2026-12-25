@@ -37,6 +37,7 @@ func (m *moveRig) switched(t *testing.T) (newID int64) {
 }
 
 func (m *moveRig) back(who actions.Actor, in string) (GoBackOut, error) {
+	in = m.planned("moves.back_plan", in)
 	res, err := m.reg.Invoke(context.Background(), who, "moves.go_back", []byte(in), actions.Options{Confirm: "p-2/web"})
 	if err != nil {
 		return GoBackOut{}, err

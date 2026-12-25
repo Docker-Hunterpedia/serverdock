@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"slices"
@@ -67,8 +68,38 @@ func (m *moveRig) plan(t *testing.T) MovePlanOut {
 }
 
 // move is moves.move as an admin with a fresh code and the typed name.
+// planned adds to in the plan value that reading the plan now would give.
+func (m *moveRig) planned(plan, in string) string {
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(in), &fields); err != nil {
+		m.t.Fatal(err)
+	}
+	ask := map[string]any{"service": fields["service"]}
+	if plan == "moves.plan" {
+		ask = fields
+	}
+	raw, err := json.Marshal(ask)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	res, err := m.reg.Invoke(context.Background(), adminActor(), plan, raw, actions.Options{})
+	if err != nil {
+		return in // the action refuses it with its own words
+	}
+	switch out := res.Out.(type) {
+	case MovePlanOut:
+		fields["plan"] = out.Plan
+	case GoBackPlanOut:
+		fields["plan"] = out.Plan
+	}
+	if raw, err = json.Marshal(fields); err != nil {
+		m.t.Fatal(err)
+	}
+	return string(raw)
+}
+
 func (m *moveRig) move() (any, error) {
-	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"})
+	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2"}`)), actions.Options{Confirm: "p/web"})
 	return res.Out, err
 }
 
