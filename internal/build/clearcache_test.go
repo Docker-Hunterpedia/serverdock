@@ -128,3 +128,15 @@ func TestClearCacheNeverRemovesAVolumeWithoutTheBuilderLabel(t *testing.T) {
 		t.Fatalf("%v, volume calls %d", err, f.volCalls)
 	}
 }
+
+// Systems L3: a build that waits while caches are removed can be cancelled.
+func TestBuildWaitingForTheBuilderCanBeCancelled(t *testing.T) {
+	b := &Builder{}
+	b.mu.Lock()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, _, err := b.acquireCache(ctx, Settings{}, "v", nil, false); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	b.mu.Unlock()
+}
