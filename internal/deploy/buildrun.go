@@ -232,10 +232,15 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 			Path: cmp.Or(g.configPath.String, path.Join(g.contextDir, appconfig.FileName)),
 			Use: func(data []byte, found bool, q *build.Request) error {
 				if !found {
-					return nil
+					return e.ownPort(ctx, b.service)
 				}
 				return e.useConfig(ctx, &b, data, q)
 			},
+		}
+	}
+	if req.Config == nil {
+		if err := e.ownPort(ctx, b.service); err != nil {
+			return fail(build.CodeConfig, err.Error())
 		}
 	}
 	log = build.NewLogBuffer(req.Secrets())
@@ -553,6 +558,23 @@ func stillAdmin(ctx context.Context, tx *sql.Tx, a actions.Actor) error {
 	return nil
 }
 
+// ownPort is portNeeded for a build that no serverdock.toml speaks for.
+func (e *BuildEngine) ownPort(ctx context.Context, service int64) error {
+	failed := errors.New("the app's settings could not be read; try again")
+	r, err := e.svc.loadID(ctx, service)
+	if err != nil {
+		return failed
+	}
+	f, err := loadFrozen(ctx, e.DB.R, service)
+	if err != nil {
+		return failed
+	}
+	if err := portNeeded(ctx, e.DB.R, service, e.svc.snapshotOf(r, "", f)); err != nil {
+		return shownConfig(err, failed)
+	}
+	return nil
+}
+
 // useConfig checks the file against the service before anything is built, so that a wrong
 // one ends the build and leaves what runs alone, keeps it, and takes what it says about the
 // build. Its error is shown: it holds no value of the file.
@@ -598,6 +620,9 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 	}
 	if err := snap.Validate(); err != nil {
 		return fmt.Errorf("%s: %v", appconfig.FileName, err)
+	}
+	if err := portNeeded(ctx, e.DB.R, b.service, snap); err != nil {
+		return shownConfig(err, failed)
 	}
 	// The web port rules of an exposed app, asked here so that a clash ends the build before
 	// it builds. The enqueue asks again (checkFileRow).

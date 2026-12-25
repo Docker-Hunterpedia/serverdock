@@ -822,3 +822,88 @@ func TestAPortOnlyInTheFileCanBeExposed(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// While a domain or a public port sends visitors to an app, no version without a port is
+// queued: a build ends before it builds, and a rollback or promotion is refused.
+func TestAnExposedAppKeepsAPort(t *testing.T) {
+	g := newGitRig(t)
+	g.createGit("prod", nil)
+	mustExec(t, g.st, `UPDATE services SET container_port = NULL, health_kind = 'running'`)
+	expose := func(name string) {
+		mustExec(t, g.st, `INSERT INTO domains(name, kind, service_id, cert_source, created_at) SELECT ?1 || '.example.com', 'app', id, 'acme', 'x' FROM services WHERE name = ?1`, name)
+	}
+	refused := func(what string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "this version names no port") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	// #1 names no port (a worker so far); it can be promoted only to an app with no exposure.
+	if err := g.build("[env]\nA = \"1\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	goLive(t, g.svcRig, "web", 1)
+	expose("prod")
+	_, err := callAs[PromoteOut](g.svcRig, adminTok, "services.promote", m{"from": "p/web", "to": "p/prod", "ack_other_image": true})
+	refused("promote", err)
+	// #2 names one and is exposed.
+	if err := g.build("[app]\nport = 3000\n"); err != nil {
+		t.Fatal(err)
+	}
+	goLive(t, g.svcRig, "web", 2)
+	expose("web")
+	built := len(g.fb.reqs)
+	refused("a file without the port", g.build("[env]\nA = \"2\"\n"))
+	refused("no file", g.build(""))
+	_, err = callAs[DeployOut](g.svcRig, adminTok, "services.rollback", m{"service": "p/web", "to": 1})
+	refused("rollback", err)
+
+	// The file switched off: the service's own settings count, and they name no port.
+	must[ConfigFileOut](g.svcRig, "services.set_config_file", m{"service": "p/web", "enabled": false})
+	_, err = callAs[DeployOut](g.svcRig, adminTok, "services.redeploy", m{"service": "p/web"})
+	refused("redeploy", err)
+	refused("a build with the file switched off", g.build(""))
+	if n := len(g.fb.reqs) - built; n != 0 {
+		t.Errorf("%d builds were built before their refusal", n)
+	}
+
+	// With a port of its own, and without exposure, nothing changes.
+	mustExec(t, g.st, `UPDATE services SET container_port = 8080 WHERE name = 'web'`)
+	if err := g.build(""); err != nil {
+		t.Errorf("a saved port: %v", err)
+	}
+	mustExec(t, g.st, `DELETE FROM domains`)
+	mustExec(t, g.st, `UPDATE services SET container_port = NULL`)
+	mustExec(t, g.st, `UPDATE jobs SET state = 'succeeded' WHERE state = 'queued'`)
+	if err := g.build(""); err != nil {
+		t.Errorf("a worker: %v", err)
+	}
+	mustExec(t, g.st, `UPDATE services SET public_port = 8081 WHERE name = 'web'`)
+	var id int64
+	if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := portNeeded(context.Background(), g.st.R, id, Snapshot{Static: &StaticSpec{Dir: "dist"}}); err != nil {
+		t.Errorf("a static site: %v", err)
+	}
+	refused("a public port", portNeeded(context.Background(), g.st.R, id, Snapshot{}))
+}
+
+// A domain added while a portless deploy waits: the run refuses it and the old version serves.
+func TestADomainAddedBeforeThePortlessDeployRuns(t *testing.T) {
+	g := newRRig(t)
+	svc := g.service("late")
+	g.start(true)
+	d, job := g.deploy(svc, func(s *Snapshot) { s.ContainerPort, s.Health = 0, SnapHealth{Kind: "running", TimeoutS: 5, Passes: 1} })
+	mustExec(t, g.st, `UPDATE services SET container_port = NULL, health_kind = 'running' WHERE id = ?`, svc)
+	mustExec(t, g.st, `INSERT INTO domains(name, kind, service_id, cert_source, created_at) VALUES ('late.example.com', 'app', ?, 'acme', 'x')`, svc)
+	g.sched.OpenGate()
+	g.wait(job)
+	var status, code, reason string
+	if err := g.st.R.QueryRow(`SELECT status, reason_code, reason FROM deploys WHERE id = ?`, d).Scan(&status, &code, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if status != StatusFailed || code != CodePolicy || !strings.Contains(reason, "this version names no port") {
+		t.Fatalf("%s %s %q", status, code, reason)
+	}
+}

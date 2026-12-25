@@ -407,6 +407,24 @@ func checkFileRow(ctx context.Context, tx *sql.Tx, service int64, snap Snapshot)
 	return nil
 }
 
+const noPortMessage = "this app has a domain or a public port, but this version names no port: put `port` in serverdock.toml, or set one in the app's Settings"
+
+// portNeeded refuses a version that names no port while a domain or a public port sends
+// visitors to the app: the routes would have nowhere to send them.
+func portNeeded(ctx context.Context, q rowReader, service int64, snap Snapshot) error {
+	if snap.ContainerPort != 0 || snap.Static != nil {
+		return nil
+	}
+	var exposed bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM services WHERE id = ?1 AND public_port IS NOT NULL) OR EXISTS(SELECT 1 FROM domains WHERE service_id = ?1)`, service).Scan(&exposed); err != nil {
+		return err
+	}
+	if exposed {
+		return actions.Conflict("%s", noPortMessage)
+	}
+	return nil
+}
+
 // pruneConfigFiles removes the rows of a service that no kept build or deploy names.
 func pruneConfigFiles(ctx context.Context, tx *sql.Tx, service int64) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM service_config_files WHERE service_id = ?1
