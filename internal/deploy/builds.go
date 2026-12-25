@@ -85,6 +85,8 @@ type BuildEngine struct {
 	svc  *svcDeps
 	live sync.Map // build id -> *build.LogBuffer, while it runs
 
+	sendSilence time.Duration // tests; 0: the default
+
 	lateMu sync.Mutex
 	late   map[string]time.Time // server name: no image goes there before this
 
@@ -626,7 +628,7 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 		return BuildStartOut{}, err
 	}
 	nb := jobs.NewBuild{ServiceID: r.id, Ref: g.branch, Commit: in.Commit, Trigger: trigger, Actor: jobs.ActorOf(c.Actor),
-		TimeoutS: set.TimeoutS + int(build.LoadMargin/time.Second) + 120, SkipSeenCommit: trigger != jobs.TriggerUser}
+		TimeoutS: buildJobTimeout(set, r.server.Valid), SkipSeenCommit: trigger != jobs.TriggerUser}
 	if trigger == jobs.TriggerGitHub && g.kind == "github" && in.Commit != "" {
 		nb.StatusRepo, nb.StatusInstallation = g.githubRepo.String, g.installation.Int64
 	}
@@ -948,4 +950,15 @@ func (e *BuildEngine) clearCache(ctx context.Context) (ClearCacheOut, error) {
 		}
 	}
 	return out, nil
+}
+
+// buildJobTimeout bounds a build's job: the build, the load and a margin; an image that goes
+// on to another server has the transfer's own longest time too, so that a good transfer is
+// not cut by the job's limit. A stuck one ends by its limits for silence.
+func buildJobTimeout(set build.Settings, elsewhere bool) int {
+	s := set.TimeoutS + int(build.LoadMargin/time.Second) + 120
+	if elsewhere {
+		s += int(build.LoadMaxTime / time.Second)
+	}
+	return s
 }

@@ -92,7 +92,8 @@ func UnpackRoom(free, total int64) (int64, error) {
 	if free <= margin {
 		return 0, fmt.Errorf("%w: %.1f GB is free there, and a load keeps %.1f GB", ErrLoadDiskFull, float64(free)/(1<<30), float64(margin)/(1<<30))
 	}
-	return free - margin, nil
+	// What a server says of its own disk is believed only up to what one image may need.
+	return min(free-margin, unwatchedUnpacked), nil
 }
 
 // ErrNoRoomKnown is UnpackRoom for a server that did not say what is free on its disk.

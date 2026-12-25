@@ -159,7 +159,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 			if status != "failed" {
 				state = "error"
 			}
-			e.report(b, state, statusText(msg))
+			e.report(b, state, publicStatus(code, msg))
 		}
 		if code == build.CodeCancelled {
 			return RunBuildOut{Build: b.number, Status: status}, ctx.Err()
@@ -363,6 +363,19 @@ func (e *BuildEngine) sweepUploads() {
 	if err := s.Sweep(ctx); err != nil {
 		e.Log.Warn("the old uploads could not be swept", "err", err.Error())
 	}
+}
+
+// publicStatus is the text of a failed build's commit status, which anyone may read on a
+// public repository. What a delivery or a builder says names servers and their disks, so only
+// a fixed text of it leaves the panel.
+func publicStatus(code, msg string) string {
+	switch code {
+	case build.CodeLoad:
+		return "The image could not be delivered"
+	case build.CodeBuilder:
+		return "The builder could not run the build"
+	}
+	return statusText(msg)
 }
 
 func statusText(msg string) string {

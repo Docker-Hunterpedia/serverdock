@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -140,5 +141,84 @@ func TestBuildCutOff(t *testing.T) {
 	<-sunk
 	if err == nil || sinkErr == nil {
 		t.Fatalf("build %v, sink %v", err, sinkErr)
+	}
+}
+
+// rawBuilder is a builder that sends these frames for every build_run, a read and a build.
+func rawBuilder(t *testing.T, frames func(a build.RemoteArgs, fw *agentops.FrameWriter)) *agentops.Client {
+	t.Helper()
+	c, _ := buildClient(t, map[string]agent.Handler{agent.OpBuildRun: func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+		var a build.RemoteArgs
+		_ = json.Unmarshal(raw, &a)
+		w, release, err := out.Data(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		fw := agentops.NewFrameWriter(w)
+		frames(a, fw)
+		return struct{}{}, fw.Close()
+	}})
+	return c
+}
+
+// A build secret that cannot be blanked means no output is kept, on a builder as here: not
+// what an honest builder prints and not what another one sends anyway.
+func TestUnblankableSecretOnABuilder(t *testing.T) {
+	for name, honest := range map[string]bool{"honest": true, "hostile": false} {
+		t.Run(name, func(t *testing.T) {
+			c := rawBuilder(t, func(a build.RemoteArgs, fw *agentops.FrameWriter) {
+				if a.Read != "" {
+					_, _ = fw.Write([]byte("fversion = 1\n"))
+					return
+				}
+				text := "#9 0.1 the pin is s3cr3t!\n#9 0.2 SECONDLINEOFKEY\n"
+				if honest {
+					b := build.NewLogBuffer(a.Secrets())
+					var values []string
+					for _, s := range a.BuildSecrets {
+						values = append(values, s.Value)
+					}
+					b.AddSecrets(values)
+					b.Tap = func(l string) { _, _ = fw.Write([]byte("l" + l)) }
+					_, _ = io.WriteString(b, text)
+				} else {
+					for l := range strings.Lines(text) {
+						_, _ = fw.Write([]byte("l" + strings.TrimSuffix(l, "\n")))
+					}
+				}
+				_, _ = fw.Write([]byte("ax"))
+			})
+			req := buildRequest(func(_ context.Context, r io.Reader) (string, error) { _, err := io.Copy(io.Discard, r); return "", err })
+			req.Config = &build.ConfigStep{Path: "serverdock.toml", Use: func(_ []byte, _ bool, q *build.Request) error {
+				q.BuildSecrets = []build.BuildSecret{{Name: "PIN", Value: "s3cr3t!"}, {Name: "KEY", Value: "first\nSECONDLINEOFKEY"}}
+				return nil
+			}}
+			log := build.NewLogBuffer(nil)
+			if _, err := c.RunBuild(context.Background(), req, log, nil); err != nil {
+				t.Fatal(err)
+			}
+			text, _ := log.Text()
+			if strings.Contains(text, "s3cr3t") || strings.Contains(text, "SECONDLINE") || !strings.Contains(text, "is not kept") {
+				t.Fatalf("%q", text)
+			}
+		})
+	}
+}
+
+// Each stage counts once: a builder cannot make the panel write without end.
+func TestStagesCountOnce(t *testing.T) {
+	c := rawBuilder(t, func(_ build.RemoteArgs, fw *agentops.FrameWriter) {
+		for range 2000 {
+			_, _ = fw.Write([]byte("sbuild"))
+		}
+		_, _ = fw.Write([]byte("sload"))
+		_, _ = fw.Write([]byte("ax"))
+	})
+	var stages []string
+	_, err := c.RunBuild(context.Background(), buildRequest(func(_ context.Context, r io.Reader) (string, error) { _, err := io.Copy(io.Discard, r); return "", err }),
+		build.NewLogBuffer(nil), func(s string) { stages = append(stages, s) })
+	if err != nil || !slices.Equal(stages, []string{"build", "load"}) {
+		t.Fatalf("%v %v", stages, err)
 	}
 }

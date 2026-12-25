@@ -24,11 +24,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -547,5 +549,94 @@ func TestBuiltAppOnAnotherServerNeedsItsAgentToTakeImages(t *testing.T) {
 	}
 	if err := d.builtImageGate(context.Background(), "p", ""); err != nil || len(asked) != 2 {
 		t.Fatalf("this server is asked nothing: %v %d", err, len(asked))
+	}
+}
+
+// The target's lease is not held for a builder that only shows signs of life: the sending
+// ends when the target answers, and after a silence (plan 0045, security S1).
+func TestSendingEndsWithAQuietBuilder(t *testing.T) {
+	quiet := func(t *testing.T) *agentops.Client {
+		s, _ := pipeAgent(t, map[string]agent.Handler{agent.OpBuildRun: func(ctx context.Context, _ json.RawMessage, out *agent.Out) (any, error) {
+			w, release, err := out.Data(ctx)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+			fw := agentops.NewFrameWriter(w)
+			_, _ = fw.Write([]byte("ax"))
+			for {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(50 * time.Millisecond):
+					_ = fw.Alive()
+				}
+			}
+		}})
+		return agentops.NewClient(s)
+	}
+	refusing := func(ops map[string]agent.Handler) {
+		ops[agent.OpImageIn] = func(context.Context, json.RawMessage, *agent.Out) (any, error) {
+			return nil, &agent.OpError{Code: agent.CodeStalled, Msg: "the target gave up"}
+		}
+	}
+	for name, c := range map[string]struct {
+		set     []func(map[string]agent.Handler)
+		silence time.Duration
+		want    string
+	}{
+		"the target answers":  {set: []func(map[string]agent.Handler){refusing}, silence: time.Hour, want: "the target gave up"},
+		"the builder is mute": {silence: 300 * time.Millisecond, want: "stood still"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lt := newSendTarget(t, t.TempDir(), c.set...)
+			log := build.NewLogBuffer(nil)
+			e := &BuildEngine{Servers: lt, sendSilence: c.silence}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			_, err := quiet(t).RunBuild(ctx, sendRequest(e.sendSink(RemoteServer("box"), sendRef, log)), log, nil)
+			if err == nil || !strings.Contains(err.Error(), c.want) || ctx.Err() != nil || lt.leased != 0 {
+				t.Fatalf("%v (leases %d, %v)", err, lt.leased, ctx.Err())
+			}
+		})
+	}
+}
+
+// Only fixed texts of a delivery or a builder reach a commit status.
+func TestCommitStatusNamesNoServer(t *testing.T) {
+	for _, code := range []string{build.CodeLoad, build.CodeBuilder} {
+		if got := publicStatus(code, "box: only 3.2 GB are free there"); strings.Contains(got, "box") || strings.Contains(got, "GB") {
+			t.Errorf("%s: %q", code, got)
+		}
+	}
+	if got := publicStatus(build.CodeBuild, "the Dockerfile failed"); got != "the Dockerfile failed" {
+		t.Errorf("%q", got)
+	}
+}
+
+// A folder that was sent is built here and may be for an app on another server, whose agent
+// has to take built images. Its job, and every one whose image goes elsewhere, has the
+// transfer's time on top.
+func TestUploadForAnotherServerAndItsJobLimit(t *testing.T) {
+	b := newBuildRig(t)
+	b.createGit("web", nil)
+	onServer(t, b, "box")
+	gate := errors.New("the agent on box is too old")
+	b.e.svc.Gate = gateFunc(func() error { return gate })
+	if _, err := b.e.uploadTarget(context.Background(), actions.Call{}, "p/web"); err == nil || !strings.Contains(err.Error(), "too old") {
+		t.Fatalf("%v", err)
+	}
+	gate = nil
+	if _, err := b.e.uploadTarget(context.Background(), actions.Call{}, "p/web"); err != nil {
+		t.Fatal(err)
+	}
+	set := build.Defaults()
+	here, there := buildJobTimeout(set, false), buildJobTimeout(set, true)
+	if there-here != int(build.LoadMaxTime/time.Second) {
+		t.Fatalf("%d %d", here, there)
+	}
+	set.TimeoutS = 7200
+	if buildJobTimeout(set, true) > jobs.MaxBuildTimeoutS {
+		t.Fatal("over the queue's bound")
 	}
 }

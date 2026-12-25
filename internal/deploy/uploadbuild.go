@@ -9,7 +9,6 @@ import (
 	"errors"
 	"path"
 	"strings"
-	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/appconfig"
@@ -129,7 +128,8 @@ func UploadsInUse(db *store.Store) func(context.Context) (map[string]bool, error
 	}
 }
 
-// uploadTarget is the service an upload may go to: on this server, not a database, and
+// uploadTarget is the service an upload may go to: not a database, on a server that takes
+// built images, and
 // with a bind mount only for a person with a fresh code (bindGate).
 func (e *BuildEngine) uploadTarget(ctx context.Context, c actions.Call, ref string) (svcRow, error) {
 	d := e.svc
@@ -137,8 +137,11 @@ func (e *BuildEngine) uploadTarget(ctx context.Context, c actions.Call, ref stri
 	if err != nil {
 		return r, err
 	}
+	// An upload is built on this server, wherever the app runs; the image is sent there.
 	if r.server.Valid {
-		return r, actions.Conflict("uploads and builds work on this server only, and this service runs on another one")
+		if err := d.builtImageGate(ctx, "", r.server.String); err != nil {
+			return r, err
+		}
 	}
 	var db bool
 	if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM databases WHERE service_id = ?1) OR EXISTS (SELECT 1 FROM db_poolers WHERE service_id = ?1)`, r.id).Scan(&db); err != nil {
@@ -207,7 +210,7 @@ func (e *BuildEngine) startUpload(ctx context.Context, c actions.Call, store *up
 		return BuildStartOut{}, uploadError(err)
 	}
 	q, err := e.Jobs.EnqueueBuild(ctx, jobs.NewBuild{ServiceID: r.id, Ref: "upload", Trigger: jobs.TriggerUser, Actor: jobs.ActorOf(c.Actor),
-		TimeoutS: set.TimeoutS + int(build.LoadMargin/time.Second) + 120,
+		TimeoutS: buildJobTimeout(set, r.server.Valid),
 		Upload:   &jobs.BuildUpload{ID: in.Upload, SHA256: in.SHA256, Bytes: size}})
 	pausePoint("upload_claim:before")
 	done(err == nil)

@@ -1,9 +1,12 @@
 package build
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 )
 
 // What is free less the margin of the disk's size; without the size the largest margin, and
@@ -18,6 +21,7 @@ func TestUnpackRoom(t *testing.T) {
 		{free: 10 * gb, total: 40 * gb, want: 8 * gb},
 		{free: 10 * gb, total: 500 * gb, want: 5 * gb},
 		{free: 10 * gb, total: 0, want: 5 * gb},
+		{free: 1 << 60, total: 1 << 60, want: 40 * gb},
 		{free: -1, total: 20 * gb, err: ErrNoRoomKnown},
 		{free: gb, total: 20 * gb, err: ErrLoadDiskFull},
 		{free: 5 * gb, total: 0, err: ErrLoadDiskFull},
@@ -72,5 +76,24 @@ func TestRemotePreview(t *testing.T) {
 	a.Token, a.Username = "ghs_secretsecretsecret", "x-access-token"
 	if _, err := a.Request(); err == nil {
 		t.Error("a fork's preview was given a credential")
+	}
+}
+
+// `builder off` in another process, between the settings read and the container made: what
+// was made goes again.
+func TestBuilderTurnedOffWhileItStarts(t *testing.T) {
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3")}
+	b := newTestBuilder(f, netpolicy.Policy{})
+	b.cfg.Settings = func(context.Context) (Settings, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.creates > 0 {
+			return Settings{}, &Failure{Code: CodeBuilder, Msg: "this server is not a builder any more"}
+		}
+		return Defaults(), nil
+	}
+	_, err := b.Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+	if err == nil || !strings.Contains(err.Error(), "not a builder") || f.exists || f.volExists || f.starts != 0 {
+		t.Fatalf("%v: container %v, cache %v, starts %d", err, f.exists, f.volExists, f.starts)
 	}
 }

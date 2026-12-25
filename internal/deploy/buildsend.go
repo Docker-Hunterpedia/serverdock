@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -47,6 +48,13 @@ func (e *BuildEngine) stillLoading(srv Server) error {
 	return nil
 }
 
+func (e *BuildEngine) silence() time.Duration {
+	if e.sendSilence > 0 {
+		return e.sendSilence
+	}
+	return sendSilence
+}
+
 // checkTarget refuses, before anything is built, a build whose image could not be sent.
 func (e *BuildEngine) checkTarget(ctx context.Context, srv Server) error {
 	if e.Servers == nil {
@@ -73,18 +81,40 @@ func (e *BuildEngine) checkTarget(ctx context.Context, srv Server) error {
 	return nil
 }
 
-// sourceReader keeps what the build's side said, to tell it from what the target said, and
-// counts the bytes.
+// sendSilence is how long an archive that has begun may stand still.
+const sendSilence = time.Minute
+
+var errSendSilent = errors.New("the image archive stood still for too long, so the sending was given up")
+
+// sourceReader keeps what the build's side said, to tell it from what the target said,
+// counts the bytes, and gives the archive up: after limit without a byte, or when asked. A
+// builder that only shows signs of life must not hold the target's lease.
 type sourceReader struct {
-	r   io.Reader
-	n   int64
-	err error
+	r      io.Reader
+	n      int64
+	err    error
+	limit  time.Duration
+	silent atomic.Bool // given up for its silence
+	left   atomic.Bool // given up at all: what reading says afterwards is ours
+	timer  *time.Timer
+}
+
+// close ends the archive, which wakes a read that waits.
+func (s *sourceReader) close() {
+	s.left.Store(true)
+	if c, ok := s.r.(io.Closer); ok {
+		_ = c.Close()
+	}
 }
 
 func (s *sourceReader) Read(p []byte) (int, error) {
+	if s.timer != nil {
+		s.timer.Reset(s.limit)
+		defer s.timer.Stop()
+	}
 	n, err := s.r.Read(p)
 	s.n += int64(n)
-	if err != nil && !errors.Is(err, io.EOF) {
+	if err != nil && !errors.Is(err, io.EOF) && !s.left.Load() {
 		s.err = err
 	}
 	return n, err
@@ -122,17 +152,38 @@ func (e *BuildEngine) sendSink(srv Server, tag string, log *build.LogBuffer) bui
 		if err != nil {
 			return failed(err)
 		}
+		// From here on the target's lease is held for the sending: silence ends it.
+		src.limit = e.silence()
+		src.timer = time.AfterFunc(src.limit, func() {
+			src.silent.Store(true)
+			src.close()
+		})
+		src.timer.Stop()
+		defer src.timer.Stop()
 		log.Line("== the image travels through this server to " + srv.Name)
 		var ids []string
 		whole := false
 		began := e.now()
 		id, err := lease.Ops.ImageIn(ctx, tag, func(w io.Writer) error {
+			done := make(chan struct{})
+			defer close(done)
+			if a, ok := w.(interface{ Answered() <-chan struct{} }); ok {
+				go func() {
+					select {
+					case <-a.Answered(): // a refusal: nothing more is wanted
+						src.close()
+					case <-done:
+					}
+				}()
+			}
 			var err error
 			ids, err = build.Relay(ctx, w, in, tag, info.Arch, room)
 			whole = err == nil
 			return err
 		})
 		switch {
+		case src.silent.Load():
+			return failed(errSendSilent)
 		case src.err != nil:
 			return "", src.err
 		case err != nil:

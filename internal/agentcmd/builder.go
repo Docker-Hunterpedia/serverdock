@@ -43,6 +43,21 @@ func newBuilder(docker *dockerapi.Client, instance, data string, log *slog.Logge
 		}})
 }
 
+// sweepBuilder is the builder's clean-up when the agent starts.
+func sweepBuilder(ctx context.Context, data string, b interface {
+	Sweep(context.Context)
+	Remove(context.Context) error
+}, log *slog.Logger) {
+	// What cannot be read counts as on: nothing is removed that may be wanted.
+	if _, on, err := agentops.ReadBuilder(data); on || err != nil {
+		b.Sweep(ctx)
+		return
+	}
+	if err := b.Remove(ctx); err != nil {
+		log.Warn("what a builder left could not be removed", "err", agent.CleanText(err.Error(), 200))
+	}
+}
+
 // builderPolicy is rule 10 on the builder, where the fetch happens: this server's addresses
 // and every network on it. What cannot be read refuses the build.
 func builderPolicy(docker *dockerapi.Client) func(context.Context) (netpolicy.Policy, bool, error) {
@@ -128,7 +143,7 @@ func (a Agent) builderMain(args []string, stdout, stderr io.Writer, euid int) in
 		if err := agentops.WriteBuilder(*data, l); err != nil {
 			return fail(1, "%v", err)
 		}
-		_, _ = fmt.Fprintf(stdout, "This server is a builder: %d MB of memory, %d thousandths of a processor, %d MB of cache.\nA folder you send is built on the panel's server, not here. How long a build may take is the panel's setting.\nA builder runs builds in a container without seccomp, and root here can read what a build is sent.\nThe panel sees it at the agent's next connection: systemctl restart %s\n",
+		_, _ = fmt.Fprintf(stdout, "This server is a builder: %d MB of memory, %d thousandths of a processor, %d MB of cache.\nA folder you send is built on the panel's server, not here. How long a build may take is the panel's setting.\nA builder runs builds in a container without seccomp. Root here can read what a build is sent: the source, its Git credential (a stored one may cover more than one repository) and ALL variables of the apps built here.\nIts caches keep source code until `builder off`, also after this server was removed from the panel.\nThe panel sees it at the agent's next connection: systemctl restart %s\n",
 			l.MemoryMB, l.CPUsMilli, l.CacheMB, UnitName)
 		return 0
 	}

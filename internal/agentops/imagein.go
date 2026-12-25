@@ -230,8 +230,18 @@ func (h *handlers) builtImagesRemove(ctx context.Context, raw json.RawMessage, _
 	return res, nil
 }
 
+// imageWriter is what ImageIn gives its producer: a writer that also says when the server
+// has answered already.
+type imageWriter struct {
+	*bufio.Writer
+	answered <-chan struct{} // nil when the caller cannot tell
+}
+
+func (w imageWriter) Answered() <-chan struct{} { return w.answered }
+
 // ImageIn sends the archive produce writes to the server, under ref, and returns the id its
-// Docker reports. An error of produce ends the send without the data's end mark, so nothing
+// Docker reports. The writer has an Answered() channel, closed when the server has answered
+// before the end, so that a producer that waits on its source can give up. An error of produce ends the send without the data's end mark, so nothing
 // is loaded.
 func (c *Client) ImageIn(ctx context.Context, ref string, produce func(w io.Writer) error) (string, error) {
 	a := ImageInArgs{Ref: ref}
@@ -243,13 +253,23 @@ func (c *Client) ImageIn(ctx context.Context, ref string, produce func(w io.Writ
 		return "", errors.New("agentops: this caller cannot send images")
 	}
 	var perr error
+	early := false
 	sw := &streamWriter{}
 	raw, err := ic.CallInput(ctx, agent.OpImageIn, a, func(w io.Writer) error {
 		sw.w = w
 		fw := NewFrameWriter(sw)
 		bw := bufio.NewWriterSize(fw, MaxFrame)
-		if perr = produce(bw); perr == nil {
+		out := imageWriter{Writer: bw}
+		if a, ok := w.(interface{ Answered() <-chan struct{} }); ok {
+			out.answered = a.Answered()
+		}
+		if perr = produce(out); perr == nil {
 			perr = bw.Flush()
+		}
+		select {
+		case <-out.answered:
+			early = true
+		default:
 		}
 		if perr != nil {
 			_ = fw.Abort()
@@ -259,7 +279,7 @@ func (c *Client) ImageIn(ctx context.Context, ref string, produce func(w io.Writ
 	})
 	var oe *agent.OpError
 	// A write that the agent's refusal ended is not the data's own failure.
-	refused := sw.err != nil && errors.Is(perr, sw.err) && errors.As(err, &oe)
+	refused := (early || sw.err != nil && errors.Is(perr, sw.err)) && errors.As(err, &oe)
 	if perr != nil && !refused {
 		return "", perr
 	}

@@ -139,6 +139,8 @@ func (h *handlers) buildRun(ctx context.Context, raw json.RawMessage, out *agent
 
 	log := build.NewLogBuffer(req.Secrets())
 	log.Tap = func(line string) { _ = frames.send(frameLog, []byte(line)) }
+	// A build secret that cannot be blanked: no output is kept, here or on the panel.
+	log.AddSecrets(buildSecretValues(req))
 	var res buildRunResult
 	if a.Read != "" {
 		var data []byte
@@ -189,6 +191,7 @@ func (c *Client) RunBuild(ctx context.Context, req build.Request, log *build.Log
 	if err != nil {
 		return build.Result{}, &build.Failure{Code: build.CodeBuild, Msg: err.Error()}
 	}
+	log.AddSecrets(buildSecretValues(req))
 	if step := req.Config; step != nil {
 		onStage(build.StageConfig)
 		a.Read = step.Path
@@ -211,7 +214,7 @@ func (c *Client) RunBuild(ctx context.Context, req build.Request, log *build.Log
 				return build.Result{}, &build.Failure{Code: build.CodeConfig, Msg: agent.CleanText(err.Error(), 480)}
 			}
 		}
-		log.AddSecrets(req.Secrets())
+		log.AddSecrets(buildSecretValues(req))
 		if a, err = build.Remote(req); err != nil {
 			return build.Result{}, &build.Failure{Code: build.CodeConfig, Msg: err.Error()}
 		}
@@ -246,7 +249,18 @@ var failureCodes = []string{build.CodePrecheck, build.CodeBuilder, build.CodeBui
 
 var buildStages = []string{build.StagePrecheck, build.StageBuilder, build.StageConfig, build.StageBuild, build.StageLoad}
 
-var errNoImage = errors.New("the builder sent no image")
+var (
+	errNoImage   = errors.New("the builder sent no image")
+	errSinkEnded = errors.New("the place for the image stopped taking it")
+)
+
+func buildSecretValues(req build.Request) []string {
+	var out []string
+	for _, s := range req.BuildSecrets {
+		out = append(out, s.Value)
+	}
+	return out
+}
 
 // buildStream runs one build_run. The first byte of an archive starts sink, which reads the
 // archive to its end only after the builder said that the build succeeded. Either side that
@@ -277,6 +291,8 @@ func (c *Client) buildStream(ctx context.Context, a build.RemoteArgs, log *build
 		}
 		fr := NewFrameReader(br)
 		var failed *build.Failure
+		// A stage counts once: each one is a write on the panel.
+		var stages []string
 		for {
 			p, err := fr.Frame()
 			switch {
@@ -306,9 +322,13 @@ func (c *Client) buildStream(ctx context.Context, a build.RemoteArgs, log *build
 			kind, p := p[0], p[1:]
 			switch {
 			case kind == frameLog:
-				log.Line(string(p))
+				// Write, not Line: output that is not kept is dropped here too.
+				_, _ = log.Write(append(slices.Clone(p), '\n'))
 			case kind == frameStage && slices.Contains(buildStages, string(p)):
-				onStage(string(p))
+				if !slices.Contains(stages, string(p)) {
+					stages = append(stages, string(p))
+					onStage(string(p))
+				}
 			case kind == frameFile && a.Read != "" && len(file)+len(p) <= maxReadFile:
 				file = append(file, p...)
 			case kind == frameFailure:
@@ -332,7 +352,7 @@ func (c *Client) buildStream(ctx context.Context, a build.RemoteArgs, log *build
 					}()
 				}
 				if _, err := pw.Write(p); err != nil {
-					return err
+					return errSinkEnded // only the sink closes its end: it says why
 				}
 			default:
 				return bad(agent.OpBuildRun, "frame")
@@ -353,7 +373,7 @@ func (c *Client) buildStream(ctx context.Context, a build.RemoteArgs, log *build
 		return file, found, "", err
 	}
 	d := <-delivered
-	if err == nil {
+	if err == nil || errors.Is(err, errSinkEnded) && d.err != nil {
 		err, id = d.err, d.id
 	}
 	return file, found, id, err

@@ -249,9 +249,9 @@ func (a Agent) Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		cc.Ops = ops
 		beforeDial(ctx, ops, edge, log)
 		// What a build left that an earlier process of the agent was running goes (plan 0045,
-		// crash point 12). Only on a builder.
-		if _, on, _ := agentops.ReadBuilder(cfg.Data); on && deps.Builder != nil {
-			go deps.Builder.Sweep(ctx)
+		// crash point 12); on a server that is no builder (any more), the caches go too.
+		if deps.Builder != nil {
+			go sweepBuilder(ctx, cfg.Data, deps.Builder, log)
 		}
 		cc.Reload = func() (*tls.Certificate, string, error) {
 			cert, name, err := agent.LoadIdentity(cfg.Data, os.Geteuid(), time.Now())

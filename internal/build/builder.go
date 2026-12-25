@@ -460,6 +460,16 @@ func (b *Builder) ensureLocked(ctx context.Context, set Settings, volume string,
 		}
 		return "", &Failure{Code: CodeBuilder, Msg: "the BuildKit container could not be created: " + agent.CleanText(err.Error(), 200)}
 	}
+	// `builder off` runs in a process of its own and may have run meanwhile: what was just
+	// made goes again.
+	if _, err := b.settings(ctx); err != nil {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sweepBound)
+		defer cancel()
+		if rerr := errors.Join(d.BuilderRemove(rctx, id), d.VolumeRemove(rctx, volume)); rerr != nil {
+			b.cfg.Log.Warn("the builder that is off now could not be removed", "err", agent.CleanText(rerr.Error(), 200))
+		}
+		return "", err
+	}
 	log.Line("== starting the BuildKit container")
 	if err := d.ContainerStart(ctx, id); err != nil {
 		return "", &Failure{Code: CodeBuilder, Msg: "the BuildKit container could not be started: " + agent.CleanText(err.Error(), 200)}

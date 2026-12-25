@@ -38,6 +38,8 @@ Save a second token under Settings › Builds, then choose it as the **Status to
 
 An app built from Git, or from a folder you send, can run on a connected server. It is built on the panel's server; the image is checked and passed on to the other server, and is not kept on the panel. The two servers need the same processor, and the other server needs room for the unpacked image. A connected server can also be made a builder on its own console (`serverdock-agent builder on`); a folder you send is always built on the panel's server, and the build time limit is the panel's.
 
+What a builder server can read: the source, the Git credential it is given (a stored one may cover more than one repository) and **all** variables of the apps built there, because the app's `serverdock.toml` says which of them the build gets. Its caches keep source code until `builder off`, also after the server was removed from the panel.
+
 ## The processor
 
 An image is built for the processor of the server that runs it. A `FROM` line with `--platform` that names another processor makes the build fail. Remove the `--platform`.

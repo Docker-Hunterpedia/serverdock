@@ -160,7 +160,7 @@ func (s *Session) call(ctx context.Context, op string, args any, onLine func(age
 
 // sendInput sends an input op's data while it listens for the result, which ends the sending.
 func (s *Session) sendInput(ctx context.Context, st *stream, br *bufio.Reader, spec agent.OpSpec, write InputFunc) (json.RawMessage, error) {
-	w := &inputWriter{st: st, ctx: ctx}
+	w := &inputWriter{st: st, ctx: ctx, ended: make(chan struct{})}
 	var raw json.RawMessage
 	var rerr error
 	done := make(chan struct{})
@@ -168,6 +168,7 @@ func (s *Session) sendInput(ctx context.Context, st *stream, br *bufio.Reader, s
 		defer close(done)
 		raw, rerr = s.readResult(ctx, st, br, spec, nil)
 		w.answered.Store(true)
+		close(w.ended)
 		_ = st.SetWriteDeadline(time.Unix(1, 0)) // wakes a write that hangs
 	}()
 	werr := write(w)
@@ -192,7 +193,12 @@ type inputWriter struct {
 	st       *stream
 	ctx      context.Context
 	answered atomic.Bool
+	ended    chan struct{} // closed once the agent has answered
 }
+
+// Answered is closed once the agent has answered: a sender that waits on a slow source can
+// stop waiting (plan 0045).
+func (w *inputWriter) Answered() <-chan struct{} { return w.ended }
 
 func (w *inputWriter) Write(p []byte) (int, error) {
 	_ = w.st.SetWriteDeadline(time.Now().Add(agent.DataWriteTimeout))

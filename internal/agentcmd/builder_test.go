@@ -2,6 +2,8 @@ package agentcmd
 
 import (
 	"bytes"
+	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,5 +45,28 @@ func TestBuilderOn(t *testing.T) {
 	}
 	if d := defaultLimits(); d.Settings().Validate() != nil {
 		t.Fatalf("the defaults are not valid: %+v", d)
+	}
+}
+
+type sweeps struct{ swept, removed int }
+
+func (s *sweeps) Sweep(context.Context)        { s.swept++ }
+func (s *sweeps) Remove(context.Context) error { s.removed++; return nil }
+
+// At its start the agent sweeps a builder, and removes what one that is off left behind.
+func TestSweepAtStart(t *testing.T) {
+	data := t.TempDir()
+	log := slog.New(slog.DiscardHandler)
+	s := &sweeps{}
+	sweepBuilder(context.Background(), data, s, log)
+	if *s != (sweeps{removed: 1}) {
+		t.Fatalf("off: %+v", *s)
+	}
+	if err := agentops.WriteBuilder(data, agentops.BuilderLimits{MemoryMB: 512, CPUsMilli: 500, CacheMB: 1024}); err != nil {
+		t.Fatal(err)
+	}
+	sweepBuilder(context.Background(), data, s, log)
+	if *s != (sweeps{swept: 1, removed: 1}) {
+		t.Fatalf("on: %+v", *s)
 	}
 }
