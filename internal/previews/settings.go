@@ -96,7 +96,7 @@ type SettingsIn struct {
 	Forks            bool     `json:"forks,omitempty" doc:"previews of pull requests from forks and bots, each approved by an admin"`
 	MaxOpen          int      `json:"max_open,omitempty" doc:"1 to 20 (default 3)"`
 	MaxAgeDays       int      `json:"max_age_days,omitempty" doc:"1 to 90 days after the last push (default 7)"`
-	MemoryMB         int      `json:"memory_mb,omitempty" doc:"the most a container may use, 64 to 65536 (default 512)"`
+	MemoryMB         int      `json:"memory_mb,omitempty" doc:"the most a container may use, 64 to 65536 (default 512); a database gets at least what its engine needs (MySQL and MongoDB 1024)"`
 	CPUsMilli        int      `json:"cpus_milli,omitempty" doc:"the most a container may use, 50 to 64000 (default 500)"`
 	Variables        []VarIn  `json:"variables,omitempty" doc:"the complete list: what is not listed is not set"`
 	Seed             []string `json:"seed,omitempty" doc:"database services that start with the newest backup that was read back"`
@@ -629,8 +629,8 @@ func (d Deps) settingsSet(ctx context.Context, actor actions.Actor, in SettingsI
 		}
 		for _, want := range in.Seed {
 			i := slices.IndexFunc(services, func(s baseService) bool { return s.name == want })
-			if i < 0 || services[i].engine != "postgres" && services[i].engine != "mysql" {
-				return actions.InvalidInput("seed: %s is not a PostgreSQL or MySQL service of this project", want)
+			if i < 0 || !slices.Contains([]string{"postgres", "mysql", "redis", "mongodb"}, services[i].engine) {
+				return actions.InvalidInput("seed: %s is not a PostgreSQL, MySQL, Redis or MongoDB service of this project", want)
 			}
 		}
 		if len(in.Seed) > 0 && loginUser == nil {
@@ -638,6 +638,25 @@ func (d Deps) settingsSet(ctx context.Context, actor actions.Actor, in SettingsI
 				if s.address && !s.login {
 					return actions.Conflict("previews with a copy of a database need a password: service %s has an address and no site login, so set a preview login", s.name)
 				}
+			}
+		}
+
+		if len(in.Seed) > 0 {
+			limit := in.MemoryMB
+			if limit == 0 {
+				limit = defaultMemory
+			}
+			total, _, err := previewMemoryMB(ctx, tx, project, limit)
+			if err != nil {
+				return err
+			}
+			serverName, _ := server.(string)
+			have, err := serverMemoryBytes(ctx, tx, serverName, d.HostMemory)
+			if err != nil {
+				return err
+			}
+			if reason := tooSmall(total, have); reason != "" {
+				return actions.Conflict("%s", reason)
 			}
 		}
 
@@ -797,6 +816,7 @@ type SettingsOut struct {
 	LoginUser        string       `json:"login_user,omitempty"`
 	Hook             *HookOut     `json:"hook,omitempty"`
 	Services         []ServiceOut `json:"services"`
+	PreviewMemoryMB  int          `json:"preview_memory_mb,omitempty" doc:"what one preview may use in all: every container's limit added up, with the floor of each database"`
 	ServerMemory     int64        `json:"server_memory_bytes,omitempty" doc:"the memory of the server previews run on, when known"`
 	OpenPreviews     int          `json:"open_previews"`
 	// WaitingFull: 20 previews wait, so newer pull requests were or will be left out.
@@ -894,22 +914,15 @@ func (d Deps) settingsGet(ctx context.Context, in ProjectIn) (SettingsOut, error
 	if out.Provider == "github" && !lastUsed.Valid {
 		out.Notice = noPullEvent
 	}
+	if out.PreviewMemoryMB, _, err = previewMemoryMB(ctx, q, project, out.MemoryMB); err != nil {
+		return out, err
+	}
 	return out, d.serverMemory(ctx, out.Server, &out)
 }
 
-func (d Deps) serverMemory(ctx context.Context, server string, out *SettingsOut) error {
-	if server == "" {
-		if d.HostMemory != nil {
-			out.ServerMemory = d.HostMemory()
-		}
-		return nil
-	}
-	var raw sql.NullString
-	if err := d.DB.R.QueryRowContext(ctx, `SELECT info_json FROM servers WHERE name = ?`, server).Scan(&raw); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	out.ServerMemory = serverInfo(raw).MemBytes
-	return nil
+func (d Deps) serverMemory(ctx context.Context, server string, out *SettingsOut) (err error) {
+	out.ServerMemory, err = serverMemoryBytes(ctx, d.DB.R, server, d.HostMemory)
+	return err
 }
 
 // Register adds the previews.* actions that a person or a webhook runs. It panics on a missing database.

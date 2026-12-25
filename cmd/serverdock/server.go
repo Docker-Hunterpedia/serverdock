@@ -1020,8 +1020,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Status: builds.engine.SendPreviewStatus, Caches: builds.builder,
 		Images: docker,
 		// backupRunner is made below: it is looked at when a copy is asked for.
-		CopyData: func(ctx context.Context, source, target int64) error {
-			return backupRunner.CopyInto(ctx, source, target)
+		CopyData: func(ctx context.Context, source, target, id int64) error {
+			return backupRunner.CopyInto(ctx, source, target, id)
+		},
+		NewestBackup: func(ctx context.Context, source int64) (int64, error) {
+			return backupRunner.NewestReadBack(ctx, source)
+		},
+		HostMemory: func() int64 {
+			n, _ := memTotal()
+			return int64(n)
 		},
 		PanelDockerID: func(ctx context.Context) (string, error) {
 			f, err := docker.Facts(ctx)

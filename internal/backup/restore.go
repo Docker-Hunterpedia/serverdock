@@ -295,11 +295,29 @@ var ErrNoBackup = errors.New("there is no backup of it that was read back")
 // database (plan 0045, "Database copy").
 const copyRoom = 3
 
-// CopyInto loads the newest read-back backup of database source into the running database
+// NewestReadBack is the backup of a database that a copy of it loads.
+func (r *Runner) NewestReadBack(ctx context.Context, source int64) (id int64, err error) {
+	err = r.d.DB.R.QueryRowContext(ctx, `SELECT id FROM backups WHERE service_id = ? AND `+copyable+` ORDER BY started_at DESC, id DESC LIMIT 1`, source).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNoBackup
+	}
+	if err != nil {
+		return 0, errors.New("its backups could not be read")
+	}
+	return id, nil
+}
+
+const copyable = `state = 'verified' AND missing_at IS NULL AND dump_sha256 IS NOT NULL AND dump_bytes > 0 AND raw_bytes > 0`
+
+// ErrBackupGone: the backup a copy began with cannot be loaded any more. Another one is
+// never loaded over what the first left.
+var ErrBackupGone = errors.New("the backup the copy began with is no longer there: remove the preview and rebuild it")
+
+// CopyInto loads the read-back backup id of database source into the running database
 // target, which is another one: a preview's (plan 0045, B7). The source and its backup are
 // only read. What it writes replaces what was there, so a copy that was cut is run again.
 // The errors are fixed sentences: what the database said can quote rows.
-func (r *Runner) CopyInto(ctx context.Context, source, target int64) error {
+func (r *Runner) CopyInto(ctx context.Context, source, target, backup int64) error {
 	d := r.d
 	if source == target {
 		return errors.New("a database is not copied into itself")
@@ -317,10 +335,9 @@ func (r *Runner) CopyInto(ctx context.Context, source, target int64) error {
 		key, sha      string
 	}
 	err = d.DB.R.QueryRowContext(ctx, `SELECT id, object_key, dump_sha256, dump_bytes, raw_bytes FROM backups
-		WHERE service_id = ? AND state = 'verified' AND missing_at IS NULL AND dump_sha256 IS NOT NULL AND dump_bytes > 0 AND raw_bytes > 0
-		ORDER BY started_at DESC, id DESC LIMIT 1`, source).Scan(&b.id, &b.key, &b.sha, &b.dump, &b.raw)
+		WHERE id = ? AND service_id = ? AND `+copyable, backup, source).Scan(&b.id, &b.key, &b.sha, &b.dump, &b.raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNoBackup
+		return ErrBackupGone
 	}
 	if err != nil {
 		return errors.New("its backups could not be read")

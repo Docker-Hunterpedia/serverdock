@@ -39,9 +39,9 @@ func ThisHost() Host {
 	return h
 }
 
-// The memory rules, in MiB of MemTotal (a "2 GB" server reports about 1,900). sumReserveMB is
+// The memory rules, in MiB of MemTotal (a "2 GB" server reports about 1,900). SumReserveMB is
 // what the limits of all databases and poolers leave for everything else.
-const sumReserveMB = 400
+const SumReserveMB = 400
 
 type memoryRule struct{ limit, refuse, warn int64 }
 
@@ -250,10 +250,10 @@ func CloneCheck(db *store.Store, host func() Host) func(ctx context.Context, pro
 
 // sumText is the refusal of memory limits that add up to sum, "" when they fit.
 func sumText(sum, total int64, without []string) string {
-	if sum <= total-sumReserveMB {
+	if sum <= total-SumReserveMB {
 		return ""
 	}
-	text := fmt.Sprintf("The memory limits of the databases would add up to %d MiB, on a server with %d MiB of which %d stay free for everything else.", sum, total, sumReserveMB)
+	text := fmt.Sprintf("The memory limits of the databases would add up to %d MiB, on a server with %d MiB of which %d stay free for everything else.", sum, total, SumReserveMB)
 	if len(without) > 0 {
 		text += " Not counted, having no limit: " + strings.Join(without, ", ") + "."
 	}

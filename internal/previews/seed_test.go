@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -30,6 +31,10 @@ func (s *settleRig) original() (id int64) {
 // seedRig is a preview whose copy of the database is queued.
 func seedRig(t *testing.T) (*settleRig, func() error) {
 	s := newSettleRig(t, nil)
+	s.p.NewestBackup = func(ctx context.Context, source int64) (id int64, err error) {
+		err = s.st.R.QueryRowContext(ctx, `SELECT id FROM backups WHERE service_id = ? ORDER BY started_at DESC, id DESC LIMIT 1`, source).Scan(&id)
+		return id, err
+	}
 	s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'u', login_hash = 'h'`)
 	s.backup()
 	s.open()
@@ -51,7 +56,7 @@ func TestSeedCopiesOnce(t *testing.T) {
 	s, run := seedRig(t)
 	var copies []string
 	var broken error = errors.New("the backup could not be opened")
-	s.p.CopyData = func(_ context.Context, source, target int64) error {
+	s.p.CopyData = func(_ context.Context, source, target, _ int64) error {
 		copies = append(copies, fmt.Sprint(source == s.original(), target == s.id("db")))
 		return broken
 	}
@@ -74,7 +79,7 @@ func TestSeedCopiesOnce(t *testing.T) {
 		"closed":   `UPDATE previews SET state = 'removing', seeded_at = NULL`,
 	} {
 		s, run := seedRig(t)
-		s.p.CopyData = func(context.Context, int64, int64) error { t.Fatal(what, ": copied"); return nil }
+		s.p.CopyData = func(context.Context, int64, int64, int64) error { t.Fatal(what, ": copied"); return nil }
 		s.exec(change)
 		if err := run(); err == nil {
 			t.Error(what)
@@ -91,5 +96,53 @@ func TestSeedWithoutABackup(t *testing.T) {
 	s.settle()
 	if got := s.state() + "|" + s.pending(); got != "failed: there is no backup of the database db that was read back|" {
 		t.Fatal(got)
+	}
+}
+
+// Crash point 5: a run after a cut one loads the backup the first began with, also when a
+// newer one is there by then.
+func TestSeedLoadsTheSameBackup(t *testing.T) {
+	s, run := seedRig(t)
+	var loaded []int64
+	s.p.CopyData = func(_ context.Context, _, _, id int64) error {
+		loaded = append(loaded, id)
+		return errors.New("cut")
+	}
+	_ = run()
+	s.exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, dump_bytes, dump_sha256, raw_bytes, started_at)
+		VALUES (?, 'shop/db', 'postgres', 'manual', 'verified', 'k2', 1, 'x', 1, 'y')`, s.original())
+	_ = run()
+	if fmt.Sprint(loaded) != "[1 1]" || s.text(`SELECT seed_from FROM previews`) != `{"db":1}` {
+		t.Fatal(loaded)
+	}
+}
+
+// Every container of a preview is capped, a database not below what its engine needs, and a
+// server too small for all of it gets no copy.
+func TestPreviewMemory(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'u', login_hash = 'h'`)
+	s.backup()
+	s.p.HostMemory = func() int64 { return 1000 << 20 }
+	s.open()
+	s.end("deploy", ok)
+	s.settle()
+	if got := s.state() + "|" + s.pending(); !strings.HasPrefix(got, "failed: a preview with a copy of a database may use") || !strings.HasSuffix(got, "no copy is made here|") {
+		t.Fatal(got)
+	}
+	var id int64
+	if err := s.st.R.QueryRow(`SELECT id FROM projects WHERE name = 'shop'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	for limit, want := range map[int]int{128: 256 + 128, 2048: 2048 * 2} {
+		total, n, err := previewMemoryMB(context.Background(), s.st.R, id, limit)
+		if err != nil || total != want || n != 2 {
+			t.Error(limit, total, n, err)
+		}
+	}
+	for engine, want := range map[string]int{"mysql": 1024, "mongodb": 1024, "postgres": 512, "redis": 512} {
+		if got, err := databaseMemoryMB(context.Background(), s.st.R, s.original(), engine, 512); err != nil || got != want {
+			t.Error(engine, got, err)
+		}
 	}
 }

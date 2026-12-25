@@ -43,9 +43,12 @@ type Previews struct {
 	Caches interface {
 		RemoveUnused(ctx context.Context, keep []int64) error
 	}
-	// CopyData loads the newest read-back backup of database source into database target
-	// (backup.Runner.CopyInto); nil: a preview that needs a copy fails.
-	CopyData func(ctx context.Context, source, target int64) error
+	// NewestBackup is the newest read-back backup of a database, and CopyData loads one of
+	// them into another database (backup.Runner); nil: a preview that needs a copy fails.
+	NewestBackup func(ctx context.Context, source int64) (int64, error)
+	CopyData     func(ctx context.Context, source, target, backup int64) error
+	// HostMemory is the memory of the panel's machine in bytes, 0 or nil when unknown.
+	HostMemory func() int64
 	// Images is this server's Docker, for the built images of previews (images.go).
 	Images Images
 	// Status sends one commit status (status.go); nil sends none.
@@ -541,6 +544,15 @@ func (s *settling) writeProject(want string) error {
 			if err != nil {
 				return err
 			}
+			// A database gets what its engine needs to start and be filled, whatever
+			// the previews' limit says.
+			mb, err := databaseMemoryMB(s.ctx, s.tx, baseService, b.engine, s.memory)
+			if err != nil {
+				return err
+			}
+			if _, err := s.tx.ExecContext(s.ctx, `UPDATE services SET memory_mb = ? WHERE id = ?`, mb, id); err != nil {
+				return err
+			}
 			vars = databaseVars(own, b.engine, listed[b.name], s.fork)
 			databases[b.name] = vars
 		} else {
@@ -916,6 +928,18 @@ func (s *settling) seeded(want string) (bool, error) {
 		if !there {
 			return false, s.set("failed", "there is no backup of the database "+name+" that was read back")
 		}
+	}
+	// A copy that cannot fit is said now, not found out when the database is killed.
+	total, _, err := previewMemoryMB(s.ctx, s.tx, s.baseID, s.memory)
+	if err != nil {
+		return false, err
+	}
+	have, err := serverMemoryBytes(s.ctx, s.tx, s.server, s.p.HostMemory)
+	if err != nil {
+		return false, err
+	}
+	if reason := tooSmall(total, have); reason != "" {
+		return false, s.set("failed", reason)
 	}
 	return false, s.step(jobs.KindPreviewSeed, want, "copying the data")
 }

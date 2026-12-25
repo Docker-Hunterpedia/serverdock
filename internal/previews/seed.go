@@ -18,7 +18,7 @@ import (
 )
 
 func (p *Previews) seed(ctx context.Context, _ actions.Call, j jobs.Job) error {
-	if p.CopyData == nil {
+	if p.CopyData == nil || p.NewestBackup == nil {
 		return errors.New("copying data is not wired on this server")
 	}
 	var step jobs.PreviewStep
@@ -27,16 +27,17 @@ func (p *Previews) seed(ctx context.Context, _ actions.Call, j jobs.Job) error {
 	}
 	var base, project int64
 	var fork, remote bool
-	var seeded, names string
-	err := p.DB.R.QueryRowContext(ctx, `SELECT b.id, v.project_id, v.fork, ifnull(pr.server_name, '') <> '', ifnull(v.seeded_at, ''), s.seed_json
+	var seeded, names, from string
+	err := p.DB.R.QueryRowContext(ctx, `SELECT b.id, v.project_id, v.fork, ifnull(pr.server_name, '') <> '', ifnull(v.seeded_at, ''), s.seed_json, ifnull(v.seed_from, '{}')
 		FROM previews v JOIN projects pr ON pr.id = v.project_id JOIN projects b ON b.name = v.base_project
 		JOIN preview_settings s ON s.project_id = b.id WHERE v.id = ? AND v.state NOT IN ('closed', 'removing') AND s.enabled = 1`, step.Preview).
-		Scan(&base, &project, &fork, &remote, &seeded, &names)
+		Scan(&base, &project, &fork, &remote, &seeded, &names, &from)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errors.New("the preview is not there any more")
 	}
 	var list []string
-	if err != nil || json.Unmarshal([]byte(names), &list) != nil {
+	began := map[string]int64{}
+	if err != nil || json.Unmarshal([]byte(names), &list) != nil || json.Unmarshal([]byte(from), &began) != nil {
 		return errors.New("the preview could not be read")
 	}
 	switch {
@@ -69,7 +70,22 @@ func (p *Previews) seed(ctx context.Context, _ actions.Call, j jobs.Job) error {
 		if err != nil {
 			return fmt.Errorf("the database %s is not in both projects", agent.CleanText(name, 64))
 		}
-		if err := p.CopyData(ctx, source, target); err != nil {
+		// Which backup, before anything is loaded: a run after a cut one loads the same.
+		id, ok := began[name]
+		if !ok {
+			if id, err = p.NewestBackup(ctx, source); err != nil {
+				return fmt.Errorf("%s: %w", agent.CleanText(name, 64), err)
+			}
+			began[name] = id
+			raw, _ := json.Marshal(began)
+			if err := p.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE previews SET seed_from = ? WHERE id = ? AND project_id = ?`, string(raw), step.Preview, project)
+				return err
+			}); err != nil {
+				return errors.New("the copy could not be recorded")
+			}
+		}
+		if err := p.CopyData(ctx, source, target, id); err != nil {
 			return fmt.Errorf("%s: %w", agent.CleanText(name, 64), err)
 		}
 	}

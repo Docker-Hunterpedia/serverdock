@@ -17,10 +17,68 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/testbin"
 )
 
+// seedDB is one database of a preview's copy test.
+type seedDB struct {
+	name, engine, passVar string
+	run                   func(t *testing.T, container, script string) string
+	fill, after           string // before the backup; after it, in the original only
+	count, want, original string
+	try                   string // connects with the password in $TRY, and fails without it
+}
+
+func inContainer(command string) func(*testing.T, string, string) string {
+	return func(t *testing.T, c, script string) string {
+		return strings.TrimSpace(dockerIn(t, script, "exec", "-i", c, "sh", "-c", command))
+	}
+}
+
 // Plan 0045, B7, against real PostgreSQL and MySQL: a preview starts with the data of the
 // newest backup that was read back, its own password works and the original's does not, a
 // server killed during the copy copies again, and the originals are only read.
 func TestIntegrationPreviewDatabaseCopy(t *testing.T) {
+	previewCopy(t, "sd-pv-seed", "211", true, []seedDB{
+		{name: "pg", engine: "postgres", passVar: "POSTGRES_PASSWORD",
+			run:  inContainer(`psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"`),
+			fill: `CREATE TABLE items(i int); INSERT INTO items SELECT generate_series(1, 1000);`, after: `INSERT INTO items VALUES (-1);`,
+			count: `SELECT COUNT(*), SUM(i) FROM items;`, want: "1000|500500", original: "1001|500499",
+			try: `PGPASSWORD="$TRY" psql -XAtq -h "$(hostname -i | cut -d' ' -f1)" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c 'SELECT 1'`},
+		{name: "my", engine: "mysql", passVar: "MYSQL_PASSWORD",
+			run: inContainer(`MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -B "$MYSQL_DATABASE"`),
+			fill: `CREATE TABLE items(i int, pad varchar(200)); SET SESSION cte_max_recursion_depth = 400000;
+				INSERT INTO items WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300000) SELECT i, REPEAT('x', 200) FROM n;`,
+			after: `INSERT INTO items VALUES (-1, '');`,
+			count: `SELECT COUNT(*), SUM(i) FROM items;`, want: "300000\t45000150000", original: "300001\t45000149999",
+			try: `MYSQL_PWD="$TRY" mysql -h "$(hostname -i | cut -d' ' -f1)" -u"$MYSQL_USER" -N -B "$MYSQL_DATABASE" -e 'SELECT 1'`},
+	})
+}
+
+func TestIntegrationPreviewRedisCopy(t *testing.T) {
+	previewCopy(t, "sd-pv-redis", "212", false, []seedDB{
+		{name: "cache", engine: "redis", passVar: "REDIS_PASSWORD",
+			run:  inContainer(`REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --no-auth-warning`),
+			fill: "SET a one\nSET b two\n", after: "SET c three\n",
+			count: "DBSIZE\nGET b\n", want: "2\ntwo", original: "3\ntwo",
+			try: `REDISCLI_AUTH="$TRY" redis-cli --no-auth-warning PING | grep -q PONG`},
+	})
+}
+
+func TestIntegrationPreviewMongoCopy(t *testing.T) {
+	previewCopy(t, "sd-pv-mongo", "213", false, []seedDB{
+		{name: "docs", engine: "mongodb", passVar: "MONGO_INITDB_ROOT_PASSWORD",
+			run: func(t *testing.T, c, script string) string {
+				return strings.TrimSpace(dockerIn(t, "", "exec", c, "mongosh", "--quiet", "--norc", "--eval",
+					`db.getSiblingDB("admin").auth("app", process.env.MONGO_INITDB_ROOT_PASSWORD); const d = db.getSiblingDB("app"); `+script))
+			},
+			fill: `for (let i = 0; i < 500; i++) d.items.insertOne({i}); print("ok")`, after: `d.items.insertOne({i: -1}); print("ok")`,
+			count: `print(d.items.countDocuments())`, want: "500", original: "501",
+			try: `mongosh --quiet --norc --eval 'db.getSiblingDB("admin").auth("app", process.env.TRY)'`},
+	})
+}
+
+// previewCopy runs one project with these databases through a preview with a copy. With cut,
+// the server is killed during the copy.
+func previewCopy(t *testing.T, project, subnet string, cut bool, dbs []seedDB) {
+	t.Helper()
 	image := os.Getenv("SD_TEST_APP_IMAGE")
 	if image == "" {
 		t.Skip("SD_TEST_APP_IMAGE is not set")
@@ -47,7 +105,7 @@ func TestIntegrationPreviewDatabaseCopy(t *testing.T) {
 	addr, release := testbin.ReserveAddrs(t, 2)
 	_, port, _ := net.SplitHostPort(addr[1])
 	args := []string{"server", "--data", r.data, "--control-socket", filepath.Join(base, "cp.sock"), "--listen", addr[0], "--https-listen", addr[1],
-		"--docker-socket", "/var/run/docker.sock", "--allow-loopback-registry", "--app-subnet", "10.231.203.0/24", "--project-pool", "10.232.203.0/24"}
+		"--docker-socket", "/var/run/docker.sock", "--allow-loopback-registry", "--app-subnet", "10.231." + subnet + ".0/24", "--project-pool", "10.232." + subnet + ".0/24"}
 	release()
 	var instance string
 	start := func() {
@@ -77,9 +135,12 @@ func TestIntegrationPreviewDatabaseCopy(t *testing.T) {
 	r.must("backups.target_set", "", map[string]any{"endpoint": "http://" + l.Addr().String(), "region": "us-east-1", "bucket": "backups",
 		"access_key": "test", "secret_key": "a-secret-key-of-the-test-bucket", "path_style": true, "allow_http": true, "allow_private": true})
 
-	const project, preview = "sd-pv-seed", "sd-pv-seed-pr-1"
-	r.must("databases.create", "", map[string]any{"project": project, "name": "pg", "engine": "postgres", "deploy": true})
-	r.must("databases.create", "", map[string]any{"project": project, "name": "my", "engine": "mysql", "deploy": true})
+	preview := project + "-pr-1"
+	var names []string
+	for _, d := range dbs {
+		names = append(names, d.name)
+		r.must("databases.create", "", map[string]any{"project": project, "name": d.name, "engine": d.engine, "deploy": true})
+	}
 	r.must("services.create", "", map[string]any{"project": project, "name": "web", "image_ref": image, "deploy": true})
 	r.settled()
 
@@ -94,22 +155,13 @@ func TestIntegrationPreviewDatabaseCopy(t *testing.T) {
 		return out[0]
 	}
 	// The passwords are read from the containers' own environment, never an argument.
-	sql := map[string]func(c, query string) string{
-		"pg": func(c, query string) string {
-			return strings.TrimSpace(dockerIn(t, query, "exec", "-i", c, "sh", "-c", `psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"`))
-		},
-		"my": func(c, query string) string {
-			return strings.TrimSpace(dockerIn(t, query, "exec", "-i", c, "sh", "-c", `MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -B "$MYSQL_DATABASE"`))
-		},
+	for _, d := range dbs {
+		d.run(t, container(project, d.name), d.fill)
 	}
-	sql["pg"](container(project, "pg"), `CREATE TABLE items(i int); INSERT INTO items SELECT generate_series(1, 1000);`)
-	sql["my"](container(project, "my"), `CREATE TABLE items(i int, pad varchar(200));
-		SET SESSION cte_max_recursion_depth = 400000;
-		INSERT INTO items WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300000) SELECT i, REPEAT('x', 200) FROM n;`)
 
 	set := func() map[string]any {
 		return map[string]any{"project": project, "enabled": true, "provider": "gitea", "repository": "https://git.example.net/acme/app",
-			"base_domain": "pr-previews.example.org", "seed": []string{"pg", "my"}, "memory_mb": 1024, // MySQL is killed under the default 512 MB while it loads
+			"base_domain": "pr-previews.example.org", "seed": names,
 			"login_user": "reviewer", "login_password": "a-preview-password-1"}
 	}
 	path, secret := previewHook(r.admin, set())
@@ -138,75 +190,77 @@ func TestIntegrationPreviewDatabaseCopy(t *testing.T) {
 	if why := wait("failed"); !strings.Contains(why, "no backup of the database") {
 		t.Fatalf("without a backup: %q", why)
 	}
-	for _, name := range []string{"pg", "my"} {
+	for _, name := range names {
 		r.must("backups.run", "", map[string]any{"service": project + "/" + name})
 		if b := r.newest(project+"/"+name, "backups"); b["state"] != "verified" {
 			t.Fatalf("the backup of %s: %v", name, b)
 		}
 	}
 	// What the originals get now is not in the backups, so not in the preview.
-	sql["pg"](container(project, "pg"), `INSERT INTO items VALUES (-1);`)
-
-	// The server is killed while the data is copied, and started again.
+	for _, d := range dbs {
+		d.run(t, container(project, d.name), d.after)
+	}
 	r.must("previews.rebuild", "", map[string]any{"project": project, "number": 1})
-	cut := false
-	for deadline := time.Now().Add(5 * time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		var running int
-		r.scan(`SELECT COUNT(*) FROM jobs WHERE kind = 'preview_seed' AND state = 'running'`, &running)
-		if running == 1 {
-			time.Sleep(time.Second) // into the copy
-			if err := r.proc.Cmd.Process.Kill(); err != nil {
-				t.Fatal(err)
+	if cut {
+		// The server is killed while the data is copied, and started again.
+		killed := false
+		for deadline := time.Now().Add(5 * time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			var running int
+			r.scan(`SELECT COUNT(*) FROM jobs WHERE kind = 'preview_seed' AND state = 'running'`, &running)
+			if running == 1 {
+				time.Sleep(time.Second) // into the copy
+				if err := r.proc.Cmd.Process.Kill(); err != nil {
+					t.Fatal(err)
+				}
+				_ = r.proc.Cmd.Wait()
+				killed = true
+				break
 			}
-			_ = r.proc.Cmd.Wait()
-			cut = true
-			break
+		}
+		if !killed {
+			s, why := state()
+			var jobs string
+			r.scan(`SELECT group_concat(kind || " " || state || " " || ifnull(error, ""), "; ") FROM jobs WHERE kind LIKE "preview%" OR state = "failed"`, &jobs)
+			t.Fatal("no copy ran: ", s, why, " | ", jobs)
+		}
+		start()
+	}
+	wait("active")
+	if cut {
+		var cuts int
+		r.scan(`SELECT COUNT(*) FROM jobs WHERE kind = 'preview_seed' AND state = 'failed' AND error = 'interrupted by restart'`, &cuts)
+		if cuts != 1 {
+			t.Errorf("%d interrupted copies", cuts)
 		}
 	}
-	if !cut {
-		s, why := state()
-		var jobs string
-		r.scan(`SELECT group_concat(kind || " " || state || " " || ifnull(error, ""), "; ") FROM jobs WHERE kind LIKE "preview%" OR state = "failed"`, &jobs)
-		t.Fatal("no copy ran: ", s, why, " | ", jobs)
-	}
-	start()
-	wait("active")
-	var cuts int
-	r.scan(`SELECT COUNT(*) FROM jobs WHERE kind = 'preview_seed' AND state = 'failed' AND error = 'interrupted by restart'`, &cuts)
-	if cuts != 1 {
-		t.Errorf("%d interrupted copies", cuts)
-	}
-	for name, want := range map[string]string{"pg": "1000|500500", "my": "300000\t45000150000"} {
-		if got := sql[name](container(preview, name), `SELECT COUNT(*), SUM(i) FROM items;`); got != want {
-			t.Errorf("%s in the preview: %q, want %q", name, got, want)
+	for _, d := range dbs {
+		if got := d.run(t, container(preview, d.name), d.count); got != d.want {
+			t.Errorf("%s in the preview: %q, want %q", d.name, got, d.want)
+		}
+		if got := d.run(t, container(project, d.name), d.count); got != d.original {
+			t.Errorf("the original %s: %q, want %q", d.name, got, d.original)
 		}
 	}
 	// The preview's own password works over the network, the original's does not.
-	for _, e := range []struct{ name, variable, script string }{
-		{"pg", "POSTGRES_PASSWORD", `PGPASSWORD="$TRY" psql -XAtq -h "$(hostname -i | cut -d' ' -f1)" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c 'SELECT 1'`},
-		{"my", "MYSQL_PASSWORD", `MYSQL_PWD="$TRY" mysql -h "$(hostname -i | cut -d' ' -f1)" -u"$MYSQL_USER" -N -B "$MYSQL_DATABASE" -e 'SELECT 1'`},
-	} {
+	for _, d := range dbs {
 		password := func(project string) string {
-			return strings.TrimSpace(dockerIn(t, "", "exec", container(project, e.name), "printenv", e.variable))
+			return strings.TrimSpace(dockerIn(t, "", "exec", container(project, d.name), "printenv", d.passVar))
 		}
 		try := func(pw string) error {
-			cmd := exec.Command("docker", "exec", "-e", "TRY", container(preview, e.name), "sh", "-c", e.script)
+			cmd := exec.Command("docker", "exec", "-e", "TRY", container(preview, d.name), "sh", "-c", d.try)
 			cmd.Env = append(os.Environ(), "TRY="+pw)
 			return cmd.Run()
 		}
 		own, original := password(preview), password(project)
 		if own == original {
-			t.Errorf("%s: the preview has the original's password", e.name)
+			t.Errorf("%s: the preview has the original's password", d.name)
 		}
 		if err := try(own); err != nil {
-			t.Errorf("%s: the preview's own password: %v", e.name, err)
+			t.Errorf("%s: the preview's own password: %v", d.name, err)
 		}
 		if try(original) == nil {
-			t.Errorf("%s: the original's password works in the preview", e.name)
+			t.Errorf("%s: the original's password works in the preview", d.name)
 		}
-	}
-	if got := sql["pg"](container(project, "pg"), `SELECT COUNT(*) FROM items;`); got != "1001" {
-		t.Errorf("the original has %q rows", got)
 	}
 
 	send("closed", strings.Repeat("a", 40))

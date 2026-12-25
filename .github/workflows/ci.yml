@@ -1019,8 +1019,8 @@ jobs:
           SD_TEST_DATABASES: "1"
         run: |
           set -euo pipefail
-          go test -race -tags integration -count=1 -timeout 20m -v -run '^TestIntegration(DocumentAndColumnDatabases|Pooler|DatabaseAccessFromOutside|PreviewDatabaseCopy)$' ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee e2e.log
-          .github/scripts/pass-check.sh e2e.log TestIntegrationDocumentAndColumnDatabases TestIntegrationPooler TestIntegrationDatabaseAccessFromOutside TestIntegrationPreviewDatabaseCopy
+          go test -race -tags integration -count=1 -timeout 20m -v -run '^TestIntegration(DocumentAndColumnDatabases|Pooler|DatabaseAccessFromOutside|PreviewDatabaseCopy|PreviewRedisCopy|PreviewMongoCopy)$' ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee e2e.log
+          .github/scripts/pass-check.sh e2e.log TestIntegrationDocumentAndColumnDatabases TestIntegrationPooler TestIntegrationDatabaseAccessFromOutside TestIntegrationPreviewDatabaseCopy TestIntegrationPreviewRedisCopy TestIntegrationPreviewMongoCopy
 
   # Major-version upgrades of databases, end to end: the built binary, both versions' real images, kill -9 at
   # every step (plan 0042, D). Its own job: it takes about half an hour, and runs as root, as some failures are

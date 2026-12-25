@@ -144,7 +144,7 @@ func (s *settling) deleteServices(services []service, reading bool) error {
 // was reopened meanwhile.
 func (s *settling) finish() error {
 	now := s.stamp()
-	if _, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET applied_sha = NULL, applied_at = NULL, read_sha = NULL, compose_file = NULL, seeded_at = NULL,
+	if _, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET applied_sha = NULL, applied_at = NULL, read_sha = NULL, compose_file = NULL, seeded_at = NULL, seed_from = NULL,
 		retries = 0, reason = NULL, approved_sha = NULL, approved_by = NULL, approved_at = NULL, updated_at = ? WHERE id = ?`, now, s.id); err != nil {
 		return err
 	}

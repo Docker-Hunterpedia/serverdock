@@ -47,7 +47,7 @@ func newRig(t *testing.T) *rig {
 		Settle:        func(_ context.Context, id int64) error { g.settled = append(g.settled, id); return nil },
 		Installation:  func(_ context.Context, repo string) (int64, error) { return 9001, nil },
 		PanelDockerID: func(context.Context) (string, error) { return "PANEL", nil },
-		HostMemory:    func() int64 { return 1 << 30 },
+		HostMemory:    func() int64 { return 2 << 30 },
 	})
 	g.exec(`INSERT INTO users(id, username, created_at) VALUES (1, 'ada', 0)`)
 	g.exec(`INSERT INTO git_credentials(id, name, host, username, created_at, updated_at) VALUES (1, 'fetch', 'git.example.net', 'oauth2', 'x', 'x'),
@@ -194,7 +194,7 @@ func TestSettingsHoldNoValueInAnyAnswer(t *testing.T) {
 		t.Errorf("variables: %s", gotVars)
 	}
 	if got.Credential != "fetch" || got.StatusCredential != "status" || got.LoginUser != "rev" || got.MaxOpen != 3 || got.MaxAgeDays != 7 || got.MemoryMB != 512 || got.CPUsMilli != 500 ||
-		got.ServerMemory != 1<<30 || got.Notice != "" || len(got.Services) != 2 || got.Services[0].Database != "postgres" || !got.Services[1].HasAddress {
+		got.ServerMemory != 2<<30 || got.PreviewMemoryMB != 1024 || got.Notice != "" || len(got.Services) != 2 || got.Services[0].Database != "postgres" || !got.Services[1].HasAddress {
 		t.Errorf("%s", answer)
 	}
 	// The sealed document is the one the bundle reads: by service, with the flags.
@@ -255,7 +255,7 @@ func TestSettingsRefusals(t *testing.T) {
 		{"a short secret", m{"variables": v("A", "short", true)}, "variables of web"},
 		{"a reserved name", m{"variables": v("SD_ENV", "x", false)}, "variables"},
 		{"set twice", m{"variables": append(v("A", "1", false), v("A", "2", false)...)}, "set twice"},
-		{"seed of an app", m{"seed": []string{"web"}, "login_user": "u", "login_password": "password1"}, "not a PostgreSQL or MySQL"},
+		{"seed of an app", m{"seed": []string{"web"}, "login_user": "u", "login_password": "password1"}, "not a PostgreSQL, MySQL, Redis or MongoDB"},
 		{"seed without a password", m{"seed": []string{"db"}}, "need a password"},
 		{"token of another host", m{"credential": "elsewhere"}, "the token is for other.example.net"},
 		{"no such token", m{"credential": "nope"}, "no git token"},
@@ -285,6 +285,8 @@ func TestSettingsRefusals(t *testing.T) {
 	g.save(m{"seed": []string{"db"}, "login_user": "u", "login_password": "password1"})
 	g.exec(`INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (1, 'u', 'h', 0, 0)`)
 	g.save(m{"seed": []string{"db"}})
+	// A server with less than one preview needs takes no copy.
+	g.refused("a copy on a small server", m{"seed": []string{"db"}, "memory_mb": 1024}, "no copy is made here")
 }
 
 func TestSettingsRefuseProjects(t *testing.T) {

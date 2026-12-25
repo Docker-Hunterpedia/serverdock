@@ -137,6 +137,7 @@ CREATE TABLE previews (
 	applied_sha    TEXT,                             -- the commit the preview's settings were made from
 	applied_at     TEXT,
 	seeded_at      TEXT,                             -- the data of all chosen databases is in place; once per project
+	seed_from      TEXT,                             -- the backup each database's copy began with
 	retries        INTEGER NOT NULL DEFAULT 0 CHECK (retries BETWEEN 0 AND 2),  -- starts of ServerDock after which cut steps ran again, per commit
 	-- Where statuses go, frozen: changed settings cannot send them elsewhere.
 	provider            TEXT NOT NULL CHECK (provider IN ('github', 'gitlab', 'gitea')),
@@ -403,6 +404,7 @@ The registrable domain comes from `golang.org/x/net/publicsuffix`, part of a mod
 - **Empty** is the default; the app's command before a deploy (0037) creates the tables.
 - **"Start with the newest backup that was read back"**, per database, on the panel's server only. The dialog says: "Everyone who can push a branch can read this data. The app may write to real customers, for example by e-mail."
 - **It needs a password.** Saving is refused unless every service with an address has a site login or the preview login is set, and it is checked again when the project is made.
+- **A preview's database gets at least what its engine needs**, whatever the previews' limit: MySQL and MongoDB 1024 MB, Redis what its data needs, the others a restore test's value. The settings show what one preview may use in all; a server with less than that plus 400 MB gets no copy, with that reason.
 - `preview_seed` uses 0042's `backup/restore.go` with another container as target. It first needs free disk of three times the backup's size. **No such backup fails the preview by name; it never becomes an empty database without a word.**
 - After it, the preview's own password must work and the old one must not.
 - Once per preview, not on every commit. "Start again with fresh data" is remove and rebuild.
@@ -609,7 +611,7 @@ ServerDock is killed with `SIGKILL` against real Docker, and started again. **In
 | 2 | row stored / `settle`, for a new preview and for a new commit of an `active` one | The preview is made or changed | `TestSettleAtBoot` |
 | 3 | during `preview_read` | Read again; no project yet | `TestReadInterrupted` |
 | 4 | project made / jobs queued | Cannot happen: one transaction | `TestSettleQueuesWithProject` |
-| 5 | during the seed | The preview's volume is emptied and the seed starts again; the backup is unchanged | `TestSeedCrashStartsClean` |
+| 5 | during the seed | The seed starts again and loads **the same** backup (its id is recorded before anything is loaded) over what is there: PostgreSQL in one transaction, MySQL table by table, MongoDB after a drop, Redis by replacing its file. When that backup is gone, nothing is loaded and the preview fails: removing it empties the volumes. The backup is unchanged | `TestSeedLoadsTheSameBackup`, `TestIntegrationPreviewDatabaseCopy` |
 | 6 | during a build, or built / deploy queued | The step that was cut runs again; after the second time `failed` | `TestSettleRetriesAreBounded` |
 | 7 | between two deploys | Only what is missing is deployed | `TestSettleQueuesWhatIsMissing` |
 | 8 | new fork commit during the build of the old one | The approved one may finish; the new one never starts | `TestForkBuildNeedsItsOwnApproval` |
