@@ -46,7 +46,13 @@ type Previews struct {
 	// NewestBackup is the newest read-back backup of a database, and CopyData loads one of
 	// them into another database (backup.Runner); nil: a preview that needs a copy fails.
 	NewestBackup func(ctx context.Context, source int64) (int64, error)
-	CopyData     func(ctx context.Context, source, target, backup int64) error
+	// begin records the copy and is called right before anything is loaded.
+	CopyData func(ctx context.Context, source, target, backup int64, begin func() error) error
+	// Routes sends a server's routes after a login changed; nil is Kit.SendRoutes.
+	Routes func(ctx context.Context, service int64) error
+	// ReadFile reads one file of a commit (deploy.BuildEngine); nil: a preview from a
+	// Compose file fails.
+	ReadFile func(ctx context.Context, in deploy.PreviewRead) (data []byte, found bool, err error)
 	// HostMemory is the memory of the panel's machine in bytes, 0 or nil when unknown.
 	HostMemory func() int64
 	// Images is this server's Docker, for the built images of previews (images.go).
@@ -63,6 +69,7 @@ type Previews struct {
 	waiting map[int64]bool
 	unsent  map[int64]*unsentStatus
 	stop    func() bool
+	due     time.Time // when the armed timer fires
 	// after is time.AfterFunc; tests set it.
 	after func(time.Duration, func()) (stop func() bool)
 }
@@ -97,21 +104,27 @@ func (p *Previews) actor(base string) actions.Actor { return actions.WebhookActo
 
 // settling is one run of settle: the row, its settings and what follows the commit.
 type settling struct {
-	p                  *Previews
-	ctx                context.Context
-	tx                 *sql.Tx
-	boot, retried      bool
-	panelID            string
-	after              []func()
-	id, project        int64
-	base, state        string
-	reasonCode, reason string
-	headRef, head      string
-	approved, applied  string
-	appliedAt, updated string
-	readSHA, seededAt  string
-	fork               bool
-	number, retries    int
+	p             *Previews
+	ctx           context.Context
+	tx            *sql.Tx
+	boot, retried bool
+	// loginPending: the proxy does not have a changed login yet; sendLogin asks to send it.
+	loginPending, sendLogin bool
+	panelID                 string
+	after                   []func()
+	id, project             int64
+	base, state             string
+	reasonCode, reason      string
+	headRef, head           string
+	approved, applied       string
+	appliedAt, updated      string
+	readSHA, seededAt       string
+	// seedStarted: a copy of data was begun, so data may be there, whole or not. seedFrom is
+	// the backup each database's copy began with.
+	seedStarted     string
+	seedFrom        string
+	fork            bool
+	number, retries int
 	// The base project and its settings; hasSettings false when they are gone.
 	hasSettings, enabled, forks bool
 	baseID                      int64
@@ -175,6 +188,9 @@ func (p *Previews) settle(ctx context.Context, id int64, boot bool, panel func()
 			}
 		}
 		after = s.after
+		if (s.sendLogin || s.loginPending) && s.project != 0 {
+			after = append(after, func() { p.sendRoutes(id) })
+		}
 		return nil
 	})
 	if err != nil {
@@ -199,11 +215,11 @@ func (p *Previews) settle(ctx context.Context, id int64, boot bool, panel func()
 func (s *settling) load() (bool, error) {
 	var project sql.NullInt64
 	err := s.tx.QueryRowContext(s.ctx, `SELECT base_project, number, project_id, state, ifnull(reason_code, ''), ifnull(reason, ''), fork, head_ref, head_sha,
-		ifnull(approved_sha, ''), ifnull(applied_sha, ''), ifnull(applied_at, ''), updated_at, ifnull(read_sha, ''), ifnull(seeded_at, ''), retries,
+		ifnull(approved_sha, ''), ifnull(applied_sha, ''), ifnull(applied_at, ''), updated_at, ifnull(read_sha, ''), ifnull(seeded_at, ''), ifnull(seed_started_at, ''), ifnull(seed_from, ''), login_pending > 0, retries,
 		EXISTS (SELECT 1 FROM users u WHERE u.id = approved_by AND u.scope = 'admin' AND u.removed_at IS NULL)
 		FROM previews WHERE id = ?`, s.id).
 		Scan(&s.base, &s.number, &project, &s.state, &s.reasonCode, &s.reason, &s.fork, &s.headRef, &s.head,
-			&s.approved, &s.applied, &s.appliedAt, &s.updated, &s.readSHA, &s.seededAt, &s.retries, &s.approver)
+			&s.approved, &s.applied, &s.appliedAt, &s.updated, &s.readSHA, &s.seededAt, &s.seedStarted, &s.seedFrom, &s.loginPending, &s.retries, &s.approver)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -328,6 +344,13 @@ func (s *settling) make() error {
 		return s.set("failed", "the person who switched previews on is no longer an administrator: save the settings again, then press Rebuild")
 	case s.fork && !s.approver:
 		return s.set("waiting", "the person who approved this commit is no longer an administrator: approve it again")
+	}
+	// The same for a read, whose outcome counts from updated_at.
+	if now := s.stamp(); s.updated > now {
+		if _, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET updated_at = ? WHERE id = ?`, now, s.id); err != nil {
+			return err
+		}
+		s.updated = now
 	}
 	if s.applied != want || s.project == 0 {
 		if done, err := s.apply(want); err != nil || !done {
@@ -478,6 +501,9 @@ func (s *settling) apply(want string) (bool, error) {
 
 // writeProject makes or changes the project inside apply's savepoint.
 func (s *settling) writeProject(want string) error {
+	if s.compose != "" {
+		return actions.Conflict("the Compose file was read, and previews cannot be made from it yet: empty the Compose path in the preview settings")
+	}
 	if yes, err := FromTemplate(s.ctx, s.tx, s.base); err != nil {
 		return err
 	} else if yes {
@@ -575,8 +601,9 @@ func (s *settling) writeProject(want string) error {
 			}
 		}
 	}
-	// Copied data is never left without a password: the savepoint keeps the old login.
-	if s.seededAt != "" {
+	// Copied data is never left without a password: the savepoint keeps the old login. A
+	// copy that was only begun counts, as some of the data may be there.
+	if s.seededAt != "" || s.seedStarted != "" {
 		if open, err := s.openAddress(); err != nil {
 			return err
 		} else if open {
@@ -601,18 +628,13 @@ func (s *settling) source(b baseService, id int64) error {
 		branch := s.headRef
 		if s.fork {
 			branch = "pull-request" // a fork's branch name is a stranger's: its ref is by number
-		} else if build.ValidBranch(branch) != nil {
-			return actions.Conflict("the branch's name cannot be used")
 		}
 		// The build fetches the commit from this ref of the project's own repository.
-		ref := "refs/heads/" + branch
-		if s.fork {
-			ref = fmt.Sprintf("refs/pull/%d/head", s.number)
-			if strings.HasPrefix(s.provider(), "gitlab") {
-				ref = fmt.Sprintf("refs/merge-requests/%d/head", s.number)
-			}
+		ref, err := pullRef(s.fork, s.provider(), s.headRef, s.number)
+		if err != nil {
+			return actions.Conflict("%v", err)
 		}
-		_, err := s.tx.ExecContext(s.ctx, `UPDATE git_sources SET branch = ?, pinned_ref = ?, auto_deploy = 0, status_provider = NULL, status_credential_id = NULL,
+		_, err = s.tx.ExecContext(s.ctx, `UPDATE git_sources SET branch = ?, pinned_ref = ?, auto_deploy = 0, status_provider = NULL, status_credential_id = NULL,
 			credential_id = CASE WHEN ?3 = 1 THEN NULL WHEN kind = 'git' THEN COALESCE((SELECT credential_id FROM preview_settings WHERE project_id = ?4), credential_id) END
 			WHERE service_id = ?5`, branch, ref, s.fork, s.baseID, id)
 		return err
@@ -627,14 +649,79 @@ func (s *settling) source(b baseService, id int64) error {
 	return err
 }
 
+// pullRef is the ref of the project's own repository a pull request's commit is fetched
+// from.
+func pullRef(fork bool, provider, headRef string, number int) (string, error) {
+	switch {
+	case !fork && build.ValidBranch(headRef) != nil:
+		return "", errors.New("the branch's name cannot be used")
+	case !fork:
+		return "refs/heads/" + headRef, nil
+	case strings.HasPrefix(provider, "gitlab"):
+		return fmt.Sprintf("refs/merge-requests/%d/head", number), nil
+	}
+	return fmt.Sprintf("refs/pull/%d/head", number), nil
+}
+
 func (s *settling) provider() (p string) {
 	_ = s.tx.QueryRowContext(s.ctx, `SELECT provider FROM previews WHERE id = ?`, s.id).Scan(&p)
 	return p
 }
 
+// sendRoutes has the proxy read the logins of a preview again. Until it has them the
+// preview does not count as behind a login, and each settle tries again. With no service
+// live there is nothing to send: the deploy takes the login with it.
+func (p *Previews) sendRoutes(preview int64) {
+	p.async(func() {
+		ctx := p.serverContext()
+		var pending, service int64
+		if err := p.DB.R.QueryRowContext(ctx, `SELECT v.login_pending, ifnull((SELECT s.id FROM services s WHERE s.project_id = v.project_id AND s.active_deploy_id IS NOT NULL LIMIT 1), 0)
+			FROM previews v WHERE v.id = ?`, preview).Scan(&pending, &service); err != nil || pending == 0 {
+			return
+		}
+		if service != 0 {
+			send := p.Routes
+			if send == nil {
+				send = p.Kit.SendRoutes
+			}
+			if err := send(ctx, service); err != nil {
+				p.log().Warn("a preview's login could not be sent to the proxy", "preview", preview, "err", agent.CleanText(err.Error(), 200))
+				return
+			}
+		}
+		// A change made meanwhile stays pending.
+		if err := p.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE previews SET login_pending = 0 WHERE id = ? AND login_pending = ?`, preview, pending)
+			return err
+		}); err != nil {
+			p.log().Warn("a sent login could not be recorded", "preview", preview, "err", agent.CleanText(err.Error(), 200))
+		}
+	})
+}
+
 // protect copies the logins; where the original has none, the preview login.
-func (s *settling) protect(b baseService, id, base int64) error {
+func (s *settling) protect(b baseService, id, base int64) (err error) {
 	now := s.p.now().Unix()
+	logins := func() (all string, err error) {
+		err = s.tx.QueryRowContext(s.ctx, `SELECT ifnull(group_concat(username || ':' || password_hash, ','), '') FROM
+			(SELECT username, password_hash FROM site_logins WHERE service_id = ? ORDER BY username)`, id).Scan(&all)
+		return all, err
+	}
+	before, err := logins()
+	if err != nil {
+		return err
+	}
+	// A login that changed under a running preview reaches the proxy now, not with a deploy.
+	defer func() {
+		after, aerr := logins()
+		if aerr != nil || after == before {
+			return
+		}
+		if _, werr := s.tx.ExecContext(s.ctx, `UPDATE previews SET login_pending = login_pending + 1 WHERE id = ?`, s.id); werr != nil && err == nil {
+			err = werr
+		}
+		s.sendLogin = true
+	}()
 	if _, err := s.tx.ExecContext(s.ctx, `DELETE FROM site_logins WHERE service_id = ?`, id); err != nil {
 		return err
 	}
@@ -674,12 +761,13 @@ type service struct {
 	name, engine       string
 	built              bool
 	active             bool
+	ran                bool // it went live once, whatever it does now
 	liveAt, liveCommit string
 }
 
 func (s *settling) services() ([]service, error) {
 	rows, err := s.tx.QueryContext(s.ctx, `SELECT sv.id, sv.name, ifnull(db.engine, ''), EXISTS (SELECT 1 FROM git_sources g WHERE g.service_id = sv.id),
-		a.id IS NOT NULL, ifnull(a.created_at, ''), ifnull(CASE WHEN json_valid(a.snapshot_json) THEN json_extract(a.snapshot_json, '$.commit') END, '')
+		a.id IS NOT NULL, a.id IS NOT NULL OR EXISTS (SELECT 1 FROM deploys r WHERE r.service_id = sv.id AND r.status = 'succeeded'), ifnull(a.created_at, ''), ifnull(CASE WHEN json_valid(a.snapshot_json) THEN json_extract(a.snapshot_json, '$.commit') END, '')
 		FROM services sv LEFT JOIN databases db ON db.service_id = sv.id LEFT JOIN deploys a ON a.id = sv.active_deploy_id
 		WHERE sv.project_id = ? ORDER BY db.engine IS NULL, sv.name`, s.project)
 	if err != nil {
@@ -689,7 +777,7 @@ func (s *settling) services() ([]service, error) {
 	var out []service
 	for rows.Next() {
 		var x service
-		if err := rows.Scan(&x.id, &x.name, &x.engine, &x.built, &x.active, &x.liveAt, &x.liveCommit); err != nil {
+		if err := rows.Scan(&x.id, &x.name, &x.engine, &x.built, &x.active, &x.ran, &x.liveAt, &x.liveCommit); err != nil {
 			return nil, err
 		}
 		out = append(out, x)
@@ -760,20 +848,33 @@ func (s *settling) deploy(want string) error {
 			failed, code = text, textCode
 		}
 	}
+	// A copy that broke off, of a database the settings no longer name: nothing starts on
+	// what is half there.
+	if s.seededAt == "" && (s.halfCopied() || s.seedFrom != "" && slices.ContainsFunc(services, func(x service) bool { return x.engine == "" && x.ran })) {
+		return s.set("failed", seedCut)
+	}
+	// Data is copied only under programs that never ran: what people did in a preview that
+	// ran is not overwritten when copies are switched on later.
+	ran := slices.ContainsFunc(services, func(x service) bool { return x.engine == "" && x.ran })
 	databasesLive := true
+	note := ""
 	for _, x := range services {
 		if x.engine == "" && !databasesLive {
 			waiting = true
 			continue
 		}
 		if x.engine == "" && len(s.seed) > 0 && !s.fork && s.seededAt == "" { // a fork never gets a copy
-			// The data comes before the programs that read it.
-			ok, err := s.seeded(want)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return nil // seeded has set the state
+			if ran {
+				note = seedTooLate // no copy, and the preview goes on as before
+			} else {
+				// The data comes before the programs that read it.
+				ok, err := s.seeded(want)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return nil // seeded has set the state
+				}
 			}
 		}
 		// A database that runs is left alone; anything else must run this commit, or at least
@@ -821,7 +922,7 @@ func (s *settling) deploy(want string) error {
 	case waiting:
 		return s.show("creating", "")
 	}
-	return s.show("active", "")
+	return s.show("active", note)
 }
 
 // lastStep is what the newest build or deploy of want came to for x, which is not live.
@@ -899,6 +1000,28 @@ func (s *settling) queue(x service, want string) error {
 
 const seedNeedsLogin = "a copy of a database needs a password: a service has an address and no login"
 
+const (
+	seedTooLate = "made before copying was switched on; remove it and press Rebuild to get a copy"
+	seedCut     = "a copy of data broke off: remove the preview, then press Rebuild"
+)
+
+// halfCopied: a copy was begun for a database the settings do not ask a copy of any more.
+func (s *settling) halfCopied() bool {
+	if s.seedFrom == "" {
+		return false
+	}
+	began := map[string]int64{}
+	if json.Unmarshal([]byte(s.seedFrom), &began) != nil {
+		return true
+	}
+	for name := range began {
+		if !slices.Contains(s.seed, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // openAddress reports whether a service of the preview has an address and no login.
 func (s *settling) openAddress() (bool, error) {
 	return s.exists(`SELECT 1 FROM services sv WHERE sv.project_id = ?1 AND EXISTS (SELECT 1 FROM domains d WHERE d.service_id = sv.id)
@@ -908,6 +1031,13 @@ func (s *settling) openAddress() (bool, error) {
 // seeded reports whether the chosen databases hold their data; when not, it queues the copy
 // or records that it failed.
 func (s *settling) seeded(want string) (bool, error) {
+	// A build or deploy from before copies were switched on could go live during the copy.
+	if busy, err := s.exists(`SELECT 1 FROM jobs j JOIN services sv ON j.lock_key = 'service:' || sv.id WHERE sv.project_id = ?1
+		AND sv.id NOT IN (SELECT service_id FROM databases) AND j.state IN ('queued', 'running')`, s.project); err != nil {
+		return false, err
+	} else if busy {
+		return false, s.show("creating", "")
+	}
 	open, err := s.openAddress()
 	if err != nil {
 		return false, err
@@ -955,26 +1085,33 @@ func (s *settling) step(kind, want, what string) error {
 		return s.show("creating", "")
 	}
 	var state, text string
-	since := s.appliedAt
+	// A read's outcome counts until the row is touched: Rebuild and a change of the settings
+	// ask for the file again.
+	column, since := "created_at", s.appliedAt
 	if kind == jobs.KindPreviewRead {
-		since = ""
+		column, since = "finished_at", s.updated
 	}
-	err := s.tx.QueryRowContext(s.ctx, `SELECT state, ifnull(error, '') FROM jobs WHERE lock_key = ? AND kind = ? AND json_extract(payload_json, '$.commit') = ? AND created_at >= ?
+	err := s.tx.QueryRowContext(s.ctx, `SELECT state, ifnull(error, '') FROM jobs WHERE lock_key = ? AND kind = ? AND json_extract(payload_json, '$.commit') = ? AND `+column+` >= ?
 		ORDER BY id DESC LIMIT 1`, jobs.PreviewLockKey(s.id), kind, want, since).Scan(&state, &text)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
 		return err
+	case state == jobs.StateSucceeded && kind == jobs.KindPreviewRead: // read, and the file was dropped since
 	case state == jobs.StateFailed && text == interruptedText && s.again():
 	default:
-		if kind == jobs.KindPreviewSeed && text != "" && text != interruptedText {
-			return s.set("failed", what+" failed: "+text) // the copy's own sentences (seed.go)
+		if text != "" && text != interruptedText {
+			return s.set("failed", what+" failed: "+text) // the jobs' own sentences (read.go, seed.go)
 		}
 		return s.set("failed", what+" failed")
 	}
 	var after func()
 	reason, err := s.attempt(func() (err error) {
-		_, after, err = s.p.Jobs.EnqueuePreviewJobTx(s.ctx, s.tx, kind, jobs.PreviewStep{Preview: s.id, Commit: want}, 3600)
+		timeout := 3600
+		if kind == jobs.KindPreviewSeed {
+			timeout = jobs.BackupJobTimeoutS // a large database takes as long as its restore
+		}
+		_, after, err = s.p.Jobs.EnqueuePreviewJobTx(s.ctx, s.tx, kind, jobs.PreviewStep{Preview: s.id, Commit: want}, timeout)
 		return err
 	})
 	if err != nil {

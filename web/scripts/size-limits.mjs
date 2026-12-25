@@ -271,8 +271,9 @@ export const JS_TRACKS = {
 	// +9.8 KB (515.0 -> 524.8 KB), and 0.4 KB for what the review asked (525.2 KB), and 0.9 KB for the accessibility review (526.1 KB). Two route chunks, opened rarely; the first load grows by 0.1 KB.
 	adoptScreens: 11_100,
 	// Block 3 merged (2026-12-25): adoption and the previews, builder servers, Compose changes and Railpack in one build take
-	// 0.7 KB more than their tracks, measured 557.9 KB in all, first load 45.6 KB.
-	mergedBlock3: 800
+	// 0.7 KB more than their tracks, measured 557.9 KB in all, first load 45.6 KB. With 45-B's read of a preview's Compose
+	// file: +0.5 KB (558.4 KB).
+	mergedBlock3: 1_300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

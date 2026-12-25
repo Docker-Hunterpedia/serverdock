@@ -88,13 +88,18 @@ func (p *Previews) armLocked() {
 		}
 		return
 	}
-	if p.stop != nil {
-		return
-	}
 	tries := len(retryDelays) - 1
 	for _, u := range p.unsent {
 		tries = min(tries, u.tries)
 	}
+	due := p.now().Add(retryDelays[tries])
+	if p.stop != nil {
+		if !due.Before(p.due) {
+			return
+		}
+		p.stop() // a new failure does not wait out another's long wait
+	}
+	p.due = due
 	after := p.after
 	if after == nil {
 		after = func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop }
@@ -175,7 +180,7 @@ func (p *Previews) report(ctx context.Context, id int64) {
 		}
 	case "removing", "closed":
 		// The pull request is still open: the last status must not offer a dead address.
-		if (code != reasonAge && code != reasonRemoved) || strings.HasSuffix(sent, ":removed") {
+		if (code != reasonAge && code != reasonRemoved && code != reasonRestored) || strings.HasSuffix(sent, ":removed") {
 			return
 		}
 		st.State, st.Description = commitstatus.Failure, "The preview was removed"

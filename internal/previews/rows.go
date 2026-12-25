@@ -54,10 +54,12 @@ type PreviewOut struct {
 	Addresses     []string `json:"addresses"`
 	Server        string   `json:"server,omitempty" doc:"the server the preview is on, or will be made on; empty: this one"`
 	// BehindLogin: every address asks for a login.
-	BehindLogin bool   `json:"behind_login"`
-	ExpiresAt   string `json:"expires_at"`
-	CreatedAt   string `json:"created_at"`
-	ClosedAt    string `json:"closed_at,omitempty"`
+	BehindLogin bool `json:"behind_login"`
+	// LoginPending: a changed login has not reached the proxy.
+	LoginPending bool   `json:"login_pending,omitempty"`
+	ExpiresAt    string `json:"expires_at"`
+	CreatedAt    string `json:"created_at"`
+	ClosedAt     string `json:"closed_at,omitempty"`
 }
 
 // ListOut is what previews.list answers.
@@ -69,7 +71,7 @@ const previewColumns = `v.base_project, v.number, v.state, ifnull(v.reason_code,
 	ifnull(v.approved_sha, ''), ifnull(v.applied_sha, ''), ifnull(p.name, ''), ifnull(v.project_id, 0), v.expires_at, v.created_at, ifnull(v.closed_at, ''),
 	ifnull(v.status_error, ''),
 	CASE WHEN v.project_id IS NOT NULL THEN ifnull(p.server_name, '')
-		ELSE ifnull((SELECT x.server_name FROM preview_settings x JOIN projects b ON b.id = x.project_id WHERE b.name = v.base_project), '') END`
+		ELSE ifnull((SELECT x.server_name FROM preview_settings x JOIN projects b ON b.id = x.project_id WHERE b.name = v.base_project), '') END, v.login_pending`
 
 // readPreviews answers the rows of where, the open ones first, then the last changed.
 func readPreviews(ctx context.Context, q querier, where string, args ...any) ([]PreviewOut, error) {
@@ -81,11 +83,12 @@ func readPreviews(ctx context.Context, q querier, where string, args ...any) ([]
 	defer rows.Close()
 	out := []PreviewOut{}
 	var projects []int64
+	var unsent []bool // a login the proxy does not have yet
 	for rows.Next() {
 		var p PreviewOut
-		var project int64
+		var project, pending int64
 		if err := rows.Scan(&p.Project, &p.Number, &p.State, &p.ReasonCode, &p.Reason, &p.Fork, &p.Branch, &p.Commit,
-			&p.Approved, &p.Applied, &p.Preview, &project, &p.ExpiresAt, &p.CreatedAt, &p.ClosedAt, &p.StatusError, &p.Server); err != nil {
+			&p.Approved, &p.Applied, &p.Preview, &project, &p.ExpiresAt, &p.CreatedAt, &p.ClosedAt, &p.StatusError, &p.Server, &pending); err != nil {
 			return nil, err
 		}
 		p.Branch = agent.CleanText(p.Branch, 255)
@@ -93,7 +96,7 @@ func readPreviews(ctx context.Context, q querier, where string, args ...any) ([]
 		p.StatusError = agent.CleanText(p.StatusError, 200) // it can quote the provider
 		p.NeedsApproval = p.Fork && p.Approved != p.Commit && p.State != "closed" && p.State != "removing"
 		p.Addresses = []string{}
-		out, projects = append(out, p), append(projects, project)
+		out, projects, unsent = append(out, p), append(projects, project), append(unsent, pending > 0)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -106,6 +109,8 @@ func readPreviews(ctx context.Context, q querier, where string, args ...any) ([]
 		if err := addresses(ctx, q, project, &out[i]); err != nil {
 			return nil, err
 		}
+		out[i].LoginPending = out[i].BehindLogin && unsent[i]
+		out[i].BehindLogin = out[i].BehindLogin && !unsent[i]
 	}
 	return out, nil
 }
@@ -296,7 +301,7 @@ func (d Deps) rebuild(ctx context.Context, in NumberIn) (PreviewOut, error) {
 		expires := d.now().UTC().AddDate(0, 0, r.maxAgeDays).Format(timeLayout)
 		if r.state == "closed" || r.state == "removing" {
 			switch r.reason {
-			case reasonAge, reasonRemoved:
+			case reasonAge, reasonRemoved, reasonRestored:
 			case reasonReopened:
 				return nil // it starts again already
 			default:
@@ -328,7 +333,7 @@ func (d Deps) rebuild(ctx context.Context, in NumberIn) (PreviewOut, error) {
 			expires = "" // age counts from the last push
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE previews SET state = ?1, reason_code = NULL, reason = NULL, closed_at = NULL, applied_sha = NULL, applied_at = NULL,
-			retries = 0, expires_at = CASE WHEN ?2 = '' THEN expires_at ELSE ?2 END, updated_at = ?3 WHERE id = ?4`, state, expires, now, r.id)
+			read_sha = NULL, compose_file = NULL, retries = 0, expires_at = CASE WHEN ?2 = '' THEN expires_at ELSE ?2 END, updated_at = ?3 WHERE id = ?4`, state, expires, now, r.id)
 		return err
 	})
 }

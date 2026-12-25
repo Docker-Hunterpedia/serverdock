@@ -219,7 +219,7 @@ func (k *PreviewKit) Deploy(ctx context.Context, tx *sql.Tx, service, from int64
 	snap := k.d.snapshotOf(r, live.ImageRef, f)
 	snap.ImageID, snap.RepoDigest = live.ImageID, live.RepoDigest
 	if live.ConfigFileID != 0 {
-		if err := k.fileOf(ctx, tx, from, service, live, &snap, f); err != nil {
+		if err := k.fileOf(ctx, tx, from, service, live, &snap); err != nil {
 			return none, err
 		}
 	}
@@ -241,7 +241,7 @@ func (k *PreviewKit) Deploy(ctx context.Context, tx *sql.Tx, service, from int64
 // settings, as that version runs: its port and whatever else it says. The limits of the
 // preview stay the ceiling (layFile takes the smaller). The preview gets a copy of the file,
 // sealed for its own service. Everything is read in tx: the preview's rows may be new.
-func (k *PreviewKit) fileOf(ctx context.Context, tx *sql.Tx, from, service int64, live Snapshot, snap *Snapshot, f frozen) error {
+func (k *PreviewKit) fileOf(ctx context.Context, tx *sql.Tx, from, service int64, live Snapshot, snap *Snapshot) error {
 	data, err := openConfig(ctx, tx, k.d.Box, from, live.ConfigFileID)
 	if err != nil {
 		return err
@@ -265,6 +265,23 @@ func (k *PreviewKit) fileOf(ctx context.Context, tx *sql.Tx, from, service int64
 		return err
 	}
 	snap.ConfigFileID, err = storeConfig(ctx, tx, k.d.Box, service, data, k.d.stamp())
+	return err
+}
+
+// SendRoutes gives the proxy of the service's server its routes again: a preview's login
+// changed, and without a deploy the old password would go on working.
+func (k *PreviewKit) SendRoutes(ctx context.Context, service int64) error {
+	if !k.Addresses() {
+		return nil
+	}
+	ctx, _, err := k.d.onServer(ctx, service, false)
+	if err != nil {
+		return err
+	}
+	applied, notice, err := k.d.applyDomainChange(ctx, func() error { return nil }, "")
+	if err == nil && !applied {
+		err = actions.Conflict("%s", notice)
+	}
 	return err
 }
 

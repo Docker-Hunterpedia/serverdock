@@ -122,7 +122,8 @@ func TestRebuild(t *testing.T) {
 		"closed by age":        {`state = 'closed', reason_code = 'age', closed_at = 'x'`, "creating - - - 0"},
 		"closed by the button": {`state = 'closed', reason_code = 'removed', closed_at = 'x'`, "creating - - - 0"},
 		// The delete goes on; the preview starts again after it.
-		"removing by age": {`state = 'removing', reason_code = 'age', closed_at = NULL`, "removing reopened " + shaA + " x 2"},
+		"removing by age":    {`state = 'removing', reason_code = 'age', closed_at = NULL`, "removing reopened " + shaA + " x 2"},
+		"removing: restored": {`state = 'removing', reason_code = 'restored', closed_at = NULL`, "removing reopened " + shaA + " x 2"},
 	} {
 		set(c.set)
 		if _, err := g.rebuild(); err != nil || forgotten() != c.want {

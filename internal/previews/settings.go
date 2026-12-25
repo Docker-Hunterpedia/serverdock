@@ -99,7 +99,7 @@ type SettingsIn struct {
 	MemoryMB         int      `json:"memory_mb,omitempty" doc:"the most a container may use, 64 to 65536 (default 512); a database gets at least what its engine needs (MySQL and MongoDB 1024)"`
 	CPUsMilli        int      `json:"cpus_milli,omitempty" doc:"the most a container may use, 50 to 64000 (default 500)"`
 	Variables        []VarIn  `json:"variables,omitempty" doc:"the complete list: what is not listed is not set"`
-	Seed             []string `json:"seed,omitempty" doc:"database services that start with the newest backup that was read back"`
+	Seed             []string `json:"seed,omitempty" doc:"database services that start with the newest backup that was read back. Everyone who can push a branch can read this data, and the app may act on it"`
 	LoginUser        string   `json:"login_user,omitempty" doc:"the site login of previews whose service has none"`
 	LoginPassword    string   `json:"login_password,omitempty" sd:"secret" doc:"empty keeps the stored password of the same user"`
 }
@@ -547,9 +547,9 @@ func (d Deps) settingsSet(ctx context.Context, actor actions.Actor, in SettingsI
 
 		var oldLoginUser, oldHash, public sql.NullString
 		var oldSecret []byte
-		var oldRepo, oldProvider string
-		err = tx.QueryRowContext(ctx, `SELECT repo_url, provider, login_user, login_hash, hook_public_id, hook_secret FROM preview_settings WHERE project_id = ?`, project).
-			Scan(&oldRepo, &oldProvider, &oldLoginUser, &oldHash, &public, &oldSecret)
+		var oldRepo, oldProvider, oldCompose string
+		err = tx.QueryRowContext(ctx, `SELECT repo_url, provider, login_user, login_hash, hook_public_id, hook_secret, ifnull(compose_path, '') FROM preview_settings WHERE project_id = ?`, project).
+			Scan(&oldRepo, &oldProvider, &oldLoginUser, &oldHash, &public, &oldSecret, &oldCompose)
 		fresh := errors.Is(err, sql.ErrNoRows)
 		if err != nil && !fresh {
 			return err
@@ -710,6 +710,12 @@ func (d Deps) settingsSet(ctx context.Context, actor actions.Actor, in SettingsI
 			}
 		}
 		now := d.stamp()
+		// A file read from another path or repository is not this one's.
+		if !fresh && (oldRepo != repo.url || oldCompose != in.ComposePath) {
+			if _, err := tx.ExecContext(ctx, `UPDATE previews SET read_sha = NULL, compose_file = NULL, updated_at = ? WHERE base_project = ? AND state NOT IN ('closed', 'removing')`, now, name); err != nil {
+				return err
+			}
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO preview_settings(project_id, enabled, enabled_by, provider, repo_url, github_installation, github_repo, credential_id, status_credential_id,
 				compose_path, server_name, base_domain, wildcard_id, shared_site_ok, forks, max_open, max_age_days, memory_mb, cpus_milli, env, env_names_json, seed_json,
 				login_user, login_hash, hook_public_id, hook_secret, created_at, updated_at)

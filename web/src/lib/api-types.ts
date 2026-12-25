@@ -3651,7 +3651,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
+        /** Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default, except a preview's, which are always deleted. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
         post: operations["services.delete"];
         delete?: never;
         options?: never;
@@ -11684,6 +11684,7 @@ export interface components {
             expires_at: string;
             /** @description from a fork or a bot: each commit needs an approval */
             fork: boolean;
+            login_pending?: boolean;
             needs_approval: boolean;
             /** @description the pull or merge request */
             number: number;
@@ -11790,6 +11791,7 @@ export interface components {
                 expires_at: string;
                 /** @description from a fork or a bot: each commit needs an approval */
                 fork: boolean;
+                login_pending?: boolean;
                 needs_approval: boolean;
                 /** @description the pull or merge request */
                 number: number;
@@ -11826,6 +11828,7 @@ export interface components {
             expires_at: string;
             /** @description from a fork or a bot: each commit needs an approval */
             fork: boolean;
+            login_pending?: boolean;
             needs_approval: boolean;
             /** @description the pull or merge request */
             number: number;
@@ -11861,6 +11864,7 @@ export interface components {
             expires_at: string;
             /** @description from a fork or a bot: each commit needs an approval */
             fork: boolean;
+            login_pending?: boolean;
             needs_approval: boolean;
             /** @description the pull or merge request */
             number: number;
@@ -11959,7 +11963,7 @@ export interface components {
             provider?: string;
             /** @description https://host/owner/repo; with github also owner/name */
             repository?: string;
-            /** @description database services that start with the newest backup that was read back */
+            /** @description database services that start with the newest backup that was read back. Everyone who can push a branch can read this data, and the app may act on it */
             seed?: string[];
             /** @description the enrolled server previews run on; empty: the panel's server */
             server?: string;
@@ -13320,7 +13324,7 @@ export interface components {
             };
         };
         ServicesDeleteInput: {
-            /** @description also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted */
+            /** @description also delete the service's named volumes, detached ones included, and their data (default false: they are kept; a preview's service has its volumes deleted whatever this says). A volume still in use by a container is kept. Bind mounts are never deleted */
             delete_volumes?: boolean;
             /** @description for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay) */
             forget?: boolean;

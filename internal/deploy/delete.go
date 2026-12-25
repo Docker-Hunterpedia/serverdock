@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -123,7 +124,7 @@ type ServiceDeleteIn struct {
 	// DeleteVolumes also removes the service's named volumes (the detached ones too) and
 	// their data. It is asked for each delete and never remembered: a "delete again" after
 	// a refusal asks again. A volume that a container still uses is kept.
-	DeleteVolumes bool `json:"delete_volumes,omitempty" doc:"also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted"`
+	DeleteVolumes bool `json:"delete_volumes,omitempty" doc:"also delete the service's named volumes, detached ones included, and their data (default false: they are kept; a preview's service has its volumes deleted whatever this says). A volume still in use by a container is kept. Bind mounts are never deleted"`
 	// Forget removes the service's rows of a REVOKED server without touching that server: its
 	// containers and volumes there are left as they are. Refused in any other state.
 	Forget bool `json:"forget,omitempty" doc:"for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay)"`
@@ -161,7 +162,13 @@ func (d *svcDeps) queueDelete(ctx context.Context, c actions.Call, in ServiceDel
 	if err := d.DB.R.QueryRowContext(ctx, stopGraceSQL, r.id).Scan(&grace); err != nil {
 		return DeleteOut{}, err
 	}
-	n := jobs.NewDelete{ServiceID: r.id, Target: target, Actor: jobs.ActorOf(c.Actor), StopGraceS: grace, DeleteVolumes: in.DeleteVolumes}
+	// A preview's volumes always go with their service: they can hold a copy of data, and
+	// nothing would name them once the service is gone.
+	preview, err := previewService(ctx, d.DB.R, r.id)
+	if err != nil {
+		return DeleteOut{}, err
+	}
+	n := jobs.NewDelete{ServiceID: r.id, Target: target, Actor: jobs.ActorOf(c.Actor), StopGraceS: grace, DeleteVolumes: in.DeleteVolumes || preview}
 	n.InTx = func(ctx context.Context, tx *sql.Tx) error {
 		if inTx != nil {
 			if err := inTx(ctx, tx, r.id); err != nil {
@@ -188,6 +195,18 @@ func (d *svcDeps) queueDelete(ctx context.Context, c actions.Call, in ServiceDel
 		return DeleteOut{}, err
 	}
 	return DeleteOut{Service: target, Job: out.JobID, Status: jobs.StateQueued, Cancelled: len(out.Cancelled), Flagged: len(out.CancelRunning)}, nil
+}
+
+// auditDelete records that a preview's volumes go, though the request did not ask.
+func (d *svcDeps) auditDelete(in ServiceDeleteIn) map[string]any {
+	r, err := d.load(context.Background(), d.DB.R, in.Service)
+	if err != nil {
+		return nil
+	}
+	if preview, err := previewService(context.Background(), d.DB.R, r.id); err != nil || !preview {
+		return nil
+	}
+	return map[string]any{"preview_volumes_deleted": true}
 }
 
 // deletingError is the refusal of a second delete; it keeps the reason apart for
@@ -433,6 +452,12 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		out.Volumes = notes
 		if ferr != nil {
 			return fail(ferr.Error())
+		}
+		// A preview does not leave data behind: the delete fails and is tried again.
+		if preview, err := previewService(ctx, r.cfg.DB.R, p.Service); err != nil {
+			return fail("the service could not be read")
+		} else if preview && slices.ContainsFunc(notes, func(n string) bool { return strings.HasSuffix(n, volumeInUse) }) {
+			return fail("a volume of the preview is in use by another container, so its data is still there")
 		}
 	}
 
@@ -748,6 +773,14 @@ func (r *Runner) deleteVolumes(ctx context.Context, service int64, remove bool) 
 	return notes, nil
 }
 
+const volumeInUse = " kept: in use by another container"
+
+// previewService reports whether the service is in a preview's project.
+func previewService(ctx context.Context, q rowQuerier, service int64) (yes bool, err error) {
+	err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews v JOIN services s ON s.project_id = v.project_id WHERE s.id = ?)`, service).Scan(&yes)
+	return yes, err
+}
+
 func (r *Runner) removeVolume(ctx context.Context, service int64, name string) (string, error) {
 	var last error
 	for try := 0; try < 2; try++ {
@@ -763,7 +796,7 @@ func (r *Runner) removeVolume(ctx context.Context, service int64, name string) (
 			}
 			return "volume " + name + " removed", nil // the first answer was a timeout: it is gone now
 		case agentops.IsCode(err, agent.CodeConflict):
-			return "volume " + name + " kept: in use by another container", nil
+			return "volume " + name + volumeInUse, nil
 		case agentops.IsCode(err, agent.CodeRefusedUnowned):
 			return "volume " + name + " kept: not ServerDock's (no ServerDock labels, another driver, options or owner)", nil
 		case isDockerTrouble(err):

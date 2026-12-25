@@ -324,7 +324,7 @@
 					</div>
 				{/each}
 			{/if}
-			<Field id="pv-compose" label="Compose file (optional)" hint="Its path in the repository. Empty: the project's services as they are." error={errors['pv-compose']} bind:value={composePath} />
+			<Field id="pv-compose" label="Compose file (optional)" hint="Its path in the repository. Empty: the project's services as they are. Previews cannot be made from this file yet: with a path here, only the comparison works and new commits are not deployed." error={errors['pv-compose']} bind:value={composePath} />
 		</fieldset>
 
 		<fieldset>
@@ -359,6 +359,9 @@
 				{maxOpen} previews × {services.length} {services.length === 1 ? 'service' : 'services'} × {memory} MB: up to {size(need)}.{#if have}{' '}This server has {size(have)}.{/if}
 				{#if have && need > have}{' '}<strong>That is more than it has.</strong>{/if}
 			</p>
+			{#if settings.preview_memory_mb}
+				<p data-testid="preview-memory">As saved, one preview may use up to {settings.preview_memory_mb} MB in all, counting the least each database needs.{#if seed.length && have && settings.preview_memory_mb + 400 > have}{' '}<strong>With 400 MB kept free for the server, that is too much for a copy of data.</strong>{/if}</p>
+			{/if}
 		</fieldset>
 
 		<fieldset>

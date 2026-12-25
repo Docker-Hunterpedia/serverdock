@@ -42,11 +42,41 @@ preview was made does not reach that preview, also not with Rebuild: remove the
 preview, then press Rebuild when it says Closed. A fork's commit then needs its
 approval again.
 
+## A copy of data
+
+A preview's database starts empty, or with the newest backup that was read back, when
+the preview settings say so. Everyone who can push a branch can then read that data,
+and the app may act on it, for example by sending e-mail to real customers. Every
+address of such a preview needs a password. A fork's preview never gets a copy.
+
+The data is copied once, before the preview's apps first start. A preview that has
+already run keeps what it holds and goes on without a copy when copies are switched on later, and says so on its line: remove it and open
+it again to start with a copy.
+
+A preview's database may use what the previews' memory limit says, but never less than
+its engine needs: MySQL and MongoDB get at least 1024 MB, whatever a smaller limit
+says. The settings show what one preview may use in all, and no copy is made on a
+server with less than that plus 400 MB.
+
+A copy carries everything the database holds, also what the app keeps there to reach
+others: API keys, session tokens, webhook addresses, and in PostgreSQL the passwords of
+foreign servers (user mappings). The preview's own jobs run on it. Whoever can push a
+branch of the repository can read all of it.
+
+No backup is made of a preview, and deleting one of its services deletes its volumes.
+
+When a ServerDock backup is restored, every open preview is removed, with its volumes;
+the next push, or Create preview, makes it again. A preview made after the backup was
+taken is not known to the restored ServerDock: look for its containers and volumes with
+`docker ps -a` and `docker volume ls` and remove them by hand.
+
 ## What the Git provider is told
 
-Each commit of a preview gets one commit status, named "ServerDock preview": pending while it waits or is made, success only when every deploy passed, failure with a short sentence otherwise. It links to the preview's address, never to the panel. GitHub uses the GitHub App; GitLab and Gitea need the status token of the preview settings. A status that could not be sent is tried again at the next change or the daily run, and does not change the preview.
+Each commit of a preview gets one commit status, named "ServerDock preview": pending while it waits or is made, success only when every deploy passed, failure with a short sentence otherwise. It links to the preview's address, never to the panel. GitHub uses the GitHub App; GitLab and Gitea need the status token of the preview settings. A status that could not be sent is tried again after 1, 5 and 30 minutes, then hourly, six times in all, and at the next change, start or daily run. It does not change the preview.
 
 ## What the Compose file changes
+
+Previews cannot be made from this file yet: with a path here, only the comparison works and new commits are not deployed.
 
 `previews.compose_diff` (`{"project": "shop", "number": 7}`) compares the Compose file at the preview's commit with what was last applied to the project, or, where no file was ever applied, with the settings of its services. Members and administrators can ask, and API tokens with write access; AI clients cannot. Each call is in the audit log.
 

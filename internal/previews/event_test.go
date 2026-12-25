@@ -167,10 +167,17 @@ func TestPreviewEventLife(t *testing.T) {
 	g.exec(`UPDATE previews SET state = 'closed', closed_at = 'x', reason_code = 'removed'`)
 	step(ev{"updated", shaB, 12, false}, ignoredEnded, "closed removed a -")
 	step(ev{"reopened", shaB, 13, false}, "", "creating - b -")
+	// Removed by a restore of ServerDock: a new commit or a reopen brings it back.
+	g.exec(`UPDATE previews SET state = 'closed', closed_at = 'x', reason_code = 'restored'`)
+	step(ev{"updated", shaB, 13, false}, ignoredEnded, "closed restored b -")
+	step(ev{"updated", shaC, 14, false}, "", "creating - c -")
+	g.exec(`UPDATE previews SET state = 'closed', closed_at = 'x', reason_code = 'restored'`)
+	step(ev{"reopened", shaB, 15, false}, "", "creating - b -")
+
 	// A close after it ended some other way: from now on only a reopen.
 	g.exec(`UPDATE previews SET state = 'closed', closed_at = 'x', reason_code = 'age'`)
-	step(ev{"closed", shaB, 14, false}, "", "closed closed b -")
-	step(ev{"updated", shaC, 15, false}, ignoredEnded, "closed closed b -")
+	step(ev{"closed", shaB, 16, false}, "", "closed closed b -")
+	step(ev{"updated", shaC, 17, false}, ignoredEnded, "closed closed b -")
 
 	// Waiting and limit hold nothing: a close is a plain write.
 	g.exec(`DELETE FROM previews`)

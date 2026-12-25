@@ -50,6 +50,18 @@ func (s *settling) remove() error {
 	if err != nil {
 		return err
 	}
+	if reading {
+		// Also with no program to delete, whose delete would stop it too: a copy can take hours.
+		after, err := s.p.Jobs.CancelPreviewWorkTx(s.ctx, s.tx, s.id)
+		if err != nil {
+			return err
+		}
+		s.after = append(s.after, after)
+		// One that was only queued is gone now, and nothing would settle the row again.
+		if reading, err = s.exists(`SELECT 1 FROM jobs WHERE lock_key = ? AND state IN ('queued', 'running')`, jobs.PreviewLockKey(s.id)); err != nil {
+			return err
+		}
+	}
 	if s.project != 0 {
 		// Only the project made for this preview. Read again by every delete job.
 		own, err := s.exists(`SELECT 1 FROM projects WHERE id = ?1 AND environment = 'pr-' || ?2 AND environment_of = ?3`, s.project, s.number, s.base)
@@ -144,11 +156,12 @@ func (s *settling) deleteServices(services []service, reading bool) error {
 // was reopened meanwhile.
 func (s *settling) finish() error {
 	now := s.stamp()
-	if _, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET applied_sha = NULL, applied_at = NULL, read_sha = NULL, compose_file = NULL, seeded_at = NULL, seed_from = NULL,
+	if _, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET applied_sha = NULL, applied_at = NULL, read_sha = NULL, compose_file = NULL, seeded_at = NULL, seed_started_at = NULL, seed_from = NULL,
 		retries = 0, reason = NULL, approved_sha = NULL, approved_by = NULL, approved_at = NULL, updated_at = ? WHERE id = ?`, now, s.id); err != nil {
 		return err
 	}
-	s.applied, s.appliedAt, s.readSHA, s.seededAt, s.retries, s.approved = "", "", "", "", 0, ""
+	s.updated = now // a read cancelled for the removal is not this round's outcome
+	s.applied, s.appliedAt, s.readSHA, s.seededAt, s.seedFrom, s.retries, s.approved = "", "", "", "", "", 0, ""
 	if s.p.Resolve != nil {
 		key := s.alertKey()
 		s.after = append(s.after, func() { s.p.Resolve(key) })

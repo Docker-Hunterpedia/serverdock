@@ -37,7 +37,7 @@ const SETTINGS: Settings = {
 	base_domain: 'preview.example.com', use_wildcard: false, shared_site_ok: false, forks: true, max_open: 3, max_age_days: 7, memory_mb: 512, cpus_milli: 500,
 	variables: [{ service: 'web', name: 'PUBLIC_NAME', secret: false, build: false }, { service: 'web', name: 'API_KEY', secret: true, build: false }],
 	seed: [], services: [{ name: 'web', variables: ['PUBLIC_NAME', 'API_KEY'], files: ['/etc/app.conf'], has_address: true, has_login: false }],
-	server_memory_bytes: 1024 * 1024 * 1024, open_previews: 3, waiting_full: true
+	server_memory_bytes: 1024 * 1024 * 1024, preview_memory_mb: 1536, open_previews: 3, waiting_full: true
 };
 
 /** The list cannot be read (a 409: the browser's own line about it is not a test failure). */
@@ -434,6 +434,13 @@ test('[mocked previews] the Compose changes in the approval dialog, before the c
 	expect(asked).toEqual([12]);
 });
 
+test('[mocked previews] what one preview may use is said before there is one', async ({ page, server, admin }) => {
+	await mock(page, [], SETTINGS);
+	await open(page, server, admin);
+	await goto(page, server);
+	await expect(page.getByTestId('preview-memory')).toContainText('As saved, one preview may use up to 1536 MB in all');
+});
+
 test('[mocked previews] switched off: Remove all; a member sees the list without the settings', async ({ page, server, admin }) => {
 	await open(page, server, admin);
 	const calls = await mock(page, STATES, { ...SETTINGS, enabled: false });
@@ -592,4 +599,13 @@ test('[mocked domains] a name that a wildcard serves says so under its state on 
 	await page.goto(`${server.baseURL}/services/shop/web/domains`);
 	for (const words of ['Served by a wildcard', 'Waiting for the wildcard']) await expect(page.getByText(words, { exact: true }).filter({ visible: true })).toBeVisible();
 	await noHScroll(page);
+});
+
+test('[mocked previews] a changed login that the proxy lacks is not called open', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	await mock(page, [preview(19, { state: 'active', addresses: ['pr-19-web-shop.preview.example.com'], login_pending: true, preview: 'shop-pr-19' })], SETTINGS);
+	await goto(page, server);
+	const card = page.getByTestId('card-previews');
+	await expect(card.getByText('A changed login has not reached the proxy yet').filter({ visible: true })).toBeVisible();
+	await expect(card).not.toContainText('Open to everyone who knows the address');
 });
