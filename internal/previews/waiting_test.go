@@ -2,9 +2,12 @@ package previews
 
 import (
 	"context"
+	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 )
 
 // second adds a preview like the first one, with that number, and settles it.
@@ -107,5 +110,31 @@ func TestServerBackRemoves(t *testing.T) {
 	s.p.sending.Wait()
 	if got := s.pending(); got != "service_delete shop-pr-1/web" {
 		t.Error(got, s.state())
+	}
+}
+
+// The sender of an event, or the browser, goes away between the change and what follows it.
+func TestSettleOutlivesItsCaller(t *testing.T) {
+	g := newRig(t)
+	g.save(nil)
+	g.event(ev{"opened", shaA, 1, false})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var after []error
+	d := Deps{DB: g.st, Box: g.box, Now: func() time.Time { return g.now }, Settle: func(c context.Context, _ int64) error {
+		cancel()
+		after = append(after, c.Err())
+		return nil
+	}}
+	// The answer is read with the caller's context, so it may fail: the row is settled.
+	_, _ = d.change(ctx, NumberIn{Project: "shop", Number: 1}, func(*sql.Tx, row) error { return nil })
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	if _, err := d.event(ctx, webhook.PullInput{Project: "shop", Provider: "gitea", Repo: "git.example.net/acme/shop", Number: 2, Action: "opened", HeadRef: "topic",
+		HeadSHA: shaB, UpdatedAt: "2026-03-01T10:00:09.000Z", Deliveries: []string{"id:late"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 2 || after[0] != nil || after[1] != nil {
+		t.Error(after)
 	}
 }
