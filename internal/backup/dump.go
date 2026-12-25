@@ -206,13 +206,14 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 		if pw := p.env[t.PassVar]; pw != "" {
 			s.Env = []string{"PGPASSWORD=" + pw}
 		}
+		// A time limit a person set for the role would cut even the SET with which pg_dump and
+		// pg_restore begin, and the size query.
+		s.Env = append(s.Env, "PGOPTIONS=-c statement_timeout=0")
 		if restore {
 			// The dump arrives on stdin; one transaction, stopped at the first error, so
 			// a failed or cut-short restore commits nothing.
 			s.Cmd = []string{"pg_restore", "--clean", "--if-exists", "--no-owner", "--single-transaction", "--exit-on-error", "-U", p.info.User, "-d", p.info.DBName}
 		} else {
-			// A time limit a person set for the role must not cut the size query.
-			s.Env = append(s.Env, "PGOPTIONS=-c statement_timeout=0")
 			s.Cmd = []string{"pg_dump", "-Fc", "-U", p.info.User, "-d", p.info.DBName}
 			s.SizeCmd = []string{"psql", "-XAt", "-U", p.info.User, "-d", p.info.DBName, "-c", "SELECT pg_database_size(current_database())"}
 		}

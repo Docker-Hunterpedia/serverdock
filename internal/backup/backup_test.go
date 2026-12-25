@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -448,6 +449,9 @@ func TestRestoreNeedsConfirmationAndTakesAPreRestoreBackup(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 	r := g.ops.restores[0]
+	if !slices.Contains(r.Dump.Env, "PGOPTIONS=-c statement_timeout=0") {
+		t.Error("a time limit of the role can cut the restore's first statement")
+	}
 	if strings.Join(r.Dump.Cmd, " ") != "pg_restore --clean --if-exists --no-owner --single-transaction --exit-on-error -U app -d app" || r.RawBytes != 400 || len(r.DataKey) == 0 {
 		t.Fatalf("%v", r.Dump.Cmd)
 	}
