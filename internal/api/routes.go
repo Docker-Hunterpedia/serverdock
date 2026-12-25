@@ -98,6 +98,9 @@ type Config struct {
 	DebugExtra []func(*http.ServeMux)
 	// Hooks verifies webhook deliveries (plan 0007); nil makes the webhook routes 404.
 	Hooks Hooks
+	// PushMissed is told of a delivery's call that did not run, so that the app's page can
+	// say when a move was why (plan 0046); nil: nothing.
+	PushMissed func(ctx context.Context, target string)
 	// MCP is the read-only MCP endpoint (plan 0012); nil means POST /mcp answers 404.
 	MCP *mcp.Server
 	// LiveLogs opens a service's live output for the WebSocket route (plan 0011); nil

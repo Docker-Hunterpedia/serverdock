@@ -703,3 +703,35 @@ func TestCancelOfAMoveThatEndedMeanwhile(t *testing.T) {
 		}
 	}
 }
+
+// A push that arrives while the app is being moved is noted on the move and shown on both
+// apps until the next deploy.
+func TestPushDuringAMoveIsShown(t *testing.T) {
+	ctx := context.Background()
+	m := newMoveRig(t)
+	shown := func(ref string) string {
+		t.Helper()
+		res, err := m.reg.Invoke(ctx, adminActor(), "services.get", []byte(`{"service":"`+ref+`"}`), actions.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Out.(ServiceOut).PushMissedAt
+	}
+	mustExec(t, m.st, `UPDATE deploys SET created_at = '2000-01-01T00:00:00.000Z'`)
+	if err := NotePushMissed(ctx, m.st, "p/web", time.Now()); err != nil || shown("p/web") != "" {
+		t.Fatal(err, "noted without a move")
+	}
+	if _, err := m.move(); err != nil {
+		t.Fatal(err)
+	}
+	if err := NotePushMissed(ctx, m.st, "p/web", time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if shown("p/web") == "" || shown("p-2/web") == "" {
+		t.Fatal("not shown")
+	}
+	mustExec(t, m.st, `UPDATE deploys SET created_at = '2999-01-01T00:00:00.000Z' WHERE service_id = 1`)
+	if shown("p/web") != "" || shown("p-2/web") == "" {
+		t.Fatal("not cleared by a deploy")
+	}
+}

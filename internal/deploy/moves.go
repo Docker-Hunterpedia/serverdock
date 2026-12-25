@@ -322,3 +322,19 @@ func registerMoveActions(r *actions.Registry, d *svcDeps) {
 		Execute: d.goBack,
 	})
 }
+
+// NotePushMissed records on an open move of the app target (<project>/<service>) that a push
+// for it arrived and was not deployed. An app that is not being moved has none.
+func NotePushMissed(ctx context.Context, db *store.Store, target string, now time.Time) error {
+	project, service, ok := strings.Cut(target, "/")
+	if !ok {
+		return nil
+	}
+	return db.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE app_moves SET choices_json = json_set(choices_json, '$.push_missed_at', ?1)
+			WHERE mode = 'move' AND state IN ('preparing', 'running', 'returning')
+			AND (SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ?2 AND s.name = ?3) IN (from_service_id, to_service_id)`,
+			jobs.FormatTime(now), project, service)
+		return err
+	})
+}
