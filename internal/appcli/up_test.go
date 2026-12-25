@@ -420,3 +420,18 @@ func TestUpTheUploadOutlastsTheCallLimit(t *testing.T) {
 		t.Fatalf("%q %v", got, err)
 	}
 }
+
+// A port that only serverdock.toml names does not serve a domain, so that is said.
+func TestUpSaysADomainNeedsTheAppsPort(t *testing.T) {
+	dir := project(t, map[string]string{"Dockerfile": "FROM scratch", "serverdock.toml": "version = 1\n[app]\nport = 3000\n"})
+	for _, noPort := range []bool{true, false} {
+		p, _ := upPanel(t)
+		p.on("builds.upload_begin", m{"upload": "0123456789abcdef0123456789abcdef", "no_port": noPort}).
+			on("builds.get", m{"build": m{"status": "succeeded", "deploy": 8}})
+		r := signedIn(t, p)
+		r.up(t, exitOK, "is live", dir, "--service", "shop/web", "--yes")
+		if said := strings.Contains(r.stderr.String(), "names port 3000, but the app has no port of its own"); said != noPort {
+			t.Errorf("no_port %v: %s", noPort, r.stderr.String())
+		}
+	}
+}

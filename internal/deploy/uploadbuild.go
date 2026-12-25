@@ -47,6 +47,8 @@ type UploadBeginOut struct {
 	ExpiresAt string `json:"expires_at"`
 	// ReplacedByPush: the service builds from git too, so the next push replaces the upload.
 	ReplacedByPush bool `json:"replaced_by_push,omitempty"`
+	// NoPort: the app has no port saved, which a domain needs even when serverdock.toml names one.
+	NoPort bool `json:"no_port,omitempty"`
 }
 
 // StartUploadIn is the input of builds.start_upload.
@@ -184,7 +186,7 @@ func (e *BuildEngine) uploadBegin(ctx context.Context, c actions.Call, store *up
 	if err != nil {
 		return UploadBeginOut{}, err
 	}
-	return UploadBeginOut{Upload: id, ExpiresAt: jobs.FormatTime(until), ReplacedByPush: git}, nil
+	return UploadBeginOut{Upload: id, ExpiresAt: jobs.FormatTime(until), ReplacedByPush: git, NoPort: !r.containerPort.Valid}, nil
 }
 
 func (e *BuildEngine) startUpload(ctx context.Context, c actions.Call, store *uploads.Store, in StartUploadIn) (BuildStartOut, error) {

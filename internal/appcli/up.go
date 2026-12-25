@@ -166,7 +166,7 @@ func (c *cli) up(ctx context.Context, args []string) error {
 	} else if o.create && o.dryRun {
 		assumed = "--create makes a new app"
 	}
-	named, err := configDockerfile(folder, app.ConfigPath)
+	named, port, err := peekConfig(folder, app.ConfigPath)
 	if err != nil {
 		return err
 	}
@@ -244,6 +244,10 @@ func (c *cli) up(ctx context.Context, args []string) error {
 			c.note("The app could not be remembered for this folder: %s", plain(err))
 		}
 	}
+	// The file's port serves the deploy, but a domain asks for the app's own.
+	if port != 0 && begun.NoPort {
+		c.note("Note: serverdock.toml names port %d, but the app has no port of its own. A domain needs one: set it in the app's Settings, or with --port when you --create.", port)
+	}
 	if begun.ReplacedByPush {
 		c.note("Note: %s is built from git too: the next push replaces this.", service)
 	}
@@ -275,32 +279,32 @@ func (c *cli) up(ctx context.Context, args []string) error {
 	return c.followBuild(ctx, cl, service, b.Build)
 }
 
-// configDockerfile is the Dockerfile that the folder's config file names, at where the
-// build reads it; "" for none, or when the app does not read the file. Nothing outside the
-// folder is read.
-func configDockerfile(folder, where string) (string, error) {
+// peekConfig is the Dockerfile and the port that the folder's config file names, at where
+// the build reads it; none when there is no file, or the app does not read it. Nothing
+// outside the folder is read.
+func peekConfig(folder, where string) (string, int, error) {
 	if where == "" {
-		return "", nil
+		return "", 0, nil
 	}
 	root, err := os.OpenRoot(folder)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer root.Close()
 	// Not a plain file, or not there: the build says what it makes of that.
 	if st, err := root.Stat(filepath.FromSlash(where)); err != nil || !st.Mode().IsRegular() {
-		return "", nil
+		return "", 0, nil
 	}
 	f, err := root.Open(filepath.FromSlash(where))
 	if err != nil {
-		return "", nil
+		return "", 0, nil
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, appconfig.MaxBytes+1))
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
-	return appconfig.DockerfileOf(data)
+	return appconfig.Peek(data)
 }
 
 // hasDockerfile refuses a folder with nothing to build, before anything is sent or made.

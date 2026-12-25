@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -123,5 +124,32 @@ func TestUploadInfo(t *testing.T) {
 	}
 	if _, err := callAs[UploadInfoOut](u.svcRig, token, "builds.upload_info", m{"service": "p/laptop"}); !errors.Is(err, actions.ErrDenied) {
 		t.Errorf("another app: %v", err)
+	}
+}
+
+// Deploy of an uploaded app carries the serverdock.toml of the build whose image it runs.
+func TestDeployOfAnUploadedAppKeepsItsConfigFile(t *testing.T) {
+	g := newGitRig(t)
+	g.e.Uploads = fakeUploads{}
+	must[ServiceChangeOut](g.svcRig, "services.create", m{"project": "p", "name": "laptop", "upload": true})
+	if err := g.upload("laptop", "[app]\nport = 3000\ncommand = [\"/server\", \"serve\"]\n[env]\nMODE = \"live\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	built := snapOf(t, g.st.R, "laptop", 1)
+	mustExec(t, g.st, `UPDATE builds SET image_id = ? WHERE source = 'upload'`, "sha256:"+strings.Repeat("b", 64))
+	mustExec(t, g.st, `UPDATE deploys SET status = 'failed'`)
+	mustExec(t, g.st, `UPDATE jobs SET state = 'failed'`)
+	out, err := callAs[DeployOut](g.svcRig, adminTok, "services.deploy", m{"service": "p/laptop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := snapOf(t, g.st.R, "laptop", out.Deploy)
+	if got.ContainerPort != 3000 || got.ConfigFileID == 0 || got.ConfigFileID != built.ConfigFileID || got.ImageID != "sha256:"+strings.Repeat("b", 64) || got.ImageRef != built.ImageRef {
+		t.Fatalf("%+v", got)
+	}
+	want := built
+	want.ImageID = got.ImageID
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("another deploy than the build's own:\n%+v\n%+v", got, want)
 	}
 }
