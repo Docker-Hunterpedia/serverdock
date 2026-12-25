@@ -87,15 +87,16 @@ func (h *handlers) execTTY(ctx context.Context, raw json.RawMessage, o *agent.Ou
 			end()
 		}
 	}()
-	// The panel records the id before the shell runs, so that it can ask after it later.
-	if err := agentops.WriteTTYFrame(out, agentops.TTYStarted, []byte(execID)); err != nil {
-		return nil, err
-	}
 	conn, err := h.TTY.ExecAttachTTY(ctx, execID)
 	if err != nil {
 		return nil, dockerErr(ctx, err)
 	}
 	defer conn.Close()
+	// Only now: the panel says "the shell could not be started" as long as it has not heard
+	// this. It records the id, to ask after the shell later.
+	if err := agentops.WriteTTYFrame(out, agentops.TTYStarted, []byte(execID)); err != nil {
+		return nil, err
+	}
 
 	// out has two writers: the shell's output and the notice of input that was dropped.
 	var outMu sync.Mutex

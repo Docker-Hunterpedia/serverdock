@@ -112,6 +112,9 @@ type bridge struct {
 	notes   chan []byte   // notices, to the browser's writer; one too many is left out
 	ending  chan struct{} // closed: output is dropped from here on
 	why     chan Reason   // cap 1: the first reason to end that is not the agent's
+	heard   atomic.Int64  // messages of the browser
+	// closing is closed when ServerDock stops.
+	closing <-chan struct{}
 	started atomic.Bool
 	execID  atomic.Value // string
 }
@@ -125,13 +128,15 @@ func (br *bridge) say(r Reason) {
 }
 
 // Run serves the terminal until it ends, and records how. It returns after the shell has
-// been ended, or could not be confirmed to be.
+// been ended, or could not be confirmed to be. ctx is ServerDock's own: its end ends the
+// terminal, which is then recorded and said to the browser as any other end.
 func (p *Pending) Run(ctx context.Context, b Browser) {
 	t := p.t
-	ctx, cancel := context.WithCancel(ctx)
+	closing := ctx.Done()
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	br := &bridge{t: t, id: p.info.ID, b: b, acked: make(chan struct{}, 1), input: make(chan inFrame, inputFrames),
-		output: make(chan []byte), notes: make(chan []byte, 4), ending: make(chan struct{}), why: make(chan Reason, 1)}
+		output: make(chan []byte), notes: make(chan []byte, 4), ending: make(chan struct{}), why: make(chan Reason, 1), closing: closing}
 	br.typed.Store(t.c.Now().UnixNano())
 	remove := t.c.Registry.Add(p.info, br.say)
 	defer remove()
@@ -283,7 +288,8 @@ func (t *Terminals) ended(ctx context.Context, id string) Reason {
 	if state == "open" {
 		return ""
 	}
-	if err := t.c.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+	ctx = context.WithoutCancel(ctx)
+	if err := t.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE terminal_sessions SET may_still_run = 0 WHERE public_id = ?`, id)
 		return err
 	}); err != nil {
@@ -324,6 +330,7 @@ func (br *bridge) fromBrowser(ctx context.Context) {
 			br.say(ConnectionLost)
 			return
 		}
+		br.heard.Add(1)
 		if len(msg) == 0 || len(msg)-1 > agentops.TTYMaxPayload {
 			br.say(Failed)
 			return
@@ -434,7 +441,7 @@ func (br *bridge) watch(ctx context.Context, session string, output <-chan error
 			return Exited, err
 		case why := <-br.why:
 			return why, nil
-		case <-ctx.Done():
+		case <-br.closing:
 			return PanelRestarted, nil
 		case <-timer.C:
 		}
@@ -452,11 +459,14 @@ func (br *bridge) watch(ctx context.Context, session string, output <-chan error
 			}
 			select {
 			case pinging <- struct{}{}:
+				// On a slow line a ping waits behind the output that is on its way: a
+				// browser that was heard meanwhile is there (code review S2).
+				heard := br.heard.Load()
 				go func() {
 					defer func() { <-pinging }()
 					pctx, cancel := context.WithTimeout(ctx, pingWait)
 					defer cancel()
-					if br.b.Ping(pctx) != nil {
+					if br.b.Ping(pctx) != nil && br.heard.Load() == heard {
 						br.say(ConnectionLost)
 					}
 				}()

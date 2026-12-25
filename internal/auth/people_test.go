@@ -108,6 +108,8 @@ func TestARoleChangeEndsSessionsTokensAndQueuedJobs(t *testing.T) {
 	a := newAEnv(t)
 	jc := personJobs{jobs.NewStore(a.st, a.clk.Now)}
 	p := a.somebody("mo")
+	var told []Revoked
+	a.s.OnRevoked(func(r Revoked) { told = append(told, r) })
 
 	if _, err := a.s.SetRole(ctx, a.uid, a.public, p.id, actions.RoleMember, jc); err == nil {
 		t.Error("a member was made a member")
@@ -117,6 +119,9 @@ func TestARoleChangeEndsSessionsTokensAndQueuedJobs(t *testing.T) {
 	}
 	if name, err := a.s.SetRole(ctx, a.uid, a.public, p.id, actions.RoleAdmin, jc); err != nil || name != "mo" {
 		t.Fatal(name, err)
+	}
+	if len(told) != 1 || told[0] != (Revoked{User: p.id}) { // what ends the person's terminals
+		t.Errorf("told %+v", told)
 	}
 	a.wantEnded(p, "running") // a running job goes on
 	a.wantAdminUntouched()

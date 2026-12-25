@@ -23,7 +23,7 @@ func wireTerminal(t *tracks, d trackDeps) {
 		},
 	})
 	terminal.RegisterActions(d.Reg, terms)
-	t.TerminalAttach = api.TerminalAttach(terms)
+	t.TerminalAttach = api.TerminalAttach(d.Stopping, terms)
 	if err := terms.CloseOpen(context.Background()); err != nil {
 		d.Log.Error("the terminals of before the start were not closed", "err", err)
 	}

@@ -176,7 +176,8 @@ func (p *Pending) Abandon(ctx context.Context) { p.t.finish(ctx, p.info.ID, Conn
 
 // finish writes how a terminal ended; one that has ended keeps its first reason.
 func (t *Terminals) finish(ctx context.Context, id string, why Reason, mayStillRun bool) {
-	err := t.c.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+	ctx = context.WithoutCancel(ctx) // a client that hung up must not leave the row open
+	err := t.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE terminal_sessions SET state = 'ended', ended_at = ?, end_reason = ?, may_still_run = ? WHERE public_id = ? AND state <> 'ended'`,
 			t.c.Now().Unix(), why, mayStillRun, id)
 		return err
@@ -187,7 +188,8 @@ func (t *Terminals) finish(ctx context.Context, id string, why Reason, mayStillR
 }
 
 func (t *Terminals) setExec(ctx context.Context, id, execID string) {
-	err := t.c.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+	ctx = context.WithoutCancel(ctx)
+	err := t.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE terminal_sessions SET exec_id = ? WHERE public_id = ?`, execID, id)
 		return err
 	})

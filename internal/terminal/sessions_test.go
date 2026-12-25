@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -54,6 +55,8 @@ type docker struct {
 	sizes     []string
 	deafShell bool // prints a prompt and takes no input
 	slowMark  time.Duration
+	labels    map[string]string // laid over the container's own
+	noAttach  bool
 }
 
 func (d *docker) ContainerInspect(context.Context, string) (dockerapi.ContainerInfo, error) {
@@ -61,6 +64,7 @@ func (d *docker) ContainerInspect(context.Context, string) (dockerapi.ContainerI
 	defer d.mu.Unlock()
 	info := dockerapi.ContainerInfo{ID: container, Labels: map[string]string{policy.LabelManaged: "1", policy.LabelInstance: "me", policy.LabelService: "1", policy.LabelDeploy: "1"}}
 	info.State.Running = !d.stopped
+	maps.Copy(info.Labels, d.labels)
 	return info, nil
 }
 
@@ -98,6 +102,9 @@ func (d *docker) ExecCreateTTY(context.Context, string, []string, []string) (str
 }
 
 func (d *docker) ExecAttachTTY(context.Context, string) (io.ReadWriteCloser, error) {
+	if d.noAttach {
+		return nil, errors.New("docker: no")
+	}
 	pr, pw := io.Pipe()
 	s := &shell{PipeReader: pr, out: pw, in: make(chan []byte, 64), closed: make(chan struct{})}
 	d.mu.Lock()
@@ -173,6 +180,7 @@ func (s *shell) Close() error {
 // browser is the fake WebSocket.
 type browser struct {
 	deaf             atomic.Bool // a ping is not answered
+	late             atomic.Bool // a ping fails after a while
 	slow             atomic.Bool // a ping is answered only after a long time
 	toServer, toPage chan []byte
 	gone             chan struct{}
@@ -216,6 +224,10 @@ func (b *browser) Ping(ctx context.Context) error {
 		case <-ctx.Done():
 		case <-time.After(8 * time.Second):
 		}
+	}
+	if b.late.Load() {
+		time.Sleep(100 * time.Millisecond)
+		return io.ErrClosedPipe
 	}
 	if b.deaf.Load() {
 		return io.ErrClosedPipe
@@ -574,6 +586,12 @@ func TestAgentStops(t *testing.T) {
 		l.echo("a")
 		r.killAgent()
 		l.wantEnd(terminal.ConnectionLost, !confirmed)
+		// The connection to the shell is closed, also when the shell says nothing more.
+		select {
+		case <-r.docker.shell.closed:
+		case <-time.After(5 * time.Second):
+			t.Error("the shell's connection is still open")
+		}
 		// The panel asks only when the stream broke before the agent could answer.
 		if len(r.ended) > 1 || len(r.ended) == 1 && (r.ended[0].ExecID != execID || r.ended[0].AgeSeconds < 1) {
 			t.Errorf("exec_end: %+v", r.ended)
@@ -854,6 +872,127 @@ func TestEndWhileEnding(t *testing.T) {
 		t.Errorf("the row while it ends: %q", got)
 	}
 	l.wantEnd(terminal.SignedOut, false)
+}
+
+// A ping that fails behind a lot of output does not mean the browser is gone (code S2).
+func TestLatePingWhileHeard(t *testing.T) {
+	r := newRig(t, func(l *terminal.Limits) { l.Check = 20 * time.Millisecond })
+	l := r.attach()
+	l.echo("a")
+	l.b.late.Store(true)
+	for range 40 { // 800 ms of acknowledgements
+		l.b.send(agentops.TTYAck, "\x00\x00\x00\x01")
+		time.Sleep(20 * time.Millisecond)
+	}
+	l.echo("still here")
+	l.wantEnd(terminal.ConnectionLost, false) // and silence does end it
+}
+
+// ServerDock stops: the terminal ends, and says why (code L4).
+func TestServerStops(t *testing.T) {
+	r := newRig(t)
+	id, _ := r.open("1", "sess-1")
+	p, err := r.terms.Claim(context.Background(), id, session(1, "sess-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	l := &live{r: r, id: id, b: newBrowser(), done: make(chan struct{})}
+	go func() {
+		defer close(l.done)
+		p.Run(ctx, l.b)
+	}()
+	l.echo("a")
+	stop()
+	l.wantEnd(terminal.PanelRestarted, false)
+}
+
+// A client that hung up does not leave its row open (code L1).
+func TestAbandonAfterTheClientLeft(t *testing.T) {
+	r := newRig(t)
+	id, _ := r.open("1", "sess-1")
+	p, err := r.terms.Claim(context.Background(), id, session(1, "sess-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, gone := context.WithCancel(context.Background())
+	gone()
+	p.Abandon(ctx)
+	if got := r.row(id); got != "ended connection_lost 0" {
+		t.Error(got)
+	}
+}
+
+// The agent opens a shell in the app's own running container only, and ends what it made
+// when Docker refuses to attach (code S3, L2).
+func TestTheAgentRefuses(t *testing.T) {
+	for name, c := range map[string]struct {
+		change  func(*docker)
+		message string
+		marks   int
+	}{
+		"another service's": {func(d *docker) { d.labels = map[string]string{policy.LabelService: "2"} }, "The container is gone; a new deploy may have replaced it", 0},
+		"a task container":  {func(d *docker) { d.labels = map[string]string{policy.LabelTask: "cron"} }, "The container is gone; a new deploy may have replaced it", 0},
+		"stopped":           {func(d *docker) { d.stopped = true }, "The container is not running", 0},
+		"no attach":         {func(d *docker) { d.noAttach = true }, "The shell could not be started", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			c.change(r.docker)
+			l := r.attach()
+			e := l.end()
+			if e.Reason != terminal.Failed || e.Message != c.message || e.MayStillRun || r.row(l.id) != "ended failed 0" {
+				t.Errorf("%+v, row %q", e, r.row(l.id))
+			}
+			if r.docker.shell != nil || r.docker.marks() != c.marks {
+				t.Error("marks", r.docker.marks())
+			}
+			if n := r.reg.EndFor(terminal.Of{ID: l.id}, terminal.Closed); n != 0 {
+				t.Error("still in the registry")
+			}
+		})
+	}
+}
+
+// What the browser may send is bounded in size and in rate.
+func TestBrowserBounds(t *testing.T) {
+	r := newRig(t)
+	l := r.attach()
+	l.echo("a")
+	const answer = "\x1b[1;1R"
+	for range 40 {
+		l.b.send(agentops.TTYAnswer, answer)
+		l.b.send(agentops.TTYResize, string(agentops.TTYSize{Cols: 80, Rows: 24}.Payload()))
+	}
+	l.b.send(agentops.TTYData, "done")
+	got := ""
+	for !strings.Contains(got, "done") {
+		_, p := l.next(agentops.TTYData)
+		got += string(p)
+	}
+	r.docker.mu.Lock()
+	sizes := len(r.docker.sizes)
+	r.docker.mu.Unlock()
+	// A second may turn over in the middle.
+	if n := strings.Count(got, answer); n < 20 || n > 40-1 || sizes < 10 || sizes > 20 {
+		t.Errorf("%d answers and %d sizes of 40 passed", n, sizes)
+	}
+	l.b.send(agentops.TTYData, strings.Repeat("x", agentops.TTYMaxPayload+1))
+	l.wantEnd(terminal.Failed, false)
+}
+
+// "End" also reaches a terminal that was attached while its row was written (security S2).
+func TestEndTellsTheRegistryAfterItWrote(t *testing.T) {
+	r := newRig(t)
+	id, _ := r.open("1", "sess-1")
+	var told []terminal.Reason
+	defer r.reg.Add(terminal.Info{ID: id}, func(why terminal.Reason) { told = append(told, why) })()
+	if _, err := r.invoke(admin("2", "other"), "terminal.end", `{"id":"`+id+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(told) != 1 || r.row(id) != "ended ended_by_admin 0" {
+		t.Error(told, r.row(id))
+	}
 }
 
 // Neither what was typed nor what was shown is in the database, the audit log or the log.
