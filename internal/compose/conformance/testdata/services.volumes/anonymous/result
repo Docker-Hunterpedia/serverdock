@@ -1,0 +1,2 @@
+works
+services.web.volumes[0]: a volume without a name: it is called web-var-cache-nginx here, and is kept between applies

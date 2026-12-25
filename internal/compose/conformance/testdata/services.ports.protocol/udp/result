@@ -1,2 +1,2 @@
-refused
-services.web.ports[0].protocol: only TCP ports are supported
+suggested
+services.web.ports: not opened: UDP 8053 to container port 53: a UDP port is opened by a person

@@ -55,3 +55,5 @@ bench/results/*-quick.*
 !internal/release/testdata/**/*.pem
 /serverdock
 /cmd/serverdock/serverdock
+# Compose suite cases are named after keys, and services.healthcheck.test is one.
+!internal/compose/conformance/testdata/**

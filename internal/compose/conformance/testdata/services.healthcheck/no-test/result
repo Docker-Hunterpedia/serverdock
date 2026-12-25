@@ -1,0 +1,2 @@
+noted
+services.web.healthcheck: not used: without a test the image's own check stays as it is, and a deploy does not wait for it

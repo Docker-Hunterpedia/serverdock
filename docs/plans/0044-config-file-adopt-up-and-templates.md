@@ -18,7 +18,7 @@ Status: **APPROVED** (2026-12-23) after two review rounds (reviewer, security, s
 
 | Left out | Why |
 |---|---|
-| Compose files from a Git repository; `env_file`, `extends`, `include`, `configs`, `secrets` in Compose | Needs its own rules for files a stranger can push. The `features.md` line stays open |
+| Compose files from a Git repository; reading `env_file` from a disk (B6 takes its lines pasted), `extends`, `include`, `configs`, `secrets` in Compose | Needs its own rules for files a stranger can push. The `features.md` line stays open |
 | `serverdock up` for a Compose folder | `compose.deploy` is refused to every token. The command names the panel page |
 | Cron jobs, domains, volumes, bind mounts, public ports, protection and logins in `serverdock.toml` | They reach outside the app's container, and everyone who can push writes that file |
 | Settings per environment inside `serverdock.toml` | An environment (0039) has its own branch and variables |
@@ -310,6 +310,9 @@ A deploy job gets rows in `job_waits` **only for the services it names in `depen
 | `deploy.replicas` | `replicas`. On an existing service never above the panel's number; the check says so |
 | Volume names with `_` or capitals | `db_data` becomes `db-data`, with a note; two names that meet are refused |
 | `labels`, `container_name`, `logging`, `pull_policy` | **Noted, without effect.** `serverdock.*` labels stay refused |
+| A volume without a name | Named from the service and the path, the same at every apply, with a note; two names that meet are refused |
+| `hostname` equal to the service's name, `stdin_open`, `tty` | Noted, without effect. Another `hostname` is refused |
+| `restart: "no"`, `on-failure` | Noted with what really happens: ServerDock starts the service again when it ends. The note says that a one-time task belongs into the command before a deploy or a scheduled job |
 
 **Ports.** One published TCP port is the web port, as today. With several, it is the first one listed; the check shows it and the person can pick another. Every other one, UDP included, is **a suggestion with its exact address and port** that a person opens on the Ports card. `22:22` and others below 1024 are named as not possible, with a free port suggested. `app_protocol` stays accepted without effect.
 
@@ -325,9 +328,82 @@ A deploy job gets rows in `job_waits` **only for the services it names in `depen
 1. **No key can be forgotten.** The Compose schema is stored at a pinned commit (Apache-2.0 [1]). A test fails for each key without a case.
 2. **Same reading as Docker.** For each case that works, CI compares our result with `docker compose config --format json`.
 3. **Same effect, for six cases** that cover command, variables, mounts, limits, user and health check: started by us, read back with `inspect`.
-4. **Real files.** `docker/awesome-compose` (CC0 [7]) at a pinned commit: how many load unchanged, counted once, after B3.
+4. **Real files.** `docker/awesome-compose` (CC0 [7]) at a pinned commit: how many load unchanged, counted after B3.
+   - That sample: **4 of 35** without any variable. 27 of the 31 others build an image.
+   - A second sample, Compose files of 29 ready-made self-hosted apps from their own repositories, as people paste them: **3 of 29** without any variable, **4 of 29** once variables are filled. Named most: a project folder mounted (18), a variable without a value (16), `env_file` (14), a command as one string with quotes (7), a volume shared by two services (6). A network of the file's own: 4 (not built; security decides).
 
 **`docs/compose-support.md` is made from the cases.** CI fails when it is out of date, and the website shows it.
+
+### B6. Real files
+
+**Aim:** a file as people paste it loads more often, with no rule given up. Nothing is read from a disk or fetched, nothing is dropped without a word, and `privileged`, host paths, the Docker socket, external things and `build:` stay refused. **Order:** rows 1, 3 and 4a are built (`5c95d64b`); `security` reviews that code, because row 1 takes in secrets, row 3 decides what reaches a command, and 4a takes mount targets that were refused before. Rows 2, 4b and 6 are built after the reviewer and `security` approve this text.
+
+#### Row 1. `env_file` is pasted, never read
+
+- `compose.check` lists each file the stack names, with its services and whether it is required. The person pastes its lines; the page reads them with the environment import's reader, and an API caller sends them as name, value, secret (`env_files`). Words: "Paste the lines of `.env` (used by web, worker)".
+- They become variables of exactly the services that name the file and are never used for `${...}`. A later file wins over an earlier one; `environment` wins over every file. A `$` in a pasted value is kept as written, with a note (Compose would fill it in).
+- **Secrecy is never taken away.** A file does not take secrecy away, pasted or typed. Where the app has a value, the app decides: a secret one stays secret, and a plain one, made or kept plain by a person, stays plain. Where it has none (empty and plain, absent, or a deleted service) the record decides: what the file said last and the names it keeps as secret, also while the value is empty or the variable is left out. The check says which it was; a new value of under 8 characters for a secret is refused, never made plain. Making it plain is a step on the service page.
+- The secret box starts ticked by name (`PWD` included) and by value: a URL with a password in it, `ghp_`, `AKIA`, a PEM header. The name rule is one table that the Go test and the web test both read.
+- Names are checked before the audit row is written, and a bad one is never echoed. Values are kept out of the audit row; names are recorded.
+- A required file not pasted is a problem for a new service. For an app that exists, what it has is kept, with the choice to remove it: "`.env` was not pasted; the app keeps its own". `required: false` asks for nothing. `format` and remote paths stay refused.
+- Tests: precedence against `docker compose config`; a second apply without the paste; a second paste without the flag stays secret; no secret in check, audit or notes; only the naming services get them.
+
+#### Row 2. A project folder as a new volume
+
+A mount whose source is a relative folder of the file's project (`./data:/data`, short or long form, judged after variables are filled in and the source is cleaned) is refused until the person says, per mount, that it holds only data.
+
+- **What the app has at a target always stays.** If the source differs from the record, nothing is asked; a note says that the app keeps its volume and the new folder is not used. Where a volume of that name is already kept, the words say that its old data comes back. Every mount that stays gets a note ("the app keeps its own; the file's folder is not used"); when the file says `:ro` and the app has it writable, the app's setting stays and the note says so. A config file at that target counts too: it stays, and the note says the file's own copy is not used. For a new stack the refusal of a mounted file says: take the line out, apply, then add the config file.
+- **The order:**
+  1. A mount whose target the app already has stays, also when it is read-only, looks like a file or is shared. A config file at that target counts too: it stays, and the note says the file's own copy is not used.
+  2. Every other mount is checked against **all** mounts of the file, including those that stay: the same folder, or one inside another (a source that holds the project, `..`, holds every folder of it), is refused like a shared volume, whether two services mount it, one service at two targets, or one twice.
+  3. Then what is **never offered**: a read-only mount; the project folder itself (`.`, `./`); a source that leaves it (`..`, `~`, an absolute path, also after variables: `${HOME}/x`, `./a/../../x`); and a mount whose **source or target looks like a file**: its last part has a dot in it (`Caddyfile.json`, `.htpasswd`, also `conf.d`) or is `Caddyfile`, `Dockerfile`, `Makefile`, `htpasswd`, `passwd` or `crontab`. Words: "this looks like a file: put its contents in a config file on the service page; if it is a folder, name a volume for it in the file". `bind:` options stay refused.
+  4. Then the question.
+- **The words:** "`web`: `./data` at `/data`. A new volume. It starts with what the image has at that path, and with nothing from your folder. Settings and password files in it will be missing, and the app may start with its defaults."
+- **A volume of that name the app has at another target** moves here with its data, and the words say so: only where the file takes it away there. Where it stays there, the mount is refused; where the person chooses about that target, the words say so and answers that would leave the volume at two targets are refused.
+- **The answer** is a choice `{service, setting: "volume:/data", use: "empty"}` that the check lists with service, source and target; the page's box is never pre-set. `empty` is accepted only for this question, and `keep` and `file` are refused there. `compose.deploy` refuses without it, also for a new project, and needs the check's digest once such a choice is sent. A template can never answer it.
+- The volume is named as one without a name. The record keeps the source, so that a changed one is said.
+- Tests: refused without the choice; a table of sources and targets for "looks like a file"; every "never offered" and "refused" case; a second apply; a changed source; a template; an adopted stack followed by its own file; an adopted stack where `web` has `./data` and the file adds `worker` with `./data` (refused); an adopted stack with a mounted single file, then its own Compose file.
+
+#### Row 3. A command written as one string
+
+Split as Compose splits it: quotes and backslashes as POSIX words, `\n` and `\t` as Compose reads them, variables filled in before. No shell is involved. Unquoted `;`, `&`, `|`, `<`, `>`, `#` at the start of a word, backquotes and parentheses other than `$(NAME)` are refused ("this needs a shell: write the command as a list"), and so is an open quote. Tests: strings compared with `docker compose config`; secrets still refused.
+
+#### Row 4a. Small forms, noted or cleaned
+
+The mount options `z`, `Z` are not applied; a mount target with a trailing slash or `//`, `.` or `..` is cleaned and then passes the usual checks (still refused: `/`, `/proc`, `/sys`, `/dev`); **a second mount at the same cleaned target is refused**; an `environment:` with nothing in it is no variables (noted although Compose 5.8 refuses it: the one form we take and it does not); a `healthcheck` without a `test` leaves the image's own check as it is and a deploy does not wait for it. Each has a note and a conformance case.
+
+#### Row 4b. Forms that change nothing
+
+Judged after variables are filled in. Each is noted.
+
+- `driver: local` on a volume without `driver_opts`: what a volume is without it.
+- `external: false` on a volume or a network: not external. Only `true` or `false` is read, so `external: {name: x}` stays refused, and so does `name:`. A network with it must still pass the next rule.
+- **Exactly one network of the file's own**, with no option, driver, `internal` or alias, **joined by every service and only it**. A service without `networks:` is on the default network, so it is outside and the file is refused; so are a service in `default` and the named one, and a second network that is declared and unused. Words: "`app`: every service joins it, so it is the stack's own private network: every app of this project reaches every other".
+- Tests: the three near misses above, `driver_opts`, another driver, `external: true`, every network option.
+
+#### Row 6. A network that separates stays refused
+
+"Networks that keep services apart are not supported: every app of this project reaches every other. If every service may reach every other, remove `networks:` from the file." `internal: true` cuts a network off from the internet and keeps no services apart, so it has its own words: "a network without internet access is not supported". Tests: two networks; `internal: true`.
+
+#### Still refused
+
+A service name with `_` or capitals (other services reach it by that name, and a stack has no second name for a service: the message says to rename it and every place that names it), `secrets:`, `configs:`, `profiles`, `links`, `service_completed_successfully`, `build:`, and everything on the safety list.
+
+**A volume shared by two services is not built.** Two services cannot mount one volume today: a Docker volume's name holds the service's id (`policy.VolumeDockerName`), the create policy lets a container mount only its own service's volumes, and the reader refuses a second user. Sharing would change what a volume of 0042 is:
+
+- **Backups** are per service and volume. A shared one needs one owner, or two schedules would copy the same data.
+- **Stop copies** stop one app. Every service that writes the volume would have to stop, and start again in order.
+- **Restore and switch** move one service's pointer to a new volume (`spare_volumes`). All users would have to move in one step, or they read different data.
+- **Delete and clean-up** remove a service's volumes with it. A shared one needs a count of users.
+- **Writers:** a writable volume allows one copy of a service today for the same reason two services would need rules.
+
+It is a plan of its own.
+
+#### Footprint and counts
+
+Nothing of B6 runs when the server is idle: no loop, cache, table or dependency. Panel JavaScript: under 2 KB gzip for the paste fields and the choices.
+
+**Expected after all rows: 8 of the 29 ready apps and 5 of the 35 samples**, with variables filled, the env files pasted and "only data" answered where it may be asked. Counted by making the changes of rows 2 and 4b by hand in the files and loading them with the built reader, so it is an upper bound. The shared volumes that are not built stop 6 of the 29. Counted again with rows 2 and 4b built, the refusals of a new project's folders included: **8 of the 29 ready apps; 4 of the 35 samples in real use, 5 as the upper bound** (prometheus-grafana loads only if its two configuration folders are called data). Without variables filled: 6 and 4.
 
 ## C. `serverdock up`
 
@@ -708,7 +784,7 @@ Each is one session and ends with its tests green.
 
 0. **0.1** migration, sealed columns, copy test. **0.2** `job_waits` in queue, `Pick`, `supersede`, end and boot. **0.3** run options from action to container, create check, health kind `container` for the main process and, as the image's own check, for extra processes (0043), `major_ok`, `run/1`. **0.4** `Held` and its callers; `ReturnTx` from `finish`, `cancelTx` and the boot pass; the update that waits; the state restore. All tested with rows made by hand. **0.5** interfaces and empty registrations: `build.Source`, `compose.Apply`, `adopt` and `templates` types, job kinds.
 1. **A1** 43-C1's result for one file: missing file, pinned commit. **A2** reader and refusals. **A3** overlay, stage `config`, rollback, redeploy, promotion; the upload source. **A4** build arguments and secrets. **A5** screens.
-2. **B1** the schema walk, today's cases, the table. **B2** the comparison and `compose.Apply`. **B3** new keys, notes, port suggestions, waiting; the count on real files. **B4** comparison with Docker in CI. **B5** screen.
+2. **B1** the schema walk, today's cases, the table. **B2** the comparison and `compose.Apply`. **B3** new keys, notes, port suggestions, waiting; the count on real files. **B4** comparison with Docker in CI. **B5** screen. **B6** real files.
 3. **C1** the archive writer with its fuzz test. **C2** route, actions, sweep. **C3** the build. **C4** CLI. **C5** token right and form.
 4. **E1** format, reader, `list`, `install`, `first_account`. **E2** three templates with exact versions, the lock and the workflow on amd64. **E3** `databases.register`. **E4** `update`; the other five. **E5** arm64, the nightly run, Dependabot. **E6** screens, contribution guide.
 5. **D1** the proof on the oldest supported Docker: folders and volumes out of a stopped container; the restart policy of a stopped container; `on-failure` after a daemon restart; what ServerDock's user can resolve in a private home folder. **D2** `adopt_read`, `adopt.plan`. **D3** stop, copy, limits. **D4** step deploys, go back, crash tests. **D5** prune protection. **D6** screens and CLI.

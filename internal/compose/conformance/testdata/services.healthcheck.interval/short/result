@@ -1,0 +1,2 @@
+works
+services.web.healthcheck.interval: raised to 10s: a check runs no more often

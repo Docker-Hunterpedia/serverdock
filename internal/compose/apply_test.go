@@ -16,7 +16,7 @@ func TestApplyNeedsAKnownOrigin(t *testing.T) {
 		"a template with no version": {Source: SourceTemplate, Template: "a"},
 		"a file of a template":       {Source: SourceFile, Template: "a", Version: "1"},
 	} {
-		if _, err := Apply(context.Background(), nil, actions.Call{}, StackIn{}, from); !errors.Is(err, actions.ErrInvalidInput) {
+		if _, err := Apply(context.Background(), Deps{}, actions.Call{}, StackIn{}, from); !errors.Is(err, actions.ErrInvalidInput) {
 			t.Error(name, err)
 		}
 	}
@@ -35,7 +35,7 @@ func TestApplyAsksTheGuardForTheProject(t *testing.T) {
 		}
 		return nil
 	})
-	_, err := Apply(context.Background(), g.reg, actions.Call{Actor: admin()}, StackIn{Project: "shop", File: stackFile, Variables: []VarIn{{Name: "PW", Value: "sentinel-pw-0123456789", Secret: true}}}, Origin{Source: SourceFile})
+	_, err := Apply(context.Background(), g.deps, actions.Call{Actor: admin()}, StackIn{Project: "shop", File: stackFile, Variables: []VarIn{{Name: "PW", Value: "sentinel-pw-0123456789", Secret: true}}}, Origin{Source: SourceFile})
 	if !errors.Is(err, no) || asked != "shop" {
 		t.Fatal(asked, err)
 	}

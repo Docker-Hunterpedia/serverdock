@@ -1,6 +1,0 @@
-services:
-  web:
-    image: nginx:1.27
-    ports:
-      - target: 80
-        host_ip: 127.0.0.1

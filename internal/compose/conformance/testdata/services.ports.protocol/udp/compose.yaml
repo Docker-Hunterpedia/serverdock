@@ -1,6 +1,4 @@
 services:
   web:
     image: nginx:1.27
-    ports:
-      - target: 80
-        protocol: udp
+    ports: [{target: 53, published: 8053, protocol: udp}]

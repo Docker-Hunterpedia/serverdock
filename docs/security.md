@@ -226,6 +226,7 @@ The shared token is gone since M10b: this section now covers a compromised remot
 - "Symlink-safe clones" no longer applies: ServerDock never clones; BuildKit fetches git inside its own container (ADR 0021).
 - **Review points (M5):** rootless BuildKit runs with `seccomp=unconfined` and `apparmor=unconfined` (G16); the rule 10 pre-check runs inside BuildKit's network namespace, but BuildKit resolves the name again (G17); a Dockerfile can read the git token used to fetch it (G18).
 - Planned: PR previews are Phase 2 and off by default; Compose path confinement, no remote `include`, interpolation never reads the process environment, and the full deny-list (M6).
+- A Compose stack's record of its last file (`compose_stacks.applied`, sealed) holds the values that file gave its secret variables. A rotated value, or a deleted service's, stays in it until the next apply of that stack. A copy of a project without its secrets does not get the record.
 
 ### A9 — Prompt injection (M9 and later)
 

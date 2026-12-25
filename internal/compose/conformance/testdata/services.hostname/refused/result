@@ -1,2 +1,2 @@
 refused
-services.web.hostname: not supported by ServerDock
+services.web.hostname: a hostname other than the service's name is not supported: other services reach it by the service's name

@@ -1,2 +1,2 @@
 refused
-networks.default.internal: network settings are not supported: the stack's services share one private network
+networks.default.internal: a network without internet access is not supported

@@ -34,9 +34,11 @@ func (hostFacts) Facts(context.Context) (dockerapi.HostFacts, error) {
 }
 
 type rig struct {
-	t   *testing.T
-	st  *store.Store
-	reg *actions.Registry
+	box  *secretbox.Box
+	t    *testing.T
+	st   *store.Store
+	reg  *actions.Registry
+	deps Deps
 }
 
 func newRig(t *testing.T) *rig {
@@ -62,8 +64,9 @@ func newRig(t *testing.T) *rig {
 	}
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, nopProxy{}, log), Box: box, Jobs: sched, Host: hostFacts{}, ReservedPorts: []int{8443}, Log: log})
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
-	Register(reg, Deps{Registry: reg})
-	return &rig{t: t, st: st, reg: reg}
+	d := Deps{Registry: reg, DB: st, Box: box}
+	Register(reg, d)
+	return &rig{box: box, t: t, st: st, reg: reg, deps: d}
 }
 
 var admin = func() actions.Actor {
@@ -142,6 +145,12 @@ func TestComposeDeployCreatesThenUpdates(t *testing.T) {
 	// service that left the file is kept.
 	in["file"] = strings.Replace(stackFile, "128m", "256m", 1) + "  # same\n"
 	in["deploy"] = false
+	// The second apply needs what compose.check saw.
+	chk, err := g.call(admin(), "compose.check", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in["digest"] = chk.(CheckOut).Digest
 	out, err = g.call(admin(), "compose.deploy", in)
 	if err != nil {
 		t.Fatal(err)

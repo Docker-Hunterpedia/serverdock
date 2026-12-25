@@ -1,0 +1,2 @@
+noted
+services.web.healthcheck.test: no effect: a deploy waits for a health check only when the file gives one

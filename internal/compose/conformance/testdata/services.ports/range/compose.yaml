@@ -1,0 +1,4 @@
+services:
+  web:
+    image: nginx:1.27
+    ports: ["8000-8010:8000-8010"]

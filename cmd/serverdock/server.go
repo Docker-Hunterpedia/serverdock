@@ -985,7 +985,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
-	compose.Register(reg, compose.Deps{Registry: reg})
+	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved})
 	// Templates and adoption (plan 0044): their actions.
 	templates.Register(reg, templates.Deps{})
 	adopt.Register(reg, adopt.Deps{})

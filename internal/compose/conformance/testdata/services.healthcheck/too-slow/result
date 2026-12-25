@@ -1,0 +1,2 @@
+noted
+services.web.healthcheck: not set, and the deploy does not wait for it: its interval and timeout need 635s, and a deploy waits at most 600s

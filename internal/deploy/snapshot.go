@@ -136,12 +136,13 @@ func (s Snapshot) hasV2Fields() bool {
 
 // gated is the main process's health check as its gate runs it, and as the gate of this
 // version does when it is started again. A gate that waits for a check the service sets
-// lasts at least as long as that check needs for a first answer. An extra process gets no
+// lasts at least as long as that check may take to answer (HealthCheck.WaitS); a longer wait
+// the service sets stands. An extra process gets no
 // check of the service's, so its own limit stands.
 func (s Snapshot) gated() SnapHealth {
 	h := s.Health
 	if h.Kind == HealthContainer && s.Run != nil && s.Run.Healthcheck != nil {
-		h.TimeoutS = max(h.TimeoutS, s.Run.Healthcheck.GateS())
+		h.TimeoutS = max(h.TimeoutS, s.Run.Healthcheck.WaitS())
 	}
 	return h
 }

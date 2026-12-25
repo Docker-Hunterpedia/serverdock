@@ -1,0 +1,3 @@
+refused
+networks.default.external: must be a single value
+networks.default.external: external networks are not allowed: the stack's services share their own private network

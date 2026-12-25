@@ -1,2 +1,2 @@
-refused
-services.web.restart: ServerDock restarts every service unless it is stopped: use unless-stopped or always
+noted
+services.web.restart: ServerDock starts it again when it ends: a one-time task (its command ends) belongs into the command before a deploy or a scheduled job

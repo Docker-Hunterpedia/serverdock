@@ -94,7 +94,30 @@ ServerDock does not run `docker compose`. It reads the Compose file with its own
 - Running `docker compose up` by hand would start a second copy of every service that ServerDock does not manage.
 - To see everything a project runs, use `docker ps --filter 'name=^sd-<project>-'` (on the service's General tab, Runtime › Commands for the server has it ready to copy).
 
-The rules the reader enforces are in [ADR 0014](../decisions/0014-compose.md).
+### Applying a file again
+
+A second apply of a stack first compares. **Check the file** lists, for every service, each setting where the app and the file differ, and what becomes of it:
+
+- **The file's value is used** when only the file changed it since it was last applied.
+- **It stays as it is** when you changed it on the service page and the file still says what it said before.
+- **You choose** when both changed it, or when ServerDock does not know what the file said before. Nothing is applied until every such question has an answer.
+
+A variable the file uses and you do not give is listed. The app keeps its own value unless you choose to leave it empty. Secret values are never shown. A file never deletes a service, a volume or data.
+
+### Put your folder's data into the new volume
+
+A Compose file that mounts a folder of your project (`./data:/data`) gets a new volume here. ServerDock reads nothing from your folder, so the volume starts with what the image has at that path. To copy your data in, deploy the stack, then run these on the server, in the folder that holds your Compose file. The example is the service `web` of the project `shop`.
+
+1. Find the container: `sudo docker ps --filter 'name=^sd-shop-web-' --format '{{.Names}}'`
+2. Stop it, so that nothing writes while you copy: `sudo docker stop <name>`. The app is down from here.
+3. Copy the folder's content to the path the volume is mounted at: `sudo docker cp -a ./data/. <name>:/data`
+4. Start it again with **Restart** on the service page.
+
+- Files with the same name are replaced. Others that the app wrote on its first start stay.
+- The files keep the owner numbers they have on the server. An app that runs as another user may not be able to write them.
+- Do not copy the files of a database that is still running somewhere else: stop it first, or use its own dump and restore.
+
+What a file may hold is on [the support page](../compose-support.md). The rules are in [ADR 0014](../decisions/0014-compose.md) and [ADR 0041](../decisions/0041-compose-what-wins.md).
 
 ## Next steps
 

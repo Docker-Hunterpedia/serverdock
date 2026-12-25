@@ -1,0 +1,2 @@
+noted
+services.web.logging: no effect: ServerDock reads and limits the logs itself

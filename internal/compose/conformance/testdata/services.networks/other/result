@@ -1,2 +1,2 @@
 refused
-services.web.networks: only the default network is supported: the stack's services share one private network
+services.web.networks: the network front is not declared under the top-level networks

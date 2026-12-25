@@ -688,6 +688,43 @@ jobs:
           fi
           grep -E '^(bench|go|web|reason|scope|docker_rc|docker_rc_reason|upgrades|upgrades_reason)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
 
+  # The Compose suite against Docker (plan 0044 B): the Compose CLI reads every accepted case as
+  # ServerDock does, and six stacks applied by a real server have, by docker inspect, the command,
+  # variables, mounts, limits, user and health check of their file. The cases themselves and
+  # docs/compose-support.md are checked by go-test.
+  compose-suite:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # registry:2, pinned by digest (the same multi-arch index as the integration job).
+      REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+      SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: start a local registry on 127.0.0.1:5000 and push the test app image
+        run: |
+          docker run -d --name sd-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:5000/v2/ >/dev/null && break
+            [ "$i" = 30 ] && { echo "registry did not start"; docker logs sd-registry; exit 1; }
+            sleep 1
+          done
+          docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
+          docker push "$SD_TEST_APP_IMAGE"
+      - name: the same reading and the same effect, both checked to have run
+        run: |
+          set -euo pipefail
+          docker compose version
+          go test -tags integration -count=1 -timeout 12m -v -run '^TestIntegrationComposeSame(Reading|Effect)$' ./internal/compose ./cmd/serverdock 2>&1 | grep -v '^{' | tee compose.log
+          .github/scripts/pass-check.sh compose.log TestIntegrationComposeSameReading TestIntegrationComposeSameEffect
+
   # Docker integration tests (-tags integration): the real Docker on the runner
   # and a local registry:2 on loopback, with the test app image built from
   # internal/agent/dockerapi/testdata/app and pushed to it. Runs when `changes`

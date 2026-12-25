@@ -1,2 +1,2 @@
-refused
-services.web.ports[0]: a port cannot be bound to a host address: ServerDock's proxy serves published ports
+suggested
+services.web.ports: not opened: TCP 8081 to container port 80: a port bound to one address is not opened by itself

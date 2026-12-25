@@ -1033,7 +1033,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read a Compose file and report every key ServerDock refuses, with the reason, and what each service would become. Nothing is changed. The file can interpolate only the variables sent with it. */
+        /** Read a Compose file and report every key ServerDock refuses, with the reason, what each service would become, and every setting where an existing app differs. Nothing is changed. The file can interpolate only the variables sent with it. */
         post: operations["compose.check"];
         delete?: never;
         options?: never;
@@ -1050,7 +1050,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Apply a Compose file: create or update one service per Compose service in the project (image, command, variables, port, named volumes, limits), in depends_on order, and with deploy:true queue their deploys. Each change runs the service action it needs, with its own checks and audit row. Services the file does not list are left as they are. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied. */
+        /** Apply a Compose file: create or update one service per Compose service in the project (image, command, variables, port, named volumes, limits), in depends_on order, and with deploy:true queue their deploys. Each change runs the service action it needs, with its own checks and audit row. Services the file does not list are left as they are. On an existing stack every setting is compared with what the file said last time and with the app now: a change made on the service page stays unless the file changed it too, and then you choose. Give the digest and the choices from compose.check. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied. */
         post: operations["compose.deploy"];
         delete?: never;
         options?: never;
@@ -6120,8 +6120,34 @@ export interface components {
             unrecorded?: number;
         };
         ComposeCheckInput: {
+            /** @description compose.deploy: one for each conflict compose.check listed, and one for a kept setting that offers the file when the file is wanted */
+            choices?: {
+                /** @description the service's name in the file */
+                service: string;
+                /** @description the setting compose.check named */
+                setting: string;
+                /** @description keep or file; empty, only for a mounted folder of the project: it holds only data */
+                use: string;
+            }[];
             /** @description compose.deploy: queue a deploy of every service once its settings are saved */
             deploy?: boolean;
+            /** @description compose.deploy: the digest compose.check returned; needed when an existing stack changes, and refused when the app or the file changed since */
+            digest?: string;
+            /** @description the lines of each env_file the file names, pasted: nothing is read from a disk */
+            env_files?: {
+                /** @description as compose.check named it */
+                path: string;
+                variables: {
+                    name: string;
+                    /** @description environment entries that use it become secret variables of the service */
+                    secret?: boolean;
+                    /**
+                     * Format: password
+                     * @description never recorded; a secret variable's value is never returned
+                     */
+                    value: string;
+                }[];
+            }[];
             /**
              * Format: password
              * @description the Compose file (YAML, at most 64 KiB). Put secret values in variables marked secret, never in the file
@@ -6140,11 +6166,45 @@ export interface components {
                  */
                 value: string;
             }[];
+            /** @description of a service with several published TCP ports, the one the web address serves (default: the first, or the one chosen last time) */
+            web_ports?: {
+                container_port: number;
+                service: string;
+            }[];
         };
         ComposeCheckOutput: {
+            /** @description of what was seen: give it to compose.deploy */
+            digest?: string;
+            /** @description the files the stack names; paste their lines as env_files */
+            env_files: {
+                /** @description as the file names it */
+                path: string;
+                /** @description a new service needs it; an app that exists keeps its own variables without it */
+                required: boolean;
+                services: string[];
+            }[];
             /** @description services of the project that the file does not list: compose.deploy leaves them as they are */
             kept?: string[];
+            /** @description keys that are accepted and have no effect, or not quite the one they say */
+            notes: {
+                path: string;
+                text: string;
+            }[];
             ok: boolean;
+            /** @description published ports that are not opened by themselves */
+            ports: {
+                container_port: number;
+                /** @description a port to try instead, when the file's cannot be had; other programs on the server are not checked */
+                free?: number;
+                /** @description the single address the file binds it to */
+                host_ip?: string;
+                /** @description tcp or udp */
+                protocol: string;
+                /** @description the port the file asks for on the server */
+                published?: number;
+                service: string;
+                why: string;
+            }[];
             /** @description every refused key with its reason (empty when ok) */
             problems: {
                 path: string;
@@ -6152,26 +6212,78 @@ export interface components {
             }[];
             /** @description in deploy order */
             services: {
+                /** @description every setting where the app and the file differ, and what becomes of it */
+                changes: {
+                    /** @description the value the app has now; empty: not set */
+                    app: string;
+                    /** @description the file's value; empty: not set */
+                    file: string;
+                    /** @description change: the file's value is taken; keep: the app's stays; conflict: choose */
+                    kind: string;
+                    note?: string;
+                    /** @description keep, file: a conflict needs one of them; a kept setting that has them keeps the app's unless file is chosen (of "service": keep leaves it out, file creates it again, empty) */
+                    options?: string[];
+                    /** @description the values differ and are not shown */
+                    secret?: boolean;
+                    /** @description image, command, env.NAME, volume:/path, ...; "service" for a service that was deleted */
+                    setting: string;
+                }[];
                 command?: string[];
                 container_port?: number;
                 cpus_milli?: number;
                 depends_on?: string[];
+                entrypoint?: string[];
                 /** @description variable names; secret ones end in " (secret)" */
                 env?: string[];
                 /** @description a service of this name already exists and will be updated */
                 exists: boolean;
+                /** @description Docker's own check, which the deploy waits for */
+                healthcheck?: string;
                 image: string;
+                init?: boolean;
                 memory_mb?: number;
                 public_port?: number;
+                /** @description the container ports of the published TCP ports, any of which can be the web port */
+                published?: number[];
+                replicas?: number;
                 /** @description <project>/<service> */
                 service: string;
+                shm_mb?: number;
+                user?: string;
                 /** @description name:target[:ro] */
                 volumes?: string[];
+                working_dir?: string;
             }[];
         };
         ComposeDeployInput: {
+            /** @description compose.deploy: one for each conflict compose.check listed, and one for a kept setting that offers the file when the file is wanted */
+            choices?: {
+                /** @description the service's name in the file */
+                service: string;
+                /** @description the setting compose.check named */
+                setting: string;
+                /** @description keep or file; empty, only for a mounted folder of the project: it holds only data */
+                use: string;
+            }[];
             /** @description compose.deploy: queue a deploy of every service once its settings are saved */
             deploy?: boolean;
+            /** @description compose.deploy: the digest compose.check returned; needed when an existing stack changes, and refused when the app or the file changed since */
+            digest?: string;
+            /** @description the lines of each env_file the file names, pasted: nothing is read from a disk */
+            env_files?: {
+                /** @description as compose.check named it */
+                path: string;
+                variables: {
+                    name: string;
+                    /** @description environment entries that use it become secret variables of the service */
+                    secret?: boolean;
+                    /**
+                     * Format: password
+                     * @description never recorded; a secret variable's value is never returned
+                     */
+                    value: string;
+                }[];
+            }[];
             /**
              * Format: password
              * @description the Compose file (YAML, at most 64 KiB). Put secret values in variables marked secret, never in the file
@@ -6189,6 +6301,11 @@ export interface components {
                  * @description never recorded; a secret variable's value is never returned
                  */
                 value: string;
+            }[];
+            /** @description of a service with several published TCP ports, the one the web address serves (default: the first, or the one chosen last time) */
+            web_ports?: {
+                container_port: number;
+                service: string;
             }[];
         };
         ComposeDeployOutput: {
@@ -6200,6 +6317,8 @@ export interface components {
                 created: boolean;
                 /** @description the queued deploy's job (with deploy: true) */
                 job?: number;
+                /** @description why it was left alone, or not deployed */
+                note?: string;
                 service: string;
             }[];
         };

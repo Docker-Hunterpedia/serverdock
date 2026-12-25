@@ -1,0 +1,2 @@
+works
+services.web.volumes[0]: z is not applied: ServerDock mounts without an SELinux relabel

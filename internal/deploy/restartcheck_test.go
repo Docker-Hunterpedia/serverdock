@@ -49,6 +49,9 @@ func (c *checkRig) svc(name, kind string) (id int64, container string) {
 	id = c.service(name)
 	ip := fmt.Sprintf("10.250.%d.%d", id/200, 10+id%200)
 	snap := strings.Replace(httpSnap, `"kind":"http"`, `"kind":"`+kind+`"`, 1)
+	if kind == HealthContainer {
+		snap = strings.Replace(snap, `"path":"/",`, "", 1) // a path belongs to http
+	}
 	d := addDeployWithSnap(c.t, c.st, id, 1, "succeeded", ip, snap)
 	mustExec(c.t, c.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, d, id)
 	container = c.put(id, d, 1, ip, true)
@@ -338,5 +341,41 @@ func TestRestartCheckCountCap(t *testing.T) {
 	at := time.Now().UTC().Format(time.RFC3339)
 	if (RestartCheckIn{What: "docker", At: at, Bad: 9999}).Validate() != nil || (RestartCheckIn{What: "docker", At: at, Bad: 10000}).Validate() == nil {
 		t.Error("the cap is 9999")
+	}
+}
+
+// An app whose health is Docker's own check is asked, not presumed (plan 0044).
+func TestRestartCheckAsksDockersOwnCheck(t *testing.T) {
+	for name, tc := range map[string]struct {
+		res                    agentops.HealthResult
+		err                    error
+		healthy, bad, unlooked int
+		why                    string
+	}{
+		"healthy":   {res: agentops.HealthResult{OK: true}, healthy: 1},
+		"unhealthy": {res: agentops.HealthResult{Err: "Docker's health check says unhealthy; it runs every 5 s"}, bad: 1, why: "health check failed (its own check says unhealthy)"},
+		"starting":  {res: agentops.HealthResult{Err: agentops.HealthStarting + "; it runs every 600 s"}, unlooked: 1, why: "its health check has not finished yet"},
+		"none":      {res: agentops.HealthResult{Err: agentops.NoHealthCheck}, bad: 1, why: "health check failed (it has no health check)"},
+		"no answer": {err: errors.New("docker is away"), unlooked: 1, why: "its health check could not be read"},
+	} {
+		c := newCheckRig(t)
+		_, container := c.svc("a", HealthContainer)
+		var asked []agentops.HealthArgs
+		c.ops.healthFn = func(_ context.Context, a agentops.HealthArgs) (agentops.HealthResult, error) {
+			asked = append(asked, a)
+			return tc.res, tc.err
+		}
+		r := c.run()
+		if len(asked) != 1 || asked[0].Kind != agentops.KindContainer || asked[0].Target != container {
+			t.Errorf("%s: asked %+v", name, asked)
+		}
+		if r.Healthy != tc.healthy || len(r.Bad) != tc.bad || len(r.NotChecked) != tc.unlooked || r.Checked != tc.healthy+tc.bad {
+			t.Errorf("%s: %+v", name, r)
+		}
+		for _, s := range append(r.Bad, r.NotChecked...) {
+			if s.Why != tc.why {
+				t.Errorf("%s: %q", name, s.Why)
+			}
+		}
 	}
 }

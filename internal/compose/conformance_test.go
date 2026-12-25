@@ -3,8 +3,9 @@ package compose
 // The Compose suite (plan 0044, section B "The suite"). Each directory
 // conformance/testdata/<key>/<case> holds a Compose file and what becomes of it:
 //
-//	result: "works", "ignored" (accepted without effect) or "refused", and for
-//	"refused" one line per problem, "path: words".
+//	result: "works", "noted" (accepted without effect) or "refused", then one line per
+//	problem or note, "path: words". Every "noted" case has a note: nothing is dropped
+//	silently.
 //
 // The test walks the Compose schema, kept in conformance/schema, so that no key can be
 // forgotten, and docs/compose-support.md is made from the cases:
@@ -37,7 +38,7 @@ const (
 
 type suiteCase struct {
 	key, name string
-	kind      string // works, ignored or refused
+	kind      string // works, suggested, noted or refused
 	problems  []string
 }
 
@@ -110,6 +111,16 @@ func effect(t *testing.T, file []byte, key string) bool {
 		t.Fatal(err)
 	}
 	bare, err := without(t, file, key)
+	// Words about a key are not its effect, and neither is a port that is only suggested.
+	with.Notes, with.Suggestions = nil, nil
+	if bare != nil {
+		bare.Notes, bare.Suggestions = nil, nil
+		for _, st := range []*Stack{with, bare} {
+			for i := range st.Services {
+				st.Services[i].Ports = nil // the list the web port and the suggestions come from
+			}
+		}
+	}
 	return err != nil || !reflect.DeepEqual(with, bare)
 }
 
@@ -121,8 +132,13 @@ func TestConformanceCases(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = load(t, string(file))
+		st, err := load(t, string(file))
 		var refusal *Error
+		if err == nil { // what compose.check refuses for a new project's folders
+			if p := folderProblems(st.Services, func(string, Volume) bool { return true }, func(string) bool { return false }); len(p) > 0 {
+				err = &Error{Problems: p}
+			}
+		}
 		switch {
 		case err != nil && !errors.As(err, &refusal):
 			t.Errorf("%s/%s: %v", c.key, c.name, err)
@@ -135,20 +151,41 @@ func TestConformanceCases(t *testing.T) {
 			for _, p := range refusal.Problems {
 				got = append(got, p.Path+": "+p.Reason)
 			}
-			if *update {
-				if err := os.WriteFile(filepath.Join(dir, "result"), []byte("refused\n"+strings.Join(got, "\n")+"\n"), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			} else if !slices.Equal(got, c.problems) {
-				t.Errorf("%s/%s: refused with %q, want %q", c.key, c.name, got, c.problems)
-			}
-		case c.kind != "works" && c.kind != "ignored":
+			said(t, dir, c, got)
+		case c.kind != "works" && c.kind != "noted" && c.kind != "suggested":
 			t.Errorf("%s/%s: unknown result %q", c.key, c.name, c.kind)
 		case refusal != nil:
 			t.Errorf("%s/%s: %v", c.key, c.name, err)
-		case effect(t, file, c.key) != (c.kind == "works"):
+		case (len(st.Suggestions) > 0) != (c.kind == "suggested"):
+			t.Errorf("%s/%s: called %q, with %d ports that are only suggested", c.key, c.name, c.kind, len(st.Suggestions))
+		case c.kind != "suggested" && effect(t, file, c.key) != (c.kind == "works"):
 			t.Errorf("%s/%s: called %q, but taking the key out says otherwise", c.key, c.name, c.kind)
+		default:
+			var got []string
+			for _, n := range st.Notes {
+				got = append(got, n.Path+": "+n.Text)
+			}
+			for _, p := range st.Suggestions {
+				got = append(got, fmt.Sprintf("services.%s.ports: not opened: %s %d to container port %d: %s", p.Service, strings.ToUpper(p.Protocol), p.Published, p.ContainerPort, p.Why))
+			}
+			if c.kind == "noted" && len(got) == 0 {
+				t.Errorf("%s/%s: accepted without effect and without a word", c.key, c.name)
+			}
+			said(t, dir, c, got)
 		}
+	}
+}
+
+// said holds the case to the words the code says, or writes them with -update.
+func said(t *testing.T, dir string, c suiteCase, got []string) {
+	t.Helper()
+	if *update {
+		lines := append([]string{c.kind}, got...)
+		if err := os.WriteFile(filepath.Join(dir, "result"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	} else if !slices.Equal(got, c.problems) {
+		t.Errorf("%s/%s: says %q, want %q", c.key, c.name, got, c.problems)
 	}
 }
 
@@ -258,7 +295,7 @@ func TestConformanceSupportPage(t *testing.T) {
 		"<!-- Made from internal/compose/conformance/testdata by `go test ./internal/compose -run Conformance -update`. Do not edit. -->\n\n" +
 		"ServerDock reads an allowlist of the [Compose specification](https://github.com/compose-spec/compose-spec). " +
 		"A file with a key that is refused is not deployed, and the message names the place.\n\n" +
-		"- **works**: it does what the file says.\n- **ignored**: accepted, without effect.\n- **refused**: with these words.\n\n" +
+		"- **works**: it does what the file says; words, where there are some, say how.\n- **suggested**: accepted, and a port of it is not opened by itself: a person opens it on the Ports card, or does not.\n- **noted**: accepted, without effect; the check says so in these words.\n- **refused**: not deployed, with these words.\n\n" +
 		"A key below a refused one is not listed.\n\n" +
 		"| Key | Case | Result | Words |\n|---|---|---|---|\n")
 	for _, c := range readCases(t) {

@@ -1,0 +1,2 @@
+noted
+services.web.hostname: not set inside the container: other services of the stack reach it by this name already

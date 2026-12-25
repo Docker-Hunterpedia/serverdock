@@ -86,6 +86,8 @@ func TestTheOtherWaysToGrow(t *testing.T) {
 	// A long key is in the path of everything under it.
 	long := "include:\n  ? " + strings.Repeat("k", 30000) + "\n  : " + list("a", 9000) + "\nservices: {a: {image: nginx}}\n"
 	refusedFor(t, costOf(t, long), "a key is longer")
+	aliased := "x-k: &k " + strings.Repeat("k", 30000) + "\ninclude:\n  ? *k\n  : " + list("a", 9000) + "\nservices: {a: {image: nginx}}\n"
+	refusedFor(t, costOf(t, aliased), "a key is longer")
 }
 
 // The check that keeps a secret out of a command cannot be passed over by making the file

@@ -131,7 +131,7 @@ func TestBundleLooksForEverySealedValue(t *testing.T) {
 	exec(`INSERT INTO service_config_files(service_id, sha256, body, created_at) VALUES (?, ?, ?, 'x')`, service, sum,
 		seal(fmt.Sprintf("service_config_files/%d/%s/body", service, sum), "[build]\ncontext = \"config-file-sentinel\"\n[app]\ncommand = [\"run\", 'literal-item-sentinel']\n[[x]]\ny = \"\"\"\ntable-item-sentinel\"\"\"\n"))
 	exec(`INSERT INTO compose_stacks(project_id, applied, source, applied_at) VALUES (?, ?, 'file', 'x')`, project,
-		seal(fmt.Sprintf("compose_stacks/%d/applied", project), `{"web":{"env":[{"name":"PW","value":"stack-value-sentinel"}],"command":["run","--key=stack-command-sentinel"]}}`))
+		seal(fmt.Sprintf("compose_stacks/%d/applied", project), "{\"v\":1,\"services\":{\"web\":{\"vals\":{\"env.PW\":\"s\\u0000stack-value-sentinel\",\"command\":\"[\\\"run\\\",\\\"--key=stack-command-sentinel\\\"]\"}}}}"))
 
 	vals, err := appSecretValues(a.data)
 	if err != nil {

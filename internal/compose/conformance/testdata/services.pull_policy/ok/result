@@ -1,0 +1,2 @@
+noted
+services.web.pull_policy: no effect: every deploy pulls the image it names

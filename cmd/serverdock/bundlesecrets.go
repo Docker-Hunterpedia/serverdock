@@ -15,6 +15,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	notifych "github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -106,11 +107,15 @@ func fileSecrets(pt []byte) ([]string, error) {
 // stackSecrets are every text of what a Compose file said when it was applied: which of them
 // are secret is not written there, so all are looked for.
 func stackSecrets(pt []byte) ([]string, error) {
-	var doc any
-	if json.Unmarshal(pt, &doc) != nil {
-		return nil, errors.New("a sealed Compose state was not understood")
+	texts, err := compose.RecordTexts(pt)
+	if err != nil {
+		return nil, err
 	}
-	return stringsIn(doc), nil
+	var out []string
+	for _, t := range texts {
+		out = append(out, redact.FileLines(t)...)
+	}
+	return out, nil
 }
 
 // configFileSecrets are the lines of a serverdock.toml and every string it holds: a journal

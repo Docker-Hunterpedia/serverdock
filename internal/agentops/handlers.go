@@ -1184,7 +1184,7 @@ func (h *handlers) dockerHealth(ctx context.Context, a HealthArgs) (any, error) 
 	case "":
 		return HealthResult{Err: NoHealthCheck}, nil
 	case "starting":
-		return HealthResult{Err: "Docker's health check has not passed yet" + every}, nil
+		return HealthResult{Err: HealthStarting + every}, nil
 	}
 	return HealthResult{Err: "Docker's health check says unhealthy" + every}, nil
 }

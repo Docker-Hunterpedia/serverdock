@@ -174,4 +174,198 @@ test.describe('Compose stack', () => {
 		await expectNoAxeViolations(page, 'compose, ready');
 		await noHorizontalScroll(page);
 	});
+
+	test('a second apply shows every change and asks about conflicts before it does anything; axe', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		const file = 'services:\n  web:\n    image: nginx:1.27\n    command: [nginx]\n    ports: ["8091:80", "9443:443", "53:53/udp"]\n    environment: {MODE: a}\n    labels: {a: b}\n';
+		await callAction(page, server, 'compose.deploy', { project: 'shop', file });
+		await callAction(page, server, 'services.set_command', { service: 'shop/web', command: ['panel'] });
+		await page.goto(`${server.baseURL}/compose`);
+		await page.getByLabel('Stack name (project)').fill('shop');
+		await page.getByLabel('Compose file').fill(file.replace('[nginx]', '[nginx, -g]').replace('MODE: a', 'MODE: b'));
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('heading', { name: 'Ready to deploy' })).toBeFocused();
+		await expect(page.getByRole('status')).toContainText('1 choice to make');
+		await expect(page.getByText(/variable MODE/)).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Ports that are not opened' })).toBeVisible();
+		await expect(page.getByText('services.web.labels')).toBeVisible();
+		await expect(page.getByLabel('Web port of shop/web')).toHaveValue('80');
+		await expectNoAxeViolations(page, 'compose, changes and a conflict');
+		await noHorizontalScroll(page);
+
+		// Without an answer nothing is sent.
+		await page.getByRole('button', { name: 'Deploy the stack' }).click();
+		await expect(page.getByRole('alert').filter({ hasText: 'Choose what to keep for web' })).toBeVisible();
+		await expect(page.getByRole('radio', { name: "Keep the app's" })).toBeFocused();
+
+		await page.getByRole('radio', { name: "Use the file's" }).check();
+		await page.getByRole('checkbox', { name: /Queue a deploy/ }).uncheck();
+		await page.getByRole('button', { name: 'Deploy the stack' }).click();
+		await expect(page).toHaveURL(/\/services$/);
+		const got = await callAction<{ command: string[] }>(page, server, 'services.get', { service: 'shop/web' });
+		expect(got.command).toEqual(['nginx', '-g']);
+	});
+
+	test('a variable left out keeps the value and says so; a chosen web port does not stick to another file', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		const file = 'services:\n  app:\n    image: nginx:1.27\n    ports: ["8092:80", "9444:443"]\n    environment: [MODE]\n';
+		await callAction(page, server, 'compose.deploy', { project: 'shop', file, variables: [{ name: 'MODE', value: 'fast', secret: false }] });
+		await page.goto(`${server.baseURL}/compose`);
+		await page.getByLabel('Stack name (project)').fill('shop');
+		await page.getByLabel('Compose file').fill(file);
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('radio', { name: "Keep the app's" })).toBeChecked();
+		await expect(page.getByRole('radio', { name: 'Leave it empty' })).not.toBeChecked();
+		await expect(page.getByText('no value was given; the app keeps its own')).toBeVisible();
+		await expectNoAxeViolations(page, 'compose, a variable left out');
+		await noHorizontalScroll(page);
+		await page.getByLabel('Web port of shop/app').selectOption('443');
+		await expect(page.getByLabel('Web port of shop/app')).toHaveValue('443');
+		// Choosing checks nothing by itself; the result says that it is stale.
+		await expect(page.getByText('changed since this check').first()).toBeVisible();
+		await page.getByLabel('Compose file').fill(file.replace('  app:', '  site:').replace('8092', '8093').replace('9444', '9445'));
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('heading', { name: 'Ready to deploy' })).toBeFocused();
+		await expect(page.getByLabel('Web port of shop/site')).toHaveValue('80');
+	});
+
+	test('an env file is pasted, never read: the page asks for its lines and keeps them out of the audit; axe', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		const file = 'services:\n  web:\n    image: nginx:1.27\n    env_file: .env\n';
+		await page.goto(`${server.baseURL}/compose`);
+		await page.getByLabel('Stack name (project)').fill('shop');
+		await page.getByLabel('Compose file').fill(file);
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('heading', { name: 'Refused' })).toBeFocused();
+		await expect(page.getByText(/paste its lines: web reads/)).toBeVisible();
+		const lines = page.getByLabel('Paste the lines of .env (used by web)');
+		await lines.fill('MODE=fast\nnot a line');
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('alert').filter({ hasText: 'cannot be read' })).toBeVisible();
+		await lines.fill('MODE=fast\nAPI_TOKEN=pasted-secret-value');
+		await expect(page.getByRole('checkbox', { name: 'API_TOKEN is secret' })).toBeChecked();
+		await expect(page.getByRole('checkbox', { name: 'MODE is secret' })).not.toBeChecked();
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('heading', { name: 'Ready to deploy' })).toBeFocused();
+		await expect(page.getByText('API_TOKEN (secret)')).toBeVisible();
+		await expectNoAxeViolations(page, 'compose, an env file pasted');
+		await noHorizontalScroll(page);
+		await page.getByRole('checkbox', { name: /Queue a deploy/ }).uncheck();
+		await page.getByRole('button', { name: 'Deploy the stack' }).click();
+		await expect(page).toHaveURL(/\/services$/);
+		const got = await callAction<{ vars: { name: string; secret: boolean; value?: string }[] }>(page, server, 'services.env_get', { service: 'shop/web' });
+		expect(got.vars.map((v) => [v.name, v.secret])).toEqual([['API_TOKEN', true], ['MODE', false]]);
+	});
+
+	test('an answer stays across a check only while it is about the same values', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		const file = (command: string) => `services:\n  web:\n    image: nginx:1.27\n    command: [${command}]\n`;
+		await callAction(page, server, 'compose.deploy', { project: 'shop', file: file('nginx') });
+		await callAction(page, server, 'services.set_command', { service: 'shop/web', command: ['panel'] });
+		await page.goto(`${server.baseURL}/compose`);
+		await page.getByLabel('Stack name (project)').fill('shop');
+		await page.getByLabel('Compose file').fill(file('one'));
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		const theirs = page.getByRole('radio', { name: "Use the file's" });
+		await theirs.check();
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('heading', { name: 'Ready to deploy' })).toBeFocused();
+		await expect(theirs).toBeChecked();
+		await page.getByLabel('Compose file').fill(file('two'));
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByText('in the file: ["two"]')).toBeVisible();
+		await expect(theirs).not.toBeChecked();
+	});
+
+	test('pasted env files follow what the check lists: a path from a variable, a renamed line, a commented-out one', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		const web = (line: string) => `services:\n  web:\n    image: nginx:1.27\n${line}`;
+		const heading = (name: string) => page.getByRole('heading', { name });
+		const checkFile = () => page.getByRole('button', { name: 'Check the file' }).click();
+		await page.goto(`${server.baseURL}/compose`);
+		await page.getByLabel('Stack name (project)').fill('shop');
+
+		// The path comes from a variable and is cleaned: the file never holds the name the server gives it.
+		await page.getByLabel('Compose file').fill(web('    env_file: ${F}\n'));
+		await page.getByRole('button', { name: 'Add variable' }).click();
+		await page.getByLabel('Name', { exact: true }).fill('F');
+		await page.getByLabel('Value').fill('./conf/../prod.env');
+		await checkFile();
+		await page.getByLabel('Paste the lines of prod.env (used by web)').fill('MODE=fast');
+		await checkFile();
+		await expect(heading('Ready to deploy')).toBeFocused();
+		await expect(page.getByText(/variables MODE/)).toBeVisible();
+
+		// A renamed line: what was pasted for the old name is not sent and does not stand in the way.
+		await page.getByLabel('Compose file').fill(web('    env_file: .env\n'));
+		await checkFile();
+		await page.getByLabel('Paste the lines of .env (used by web)').fill('OLD=1');
+		await page.getByLabel('Compose file').fill(web('    env_file: .env.production\n'));
+		await checkFile();
+		await expect(page.getByText(/leave it out/)).toHaveCount(0);
+		await page.getByLabel('Paste the lines of .env.production (used by web)').fill('NEW=2');
+		await checkFile();
+		await expect(heading('Ready to deploy')).toBeFocused();
+		await expect(page.getByText(/variables NEW/)).toBeVisible();
+
+		// A line commented out: the file's name is still in the text.
+		await page.getByLabel('Compose file').fill(web('    # env_file: .env.production\n'));
+		await checkFile();
+		await expect(heading('Ready to deploy')).toBeFocused();
+		await expect(page.getByLabel(/Paste the lines of/)).toHaveCount(0);
+		await expect(page.getByText(/variables (MODE|OLD|NEW)/)).toHaveCount(0);
+	});
+
+	test('long names stay readable and fit; a stale result is said at the button; axe', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/compose`);
+		const service = 'a-rather-long-service-name-30c';
+		await page.getByLabel('Stack name (project)').fill('shop');
+		await page.getByLabel('Compose file').fill(`services:\n  ${service}:\n    image: nginx:1.27\n    privileged: true\n`);
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		const path = page.locator('code', { hasText: `services.${service}.privileged` });
+		await expect(path).toBeVisible();
+		// One letter per line was what a path looked like in a grid's first column.
+		expect((await path.boundingBox())!.width).toBeGreaterThan(100);
+		await noHorizontalScroll(page);
+
+		const long = 'A_VERY_LONG_VARIABLE_NAME_THAT_HAS_NO_PLACE_TO_BREAK_ANYWHERE';
+		await page.getByLabel('Compose file').fill(`services:\n  ${service}:\n    image: nginx:1.27\n    environment: {${long}: a}\n`);
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('heading', { name: 'Ready to deploy' })).toBeFocused();
+		await expectNoAxeViolations(page, 'compose, long names');
+		await noHorizontalScroll(page);
+
+		await page.getByLabel('Stack name (project)').fill('shop2');
+		// The button says it is disabled, and a person can still press it: then it says why.
+		await page.getByRole('button', { name: 'Deploy the stack' }).press('Enter');
+		await expect(page.getByRole('alert').filter({ hasText: 'changed since this check' })).toBeVisible();
+	});
+
+	test('a folder of the project becomes a volume only after the person says it holds only data; axe', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/compose`);
+		await page.getByLabel('Stack name (project)').fill('shop');
+		await page.getByLabel('Compose file').fill('services:\n  web:\n    image: nginx:1.27\n    volumes: ["./data:/data"]\n');
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('heading', { name: 'Ready to deploy' })).toBeFocused();
+		await expect(page.getByText('with nothing from your folder')).toBeVisible();
+		await expect(page.getByRole('link', { name: /copy your folder's data/ })).toHaveAttribute('href', /first-deploy\.md#put-your-folders-data-into-the-new-volume$/);
+		const only = page.getByRole('checkbox', { name: 'It holds only data: use a volume' });
+		await expect(only).not.toBeChecked();
+		await expectNoAxeViolations(page, 'compose, a folder of the project');
+		await noHorizontalScroll(page);
+		await page.getByRole('checkbox', { name: /Queue a deploy/ }).uncheck();
+
+		// Without the answer nothing is sent.
+		await page.getByRole('button', { name: 'Deploy the stack' }).click();
+		await expect(page.getByRole('alert').filter({ hasText: 'holds only data' })).toBeVisible();
+		await expect(only).toBeFocused();
+
+		await only.check();
+		await page.getByRole('button', { name: 'Deploy the stack' }).click();
+		await expect(page).toHaveURL(/\/services$/);
+		const got = await callAction<{ volumes: { name: string; target: string }[] }>(page, server, 'services.get', { service: 'shop/web' });
+		expect(got.volumes.map((v) => [v.name, v.target])).toEqual([['web-data', '/data']]);
+	});
 });
