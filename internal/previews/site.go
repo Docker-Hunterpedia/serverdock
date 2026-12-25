@@ -24,7 +24,7 @@ type querier interface {
 
 // SharedSite is the name of the panel's or an app's domain that shares its registrable
 // domain with baseDomain, so that code of a preview there can read and set its cookies; ""
-// when there is none. Previews' own names and the wildcard that serves them do not count.
+// when there is none. Only previews' own names do not count: a wildcard belongs to an app.
 // 45-B asks it again at each approval of a fork.
 func SharedSite(ctx context.Context, q querier, baseDomain string) (string, error) {
 	site, err := publicsuffix.EffectiveTLDPlusOne(baseDomain)
@@ -42,9 +42,6 @@ func SharedSite(ctx context.Context, q querier, baseDomain string) (string, erro
 		var name string
 		if err := rows.Scan(&name); err != nil {
 			return "", err
-		}
-		if name == "*."+baseDomain {
-			continue
 		}
 		if theirs, err := publicsuffix.EffectiveTLDPlusOne(strings.TrimPrefix(name, "*.")); err == nil && theirs == site {
 			return name, nil

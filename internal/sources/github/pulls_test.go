@@ -63,6 +63,15 @@ func TestPullRequestEvents(t *testing.T) {
 	if _, err := a.Push(ctx, hdr("22222222-bbbb", ghSign([]byte("wrong"), body), "pull_request"), body); !errors.Is(err, webhook.ErrUnauthorized) {
 		t.Errorf("bad signature: %v", err)
 	}
+	// A project with previews off is not called, so nothing of it is audited.
+	exec(`UPDATE preview_settings SET enabled = 0 WHERE project_id = 1`)
+	if calls, err := a.Push(ctx, hdr("55555555-eeee", ghSign(secret, body), "pull_request"), body); err != nil || len(calls) != 1 || calls[0].Target != "two" {
+		t.Errorf("one off: %v %v", calls, err)
+	}
+	exec(`UPDATE preview_settings SET enabled = 0`)
+	if calls, err := a.Push(ctx, hdr("66666666-ffff", ghSign(secret, body), "pull_request"), body); err != nil || len(calls) != 0 {
+		t.Errorf("all off: %v %v", calls, err)
+	}
 	// And the other way round: a full quota of pushes still refuses pushes.
 	if _, err := a.Push(ctx, hdr("33333333-cccc", ghSign(secret, body), "push"), body); !errors.Is(err, webhook.ErrBusy) {
 		t.Errorf("push: %v", err)

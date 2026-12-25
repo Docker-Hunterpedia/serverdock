@@ -261,12 +261,14 @@ GitHub's arrive at the App's address, the others at the preview webhook of the p
 | Gitea [6][7][8] | `X-Gitea-Event: pull_request` | `opened`, `reopened`, `synchronized` | `closed` | `head.repo` missing or `repo_id` differs |
 | Forgejo | as Gitea; **not confirmed** | | | |
 
-- **A bot's pull request counts as a fork.** GitHub says so (`user.type` is `Bot` [15]). GitLab names no such field [5], so there and on Gitea the rule is: a branch under `dependabot/` or `renovate/`, or an author whose name ends in `bot`. The form says that a bot with an ordinary name is not recognised.
+- **A bot's pull request counts as a fork.** GitHub says so (`user.type` is `Bot` [15]). GitLab names no such field [5], so there and on Gitea the rule is: a branch under `dependabot/` or `renovate/`, or an author whose name ends in `bot` or is that of a GitLab access token's user (`project_<id>_bot…`, `group_<id>_bot…`). The form says that a bot with an ordinary name is not recognised.
 - **"Not a fork" is never believed.** Such a commit is fetched from `refs/heads/<branch>` of the project's own repository, with the commit as checksum. If the branch is not there or has moved, nothing is built.
 - **A fork's commit** is fetched from `refs/pull/<n>/head` (GitHub, Gitea) or `refs/merge-requests/<n>/head` (GitLab [10]), also with the checksum. BuildKit takes `?ref=…&checksum=…` [11] and compares after the fetch [12]. Commits must have 40 characters.
 - **Order** follows the provider's own time (`updated_at`), stored as `event_at` in the fixed width of 0004 before anything is compared, since GitLab writes times differently: an older event is ignored, and at the same time a close wins. A preview closed at the provider comes back only by a reopen. One that ended by age also comes back with a new commit or Rebuild; one removed by the button only by a reopen or Rebuild.
-- **Quota and writes:** proof first, then the body. `pull_request` has its own quota (5,000 per 72 h), so it can never use up the one for pushes. **Nothing is written** for an action that is not in the table, or for a fork while forks are off and no row exists. At most 20 rows per project wait; the page says when more were left out.
-- GitHub events match by installation **and** repository, as `Push` does.
+- **Quota and writes:** proof first, then the body. `pull_request` has its own quota (5,000 per 72 h), so it can never use up the one for pushes, and forks have a quota apart from the own branches'. **Nothing is written**, not even to the audit log, for an action that is not in the table, for what the settings refuse (previews or forks off) or for a delivery already received. A close of an open preview still counts when they are off. Forks switched off later: a fork's row does not start again, and a row of an own branch never takes a fork's event. At most 20 rows per project wait; the page says when more were left out.
+- GitHub events match by installation **and** repository, as `Push` does. The event carries the repository (and installation) its proof was for, and is compared with the settings again in the write's transaction. A time more than an hour ahead is refused.
+- Another repository or provider gets a new webhook secret: whoever runs the old host knows the old one.
+- **Follow-up, not in this plan:** accept GitLab's signing token (HMAC with `webhook-id` and `webhook-signature`) as an option for the push and the preview webhook together. Once one is stored, a missing or wrong signature is refused and the plain token never used instead. Until then the form asks for an `https` address with certificate checks on, because the token travels in every delivery.
 - `previews.event` writes the delivery id and the row in **one** transaction and then calls `settle`. No later step reads the payload.
 
 **The GitHub App** asks for `pull_requests: read` and the event `pull_request` from now on. Owners of existing apps have to change them on GitHub [13], and each installation has to accept [14]. The page explains both steps and says "No pull request event has arrived yet" until one has.
@@ -362,7 +364,7 @@ A service gets one when its original has a domain: `pr-12-web-shop` plus `base_d
 
 **Cookies.** A site can set and read cookies for every name under the same registrable domain (`example.com`, `example.co.uk`). If `base_domain` shares it with the panel or any app:
 
-- **with forks: refused.** Checked on save and at each approval. The other way round, `domains.add` and `panel.set_domain` refuse a name under that registrable domain while a fork's preview runs there: "Remove the preview of pull request 12 first";
+- **with forks: refused.** Checked on save and at each approval. A wildcard of `base_domain` counts too: it belongs to an app, so forks and `use_wildcard` cannot be had together, and own branches with a wildcard need the tick. The other way round, `domains.add` and `panel.set_domain` refuse a name under that registrable domain while a fork's preview runs there: "Remove the preview of pull request 12 first";
 - **own branches only:** a separate tick (`shared_site_ok`): "Code in a preview can read and set cookies of shop.example.com. Use a domain of its own to avoid this."
 
 The registrable domain comes from `golang.org/x/net/publicsuffix`, part of a module that is already used.

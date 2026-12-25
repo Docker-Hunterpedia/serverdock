@@ -115,6 +115,10 @@ func (in SettingsIn) Validate() error {
 	if err := validProject(in.Project); err != nil {
 		return err
 	}
+	// Checked before the request can be recorded, also when the call only switches off.
+	if in.Repository != "" && (len(in.Repository) > 512 || !addressOK("github", in.Repository)) {
+		return errors.New("repository: https://host/owner/repo, with no user name or token in it (with github also owner/name)")
+	}
 	if in.Provider == "" {
 		if in.Enabled {
 			return errors.New("provider: choose github, gitlab or gitea")
@@ -634,6 +638,7 @@ func (d Deps) settingsSet(ctx context.Context, actor actions.Actor, in SettingsI
 			}
 		}
 
+		moved := (oldProvider != in.Provider || webhook.RepoKey(oldRepo) != repo.key())
 		var fetch, status any
 		if in.Provider == "github" {
 			installation, githubRepo = repo.installation, repo.path
@@ -652,7 +657,8 @@ func (d Deps) settingsSet(ctx context.Context, actor actions.Actor, in SettingsI
 		var hookID, hookSealed any
 		if in.Provider != "github" {
 			hookID, hookSealed = public.String, oldSecret
-			if !public.Valid || oldSecret == nil {
+			// Whoever runs the old host knows the old secret.
+			if !public.Valid || oldSecret == nil || moved {
 				id, secret, ct, err := d.newHook(public.String)
 				if err != nil {
 					return err
@@ -672,7 +678,7 @@ func (d Deps) settingsSet(ctx context.Context, actor actions.Actor, in SettingsI
 		}
 		// Closed previews of another repository, or of an earlier project of this name, would
 		// take the numbers of the new one's pull requests.
-		if oldProvider != in.Provider || webhook.RepoKey(oldRepo) != repo.key() {
+		if moved {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM previews WHERE base_project = ? AND state = 'closed' AND project_id IS NULL`, name); err != nil {
 				return err
 			}
@@ -685,10 +691,11 @@ func (d Deps) settingsSet(ctx context.Context, actor actions.Actor, in SettingsI
 			ON CONFLICT(project_id) DO UPDATE SET enabled = ?2, enabled_by = ?3, provider = ?4, repo_url = ?5, github_installation = ?6, github_repo = ?7, credential_id = ?8,
 				status_credential_id = ?9, compose_path = ?10, server_name = ?11, base_domain = ?12, wildcard_id = ?13, shared_site_ok = ?14, forks = ?15, max_open = ?16,
 				max_age_days = ?17, memory_mb = ?18, cpus_milli = ?19, env = ?20, env_names_json = ?21, seed_json = ?22, login_user = ?23, login_hash = ?24,
-				hook_public_id = ?25, hook_secret = ?26, updated_at = ?27`,
+				hook_public_id = ?25, hook_secret = ?26, updated_at = ?27,
+				hook_last_used_at = CASE WHEN ?28 THEN NULL ELSE hook_last_used_at END`,
 			project, in.Enabled, user, in.Provider, repo.url, installation, githubRepo, fetch, status,
 			compose, server, base.ASCII, wildcard, in.SharedSiteOK && shared != "", in.Forks, or(in.MaxOpen, defaultMaxOpen), or(in.MaxAgeDays, defaultMaxAge),
-			or(in.MemoryMB, defaultMemory), or(in.CPUsMilli, defaultCPUs), sealed, string(namesJSON), string(seed), loginUser, loginHash, hookID, hookSealed, now)
+			or(in.MemoryMB, defaultMemory), or(in.CPUsMilli, defaultCPUs), sealed, string(namesJSON), string(seed), loginUser, loginHash, hookID, hookSealed, now, moved)
 		return err
 	})
 	if err != nil {
@@ -802,8 +809,8 @@ type SettingsSetOut struct {
 	HookSecret string `json:"hook_secret,omitempty" sd:"secret"`
 }
 
-// noPullEvent is said until a pull request event has arrived from GitHub.
-const noPullEvent = "No pull request event has arrived yet. A GitHub App that was connected before previews existed has to be changed on GitHub: " +
+// noPullEvent is said until a pull request event from GitHub has made or changed a row.
+const noPullEvent = "No pull request event has made or changed a preview yet. If pull requests should have, check this: a GitHub App that was connected before previews existed has to be changed on GitHub: " +
 	"in the app's settings, under Permissions & events, set the repository permission Pull requests to Read-only, subscribe to the event Pull request and save. " +
 	"Then every installation has to accept the new permission (GitHub asks its owner). A new app has both already."
 

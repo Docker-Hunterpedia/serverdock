@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 )
 
 var (
@@ -38,7 +39,7 @@ func (g *rig) event(e ev) string {
 func (g *rig) deliver(e ev, delivery string) string {
 	g.t.Helper()
 	out, err := call[EventOut](g, actions.WebhookActor("hook:x", "shop"), "previews.event", m{
-		"project": "shop", "provider": "gitea", "number": 1, "action": e.action, "fork": e.fork, "head_ref": "feature", "head_sha": e.sha,
+		"project": "shop", "provider": "gitea", "repo": "git.example.net/acme/shop", "number": 1, "action": e.action, "fork": e.fork, "head_ref": "feature", "head_sha": e.sha,
 		"updated_at": fmt.Sprintf("2026-03-01T10:00:%02d.000Z", e.at), "deliveries": []string{delivery},
 	})
 	if err != nil {
@@ -205,6 +206,9 @@ func TestPreviewEventForks(t *testing.T) {
 		}
 	}
 	step(ev{"opened", shaA, 1, true}, "waiting - a -")
+	if g.text(`SELECT group_concat(DISTINCT source) FROM webhook_deliveries`) != "pulls:1:fork" {
+		t.Error("a fork's delivery takes from the own branches' quota")
+	}
 	// An approval of a commit, then a new one: it waits again, the approved one stays.
 	g.exec(`INSERT INTO projects(id, name, created_at) VALUES (7, 'shop-pr-1', 'x')`)
 	g.exec(`UPDATE previews SET state = 'active', project_id = 7, approved_sha = head_sha, approved_at = 'x', retries = 1`)
@@ -222,9 +226,75 @@ func TestPreviewEventForks(t *testing.T) {
 	step(ev{"updated", shaB, 7, false}, "waiting - b -")
 	step(ev{"closed", shaB, 8, true}, "closed closed b -")
 
-	// Forks switched off later: the rows that are there are still kept up to date.
+	// Forks switched off later: a fork's preview does not start again, and its close still counts.
+	g.exec(`UPDATE previews SET state = 'closed', closed_at = 'x', reason_code = 'closed', fork = 1, approved_sha = head_sha, approved_at = 'x'`)
 	g.save(m{"server": "fork"})
-	step(ev{"reopened", shaB, 9, true}, "waiting - b -")
+	if got := g.event(ev{"reopened", shaB, 9, true}); got != ignoredFork || g.row() != "closed closed b b" {
+		t.Errorf("reopen with forks off: %q %q", got, g.row())
+	}
+	g.exec(`UPDATE previews SET state = 'active', reason_code = NULL, closed_at = NULL`)
+	if got := g.event(ev{"updated", shaC, 10, true}); got != ignoredFork {
+		t.Errorf("push with forks off: %q", got)
+	}
+	step(ev{"closed", shaB, 11, true}, "removing closed b b")
+}
+
+// A row of an own branch never takes a fork's event, so no unchecked branch name gets into
+// it: the name becomes part of a git ref.
+func TestPreviewEventOwnRowTakesNoForkEvent(t *testing.T) {
+	g := eventRig(t, nil)
+	if got := g.event(ev{"opened", shaA, 1, false}); got != "" {
+		t.Fatal(got)
+	}
+	odd := func(action, sha string, at int) string {
+		out, err := call[EventOut](g, actions.WebhookActor("hook:x", "shop"), "previews.event", m{"project": "shop", "provider": "gitea", "repo": "git.example.net/acme/shop",
+			"number": 1, "action": action, "fork": true, "head_ref": "--odd ref#x", "head_sha": sha,
+			"updated_at": fmt.Sprintf("2026-03-01T10:00:%02d.000Z", at), "deliveries": []string{fmt.Sprintf("id:odd-ref-%d", at)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.Ignored
+	}
+	if got := odd("updated", shaB, 2); got != ignoredFork || g.row() != "creating - a -" {
+		t.Errorf("push: %q %q", got, g.row())
+	}
+	if got := odd("closed", shaB, 3); got != "" || g.text(`SELECT head_ref FROM previews`) != "feature" {
+		t.Errorf("close: %q %q", got, g.text(`SELECT head_ref FROM previews`))
+	}
+}
+
+// The settings may have changed between the proof and the write, and a time far ahead
+// would make every later close older.
+func TestPreviewEventRefusesAnotherRepositoryAndTheFuture(t *testing.T) {
+	g := eventRig(t, nil)
+	in := m{"project": "shop", "provider": "gitea", "repo": "git.example.net/acme/elsewhere", "number": 1, "action": "opened", "head_ref": "feature", "head_sha": shaA,
+		"updated_at": "2026-03-01T10:00:01.000Z", "deliveries": []string{"id:elsewhere1"}}
+	hook := actions.WebhookActor("hook:x", "shop")
+	if out, err := call[EventOut](g, hook, "previews.event", in); err != nil || out.Ignored != ignoredNotSetUp || g.row() != "none" {
+		t.Errorf("another repository: %v %+v", err, out)
+	}
+	in["repo"], in["updated_at"] = "git.example.net/acme/shop", "9999-01-01T00:00:00.000Z"
+	if _, err := call[EventOut](g, hook, "previews.event", in); err == nil || g.row() != "none" {
+		t.Errorf("year 9999: %v %q", err, g.row())
+	}
+}
+
+// A fork's deliveries fill only the forks' quota, and an event that changes nothing still
+// takes its place in it.
+func TestPreviewEventQuotas(t *testing.T) {
+	g := eventRig(t, nil)
+	if got := g.event(ev{"opened", shaA, 5, false}); got != "" {
+		t.Fatal(got)
+	}
+	count := func() string { return g.text(`SELECT count(*) FROM webhook_deliveries WHERE source = 'pulls:1'`) }
+	before := count()
+	if got := g.event(ev{"updated", shaB, 1, false}); got != ignoredOlder || count() == before {
+		t.Errorf("an older event: %q, %s then %s", got, before, count())
+	}
+	g.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO webhook_deliveries(source, delivery, expires_at) SELECT 'pulls:1:fork', 'f' || i, '2026-03-04T12:00:00.000Z' FROM n`, webhook.PullQuota)
+	if got := g.event(ev{"closed", shaA, 9, false}); got != "" {
+		t.Errorf("an own branch's close with the forks' quota full: %q", got)
+	}
 }
 
 func TestPreviewEventSwitchedOff(t *testing.T) {
@@ -303,15 +373,15 @@ func TestPreviewEventRepeatQuotaAndSetUp(t *testing.T) {
 		t.Error("last used")
 	}
 	// The quota of pull requests is its own, and full it writes nothing.
-	g.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO webhook_deliveries(source, delivery, expires_at) SELECT 'pulls:1', 'f' || i, '2026-03-04T12:00:00.000Z' FROM n`, pullQuota-1)
-	raw := m{"project": "shop", "provider": "gitea", "number": 1, "action": "closed", "head_ref": "feature", "head_sha": shaA,
+	g.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO webhook_deliveries(source, delivery, expires_at) SELECT 'pulls:1', 'f' || i, '2026-03-04T12:00:00.000Z' FROM n`, webhook.PullQuota-1)
+	raw := m{"project": "shop", "provider": "gitea", "repo": "git.example.net/acme/shop", "number": 1, "action": "closed", "head_ref": "feature", "head_sha": shaA,
 		"updated_at": "2026-03-01T10:00:09.000Z", "deliveries": []string{"id:too-many1"}}
 	hook := actions.WebhookActor("hook:x", "shop")
 	if _, err := call[EventOut](g, hook, "previews.event", raw); err == nil || !strings.Contains(err.Error(), "too many") || g.row() != "creating - a -" {
 		t.Errorf("full: %v %q", err, g.row())
 	}
 	// Expired ones make room.
-	g.now = g.now.Add(pullTTL + time.Second)
+	g.now = g.now.Add(webhook.PullTTL + time.Second)
 	if out, err := call[EventOut](g, hook, "previews.event", raw); err != nil || !out.Recorded {
 		t.Errorf("after the TTL: %v %+v", err, out)
 	}
@@ -340,7 +410,7 @@ func TestPreviewEventRepeatQuotaAndSetUp(t *testing.T) {
 func TestPreviewEventIsOneTransaction(t *testing.T) {
 	g := eventRig(t, nil)
 	g.exec(`CREATE TRIGGER no_row BEFORE INSERT ON previews BEGIN SELECT RAISE(ABORT, 'cut'); END`)
-	raw := m{"project": "shop", "provider": "gitea", "number": 1, "action": "opened", "head_ref": "feature", "head_sha": shaA,
+	raw := m{"project": "shop", "provider": "gitea", "repo": "git.example.net/acme/shop", "number": 1, "action": "opened", "head_ref": "feature", "head_sha": shaA,
 		"updated_at": "2026-03-01T10:00:00.000Z", "deliveries": []string{"id:cut-short"}}
 	if _, err := call[EventOut](g, actions.WebhookActor("hook:x", "shop"), "previews.event", raw); err == nil {
 		t.Fatal("no error")
@@ -361,7 +431,7 @@ func TestSettingsActionsPolicy(t *testing.T) {
 	token := actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin)
 	member := actions.UserSessionActor("2", "s", actions.RoleMember, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	stale := actions.UserSessionActor("1", "s", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))
-	event := m{"project": "shop", "provider": "gitea", "number": 1, "action": "opened", "head_ref": "x", "head_sha": strings.Repeat("a", 40),
+	event := m{"project": "shop", "provider": "gitea", "repo": "git.example.net/acme/shop", "number": 1, "action": "opened", "head_ref": "x", "head_sha": strings.Repeat("a", 40),
 		"updated_at": "2026-03-01T00:00:00.000Z", "deliveries": []string{"id:11111111"}}
 	for _, c := range []struct {
 		name  string

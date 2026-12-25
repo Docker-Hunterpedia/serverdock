@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 )
@@ -22,11 +23,32 @@ func (a *App) pull(ctx context.Context, actor, delivery string, body []byte) ([]
 	}
 	defer rows.Close()
 	ids := webhook.DeliveryIDs(delivery, body)
-	var calls []webhook.Call
+	var projects []string
 	for rows.Next() {
 		var project string
 		if err := rows.Scan(&project); err != nil {
 			return nil, err
+		}
+		projects = append(projects, project)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var calls []webhook.Call
+	var refused error
+	for _, project := range projects {
+		// No call, and so no audit row, for what previews.event could only refuse.
+		if err := webhook.PullRefused(ctx, a.DB.R, project, p, ids, a.now()); err != nil {
+			var ignored webhook.Ignored
+			switch {
+			case errors.As(err, &ignored):
+			case errors.Is(err, webhook.ErrBusy):
+				refused = err
+			default:
+				return nil, err
+			}
+			continue
 		}
 		call, err := webhook.PullCall(actor, project, "github", p, ids)
 		if err != nil {
@@ -34,5 +56,8 @@ func (a *App) pull(ctx context.Context, actor, delivery string, body []byte) ([]
 		}
 		calls = append(calls, call)
 	}
-	return calls, rows.Err()
+	if len(calls) > 0 {
+		refused = nil
+	}
+	return calls, refused
 }

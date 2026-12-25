@@ -340,15 +340,19 @@ func TestSettingsSharedCookies(t *testing.T) {
 	if out := g.save(m{"base_domain": "other.co.uk", "shared_site_ok": true}); out.SharedSiteOK {
 		t.Error("a tick that was not needed is stored")
 	}
-	// The names previews have themselves, and the wildcard that serves them, do not count.
+	// The names previews have themselves do not count.
 	g.exec(`INSERT INTO projects(id, name, created_at) VALUES (2, 'shop-pr-1', 'x')`)
 	g.service(9, 2, "web", "nginx:1")
 	g.exec(`INSERT INTO previews(base_project, number, project_id, state, fork, head_ref, head_sha, event_at, provider, status_host, status_repo, expires_at, created_at, updated_at)
 		VALUES ('shop', 1, 2, 'active', 0, 'x', '0123456789012345678901234567890123456789', 'x', 'gitea', 'git.example.net', 'acme/shop', 'x', 'x', 'x')`)
 	g.domain("pr-1-web-shop.pr.acme.dev", 9)
+	if out := g.save(nil); out.SharedSiteOK {
+		t.Error("a preview's own name counted")
+	}
+	// The wildcard that serves them is an app's, wherever it is: its cookies are shared.
 	g.domain("*.pr.acme.dev", 1)
-	out := g.save(m{"use_wildcard": true})
-	if !out.UseWildcard {
+	g.refused("under an app's wildcard", m{"use_wildcard": true}, "cookies of *.pr.acme.dev")
+	if out := g.save(m{"use_wildcard": true, "shared_site_ok": true}); !out.UseWildcard || !out.SharedSiteOK {
 		t.Error("the wildcard is not used")
 	}
 }
@@ -415,7 +419,8 @@ func TestSettingsServers(t *testing.T) {
 	g.save(m{"server": "fork", "forks": true})
 	// A wildcard of the panel's server does not serve names on another.
 	g.domain("*.pr.acme.dev", 1)
-	g.refused("wildcard elsewhere", m{"server": "fork", "use_wildcard": true}, "on another server")
+	g.refused("forks beside an app's wildcard", m{"server": "fork", "forks": true}, "need a domain of their own")
+	g.refused("wildcard elsewhere", m{"server": "fork", "use_wildcard": true, "shared_site_ok": true}, "on another server")
 }
 
 func TestSettingsGitHubAndSwitchOff(t *testing.T) {
@@ -424,7 +429,7 @@ func TestSettingsGitHubAndSwitchOff(t *testing.T) {
 	gh := m{"provider": "github", "repository": "Acme/Shop", "compose_path": "compose.yaml"}
 	out := g.save(gh)
 	if out.HookSecret != "" || out.Hook != nil || out.Repository != "https://github.com/acme/shop" || out.ComposePath != "compose.yaml" ||
-		!strings.Contains(out.Notice, "No pull request event has arrived yet") || !strings.Contains(out.Notice, "accept") {
+		!strings.Contains(out.Notice, "No pull request event has made or changed a preview yet") || !strings.Contains(out.Notice, "accept") {
 		t.Fatalf("%+v", out)
 	}
 	if got := g.text(`SELECT github_repo || ' ' || github_installation || ' ' || enabled || ' ' || enabled_by FROM preview_settings`); got != "acme/shop 9001 1 1" {
@@ -470,5 +475,39 @@ func TestSettingsAddressWithATokenIsNotRecorded(t *testing.T) {
 	g.refused("a token in the address", m{"repository": "https://oauth2:TOKEN-MARKER@git.example.net/acme/shop"}, "no user name or token")
 	if n := g.text(`SELECT count(*) FROM audit_log WHERE args_json LIKE '%TOKEN-MARKER%'`); n != "0" {
 		t.Error("the token is in the audit log")
+	}
+}
+
+// Whoever runs the old Git host knows the old webhook secret.
+func TestSettingsNewHookForAnotherRepository(t *testing.T) {
+	g := newRig(t)
+	first := g.save(nil)
+	g.exec(`UPDATE preview_settings SET hook_last_used_at = '2026-03-01T00:00:00.000Z'`)
+	if same := g.save(nil); same.HookSecret != "" || same.Hook.LastUsedAt == "" {
+		t.Errorf("the same repository: a new secret %v, last used %q", same.HookSecret != "", same.Hook.LastUsedAt)
+	}
+	for name, with := range map[string]m{
+		"another repository": {"repository": "https://git.example.net/acme/other"},
+		"another provider":   {"repository": "https://git.example.net/acme/other", "provider": "gitlab"},
+	} {
+		g.exec(`UPDATE preview_settings SET hook_last_used_at = '2026-03-01T00:00:00.000Z'`)
+		before := g.text(`SELECT hex(hook_secret) FROM preview_settings`)
+		out := g.save(with)
+		if out.HookSecret == "" || out.HookSecret == first.HookSecret || g.text(`SELECT hex(hook_secret) FROM preview_settings`) == before {
+			t.Errorf("%s keeps the secret", name)
+		}
+		if out.Hook.LastUsedAt != "" {
+			t.Errorf("%s keeps the last use", name)
+		}
+	}
+}
+
+// A call that only switches off is recorded too.
+func TestSettingsSwitchOffWithATokenIsRefused(t *testing.T) {
+	g := newRig(t)
+	g.save(nil)
+	_, err := call[SettingsSetOut](g, admin(), "previews.settings_set", m{"project": "shop", "enabled": false, "repository": "https://u:TOKEN-MARKER@git.example.net/acme/shop"})
+	if err == nil || !strings.Contains(err.Error(), "no user name or token") || g.text(`SELECT count(*) FROM audit_log WHERE args_json LIKE '%TOKEN-MARKER%'`) != "0" {
+		t.Errorf("%v", err)
 	}
 }

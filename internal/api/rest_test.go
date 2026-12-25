@@ -534,7 +534,7 @@ func validInput(name string) string {
 	case "previews.settings_set":
 		return `{"project":"p","enabled":false}`
 	case "previews.event":
-		return `{"project":"p","provider":"gitea","number":1,"action":"opened","head_ref":"x","head_sha":"` + strings.Repeat("a", 40) +
+		return `{"project":"p","provider":"gitea","repo":"h/o/r","number":1,"action":"opened","head_ref":"x","head_sha":"` + strings.Repeat("a", 40) +
 			`","updated_at":"2026-01-01T00:00:00.000Z","deliveries":["id:11111111"]}`
 	// Builds (plan 0007).
 	case "services.set_git_source":

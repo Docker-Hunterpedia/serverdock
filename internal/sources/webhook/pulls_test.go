@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -118,9 +119,9 @@ func TestPullReaders(t *testing.T) {
 		file string
 		want Pull
 	}{
-		{ReadGitHubPull, gh, Pull{PullInput{Action: PullOpened, Number: 2, HeadRef: "changes", HeadSHA: "ec26c3e57ca3a959ca5aad62de7213c562f8c821", UpdatedAt: "2019-05-15T15:20:33.000Z"}, "codertocat/hello-world", 1}},
-		{readGitLabPull, gl, Pull{PullInput{Action: PullOpened, Number: 16, HeadRef: "feature/booking-validation", HeadSHA: "e59094b8de0f2f91abbe4760a52d9137260252d8", UpdatedAt: "2026-01-16T05:56:25.000Z"}, "gitlab.example.com/flightjs/flight-management", 0}},
-		{readGiteaPull, gt, Pull{PullInput{Action: PullOpened, Number: 2, HeadRef: "changes", HeadSHA: "28e1879d029cb852e4844d9c718537df08844e03", UpdatedAt: "2026-03-13T11:52:11.000Z"}, "localhost:3000/gitea/webhooks", 0}},
+		{ReadGitHubPull, gh, Pull{PullInput{Action: PullOpened, Number: 2, HeadRef: "changes", HeadSHA: "ec26c3e57ca3a959ca5aad62de7213c562f8c821", UpdatedAt: "2019-05-15T15:20:33.000Z", Repo: "codertocat/hello-world", Installation: 1}}},
+		{readGitLabPull, gl, Pull{PullInput{Action: PullOpened, Number: 16, HeadRef: "feature/booking-validation", HeadSHA: "e59094b8de0f2f91abbe4760a52d9137260252d8", UpdatedAt: "2026-01-16T05:56:25.000Z", Repo: "gitlab.example.com/flightjs/flight-management"}}},
+		{readGiteaPull, gt, Pull{PullInput{Action: PullOpened, Number: 2, HeadRef: "changes", HeadSHA: "28e1879d029cb852e4844d9c718537df08844e03", UpdatedAt: "2026-03-13T11:52:11.000Z", Repo: "localhost:3000/gitea/webhooks"}}},
 	} {
 		p, ok, err := c.read(payload(t, c.file, nil))
 		got, _ := json.Marshal(p)
@@ -287,4 +288,68 @@ func FuzzPullReaders(f *testing.F) {
 			}
 		}
 	})
+}
+
+// Nothing is called, and so nothing is audited, for what previews.event could only refuse.
+func TestPullRefused(t *testing.T) {
+	st, err := store.Open(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := st.W.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'shop', 'x')`)
+	exec(`INSERT INTO preview_settings(project_id, enabled, provider, repo_url, base_domain, created_at, updated_at) VALUES (1, 1, 'gitea', 'https://git.example.net/a/b', 'pr.example.org', 'x', 'x')`)
+	now := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	ask := func(action string, fork bool) error {
+		return PullRefused(t.Context(), st.R, "shop", Pull{PullInput: PullInput{Number: 1, Action: action, Fork: fork}}, []string{"id:12345678"}, now)
+	}
+	row := func(fork int) {
+		exec(`DELETE FROM previews`)
+		exec(`INSERT INTO previews(base_project, number, state, fork, head_ref, head_sha, event_at, provider, status_host, status_repo, expires_at, created_at, updated_at)
+			VALUES ('shop', 1, 'active', ?, 'x', '0123456789012345678901234567890123456789', 'x', 'gitea', 'git.example.net', 'a/b', 'x', 'x', 'x')`, fork)
+	}
+	check := func(name string, got, want error) {
+		t.Helper()
+		if !errors.Is(got, want) {
+			t.Errorf("%s: %v, want %v", name, got, want)
+		}
+	}
+	check("own branch", ask(PullOpened, false), nil)
+	check("a fork, forks off, no row", ask(PullOpened, true), IgnoredPreviews)
+	check("its close", ask(PullClosed, true), IgnoredPreviews)
+	row(1)
+	check("a fork's row, forks off", ask(PullUpdated, true), IgnoredPreviews)
+	check("its close still counts", ask(PullClosed, true), nil)
+	exec(`INSERT INTO servers(name, state, cert_serial, cert_sha256, created_at, updated_at) VALUES ('fork', 'enrolled', 's', 'h', 'x', 'x')`)
+	exec(`UPDATE preview_settings SET forks = 1, server_name = 'fork'`)
+	check("forks on", ask(PullUpdated, true), nil)
+	row(0)
+	check("a fork's event for an own row", ask(PullUpdated, true), IgnoredPreviews)
+	exec(`UPDATE preview_settings SET enabled = 0`)
+	check("off", ask(PullUpdated, false), IgnoredPreviews)
+	check("off, a close of an open one", ask(PullClosed, false), nil)
+	exec(`DELETE FROM previews`)
+	check("off, a close of none", ask(PullClosed, false), IgnoredPreviews)
+	exec(`UPDATE preview_settings SET enabled = 1`)
+	exec(`INSERT INTO webhook_deliveries(source, delivery, expires_at) VALUES ('pulls:1', 'id:12345678', '2026-03-02T00:00:00.000Z')`)
+	check("seen before", ask(PullOpened, false), IgnoredRepeat)
+	exec(`DELETE FROM webhook_deliveries`)
+	exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO webhook_deliveries(source, delivery, expires_at) SELECT 'pulls:1:fork', 'f' || i, '2026-03-02T00:00:00.000Z' FROM n`, PullQuota)
+	check("the forks' quota is full, own branch", ask(PullOpened, false), nil)
+	check("the forks' quota is full, fork", ask(PullOpened, true), ErrBusy)
+}
+
+func TestBotNames(t *testing.T) {
+	for name, want := range map[string]bool{"renovatebot": true, "project_123_bot_4ffca233d8298ea1": true, "group_7_bot_abc": true, "Group_7_Bot": true,
+		"project_x_bot_1": false, "bottom": false, "ada": false} {
+		if botName(name) != want {
+			t.Errorf("%s: %v", name, !want)
+		}
+	}
 }

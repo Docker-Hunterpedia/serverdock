@@ -8,7 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -51,6 +54,11 @@ type PullInput struct {
 	HeadSHA string `json:"head_sha"`
 	// UpdatedAt is the provider's own time of the pull request, in PullTimeLayout.
 	UpdatedAt string `json:"updated_at"`
+	// Repo says which repository the event is about: owner/name in lowercase for GitHub,
+	// host/path for the others (RepoKey). previews.event compares it with the settings it
+	// writes under, which may have changed since the proof.
+	Repo         string `json:"repo"`
+	Installation int64  `json:"installation,omitempty"` // GitHub only
 	// Deliveries are what a repeat of this delivery would be recognised by.
 	Deliveries []string `json:"deliveries"`
 }
@@ -62,6 +70,7 @@ func (in PullInput) Validate() error {
 	case in.Project == "" || len(in.Project) > 30,
 		in.Provider != "github" && in.Provider != ProviderGitLab && in.Provider != ProviderGitea,
 		in.Number < 1 || in.Number > maxPullNumber,
+		in.Repo == "" || len(in.Repo) > 512,
 		in.Action != PullOpened && in.Action != PullReopened && in.Action != PullUpdated && in.Action != PullClosed,
 		!commitRe().MatchString(in.HeadSHA) || in.HeadSHA == zeroCommit,
 		len(in.HeadRef) > 255 || in.HeadRef != agent.CleanText(in.HeadRef, 255),
@@ -82,11 +91,7 @@ func (in PullInput) Validate() error {
 
 // Pull is what a reader takes from a payload.
 type Pull struct {
-	PullInput // Action, Number, Fork, HeadRef, HeadSHA and UpdatedAt
-	// Repo says which repository the event is about: owner/name in lowercase for GitHub,
-	// host/path for the others (RepoKey).
-	Repo         string
-	Installation int64 // GitHub only
+	PullInput // all but Project, Provider and Deliveries
 }
 
 // RepoKey is the form two repository addresses are compared in.
@@ -140,9 +145,13 @@ func botBranch(ref string) bool {
 	return strings.HasPrefix(ref, "dependabot/") || strings.HasPrefix(ref, "renovate/")
 }
 
+// tokenBotRe is the name GitLab gives the user of a project's or group's access token,
+// for example project_123_bot_4ffca233.
+var tokenBotRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(project|group)_[0-9]+_bot`) })
+
 func botName(names ...string) bool {
 	for _, n := range names {
-		if strings.HasSuffix(strings.ToLower(n), "bot") {
+		if n = strings.ToLower(n); strings.HasSuffix(n, "bot") || tokenBotRe().MatchString(n) {
 			return true
 		}
 	}
@@ -330,6 +339,73 @@ func readGiteaPull(body []byte) (p Pull, ok bool, err error) {
 type PreviewHooks struct {
 	DB  *store.Store
 	Box *secretbox.Box
+	Now func() time.Time // for tests; nil is time.Now
+}
+
+const (
+	// PullTTL is how long a pull request delivery is remembered; PullQuota is the rows of
+	// one source, two a delivery: 5,000 deliveries in that time. Pushes have their own.
+	PullTTL   = 72 * time.Hour
+	PullQuota = 2 * 5000
+)
+
+// PullSource is where a project's pull request deliveries are remembered. Forks have their
+// own, so that a stranger cannot use up the quota of the project's own branches.
+func PullSource(project int64, fork bool) string {
+	s := "pulls:" + strconv.FormatInt(project, 10)
+	if fork {
+		s += ":fork"
+	}
+	return s
+}
+
+// IgnoredPreviews: previews are switched off for this pull request.
+const IgnoredPreviews Ignored = "previews are off for this pull request"
+
+// PullRefused answers why an event could only be refused by previews.event, before a call
+// is made of it: a call writes to the audit log, and whoever opens a pull request must not
+// be able to fill it. previews.event asks everything again in its own transaction.
+func PullRefused(ctx context.Context, db *sql.DB, project string, p Pull, deliveries []string, now time.Time) error {
+	var id int64
+	var enabled, forks bool
+	var rowFork sql.NullBool
+	err := db.QueryRowContext(ctx, `SELECT x.project_id, x.enabled, x.forks, v.fork FROM preview_settings x
+		JOIN projects j ON j.id = x.project_id LEFT JOIN previews v ON v.base_project = j.name AND v.number = ? WHERE j.name = ?`, p.Number, project).
+		Scan(&id, &enabled, &forks, &rowFork)
+	if errors.Is(err, sql.ErrNoRows) {
+		return IgnoredPreviews
+	}
+	if err != nil {
+		return err
+	}
+	off := !enabled
+	if rowFork.Valid {
+		off = off || rowFork.Bool && !forks || p.Fork && !rowFork.Bool
+	} else {
+		off = off || p.Fork && !forks
+	}
+	// A close still ends the preview that is there.
+	if off && (p.Action != PullClosed || !rowFork.Valid) {
+		return IgnoredPreviews
+	}
+	source, ts := PullSource(id, p.Fork), now.UTC().Format(PullTimeLayout)
+	for _, d := range deliveries {
+		var seen bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM webhook_deliveries WHERE source = ? AND delivery = ? AND expires_at > ?)`, source, d, ts).Scan(&seen); err != nil {
+			return err
+		}
+		if seen {
+			return IgnoredRepeat
+		}
+	}
+	var held int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM webhook_deliveries WHERE source = ? AND expires_at > ?`, source, ts).Scan(&held); err != nil {
+		return err
+	}
+	if held+len(deliveries) > PullQuota {
+		return ErrBusy
+	}
+	return nil
 }
 
 // PreviewHookSecretAAD is the AAD of a preview webhook's sealed secret.
@@ -373,7 +449,14 @@ func (p PreviewHooks) Lookup(ctx context.Context, publicID string, h http.Header
 	if pull.Repo == "" || pull.Repo != repoKey(repoURL) {
 		return nil, true, IgnoredRepository
 	}
-	call, err := PullCall("hook:"+publicID, project, provider, pull, DeliveryIDs(delivery, body))
+	ids, now := DeliveryIDs(delivery, body), time.Now()
+	if p.Now != nil {
+		now = p.Now()
+	}
+	if err := PullRefused(ctx, p.DB.R, project, pull, ids, now); err != nil {
+		return nil, true, err
+	}
+	call, err := PullCall("hook:"+publicID, project, provider, pull, ids)
 	if err != nil {
 		return nil, true, err
 	}

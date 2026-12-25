@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,12 +17,9 @@ import (
 // "Events"). The delivery and the row are written in one transaction, and only when the row
 // changes: nothing else is kept of an event.
 
-const (
-	// pullTTL is how long a delivery is remembered; pullQuota is the rows of one project,
-	// two a delivery: 5,000 deliveries in that time. Pushes have their own.
-	pullTTL   = 72 * time.Hour
-	pullQuota = 2 * 5000
-)
+// maxAhead is how far a provider's clock may be before ours. A time further ahead would
+// make every later event look older.
+const maxAhead = time.Hour
 
 // The reason codes of a row that is being removed or is closed.
 const (
@@ -70,6 +66,14 @@ type eventSettings struct {
 	githubRepo           sql.NullString
 }
 
+// sameRepository: the settings still name the repository whose proof the delivery passed.
+func sameRepository(s eventSettings, in webhook.PullInput) bool {
+	if s.provider == "github" {
+		return strings.EqualFold(s.githubRepo.String, in.Repo) && s.installation.Int64 == in.Installation
+	}
+	return webhook.RepoKey(s.repo) == in.Repo
+}
+
 // statusTarget is where the statuses of a preview go, taken from the settings and never
 // from a payload.
 func statusTarget(provider, repoURL, githubRepo string) (host, repo string) {
@@ -96,9 +100,16 @@ func (d Deps) event(ctx context.Context, in webhook.PullInput) (EventOut, error)
 		if err != nil {
 			return err
 		}
+		if !sameRepository(s, in) {
+			out.Ignored = ignoredNotSetUp
+			return nil
+		}
 		now := d.now().UTC()
 		ts := now.Format(webhook.PullTimeLayout)
-		source := "pulls:" + strconv.FormatInt(s.project, 10)
+		if in.UpdatedAt > now.Add(maxAhead).Format(webhook.PullTimeLayout) {
+			return actions.InvalidInput("the pull request's time is in the future")
+		}
+		source := webhook.PullSource(s.project, in.Fork)
 		for _, delivery := range in.Deliveries {
 			var seen bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM webhook_deliveries WHERE source = ? AND delivery = ? AND expires_at > ?)`, source, delivery, ts).Scan(&seen); err != nil {
@@ -123,8 +134,10 @@ func (d Deps) event(ctx context.Context, in webhook.PullInput) (EventOut, error)
 				ignored = ignoredFull
 			}
 		}
-		if ignored != "" {
-			out.Ignored = ignored
+		out.Ignored = ignored
+		// An event that changes nothing but was looked at is remembered too, so that it
+		// takes its place in the quota.
+		if ignored != "" && ignored != ignoredFull && ignored != ignoredOlder && ignored != ignoredEnded && ignored != ignoredNothing {
 			return nil
 		}
 		// The delivery: expired ones go first, lazily, as for every other source.
@@ -135,14 +148,17 @@ func (d Deps) event(ctx context.Context, in webhook.PullInput) (EventOut, error)
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM webhook_deliveries WHERE source = ? AND expires_at > ?`, source, ts).Scan(&held); err != nil {
 			return err
 		}
-		if held+len(in.Deliveries) > pullQuota {
+		if held+len(in.Deliveries) > webhook.PullQuota {
 			return actions.Unavailable("too many pull request events; try again later")
 		}
 		for _, delivery := range in.Deliveries {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO webhook_deliveries(source, delivery, expires_at) VALUES (?, ?, ?)
-				ON CONFLICT(source, delivery) DO UPDATE SET expires_at = excluded.expires_at`, source, delivery, now.Add(pullTTL).Format(webhook.PullTimeLayout)); err != nil {
+				ON CONFLICT(source, delivery) DO UPDATE SET expires_at = excluded.expires_at`, source, delivery, now.Add(webhook.PullTTL).Format(webhook.PullTimeLayout)); err != nil {
 				return err
 			}
+		}
+		if ignored != "" {
+			return nil
 		}
 		if id, err = writeRow(ctx, tx, next, s, in, ts); err != nil {
 			return err
@@ -225,7 +241,10 @@ func decide(row *previewRow, s eventSettings, in webhook.PullInput, now time.Tim
 	}
 	r.eventAt = in.UpdatedAt
 	if closing {
-		r.headRef, r.head = in.HeadRef, in.HeadSHA // the newest commit we were told of
+		if r.fork || !in.Fork { // an own branch never takes a name that was not checked
+			r.headRef = in.HeadRef
+		}
+		r.head = in.HeadSHA // the newest commit we were told of
 		switch {
 		case ended:
 			r.reason = reasonClosed // from now on only a reopen brings it back
@@ -239,8 +258,13 @@ func decide(row *previewRow, s eventSettings, in webhook.PullInput, now time.Tim
 		}
 		return r, ""
 	}
-	if !s.enabled {
+	// Forks can be switched off after a row was made, and a row of an own branch never
+	// becomes a fork's: its branch name goes into a git ref.
+	switch {
+	case !s.enabled:
 		return r, ignoredOff
+	case r.fork && !s.forks, in.Fork && !r.fork:
+		return r, ignoredFork
 	}
 	pushed := in.HeadSHA != r.head
 	if ended {
