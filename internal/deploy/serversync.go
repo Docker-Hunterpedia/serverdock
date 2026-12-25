@@ -702,25 +702,30 @@ func (ss *ServerSync) enableDomains(b *serverBundle) {
 			if l.HasCap(agent.CapDNS01) {
 				return certStatusOn(ctx, l, name, names)
 			}
-			// An agent without dns01/1 refuses the whole question for one wildcard. A wildcard
-			// is never sent to it, so it cannot make it restart an order.
+			// An agent without dns01/1 is sent no wildcard and no name with a DNS check (and
+			// refuses the whole question for one wildcard). What is never sent cannot make it
+			// restart an order: not asked for, and answered as present so it is not counted.
 			var ask []string
-			var wild []agentops.HostCertStatus
+			var unsent []agentops.HostCertStatus
 			for _, n := range names {
-				if strings.HasPrefix(n, "*.") {
-					wild = append(wild, agentops.HostCertStatus{Host: n, Present: true})
+				d, err := ss.cfg.Domains.Get(ctx, n)
+				if err != nil {
+					return nil, fmt.Errorf("reading the domain %s: %w", n, err)
+				}
+				if strings.HasPrefix(n, "*.") || d.Challenge == "dns" {
+					unsent = append(unsent, agentops.HostCertStatus{Host: n, Present: true})
 				} else {
 					ask = append(ask, n)
 				}
 			}
 			if len(ask) == 0 {
-				return wild, nil
+				return unsent, nil
 			}
 			sts, err := certStatusOn(ctx, l, name, ask)
 			if err != nil {
 				return nil, err
 			}
-			return append(sts, wild...), nil
+			return append(sts, unsent...), nil
 		},
 		// No certificate event of another server reaches the database (plan 0031): only the
 		// server's own answer says which names have a certificate.

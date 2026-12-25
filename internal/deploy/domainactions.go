@@ -1128,6 +1128,9 @@ func (d *svcDeps) retry(ctx context.Context, in DomainRefIn) (DomainChangeOut, e
 				// the retry of that standing config error (the agent tries the failed part again).
 				return d.retryConfig(ctx, n.ASCII)
 			}
+			if o, sent, rerr := d.retryServer(ctx, n.ASCII); sent || rerr != nil {
+				return o, rerr
+			}
 			return DomainChangeOut{}, actions.Conflict("this domain is not paused: ServerDock keeps retrying automatically")
 		}
 		return DomainChangeOut{}, mapDomainErr(err)
@@ -1158,13 +1161,34 @@ func (d *svcDeps) retry(ctx context.Context, in DomainRefIn) (DomainChangeOut, e
 	return o, nil
 }
 
+// retryServer is a retry for a name that is not paused any more while its enrolled server
+// has not taken that yet (a send that failed): the list is sent again. sent false: there is
+// nothing to send, the name is on this server or its server has what it should.
+func (d *svcDeps) retryServer(ctx context.Context, name string) (o DomainChangeOut, sent bool, err error) {
+	server, err := d.serverOfName(ctx, name)
+	if err != nil || server == "" || d.Servers == nil {
+		return o, false, err
+	}
+	r := d.Servers.Routes(server)
+	if r == nil || (!r.Stale() && !r.DomainStatus().Paused[name]) {
+		return o, false, nil
+	}
+	behind := d.refreshServer(ctx, server) != nil
+	out, err := d.oneDomainOut(ctx, name)
+	if err != nil {
+		return o, false, err
+	}
+	return d.retryOutOn(server, behind, out), true, nil
+}
+
 // retryOutOn is the answer of a retry for a name of an enrolled server: what that server
 // got, not this one.
 func (d *svcDeps) retryOutOn(server string, behind bool, out DomainOut) DomainChangeOut {
 	name := agent.CleanText(server, 64)
 	if behind {
 		// Its certificate may be there, but the server may still hold the name paused.
-		out.State, out.Code = domains.StateUnknown, domains.CodeStatusMissing
+		// This state has no text of its own: the one of the state read before goes.
+		out.State, out.Code, out.Message = domains.StateUnknown, domains.CodeStatusMissing, nil
 		return DomainChangeOut{Domain: out, Notice: "Saved, but " + name + " did not get the change; it gets it at its next sync. Use Check now on " + name + "."}
 	}
 	o := DomainChangeOut{Domain: out, Applied: true}
