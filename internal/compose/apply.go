@@ -974,7 +974,7 @@ func (sp *stackPlan) problems(project string, owners map[string]string) []Proble
 			}
 			if value, secret := splitEnv(s.f[k]); secret && len(value) < policy.MinSecretLen {
 				out = append(out, Problem{Path: "services." + name + ".environment." + clip(env, 60),
-					Reason: fmt.Sprintf("it is secret on the app and stays secret: a secret value has at least %d characters, or none", policy.MinSecretLen)})
+					Reason: fmt.Sprintf("it is secret and stays secret: a secret value has at least %d characters, or none", policy.MinSecretLen)})
 			}
 		}
 		port := s.f[sPublic]

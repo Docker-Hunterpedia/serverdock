@@ -277,6 +277,45 @@ test.describe('Compose stack', () => {
 		await expect(theirs).not.toBeChecked();
 	});
 
+	test('pasted env files follow what the check lists: a path from a variable, a renamed line, a commented-out one', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		const web = (line: string) => `services:\n  web:\n    image: nginx:1.27\n${line}`;
+		const heading = (name: string) => page.getByRole('heading', { name });
+		const checkFile = () => page.getByRole('button', { name: 'Check the file' }).click();
+		await page.goto(`${server.baseURL}/compose`);
+		await page.getByLabel('Stack name (project)').fill('shop');
+
+		// The path comes from a variable and is cleaned: the file never holds the name the server gives it.
+		await page.getByLabel('Compose file').fill(web('    env_file: ${F}\n'));
+		await page.getByRole('button', { name: 'Add variable' }).click();
+		await page.getByLabel('Name', { exact: true }).fill('F');
+		await page.getByLabel('Value').fill('./conf/../prod.env');
+		await checkFile();
+		await page.getByLabel('Paste the lines of prod.env (used by web)').fill('MODE=fast');
+		await checkFile();
+		await expect(heading('Ready to deploy')).toBeFocused();
+		await expect(page.getByText(/variables MODE/)).toBeVisible();
+
+		// A renamed line: what was pasted for the old name is not sent and does not stand in the way.
+		await page.getByLabel('Compose file').fill(web('    env_file: .env\n'));
+		await checkFile();
+		await page.getByLabel('Paste the lines of .env (used by web)').fill('OLD=1');
+		await page.getByLabel('Compose file').fill(web('    env_file: .env.production\n'));
+		await checkFile();
+		await expect(page.getByText(/leave it out/)).toHaveCount(0);
+		await page.getByLabel('Paste the lines of .env.production (used by web)').fill('NEW=2');
+		await checkFile();
+		await expect(heading('Ready to deploy')).toBeFocused();
+		await expect(page.getByText(/variables NEW/)).toBeVisible();
+
+		// A line commented out: the file's name is still in the text.
+		await page.getByLabel('Compose file').fill(web('    # env_file: .env.production\n'));
+		await checkFile();
+		await expect(heading('Ready to deploy')).toBeFocused();
+		await expect(page.getByLabel(/Paste the lines of/)).toHaveCount(0);
+		await expect(page.getByText(/variables (MODE|OLD|NEW)/)).toHaveCount(0);
+	});
+
 	test('long names stay readable and fit; a stale result is said at the button; axe', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/compose`);

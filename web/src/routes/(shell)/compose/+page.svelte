@@ -38,9 +38,11 @@
 	let pasted: Record<string, { text: string; secret: Record<string, boolean> }> = $state({});
 	const read = (path: string) => parseDotenv(pasted[path]?.text ?? '');
 	const isSecret = (path: string, v: { name: string; value: string }) => pasted[path]?.secret[v.name] ?? looksSecret(v.name, v.value);
+	// The server names the files, after variables and with the path cleaned, so only the last check says which pastes to send.
+	const listed = () => (check?.env_files ?? []).map((f) => f.path);
 	const envFiles = () =>
 		Object.entries(pasted)
-			.filter(([path, p]) => p.text.trim() && file.includes(path))
+			.filter(([path, p]) => p.text.trim() && listed().includes(path))
 			.map(([path]) => ({ path, variables: read(path).vars.map((v) => ({ name: v.name, value: v.value, secret: isSecret(path, v) })) }));
 	function setPasted(path: string, text: string) {
 		pasted[path] = { text, secret: pasted[path]?.secret ?? {} };
@@ -96,7 +98,7 @@
 			alerts?.focus();
 			return;
 		}
-		const bad = Object.keys(pasted).find((path) => file.includes(path) && read(path).problems.length);
+		const bad = listed().find((path) => read(path).problems.length);
 		if (bad) {
 			alert = `Some lines pasted for ${bad} cannot be read. Fix them first.`;
 			await tick();
@@ -108,7 +110,13 @@
 		try {
 			// An answer stays only while it is about the same values; one about a hidden value only while nothing at all changed.
 			const before = new Map(choosable.map((c) => [c.key, { about: c.about, use: choices[c.key] }]));
-			check = await runAction<StackCheck>('compose.check', input());
+			const sent = input();
+			check = await runAction<StackCheck>('compose.check', sent);
+			// The check may list other files than the one before it did (a line renamed, commented out or back again): ask once more with those.
+			const names = (files: { path: string }[]) => files.map((f) => f.path).sort().join('\n');
+			if (names(envFiles()) !== names(sent.env_files)) check = await runAction<StackCheck>('compose.check', input());
+			// A paste for a file the stack no longer names is let go.
+			if (check.ok) for (const path of Object.keys(pasted)) if (!listed().includes(path)) delete pasted[path];
 			checkedFor = fingerprint();
 			choices = Object.fromEntries(
 				choosable.map((c) => {

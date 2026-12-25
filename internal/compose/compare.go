@@ -283,9 +283,10 @@ func keepUnset(changes []Change, p state, unset map[string][]string) {
 	}
 }
 
-// keepSecret sees that a file never takes secrecy away: a variable that is secret on the app,
-// or was in the last applied record, stays secret whatever the file's flag says. Making it
-// plain is a step on the service page. An empty value holds nothing and stays as it is.
+// keepSecret sees that a file does not take secrecy away. Where the app has a value, the app
+// decides: a secret one stays secret, and a plain one was made or kept plain by a person.
+// Where it has none (empty and plain, absent, or a deleted service) the record decides: what
+// the file said last, and the names it marks. An empty value holds nothing and stays as it is.
 func keepSecret(one *servicePlan, st *Stack) {
 	env := slices.Clone(one.svc.Env)
 	for i, e := range env {
@@ -294,15 +295,15 @@ func keepSecret(one *servicePlan, st *Stack) {
 		}
 		key := sEnv + e.Name
 		app, secret := splitEnv(one.p[key])
-		why := "it is secret on the app"
-		if !secret {
-			why = "it was secret before"
-			if last, known := one.last.lookup(key); known {
-				_, secret = splitEnv(last)
+		why := "it is secret on the app. To make it plain, change it on the service page"
+		if !secret && app == "" && one.last != nil {
+			last, _ := one.last.lookup(key)
+			_, secret = splitEnv(last)
+			secret = secret || slices.Contains(one.last.Secret, e.Name)
+			why = "it was secret before, and the app has no value now. To make it plain, give it a plain value on the service page"
+			if !one.exists {
+				why = "it was secret before, and there is no app now. To make it plain, give it a plain value on the service page once the service is made"
 			}
-			// The mark speaks only where the app holds nothing: a plain value there was
-			// put there by a person.
-			secret = secret || app == "" && one.last != nil && slices.Contains(one.last.Secret, e.Name)
 		}
 		if !secret {
 			continue
@@ -310,7 +311,7 @@ func keepSecret(one *servicePlan, st *Stack) {
 		env[i].Secret = true
 		one.f[key] = envValue(e.Value, true)
 		st.Notes = append(st.Notes, Note{Path: "services." + one.svc.Name + ".environment." + e.Name,
-			Text: "stays secret: " + why + ". To make it plain, change it on the service page"})
+			Text: "stays secret: " + why})
 	}
 	one.svc.Env = env
 }

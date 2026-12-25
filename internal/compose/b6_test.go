@@ -665,3 +665,59 @@ func TestARecordWithoutTheMark(t *testing.T) {
 	}
 	g.secretAgain()
 }
+
+// check says what compose.check says about MAIL_URL without the flag.
+func (g *rig) mailNotes(value string) string {
+	g.t.Helper()
+	return noteAt(g.check(mail(value, false)), "services.web.environment.MAIL_URL")
+}
+
+// Where the app holds a plain value, the app decides: nothing says otherwise.
+func TestAPlainValueOnTheAppIsNotCalledSecret(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.apply(mail("first-password-0001", true), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	env := g.must("services.env_get", map[string]any{"service": "shop/web"}).(deploy.EnvGetOut)
+	g.must("services.env_set", map[string]any{"service": "shop/web", "base_version": env.Version, "vars": []any{map[string]any{"name": "MAIL_URL", "value": "no-secret-here", "secret": false}}})
+	if note := g.mailNotes("first-password-0001"); note != "" {
+		t.Fatal(note)
+	}
+	if _, err := g.apply(mail("first-password-0001", false), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.mailVar(); got != "secret=false value=first-password-0001" {
+		t.Fatal(got)
+	}
+}
+
+// Without a value on the app only the record knows, and the note says that much.
+func TestSecrecyKnownOnlyFromTheRecord(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.apply(mail("first-password-0001", true), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	env := g.must("services.env_get", map[string]any{"service": "shop/web"}).(deploy.EnvGetOut)
+	g.must("services.env_set", map[string]any{"service": "shop/web", "base_version": env.Version, "vars": []any{}})
+	if note := g.mailNotes("next-password-0001"); note != "stays secret: it was secret before, and the app has no value now. To make it plain, give it a plain value on the service page" {
+		t.Fatal(note)
+	}
+	g.secretAgain()
+}
+
+func TestSecrecyOfAServiceMadeAgain(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.apply(mail("first-password-0001", true), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	g.sql(`DELETE FROM services WHERE name = 'web'`)
+	if note := g.mailNotes("next-password-0001"); note != "stays secret: it was secret before, and there is no app now. To make it plain, give it a plain value on the service page once the service is made" {
+		t.Fatal(note)
+	}
+	if _, err := g.apply(mail("next-password-0001", false), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.mailVar(); got != "secret=true value=hidden" || g.env("shop/web", "MAIL_URL") != "next-password-0001" {
+		t.Fatal(got)
+	}
+}

@@ -300,3 +300,30 @@ func TestAFolderAboveTheProjectIsShared(t *testing.T) {
 		}
 	}
 }
+
+// The answer is about one folder, and about the volume as it was seen: a change of either
+// makes the check stale.
+func TestTheDigestCoversTheFolderAndTheKeptVolume(t *testing.T) {
+	g := newRig(t)
+	in := stack(folderFile)
+	in["digest"] = g.check(in).Digest
+	in["choices"] = []Choice{{Service: "web", Setting: "volume:/data", Use: UseEmpty}}
+	in["file"] = webFile(`["./other:/data"]`)
+	if _, err := g.call(admin(), "compose.deploy", in); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "changed since the check") {
+		t.Fatal(err)
+	}
+
+	if _, err := g.apply(stack("services:\n  web:\n    image: nginx:1.27\n"), UseFile); err != nil {
+		t.Fatal(err)
+	}
+	in = stack(folderFile)
+	in["digest"] = g.check(in).Digest
+	in["choices"] = []Choice{{Service: "web", Setting: "volume:/data", Use: UseEmpty}}
+	// A volume of that name comes to be kept: the words that were read are no longer true.
+	for _, vols := range [][]any{{map[string]any{"kind": "volume", "name": "web-data", "target": "/data"}}, {}} {
+		g.must("services.set_volumes", map[string]any{"service": "shop/web", "volumes": vols})
+	}
+	if _, err := g.call(admin(), "compose.deploy", in); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "changed since the check") {
+		t.Fatal(err)
+	}
+}

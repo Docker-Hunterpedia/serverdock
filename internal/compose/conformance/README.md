@@ -13,3 +13,8 @@ refusals are networks of their own, `secrets`, `platform`, `stop_signal` and oth
 
 Counted again after anonymous volumes and the new notes: still 4 of 35. A second sample, the files of 29
 ready-made self-hosted apps: 3 of 29 load without variables, 4 once they are filled.
+
+Counted again after step B6 (2026-12-25), with variables filled, env files pasted and "only data"
+answered where it may be asked, without shared volumes: **8 of the 29 ready apps**, and of the samples
+**4 of 35 in real use, 5 as the upper bound** (prometheus-grafana loads only if its two mounted
+configuration folders are called data).
