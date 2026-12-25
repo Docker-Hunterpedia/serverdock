@@ -2,7 +2,7 @@
 	// The Docker page (plan 0022): what Docker holds on this server, ServerDock's or not. Four tabs share one read;
 	// the lists are read-only, and clean-up opens a preview dialog (PruneDialog) that needs a fresh two-factor code.
 	import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { setStepUpHandler } from '../../../lib/api';
 	import Alerts from '../../../lib/Alerts.svelte';
@@ -22,8 +22,9 @@
 
 	data.openPrune = (kind) => void prune?.open(kind);
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask('to remove from Docker', 'Remove'));
+		setStepUpHandler((why, verb) => stepUp!.ask(why || 'to remove from Docker', verb || 'Remove'));
 	});
+	beforeNavigate(() => prune?.close());
 	const server = $derived(page.url.searchParams.get('server') ?? '');
 	const query = $derived(server ? `?server=${encodeURIComponent(server)}` : '');
 	$effect(() => {
@@ -47,12 +48,11 @@
 
 	async function refresh() {
 		data.status = 'Reading Docker…';
-		await data.load(true);
-		data.status = data.loadError ? '' : 'Read again.';
+		// Another server may have been chosen meanwhile: then this read says nothing.
+		if (await data.load(true)) data.status = data.loadError ? '' : 'Read again.';
 	}
 	async function done() {
-		await data.load(true);
-		data.status = data.loadError ? '' : 'The lists were read again.';
+		if (await data.load(true)) data.status = data.loadError ? '' : 'The lists were read again.';
 	}
 </script>
 

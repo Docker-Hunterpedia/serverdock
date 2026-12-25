@@ -8,7 +8,7 @@
 	const ctrl = new AbortController();
 	onMount(() => {
 		// A list that cannot be read offers no choice; the page says what it shows.
-		listServers(ctrl.signal).then((out) => (names = out.servers.filter((s) => s.kind !== 'local').map((s) => s.name)), () => {});
+		listServers(ctrl.signal).then((out) => (names = out.servers.filter((s) => s.kind !== 'local' && s.status !== 'pending' && s.status !== 'revoked').map((s) => s.name)), () => {});
 	});
 	onDestroy(() => ctrl.abort());
 	const all = $derived(value && !names.includes(value) ? [value, ...names] : names);

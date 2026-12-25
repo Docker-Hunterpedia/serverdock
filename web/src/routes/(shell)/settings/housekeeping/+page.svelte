@@ -3,7 +3,7 @@
 	// Settings > Housekeeping (plan 0011 steps 3 and 4): disk cleanup with a preview, and the daily run's settings
 	// (automatic cleanup, the "update available" check). Cleanup only ever removes images ServerDock pulled that no
 	// live, queued, running or kept rollback version uses.
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
@@ -88,12 +88,18 @@
 		if (announce && c === ctrl) status = preview ? `Updated. ${preview.summary}` : 'Updated.';
 	}
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask('to clean up the disk', 'Clean up'));
+		setStepUpHandler((why, verb) => stepUp!.ask(why || 'to clean up the disk', verb || 'Clean up'));
 		void load();
 	});
 	onDestroy(() => {
 		ctrl?.abort();
 		setStepUpHandler(undefined);
+		formDialog?.close();
+		confirmDialog?.close();
+	});
+
+	// A confirmation that is open belongs to what was shown when it opened.
+	beforeNavigate(() => {
 		formDialog?.close();
 		confirmDialog?.close();
 	});
@@ -114,6 +120,14 @@
 		alerts?.focus();
 	}
 
+	/** Names the server a result is about, also when the page shows another one by now. */
+	const where = (of: string) => (of ? ` on ${of}` : server ? ' on this server' : '');
+
+	async function readAgain() {
+		ctrl?.abort();
+		await Promise.all([loadPreview((ctrl = new AbortController())), disk?.reload()]);
+	}
+
 	async function cleanUp() {
 		if (busy || !preview) return;
 		if (preview.images.length === 0) {
@@ -121,8 +135,11 @@
 			return;
 		}
 		const n = preview.images.length;
+		// The server is what the dialog names, whatever the page shows by the time it is sent.
+		const of = server;
+		const input = of ? { server: of } : {};
 		const asked = await formDialog?.ask({
-			title: server ? `Clean up the disk of ${server} now?` : 'Clean up the disk now?',
+			title: of ? `Clean up the disk of ${of} now?` : 'Clean up the disk now?',
 			lines: [
 				`Removes ${n} old ${n === 1 ? 'image' : 'images'} (up to ${sizeText(preview.images_bytes)}).`,
 				'Kept: every live version, anything queued or running, the versions each service keeps (its Versions kept setting), and every image ServerDock did not pull. A removed version of a registry image can still be rolled back to: its image is pulled again.',
@@ -143,14 +160,15 @@
 		alert = null;
 		status = 'Cleaning up…';
 		try {
-			const out = await withStepUp(() => runAction<Cleanup>('cleanup.run', on, undefined, 'images'));
-			status = `Done: ${out.summary}`;
-			const c = (ctrl = new AbortController());
-			await Promise.all([loadPreview(c), disk?.reload()]);
+			const out = await withStepUp(() => runAction<Cleanup>('cleanup.run', input, undefined, 'images'), `to clean up the disk${of ? ` of ${of}` : ''}`, 'Clean up');
+			status = `Done${where(of)}: ${out.summary}`;
+			await readAgain();
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
-			await failWith(err, 'The cleanup');
+			await failWith(err, `The cleanup${where(of)}`);
+			// Something may have been removed before it failed: what is listed is read again.
+			if (!(err instanceof Cancelled)) await readAgain();
 		} finally {
 			busy = false;
 		}
