@@ -734,3 +734,18 @@ func TestAnAdoptJobThatEndsGoesBack(t *testing.T) {
 		t.Fatalf("state %s", g.state())
 	}
 }
+
+// Beside a bind mount a variable that can run code is a person's to set (deploy/envgate.go).
+// An adoption meets that rule twice over: a folder is copied into a new volume, so no adopted
+// service has a bind mount, and adopt.start needs what the rule asks for, a signed-in admin with
+// a fresh code (TestAdoptStartIsDestructiveForASignedInAdminOnly).
+func TestAdoptMakesNoBindMount(t *testing.T) {
+	g := newStarter(t)
+	g.queued()
+	if n := g.count("adoption_mounts WHERE kind = 'folder'"); n == 0 {
+		t.Fatal("the shop has no folder to try this with")
+	}
+	if n := g.count("service_volumes WHERE kind <> 'volume'"); n != 0 {
+		t.Errorf("%d mounts that are not volumes", n)
+	}
+}
