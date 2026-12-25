@@ -307,3 +307,17 @@ test('a tab nobody sees does not ask; seen again it reads at once', async ({ pag
 	await show(false);
 	await expect.poll(() => reads, { timeout: 1500 }).toBeGreaterThan(before);
 });
+
+test('while nothing was read yet the tries slow down', async ({ page, server, admin, problems }) => {
+	await mockServices(page, []);
+	await signIn(page, server, admin);
+	let reads = 0;
+	await page.route('**/api/v1/actions/adopt.list', (r) => (reads++, r.abort()));
+	await page.goto(`${server.baseURL}/adopt/shop`);
+	await expect(page.getByText('It could not be read. Trying again.')).toBeVisible();
+	await page.waitForTimeout(7000); // at 0, 2 and 6 seconds; at a steady 2 it would be four
+	expect(reads).toBeGreaterThanOrEqual(2);
+	expect(reads).toBeLessThanOrEqual(3);
+	// The requests that were cut on purpose are the only console errors.
+	for (let i = problems.length - 1; i >= 0; i--) if (/ERR_FAILED|Failed to load resource/.test(problems[i])) problems.splice(i, 1);
+});

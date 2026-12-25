@@ -26,6 +26,7 @@
 	let gone = false;
 	let said = '';
 	let why = '';
+	let wait = 2000; // between tries while nothing was read yet: doubled, up to half a minute
 
 	async function load() {
 		clearTimeout(timer);
@@ -48,7 +49,9 @@
 		}
 		// Again while ServerDock works, and while nothing was read yet; not in a tab nobody sees.
 		clearTimeout(timer);
-		if (!gone && !document.hidden && (a ? a.working : !none)) timer = setTimeout(load, 2000);
+		if (gone || document.hidden || !(a ? a.working : !none)) return;
+		timer = setTimeout(load, a ? 2000 : wait);
+		if (!a) wait = Math.min(wait * 2, 30_000);
 	}
 	const seen = () => (document.hidden ? clearTimeout(timer) : void load());
 	onMount(() => {

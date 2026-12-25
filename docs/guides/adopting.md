@@ -13,6 +13,7 @@ From a computer, `serverdock app adopt list` and `serverdock app adopt status PR
 ## Before you start
 
 - Check first. It changes nothing.
+- The data is copied, so it exists twice until you delete the old containers and their volumes and folders: the disk needs room for the copy and 1 GB more that stays free. The size of a mounted folder is not known in advance, so check that yourself.
 - The app is down from the first stop until the new one runs.
 - Published ports are not carried over: nobody outside reaches the new app until you add a domain or a public port.
 - A single mounted file that the app runs (its entrypoint, its command or its health check) is refused, because ServerDock mounts files that cannot be run: put the script into the image, or start it through its interpreter, like `["sh", "/entrypoint.sh"]`.
