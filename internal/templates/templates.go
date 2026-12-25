@@ -35,6 +35,8 @@ type Deps struct {
 	Files fs.FS
 	// Password is the agent's app_password; nil: an app with a published password stays shut.
 	Password func(context.Context, agentops.AppPasswordArgs) (agentops.AppPasswordResult, error)
+	// Background owns what runs after a deploy; nil: it is not joined (tests).
+	Background *Background
 }
 
 // ListOut is the output of templates.list.

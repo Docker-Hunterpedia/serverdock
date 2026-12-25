@@ -13,6 +13,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -968,6 +969,8 @@ func TestTheStatusSaysWhatIsMissing(t *testing.T) {
 // An app with a published password: nothing is published until ServerDock changed it and
 // proved it, and whatever stops that leaves it shut.
 func TestAPublishedPasswordIsChangedBeforeAnAddress(t *testing.T) {
+	defer func(was time.Duration) { passwordPause = was }(passwordPause)
+	passwordPause = 0 // the presses here follow each other at once
 	g := newRig(t)
 	g.session()
 	g.refused("templates.install", m{"template": "umami", "project": "stats", "domain": "stats.example.com"}, "published password")
@@ -1323,4 +1326,61 @@ func TestCatalogRefusals(t *testing.T) {
 			t.Error(name + " was taken")
 		}
 	}
+}
+
+// A stop while a deploy just ended: the password step is cancelled and waited for, and
+// nothing starts afterwards. "Try again" remains.
+func TestAStopWaitsForThePasswordStep(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "umami", "project": "stats"})
+	g.ran("stats")
+	g.live("stats")
+	var web int64
+	if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'umami'`).Scan(&web); err != nil {
+		t.Fatal(err)
+	}
+	asking, ended := make(chan struct{}), atomic.Bool{}
+	work := NewBackground()
+	d := Deps{Deps: compose.Deps{DB: g.st, Box: g.box}, Files: g.files, Background: work,
+		Password: func(ctx context.Context, _ agentops.AppPasswordArgs) (agentops.AppPasswordResult, error) {
+			close(asking)
+			<-ctx.Done()
+			time.Sleep(50 * time.Millisecond)
+			ended.Store(true)
+			return agentops.AppPasswordResult{}, ctx.Err()
+		}}
+	d.deployed(web, "succeeded")
+	<-asking
+	work.Stop()
+	if !ended.Load() {
+		t.Fatal("Stop did not wait")
+	}
+	d.deployed(web, "succeeded") // would close asking again if it ran
+	work.Stop()
+	if got := g.account("stats"); got != "unclaimed" {
+		t.Errorf("%s", got)
+	}
+}
+
+// Presses do not reach the app again at once after it was asked in vain.
+func TestPressingAgainAtOnceDoesNotAskTheAppAgain(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "umami", "project": "stats"})
+	g.ran("stats")
+	g.live("stats")
+	g.password = agentops.AppPasswordResult{State: agentops.PasswordOther}
+	g.refused("templates.claimed", m{"project": "stats"}, "neither the published one")
+	g.refused("templates.claimed", m{"project": "stats"}, "less than half a minute ago")
+	if len(g.asked) != 1 {
+		t.Fatalf("asked %d times", len(g.asked))
+	}
+	if got := g.must("templates.status", m{"project": "stats"}).(StatusOut); !strings.Contains(got.PasswordNote, "neither the published one") {
+		t.Errorf("%q", got.PasswordNote)
+	}
+	defer func(was time.Duration) { passwordPause = was }(passwordPause)
+	passwordPause = 0
+	g.password = agentops.AppPasswordResult{State: agentops.PasswordOurs}
+	g.must("templates.claimed", m{"project": "stats"})
 }

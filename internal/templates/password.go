@@ -31,9 +31,20 @@ const (
 
 // changing and problems are what this process knows of the step; after a restart the page
 // offers to try again, which is safe to repeat.
-var changing, problems sync.Map
+var changing, problems, refusedAt sync.Map
 
 const passwordBound = time.Minute
+
+// passwordPause is how long one deploy of an app is left alone after it was asked in vain:
+// presses do not run into the app's own lockout (security, Umami point 10).
+var passwordPause = 30 * time.Second // tests change it
+
+var errTooSoon = actions.Conflict("the app was asked less than half a minute ago and it did not work: try again in a moment")
+
+type asked struct {
+	live int64
+	at   time.Time
+}
 
 // secure changes the published password of a project and marks it claimed once proven.
 func (d Deps) secure(ctx context.Context, project string, t *Template) error {
@@ -43,6 +54,9 @@ func (d Deps) secure(ctx context.Context, project string, t *Template) error {
 	}
 	defer changing.Delete(key)
 	err := d.securing(ctx, project, t)
+	if errors.Is(err, errTooSoon) {
+		return err // what failed before stays what the page shows
+	}
 	if err != nil {
 		problems.Store(key, userText(err))
 	} else {
@@ -82,7 +96,14 @@ func (d Deps) securing(ctx context.Context, project string, t *Template) error {
 	if len(env[name]) < 12 {
 		return actions.Conflict("%s needs the variable %s, with at least 12 characters: it becomes the admin password", web, name)
 	}
+	key := installKey{d.DB, project}
+	if last, ok := refusedAt.Load(key); ok && last.(asked).live == live && time.Since(last.(asked).at) < passwordPause {
+		return errTooSoon
+	}
 	res, err := d.Password(ctx, agentops.AppPasswordArgs{Target: net.JoinHostPort(ip, strconv.Itoa(port)), Recipe: t.FirstAccount.Recipe, Password: env[name]})
+	if err != nil || res.State != agentops.PasswordOurs {
+		refusedAt.Store(key, asked{live, time.Now()})
+	}
 	switch {
 	case err != nil:
 		// The agent's own words can name addresses: only that it failed is said.
@@ -132,8 +153,8 @@ func (d Deps) deployed(service int64, status string) {
 	if status != "succeeded" || d.DB == nil {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), passwordBound)
+	run := func(ctx context.Context) {
+		ctx, cancel := context.WithTimeout(ctx, passwordBound)
 		defer cancel()
 		var project string
 		if err := d.DB.R.QueryRowContext(ctx, `SELECT p.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, service).Scan(&project); err != nil {
@@ -142,7 +163,12 @@ func (d Deps) deployed(service int64, status string) {
 		if t, account, err := d.recipeOf(ctx, project); err == nil && t != nil && account == "unclaimed" {
 			_ = d.secure(ctx, project, t) // why it failed is what the page shows
 		}
-	}()
+	}
+	if d.Background == nil {
+		go run(context.Background())
+		return
+	}
+	d.Background.start(run)
 }
 
 // recipeGuard judges the actions of a project whose password ServerDock changes.
