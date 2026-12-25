@@ -143,6 +143,8 @@ type RunnerOps interface {
 	VolumeRemove(ctx context.Context, name string, service int64) error
 	// VolumeMustExist is for a volume with a part (plan 0042): it is never created here.
 	VolumeMustExist(ctx context.Context, name string, service int64) error
+	// VolumeCreateNew makes a volume that must not exist yet: a move's (plan 0046).
+	VolumeCreateNew(ctx context.Context, name string, service int64) error
 	// DBCheck signs in to a database over the network (checkOpen).
 	DBCheck(ctx context.Context, a agentops.DBCheckArgs) (agentops.DBCheckResult, error)
 	// TaskOps are the commands around a deploy and the scheduled jobs (plan 0037).

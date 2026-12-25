@@ -465,6 +465,12 @@ func (f *fakeOps) VolumeMustExist(ctx context.Context, name string, _ int64) err
 	return nil
 }
 
+// VolumeCreateNew is volume_ensure with must_be_new (a move's volume).
+func (f *fakeOps) VolumeCreateNew(ctx context.Context, name string, _ int64) error {
+	f.rec(ctx, "volume_create_new", name)
+	return dead(ctx)
+}
+
 // VolumeEnsure is volume_ensure: the volume comes into being (owned by service) unless a hook says no.
 func (f *fakeOps) VolumeEnsure(ctx context.Context, name string, service int64) (agentops.VolumeResult, error) {
 	f.rec(ctx, "volume_ensure", name)

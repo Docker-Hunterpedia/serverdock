@@ -2,23 +2,116 @@ package deploy
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
-// Plan 0046 A: moving or copying an app to another server. Track A fills this file and adds
-// moveplan.go, moverun.go, moveback.go, movedomains.go and movenames.go beside it. A move asks
-// jobs.Held (is the app being adopted), ForkServer and the previews tables before it starts.
+// Plan 0046 A: moving an app to another server. A move makes a new app there, copies the data
+// while the old app is stopped, and switches in the new app's first deploy commit. The rows of
+// app_moves alone decide which of the two may run (mayRunMove). moveplan.go judges a move,
+// moverun.go runs it. Domains, the names swap, the way back and copies are not built yet.
 
-// WireMoves sets what a move needs of the deploy side's hooks, DataHooks.MayRun first.
-func WireMoves(h *DataHooks) {}
+// WireMoves sets what a move needs of the deploy side's hooks: DataHooks.MayRun here, and
+// WireMoveRunner the two stages once there is a runner.
+func WireMoves(h *DataHooks) { h.MayRun = mayRunMove }
 
-// registerMoveActions adds moves.plan, list, get, copy, move, go_back and cancel.
-func registerMoveActions(r *actions.Registry, d *svcDeps) {}
+// mayRunMove is DataHooks.MayRun: the plan's table "Which app may run". It holds for every row
+// that names the app, since an app can be the new one of one move and the old one of the next.
+func mayRunMove(ctx context.Context, q jobs.RowQuerier, service, job int64) error {
+	var reason string
+	// One query, the first row that refuses. job 0 is never a move's job.
+	err := q.QueryRowContext(ctx, `SELECT CASE WHEN m.from_service_id = ?1 THEN
+			CASE WHEN m.state = 'switched' THEN 'moved' ELSE 'moving' END ELSE
+			CASE WHEN m.state = 'returned' THEN 'returned' ELSE 'arriving' END END
+		FROM app_moves m WHERE
+		(m.from_service_id = ?1 AND (m.state = 'switched' OR m.mode = 'move' AND (
+			m.state = 'returning' AND (?2 = 0 OR m.job_id IS NOT ?2) OR
+			m.state = 'running' AND m.stopped_at IS NOT NULL))) OR
+		(m.to_service_id = ?1 AND (m.state IN ('returning', 'returned') OR
+			m.state IN ('preparing', 'running') AND (?2 = 0 OR m.job_id IS NOT ?2 AND NOT EXISTS
+				(SELECT 1 FROM jobs j WHERE j.id = ?2 AND j.kind = 'build' AND j.lock_key = 'service:' || ?1))))
+		LIMIT 1`, service, job).Scan(&reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return actions.Conflict("%s", map[string]string{
+		"moved":    "this app was moved to another server",
+		"moving":   "this app is being moved, and waits",
+		"returned": "this app was given back to the one it was moved from",
+		"arriving": "this app is being moved here, and only the move may start it",
+	}[reason])
+}
 
-// moveGuard refuses what a move does not allow of its two apps.
-func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error { return nil }
+// movingRefusal refuses a deploy that is being queued for an app of an open move: while the
+// move prepares the old app still runs, so MayRun lets it, but a deploy would change what
+// moves.
+func movingRefusal(ctx context.Context, q jobs.RowQuerier, service int64) error {
+	var open bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves WHERE from_service_id = ? AND mode = 'move' AND state IN ('preparing', 'running', 'returning'))`, service).Scan(&open); err != nil {
+		return err
+	}
+	if open {
+		return actions.Conflict("%s", movingMessage)
+	}
+	return nil
+}
+
+const movingMessage = "the app is being moved; try again when the move has ended"
+
+// preparingBlocks are the actions that change what moves: refused for the old app while the
+// move prepares. Everything else on it goes on until it is stopped.
+var preparingBlocks = []string{"services.deploy", "services.redeploy", "services.rollback", "services.delete", "services.promote",
+	"services.set_", "builds.start", "volumes.", "databases.", "domains.", "environments.", "projects.clone"}
+
+// moveFree are the actions a move never refuses: they end things.
+func moveFree(name string) bool {
+	return name == "deploys.cancel" || name == "builds.cancel" || name == "services.command_stop" || strings.HasPrefix(name, "jobs.")
+}
+
+// moveGuard refuses what an open move does not allow of its two apps.
+func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
+	if moveFree(name) {
+		return nil
+	}
+	services, err := d.actionServices(ctx, name, in)
+	if err != nil {
+		return err
+	}
+	for _, id := range services {
+		var state string
+		var old bool
+		err := d.DB.R.QueryRowContext(ctx, `SELECT state, from_service_id IS ?1 FROM app_moves WHERE mode = 'move' AND state IN ('preparing', 'running', 'returning')
+			AND (from_service_id = ?1 OR to_service_id = ?1) LIMIT 1`, id).Scan(&state, &old)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if state == "preparing" && old {
+			blocked := false
+			for _, p := range preparingBlocks {
+				blocked = blocked || strings.HasPrefix(name, p)
+			}
+			if !blocked {
+				continue
+			}
+		}
+		return actions.Conflict("%s", movingMessage)
+	}
+	return nil
+}
 
 // MovedApp is one app of a move and its server ("": this one).
 type MovedApp struct {
@@ -46,4 +139,99 @@ func MoveAppsOfJob(ctx context.Context, db *store.Store, job int64) ([]MovedApp,
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// MoveDeleter queues the delete of the new app of a move that failed.
+type MoveDeleter interface {
+	EnqueueDelete(ctx context.Context, n jobs.NewDelete) (jobs.Deleted, error)
+}
+
+// SettleMoves ends every move that nothing works on any more and that did not commit: it is
+// failed, and its new app is deleted with the volumes the move made. The old app and its
+// volumes are never touched. It runs when a job of a move ends and at the start, after the
+// cut-off jobs were settled: never while a move is being queued, whose rows and job are made in
+// one transaction. job is the job that ended, 0 for all.
+func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int64, now time.Time) error {
+	rows, err := db.R.QueryContext(ctx, `SELECT m.id, m.to_service_id, m.to_ref, m.job_id FROM app_moves m
+		WHERE m.state IN ('preparing', 'running') AND (?1 = 0 OR m.job_id = ?1 OR EXISTS
+			(SELECT 1 FROM jobs j WHERE j.id = ?1 AND j.lock_key = 'service:' || m.to_service_id))
+		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.lock_key = 'service:' || m.to_service_id AND j.state IN ('queued', 'running'))`, job)
+	if err != nil {
+		return err
+	}
+	type cut struct {
+		id, job int64
+		to      sql.NullInt64
+		ref     string
+	}
+	var all []cut
+	for rows.Next() {
+		var c cut
+		var j sql.NullInt64
+		if err := rows.Scan(&c.id, &c.to, &c.ref, &j); err != nil {
+			rows.Close()
+			return err
+		}
+		c.job = j.Int64
+		all = append(all, c)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	var errs error
+	for _, c := range all {
+		var why string
+		err := db.R.QueryRowContext(ctx, `SELECT COALESCE(
+			(SELECT reason FROM deploys WHERE service_id = ?1 AND reason IS NOT NULL ORDER BY id DESC LIMIT 1),
+			(SELECT reason FROM builds WHERE service_id = ?1 AND reason IS NOT NULL ORDER BY id DESC LIMIT 1), 'the move was interrupted')`, c.to).Scan(&why)
+		if err != nil {
+			errs = errors.Join(errs, err)
+			continue
+		}
+		var failed bool
+		if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
+			res, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'failed', step = '', reason = ?, finished_at = ? WHERE id = ? AND state IN ('preparing', 'running')`,
+				agent.CleanText(why, 500), jobs.FormatTime(now), c.id)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			failed = n == 1
+			return err
+		}); err != nil {
+			errs = errors.Join(errs, err)
+			continue
+		}
+		if !failed || !c.to.Valid {
+			continue
+		}
+		var actor jobs.Job
+		if actor, err = jobs.NewStore(db, nil).Get(ctx, c.job); err == nil {
+			_, err = del.EnqueueDelete(ctx, jobs.NewDelete{ServiceID: c.to.Int64, Target: c.ref, Actor: actor.Actor, StopGraceS: 10, DeleteVolumes: true})
+		}
+		if err != nil {
+			errs = errors.Join(errs, fmt.Errorf("the new app %s of a failed move stays and can be deleted by hand: %w", c.ref, err))
+		}
+	}
+	return errs
+}
+
+// registerMoveActions adds moves.plan, list and move. Cancel is deploys.cancel on the new app
+// for now; copy and go back are not built yet.
+func registerMoveActions(r *actions.Registry, d *svcDeps) {
+	actions.Register(r, actions.Def[MoveIn, MovePlanOut]{
+		Name: "moves.plan", Summary: "What moving an app to another server would do and what blocks it. It changes nothing.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, Target: func(in MoveIn) string { return in.Service },
+		Execute: d.planMove,
+	})
+	actions.Register(r, actions.Def[actions.None, AppMovesOut]{
+		Name: "moves.list", Summary: "The moves of apps between servers, newest first.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
+		Execute: d.listMoves,
+	})
+	actions.Register(r, actions.Def[MoveIn, MoveOut]{
+		Name: "moves.move", Summary: "Move an app to another server: a new app is made there, the old one is stopped, its volumes are copied, and the new one takes over. The old volumes are kept.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true, Target: func(in MoveIn) string { return in.Service },
+		Execute: d.startMove,
+	})
 }

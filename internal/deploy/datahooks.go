@@ -30,6 +30,8 @@ type DataDeploy struct {
 	// Input is what the new container is made from (its environment holds secrets). It is set
 	// for Convert and later.
 	Input CreateInput
+	// on is the runner of the deploy's own server, for a move's transfer.
+	on *Runner
 }
 
 // DataHooks are the calls the deploy side makes for plan 0042's tracks. One value is shared by
@@ -152,6 +154,9 @@ func queueCheck(ctx context.Context, tx *sql.Tx, h *DataHooks, service int64, sn
 	if found {
 		return actions.Conflict("%s", foundVolumeMessage)
 	}
+	if err := movingRefusal(ctx, tx, service); err != nil {
+		return err
+	}
 	if err := mayRun(ctx, tx, h, service, 0); err != nil {
 		return err
 	}
@@ -248,7 +253,7 @@ func (rn *run) checkData(ctx context.Context, img RunImage) *failure {
 }
 
 func (rn *run) dataDeploy() DataDeploy {
-	return DataDeploy{Deploy: rn.deploy, Job: rn.job.ID, Service: rn.svc.id, Snapshot: rn.snap, ImageID: rn.imageID, Input: rn.input}
+	return DataDeploy{Deploy: rn.deploy, Job: rn.job.ID, Service: rn.svc.id, Snapshot: rn.snap, ImageID: rn.imageID, Input: rn.input, on: rn.r}
 }
 
 // helpersFailure stops the deploy while a database helper may still have the data open, and

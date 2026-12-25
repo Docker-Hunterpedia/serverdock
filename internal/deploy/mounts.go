@@ -115,7 +115,11 @@ func unlabelledVolumeHelp(short, docker string) string {
 // is a transient failure.
 func (rn *run) ensureVolume(ctx context.Context, short, part, docker string) *failure {
 	var err error
-	if part == "" && rn.snap.Switch == nil {
+	if rn.snap.Move != 0 {
+		// A move's new app (plan 0046): what is there under its volume's name already is not
+		// ours to fill.
+		err = rn.r.cfg.Ops.VolumeCreateNew(ctx, docker, rn.svc.id)
+	} else if part == "" && rn.snap.Switch == nil {
 		_, err = rn.r.cfg.Ops.VolumeEnsure(ctx, docker, rn.svc.id)
 	} else {
 		// A volume with a part holds the data a restore or an upgrade put there, and a switch

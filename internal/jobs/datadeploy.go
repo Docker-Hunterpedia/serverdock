@@ -65,35 +65,20 @@ type NewDataDeploy struct {
 	Confirm   string
 	// InTx, if set, runs inside the enqueue's write transaction before anything is inserted.
 	InTx func(ctx context.Context, tx *sql.Tx) error
+	// Bind, if set, runs in the same transaction after the job exists: a move records which
+	// job is its own (plan 0046), so that no moment has the job without the record.
+	Bind func(ctx context.Context, tx *sql.Tx, q Enqueued) error
 }
 
-// EnqueueDataDeploy queues the deploy row and its data_deploy job in one transaction. It is
-// refused with ErrServiceBusy while a deploy, restart, build, restore or another data deploy of
-// the service is queued or running.
-func (s *Store) EnqueueDataDeploy(ctx context.Context, n NewDataDeploy) (Enqueued, error) {
-	if n.ServiceID <= 0 {
-		return Enqueued{}, invalid("service id")
-	}
-	var snap struct {
-		Strategy string          `json:"strategy"`
-		Switch   json.RawMessage `json:"switch"`
-		Move     int64           `json:"move"`
-	}
-	if len(n.Snapshot) == 0 || len(n.Snapshot) > MaxPayload || json.Unmarshal(n.Snapshot, &snap) != nil {
-		return Enqueued{}, invalid("snapshot must be JSON of at most %d bytes", MaxPayload)
-	}
-	// A move (plan 0046) switches no data of this app: the old app is another one.
-	if snap.Move == 0 && (len(snap.Switch) == 0 || snap.Strategy != StrategyStopFirst) {
-		return Enqueued{}, invalid("a data deploy switches data and stops the old version first")
-	}
-	if err := n.Actor.validate(); err != nil {
-		return Enqueued{}, err
-	}
-	lock := LockKey(n.ServiceID)
-	now := s.now()
+// EnqueueDataDeployTx is EnqueueDataDeploy in the caller's write transaction: what follows a
+// move's build is queued with the build's end (plan 0046).
+func (s *Store) EnqueueDataDeployTx(ctx context.Context, tx *sql.Tx, n NewDataDeploy) (Enqueued, error) {
 	var out Enqueued
-	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		out = Enqueued{}
+	if err := n.check(); err != nil {
+		return out, err
+	}
+	lock, now := LockKey(n.ServiceID), s.now()
+	err := func() error {
 		if pending, err := deletePending(ctx, tx, lock); err != nil {
 			return err
 		} else if pending {
@@ -147,12 +132,55 @@ func (s *Store) EnqueueDataDeploy(ctx context.Context, n NewDataDeploy) (Enqueue
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE deploys SET job_id = ? WHERE id = ?`, out.JobID, out.DeployID)
+		if err != nil || n.Bind == nil {
+			return err
+		}
+		return n.Bind(ctx, tx, out)
+	}()
+	return out, err
+}
+
+func (n NewDataDeploy) check() error {
+	if n.ServiceID <= 0 {
+		return invalid("service id")
+	}
+	var snap struct {
+		Strategy string          `json:"strategy"`
+		Switch   json.RawMessage `json:"switch"`
+		Move     int64           `json:"move"`
+	}
+	if len(n.Snapshot) == 0 || len(n.Snapshot) > MaxPayload || json.Unmarshal(n.Snapshot, &snap) != nil {
+		return invalid("snapshot must be JSON of at most %d bytes", MaxPayload)
+	}
+	// A move (plan 0046) switches no data of this app: the old app is another one.
+	if snap.Move == 0 && (len(snap.Switch) == 0 || snap.Strategy != StrategyStopFirst) {
+		return invalid("a data deploy switches data and stops the old version first")
+	}
+	if err := n.Actor.validate(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// EnqueueDataDeploy queues the deploy row and its data_deploy job in one transaction. It is
+// refused with ErrServiceBusy while a deploy, restart, build, restore or another data deploy of
+// the service is queued or running.
+func (s *Store) EnqueueDataDeploy(ctx context.Context, n NewDataDeploy) (Enqueued, error) {
+	var out Enqueued
+	err := s.st.WriteTx(ctx, func(tx *sql.Tx) (err error) {
+		out, err = s.EnqueueDataDeployTx(ctx, tx, n)
 		return err
 	})
 	if err != nil {
 		return Enqueued{}, err
 	}
 	return out, nil
+}
+
+// EnqueueDataDeployTx is the store's, in the caller's transaction; the caller calls Notify
+// after its commit.
+func (s *Scheduler) EnqueueDataDeployTx(ctx context.Context, tx *sql.Tx, n NewDataDeploy) (Enqueued, error) {
+	return s.cfg.Store.EnqueueDataDeployTx(ctx, tx, n)
 }
 
 // EnqueueDataDeploy queues a data deploy and wakes the scheduler.
