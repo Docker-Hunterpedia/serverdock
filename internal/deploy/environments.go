@@ -130,6 +130,10 @@ func (d *svcDeps) createEnvironment(ctx context.Context, tx *sql.Tx, c actions.C
 	return out, nil
 }
 
+// CreateEnvironment is what previews use of createEnvironment (plan 0045): the same copy, in
+// the caller's write transaction.
+type CreateEnvironment func(ctx context.Context, tx *sql.Tx, c actions.Call, o EnvironmentOpts) (CloneOut, error)
+
 // environmentProject is the project that is environment name of production project of.
 func environmentProject(ctx context.Context, q rowQuerier, of, name string) (string, error) {
 	if name == "" || name == policy.EnvProduction {

@@ -738,7 +738,7 @@ func (in PublicPortIn) Validate() error {
 
 // RegisterServiceActions registers the step 7 actions. It panics on a missing
 // database or Routes (a wiring bug fails at start).
-func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
+func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) CreateEnvironment {
 	if deps.DB == nil || deps.Routes == nil {
 		panic("deploy: RegisterServiceActions needs a database and Routes")
 	}
@@ -858,6 +858,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (ExposureOut, error) { return d.exposure(ctx) },
 	})
+	return d.createEnvironment
 }
 
 // ---- reading ----

@@ -227,13 +227,15 @@ Compared on 2026-12-25 with 0039 to 0043, 0044's shared part, A and B, and the o
 | Merged: templates | A template's end is seen through `RunnerConfig.OnFinished`; `templates.guard` holds an unclaimed project by action name | 45-B; see the open point below |
 | A system job's runner | Builds do not pass `deploy.Runner`; they go to `BuildEngine.Run` | S2 routes every system job of the four preview kinds to the runner |
 
-**Open point, for the coordinator.** A project made from a template whose first account is nobody's (0044-E) is held shut by a guard on *actions*. `settle` makes a preview's domains itself, so a preview of such a project could be claimed by the first visitor. This needs a rule before 45-B: refuse the preview by name, or require a login for it.
+**Template ruling.** A project from a template has no previews, refused by `compose_stacks.source = 'template'` (`previews.FromTemplate`): when the settings are saved (45-A) and in `settle`'s transaction (45-B). `templates.install` into a project with previews on is refused (S). A copy starts with an empty database, so its first visitor could claim the template's first account. The previews form recommends a site login (45-F).
 
 **Built in step S3, where it differs from the text below.**
 - `docker_id` is asked for and announced with a new capability `docker_id/1`: an agent without it refuses the argument, and a hub without it refuses the field.
 - `build_run`, `image_in` and `built_images_remove` are in the protocol with their request types and no handler; `build/1` and `image/1` are defined and not announced (45-C).
-- The refusals are a guard of their own (`deploy/previewguard.go`) over every changing action that names a service or a project; a test fails for one without a decision. Allowed on a preview's services: delete, restart, environment variables, files, commands, cron, logins (but the last one with a database copy), redirects, resources and the like.
+- The refusals are a guard of their own (`deploy/previewguard.go`) over every changing action that names a service or a project; a test fails for one without a decision. Allowed on a preview's services: delete, restart, redeploy, commands, cron, logins (but the last one with a database copy), redirects, resources and the like, and for own branches environment variables and files; a saved setting answers that the next commit overwrites it. Refused: `domains.add` (`settle` makes the addresses), `services.deploy`, variables and files on a fork's preview, and `previews.*` changes, `image_hooks.create`, `services.deploy_image`, `ci.workflow` and adoption.
 - The registry credential is withheld where the deploy asks for it (`rundeploy.go`), not in `registries.go`.
+- The preview path's enqueues take `tx` and return what to run after the commit (`EnqueuePreview…Tx`); a second read or seed of a preview is `ErrPreviewQueued`; a preview's delete also stops its read and seed. **`settle` queues a database's delete only once no job of `preview:<id>` runs.**
+- `BuildRecorded`'s `next` is a value (`jobs.BuildNext`) in the build job's payload. A fork's work never runs on the panel's own server.
 
 ## 45-A. Settings and events
 
@@ -287,6 +289,14 @@ event ──► waiting (fork) ──approve──► creating ──► active 
 - **Age** counts from the last push and is checked by the daily housekeeping job, without a new timer.
 
 ### `previews.settle(id)`: the one function that moves a preview
+
+| Condition for 45-B (security review of 45-S) |
+|---|
+| `settle` sets `previews.project_id` in the transaction that creates the project, and never adopts an existing project named `…-pr-N` |
+| `BeforeBuild` clears `req.Username` and `req.Token` for a fork, and `[build] secrets` stops a fork's build (they are added after the hook: wrap `req.Config.Use`). Better: the GitHub token is not requested for a fork at all |
+| The login is checked again right before the seed; `settle` writes `auto_deploy = 0` |
+| The fork-domain rule is checked again in the transaction that inserts a preview's domain |
+| Docker's id: equal ids may refuse a server, different or missing ids prove nothing; a server for forks without an id is refused. A cloned machine shares the id: the refusal says so |
 
 It compares row, services and jobs, **in one write transaction**, queues what is missing and sets the state. It can run at any time and any number of times.
 
@@ -433,6 +443,28 @@ An enrolled server becomes a builder **on its own console**: `serverdock-agent b
 **Its limits are its own.** Default: half of its memory and processors, 5 GB cache. The settings on the panel count for the panel's server only; the page shows the limits in force for each.
 
 ### The image goes straight to its server
+
+**Conditions for C2** (security review of 45-S): `image_in` and `built_images_remove`.
+
+| # | Condition |
+|---|---|
+| 1 | The archive is checked on the panel and again on the agent: `relayImage`'s allow-list, with `ref` as the only name |
+| 2 | Every blob named by `manifest.json`, `index.json` and the manifest they lead to is in this archive, with the stated size and a SHA-256 computed while streaming; otherwise the load is broken before the archive ends |
+| 3 | `manifest.json` and `index.json` describe the same config and layers. One image manifest: no nested index, no attestation, no foreign layers or urls. If manifests come first, hold the needed set and compare at the end |
+| 4 | Manifest and config at most 1 MB each, at most 127 layers |
+| 5 | A `ref` that exists and is not in the agent's list is refused. One `image_in` at a time per agent; this check and the load under one lock, which `built_images_remove` also takes |
+| 6 | The name is saved before the load (a failed save refuses it); the id is added after it, only from the agent's own inspect of `ref` |
+| 7 | Names have their own bounded list (`pulled.go` keeps 256 ids only): a name pushes out no id of a running app, and a dropped entry leaves no image nobody can remove |
+| 8 | The panel records the id this agent reports, never the builder's |
+| 9 | After the load the image is inspected: a reserved label, a wrong processor or any other name fails it; removed by id, never forced, the name kept if that fails. Startable only after these checks |
+| 10 | The agent enforces 10 GB, 60 minutes in all and 60 s without a byte until the last byte; the protocol's 2 h 10 min is only the outer bound |
+| 11 | The disk is watched until Docker answers, at the larger of 5 % and 1 GB, for Docker's data root **and** containerd's directory; a test shows that cancelling stops unpacking and frees space |
+| 12 | The same limits and checks when the target is the panel's own server |
+| 13 | A cut link or a cancel never ends as a valid archive: no closing blocks after an error |
+| 14 | `built_images_remove` matches the parsed name exactly (`s1` is not `s12`), only names in the agent's list, never forced, never one a container uses; an image with a foreign name loses only our tag |
+| 15 | From a builder only cleaned, redacted log text and an archive that passes are believed; the panel sets commit, tag, service and limits itself |
+
+Tests to require: a missing blob while another app's image holds that layer; the same with the layer nowhere; wrong bytes under a right name; manifests that disagree; a small layer that unpacks to a huge size; an agent restart in the middle of a load. The missing-blob tests run on real Docker with the containerd image store in C1.
 
 | New op | Class | What it does |
 |---|---|---|

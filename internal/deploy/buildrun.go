@@ -59,9 +59,9 @@ func (e *BuildEngine) Run(ctx context.Context, j jobs.Job) error {
 	}
 	var p struct {
 		Build int64 `json:"build"`
-		// The step of a preview's job (jobs.PreviewStep; the strict decoder reads no embedded struct).
-		Preview int64  `json:"preview,omitempty"`
-		Commit  string `json:"commit,omitempty"`
+		// What follows the build; runBuild reads it at the end. A preview's job never comes
+		// here (Runner.runSystemPreview).
+		Next *jobs.BuildNext `json:"next,omitempty"`
 	}
 	if err := agent.DecodeArgs(j.Payload, &p); err != nil || p.Build < 1 {
 		return errors.New("the build job has no build")
@@ -308,6 +308,12 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		return nil
 	}); err != nil {
 		return fail(build.CodeBuild, "the built image could not be recorded")
+	}
+	// Whatever else was to follow the build must never turn into an ordinary deploy.
+	if next, err := e.buildNext(ctx, in.Job); err != nil {
+		return fail("deploy_not_queued", "the image was built, but what follows it could not be read")
+	} else if next != nil {
+		return fail("deploy_not_queued", "the image was built, but what follows this build is not built yet")
 	}
 	log.Line("== queuing the deploy of " + res.Tag)
 	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload", folder: b.folder, preview: in.preview})
@@ -657,6 +663,19 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 		req.Dockerfile = *file.Build.Dockerfile
 	}
 	return nil
+}
+
+// buildNext is what the build job's payload says follows the build, nil for the deploy.
+func (e *BuildEngine) buildNext(ctx context.Context, job int64) (*jobs.BuildNext, error) {
+	var raw string
+	if err := e.DB.R.QueryRowContext(ctx, `SELECT payload_json FROM jobs WHERE id = ?`, job).Scan(&raw); err != nil {
+		return nil, err
+	}
+	var p struct {
+		Next *jobs.BuildNext `json:"next"`
+	}
+	err := json.Unmarshal([]byte(raw), &p)
+	return p.Next, err
 }
 
 // shownConfig is the text of a refusal, or other for an error that is not one.

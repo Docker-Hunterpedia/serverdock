@@ -790,6 +790,7 @@ func (e *BuildEngine) cancel(ctx context.Context, d *svcDeps, in BuildRefIn) (Bu
 	out := BuildCancelOut{Service: in.Service, Number: in.Number, Status: "cancelling"}
 	if b.Status == "queued" {
 		out.Status = "cancelled"
+		e.cancelled(ctx, job.Int64)
 	}
 	return out, nil
 }

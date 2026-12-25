@@ -133,6 +133,9 @@ func overridden(f appconfig.File, before, after savedSettings) (wins []string, o
 // savedNotice is the answer to a save: usual, or that the file of the live version wins over
 // what was just changed. before is what savedSettings gave before the save (nil: unknown).
 func (d *svcDeps) savedNotice(ctx context.Context, service int64, before savedSettings, usual string) string {
+	if s := savedText(ctx, d.DB.R, service, ""); s != "" {
+		return s
+	}
 	r, err := d.loadID(ctx, service)
 	if err != nil || before == nil || !r.activeSnap.Valid {
 		return usual

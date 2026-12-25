@@ -460,7 +460,7 @@ func (d *svcDeps) filesSet(ctx context.Context, c actions.Call, in FilesSetIn) (
 		if err := point(id); err != nil {
 			return err
 		}
-		out.Version, out.Notice = version, "Saved. Deploy to apply."
+		out.Version, out.Notice = version, savedText(ctx, tx, st.id, "Saved. Deploy to apply.")
 		return pruneFileVersions(ctx, tx, st.id, id)
 	})
 	if err != nil {

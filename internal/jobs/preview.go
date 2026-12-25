@@ -107,71 +107,107 @@ func CheckPreviewStep(ctx context.Context, q RowQuerier, kind string, service in
 var previewActor = Actor{Kind: systemActor, ID: systemActor, Blob: SystemActorBlob}
 
 // The enqueues of the preview path are the ordinary ones with the system actor, the step in
-// the payload and the check in their transaction; a caller records its own state in InTx.
-// None of them stops a running restore test.
+// the payload and their check, inside the caller's write transaction: what a preview's row,
+// its project and its jobs say changes in one step. The caller runs afterCommit once that
+// transaction has committed, and not at all when it did not. None of them stops a running
+// restore test.
 
-// EnqueuePreviewDeploy queues a deploy of a preview's service, replacing its older ones.
-func (s *Scheduler) EnqueuePreviewDeploy(ctx context.Context, step PreviewStep, n NewDeploy) (Enqueued, error) {
+// ErrPreviewQueued: the preview already has a job of that kind queued or running.
+var ErrPreviewQueued = errors.New("jobs: the preview already has this job")
+
+// EnqueuePreviewDeployTx queues a deploy of a preview's service, replacing its older ones.
+func (s *Scheduler) EnqueuePreviewDeployTx(ctx context.Context, tx *sql.Tx, step PreviewStep, n NewDeploy) (Enqueued, func(), error) {
 	n.Kind, n.Actor, n.SourceDeployID, n.Confirm, n.Adoption, n.After, n.preview = "deploy", previewActor, 0, "", 0, nil, &step
-	out, err := s.cfg.Store.EnqueueDeploy(ctx, n)
-	if err != nil {
-		return out, err
+	if err := n.check(); err != nil {
+		return Enqueued{}, nil, err
 	}
-	s.previewQueued(ReasonSuperseded, out.CancelRunning)
-	return out, nil
+	out, err := s.cfg.Store.enqueueDeployTx(ctx, tx, n)
+	if err != nil {
+		return Enqueued{}, nil, err
+	}
+	return out, func() { s.previewQueued(ReasonSuperseded, out.CancelRunning) }, nil
 }
 
-// EnqueuePreviewBuild is EnqueuePreviewDeploy for a build. The commit built is the step's.
-func (s *Scheduler) EnqueuePreviewBuild(ctx context.Context, step PreviewStep, n NewBuild) (BuildEnqueued, error) {
-	n.Actor, n.Commit, n.SkipSeenCommit, n.Upload, n.preview = previewActor, step.Commit, false, nil, &step
-	out, err := s.cfg.Store.EnqueueBuild(ctx, n)
-	if err != nil {
-		return out, err
-	}
-	s.previewQueued(ReasonSuperseded, out.CancelRunning)
-	return out, nil
-}
-
-// EnqueuePreviewDelete queues the delete of one service of a preview that is being removed,
-// with its volumes.
-func (s *Scheduler) EnqueuePreviewDelete(ctx context.Context, step PreviewStep, n NewDelete) (Deleted, error) {
-	n.Actor, n.DeleteVolumes, n.preview = previewActor, true, &step
-	out, err := s.cfg.Store.EnqueueDelete(ctx, n)
-	if err != nil {
-		return out, err
-	}
-	s.previewQueued(ReasonDeleted, out.CancelRunning)
-	return out, nil
-}
-
-// EnqueuePreviewJob queues a preview_read or a preview_seed under the preview's lock key.
-func (s *Scheduler) EnqueuePreviewJob(ctx context.Context, kind string, step PreviewStep, timeoutS int) (int64, error) {
-	if kind != KindPreviewRead && kind != KindPreviewSeed {
-		return 0, invalid("unknown preview job kind %q", kind)
-	}
-	if timeoutS <= 0 || timeoutS > 24*3600 {
-		return 0, invalid("timeout_s must be 1..86400")
-	}
-	st := s.cfg.Store
-	var id int64
-	err := st.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		if err := CheckPreviewStep(ctx, tx, kind, 0, step); err != nil {
-			return err
-		}
-		now := st.now()
-		if err := pruneFinished(ctx, tx, now); err != nil {
-			return err
-		}
-		payload, _ := json.Marshal(step)
-		var err error
-		id, err = insertJob(ctx, tx, NewJob{Kind: kind, LockKey: PreviewLockKey(step.Preview), Actor: previewActor, Payload: payload, TimeoutS: timeoutS, low: true}, now)
+// EnqueuePreviewDeploy is EnqueuePreviewDeployTx in a transaction of its own: the deploy
+// that a preview's build ends with.
+func (s *Scheduler) EnqueuePreviewDeploy(ctx context.Context, step PreviewStep, n NewDeploy) (Enqueued, error) {
+	var out Enqueued
+	var after func()
+	err := s.cfg.Store.st.WriteTx(ctx, func(tx *sql.Tx) (err error) {
+		out, after, err = s.EnqueuePreviewDeployTx(ctx, tx, step, n)
 		return err
 	})
 	if err != nil {
-		return 0, err
+		return Enqueued{}, err
 	}
-	s.Notify()
-	return id, nil
+	after()
+	return out, nil
+}
+
+// EnqueuePreviewBuildTx is EnqueuePreviewDeployTx for a build. The commit built is the step's.
+func (s *Scheduler) EnqueuePreviewBuildTx(ctx context.Context, tx *sql.Tx, step PreviewStep, n NewBuild) (BuildEnqueued, func(), error) {
+	n.Actor, n.Commit, n.SkipSeenCommit, n.Upload, n.Next, n.preview = previewActor, step.Commit, false, nil, nil, &step
+	if err := n.validate(); err != nil {
+		return BuildEnqueued{}, nil, err
+	}
+	out, err := s.cfg.Store.enqueueBuildTx(ctx, tx, n)
+	if err != nil {
+		return BuildEnqueued{}, nil, err
+	}
+	return out, func() { s.previewQueued(ReasonSuperseded, out.CancelRunning) }, nil
+}
+
+// EnqueuePreviewDeleteTx queues the delete of one service of a preview that is being removed,
+// with its volumes. It also stops the preview's read or data copy, which would use them.
+func (s *Scheduler) EnqueuePreviewDeleteTx(ctx context.Context, tx *sql.Tx, step PreviewStep, n NewDelete) (Deleted, func(), error) {
+	n.Actor, n.DeleteVolumes, n.preview = previewActor, true, &step
+	if err := n.check(); err != nil {
+		return Deleted{}, nil, err
+	}
+	out, err := s.cfg.Store.enqueueDeleteTx(ctx, tx, n)
+	if err != nil {
+		return Deleted{}, nil, err
+	}
+	cancelled, running, err := s.cfg.Store.cancelServiceWork(ctx, tx, PreviewLockKey(step.Preview))
+	if err != nil {
+		return Deleted{}, nil, err
+	}
+	out.Cancelled, out.CancelRunning = append(out.Cancelled, cancelled...), append(out.CancelRunning, running...)
+	return out, func() { s.previewQueued(ReasonDeleted, out.CancelRunning) }, nil
+}
+
+// EnqueuePreviewJobTx queues a preview_read or a preview_seed under the preview's lock key,
+// and refuses a second one of a kind (ErrPreviewQueued): a second copy would load the data
+// again.
+func (s *Scheduler) EnqueuePreviewJobTx(ctx context.Context, tx *sql.Tx, kind string, step PreviewStep, timeoutS int) (int64, func(), error) {
+	if kind != KindPreviewRead && kind != KindPreviewSeed {
+		return 0, nil, invalid("unknown preview job kind %q", kind)
+	}
+	if timeoutS <= 0 || timeoutS > 24*3600 {
+		return 0, nil, invalid("timeout_s must be 1..86400")
+	}
+	st := s.cfg.Store
+	if err := CheckPreviewStep(ctx, tx, kind, 0, step); err != nil {
+		return 0, nil, err
+	}
+	var pending bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key = ? AND kind = ? AND state IN ('queued', 'running'))`,
+		PreviewLockKey(step.Preview), kind).Scan(&pending); err != nil {
+		return 0, nil, err
+	}
+	if pending {
+		return 0, nil, ErrPreviewQueued
+	}
+	now := st.now()
+	if err := pruneFinished(ctx, tx, now); err != nil {
+		return 0, nil, err
+	}
+	payload, _ := json.Marshal(step)
+	id, err := insertJob(ctx, tx, NewJob{Kind: kind, LockKey: PreviewLockKey(step.Preview), Actor: previewActor, Payload: payload, TimeoutS: timeoutS, low: true}, now)
+	if err != nil {
+		return 0, nil, err
+	}
+	return id, s.Notify, nil
 }
 
 func (s *Scheduler) previewQueued(reason string, running []int64) {

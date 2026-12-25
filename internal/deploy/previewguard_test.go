@@ -74,6 +74,7 @@ func TestPreviewRefusals(t *testing.T) {
 		{"domains.add", m{"service": "other/web", "name": "shop.example.net"}, false},
 		{"domains.set_redirect", m{"name": "a.example.net"}, false},
 		{"services.env_set", m{"service": "base-pr-7/web"}, false},
+		{"services.redeploy", m{"service": "base-pr-7/web"}, false},
 		{"services.files_set", m{"service": "base-pr-7/web"}, false},
 		{"services.get", m{"service": "base-pr-7/web"}, false},
 	} {
@@ -205,7 +206,7 @@ func TestPreviewHookKeepsTheRowsOfAService(t *testing.T) {
 	g.runner.cfg.Preview = &PreviewHooks{BeforeRemove: func(context.Context, int64) error { return errors.New("no") }}
 	g.start(false)
 	g.services()
-	del, err := g.sched.EnqueuePreviewDelete(context.Background(), previewStep1, jobs.NewDelete{ServiceID: g.svc, Target: "p/web"})
+	del, err := previewDelete(g.st, g.sched, previewStep1, jobs.NewDelete{ServiceID: g.svc, Target: "p/web"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +334,7 @@ func TestPreviewDeleteAsksAgainAfterTheLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	del, err := g.sched.EnqueuePreviewDelete(context.Background(), previewStep1, jobs.NewDelete{ServiceID: g.svc, Target: "p/web"})
+	del, err := previewDelete(g.st, g.sched, previewStep1, jobs.NewDelete{ServiceID: g.svc, Target: "p/web"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +364,7 @@ func TestPreviewBuildWithoutItsHookFails(t *testing.T) {
 	if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&service); err != nil {
 		t.Fatal(err)
 	}
-	b, err := sched.EnqueuePreviewBuild(context.Background(), previewStep1, jobs.NewBuild{ServiceID: service, Ref: "topic", Trigger: jobs.TriggerWebhook, TimeoutS: 1800})
+	b, err := previewBuildJob(g.st, sched, previewStep1, jobs.NewBuild{ServiceID: service, Ref: "topic", Trigger: jobs.TriggerWebhook, TimeoutS: 1800})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,5 +375,78 @@ func TestPreviewBuildWithoutItsHookFails(t *testing.T) {
 	err = g.e.PreviewBuild(context.Background(), actions.Call{}, j)
 	if err == nil || !strings.Contains(err.Error(), "not wired") || len(g.fb.reqs) != 0 {
 		t.Fatalf("%v, builder got %d requests", err, len(g.fb.reqs))
+	}
+}
+
+// A redeploy brings a preview's container back; a saved setting says what becomes of it.
+func TestPreviewSettingsSayTheyAreOverwritten(t *testing.T) {
+	g := newSvcRig(t)
+	if _, err := callAs[ServiceChangeOut](g, adminTok, "services.create", m{"project": "p", "name": "web", "image_ref": "nginx:1", "container_port": 80}); err != nil {
+		t.Fatal(err)
+	}
+	id := int64(countRows(t, g.st, "services"))
+	if got := savedText(context.Background(), g.st.R, id, "as usual"); got != "as usual" {
+		t.Errorf("no preview: %q", got)
+	}
+	makePreview(t, g.st, "p", "active")
+	if got := savedText(context.Background(), g.st.R, id, "as usual"); !strings.Contains(got, "overwrites") {
+		t.Errorf("a preview: %q", got)
+	}
+	out, err := callAs[ServiceChangeOut](g, adminActor(), "services.set_command", m{"service": "p/web", "command": []string{"serve"}})
+	if err != nil || !strings.Contains(out.Notice, "overwrites") {
+		t.Errorf("%q %v", out.Notice, err)
+	}
+}
+
+// A job cancelled while queued runs no more, so previews are told by the cancel itself.
+func TestCancelOfAQueuedBuildIsTold(t *testing.T) {
+	g := newBuildRig(t)
+	g.createGit("web", nil)
+	var told []jobs.Job
+	g.e.Preview = &PreviewHooks{JobDone: func(j jobs.Job) { told = append(told, j) }}
+	sess := seedSession(t, g.svcRig, "sess-e")
+	q, err := callAs[BuildStartOut](g.svcRig, sess, "builds.start", m{"service": "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	must[BuildCancelOut](g.svcRig, "builds.cancel", m{"service": "p/web", "number": q.Build})
+	if len(told) != 1 || told[0].ID != q.Job || told[0].State != jobs.StateCancelled {
+		t.Errorf("%+v", told)
+	}
+}
+
+func TestCancelOfAQueuedDeployIsTold(t *testing.T) {
+	var told []jobs.Job
+	g := newSvcRig(t, withJobs, func(d *ServiceDeps) {
+		d.Builds = &BuildEngine{DB: d.DB, Preview: &PreviewHooks{JobDone: func(j jobs.Job) { told = append(told, j) }}}
+	})
+	g.create("p", "web", nil)
+	sess := seedSession(t, g, "sess-a")
+	q, err := callAs[DeployOut](g, sess, "services.deploy", m{"service": "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := callAs[CancelOut](g, writeTok, "deploys.cancel", m{"service": "p/web", "number": q.Deploy}); err != nil {
+		t.Fatal(err)
+	}
+	if len(told) != 1 || told[0].State != jobs.StateCancelled {
+		t.Errorf("%+v", told)
+	}
+}
+
+// What should follow a build never turns into an ordinary deploy.
+func TestBuildWithANextQueuesNoDeploy(t *testing.T) {
+	g := newBuildRig(t)
+	g.createGit("web", nil)
+	sess := seedSession(t, g.svcRig, "sess-n")
+	q, err := callAs[BuildStartOut](g.svcRig, sess, "builds.start", m{"service": "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, g.st, `UPDATE jobs SET payload_json = json_set(payload_json, '$.next', json('{"kind":"move","id":7}'))`)
+	before := countRows(t, g.st, "deploys")
+	err = g.runJob(q.Job)
+	if err == nil || !strings.Contains(err.Error(), "what follows this build") || countRows(t, g.st, "deploys") != before {
+		t.Fatalf("%v, %d deploys", err, countRows(t, g.st, "deploys"))
 	}
 }

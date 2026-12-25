@@ -23,15 +23,18 @@ type PreviewHooks struct {
 	// The runs of a preview's build, Compose read and data copy.
 	Build, Read, Seed func(ctx context.Context, c actions.Call, j jobs.Job) error
 	// BeforeBuild is asked before any build runs. It refuses one that may not run, and sets
-	// which cache and secrets the request has.
+	// which cache and secrets the request has. It runs before serverdock.toml is read: the
+	// secrets of its [build] are added afterwards, so the hook wraps req.Config.Use.
 	BeforeBuild func(ctx context.Context, service int64, req *build.Request) error
 	// NoCredential says that this service pulls ref without the stored registry credential.
 	NoCredential func(ctx context.Context, service int64, ref string) (bool, error)
-	// Deployed is told how a deploy of any service ended.
+	// Deployed is told how a deploy of any service ended. The deploy's job still runs then:
+	// settle does not start from it.
 	Deployed func(service int64, status string)
 	// BeforeRemove runs before a service's rows are deleted; an error keeps them.
 	BeforeRemove func(ctx context.Context, service int64) error
-	// JobDone is told of every job that ran, however it ended.
+	// JobDone is told of every job that ran, however it ended (also one that is retried, and
+	// at shutdown), and of a build or deploy cancelled while queued. It must not block.
 	JobDone func(j jobs.Job)
 }
 
@@ -174,4 +177,17 @@ func (e *BuildEngine) PreviewBuild(ctx context.Context, c actions.Call, j jobs.J
 	step := previewStepOf(j)
 	_, err = e.runBuild(ctx, c, RunBuildIn{Job: j.ID, Service: project + "/" + name, preview: &step})
 	return err
+}
+
+// cancelled tells previews of a build or deploy job that ended while queued.
+func (e *BuildEngine) cancelled(ctx context.Context, job int64) {
+	if e == nil || e.Preview == nil || e.Preview.JobDone == nil {
+		return
+	}
+	j, err := jobs.NewStore(e.DB, nil).Get(ctx, job)
+	if err != nil {
+		e.Log.Warn("previews could not be told of a cancelled job", "job", job, "err", agent.CleanText(err.Error(), 120))
+		return
+	}
+	e.Preview.JobDone(j)
 }

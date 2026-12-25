@@ -189,6 +189,14 @@ func (e *BuildEngine) gitTokenDelete(ctx context.Context, in GitTokenNameIn) (Gi
 		if used > 0 {
 			return actions.Conflict("%d service(s) use this token: change their git source first", used)
 		}
+		var project string
+		switch err := tx.QueryRowContext(ctx, `SELECT p.name FROM preview_settings v JOIN projects p ON p.id = v.project_id
+			WHERE v.credential_id = ? OR v.status_credential_id = ? LIMIT 1`, id, id).Scan(&project); {
+		case err == nil:
+			return actions.Conflict("the previews of %s use this token: change their settings first", project)
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM git_credentials WHERE id = ?`, id)
 		return err
 	})

@@ -27,6 +27,13 @@ const MaxBuildTimeoutS = 4 * 3600
 
 var commitRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{40}$`) })
 
+// BuildNext is what the transaction that ends a good build queues (plan 0045, for 0046). It
+// is a value in the build job's payload, so that a restart does not lose it.
+type BuildNext struct {
+	Kind string `json:"kind"`
+	ID   int64  `json:"id,omitempty"`
+}
+
 // NewBuild is a build to queue.
 type NewBuild struct {
 	ServiceID int64
@@ -51,6 +58,8 @@ type NewBuild struct {
 	Upload *BuildUpload
 	// InTx, if set, runs inside the write transaction before anything is inserted.
 	InTx func(ctx context.Context, tx *sql.Tx) error
+	// Next, when set, is queued by the end of a good build instead of the service's deploy.
+	Next *BuildNext
 	// preview marks a build of the preview path (preview.go).
 	preview *PreviewStep
 }
@@ -119,112 +128,121 @@ func (s *Store) EnqueueBuild(ctx context.Context, n NewBuild) (BuildEnqueued, er
 	if err := n.validate(); err != nil {
 		return BuildEnqueued{}, err
 	}
-	lock := LockKey(n.ServiceID)
-	now := s.now()
 	var out BuildEnqueued
-	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		out = BuildEnqueued{}
-		if err := refusePending(ctx, tx, KindBuild, lock); err != nil {
-			return err
-		}
-		if n.preview != nil {
-			if err := CheckPreviewStep(ctx, tx, KindBuild, n.ServiceID, *n.preview); err != nil {
-				return err
-			}
-		}
-		if n.InTx != nil {
-			if err := n.InTx(ctx, tx); err != nil {
-				return err
-			}
-		}
-		if n.SkipSeenCommit && n.Commit != "" {
-			var id int64
-			var num int
-			err := tx.QueryRowContext(ctx, `SELECT id, number FROM builds WHERE service_id = ? AND commit_sha = ? AND status IN ('queued', 'running', 'succeeded')
-				ORDER BY id DESC LIMIT 1`, n.ServiceID, n.Commit).Scan(&id, &num)
-			switch {
-			case err == nil:
-				out.BuildID, out.Number, out.Duplicate = id, num, true
-				return nil
-			case !errors.Is(err, sql.ErrNoRows):
-				return err
-			}
-		}
-		if err := pruneFinished(ctx, tx, now); err != nil {
-			return err
-		}
-		// Supersede: queued builds end superseded; a running one is asked to stop.
-		rows, err := tx.QueryContext(ctx, `SELECT id, state FROM jobs WHERE lock_key = ? AND kind = 'build' AND state IN ('queued', 'running') ORDER BY id`, lock)
-		if err != nil {
-			return err
-		}
-		type jr struct {
-			id    int64
-			state string
-		}
-		var list []jr
-		for rows.Next() {
-			var j jr
-			if err := rows.Scan(&j.id, &j.state); err != nil {
-				rows.Close()
-				return err
-			}
-			list = append(list, j)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		rows.Close()
-		for _, j := range list {
-			st, err := s.cancelTx(ctx, tx, j.id, ReasonSuperseded)
-			if err != nil {
-				return err
-			}
-			if st == StateRunning {
-				out.CancelRunning = append(out.CancelRunning, j.id)
-			} else {
-				out.Superseded = append(out.Superseded, j.id)
-			}
-		}
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(number), 0) + 1 FROM builds WHERE service_id = ?`, n.ServiceID).Scan(&out.Number); err != nil {
-			return err
-		}
-		ts := FormatTime(now)
-		var commit, repo, inst, provider, host any
-		if n.Commit != "" {
-			commit = n.Commit
-		}
-		switch {
-		case n.StatusProvider != "":
-			repo, provider, host = n.StatusRepo, n.StatusProvider, n.StatusHost
-		case n.StatusRepo != "":
-			repo, inst = n.StatusRepo, n.StatusInstallation
-		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO builds(service_id, number, status, trigger, ref, commit_sha, status_repo, status_installation, status_provider, status_host, actor_kind, actor_id, created_at)
-			VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, n.ServiceID, out.Number, n.Trigger, n.Ref, commit, repo, inst, provider, host, n.Actor.Kind, n.Actor.ID, ts)
-		if err != nil {
-			return err
-		}
-		if out.BuildID, err = res.LastInsertId(); err != nil {
-			return err
-		}
-		payload, _ := json.Marshal(struct {
-			Build int64 `json:"build"`
-			*PreviewStep
-		}{out.BuildID, n.preview})
-		out.JobID, err = insertJob(ctx, tx, NewJob{Kind: KindBuild, LockKey: lock, Actor: n.Actor, Payload: payload, TimeoutS: n.TimeoutS, low: n.preview != nil}, now)
-		if err != nil {
-			return err
-		}
-		if u := n.Upload; u != nil {
-			if _, err := tx.ExecContext(ctx, `UPDATE builds SET source = 'upload', upload_id = ?, upload_sha256 = ?, upload_bytes = ? WHERE id = ?`, u.ID, u.SHA256, u.Bytes, out.BuildID); err != nil {
-				return err
-			}
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE builds SET job_id = ? WHERE id = ?`, out.JobID, out.BuildID)
+	err := s.st.WriteTx(ctx, func(tx *sql.Tx) (err error) {
+		out, err = s.enqueueBuildTx(ctx, tx, n)
 		return err
 	})
+	if err != nil {
+		return BuildEnqueued{}, err
+	}
+	return out, nil
+}
+
+// enqueueBuildTx is EnqueueBuild inside the caller's write transaction. The caller has checked n.
+func (s *Store) enqueueBuildTx(ctx context.Context, tx *sql.Tx, n NewBuild) (BuildEnqueued, error) {
+	lock, now := LockKey(n.ServiceID), s.now()
+	var out BuildEnqueued
+	if err := refusePending(ctx, tx, KindBuild, lock); err != nil {
+		return out, err
+	}
+	if n.preview != nil {
+		if err := CheckPreviewStep(ctx, tx, KindBuild, n.ServiceID, *n.preview); err != nil {
+			return out, err
+		}
+	}
+	if n.InTx != nil {
+		if err := n.InTx(ctx, tx); err != nil {
+			return out, err
+		}
+	}
+	if n.SkipSeenCommit && n.Commit != "" {
+		var id int64
+		var num int
+		err := tx.QueryRowContext(ctx, `SELECT id, number FROM builds WHERE service_id = ? AND commit_sha = ? AND status IN ('queued', 'running', 'succeeded')
+			ORDER BY id DESC LIMIT 1`, n.ServiceID, n.Commit).Scan(&id, &num)
+		switch {
+		case err == nil:
+			out.BuildID, out.Number, out.Duplicate = id, num, true
+			return out, nil
+		case !errors.Is(err, sql.ErrNoRows):
+			return out, err
+		}
+	}
+	if err := pruneFinished(ctx, tx, now); err != nil {
+		return out, err
+	}
+	// Supersede: queued builds end superseded; a running one is asked to stop.
+	rows, err := tx.QueryContext(ctx, `SELECT id, state FROM jobs WHERE lock_key = ? AND kind = 'build' AND state IN ('queued', 'running') ORDER BY id`, lock)
+	if err != nil {
+		return out, err
+	}
+	type jr struct {
+		id    int64
+		state string
+	}
+	var list []jr
+	for rows.Next() {
+		var j jr
+		if err := rows.Scan(&j.id, &j.state); err != nil {
+			rows.Close()
+			return out, err
+		}
+		list = append(list, j)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return out, err
+	}
+	rows.Close()
+	for _, j := range list {
+		st, err := s.cancelTx(ctx, tx, j.id, ReasonSuperseded)
+		if err != nil {
+			return out, err
+		}
+		if st == StateRunning {
+			out.CancelRunning = append(out.CancelRunning, j.id)
+		} else {
+			out.Superseded = append(out.Superseded, j.id)
+		}
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(number), 0) + 1 FROM builds WHERE service_id = ?`, n.ServiceID).Scan(&out.Number); err != nil {
+		return out, err
+	}
+	ts := FormatTime(now)
+	var commit, repo, inst, provider, host any
+	if n.Commit != "" {
+		commit = n.Commit
+	}
+	switch {
+	case n.StatusProvider != "":
+		repo, provider, host = n.StatusRepo, n.StatusProvider, n.StatusHost
+	case n.StatusRepo != "":
+		repo, inst = n.StatusRepo, n.StatusInstallation
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO builds(service_id, number, status, trigger, ref, commit_sha, status_repo, status_installation, status_provider, status_host, actor_kind, actor_id, created_at)
+		VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, n.ServiceID, out.Number, n.Trigger, n.Ref, commit, repo, inst, provider, host, n.Actor.Kind, n.Actor.ID, ts)
+	if err != nil {
+		return out, err
+	}
+	if out.BuildID, err = res.LastInsertId(); err != nil {
+		return out, err
+	}
+	payload, _ := json.Marshal(struct {
+		Build int64 `json:"build"`
+		*PreviewStep
+		Next *BuildNext `json:"next,omitempty"`
+	}{out.BuildID, n.preview, n.Next})
+	out.JobID, err = insertJob(ctx, tx, NewJob{Kind: KindBuild, LockKey: lock, Actor: n.Actor, Payload: payload, TimeoutS: n.TimeoutS, low: n.preview != nil}, now)
+	if err != nil {
+		return out, err
+	}
+	if u := n.Upload; u != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE builds SET source = 'upload', upload_id = ?, upload_sha256 = ?, upload_bytes = ? WHERE id = ?`, u.ID, u.SHA256, u.Bytes, out.BuildID); err != nil {
+			return out, err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE builds SET job_id = ? WHERE id = ?`, out.JobID, out.BuildID)
 	return out, err
 }
 

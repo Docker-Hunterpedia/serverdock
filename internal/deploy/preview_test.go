@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"strings"
@@ -61,7 +62,7 @@ func TestSystemRunsOnlyPreviewWork(t *testing.T) {
 	}
 
 	mustExec(t, g.st, `UPDATE previews SET state = 'removing'`)
-	del, err := g.sched.EnqueuePreviewDelete(context.Background(), previewStep1, jobs.NewDelete{ServiceID: g.svc, Target: "p/web"})
+	del, err := previewDelete(g.st, g.sched, previewStep1, jobs.NewDelete{ServiceID: g.svc, Target: "p/web"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestPreviewBuildQueuesAPreviewDeploy(t *testing.T) {
 	if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&service); err != nil {
 		t.Fatal(err)
 	}
-	b, err := sched.EnqueuePreviewBuild(context.Background(), previewStep1, jobs.NewBuild{ServiceID: service, Ref: "topic", Trigger: jobs.TriggerWebhook, TimeoutS: 1800})
+	b, err := previewBuildJob(g.st, sched, previewStep1, jobs.NewBuild{ServiceID: service, Ref: "topic", Trigger: jobs.TriggerWebhook, TimeoutS: 1800})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,4 +205,28 @@ func TestInterruptedPreviewJobsEndFailedAtBoot(t *testing.T) {
 	if failed != 3 || outcomes != 3 {
 		t.Fatalf("failed %d, outcomes %d", failed, outcomes)
 	}
+}
+
+func previewDelete(st *store.Store, s *jobs.Scheduler, step jobs.PreviewStep, n jobs.NewDelete) (out jobs.Deleted, err error) {
+	var after func()
+	err = st.WriteTx(context.Background(), func(tx *sql.Tx) (err error) {
+		out, after, err = s.EnqueuePreviewDeleteTx(context.Background(), tx, step, n)
+		return err
+	})
+	if err == nil {
+		after()
+	}
+	return out, err
+}
+
+func previewBuildJob(st *store.Store, s *jobs.Scheduler, step jobs.PreviewStep, n jobs.NewBuild) (out jobs.BuildEnqueued, err error) {
+	var after func()
+	err = st.WriteTx(context.Background(), func(tx *sql.Tx) (err error) {
+		out, after, err = s.EnqueuePreviewBuildTx(context.Background(), tx, step, n)
+		return err
+	})
+	if err == nil {
+		after()
+	}
+	return out, err
 }
