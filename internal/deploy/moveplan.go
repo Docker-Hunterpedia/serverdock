@@ -31,6 +31,7 @@ const (
 	tickSiblings = "siblings"
 	tickTwice    = "runs_twice"        // a copy only
 	tickLive     = "files_may_not_fit" // a copy of volumes only
+	tickSource   = "source_changed"
 )
 
 // engineShown is how a warning names an engine that an image says it carries.
@@ -348,6 +349,13 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 			default:
 				s.commit = s.snap.Commit
 				out.Image = fmt.Sprintf("%s gets a new build of commit %.7s. It can differ from the one that runs now, for example when a base image has changed since.", out.To, s.commit)
+				changed, err := sourceChanged(ctx, q, app.id, s.snap.ImageRef, out.To)
+				if err != nil {
+					return out, s, err
+				}
+				if changed != "" {
+					out.Ticks = append(out.Ticks, MoveTick{tickSource, changed})
+				}
 			}
 		case digest.String == "":
 			block("the running version has no registry digest and no commit to build: deploy it once from a registry, then move it")
@@ -566,6 +574,40 @@ func (d *svcDeps) moveTarget(ctx context.Context, q moveQuerier, in MoveIn, out 
 		out.Blocks = append(out.Blocks, name+" has an app named "+s.name+" already")
 	}
 	return nil
+}
+
+// sourceChanged says how the source the app has now differs from the one its live image was
+// built from, or "". The new build uses the present one, so it can be another program, and it
+// gets the app's volumes.
+func sourceChanged(ctx context.Context, q jobs.RowQuerier, app int64, image, to string) (string, error) {
+	var repo, file, dir sql.NullString
+	var nowRepo, nowFile, nowDir string
+	if err := q.QueryRowContext(ctx, `SELECT repo_url, dockerfile, context_dir FROM git_sources WHERE service_id = ?`, app).Scan(&nowRepo, &nowFile, &nowDir); err != nil {
+		return "", err
+	}
+	err := q.QueryRowContext(ctx, `SELECT source_repo, source_dockerfile, source_dir FROM builds WHERE image_tag = ? AND status = 'succeeded' ORDER BY id DESC LIMIT 1`, image).
+		Scan(&repo, &file, &dir)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if !repo.Valid {
+		return fmt.Sprintf("There is no record of what the running version was built from. %s builds it from %s, %s in folder %s.",
+			to, agent.CleanText(nowRepo, 200), agent.CleanText(nowFile, 100), agent.CleanText(nowDir, 100)), nil
+	}
+	var differs []string
+	for _, c := range []struct {
+		what, was, now string
+		same           bool
+	}{{"repository", repo.String, nowRepo, sameRepoURL(repo.String, nowRepo)}, {"Dockerfile", file.String, nowFile, file.String == nowFile}, {"folder", dir.String, nowDir, dir.String == nowDir}} {
+		if !c.same {
+			differs = append(differs, fmt.Sprintf("the %s is now %s, it was %s", c.what, agent.CleanText(c.now, 200), agent.CleanText(c.was, 200)))
+		}
+	}
+	if len(differs) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("The source changed since the running version was built: %s. %s builds from the new one, which can be another program, and it gets the app's data.",
+		strings.Join(differs, "; "), to), nil
 }
 
 // judgeKeepName says whether the old project's name can go along, and blocks a move that asks

@@ -212,6 +212,8 @@ new app's rows → build or pull → check → [hold jobs, stop old] → transfe
 - **While a row is `switched` or `returning`, `from_deploy_id` counts as live** in `versions.go` (`WhyNot`), `prune.go:23`, `env.go:553` and `files.go:556`, as `Live` in `keepSet`, and in the `keep` list of 0045's `built_images_remove`. Otherwise its image, its row or its variables could be cleaned up, and the way back with them.
 - **Lists, CLI and API show the old app with the state `moved`,** not "not deployed", and offer no Rollback (`services.go:1103,1117`, `deployreads.go:219`).
 
+**A built app is built again from the source it has now.** Where its repository, Dockerfile or folder differ from what the running version was built from, or there is no record of that, the plan names them and asks for a tick: it can be another program, and it gets the app's data.
+
 ### A copy
 
 `moves.copy` makes the same new app and leaves the original as it is: nothing of it is stopped, refused or changed. Only the new app waits until the copy has ended.

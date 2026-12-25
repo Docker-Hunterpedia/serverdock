@@ -40,7 +40,8 @@ func newBuiltRig(t *testing.T, set ...func(map[string]agent.Handler)) *builtRig 
 		VALUES ('web2', 'enrolled', '02', '02', 'x', 'x', 'bbbbbbbbbbbbbbbb', 'x', 'x')`)
 	mustExec(t, b.st, `DELETE FROM jobs`)
 	mustExec(t, b.st, `DELETE FROM builds`)
-	mustExec(t, b.st, `INSERT INTO builds(service_id, number, status, trigger, ref, commit_sha, actor_kind, actor_id, created_at) VALUES (?, 1, 'succeeded', 'user', 'main', ?, 'user', '1', 'x')`, m.old, builtCommit)
+	mustExec(t, b.st, `INSERT INTO builds(service_id, number, status, trigger, ref, commit_sha, actor_kind, actor_id, created_at, image_tag, source_repo, source_dockerfile, source_dir)
+		SELECT service_id, 1, 'succeeded', 'user', 'main', ?, 'user', '1', 'x', ?, repo_url, dockerfile, context_dir FROM git_sources WHERE service_id = ?`, builtCommit, build.ImageTag(m.old, 1), m.old)
 	mustExec(t, b.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'data', '/data', 'x')`, m.old)
 	snap := baseSnap()
 	withData("")(&snap)
@@ -330,5 +331,25 @@ func TestMoveBuildOutlivesASignOut(t *testing.T) {
 				t.Fatal(data, sessions, check.calls, of.EnqueuedAt)
 			}
 		})
+	}
+}
+
+// The new build uses the source the app has now: where that is not the one the running
+// version was built from, the plan names the difference and asks for a tick.
+func TestMoveNamesAChangedSource(t *testing.T) {
+	m := newBuiltRig(t)
+	if p := m.plan(t); len(p.Ticks) != 0 {
+		t.Fatalf("%+v", p.Ticks)
+	}
+	mustExec(t, m.st, `UPDATE git_sources SET dockerfile = 'Dockerfile.dev', repo_url = 'https://github.com/other/thing.git'`)
+	p := m.plan(t)
+	if len(p.Ticks) != 1 || p.Ticks[0].Key != tickSource || !strings.Contains(p.Ticks[0].Text, "other/thing") || !strings.Contains(p.Ticks[0].Text, "Dockerfile.dev") || strings.Contains(p.Ticks[0].Text, "folder") {
+		t.Fatalf("%+v", p.Ticks)
+	}
+	if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"}); err == nil || !strings.Contains(err.Error(), tickSource) {
+		t.Fatal("moved without the tick", err)
+	}
+	if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2","accept":["source_changed"]}`), actions.Options{Confirm: "p/web"}); err != nil {
+		t.Fatal(err)
 	}
 }
