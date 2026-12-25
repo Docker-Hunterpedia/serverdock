@@ -30,11 +30,25 @@ type StatusOut struct {
 	Name      string `json:"name,omitempty" doc:"left out when the template left the catalog: no more updates come"`
 	Installed string `json:"installed" doc:"the version of the template that was applied last"`
 	Available string `json:"available,omitempty" doc:"the version in this ServerDock"`
-	Account   string `json:"account" doc:"unclaimed, claimed, or empty for a generated password"`
+	Account   string `json:"account" doc:"unclaimed, closing (claimed, and the deploy that closes sign-up is not live yet), claimed, or empty for a generated password"`
 	Note      string `json:"note,omitempty" doc:"about the first account"`
 	Web       string `json:"web,omitempty" doc:"<project>/<service> of the service a domain serves"`
+	// States are what the project has now, so that a page can say what runs and what is missing.
+	States       []ServiceState `json:"states"`
+	ClosesSignup bool           `json:"closes_signup,omitempty" doc:"the claim also closes sign-up, for everyone"`
+	// Missing is what an install that did not finish left out.
+	Missing []string `json:"missing"`
 	// Databases are what can be backed up before an update.
 	Databases []string `json:"databases"`
+}
+
+// ServiceState is how far one service of a project is.
+type ServiceState struct {
+	Service string `json:"service" doc:"<project>/<service>"`
+	Deploy  string `json:"deploy" doc:"the newest deploy: none, queued, running, failed or live"`
+	Live    bool   `json:"live" doc:"a version of the service is live"`
+	Domain  string `json:"domain,omitempty"`
+	Login   string `json:"login,omitempty" doc:"the name of a site login in front of the service"`
 }
 
 // UpdateIn is the input of templates.update_check and templates.update.
@@ -97,7 +111,7 @@ func (d Deps) registerUpdate(r *actions.Registry) {
 
 // status is the project's row beside the catalog; the template is nil when it left the catalog.
 func (d Deps) status(ctx context.Context, project string) (StatusOut, *Template, error) {
-	out := StatusOut{Project: project, Databases: []string{}}
+	out := StatusOut{Project: project, Databases: []string{}, States: []ServiceState{}, Missing: []string{}}
 	if d.DB == nil {
 		return out, nil, actions.Unavailable("templates cannot be read right now")
 	}
@@ -126,6 +140,9 @@ func (d Deps) status(ctx context.Context, project string) (StatusOut, *Template,
 	if err := rows.Err(); err != nil {
 		return out, nil, err
 	}
+	if out.States, err = d.services(ctx, project); err != nil {
+		return out, nil, err
+	}
 	all, err := Catalog(d.Files)
 	if err != nil {
 		return out, nil, err
@@ -139,6 +156,8 @@ func (d Deps) status(ctx context.Context, project string) (StatusOut, *Template,
 	}
 	out.Name, out.Available, out.Note = all[i].Name, all[i].Version, all[i].FirstAccount.Note
 	out.Web = project + "/" + all[i].Web.Service
+	out.ClosesSignup = len(all[i].FirstAccount.Then) > 0
+	out.Missing = missing(all[i], project, out)
 	return out, all[i], nil
 }
 
@@ -149,6 +168,57 @@ type updatePlan struct {
 }
 
 // plan is the check of an update: the file, the values it is given and what it would do.
+// missing compares the project with what the template installs. A service the person
+// removed on purpose reads the same, so the words only say what is not there.
+func missing(t *Template, project string, out StatusOut) []string {
+	gaps := []string{}
+	have := func(name string) bool {
+		return slices.ContainsFunc(out.States, func(s ServiceState) bool { return s.Service == project+"/"+name })
+	}
+	for _, img := range t.Images {
+		if !have(img.Service) {
+			gaps = append(gaps, project+"/"+img.Service+" is not there.")
+		}
+	}
+	for _, db := range t.Databases {
+		if have(db.Service) && !slices.Contains(out.Databases, project+"/"+db.Service) {
+			gaps = append(gaps, project+"/"+db.Service+" is not recorded as a database, so it has no database backups.")
+		}
+	}
+	return gaps
+}
+
+func (d Deps) services(ctx context.Context, project string) ([]ServiceState, error) {
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT s.name, s.active_deploy_id IS NOT NULL,
+		ifnull((SELECT status FROM deploys x WHERE x.service_id = s.id ORDER BY x.number DESC LIMIT 1), ''),
+		ifnull((SELECT name FROM domains x WHERE x.service_id = s.id ORDER BY x.id LIMIT 1), ''),
+		ifnull((SELECT username FROM site_logins x WHERE x.service_id = s.id ORDER BY x.username LIMIT 1), '')
+		FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? ORDER BY s.name`, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ServiceState{}
+	for rows.Next() {
+		var one ServiceState
+		var name, last string
+		if err := rows.Scan(&name, &one.Live, &last, &one.Domain, &one.Login); err != nil {
+			return nil, err
+		}
+		one.Service = project + "/" + name
+		switch {
+		case last == "queued" || last == "running" || last == "failed":
+			one.Deploy = last
+		case one.Live:
+			one.Deploy = "live"
+		default:
+			one.Deploy = "none"
+		}
+		out = append(out, one)
+	}
+	return out, rows.Err()
+}
+
 func (d Deps) plan(ctx context.Context, c actions.Call, in UpdateIn) (updatePlan, error) {
 	var p updatePlan
 	if d.DB == nil || d.Box == nil {

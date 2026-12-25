@@ -19,6 +19,10 @@ export const ACCOUNT_WORDS: Record<string, string> = {
 	default: 'The app starts with a known password.'
 };
 
+/** How far a service is, in words. */
+export const deployWords = (x: TemplateStatus['states'][number]) =>
+	({ none: 'not deployed yet', queued: 'deploy queued', running: 'deploying', live: 'running', failed: x.live ? 'the last deploy failed; the version before keeps running' : 'the last deploy failed' })[x.deploy] ?? x.deploy;
+
 /** The lines of a note, which a template writes one step per line. */
 export const lines = (note: string) => note.split('\n').map((l) => l.trim()).filter(Boolean);
 

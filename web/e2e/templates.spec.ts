@@ -8,7 +8,7 @@ const noHorizontalScroll = async (page: Page) => {
 	expect(over).toBeLessThanOrEqual(0);
 };
 
-test('the catalog, an install with a site login up to "claimed", and an update; axe', async ({ page, server, admin }) => {
+test('the catalog, an install and an update; axe', async ({ page, server, admin }) => {
 	test.slow(); // six axe passes in one story
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/templates`);
@@ -18,10 +18,9 @@ test('the catalog, an install with a site login up to "claimed", and an update; 
 	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${test.info().project.name}-catalog.png`, fullPage: true });
 	await noHorizontalScroll(page);
 
-	page.on('console', (m) => console.log('CONSOLE', m.text()));
-	page.on('pageerror', (e) => console.log('PAGEERROR', e.message));
-	await page.getByRole('link', { name: 'WordPress' }).click();
-	await expect(page.getByRole('heading', { level: 1, name: 'Install WordPress' })).toBeVisible();
+	await page.getByRole('link', { name: 'listmonk' }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Install listmonk' })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'What is installed' })).toContainText('ADMIN_PASSWORD');
 	await page.getByLabel("New project's name").fill('Blog!');
 	await expectNoAxeViolations(page, 'templates, install form');
 	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${test.info().project.name}-install-form.png`, fullPage: true });
@@ -32,22 +31,16 @@ test('the catalog, an install with a site login up to "claimed", and an update; 
 	await expect(page.getByRole('alert')).toContainText('1 problem. Nothing was installed.');
 	await expectNoAxeViolations(page, 'templates, install refused');
 
-	// Without a domain there is no address and so no site login. (A domain needs Docker: the next test.)
 	await page.getByLabel("New project's name").fill('blog');
 	await page.getByRole('checkbox', { name: 'Deploy now' }).uncheck();
 	await page.getByRole('button', { name: 'Install', exact: true }).click();
 
 	await expect(page).toHaveURL(`${server.baseURL}/templates/installed/blog`);
 	await expect(page.getByRole('heading', { level: 1, name: 'blog' })).toBeVisible();
-	await expect(page.getByText('Not claimed yet.')).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Check for changes' })).toHaveAttribute('aria-disabled', 'true');
-	await expectNoAxeViolations(page, 'templates, unclaimed');
-	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${test.info().project.name}-unclaimed.png`, fullPage: true });
+	await expect(page.getByRole('region', { name: 'What runs' })).toContainText('blog/listmonk: not deployed yet. No domain yet');
+	await expectNoAxeViolations(page, 'templates, installed');
+	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${test.info().project.name}-installed.png`, fullPage: true });
 	await noHorizontalScroll(page);
-
-	await page.getByRole('button', { name: 'The account is claimed' }).click();
-	await expect(page.getByRole('heading', { name: 'The first account' })).toBeFocused();
-	await expect(page.getByRole('status').filter({ hasText: 'The account is claimed.' })).toBeVisible();
 
 	await page.getByRole('button', { name: 'Check for changes' }).click();
 	await expect(page.getByRole('heading', { name: 'What the update changes' })).toBeFocused();
@@ -70,19 +63,67 @@ test('an address before the first account is claimed asks for a site login, with
 	let sent: Record<string, unknown> | undefined;
 	await page.route('**/api/v1/actions/templates.install', (route) => {
 		sent = route.request().postDataJSON() as Record<string, unknown>;
-		return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'the services of vault are saved, but the domain failed: it is in use' } }) });
+		return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'install_unfinished', message: 'the services of vault are saved, but the install did not finish: the domain is in use' } }) });
 	});
 	await page.goto(`${server.baseURL}/templates/vaultwarden`);
 	await expect(page.getByRole('heading', { level: 1, name: 'Install Vaultwarden' })).toBeVisible();
 	// The order of the three steps, and why, is read before anything is installed.
 	await expect(page.getByRole('region', { name: 'The first account' })).toContainText('remove the site login');
 	await page.getByLabel('Domain', { exact: true }).fill('vault.example.com');
+	await page.getByRole('button', { name: 'Copy the password' }).click({ force: true });
+	await expect(page.getByRole('status').filter({ hasText: 'No password yet' })).toBeVisible();
 	await page.getByRole('button', { name: 'Generate a password' }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Password generated' })).toBeVisible();
 	await expectNoAxeViolations(page, 'templates, site login');
 	await noHorizontalScroll(page);
 	await page.getByRole('button', { name: 'Install', exact: true }).click();
-	await expect(page.getByRole('alert')).toContainText('the domain failed');
+	await expect(page.getByRole('alert')).toContainText('did not finish');
+	await expect(page.getByRole('link', { name: 'Open vaultwarden' })).toBeVisible();
 	expect(sent).toMatchObject({ template: 'vaultwarden', project: 'vaultwarden', domain: 'vault.example.com', login_user: 'owner', deploy: true });
 	expect(String(sent!.login_password)).toMatch(/^[A-Za-z0-9_-]{32}$/);
+});
+
+// Accessibility MUST 2 and 3: an app that has no address offers no claim; one that runs shows
+// the steps, and the claim asks before it acts.
+test('the first account: no claim without an address, numbered steps and a confirmation with one', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/templates/wordpress`);
+	await page.getByLabel("New project's name").fill('press');
+	await page.getByRole('checkbox', { name: 'Deploy now' }).uncheck();
+	await page.getByRole('button', { name: 'Install', exact: true }).click();
+	const account = page.getByRole('region', { name: 'The first account' });
+	await expect(account).toContainText('Not claimed yet.');
+	await expect(account.getByRole('link', { name: 'add a domain' })).toBeVisible();
+	await expect(account.getByRole('button')).toHaveCount(0);
+	await expectNoAxeViolations(page, 'templates, unclaimed without an address');
+	await noHorizontalScroll(page);
+
+	// A running app with an address cannot be made without Docker: the state is the server's answer.
+	await page.route('**/api/v1/actions/templates.status', async (route) => {
+		const res = await route.fetch();
+		const body = (await res.json()) as { data: { states: Record<string, unknown>[]; web: string } };
+		body.data.states = body.data.states.map((x) => (x.service === body.data.web ? { ...x, deploy: 'live', live: true, domain: 'press.example.com', login: 'owner' } : x));
+		await route.fulfill({ response: res, json: body });
+	});
+	let claims = 0;
+	await page.route('**/api/v1/actions/templates.claimed', (route) => {
+		claims++;
+		return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'not now' } }) });
+	});
+	await page.getByRole('button', { name: 'Check again' }).click();
+	await expect(account.getByRole('listitem').filter({ hasText: 'Sign in to the site login as owner' })).toBeVisible();
+	await expect(account.getByRole('link', { name: 'https://press.example.com' })).toBeVisible();
+	await noHorizontalScroll(page);
+	const button = account.getByRole('button', { name: 'The account is claimed' });
+	await button.click();
+	const dialog = page.getByRole('dialog', { name: 'Claim press?' });
+	await expect(dialog).toContainText('Have you made your account at https://press.example.com?');
+	await expectNoAxeViolations(page, 'templates, confirm the claim');
+	await page.keyboard.press('Escape');
+	await expect(button).toBeFocused();
+	expect(claims).toBe(0);
+	await button.click();
+	await dialog.getByRole('button', { name: 'Claim press' }).click();
+	await expect(page.getByRole('alert')).toContainText('not now');
+	expect(claims).toBe(1);
 });

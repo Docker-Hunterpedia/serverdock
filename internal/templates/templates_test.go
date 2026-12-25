@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -648,6 +649,9 @@ func TestAClaimHoldsUntilItIsLive(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	g.refused("services.remove_login", open, "last site login stays")
+	if got := g.must("templates.status", m{"project": "vw"}).(StatusOut).States; len(got) != 1 || got[0] != (ServiceState{Service: web, Deploy: "failed", Live: true, Domain: "vault.example.com", Login: "owner"}) {
+		t.Errorf("%+v", got)
+	}
 	if out := g.must("templates.claimed", m{"project": "vw"}).(ClaimedOut); out.Account != accountClosing || len(out.Changed) != 1 {
 		t.Fatalf("%+v", out)
 	}
@@ -906,4 +910,24 @@ func TestRegisterJudgesWhatIsThere(t *testing.T) {
 		g.must("services.files_set", m{"service": db, "base_version": 0, "files": []m{{"path": "/etc/postgresql/open.conf", "content": "x"}}})
 		g.refused("databases.register", m{"service": db}, "config files")
 	})
+}
+
+// Accessibility MUST 1: what an unfinished install left out is said.
+func TestTheStatusSaysWhatIsMissing(t *testing.T) {
+	g := newRig(t)
+	g.reg.SetGuard(func(_ context.Context, name string, _ any) error {
+		if name == "databases.register" {
+			return actions.Conflict("no")
+		}
+		return nil
+	})
+	_, err := g.call("templates.install", m{"template": "wordpress", "project": "blog"})
+	var ue *actions.UserError
+	if !errors.As(err, &ue) || ue.Code != "install_unfinished" {
+		t.Fatalf("%v", err)
+	}
+	got := g.must("templates.status", m{"project": "blog"}).(StatusOut)
+	if len(got.Missing) != 1 || !strings.Contains(got.Missing[0], "blog/db is not recorded") || got.ClosesSignup || len(got.States) != 2 || got.States[0].Deploy != "none" {
+		t.Errorf("%+v", got)
+	}
 }

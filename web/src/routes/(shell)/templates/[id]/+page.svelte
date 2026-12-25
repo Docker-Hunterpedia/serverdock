@@ -20,6 +20,8 @@
 	let alerts: Alerts | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
 	let status = $state('');
+	// The project an install left unfinished.
+	let unfinished = $state('');
 	let busy = $state(false);
 
 	let project = $state('');
@@ -48,6 +50,9 @@
 		status = 'Password generated. Copy it now: it is not shown again after you leave.';
 	}
 	async function copy() {
+		status = '';
+		await tick(); // the same words again are announced again
+		if (!password) return void (status = 'No password yet: generate or type one first.');
 		status = (await copyText(password)) ? 'Password copied.' : 'The password could not be copied: use Show and copy it by hand.';
 	}
 
@@ -71,6 +76,7 @@
 		busy = true;
 		alert = null;
 		links = [];
+		unfinished = '';
 		status = 'Installing…';
 		try {
 			const input: InstallInput = { template: template.id, project: project.trim(), deploy: deployNow };
@@ -90,6 +96,7 @@
 				return;
 			}
 			alert = err instanceof ApiError ? err.message : 'The template could not be installed.';
+			if (err instanceof ApiError && err.code === 'install_unfinished') unfinished = project.trim();
 			await tick();
 			alerts?.focus();
 		} finally {
@@ -111,6 +118,7 @@
 </div>
 
 <Alerts error={alert} {links} {status} bind:this={alerts} />
+{#if unfinished}<p><a href="/templates/installed/{unfinished}">Open {unfinished}</a> to see what is missing.</p>{/if}
 
 {#if template}
 	<div class="stack narrow">
@@ -119,6 +127,16 @@
 			<ul class="rows" role="list">
 				{#each template.images as i (i.service)}<li><div><strong>{i.service}</strong>: <code>{i.image}</code></div></li>{/each}
 			</ul>
+			<dl>
+				<dt>Services</dt>
+				<dd>{template.images.map((i) => i.service).join(', ')}</dd>
+				{#if template.databases?.length}<dt>Database</dt><dd>{template.databases.map((d) => `${d.service} (${d.engine}), with database backups`).join(', ')}</dd>{/if}
+				<dt>Volumes</dt>
+				<dd>{template.volumes.join(', ') || 'none'}</dd>
+				{#if template.generated.length}<dt>Variables ServerDock makes</dt><dd>{#each template.generated as g (g)}<code>{g}</code>{' '}{/each}</dd>{/if}
+				<dt>HTTPS</dt>
+				<dd>{template.needs.https ? 'Needed: it needs a domain.' : 'Not needed to install.'}</dd>
+			</dl>
 			<p>Written from the project's own pages:</p>
 			<ul class="docs">
 				{#each template.docs as d (d)}<li><a href={d} rel="noreferrer">{d}</a></li>{/each}
@@ -145,9 +163,10 @@
 					</fieldset>
 				{/if}
 				<label class="chk"><input type="checkbox" bind:checked={deployNow} /> Deploy now</label>
+				{#if needsLogin}<p class="hint" id="t-copy-first">Copy the password before you press Install; it is not shown again.</p>{/if}
 				<p class="hint">Your next step is a fresh authenticator code, because a template sets storage and variables.</p>
 				<div class="actions">
-					<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Install</button>
+					<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined} aria-describedby={needsLogin ? 't-copy-first' : undefined}>Install</button>
 				</div>
 			</form>
 		</Card>
@@ -184,6 +203,14 @@
 		display: inline-block;
 		min-height: 1.5rem;
 	}
+	dt {
+		font-weight: 600;
+	}
+	dd {
+		margin: 0 0 0.5rem;
+	}
+	p,
+	dd,
 	code,
 	a {
 		overflow-wrap: anywhere;

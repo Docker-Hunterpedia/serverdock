@@ -272,7 +272,7 @@ func (d Deps) install(ctx context.Context, c actions.Call, in InstallIn) (Instal
 	}
 	web := in.Project + "/" + t.Web.Service
 	unfinished := func(err error) error {
-		return actions.Conflict("the services of %s are saved, but the install did not finish: %s. Open the project to see what is missing. Pressing Install again will not finish it: delete the project and install again", in.Project, userText(err))
+		return actions.ConflictCode("install_unfinished", "the services of %s are saved, but the install did not finish: %s. Open the project to see what is missing. Pressing Install again will not finish it: delete the project and install again", in.Project, userText(err))
 	}
 	ready := func(ctx context.Context) error {
 		for _, db := range t.Databases {

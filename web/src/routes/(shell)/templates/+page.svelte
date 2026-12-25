@@ -57,7 +57,7 @@
 		<ul class="rows" role="list">
 			{#each templates as t (t.id)}
 				<li><div>
-					<strong><a href="/templates/{t.id}">{t.name}</a></strong>: {t.summary}.
+					<strong><a href="/templates/{t.id}">{t.name}</a></strong>: {t.summary}.{#if t.needs.https}{' '}Needs a domain.{/if}
 					<span class="hint">{t.licence}. {ACCOUNT_WORDS[t.first_account.kind]}</span>
 				</div></li>
 			{/each}

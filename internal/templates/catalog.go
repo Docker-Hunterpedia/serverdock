@@ -38,7 +38,11 @@ type Template struct {
 	Check        Check        `toml:"check" json:"-"`
 	Test         Test         `toml:"test" json:"-"`
 	Images       []Image      `json:"images"`
-	file         string
+	// Volumes are the named volumes it keeps data in, and Generated the variables whose
+	// values ServerDock makes: names only.
+	Volumes   []string `json:"volumes"`
+	Generated []string `json:"generated"`
+	file      string
 }
 
 // Web is the service and port the domain serves.
@@ -208,7 +212,7 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 	if err != nil {
 		return nil, err
 	}
-	t := &Template{ID: id, file: string(file)}
+	t := &Template{ID: id, file: string(file), Volumes: []string{}, Generated: []string{}}
 	md, err := toml.Decode(string(meta), t)
 	if err != nil {
 		return nil, fmt.Errorf("template.toml: %w", err)
@@ -238,6 +242,11 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 		}
 		if n != 1 || v.Generate < 0 || v.Generate > 64 || v.From != "" && (v.From != "domain" || !t.Needs.HTTPS) {
 			return nil, fmt.Errorf("template.toml: variable %s: give generate (1 to 64), from = \"domain\" (with needs.https) or default", v.Name)
+		}
+	}
+	for _, v := range t.Variables {
+		if v.Generate > 0 {
+			t.Generated = append(t.Generated, v.Name)
 		}
 	}
 	vars, err := t.values("app.example.com", func(n int) (string, error) { return strings.Repeat("a", 2*n), nil })
@@ -273,6 +282,11 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 			return nil, fmt.Errorf("compose.yaml: %s publishes a port to everyone: write it as 127.0.0.1:port:port", s.Name)
 		}
 		services[s.Name] = s
+		for _, v := range s.Volumes {
+			if v.Name != "" && !slices.Contains(t.Volumes, v.Name) {
+				t.Volumes = append(t.Volumes, v.Name)
+			}
+		}
 		digest := lock[s.Image]
 		if digest == "" {
 			return nil, fmt.Errorf("images.lock has no digest for %s", s.Image)
