@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -964,5 +965,27 @@ func TestTheGateHoldsUntilTheCloseIsConfirmed(t *testing.T) {
 		if _, err := a.reg.Invoke(context.Background(), adminTok, "services.set_deploy_commands", raw, actions.Options{}); err != nil {
 			t.Fatal(action, "after the close was confirmed:", err)
 		}
+	}
+}
+
+// databases.create gives its service no container port: the database opens on its
+// engine's own, and a port that was set wins.
+func TestDatabaseAccessWithoutAContainerPort(t *testing.T) {
+	a := newAccessRig(t)
+	mustExec(t, a.st, `UPDATE services SET container_port = NULL WHERE id = ?`, a.db)
+	var snap string
+	if err := a.st.R.QueryRow(`SELECT json_set(json_remove(snapshot_json, '$.container_port'), '$.health.kind', 'running') FROM deploys WHERE id = ?`, a.deploy).Scan(&snap); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, a.st, `UPDATE deploys SET status = 'superseded' WHERE id = ?`, a.deploy)
+	a.deploy = addDeployWithSnap(t, a.st, a.db, 90, "succeeded", dbIP, snap)
+	mustExec(t, a.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, a.deploy, a.db)
+	a.start("2026-12-24T11:00:00Z")
+	a.open()
+	if n := a.num(`SELECT container_port FROM port_forwards`); n != 5432 {
+		t.Fatalf("forwarded to port %d, want the engine's 5432", n)
+	}
+	if want := []string{net.JoinHostPort(dbIP, "5432")}; !slices.Equal(a.chk.calls, want) {
+		t.Errorf("checked %q, want %q", a.chk.calls, want)
 	}
 }

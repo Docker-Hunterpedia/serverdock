@@ -826,6 +826,12 @@ jobs:
             go test -race -tags integration -count=1 -timeout 5m -v -run '^TestIntegrationAppNetworkIPv6Isolation$' ./internal/agentops 2>&1 | grep -v '^{' | tee ipv6-27.log
           .github/scripts/pass-check.sh ipv6-27.log TestIntegrationAppNetworkIPv6Isolation
           docker rm -f -v sd-dind27 >/dev/null
+      # TestKillNinePublicPorts runs a real Postgres: pinned, as in integration-db.
+      - name: pull the pinned Postgres image
+        run: |
+          set -euo pipefail
+          docker pull -q postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+          docker tag postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94 postgres:17.6-alpine
       - name: go test -race -tags integration, the kill -9 suite (plan 0004 step 10)
         if: ${{ !cancelled() }}
         # The real binary (built with the test hooks by internal/testbin) is killed with
@@ -1004,8 +1010,8 @@ jobs:
           SD_TEST_DATABASES: "1"
         run: |
           set -euo pipefail
-          go test -race -tags integration -count=1 -timeout 20m -v -run '^TestIntegration(DocumentAndColumnDatabases|Pooler)$' ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee e2e.log
-          .github/scripts/pass-check.sh e2e.log TestIntegrationDocumentAndColumnDatabases TestIntegrationPooler
+          go test -race -tags integration -count=1 -timeout 20m -v -run '^TestIntegration(DocumentAndColumnDatabases|Pooler|DatabaseAccessFromOutside)$' ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee e2e.log
+          .github/scripts/pass-check.sh e2e.log TestIntegrationDocumentAndColumnDatabases TestIntegrationPooler TestIntegrationDatabaseAccessFromOutside
 
   # Major-version upgrades of databases, end to end: the built binary, both versions' real images, kill -9 at
   # every step (plan 0042, D). Its own job: it takes about half an hour, and runs as root, as some failures are
@@ -1213,6 +1219,12 @@ jobs:
           docker version
           go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationAppNetworkIPv6(Isolation|RealDecision)$' ./internal/agentops 2>&1 | grep -v '^{' | tee ipv6.log
           .github/scripts/pass-check.sh ipv6.log TestIntegrationAppNetworkIPv6Isolation TestIntegrationAppNetworkIPv6RealDecision
+      # TestKillNinePublicPorts runs a real Postgres: pinned, as in integration-db.
+      - name: pull the pinned Postgres image
+        run: |
+          set -euo pipefail
+          docker pull -q postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+          docker tag postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94 postgres:17.6-alpine
       - name: go test -race -tags integration, the kill -9 suite
         if: ${{ !cancelled() }}
         run: go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock

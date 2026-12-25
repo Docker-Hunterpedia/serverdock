@@ -29,7 +29,7 @@ func TestRenewAndRekeyHooksOnlyInTesthookBuilds(t *testing.T) {
 		return m
 	}
 	shipped, hooked := files("nobadger,nomysql,nopgx"), files("testhooks,nobadger,nomysql,nopgx")
-	for _, f := range []string{"deploy/renewhook_on.go", "serverdock/rekeyhook_on.go", "build/testhook_git_on.go"} {
+	for _, f := range []string{"deploy/renewhook_on.go", "serverdock/rekeyhook_on.go", "build/testhook_git_on.go", "serverdock/porthook_on.go"} {
 		if _, ok := shipped[f]; ok {
 			t.Errorf("a shipped build compiles %s", f)
 		}
@@ -42,7 +42,7 @@ func TestRenewAndRekeyHooksOnlyInTesthookBuilds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, v := range []string{"SERVERDOCK_TESTHOOK_RENEW", "SERVERDOCK_TESTHOOK_REKEY", "SERVERDOCK_TESTHOOK_GIT_URL"} {
+		for _, v := range []string{"SERVERDOCK_TESTHOOK_RENEW", "SERVERDOCK_TESTHOOK_REKEY", "SERVERDOCK_TESTHOOK_GIT_URL", "SERVERDOCK_TESTHOOK_PORT_PEER"} {
 			if strings.Contains(string(b), v) {
 				t.Errorf("%s, part of a shipped build, names %s", name, v)
 			}
