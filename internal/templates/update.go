@@ -229,7 +229,7 @@ func takesFileImage(check compose.CheckOut, choices []compose.Choice, ref, name 
 			if i >= 0 {
 				return choices[i].Use == compose.UseFile
 			}
-			return ch.Kind != compose.KindKeep // a conflict without a choice is refused either way
+			return ch.Kind == compose.KindChange // a conflict without an answer is refused either way
 		}
 	}
 	return false
@@ -353,21 +353,28 @@ func (d Deps) update(ctx context.Context, c actions.Call, in UpdateIn) (UpdateOu
 		return UpdateOut{}, actions.Conflict("%s", p.out.Refused)
 	}
 	p.file.Digest, p.file.Deploy = in.Digest, in.Deploy
+	// A database a new version adds is recorded before its first deploy.
+	var missed string
+	ready := func(ctx context.Context) error {
+		for _, db := range p.t.Databases {
+			ref := in.Project + "/" + db.Service
+			if slices.Contains(p.out.Databases, ref) {
+				continue
+			}
+			if _, err := d.call(ctx, c, "databases.register", map[string]any{"service": ref}); err != nil {
+				missed += " " + ref + " is not recorded as a database: " + userText(err)
+			}
+		}
+		return nil
+	}
+	// The row keeps the old version until every service is saved.
 	res, err := compose.Apply(deploy.WithPins(ctx, p.t.pins(in.Project)...), d.Deps, c, p.file,
-		compose.Origin{Source: compose.SourceTemplate, Template: p.t.ID, Version: p.t.Version})
+		compose.Origin{Source: compose.SourceTemplate, Template: p.t.ID, Version: p.out.Installed, Ready: ready})
 	if err != nil {
 		return UpdateOut{}, err
 	}
-	out := UpdateOut{Project: in.Project, Services: res.Services, Notice: res.Notice}
-	// A database a new version adds.
-	for _, db := range p.t.Databases {
-		ref := in.Project + "/" + db.Service
-		if slices.Contains(p.out.Databases, ref) {
-			continue
-		}
-		if _, err := d.call(ctx, c, "databases.register", map[string]any{"service": ref}); err != nil {
-			out.Notice += " " + ref + " is not recorded as a database: " + userText(err)
-		}
+	if _, err := d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE compose_stacks SET template_version = ? WHERE project_id = (SELECT id FROM projects WHERE name = ?)`, p.t.Version, in.Project); err != nil {
+		return UpdateOut{}, err
 	}
-	return out, nil
+	return UpdateOut{Project: in.Project, Services: res.Services, Notice: res.Notice + missed}, nil
 }

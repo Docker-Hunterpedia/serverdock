@@ -499,6 +499,9 @@ func atLeastOne(v string) int {
 }
 
 // newer reports whether image a is a later version of the same repository than b.
+// Newer reports whether image a is a later version of the same repository than b.
+func Newer(a, b string) bool { return newer(a, b) }
+
 func newer(a, b string) bool {
 	if !policy.SameRepository(a, b) {
 		return false

@@ -35,15 +35,13 @@ const (
 // only.
 type Origin struct {
 	Source, Template, Version string
-	// Account "unclaimed" marks a new project: nobody's first account yet. The mark is
-	// written with the project's row, before any service of it exists.
-	Account string
+	// Ready runs when every service is saved and before any deploy is queued: what a first
+	// deploy has to find in place (a database's record, a login).
+	Ready func(context.Context) error
 }
 
 func (o Origin) valid() error {
 	switch {
-	case o.Account != "" && (o.Account != "unclaimed" || o.Source != SourceTemplate):
-		break
 	case o.Source == SourceTemplate && o.Template != "" && o.Version != "",
 		(o.Source == SourceFile || o.Source == SourceAdopted) && o.Template == "" && o.Version == "":
 		return nil
@@ -122,11 +120,11 @@ func saveApplied(ctx context.Context, tx *sql.Tx, box *secretbox.Box, project in
 		}
 		return s
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO compose_stacks(project_id, applied, source, template, template_version, account, applied_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+	_, err = tx.ExecContext(ctx, `INSERT INTO compose_stacks(project_id, applied, source, template, template_version, applied_at) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(project_id) DO UPDATE SET applied = excluded.applied, source = excluded.source, template = excluded.template,
 		template_version = excluded.template_version, applied_at = excluded.applied_at,
 		account = CASE WHEN excluded.source = 'template' THEN account END`,
-		project, ct, from.Source, null(from.Template), null(from.Version), null(from.Account), time.Now().UTC().Format(time.RFC3339))
+		project, ct, from.Source, null(from.Template), null(from.Version), time.Now().UTC().Format(time.RFC3339))
 	return err
 }
 
@@ -270,7 +268,8 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 		if err != nil {
 			return nil, err
 		}
-		sp.doc, sp.account, sp.existing = doc, account, found
+		// A row with nothing applied yet (an install writes it first) is not a stack.
+		sp.doc, sp.account, sp.existing = doc, account, found && len(doc.Services) > 0
 	}
 	sp.existing = sp.existing || len(have) > 0
 
@@ -521,12 +520,6 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 		})
 	}
 
-	if from.Account != "" && !sp.existing {
-		if err := newMarked(ctx, d, in.Project, sp.doc, from); err != nil {
-			return DeployOut{}, err
-		}
-	}
-
 	s := &stepper{ctx: ctx, reg: d.Registry, call: c}
 	out := DeployOut{Services: []DeployedService{}, Kept: sp.kept}
 	var deploys []int // of out.Services
@@ -567,6 +560,11 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 		}
 		out.Services = append(out.Services, ds)
 	}
+	if from.Ready != nil {
+		if err := from.Ready(ctx); err != nil {
+			return DeployOut{}, err
+		}
+	}
 	if in.Deploy {
 		if err := queueDeploys(d, s, &out, sp, deploys); err != nil {
 			return DeployOut{}, err
@@ -583,21 +581,6 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 		out.Notice = "Saved. Deploy the services to apply."
 	}
 	return out, nil
-}
-
-// newMarked makes a new project and its stack row, mark included, in one transaction.
-func newMarked(ctx context.Context, d Deps, project string, doc appliedDoc, from Origin) error {
-	return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `INSERT INTO projects(name, created_at) VALUES (?, ?)`, project, time.Now().UTC().Format(time.RFC3339))
-		if err != nil {
-			return err
-		}
-		pid, err := res.LastInsertId()
-		if err != nil {
-			return err
-		}
-		return saveApplied(ctx, tx, d.Box, pid, doc, from)
-	})
 }
 
 const noteUpToDate = "already up to date"

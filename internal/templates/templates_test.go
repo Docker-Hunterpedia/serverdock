@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -480,24 +481,7 @@ func TestAnInstallThatBreaksOffStaysShut(t *testing.T) {
 		g.refused("templates.install", m{"template": "wordpress", "project": "blog"}, "could not be recorded")
 		shut(t, g, "blog", "wordpress")
 	})
-	t.Run("the second service is refused", func(t *testing.T) {
-		g := newRig(t)
-		made := 0
-		g.reg.SetGuard(func(_ context.Context, name string, _ any) error {
-			if name == "services.create" {
-				if made++; made == 2 {
-					return actions.Conflict("no")
-				}
-			}
-			return nil
-		})
-		g.refused("templates.install", m{"template": "wordpress", "project": "blog"}, "no")
-		if got := g.account("blog"); got != "unclaimed" {
-			t.Errorf("account %q, want unclaimed", got)
-		}
-		g.refused("domains.add", m{"service": "blog/db", "name": "app.example.com"}, "not claimed")
-	})
-	t.Run("the first service is refused", func(t *testing.T) {
+	t.Run("an install that was refused can be tried again", func(t *testing.T) {
 		g := newRig(t)
 		fail := true
 		g.reg.SetGuard(func(_ context.Context, name string, _ any) error {
@@ -507,7 +491,7 @@ func TestAnInstallThatBreaksOffStaysShut(t *testing.T) {
 			return nil
 		})
 		g.refused("templates.install", m{"template": "wordpress", "project": "blog"}, "no")
-		fail = false // nothing is left in the way of a second try
+		fail = false
 		g.must("templates.install", m{"template": "wordpress", "project": "blog"})
 	})
 	t.Run("a row with no mark", func(t *testing.T) {
@@ -524,4 +508,68 @@ func TestAnInstallThatBreaksOffStaysShut(t *testing.T) {
 			t.Errorf("installed: %+v", list.Installed)
 		}
 	})
+}
+
+// Systems M1: a process that dies at any step of an install leaves nothing open, and the
+// database's record is there before its first deploy.
+func TestAnInstallKilledAtEveryStepStaysShut(t *testing.T) {
+	for _, template := range []string{"wordpress", "umami", "uptime-kuma"} {
+		for kill := 1; ; kill++ {
+			g := newRig(t)
+			g.session()
+			steps, dead := 0, false
+			g.reg.SetGuard(func(_ context.Context, name string, _ any) error {
+				if name != "templates.install" && !dead {
+					if steps++; steps == kill {
+						dead = true
+						runtime.Goexit()
+					}
+				}
+				return nil
+			})
+			done := make(chan struct{})
+			finished := false
+			go func() {
+				defer close(done)
+				g.call("templates.install", m{"template": template, "project": "app", "deploy": true, "domain": "app.example.com", "login_user": "owner", "login_password": login})
+				finished = true
+			}()
+			<-done
+			var services []string
+			rows, err := g.st.R.Query(`SELECT s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = 'app'`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rows.Next() {
+				var name string
+				if err := rows.Scan(&name); err != nil {
+					t.Fatal(err)
+				}
+				services = append(services, name)
+			}
+			rows.Close()
+			if finished {
+				var first string
+				if err := g.st.R.QueryRow(`SELECT ifnull(json_extract(d.snapshot_json, '$.health.timeout_s'), 0) FROM deploys d JOIN services s ON s.id = d.service_id WHERE s.name = 'db'`).Scan(&first); err == nil && first != "600" {
+					t.Errorf("%s: the database's first deploy waits %s s, want 600", template, first)
+				}
+				break
+			}
+			if len(services) == 0 {
+				continue // nothing of it exists
+			}
+			if got := g.account("app"); got != "unclaimed" {
+				t.Errorf("%s, killed at step %d: account %q", template, kill, got)
+			}
+			var logins int
+			if err := g.st.R.QueryRow(`SELECT COUNT(*) FROM site_logins`).Scan(&logins); err != nil {
+				t.Fatal(err)
+			}
+			if logins == 0 {
+				for _, s := range services {
+					g.refused("domains.add", m{"service": "app/" + s, "name": "other.example.com"}, "not claimed")
+				}
+			}
+		}
+	}
 }

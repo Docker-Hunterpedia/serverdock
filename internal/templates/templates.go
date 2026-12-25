@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -20,6 +21,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // Ref names one version of a template, as compose_stacks records it.
@@ -241,56 +243,119 @@ func (d Deps) install(ctx context.Context, c actions.Call, in InstallIn) (Instal
 	case in.Domain != "" && closed && in.LoginUser == "":
 		return out, actions.InvalidInput("login_user: %s starts without an account of yours, so the address opens only behind a site login", t.Name)
 	}
-	// An install that failed before its first service leaves an empty project of nobody.
-	if err := d.dropEmpty(ctx, in.Project); err != nil {
-		return out, err
-	}
-	var exists bool
-	if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE name = ?)`, in.Project).Scan(&exists); err != nil {
-		return out, err
-	}
-	if exists {
-		return out, actions.Conflict("the project %s exists already: a template is installed into a new one", in.Project)
-	}
 	vars, err := t.values(in.Domain, randomHex)
 	if err != nil {
 		return out, err
 	}
-	// The project is marked before its first service: whatever stops the install from here,
-	// the guard holds it. The domain, the only way in, still comes last.
-	from := compose.Origin{Source: compose.SourceTemplate, Template: t.ID, Version: t.Version}
-	account := "generated"
+	// One install of a name at a time: the row below says whose the project is.
+	key := installKey{d.DB, in.Project}
+	if _, busy := installing.LoadOrStore(key, true); busy {
+		return out, actions.Conflict("%s is being installed: open it when that is done", in.Project)
+	}
+	defer installing.Delete(key)
+	// The project and its mark are written before anything of it exists: whatever stops the
+	// install from here, the guard holds it. The domain, the only way in, comes last.
+	account, mark := "generated", ""
 	if closed {
-		from.Account, account = "unclaimed", "unclaimed"
+		account, mark = "unclaimed", "unclaimed"
+	}
+	if err := d.reserve(ctx, t, in.Project, mark); err != nil {
+		return out, err
+	}
+	web := in.Project + "/" + t.Web.Service
+	unfinished := func(err error) error {
+		return actions.Conflict("the services of %s are saved, but the install did not finish: %s. Open the project to see what is missing; pressing Install again will not finish it", in.Project, userText(err))
+	}
+	ready := func(ctx context.Context) error {
+		for _, db := range t.Databases {
+			if _, err := d.call(ctx, c, "databases.register", map[string]any{"service": in.Project + "/" + db.Service}); err != nil {
+				return actions.Conflict("%s could not be recorded as a database: %s. Delete the project and install again", db.Service, userText(err))
+			}
+		}
+		if closed && in.Domain != "" {
+			if _, err := d.call(ctx, c, "services.set_login", map[string]any{"service": web, "username": in.LoginUser, "password": in.LoginPassword}); err != nil {
+				return actions.Conflict("the site login failed: %s", userText(err))
+			}
+		}
+		return nil
 	}
 	res, err := compose.Apply(deploy.WithPins(ctx, t.pins(in.Project)...), d.Deps, c,
 		compose.StackIn{Project: in.Project, File: t.file, Variables: vars, Deploy: in.Deploy},
-		from)
+		compose.Origin{Source: compose.SourceTemplate, Template: t.ID, Version: t.Version, Ready: ready})
 	if err != nil {
-		return out, errors.Join(err, d.dropEmpty(ctx, in.Project))
-	}
-	out = InstallOut{Project: in.Project, Account: account, Services: res.Services}
-	for _, db := range t.Databases {
-		if _, err := d.call(ctx, c, "databases.register", map[string]any{"service": in.Project + "/" + db.Service}); err != nil {
-			return InstallOut{}, actions.Conflict("the services of %s are saved, but %s could not be recorded as a database: %s", in.Project, db.Service, userText(err))
+		var services int
+		if qerr := d.DB.R.QueryRowContext(ctx, `SELECT COUNT(*) FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ?`, in.Project).Scan(&services); qerr != nil || services == 0 {
+			return out, errors.Join(err, qerr, d.dropEmpty(ctx, in.Project))
 		}
+		return out, unfinished(err)
+	}
+	if err := d.tested(ctx, t.pins(in.Project), res.Services); err != nil {
+		return out, unfinished(err)
 	}
 	if in.Domain != "" {
-		web := in.Project + "/" + t.Web.Service
-		partly := func(what string, err error) (InstallOut, error) {
-			return InstallOut{}, actions.Conflict("the services of %s are saved, but %s failed: %s", in.Project, what, userText(err))
-		}
-		if closed {
-			if _, err := d.call(ctx, c, "services.set_login", map[string]any{"service": web, "username": in.LoginUser, "password": in.LoginPassword}); err != nil {
-				return partly("the site login", err)
-			}
-		}
 		if _, err := d.call(ctx, c, "domains.add", map[string]any{"service": web, "name": in.Domain}); err != nil {
-			return partly("the domain", err)
+			return out, unfinished(fmt.Errorf("the domain: %s", userText(err)))
 		}
 	}
-	out.Notice = res.Notice
-	return out, nil
+	return InstallOut{Project: in.Project, Account: account, Services: res.Services, Notice: res.Notice}, nil
+}
+
+type installKey struct {
+	db      *store.Store
+	project string
+}
+
+var installing sync.Map
+
+// reserve writes the project of an install and its stack row. A project that has no service
+// and only such a row is what an install that stopped left: it counts as free.
+func (d Deps) reserve(ctx context.Context, t *Template, project, mark string) error {
+	var account any
+	if mark != "" {
+		account = mark
+	}
+	return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		now := time.Now().UTC().Format(time.RFC3339)
+		var id int64
+		var free bool
+		err := tx.QueryRowContext(ctx, `SELECT p.id, NOT EXISTS (SELECT 1 FROM services s WHERE s.project_id = p.id)
+			AND EXISTS (SELECT 1 FROM compose_stacks c WHERE c.project_id = p.id AND c.source = 'template') FROM projects p WHERE p.name = ?`, project).Scan(&id, &free)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			res, err := tx.ExecContext(ctx, `INSERT INTO projects(name, created_at) VALUES (?, ?)`, project, now)
+			if err != nil {
+				return err
+			}
+			if id, err = res.LastInsertId(); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		case !free:
+			return actions.Conflict("the project %s exists already: a template is installed into a new one", project)
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO compose_stacks(project_id, source, template, template_version, account, applied_at) VALUES (?, 'template', ?, ?, ?, ?)
+			ON CONFLICT(project_id) DO UPDATE SET applied = NULL, template = excluded.template, template_version = excluded.template_version,
+			account = excluded.account, applied_at = excluded.applied_at`, id, t.ID, t.Version, account, now)
+		return err
+	})
+}
+
+// tested refuses a queued deploy that does not take the digest that was tested.
+func (d Deps) tested(ctx context.Context, pins []deploy.Pin, services []compose.DeployedService) error {
+	for _, s := range services {
+		if s.Job == 0 {
+			continue
+		}
+		var digest string
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT ifnull(json_extract(snapshot_json, '$.pin_digest'), '') FROM deploys WHERE job_id = ?`, s.Job).Scan(&digest); err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(pins, func(p deploy.Pin) bool { return p.Service == s.Service && p.Digest == digest }) {
+			return actions.Conflict("the queued deploy of %s does not take the tested image", s.Service)
+		}
+	}
+	return nil
 }
 
 // pins are the tested digests of the template's images, for the deploys of one call.
