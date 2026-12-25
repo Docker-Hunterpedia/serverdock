@@ -37,6 +37,8 @@ func TestPreviews(t *testing.T) {
 	}
 	p.on("previews.rebuild", m{"project": "shop", "number": 12, "state": "waiting", "reason": "a new commit", "needs_approval": true})
 	r.does(t, exitOK, "pull request 12 is now waiting: a new commit (needs approval in the panel).", "", "previews", "shop", "rebuild", "12")
+	p.on("previews.rebuild", m{"project": "shop", "number": 7, "state": "removing", "reason_code": "reopened"})
+	r.does(t, exitOK, "pull request 7 is now removing and starts again when the removal is done.", "", "previews", "shop", "rebuild", "7")
 	p.on("previews.list", m{"previews": []m{}})
 	r.does(t, exitOK, "shop has no previews.", "", "previews", "shop")
 }
