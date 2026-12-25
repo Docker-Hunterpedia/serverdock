@@ -31,8 +31,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **`serverdock admin rekey-master` needs much less memory with a large database** (about 64 MB instead of 270 MB for 50 MB of data), and names older copies to delete when there is too little disk space.
 
 ### Added
-- **Apps built from Git or from a folder you send can run on a connected server.** They are built on the panel's server and the image is passed on. The agent there has to be up to date, and both servers need the same processor.
+- **Apps built from Git or from a folder you send can run on a connected server.** They are built on the panel's server, or on a builder chosen for their processor, and the image is passed on. The agent there has to be up to date. A deploy of an image made for another processor is refused before the old version is touched.
 - **`serverdock-agent builder on` and `builder off`** make a connected server a builder, with limits of its own.
+- **Settings › Builds chooses the builder server for each processor** (amd64, arm64). A builder that cannot be used fails the build: it does not run on the panel's server instead. A folder you send is always built on the panel's server. Root on a builder can read the source, the Git token and all variables of the apps built there.
 
 ### Changed
 - **A built image is loaded only while the disk has room.** The load is stopped when the free space would fall under 5 % of the disk, kept at no less than 1 GB and no more than 5 GB (the message names the figure for your disk), when the image is larger than 10 GB, when loading takes more than 60 minutes, or when the image stands still for 60 seconds. A server with less free than that now refuses builds that loaded before.
