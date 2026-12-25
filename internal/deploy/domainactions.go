@@ -404,7 +404,7 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 	// The automatic names by server ("" is this one): each server is asked for its own.
 	byServer := map[string][]string{}
 	for _, r := range rows {
-		if r.CertSource == domainstore.SourceACME {
+		if r.CertSource == domainstore.SourceACME && r.ServedByID == 0 {
 			byServer[srvOf[r.ServiceID]] = append(byServer[srvOf[r.ServiceID]], r.Name)
 		}
 	}
@@ -542,6 +542,11 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		if r.RouteError != "" {
 			o.Message = &domains.Message{Code: s.Code, Heading: "▲ Left out of the proxy", Happened: r.RouteError}
 		}
+		if r.ServedByID != 0 && r.RouteError == "" {
+			if err := d.asWildcard(ctx, &o); err != nil {
+				return nil, err
+			}
+		}
 		if res := decodeStoredCheck(r.DNSCheckJSON); res != nil {
 			o.DNS = &DNSSummaryOut{CheckedAt: res.CheckedAt, Code: res.Code, Message: res.Message}
 		}
@@ -551,6 +556,27 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		return nil, err
 	}
 	return out, nil
+}
+
+// asWildcard gives a name that the certificate of a stored wildcard serves that
+// certificate's state: it never gets one of its own (plan 0045).
+func (d *svcDeps) asWildcard(ctx context.Context, o *DomainOut) error {
+	_, parent, _ := strings.Cut(o.Name, ".")
+	row, err := d.DomainStore.Get(ctx, "*."+parent)
+	if err != nil {
+		return err
+	}
+	outs, err := d.domainOuts(ctx, []domainstore.Domain{row})
+	if err != nil {
+		return err
+	}
+	w := outs[0]
+	o.State, o.Code, o.DaysLeft, o.NotAfter, o.Issuer, o.SHA256, o.Challenge = w.State, w.Code, w.DaysLeft, w.NotAfter, w.Issuer, w.SHA256, ""
+	o.Message = &domains.Message{Heading: "Served by a wildcard", Happened: "Served with the certificate of " + row.Name + "; it has none of its own."}
+	if w.State != domains.StateSecure {
+		o.Message = &domains.Message{Code: w.Code, Heading: "… Waiting for the wildcard", Happened: "The address works when the certificate of " + row.Name + " is there."}
+	}
+	return nil
 }
 
 // servedBy reports whether by is the stored wildcard over name. It comes from a server, so
@@ -1305,7 +1331,7 @@ func (d *svcDeps) eligibleNames(ctx context.Context) ([]string, error) {
 	}
 	var out []string
 	for _, r := range rows {
-		if !remote[r.Name] && r.Kind == domainstore.KindApp && r.CertSource == domainstore.SourceACME && !r.AcmePaused && proxyspec.NeedsCertificate(r.Via) {
+		if !remote[r.Name] && r.Kind == domainstore.KindApp && r.CertSource == domainstore.SourceACME && !r.AcmePaused && proxyspec.NeedsCertificate(r.Via) && r.ServedByID == 0 {
 			out = append(out, r.Name)
 		}
 	}

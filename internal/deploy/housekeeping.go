@@ -1227,7 +1227,7 @@ type UploadLister interface {
 func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLister, remote ServerCertStatus) ([]CertExpiry, error) {
 	rows, err := db.R.QueryContext(ctx, `SELECT d.name, COALESCE(d.service_id, 0), d.cert_source, d.test_certs, COALESCE(p.server_name, '')
 		FROM domains d LEFT JOIN services s ON s.id = d.service_id LEFT JOIN projects p ON p.id = s.project_id
-		WHERE d.via <> 'tunnel' ORDER BY d.name`)
+		WHERE d.via <> 'tunnel' AND d.served_by_id IS NULL ORDER BY d.name`)
 	if err != nil {
 		return nil, err
 	}
