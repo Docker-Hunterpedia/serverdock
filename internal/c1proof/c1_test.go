@@ -76,7 +76,23 @@ func overlay(t *testing.T, root, dir string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := json.Marshal(map[string]map[string]string{"Replace": {handlers: patched, filepath.Join(root, "internal/agentops/zz_c1proof.go"): proto}})
+	// The real image_in keeps 5 % of the disk free. A developer's large, well filled disk
+	// is not what is measured: the prototype binaries keep 1 GB.
+	diskfree := filepath.Join(root, "internal/build/diskfree_unix.go")
+	src, err = os.ReadFile(diskfree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	small := filepath.Join(dir, "diskfree_unix.go")
+	const total = "uint64(st.Blocks) * uint64(st.Bsize)"
+	if bytes.Count(src, []byte(total)) != 1 {
+		t.Fatal("diskfree_unix.go changed")
+	}
+	if err := os.WriteFile(small, bytes.Replace(src, []byte(total), []byte("uint64(st.Blocks) * 0"), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(map[string]map[string]string{"Replace": {handlers: patched, diskfree: small,
+		filepath.Join(root, "internal/agentops/zz_c1proof.go"): proto}})
 	out := filepath.Join(dir, "overlay.json")
 	if err := os.WriteFile(out, b, 0o600); err != nil {
 		t.Fatal(err)
@@ -321,23 +337,17 @@ func (s *slow) Write(p []byte) (int, error) {
 }
 
 type inResult struct {
-	ID      string   `json:"id"`
-	Entries []string `json:"entries"`
-	Bytes   int64    `json:"bytes"`
-	SendMS  int64    `json:"send_ms"`
-	AfterMS int64    `json:"after_ms"`
-
-	Index    string `json:"index"`
-	Manifest string `json:"manifest"`
+	ID     string `json:"id"`
+	Bytes  int64  `json:"-"` // of the archive, and until the answer: counted here
+	SendMS int64  `json:"-"`
 }
 
-// transfer is the panel's part: build_run on one session, piped into image_in on another. The
-// builder's result line is read only after the load, as a panel that does one thing at a time would.
-func transfer(t *testing.T, builder, target *hub.Session, filler string, mb, holdS int, rate float64) (inResult, error) {
+func transfer(t *testing.T, builder, target *hub.Session, filler string, mb int, rate float64) (inResult, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	var raw json.RawMessage
+	var sent slow
 	err := builder.CallData(ctx, agent.OpBuildRun, map[string]any{"ref": ref, "filler": filler, "mb": mb}, func(br *bufio.Reader, result func() (json.RawMessage, error)) error {
 		if first, err := br.Peek(1); err != nil {
 			return err
@@ -352,9 +362,10 @@ func transfer(t *testing.T, builder, target *hub.Session, filler string, mb, hol
 			return fmt.Errorf("no archive: %w (%v)", err, rerr)
 		}
 		var err error
-		raw, err = target.CallInput(ctx, agent.OpImageIn, map[string]any{"ref": ref, "hold_s": holdS}, func(w io.Writer) error {
+		raw, err = target.CallInput(ctx, agent.OpImageIn, map[string]any{"ref": ref}, func(w io.Writer) error {
 			fw := agentops.NewFrameWriter(w)
-			if _, err := io.CopyBuffer(&slow{w: fw, rate: rate, start: time.Now()}, struct{ io.Reader }{head}, make([]byte, agentops.MaxFrame)); err != nil {
+			sent = slow{w: fw, rate: rate, start: time.Now()}
+			if _, err := io.CopyBuffer(&sent, struct{ io.Reader }{head}, make([]byte, agentops.MaxFrame)); err != nil {
 				_ = fw.Abort()
 				return err
 			}
@@ -370,6 +381,7 @@ func transfer(t *testing.T, builder, target *hub.Session, filler string, mb, hol
 	if err != nil {
 		return res, err
 	}
+	res.Bytes, res.SendMS = int64(sent.n), time.Since(sent.start).Milliseconds()
 	return res, json.Unmarshal(raw, &res)
 }
 
@@ -437,11 +449,10 @@ func TestTransferBetweenTwoAgents(t *testing.T) {
 	// Busy: each of the two, in each of the two roles.
 	for _, c := range []struct {
 		builder, target *proc
-		hold            int
 		rate            float64
 	}{
-		{slim, full, 0, 0},
-		{full, slim, 75, 6 << 20},
+		{slim, full, 0},
+		{full, slim, 6 << 20},
 	} {
 		clean(t) // one image and one build cache at a time
 		for _, a := range []*proc{c.builder, c.target} {
@@ -449,14 +460,12 @@ func TestTransferBetweenTwoAgents(t *testing.T) {
 		}
 		own := watchOwn(c.builder.pid, c.target.pid)
 		start := time.Now()
-		res, err := transfer(t, p.session(t, c.builder.name), p.session(t, c.target.name), bins.filler, mb, c.hold, c.rate)
+		res, err := transfer(t, p.session(t, c.builder.name), p.session(t, c.target.name), bins.filler, mb, c.rate)
 		if err != nil {
 			t.Fatalf("transfer: %v", err)
 		}
-		t.Logf("%s -> %s: %d bytes, the whole run %s, sending %d ms, silent after the last byte %d ms, id %s",
-			c.builder.name, c.target.name, res.Bytes, time.Since(start).Round(time.Second), res.SendMS, res.AfterMS, res.ID)
-		t.Logf("entries in order (name size): %q", res.Entries)
-		t.Logf("index.json: %s\nmanifest: %s", res.Index, res.Manifest)
+		t.Logf("%s -> %s: %d bytes, the whole run %s, sending and loading %d ms, id %s",
+			c.builder.name, c.target.name, res.Bytes, time.Since(start).Round(time.Second), res.SendMS, res.ID)
 		peaks := own()
 		t.Logf("own memory (RssAnon) peak: builder %.1f MiB, target %.1f MiB", peaks[0], peaks[1])
 		if res.Bytes < int64(mb)<<20 {

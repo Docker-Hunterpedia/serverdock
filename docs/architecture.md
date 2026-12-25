@@ -463,7 +463,7 @@ Transparent huge pages: on hosts with THP set to `always` (some RHEL-family imag
 |---|---|---|
 | Control plane (API, hub, scheduler, SQLite, SPA) | ≤ 40 MB | < 0.5% |
 | In-process local agent | + ≤ 8 MB | — |
-| Remote agent (slim worker, `cmd/serverdock-agent`; M10c, S3) | ≤ 20 MB tripwire, 25 MB hard fail; measured about 13 MB (VmRSS, median of 3, no Docker) | < 0.3% |
+| Remote agent (slim worker, `cmd/serverdock-agent`; M10c, S3) | ≤ 20 MB tripwire, 25 MB hard fail; measured about 13 MB (VmRSS, median of 3, no Docker). Busy with a built image (plan 0045, C1's prototype, not yet measured again with the real checks): building up to 26 MB, receiving up to 19 MB | < 0.3% |
 | Embedded Caddy | + ≤ 30 MB | — |
 | **Single node total** | **ceiling ≤ 200 MB · tripwire 80 MB** | **< 1%** |
 | **Remote node total (agent + proxy)** | **ceiling ≤ 100 MB · tripwire 50 MB** | **< 0.5%** |

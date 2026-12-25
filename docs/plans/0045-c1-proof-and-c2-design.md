@@ -118,7 +118,7 @@ The check itself, on one core of the development machine (`docs/architecture.md`
 
 **Weight on the slim agent (S5).** Its file limit is 4,250,000 bytes gzipped. Without C2 it is 4,182,685; with the check's unpacking linked in, before any `image_in` code, 4,283,327. So the agents do not unpack; the panel does ([ADR 0044](../decisions/0044-slim-agent-does-not-unpack.md)).
 
-**The busy figures above are without any of this.** The prototype hashed blobs and unpacked nothing. C2 measures the slim and the full agent again with the real checks, and writes "building" and "receiving" figures beside the idle row in `docs/architecture.md` (the footprint review confirms them).
+**The busy figures above are without any of this.** The prototype hashed blobs and unpacked nothing. `internal/c1proof` now sends to the real `image_in`, so a run of it measures "receiving" with the real checks; it has not been run since (the machine's queue), and `docs/architecture.md` says so beside the figures. "Building" is measured with `build_run` (C3).
 
 ### Tests C2 adds beyond the plan's list
 
