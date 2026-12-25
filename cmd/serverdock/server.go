@@ -819,6 +819,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				log.Warn("a finished job's server could not be read; its service is not settled now", "job", j.ID, "err", agent.CleanText(err.Error(), 120))
 			case srv.Local:
 				rec.ResyncService(svc)
+			case j.Kind == jobs.KindVolumeBackup || j.Kind == jobs.KindVolumeBackupScheduled || j.Kind == jobs.KindVolumeRestore:
+				// Plan 0042 B7. Only now: while the job's row says running, a resync starts nothing
+				// of its service. Deploys do this at their own end.
+				if ss := serverSync.Load(); ss != nil {
+					bg.Go(func() { ss.AfterJob(context.Background(), srv.Name, svc) })
+				}
 			}
 		}})
 	if err != nil {

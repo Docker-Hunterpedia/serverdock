@@ -74,10 +74,10 @@ type SyncConfig struct {
 	Registries *RegistryResolver
 	// Slot takes a slot of the hub's global sync cap (hub.SyncSlot); CheckNow uses it.
 	Slot func(ctx context.Context) (release func(), err error)
-	// RetryDelays are the waits between the attempts of a failed sync on connect (nil: 30 s,
-	// 2 min, 10 min, then stop).
 	// CutStopWait replaces the wait before the second look after a cut-off copy (tests).
 	CutStopWait time.Duration
+	// RetryDelays are the waits between the attempts of a failed sync on connect (nil: 30 s,
+	// 2 min, 10 min, then stop).
 	RetryDelays []time.Duration
 	// Raise and Resolve are the alert engine's (*alerts.Engine); nil sends none.
 	Raise   func(alerts.Alert)
@@ -693,8 +693,38 @@ func (ss *ServerSync) enableDomains(b *serverBundle) {
 		},
 		KeepIP: func(context.Context) bool { return false },
 		Status: func(ctx context.Context, names []string) ([]agentops.HostCertStatus, error) {
-			return ss.CertStatus(ctx, name, names)
+			// Only under the lease the send runs under, as the apply itself: a sync is not
+			// "synced" yet, so asking the resolver here would make it wait for itself.
+			l, ok := ctx.Value(leaseKey{}).(*Lease)
+			if !ok || l == nil || l.caller == nil || !strings.EqualFold(l.caller.name, name) {
+				return nil, serr(name, ErrNoLease)
+			}
+			if l.HasCap(agent.CapDNS01) {
+				return certStatusOn(ctx, l, name, names)
+			}
+			// An agent without dns01/1 refuses the whole question for one wildcard. A wildcard
+			// is never sent to it, so it cannot make it restart an order.
+			var ask []string
+			var wild []agentops.HostCertStatus
+			for _, n := range names {
+				if strings.HasPrefix(n, "*.") {
+					wild = append(wild, agentops.HostCertStatus{Host: n, Present: true})
+				} else {
+					ask = append(ask, n)
+				}
+			}
+			if len(ask) == 0 {
+				return wild, nil
+			}
+			sts, err := certStatusOn(ctx, l, name, ask)
+			if err != nil {
+				return nil, err
+			}
+			return append(sts, wild...), nil
 		},
-		NoRoots: func() bool { return false },
+		// No certificate event of another server reaches the database (plan 0031): only the
+		// server's own answer says which names have a certificate.
+		AgentStatusOnly: true,
+		NoRoots:         func() bool { return false },
 	})
 }
