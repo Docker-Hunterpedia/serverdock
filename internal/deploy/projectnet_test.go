@@ -1051,3 +1051,26 @@ func TestADeployThatWaitsForTheProjectNetworkCanBeCancelled(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// The range of a network that came late was given to another project meanwhile: said in words,
+// and over as soon as the other project was deployed.
+func TestALateNetworkWhoseRangeAnotherProjectHas(t *testing.T) {
+	st := openStore(t)
+	late, other := addProject(t, st, "shop"), addProject(t, st, "blog")
+	mustExec(t, st, `UPDATE projects SET subnet = '10.250.3.0/25' WHERE id = ?`, late)
+	mustExec(t, st, `UPDATE projects SET subnet = '10.250.0.0/25' WHERE id = ?`, other)
+	d := &racingDocker{nets: []dockerapi.NetworkSubnet{projectNet(late, "10.250.0.0/25")}}
+	pn := NewProjectNets(ProjectNetsConfig{DB: st, Instance: instance, Ops: d, Docker: d, Host: d.host})
+	var de *Error
+	if _, err := pn.Ensure(context.Background(), late); !errors.As(err, &de) || de.Code != CodeProjectNet || !strings.Contains(de.Msg, "another project") {
+		t.Errorf("%v", err)
+	}
+	for _, p := range []int64{other, late} {
+		if _, err := pn.Ensure(context.Background(), p); err != nil {
+			t.Errorf("project %d: %v", p, err)
+		}
+	}
+	if got := subnetOfProject(t, st, late); got != "10.250.0.0/25" {
+		t.Errorf("recorded: %s", got)
+	}
+}

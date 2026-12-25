@@ -5,10 +5,10 @@ import (
 	"sync"
 )
 
-// LOCK ORDER (plan 0004 "Lock order", extended by plan 0005 step 9). Four locks exist.
+// LOCK ORDER (plan 0004 "Lock order", extended by plan 0005 step 9). Five locks exist.
 // They are taken in this order only, never the reverse, never two projects' locks by one
 // goroutine, and two services' locks only through LockAfter (a database, then its pooler): the project lock, then the service
-// lock, then the allocator's lock, then the route lock. The test-only checker
+// lock, then the network lock, then the allocator's lock, then the route lock. The test-only checker
 // (lockcheck_on.go, built with -tags testhooks) fails a run that breaks it.
 //
 //	project, shared     a deploy job, from its start (before its service lock) until its
@@ -20,6 +20,7 @@ import (
 //	                    takes none: it runs only from the resync, which takes this lock with
 //	                    TryLock and skips a busy project.
 //	service             a job, for its whole run; the resync takes it with TryLock only.
+//	network             ProjectNets.Ensure, by project, while it looks at the networks and makes one.
 //	allocator, route    inside a stage, as before.
 
 // ServiceLocks is the per-service in-memory lock of plan 0004 ("Jobs and the
@@ -31,8 +32,16 @@ import (
 // Entries exist only while a lock is held or awaited, so the map is bounded by
 // the number of services in use at once (at most 2 running jobs plus the resync).
 type ServiceLocks struct {
-	mu sync.Mutex
-	m  map[int64]*svcLock
+	mu   sync.Mutex
+	m    map[int64]*svcLock
+	kind lockKind // for the lock-order checker; 0 is a service lock
+}
+
+func (l *ServiceLocks) rank() lockKind {
+	if l.kind == 0 {
+		return lockService
+	}
+	return l.kind
 }
 
 type svcLock struct {
@@ -45,7 +54,7 @@ func (l *ServiceLocks) Lock(ctx context.Context, service int64) (unlock func(), 
 	e := l.ref(service)
 	select {
 	case e.ch <- struct{}{}:
-		lockTaken(lockService, l, service)
+		lockTaken(l.rank(), l, service)
 		return l.unlocker(service, e), nil
 	case <-ctx.Done():
 		l.unref(service, e)
@@ -66,7 +75,7 @@ func (l *ServiceLocks) TryLock(service int64) (unlock func(), ok bool) {
 	e := l.ref(service)
 	select {
 	case e.ch <- struct{}{}:
-		lockTaken(lockService, l, service)
+		lockTaken(l.rank(), l, service)
 		return l.unlocker(service, e), true
 	default:
 		l.unref(service, e)
@@ -101,7 +110,7 @@ func (l *ServiceLocks) unlocker(service int64, e *svcLock) func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			lockReleased(lockService, l, service)
+			lockReleased(l.rank(), l, service)
 			<-e.ch
 			l.unref(service, e)
 		})

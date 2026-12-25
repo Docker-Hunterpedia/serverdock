@@ -12,9 +12,9 @@ import (
 )
 
 // The test-only lock-order checker (plan 0004 step 10, "Lock order"; plan 0005 step 9
-// adds the project lock). Four locks exist: the per-project lock, the per-service
-// lock, the allocation lock and the global route lock. They are only ever taken in
-// the order project, service, allocation, route, never in reverse, and a goroutine
+// adds the project lock). Five locks exist: the per-project lock, the per-service
+// lock, the per-project network lock, the allocation lock and the global route lock. They
+// are only ever taken in the order project, service, network, allocation, route, never in reverse, and a goroutine
 // never holds two projects' locks or two services' locks. Every acquisition in the
 // package reports itself here; a goroutine that takes a lock while holding one of a
 // higher rank (or a second service lock) is recorded, and the package's TestMain
@@ -27,8 +27,9 @@ type lockKind int
 const (
 	lockProject lockKind = 1
 	lockService lockKind = 2
-	lockAlloc   lockKind = 3
-	lockRoute   lockKind = 4
+	lockNetwork lockKind = 3
+	lockAlloc   lockKind = 4
+	lockRoute   lockKind = 5
 )
 
 func (k lockKind) String() string {
@@ -37,6 +38,8 @@ func (k lockKind) String() string {
 		return "project lock"
 	case lockService:
 		return "service lock"
+	case lockNetwork:
+		return "network lock"
 	case lockAlloc:
 		return "allocation lock"
 	case lockRoute:
