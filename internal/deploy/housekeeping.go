@@ -1253,7 +1253,7 @@ type CertExpiry struct {
 
 // UploadLister is the uploaded certificates' summary: *domainstore.Store.
 type UploadLister interface {
-	Uploads(ctx context.Context) (map[string]domainstore.UploadSummary, error)
+	ShownUploads(ctx context.Context) (map[string]domainstore.UploadSummary, error)
 }
 
 // CertExpiries lists the app and panel domains with their certificate's end date: an
@@ -1295,7 +1295,7 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 	}
 	ups := map[string]domainstore.UploadSummary{}
 	if ds != nil {
-		if ups, err = ds.Uploads(ctx); err != nil {
+		if ups, err = ds.ShownUploads(ctx); err != nil {
 			return nil, err
 		}
 	}

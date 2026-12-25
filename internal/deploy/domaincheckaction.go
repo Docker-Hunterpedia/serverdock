@@ -150,7 +150,7 @@ func (d *svcDeps) runCheck(ctx context.Context, raw string) (*DomainCheckOut, er
 			return nil, err
 		}
 		ci.Remote = &domaincheck.Remote{Server: agent.CleanText(server, 64), IPv4: v4, IPv6: v6}
-	} else if ups, uerr := d.DomainStore.Uploads(ctx); uerr == nil {
+	} else if ups, uerr := d.DomainStore.ShownUploads(ctx); uerr == nil {
 		if u, ok := ups[key.ASCII]; ok {
 			ci.Upload = &domaincheck.UploadInfo{HasCert: true, CloudflareOrigin: u.Origin}
 		}
