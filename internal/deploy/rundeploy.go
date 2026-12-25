@@ -604,7 +604,12 @@ func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
 			if pctx.Err() != nil {
 				return rn.ctxFailure(pctx)
 			}
-			return &failure{code: CodeDocker, msg: "the app could not be moved: " + rn.opText(err, "no answer")}
+			why := rn.opText(err, "no answer")
+			var said *actions.UserError // written for the person, and holds no secret
+			if errors.As(err, &said) {
+				why = said.Msg
+			}
+			return &failure{code: CodeDocker, msg: "the app could not be moved: " + why}
 		}
 		sctx, cancelS = context.WithTimeoutCause(pctx, bound, errPreSwitch)
 		defer cancelS()

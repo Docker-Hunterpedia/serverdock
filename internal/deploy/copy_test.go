@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -266,5 +267,55 @@ func TestCopyWithoutSecrets(t *testing.T) {
 		if err != nil || len(doc.Vars) != want {
 			t.Fatal(secrets, len(doc.Vars), err)
 		}
+	}
+}
+
+// While a copy waits or runs, the original and its project are refused nothing, whatever the
+// action: only the new app waits. A new action is held to this too.
+func TestCopyNeverRefusesTheOriginal(t *testing.T) {
+	ctx := context.Background()
+	m := newMoveRig(t)
+	m.runner.cfg.Hooks.Copies = true
+	if _, err := m.copyIt(adminActor(), theCopy); err != nil {
+		t.Fatal(err)
+	}
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st}}
+	for _, state := range []string{"preparing", "running"} {
+		mustExec(t, m.st, `UPDATE app_moves SET state = '`+state+`'`)
+		waiting := 0
+		for _, a := range m.reg.List() {
+			if a.Risk == actions.RiskRead {
+				continue
+			}
+			for _, in := range []map[string]any{{"service": "p/web"}, {"project": "p"}} {
+				if err := d.moveGuard(ctx, a.Name, in); err != nil {
+					t.Error(state, a.Name, in, err)
+				}
+			}
+			if d.moveGuard(ctx, a.Name, map[string]any{"service": "p-2/web"}) != nil {
+				waiting++
+			}
+		}
+		if waiting < 20 {
+			t.Error(state, "the copy itself: only", waiting, "actions wait")
+		}
+		if err := errors.Join(mayRunMove(ctx, m.st.R, m.old, 0), movingRefusal(ctx, m.st.R, m.old), swapRefusal(ctx, m.st.R, m.old)); err != nil {
+			t.Error(state, err)
+		}
+	}
+}
+
+// The job of a copy judges its row as a copy: what only speaks against a move does not stop it.
+func TestCopyIsNotJudgedAsAMove(t *testing.T) {
+	m := newMoveRig(t)
+	m.runner.cfg.Hooks.Copies = true
+	mustExec(t, m.st, `INSERT INTO domains(name, kind, service_id, created_at) VALUES ('a.example.com', 'app', 1, 'x')`)
+	out, err := m.copyIt(adminActor(), theCopy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+	if err := m.runner.moveRuns(context.Background(), openMove{id: out.Move}); err != nil {
+		t.Fatal(err)
 	}
 }
