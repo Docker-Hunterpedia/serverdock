@@ -194,6 +194,7 @@ func TestRemovalThenReopened(t *testing.T) {
 		t.Run("during="+strconv.FormatBool(during), func(t *testing.T) {
 			s := newSettleRig(t, nil)
 			s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'u', login_hash = 'h'`)
+			s.backup()
 			s.open()
 			s.end("deploy", ok)
 			s.settle()

@@ -317,7 +317,7 @@ It compares row, services and jobs, **in one write transaction**, queues what is
 
 - **What keeps it from looping.** A service with any queued or running job is left alone. A step of this commit that ended after `applied_at` in any way but `interrupted` or `superseded` is not repeated; the newest try counts. A step that ended `superseded` counts as not done. The same holds for the newest `preview_read` of a commit. A delete that failed is tried again at boot, daily or by the button, not from `OnDone`.
 - **Only one read or copy of data runs at a time** for a preview: `settle` waits for its end before it queues another.
-- **With B7, the seed job writes `seeded_at` itself** at its good end, only while `project_id` is still the project it filled. Until then `settle` writes it when it sees the job of the commit it applied succeeded, so a push during the copy would copy twice.
+- **With B7, the seed job writes `seeded_at` itself** at its good end, only while `project_id` is still the project it filled.
 - **After the base project is deleted**, its previews run until the next daily run or start: no job end leads to them.
 - A service added to the project later does not reach a preview that exists, also not with Rebuild.
 - **Rebuild** clears `applied_sha`, `applied_at` and `retries`, and queues a failed `preview_read` anew. A new commit (for a fork, its approval) sets `retries` to 0.

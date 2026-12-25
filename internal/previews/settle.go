@@ -43,6 +43,9 @@ type Previews struct {
 	Caches interface {
 		RemoveUnused(ctx context.Context, keep []int64) error
 	}
+	// CopyData loads the newest read-back backup of database source into database target
+	// (backup.Runner.CopyInto); nil: a preview that needs a copy fails.
+	CopyData func(ctx context.Context, source, target int64) error
 	// Images is this server's Docker, for the built images of previews (images.go).
 	Images Images
 	// Status sends one commit status (status.go); nil sends none.
@@ -749,7 +752,7 @@ func (s *settling) deploy(want string) error {
 			waiting = true
 			continue
 		}
-		if x.engine == "" && len(s.seed) > 0 && s.seededAt == "" {
+		if x.engine == "" && len(s.seed) > 0 && !s.fork && s.seededAt == "" { // a fork never gets a copy
 			// The data comes before the programs that read it.
 			ok, err := s.seeded(want)
 			if err != nil {
@@ -904,6 +907,16 @@ func (s *settling) seeded(want string) (bool, error) {
 		}
 		return false, s.set("failed", reason)
 	}
+	for _, name := range s.seed {
+		there, err := s.exists(`SELECT 1 FROM backups b JOIN services sv ON sv.id = b.service_id
+			WHERE sv.project_id = ?1 AND sv.name = ?2 AND b.state = 'verified' AND b.missing_at IS NULL`, s.baseID, name)
+		if err != nil {
+			return false, err
+		}
+		if !there {
+			return false, s.set("failed", "there is no backup of the database "+name+" that was read back")
+		}
+	}
 	return false, s.step(jobs.KindPreviewSeed, want, "copying the data")
 }
 
@@ -926,14 +939,11 @@ func (s *settling) step(kind, want, what string) error {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
 		return err
-	case state == jobs.StateSucceeded && kind == jobs.KindPreviewSeed:
-		if _, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET seeded_at = ? WHERE id = ?`, s.stamp(), s.id); err != nil {
-			return err
-		}
-		s.seededAt = s.stamp()
-		return s.deploy(want)
 	case state == jobs.StateFailed && text == interruptedText && s.again():
 	default:
+		if kind == jobs.KindPreviewSeed && text != "" && text != interruptedText {
+			return s.set("failed", what+" failed: "+text) // the copy's own sentences (seed.go)
+		}
 		return s.set("failed", what+" failed")
 	}
 	var after func()

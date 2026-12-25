@@ -191,6 +191,8 @@ func (s *settleRig) end(prefix, how string) {
 			s.exec(`UPDATE services SET active_deploy_id = (SELECT id FROM deploys WHERE job_id = ?1) WHERE id = (SELECT service_id FROM deploys WHERE job_id = ?1)`, j.id)
 		case jobs.KindServiceDelete:
 			s.exec(`DELETE FROM services WHERE 'service:' || id = ?`, j.lock)
+		case jobs.KindPreviewSeed: // the job says it itself (seed.go)
+			s.exec(`UPDATE previews SET seeded_at = 'x'`)
 		}
 	}
 }
@@ -565,6 +567,7 @@ func TestSettleSeed(t *testing.T) {
 		t.Run(how, func(t *testing.T) {
 			s := newSettleRig(t, nil)
 			s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'u', login_hash = 'h'`)
+			s.backup()
 			s.open()
 			s.end("deploy", ok)
 			s.settle()
@@ -575,6 +578,9 @@ func TestSettleSeed(t *testing.T) {
 			s.settle()
 			s.settle()
 			want := "|failed: copying the data failed"
+			if how == failed {
+				want += ": boom"
+			}
 			if how == ok {
 				want = "build shop-pr-1/web|creating"
 			}
@@ -663,6 +669,7 @@ func TestSettleHeldProject(t *testing.T) {
 	// Held since the project was made: the copy of its data does not start.
 	s = newSettleRig(t, nil)
 	s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'u', login_hash = 'h'`)
+	s.backup()
 	s.open()
 	hold(s)
 	s.end("deploy", ok)
@@ -810,6 +817,7 @@ func TestSettleLimitsWhatHasNoLimit(t *testing.T) {
 func TestSettleSeededKeepsItsLogin(t *testing.T) {
 	s := newSettleRig(t, nil)
 	s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'rev', login_hash = 'h'`)
+	s.backup()
 	s.open()
 	s.end("deploy", ok)
 	s.settle()
@@ -876,6 +884,7 @@ func TestSettleClockSetBack(t *testing.T) {
 func TestSettlePushDuringACopy(t *testing.T) {
 	s := newSettleRig(t, nil)
 	s.exec(`UPDATE preview_settings SET seed_json = '["db"]', login_user = 'u', login_hash = 'h'`)
+	s.backup()
 	s.open()
 	s.end("deploy", ok)
 	s.settle()

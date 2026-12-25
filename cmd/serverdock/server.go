@@ -1019,6 +1019,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	previewRows := &previews.Previews{Ctx: ctx, DB: st, Jobs: sched, Kit: previewKit, Box: box, Log: log, Resolve: alertEngine.Resolve,
 		Status: builds.engine.SendPreviewStatus, Caches: builds.builder,
 		Images: docker,
+		// backupRunner is made below: it is looked at when a copy is asked for.
+		CopyData: func(ctx context.Context, source, target int64) error {
+			return backupRunner.CopyInto(ctx, source, target)
+		},
 		PanelDockerID: func(ctx context.Context) (string, error) {
 			f, err := docker.Facts(ctx)
 			return f.ID, err
@@ -1053,6 +1057,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		OnTested: alertEngine.RestoreTestFinished, HoldDatabase: routes.HoldDatabase, MemAvailable: memAvailable, MemTotal: memTotal,
 		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) }}
 	backupDeps.Replacing, backupDeps.Restored = templates.Restoring(templateDeps)
+	lowest := uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot)
+	backupDeps.FreeDisk = func() (uint64, error) { return lowest(cfg.Data) }
 	backupRunner = backup.Register(reg, backupDeps)
 	// The one system invoker serves the job runner (it runs each job as the actor that
 	// queued it) and the reconciler (its two system-only actions).

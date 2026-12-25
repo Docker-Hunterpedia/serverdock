@@ -37,9 +37,7 @@ func (p *Previews) Hooks(h *deploy.PreviewHooks) {
 	h.Read = func(context.Context, actions.Call, jobs.Job) error {
 		return errors.New("previews of a Compose file are not available yet")
 	}
-	h.Seed = func(context.Context, actions.Call, jobs.Job) error {
-		return errors.New("starting a preview with a copy of a database is not available yet")
-	}
+	h.Seed = p.seed
 }
 
 // ofService is what the hooks need of the preview a service belongs to.
